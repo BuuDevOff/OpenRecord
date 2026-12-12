@@ -13,6 +13,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Native GPUI application shell with the black and violet Glass UI: Dark
+  Glass and Light Glass themes with opaque fallbacks; live window
+  opacity, background blur (None, Frosted, Mica) and glow settings;
+  reusable components (glass panel, buttons, toggle, segmented control,
+  keyboard-accessible slider, tab bar); Production, Settings, Display and
+  Marketplace tabs. Production is a placeholder layout, not wired to the
+  pipeline. Verified on Windows 11 only.
 - Initial repository scaffolding: `README.md`, `TASK.md`, draft `LICENSE`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.

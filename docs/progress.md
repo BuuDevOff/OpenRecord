@@ -19,11 +19,90 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-**Pre-alpha.** Headless only: one captured source can be recorded into a
-fragmented MP4 file (software AV1). The desktop window does not drive it
-yet.
+**Pre-alpha.** One captured source can be recorded into a fragmented MP4
+file (software AV1), headless. The desktop app shows the Glass UI shell
+(Windows verified) with placeholder content; it does not drive the
+recording pipeline yet.
 
 ## Entries
+
+### 2026-12-12 — Glass UI shell (GPUI), verified on Windows
+
+- Task / milestone: `TASK.md` 11.1, 11.2b, 11.3a, 11.4a, 11.6a, 11.7a,
+  11.8a, 11.9a (branch `feat/ui-glass-shell`).
+- Implementation (`crates/ui` only):
+  - `tokens`: black and violet palette (accent `#7C3AED` to `#A78BFA`),
+    spacing, radii, type scale.
+  - `theme`: `ThemeSettings` (theme, window opacity, blur level, glow,
+    opaque mode), in memory with defaults; no persistence yet. It
+    resolves into a `Palette` and a `WindowBackgroundAppearance`: None →
+    `Transparent`, Frosted → `Blurred`, Mica → `MicaBackdrop` on Windows
+    and `Blurred` elsewhere, opaque mode → `Opaque`. Opacity is the alpha
+    of the window tint; text panels never drop below 45 % density; glow
+    scales a violet shadow's alpha and radius.
+  - `components`: glass panel, section header, primary and secondary
+    buttons, toggle, segmented control, slider (one hit area per 5 %
+    step; press or drag; arrows, PageUp/PageDown, Home/End when focused),
+    tab bar.
+  - `views`: shell with logo and the four tabs; Production placeholder
+    layout; Display applies settings live and calls
+    `Window::set_background_appearance` when the backdrop changes;
+    Settings and Marketplace show honest not-implemented states.
+  - GPUI 0.3 on Windows keeps the acrylic accent when switching from
+    `Blurred` to `MicaBackdrop`; the shell passes through `Opaque` first
+    (`c4fb6ba`).
+- Tests and actual results:
+  - 11 unit tests in `openrecord-ui` pass (tokens, percent clamping and
+    steps, blur mapping, opaque mode, opacity, minimum panel density,
+    glow scaling, theme text contrast, slider keys). Workspace: 85 passed,
+    0 failed, 1 ignored. fmt, `clippy -D warnings`, the architecture check
+    and `cargo deny check` are clean.
+  - `cargo run -p openrecord-desktop` on Windows 11 Pro 10.0.26300, RTX
+    3090 Ti (D3D11.1): the window opens at 1440×900 with the Production
+    tab. Driving the app's own window with posted mouse and key
+    messages: every tab switch works; Light Glass applies on click; a
+    drag on the opacity slider followed by two Right presses ended at
+    50 % (the value after the drag alone was not captured); dragging glow
+    reached 100 %; the opaque toggle works.
+  - Over a test backdrop placed behind the window, the blur level
+    changes at runtime: Frosted blurs what is behind, None shows it
+    crisp, Opaque hides it, for Dark Glass and Light Glass. Before the
+    fix Mica still showed the acrylic blur. After it the windows behind
+    no longer show, and the unfocused window sits on a neutral layer of
+    about RGB (34, 33, 33) under the tint, matching Windows' dark
+    inactive Mica fallback and distinct from Opaque. The active Mica
+    wallpaper tint was not observed.
+  - Between test runs the window was moved and both sliders were set to
+    20 % from outside the test script, presumably by hand; the last
+    captures show those values.
+  - Real screenshots and how they were taken:
+    `docs/design/screenshots/README.md`.
+  - The debug build logs `DXGI_ERROR_SDK_COMPONENT_MISSING` once: the
+    DirectX debug layer is not installed on this machine. Rendering is
+    unaffected.
+- Platforms verified / not verified: Windows 11 at 100 % scale only. CI
+  runs on pushes to `main` and on pull requests, so this branch has not
+  been compiled on Linux or macOS, and their rendering, blur and
+  transparency were not run or seen.
+- Known limitations / blockers:
+  - Settings are not persisted; the system reduce-transparency and
+    high-contrast settings are not followed yet (manual opaque mode only).
+  - The OS fixes the blur radius, so blur is three steps, not a slider.
+  - With blur None and a busy backdrop, text contrast drops. Text drawn
+    on the bare window tint (header, tabs, page headings) has no density
+    floor and loses contrast at low opacity over bright content. WCAG AA
+    was not measured. No icons, tooltips or visible focus rings yet.
+  - The slider has no pointer capture: a drag stops when the pointer
+    leaves the 22 px track, and a held button moving across the other
+    slider changes it.
+  - Production is layout only: placeholder canvases, sample data,
+    disabled transport buttons, no resizable or detachable panes.
+  - Not checked at 720p, 1440p, 4K or other DPI scales.
+- Commit / PR: `8e6f5d9`, `c4fb6ba`, `19d278f`, `2a63dfc`, merged into
+  `main` after review (no attribution in the commits; every screenshot
+  checked to show only the app and the test backdrop). From the merge
+  on, CI builds and tests the UI on Linux and macOS too; that proves
+  compilation, not rendering.
 
 ### 2026-12-12 — ADR-0011 CPU frame converter and the recording use case
 

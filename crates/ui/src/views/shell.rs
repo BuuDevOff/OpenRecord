@@ -1,0 +1,209 @@
+//! Root view: brand header, tab bar and the active tab.
+
+use std::fmt;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui::{
+    div, img, prelude::*, App, Context, FocusHandle, FontWeight, Image, ImageFormat, Render,
+    SharedString, Window, WindowBackgroundAppearance,
+};
+
+use super::{display, marketplace, production, settings};
+use crate::components::{tab_bar, OnChange};
+use crate::theme::ThemeSettings;
+use crate::tokens::{font_size, px, radius, spacing};
+
+const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
+
+/// Top-level tabs (TASK.md 11.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tab {
+    /// The production workspace.
+    Production,
+    /// Advanced configuration.
+    Settings,
+    /// Themes and appearance.
+    Display,
+    /// Plugins.
+    Marketplace,
+}
+
+impl Tab {
+    /// Every tab, in display order.
+    pub const ALL: [Self; 4] = [
+        Self::Production,
+        Self::Settings,
+        Self::Display,
+        Self::Marketplace,
+    ];
+
+    /// User-facing name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Production => "Production",
+            Self::Settings => "Settings",
+            Self::Display => "Display",
+            Self::Marketplace => "Marketplace",
+        }
+    }
+}
+
+/// The application shell. Owns the appearance settings and the active tab.
+pub struct Shell {
+    settings: ThemeSettings,
+    tab: Tab,
+    pub(super) opacity_focus: FocusHandle,
+    pub(super) glow_focus: FocusHandle,
+    logo: Arc<Image>,
+}
+
+impl fmt::Debug for Shell {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Shell")
+            .field("settings", &self.settings)
+            .field("tab", &self.tab)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Shell {
+    /// A shell showing the Production tab with `settings`.
+    pub fn new(settings: ThemeSettings, cx: &mut Context<'_, Self>) -> Self {
+        Self {
+            settings,
+            tab: Tab::Production,
+            opacity_focus: cx.focus_handle(),
+            glow_focus: cx.focus_handle(),
+            logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
+        }
+    }
+
+    /// Current appearance settings.
+    pub fn settings(&self) -> &ThemeSettings {
+        &self.settings
+    }
+
+    fn select_tab(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    /// Apply `change` to the settings and update the live window: the
+    /// backdrop changes immediately, colors on the next frame.
+    pub(super) fn update_settings(
+        &mut self,
+        change: impl FnOnce(&mut ThemeSettings),
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let before = self.settings.background_appearance();
+        change(&mut self.settings);
+        let after = self.settings.background_appearance();
+        if before != after {
+            // GPUI 0.3 on Windows applies Mica through the DWM system
+            // backdrop but leaves the accent policy that `Blurred` and
+            // `Transparent` install, which keeps the acrylic on top. `Opaque`
+            // clears that accent, so pass through it first.
+            if matches!(
+                after,
+                WindowBackgroundAppearance::MicaBackdrop
+                    | WindowBackgroundAppearance::MicaAltBackdrop
+            ) {
+                window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+            }
+            window.set_background_appearance(after);
+        }
+        cx.notify();
+    }
+
+    /// A component callback that applies `apply` to this shell's settings.
+    pub(super) fn settings_callback<T: 'static>(
+        cx: &mut Context<'_, Self>,
+        apply: impl Fn(&mut ThemeSettings, T) + 'static,
+    ) -> OnChange<T> {
+        let this = cx.entity().downgrade();
+        let apply = Rc::new(apply);
+        Rc::new(move |value: T, window: &mut Window, cx: &mut App| {
+            let apply = Rc::clone(&apply);
+            // The shell only goes away with its window; nothing to do then.
+            let _ = this.update(cx, |shell, cx| {
+                shell.update_settings(|settings| apply(settings, value), window, cx);
+            });
+        })
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let palette = self.settings.palette();
+        let labels: Vec<SharedString> = Tab::ALL.iter().map(|tab| tab.label().into()).collect();
+        let active = Tab::ALL
+            .iter()
+            .position(|tab| *tab == self.tab)
+            .unwrap_or_default();
+        let this = cx.entity().downgrade();
+        let on_tab: OnChange<usize> = Rc::new(move |index, _window, cx| {
+            let _ = this.update(cx, |shell, cx| shell.select_tab(Tab::ALL[index], cx));
+        });
+
+        let content = match self.tab {
+            Tab::Production => production::render(&palette),
+            Tab::Settings => settings::render(&palette),
+            Tab::Display => display::render(self, &palette, cx),
+            Tab::Marketplace => marketplace::render(&palette),
+        };
+
+        let header = div()
+            .flex()
+            .items_center()
+            .gap(px(spacing::L))
+            .px(px(spacing::L))
+            .pt(px(spacing::S))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(spacing::S))
+                    .child(img(Arc::clone(&self.logo)).size(px(26.0)))
+                    .child(
+                        div()
+                            .text_size(px(font_size::TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Open Record"),
+                    )
+                    .child(
+                        div()
+                            .px(px(6.0))
+                            .rounded(px(radius::SM))
+                            .border_1()
+                            .border_color(palette.border)
+                            .text_size(px(font_size::CAPTION))
+                            .text_color(palette.accent_text)
+                            .child("pre-alpha"),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(tab_bar(&labels, active, &palette, &on_tab));
+
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .bg(palette.window)
+            .border_1()
+            .border_color(palette.shared.glow)
+            .text_color(palette.text)
+            .text_size(px(font_size::BODY))
+            .child(header)
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .p(px(spacing::L))
+                    .child(content),
+            )
+    }
+}

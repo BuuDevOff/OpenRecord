@@ -1,20 +1,24 @@
 //! Open Record — UI layer (GPUI).
 //!
-//! This crate owns:
+//! The native application shell: the black and violet Glass UI
+//! (`docs/design/visual-direction.md`), design tokens, reusable
+//! components, and the Production, Settings, Display and Marketplace tabs.
 //!
-//! - All GPUI views (`impl Render`).
-//! - Design tokens (colors, typography, spacing) that will land alongside
-//!   the full workspace in `TASK.md` section 11.
-//! - The main window entry point [`run`], which the composition root in
-//!   `apps/desktop` calls after wiring application services.
-//!
-//! The event loop (`gpui_platform::application().run(...)`) is owned here
-//! because it has to drive the GPUI app. The composition root remains the
-//! only place where adapters are instantiated; this crate does not import
-//! any adapter crate.
+//! This crate owns the GPUI event loop ([`run`]), because GPUI has to drive
+//! the app. It depends on application ports and pure domain types only,
+//! never on adapter crates (ADR-0002, enforced by the architecture check).
+//! Nothing in the views is wired to the media pipeline yet: canvases are
+//! placeholders and transport controls are disabled.
 
 #![forbid(unsafe_code)]
+#![deny(missing_docs)]
 
-mod window;
+mod app;
+mod components;
+mod theme;
+mod tokens;
+mod views;
 
-pub use window::run;
+pub use app::run;
+pub use theme::{BlurLevel, Palette, Percent, ThemeKind, ThemeSettings, MIN_TEXT_PANEL_ALPHA};
+pub use views::{Shell, Tab};
