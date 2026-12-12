@@ -17,6 +17,8 @@
 pub mod bitstream;
 pub mod config;
 pub mod error;
+#[cfg(windows)]
+pub mod library;
 pub mod timing;
 
 /// Identifier of this backend.
