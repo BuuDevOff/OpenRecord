@@ -12,6 +12,7 @@
 //! open form and wipes the key typed into it. Tab and Shift+Tab move
 //! between the controls of the tab.
 
+mod accounts;
 mod category;
 mod destinations;
 mod page;
@@ -105,6 +106,7 @@ impl Render for SettingsView {
         });
         let page = match self.category {
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
+            SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             category => page::render(category, &palette).into_any_element(),
         };
         div()
