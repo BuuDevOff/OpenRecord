@@ -12,7 +12,7 @@ use openrecord_domain::ids::SceneItemId;
 use openrecord_domain::scene::Scene;
 
 use super::menus::MenuKind;
-use super::model::{can_drop_item, source_rows, step, RowKind, SourceRow};
+use super::model::{can_drop_item, removal_question_after, source_rows, step, RowKind, SourceRow};
 use super::scene_list::count_label;
 use super::widgets::{flag_button, streak, DragPreview, ICON, ROW_GAP, SOURCE_ROW_HEIGHT};
 use super::{Pane, Removal, RenameTarget, ScenesRail};
@@ -140,10 +140,9 @@ impl ScenesRail {
             .on_key_down(cx.listener(Self::on_tree_key));
         let cursor = self.selection.cursor();
         let removal_row = match &self.removal {
-            Some(Removal::Items(_, items)) => rows
-                .iter()
-                .find(|row| items.contains(&row.item))
-                .map(|row| (row.item, items.clone())),
+            Some(Removal::Items(_, items)) => {
+                removal_question_after(rows, items).map(|after| (after, items.clone()))
+            }
             _ => None,
         };
         for row in rows {

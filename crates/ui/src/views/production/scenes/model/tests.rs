@@ -458,8 +458,17 @@ fn removal_questions_name_what_goes() {
          Undo brings it back."
     );
     assert!(scene_removal_question("Overlay", 1).contains("1 other scene;"));
-    assert!(item_removal_question(&["Camera".into()]).starts_with("Remove “Camera”?"));
-    assert!(item_removal_question(&["A".into(), "B".into()]).starts_with("Remove 2 items?"));
+    let (service, scene, items) = scene_with(&["A", "B", "C"]);
+    let main = scene_of(&service, scene);
+    let question = |ids: &[SceneItemId]| item_removal_question(&service.snapshot(), &main, ids);
+    assert!(question(&items[..1]).starts_with("Remove “A”? A source"));
+    assert!(question(&items[..2]).starts_with("Remove 2 items?"));
+    let group = service.group_items(scene, &items[..2]).unwrap();
+    let main = scene_of(&service, scene);
+    let question = |ids: &[SceneItemId]| item_removal_question(&service.snapshot(), &main, ids);
+    assert!(question(&[group]).starts_with("Remove “Group” and the 2 items in it?"));
+    assert!(question(&[group, items[0]]).starts_with("Remove 2 items and 1 grouped item?"));
+    assert!(question(&[group, items[2]]).starts_with("Remove 2 items and 2 grouped items?"));
 }
 
 #[test]
@@ -476,4 +485,25 @@ fn refusals_read_as_sentences() {
         describe(&SceneError::IndexOutOfRange),
         "The position is outside the list."
     );
+}
+
+#[test]
+fn the_removal_question_follows_the_members_of_a_removed_group() {
+    let (service, scene, items) = scene_with(&["A", "B", "C"]);
+    let group = service.group_items(scene, &items[..2]).unwrap();
+    let snapshot = service.snapshot();
+    let main = snapshot.scene(scene).unwrap();
+    let open = source_rows(&snapshot, main, &HashSet::new(), &Selection::default());
+    // Front first: C, then the group with B and A.
+    assert_eq!(removal_question_after(&open, &[group]), Some(items[0]));
+    assert_eq!(removal_question_after(&open, &[items[2]]), Some(items[2]));
+    assert_eq!(removal_question_after(&open, &[items[1]]), Some(items[1]));
+    let collapsed = source_rows(
+        &snapshot,
+        main,
+        &HashSet::from([group]),
+        &Selection::default(),
+    );
+    assert_eq!(removal_question_after(&collapsed, &[group]), Some(group));
+    assert_eq!(removal_question_after(&open, &[]), None);
 }

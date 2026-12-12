@@ -122,6 +122,21 @@ pub struct SourceRow {
     pub selected: bool,
 }
 
+/// The row the question about removing `items` goes under: the last row
+/// of the first run of rows that would go, members of a removed group
+/// included, so the question never splits a group from its members.
+pub fn removal_question_after(rows: &[SourceRow], items: &[SceneItemId]) -> Option<SceneItemId> {
+    let goes = |row: &SourceRow| {
+        items.contains(&row.item) || row.group.is_some_and(|group| items.contains(&group))
+    };
+    let first = rows.iter().position(goes)?;
+    rows[first..]
+        .iter()
+        .take_while(|row| goes(row))
+        .last()
+        .map(|row| row.item)
+}
+
 /// The rows of the source tree of `scene`, front-most first, each group
 /// followed by its members (front-most first) unless it is `collapsed`.
 pub fn source_rows(
@@ -511,12 +526,34 @@ pub fn scene_removal_question(name: &str, hosts: usize) -> String {
 }
 
 /// The question asked before items are removed.
-pub fn item_removal_question(names: &[String]) -> String {
-    let what = match names {
-        [one] => format!("“{one}”"),
+pub fn item_removal_question(
+    collection: &SceneCollection,
+    scene: &Scene,
+    items: &[SceneItemId],
+) -> String {
+    let found: Vec<&SceneItem> = items.iter().filter_map(|id| scene.item(*id)).collect();
+    // A removed group takes its members with it.
+    let inside: usize = found
+        .iter()
+        .map(|item| {
+            item.members()
+                .iter()
+                .filter(|member| !items.contains(&member.id))
+                .count()
+        })
+        .sum();
+    let what = match found.as_slice() {
+        [one] => format!("“{}”", item_name(collection, one)),
         many => format!("{} items", many.len()),
     };
-    format!("Remove {what}? A source no other item uses goes too. Undo brings it back.")
+    let with = match (found.len(), inside) {
+        (_, 0) => String::new(),
+        (1, 1) => " and the item in it".to_owned(),
+        (1, count) => format!(" and the {count} items in it"),
+        (_, 1) => " and 1 grouped item".to_owned(),
+        (_, count) => format!(" and {count} grouped items"),
+    };
+    format!("Remove {what}{with}? A source no other item uses goes too. Undo brings it back.")
 }
 
 /// A refused edit, as the rail says it. Scene errors never carry user

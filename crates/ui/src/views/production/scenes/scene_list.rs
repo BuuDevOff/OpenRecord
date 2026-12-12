@@ -364,14 +364,8 @@ impl ScenesRail {
 
     /// The question for removing the selected items.
     pub(super) fn items_question(&self, items: &[openrecord_domain::ids::SceneItemId]) -> String {
-        let names: Vec<String> = self.active_scene().map_or_default(|scene| {
-            items
-                .iter()
-                .filter_map(|item| scene.item(*item))
-                .map(|item| super::model::item_name(&self.snapshot, item))
-                .collect()
-        });
-        item_removal_question(&names)
+        self.active_scene()
+            .map_or_default(|scene| item_removal_question(&self.snapshot, scene, items))
     }
 
     fn on_scene_list_key(
