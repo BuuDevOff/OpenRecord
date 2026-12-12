@@ -248,7 +248,7 @@ fn new_profile_id() -> String {
     format!("{:016x}", hasher.finish())
 }
 
-fn unix_seconds() -> u64 {
+pub(crate) fn unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs())
@@ -256,7 +256,7 @@ fn unix_seconds() -> u64 {
 
 /// Move the corrupt file `path` to a free `.corrupt-<seconds>[-n]` name
 /// next to it and return that name.
-fn set_aside(path: &Path, seconds: u64) -> io::Result<PathBuf> {
+pub(crate) fn set_aside(path: &Path, seconds: u64) -> io::Result<PathBuf> {
     let base = format!(".corrupt-{seconds}");
     for attempt in 0..1000_u32 {
         let suffix = if attempt == 0 {

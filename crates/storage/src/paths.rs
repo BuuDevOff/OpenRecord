@@ -10,6 +10,9 @@ pub const CONFIG_DIR_ENV: &str = "OPENRECORD_CONFIG_DIR";
 /// Name of the destination list inside [`config_dir`].
 pub const DESTINATIONS_FILE: &str = "destinations.json";
 
+/// Name of the preferences file inside [`config_dir`].
+pub const PREFERENCES_FILE: &str = "preferences.json";
+
 /// Name of Open Record's directory inside the per-user config directory.
 #[cfg(any(windows, target_os = "macos"))]
 const APP_DIR: &str = "OpenRecord";

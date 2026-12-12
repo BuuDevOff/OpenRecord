@@ -1,5 +1,5 @@
-//! In-memory stand-ins for the destination, credential, resource and
-//! virtual camera ports.
+//! In-memory stand-ins for the destination, credential, preferences,
+//! resource and virtual camera ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
@@ -14,6 +14,7 @@ use openrecord_media_core::VideoFrame;
 
 use crate::errors::ApplicationError;
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
+use crate::ports::preferences::{AppearancePreferences, PreferencesStore};
 use crate::ports::resources::{ResourceMonitor, ResourceSnapshot};
 use crate::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
 
@@ -89,6 +90,28 @@ impl CredentialStore for InMemoryCredentialStore {
             .lock()
             .map_err(|_| poisoned())?
             .retain(|(k, _)| *k != key);
+        Ok(())
+    }
+}
+
+/// Preferences kept in memory, lost when the process ends.
+#[derive(Debug, Default)]
+pub struct InMemoryPreferencesStore {
+    appearance: Mutex<Option<AppearancePreferences>>,
+}
+
+impl PreferencesStore for InMemoryPreferencesStore {
+    fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
+        Ok(*self.appearance.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_appearance(&self, appearance: AppearancePreferences) -> Result<(), ApplicationError> {
+        if !appearance.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "an appearance percentage is above 100".into(),
+            ));
+        }
+        *self.appearance.lock().map_err(|_| poisoned())? = Some(appearance);
         Ok(())
     }
 }
