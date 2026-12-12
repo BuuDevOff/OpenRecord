@@ -19,9 +19,58 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-**Pre-alpha scaffolding.** No runtime behavior yet.
+**Pre-alpha.** Headless only: one captured source can be recorded into a
+fragmented MP4 file (software AV1). The desktop window does not drive it
+yet.
 
 ## Entries
+
+### 2026-12-12 — ADR-0011 CPU frame converter and the recording use case
+
+- Task / milestone: `TASK.md` 2.1d.2a, 2.6c.1, 4.8a, 8.1a.
+- Implementation: `FrameConverter` port (replaces the unused
+  `CompositorPort` stub) and `CpuConverter` in `openrecord-compositor`
+  (BGRA/RGBA to I420/NV12, aspect fit, area-average scaling, BT.709 and
+  BT.601 limited range); `ConvertingVideoSession`, the mux loop and
+  `Recording::start` / `stop` in `openrecord-application`.
+- Tests and actual results: 8 converter tests (exact BT.709 values of
+  white, black and the primaries; BT.601 red; pillarbox; checkerboard
+  average; NV12 layout; RGBA order; refusals; placement of 3440×1440 and
+  1080×1920 on 1920×1080), 3 mux loop tests, and
+  `tests/tests/recording_pipeline.rs`: a synthetic 320×180 source
+  recorded through the whole use case into 160×90 AV1 fMP4, state
+  `Stopped`, 60 frames captured, encoded and written, 0 busy skips,
+  7,622 bytes, 2 fragments, 2 s (17.2 s in a debug build). Workspace:
+  101 tests pass, 1 ignored (the live WGC test); `clippy -D warnings`,
+  `fmt`, the architecture check and `cargo deny check` are clean.
+- Platforms verified / not verified: Windows locally; ffprobe is not
+  installed locally, so the decode check of this file runs on the Linux
+  CI runner only. CI result recorded with the next push.
+- Known limitations / blockers: one source, video only; CPU conversion on
+  the encode thread; variable frame rate with WGC (no canvas clock yet);
+  pause/resume is in the domain but not yet in the pipeline.
+- Commit / PR: this slice's commits.
+
+### 2026-12-12 — ADR-0010 fragmented MP4 muxer, decoded by ffprobe in CI
+
+- Task / milestone: `TASK.md` 7.5a, 7.8a.
+- Implementation: synchronous `MuxingPort` / `ContainerWriter` port;
+  `openrecord-muxing` writes fragmented MP4 (init segment on the first
+  keyframe, one `moof` + `mdat` per GOP, at most 2 s per fragment) with an
+  `av01` sample entry and an `av1C` record carrying the sequence header;
+  the Linux CI runner installs ffmpeg and requires ffprobe.
+- Tests and actual results: 14 tests in `openrecord-muxing`;
+  `tests/tests/av1_fmp4.rs` muxes 60 rav1e frames at 160×90 into 4,125
+  bytes, 2 fragments, 2 s (7.6 s debug). CI run on `f953534`: all three
+  OS jobs and cargo-deny green; on Ubuntu (ffmpeg 8.0.1,
+  `OPENRECORD_REQUIRE_FFPROBE=1`) ffprobe decodes the file: `av1`,
+  160×90, `30/1`, 60 frames read, duration 2.0 s.
+- Platforms verified / not verified: decode verified on Linux CI;
+  Windows and macOS runners write the file but skip the decode check.
+- Known limitations / blockers: one AV1 video track; no audio, H.264,
+  HEVC, Matroska, WebM or classic MP4 yet; a crash-truncation test is
+  still to come with section 8.
+- Commit / PR: `3a45dfc`, `9ed8f4a`, `f953534`.
 
 ### 2026-12-12 — ADR-0009 software AV1 encoder (rav1e)
 
@@ -445,11 +494,12 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Checkpoint for the next session
 
-Pick up here. State on 2026-12-12: ADR-0001 to ADR-0008 accepted. The
-GPUI window opens on Windows; the encoder and capture ports have
-fixtures, an encode loop and a headless harness; recording and
-streaming lifecycles are domain state machines; Windows display capture
-through WGC works on real hardware. `fmt`, `clippy -D warnings`, `test`,
+Pick up here. State on 2026-12-12: ADR-0001 to ADR-0011 accepted. The
+GPUI window opens on Windows; Windows display capture through WGC works
+on real hardware; rav1e encodes AV1 on every platform; the in-house
+fragmented MP4 muxer writes files that ffprobe decodes in CI; the
+recording use case wires capture, CPU conversion, encoding and muxing
+into a file with a clean start and stop. `fmt`, `clippy -D warnings`, `test`,
 the architecture check and `cargo-deny` are green on Windows, Linux and
 macOS CI, with third-party actions pinned to reviewed SHAs. Task IDs
 below refer to `TASK.md`.
@@ -467,13 +517,14 @@ below refer to `TASK.md`.
 
 ### Immediate next tasks (in dependency order)
 
-1. **2.1e — First encoder backend on Windows** (Media Foundation H.264,
-   hardware-accelerated where the driver exposes it), fed by the WGC
-   capture through the encode loop; needs an ADR and live evidence.
-2. **7.x — Fragmented MP4 muxer**, validated with `ffprobe` on the CI
-   Linux runner (ffmpeg is not installed locally).
-3. **8.x — Segmented recording and recovery journal.**
-4. **6.x — Audio capture (WASAPI) and the mixer core.**
+1. **8.1 — Live recording on Windows**: WGC display capture through the
+   recording use case into a file, with measured throughput.
+2. **8.2 — Crash resistance**: truncation test of fragmented files and a
+   durable recovery journal.
+3. **2.1e.2 — Media Foundation H.264** (hardware where the driver exposes
+   it), with an `avcC` sample entry in the muxer; needs an ADR.
+4. **6.x — Audio capture (WASAPI) and the mixer core**, then an audio
+   track in the muxer.
 5. **3.1b / 3.1c — Open the GPUI window on Linux and macOS** on real
    hardware or a desktop session; CI only proves they build and test.
 

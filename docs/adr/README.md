@@ -17,6 +17,8 @@ supersede an earlier one; we never edit history.
 | [0007](0007-media-clock-and-encode-loop.md) | Media clock, encode loop and pipeline threading | accepted |
 | [0008](0008-windows-display-capture.md) | Windows display capture with Windows.Graphics.Capture | accepted |
 | [0009](0009-software-av1-encoder.md) | Software AV1 encoder (rav1e) as the cross-platform fallback | accepted |
+| [0010](0010-fragmented-mp4-muxer.md) | Fragmented MP4 muxer written in-house | accepted |
+| [0011](0011-cpu-converter-and-recording-pipeline.md) | CPU frame converter and the recording pipeline | accepted |
 
 ## Writing a new ADR
 

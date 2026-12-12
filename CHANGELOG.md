@@ -17,7 +17,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
 - Cargo workspace layout with crate skeletons under `apps/` and `crates/`.
-- Initial Architecture Decision Records (ADR) index and ADRs 0001–0009.
+- Initial Architecture Decision Records (ADR) index and ADRs 0001–0011.
+- Recording use case (ADR-0011): `Recording::start` / `stop` wires
+  capture, frame conversion, encoding and muxing into a file on dedicated
+  encode and mux threads, driven by the domain recording lifecycle.
+- CPU frame converter (ADR-0011): BGRA/RGBA to I420/NV12 with aspect-fit
+  area-average scaling, BT.709 and BT.601 limited range. The
+  `FrameConverter` port replaces the unused `CompositorPort` stub.
+- Fragmented MP4 muxer for AV1 (ADR-0010), written in-house; the Linux CI
+  runner decodes its output with ffprobe.
 - Software AV1 encoder backed by rav1e (ADR-0009), the cross-platform
   fallback; encoders expose their codec configuration record.
 - Windows display capture through Windows.Graphics.Capture (ADR-0008):

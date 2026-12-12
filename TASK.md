@@ -43,6 +43,8 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 2.1d Media pipeline end to end: media clock, compositor, fan-out to muxers and outputs.
     - [x] 2.1d.1 Media clock, encode loop and threading model (ADR-0007).
     - [ ] 2.1d.2 Compositor and output fan-out to muxers and destinations.
+      - [x] 2.1d.2a One-source recording pipeline: CPU frame converter, encode thread, mux thread (ADR-0011).
+      - [ ] 2.1d.2b GPU scene compositor and fan-out to several muxers and destinations.
   - [ ] 2.1e Encoder integration (concrete hardware and software backends).
     - [x] 2.1e.1 Software AV1 backend with rav1e (ADR-0009).
     - [ ] 2.1e.2 Hardware backends (Media Foundation, NVENC, AMF, Quick Sync, VA-API, VideoToolbox).
@@ -60,7 +62,9 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Define domain entities, use cases, inbound/outbound ports, adapters and composition root; keep domain independent of GPUI and platform APIs.
   - [x] 2.6a Domain entities (identifiers, canvas, scene, source, audio track, recording session, destination), independent of GPUI and platform APIs; composition root in `apps/desktop`.
   - [x] 2.6b Outbound ports for capture (ADR-0006) and encoding (ADR-0005), each with a Null adapter.
-  - [ ] 2.6c Use cases (scene, recording and streaming services are placeholders) and the remaining ports: compositor, audio, muxing, streaming, recovery, storage, platform, plugins.
+  - [ ] 2.6c Use cases and the remaining ports.
+    - [x] 2.6c.1 Recording use case (one source into one file) with the frame converter and muxing ports (ADR-0010, ADR-0011).
+    - [ ] 2.6c.2 Scene and streaming use cases; audio, streaming, recovery, storage, platform and plugin ports.
 - [x] Define typed errors, cancellation, lifecycle state machines, resource ownership, bounded queues, backpressure and structured tracing.
   - [x] 2.7a Typed errors (`DomainError`, `ApplicationError`, `EncoderError`, `CaptureError`), bounded queues with an explicit backpressure policy (ADR-0006), structured tracing with `tracing`.
   - [x] 2.7b Cancellation, lifecycle state machines and resource-ownership rules.
@@ -104,6 +108,8 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 4.6b Zero-copy GPU texture interop (D3D11 shared textures, DMA-BUF, IOSurface/Metal).
 - [ ] Implement GPU compositor: transforms, crop, scale, rotation, opacity, blend, masks, chroma key, color correction and filtering.
 - [ ] Implement SDR/HDR negotiation, color spaces, transfer functions, tone mapping and pixel format conversion (NV12/P010 etc.).
+  - [x] 4.8a CPU BGRA/RGBA to I420/NV12 conversion, BT.709/BT.601 limited range, aspect-fit area-average scaling (ADR-0011).
+  - [ ] 4.8b HDR (P010, PQ/HLG), tone mapping, full range and GPU conversion.
 - [ ] Implement frame pacing, dropped-frame accounting, GPU device loss recovery and preview throttling.
 - [ ] Verify protected content is handled according to platform restrictions; do not bypass DRM or capture permissions.
 
@@ -138,12 +144,18 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes, B-frames and encoder latency controls.
 - [ ] Implement audio codecs AAC, Opus, FLAC and PCM where container permits.
 - [ ] Implement MP4/fMP4, MKV, WebM and MOV muxing with explicit codec/container compatibility matrix; reject invalid combinations.
+  - [x] 7.5a Fragmented MP4 with one AV1 video track, written in-house (ADR-0010).
+  - [ ] 7.5b Classic MP4, MKV, WebM and MOV; H.264/HEVC sample entries; audio tracks; codec/container compatibility matrix.
 - [ ] Implement independent recording/stream encoder profiles, shared encoded packets only for compatible destinations, bounded packet fan-out and timestamp validation.
 - [ ] Implement output lifecycle, flush, cancellation, reconnect and error propagation without blocking unrelated outputs.
 - [ ] Verify files with ffprobe and playback/decode tests, including seeking, duration, A/V sync and metadata.
+  - [x] 7.8a ffprobe decode check required on the Linux CI runner: codec, size, frame rate, every frame decoded, duration (ADR-0010).
+  - [ ] 7.8b Seeking, A/V sync, metadata and playback tests.
 
 ## 8. Recording and Smart Recovery
 - [ ] Implement recording start/pause/resume/stop, configurable naming, output directory, file splitting and independent canvas/track selection.
+  - [x] 8.1a Start and stop a one-source recording into a file through the domain lifecycle (ADR-0011).
+  - [ ] 8.1b Pause and resume in the pipeline, naming, output directory, file splitting, canvas and track selection.
 - [ ] Implement crash-resistant segmented or fragmented recording with keyframe-aligned checkpoints and durable recovery journal.
 - [ ] Implement configurable 15-second encoded packet recovery/replay buffer with explicit memory cap; do not retain raw frames unnecessarily.
 - [ ] Implement disk space monitoring, configurable thresholds and preallocated emergency reserve where filesystem supports it.
