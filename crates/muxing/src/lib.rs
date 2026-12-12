@@ -1,15 +1,18 @@
 //! Open Record — container muxing.
 //!
 //! Implements the port of [`openrecord_application::ports::muxing`]. Today
-//! it writes fragmented MP4 with one AV1 video track (ADR-0010); audio
-//! tracks, H.264/HEVC sample entries, Matroska and WebM come later.
+//! it writes fragmented MP4 with one video track: AV1 (ADR-0010), H.264
+//! or HEVC (ADR-0018). Audio tracks, Matroska and WebM come later.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod annexb;
 mod av1;
+mod avc;
 mod boxes;
 mod fmp4;
+mod hevc;
 mod scan;
 
 use std::time::Duration;
