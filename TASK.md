@@ -179,6 +179,14 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Verify files with ffprobe and playback/decode tests, including seeking, duration, A/V sync and metadata.
   - [x] 7.8a ffprobe decode check required on the Linux CI runner: codec, size, frame rate, every frame decoded, duration (ADR-0010).
   - [ ] 7.8b Seeking, A/V sync, metadata and playback tests.
+- [ ] Virtual camera output: the program output exposed as a webcam other applications can open (owner request, 2026-12-12; ADR-0016).
+  - [x] 7.9a Frame ring protocol v1 between the app and the camera source: a seqlock over shared memory, reader and writer heartbeats, a format request and a security descriptor builder. Evidence: ring, feed and security unit tests; in-process, Windows accepts the production SDDL, a listed user opens the ring and an unlisted SID is denied (same session only).
+  - [x] 7.9b Windows media source DLL (class factory, IMFActivate, IMFMediaSourceEx, IKsControl, IMFGetService, IMFMediaStream2, 12 media types, pacing thread, Stop/Shutdown, DllCanUnloadNow), verified in-process only: the test loads the DLL and drives it without registration.
+  - [x] 7.9c App-side Windows backend with honest status (Unsupported, NotInstalled, Ready, Running), a non-blocking status read, start and stop through a control thread (Session lifetime, CurrentUser access), and BGRA/RGBA/NV12/I420 to NV12/YUY2 conversion; tested with fakes. A real MFCreateVirtualCamera call has never been made; this machine reports NotInstalled.
+  - [ ] 7.9d Owner installation (install.ps1 as administrator) and verification that Frame Server loads the DLL and the camera appears in applications (Camera app, Teams, browsers), per the ADR-0016 owner's test plan.
+  - [ ] 7.9e Linux v4l2loopback backend: the code exists, compiled on CI only, never run against a device.
+  - [ ] 7.9f macOS virtual camera (Camera Extension; needs an app bundle, entitlements and signing).
+  - [ ] 7.9g Feed the virtual camera from the program output once the scene compositor is wired.
 
 ## 8. Recording and Smart Recovery
 - [ ] Implement recording start/pause/resume/stop, configurable naming, output directory, file splitting and independent canvas/track selection.

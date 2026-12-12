@@ -30,6 +30,57 @@ channels; it does not drive the recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Virtual camera (ADR-0016, proposed)
+
+- Task / milestone: new `TASK.md` §7 item "Virtual camera output" (owner
+  request): 7.9a, 7.9b and 7.9c checked on in-process evidence; 7.9d to
+  7.9g open.
+- Implementation:
+  - `crates/virtual-camera`: the shared frame-ring protocol v1 (a
+    seqlock over shared memory, heartbeats, format request, security
+    descriptor builder), a Windows 11 backend that creates a
+    Session-lifetime, CurrentUser Media Foundation virtual camera from a
+    control thread (no administrator rights at run time), frame
+    conversion to NV12/YUY2 with a drop-newest worker, and a Linux
+    v4l2loopback writer. Status is honest: Unsupported, NotInstalled
+    (read-only registry check), Ready, Running; `start` cannot reach
+    Media Foundation unless the status is Ready.
+  - `crates/virtual-camera-source`: the Frame Server custom media source
+    DLL (two exports, static CRT in release), placeholder frames when the
+    app is not feeding it. The ring lives in `Global\` and is created by
+    the source inside Frame Server, so the app only opens it.
+  - `tools/virtual-camera`: install, uninstall and status scripts for
+    the owner, to run as administrator; never run by the track.
+  - Review fixes: Shutdown under the source lock (no pacing thread left
+    behind by a racing Start); test rings refused under service accounts;
+    a non-blocking `status()`; overflow-checked frame sizes.
+  - The desktop app wires `platform_virtual_camera()` into `UiServices`,
+    so the Production camera control now reflects the real status.
+- Tests and actual results: on the track at `a84b2e2`, 232 passed, 0
+  failed, 3 ignored; the in-process test loaded the DLL without
+  registration and delivered all 12 formats (placeholder spacing 33.36 ms
+  at 30 fps, debug and release DLLs); `dumpbin` shows two exports and no
+  VCRUNTIME140 dependency; the status example prints "not installed" on
+  this machine. One in-process failure was seen once in a follow-up run
+  (panic text not captured); the racy request-limit check was rewritten.
+  Stress: 0 of 48 failures at 16 parallel copies, 6 of 128 at 64 copies
+  on 16 threads (all on the 1280x720 YUY2 60 fps spacing check). After
+  the merge on `main` (`a6d07c4`): fmt, clippy `-D warnings`, `cargo test
+  --workspace` (416 passed, 0 failed), architecture check (20 crates) and
+  `cargo deny check` clean.
+- Platforms verified / not verified: Windows 11 x64, in-process only.
+  Not verified: Frame Server loading the DLL, the camera in any
+  application, the production `Global\` ring in Session 0, the install
+  and uninstall scripts, the pacing thread's implicit MTA inside Frame
+  Server, Linux v4l2loopback on a device, ARM64 Windows and N editions.
+  macOS is unsupported for now.
+- Known limitations / blockers: the owner must install the source as
+  administrator and run the ADR-0016 test plan; nothing feeds the camera
+  until the scene compositor is wired; release builds print an LNK4104
+  linker warning for the two exports.
+- Commit / PR: `06ee2f4`..`a84b2e2` on `track/virtual-camera`, merged in
+  `a6d07c4`, and this entry's commit.
+
 ### 2026-12-12 — Resource monitor: CPU, memory, GPU and VRAM (ADR-0015)
 
 - Task / milestone: `TASK.md` §13 item 1, CPU/RAM/GPU/VRAM part: 13.1a
