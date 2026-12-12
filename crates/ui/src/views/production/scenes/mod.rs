@@ -8,7 +8,8 @@
 //! service reports a change, whoever made it.
 //!
 //! What the rail shows is the scene model only: no source is captured
-//! or drawn until the scene compositor is wired, and the rail says so.
+//! or drawn until the scene compositor is wired. The rail's Add menu says
+//! so, and the stage says the compositor is not wired.
 //!
 //! [`SceneService`]: openrecord_application::services::scene::SceneService
 
