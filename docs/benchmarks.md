@@ -113,6 +113,35 @@ was not measured. The spread between p95 and the maximum is scheduling, not work
 it is not reproducible from run to run. Not measured: a real device
 backend, the mixer thread at its real priority, and taps.
 
+### AAC encode cost per 10 ms block (ADR-0022)
+
+AMD Ryzen 7 7800X3D, Windows 11 Pro 10.0.26300, rustc 1.100.1, release
+build, 2026-12-12. Reproduce with
+`cargo test --release -p openrecord-audio-codecs --test bench_aac -- --ignored --nocapture`.
+
+The Media Foundation AAC-LC encoder (`MfAacEncoder`) encodes 60 s of
+synthetic audio (a tone per channel plus low noise) fed in 480-frame
+engine blocks, as a recording feeds it; each row times `feed` + `drain`
+per block. The encoder emits a packet every 1024 samples, so about one
+block in two does the coding work: the median is mostly buffering and
+the p95 is the cost of a block that codes a frame. The last row runs
+six stereo encoders one after the other on the same thread (a recording
+runs each on its own thread). Three runs; the third as printed:
+
+| setting | min µs | median µs | p95 µs | max µs | mean µs | % of real time | packets | bytes/s |
+|---|---|---|---|---|---|---|---|---|
+| 1 ch, 96 kbit/s | 1.8 | 2.6 | 58.2 | 1126.8 | 26.7 | 0.267 % | 2813 | 12004 |
+| 2 ch, 160 kbit/s | 3.1 | 4.8 | 148.1 | 1229.9 | 65.0 | 0.650 % | 2813 | 20008 |
+| 6 ch, 768 kbit/s | 8.6 | 12.0 | 367.8 | 1245.8 | 162.4 | 1.624 % | 2813 | 96025 |
+| 6 × 2 ch, 160 kbit/s | 19.2 | 35.2 | 792.9 | 7304.1 | 332.9 | 3.329 % | 16878 | 120046 |
+
+Across the three runs the share of real time was 0.263 to 0.269 % (mono),
+0.649 to 0.664 % (stereo), 1.622 to 1.633 % (5.1) and 3.33 to 3.49 % (six
+stereo tracks). The output rate matches the requested bitrate (20,008
+bytes/s for 160 kbit/s). Not measured: the first-frame start-up cost of
+an encoder (it is opened before the recording starts), other CPUs, and
+the encoder under the load of a running capture.
+
 ## Metrics
 
 - Process CPU percent (per-core and total), RSS / working set, GPU
