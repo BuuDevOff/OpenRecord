@@ -29,7 +29,7 @@ mod system;
 mod token;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
@@ -250,6 +250,10 @@ pub struct WindowsVirtualCamera<E = SystemEnvironment, M = SystemMf> {
     os: OnceLock<Result<(), String>>,
     installation: Mutex<Option<(Instant, Result<(), String>)>>,
     running: Mutex<Option<Running>>,
+    /// Whether `running` holds a camera. Written under the `running` lock,
+    /// read without it, so that `status` never waits for a `start` or
+    /// `stop` inside Media Foundation.
+    active: AtomicBool,
     gpu_warned: AtomicBool,
 }
 
@@ -273,6 +277,7 @@ impl<E: Environment, M: MfApi> WindowsVirtualCamera<E, M> {
             os: OnceLock::new(),
             installation: Mutex::new(None),
             running: Mutex::new(None),
+            active: AtomicBool::new(false),
             gpu_warned: AtomicBool::new(false),
         }
     }
@@ -374,10 +379,14 @@ impl<E: Environment, M: MfApi> WindowsVirtualCamera<E, M> {
 }
 
 impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> {
+    /// Never waits for a `start` or `stop` inside Media Foundation: while
+    /// `start` runs the status is still the stopped one, and `stop` reports
+    /// the camera stopped from its beginning.
     fn status(&self) -> VirtualCameraStatus {
-        match self.running() {
-            Ok(running) if running.is_some() => VirtualCameraStatus::Running,
-            _ => self.status_when_stopped(false),
+        if self.active.load(Ordering::Acquire) {
+            VirtualCameraStatus::Running
+        } else {
+            self.status_when_stopped(false)
         }
     }
 
@@ -422,12 +431,17 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
             link,
             worker,
         });
+        self.active.store(true, Ordering::Release);
         info!("virtual camera started");
         Ok(())
     }
 
     fn stop(&self) -> Result<(), ApplicationError> {
-        let running = self.running()?.take();
+        let running = {
+            let mut running = self.running()?;
+            self.active.store(false, Ordering::Release);
+            running.take()
+        };
         running.map_or(Ok(()), Self::shut_down)
     }
 

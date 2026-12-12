@@ -70,6 +70,12 @@ struct FakeMf {
     available: Result<(), String>,
     fail_start: Option<String>,
     calls: Arc<Calls>,
+    /// When set, `start_camera` reports that it was entered on the first
+    /// channel and waits on the second, like a slow Media Foundation.
+    gate: Option<(
+        crossbeam_channel::Sender<()>,
+        crossbeam_channel::Receiver<()>,
+    )>,
 }
 
 impl FakeMf {
@@ -78,6 +84,7 @@ impl FakeMf {
             available: Ok(()),
             fail_start: None,
             calls: Arc::default(),
+            gate: None,
         }
     }
 }
@@ -103,6 +110,10 @@ impl MfApi for FakeMf {
     ) -> Result<Box<dyn CameraSession>, ApplicationError> {
         assert_eq!(request.friendly_name, "Open Record");
         assert_eq!(request.source_clsid, ids::SOURCE_CLSID);
+        if let Some((entered, release)) = &self.gate {
+            entered.send(()).unwrap();
+            release.recv().unwrap();
+        }
         if let Some(error) = &self.fail_start {
             return Err(ApplicationError::Adapter(error.clone()));
         }
@@ -251,6 +262,37 @@ fn start_and_stop_drive_the_session() {
     camera.start().unwrap();
     drop(camera);
     assert_eq!(calls.shut_down.load(Ordering::SeqCst), 2, "Drop shuts down");
+}
+
+#[test]
+fn status_does_not_wait_for_a_start_inside_media_foundation() {
+    let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);
+    let (release_tx, release_rx) = crossbeam_channel::bounded(1);
+    let mf = FakeMf {
+        gate: Some((entered_tx, release_rx)),
+        ..FakeMf::working()
+    };
+    let camera = Arc::new(camera(FakeEnvironment::ready(), mf));
+    let starter = {
+        let camera = Arc::clone(&camera);
+        std::thread::spawn(move || camera.start())
+    };
+    entered_rx.recv().unwrap();
+    // start() holds the state lock and is "inside Media Foundation": the
+    // status is answered from another thread without waiting for it.
+    let (status_tx, status_rx) = crossbeam_channel::bounded(1);
+    let asker = {
+        let camera = Arc::clone(&camera);
+        std::thread::spawn(move || status_tx.send(camera.status()).unwrap())
+    };
+    let status = status_rx.recv_timeout(Duration::from_secs(5));
+    release_tx.send(()).unwrap();
+    assert_eq!(status, Ok(VirtualCameraStatus::Ready));
+    starter.join().unwrap().unwrap();
+    asker.join().unwrap();
+    assert_eq!(camera.status(), VirtualCameraStatus::Running);
+    camera.stop().unwrap();
+    assert_eq!(camera.status(), VirtualCameraStatus::Ready);
 }
 
 #[test]
