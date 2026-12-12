@@ -23,6 +23,50 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — ADR-0008 Windows display capture (WGC), verified live
+
+- Task / milestone: `TASK.md` 4.1a, 4.5a, 4.6a; also 14.2b (actions
+  pinned), 2.7 (state machines) and the capture crate split, committed
+  in the same series.
+- Implementation:
+  - `crates/capture/src/windows/`: GDI display enumeration, Direct3D 11
+    device and staging readback (`GpuContext`), WGC session with a
+    free-threaded frame pool, cursor toggle, `MinUpdateInterval`, resize
+    handling, `Closed` → `SourceClosed`, device removal → `DeviceLost`,
+    QPC timestamps mapped onto the media clock, drop-newest queue shared
+    with the fixtures. `WindowsCapturePort` implements `VideoCapturePort`.
+  - `unsafe` is denied crate-wide and allowed only in the `windows`
+    module, where `clippy::undocumented_unsafe_blocks` requires a
+    `SAFETY` comment on every block.
+  - `ColorSpace::SRGB` and `TransferFunction::Srgb` added to media-core.
+  - Dependency: `windows = "0.101"` (Microsoft, MIT OR Apache-2.0),
+    Windows only; recorded in `NOTICE`.
+- Tests and actual results:
+  - Live test `crates/capture/tests/wgc_live.rs` (`#[ignore]`, run with
+    `--ignored --nocapture`) on Windows 11 10.0.26300, RTX 3090 Ti:
+    three displays enumerated (3440×1440 @ 100 Hz primary, 1080×1920 @
+    75 Hz, 1920×1080 @ 60 Hz); 118 frames in 3 s, 0 dropped; BGRA
+    3440×1440, stride 13 824 B; 226 distinct colors in a 1/997 pixel
+    sample; timestamps monotonic, media-clock span 3.0007 s.
+  - Readback: debug mean 6.76 ms / max 8.66 ms; release mean 5.48 ms /
+    max 17.46 ms per 19.9 MB frame.
+  - Workspace: `cargo fmt --check`, `cargo clippy --workspace
+    --all-targets -- -D warnings`, `cargo test --workspace` (68 passed,
+    0 failed, 1 ignored), architecture check and `cargo deny check`
+    clean.
+  - CI on `6d05ca4` (pinned actions): Windows, Ubuntu, macOS and
+    cargo-deny green.
+- Platforms verified / not verified: live capture verified on Windows
+  only. The live test is not run in CI (needs an interactive desktop).
+- Known limitations / blockers:
+  - Window capture, game capture, DXGI fallback, HDR formats, region
+    cropping and zero-copy GPU frames are not implemented.
+  - Resize and source loss are implemented but were not exercised (no
+    display was resized or unplugged during the run).
+  - WGC delivers frames only when content changes; the compositor must
+    repeat the latest frame to keep a constant output rate.
+- Commit / PR: see `main` for `feat(capture): Windows display capture`.
+
 ### 2026-12-12 — ADR-0007 media clock, encode loop and headless harness
 
 - Task / milestone: `TASK.md` 2.8c, 2.9b, 2.9c, 2.7b.1, 2.1d.1.
@@ -381,11 +425,14 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Checkpoint for the next session
 
-Pick up here. State on 2026-12-12: ADR-0001 to ADR-0006 accepted; GPUI
-window opens on Windows; encoder and capture ports with Null fixtures;
-architecture boundaries checked by `xtask`. `fmt`, `clippy -D warnings`,
-`test`, the architecture check and `cargo-deny` are green on Windows,
-Linux and macOS CI. Task IDs below refer to `TASK.md`.
+Pick up here. State on 2026-12-12: ADR-0001 to ADR-0008 accepted. The
+GPUI window opens on Windows; the encoder and capture ports have
+fixtures, an encode loop and a headless harness; recording and
+streaming lifecycles are domain state machines; Windows display capture
+through WGC works on real hardware. `fmt`, `clippy -D warnings`, `test`,
+the architecture check and `cargo-deny` are green on Windows, Linux and
+macOS CI, with third-party actions pinned to reviewed SHAs. Task IDs
+below refer to `TASK.md`.
 
 ### Decision items awaiting the owner
 
@@ -400,13 +447,14 @@ Linux and macOS CI. Task IDs below refer to `TASK.md`.
 
 ### Immediate next tasks (in dependency order)
 
-1. **14.2b — Pin third-party actions** (`actions/checkout`,
-   `actions/cache`, `dtolnay/rust-toolchain`) to reviewed commit SHAs.
-2. **2.7b.2 — Lifecycle state machines** for recording and streaming.
-3. **First real backends.** Windows capture (WGC/DXGI) and a first
-   encoder backend (2.1e), each with its own ADR and real-hardware
-   evidence.
-4. **3.1b / 3.1c — Open the GPUI window on Linux and macOS** on real
+1. **2.1e — First encoder backend on Windows** (Media Foundation H.264,
+   hardware-accelerated where the driver exposes it), fed by the WGC
+   capture through the encode loop; needs an ADR and live evidence.
+2. **7.x — Fragmented MP4 muxer**, validated with `ffprobe` on the CI
+   Linux runner (ffmpeg is not installed locally).
+3. **8.x — Segmented recording and recovery journal.**
+4. **6.x — Audio capture (WASAPI) and the mixer core.**
+5. **3.1b / 3.1c — Open the GPUI window on Linux and macOS** on real
    hardware or a desktop session; CI only proves they build and test.
 
 ### Known blockers to resume safely

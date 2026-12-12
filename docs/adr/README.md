@@ -15,6 +15,7 @@ supersede an earlier one; we never edit history.
 | [0005](0005-encoder-abstraction.md)  | Encoder abstraction                      | accepted |
 | [0006](0006-capture-abstraction.md)  | Capture abstraction                      | accepted |
 | [0007](0007-media-clock-and-encode-loop.md) | Media clock, encode loop and pipeline threading | accepted |
+| [0008](0008-windows-display-capture.md) | Windows display capture with Windows.Graphics.Capture | accepted |
 
 ## Writing a new ADR
 

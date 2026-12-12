@@ -85,11 +85,20 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 4. Capture and GPU pipeline
 - [ ] Windows: monitor/window capture via WGC/DXGI; game capture adapter with explicit permissions and compatibility testing.
+  - [x] 4.1a Display capture via WGC, verified live on Windows 11 with three displays (ADR-0008).
+  - [ ] 4.1b Window capture via WGC.
+  - [ ] 4.1c Game capture adapter with explicit permissions and compatibility testing.
+  - [ ] 4.1d DXGI Desktop Duplication fallback.
 - [ ] Linux: PipeWire + xdg-desktop-portal for Wayland; X11 capture fallback; document compositor restrictions.
 - [ ] macOS: ScreenCaptureKit, permission handling and supported audio capture; document OS minimum versions.
 - [ ] Implement camera/capture card enumeration, format negotiation, hotplug and reconnect (Media Foundation, V4L2, AVFoundation or reviewed alternatives).
 - [ ] Implement cursor capture, region cropping, multi-monitor capture, resize and source loss handling.
+  - [x] 4.5a Windows: cursor capture toggle and multi-monitor enumeration with physical resolution and refresh rate (ADR-0008).
+  - [ ] 4.5b Windows: resize and source-loss handling are implemented but not yet exercised by a live test.
+  - [ ] 4.5c Region cropping; Linux and macOS equivalents.
 - [ ] Implement shared GPU textures and native interop (D3D, DMA-BUF, IOSurface/Metal as applicable); measure copies and use bounded CPU fallback.
+  - [x] 4.6a Windows bounded CPU fallback with measured copy cost: 5.5 ms mean per 3440×1440 frame in release (ADR-0008).
+  - [ ] 4.6b Zero-copy GPU texture interop (D3D11 shared textures, DMA-BUF, IOSurface/Metal).
 - [ ] Implement GPU compositor: transforms, crop, scale, rotation, opacity, blend, masks, chroma key, color correction and filtering.
 - [ ] Implement SDR/HDR negotiation, color spaces, transfer functions, tone mapping and pixel format conversion (NV12/P010 etc.).
 - [ ] Implement frame pacing, dropped-frame accounting, GPU device loss recovery and preview throttling.
@@ -189,9 +198,9 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Configure rustfmt, Clippy, cargo test, cargo-nextest where suitable, cargo-deny, cargo-audit and reproducible dependency lockfile.
   - [x] 14.1a rustfmt, Clippy (`-D warnings`), `cargo test`, cargo-deny and the committed `Cargo.lock` run in CI.
   - [ ] 14.1b cargo-audit (cargo-deny already checks RustSec advisories) and cargo-nextest once the suite warrants it.
-- [ ] Build GitHub Actions matrix for Windows, Linux and macOS; cache builds safely and pin third-party actions to reviewed SHAs.
+- [x] Build GitHub Actions matrix for Windows, Linux and macOS; cache builds safely and pin third-party actions to reviewed SHAs.
   - [x] 14.2a Windows, Linux and macOS matrix with a cargo cache; green on `main`.
-  - [ ] 14.2b Pin third-party actions to reviewed commit SHAs.
+  - [x] 14.2b Third-party actions pinned to reviewed commit SHAs, checkouts without persisted credentials, cargo-deny version pinned; green on `6d05ca4`.
 - [ ] Add domain unit tests, adapter contract tests, integration tests, property tests, UI smoke tests and media golden tests.
 - [ ] Add GPU/audio hardware test plan; distinguish mocked CI tests from real hardware tests.
 - [ ] Add long-duration soak tests, resource leak tests, multi-output failure isolation, recovery fault injection and upgrade/migration tests.

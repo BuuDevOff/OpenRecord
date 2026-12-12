@@ -17,7 +17,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
 - Cargo workspace layout with crate skeletons under `apps/` and `crates/`.
-- Initial Architecture Decision Records (ADR) index and ADRs 0001–0007.
+- Initial Architecture Decision Records (ADR) index and ADRs 0001–0008.
+- Windows display capture through Windows.Graphics.Capture (ADR-0008):
+  display enumeration, CPU readback with measured cost, media-clock
+  timestamps, resize and source-loss events. Verified live on three
+  displays.
+- Recording and streaming-destination lifecycle state machines in the
+  domain, with bounded exponential reconnection backoff.
+- Third-party CI actions pinned to reviewed commit SHAs.
 - ADR-0007: media clock (`MediaClock`, system and manual clocks, exact
   timestamp rescaling, frame-rate helpers), cancellation tokens, the
   encode loop (no packet dropping, busy retry, graceful and abort
