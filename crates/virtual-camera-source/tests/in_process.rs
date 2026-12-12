@@ -21,6 +21,7 @@
 
 use std::ffi::c_void;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU64;
 use std::time::{Duration, Instant, SystemTime};
 
 use openrecord_virtual_camera::shared::formats::{Fourcc, MediaFormat, MEDIA_FORMATS};
@@ -28,7 +29,7 @@ use openrecord_virtual_camera::shared::ids::{
     SOURCE_CLSID_U128, TEST_RING_ATTRIBUTE_U128, TEST_RING_PREFIX,
 };
 use openrecord_virtual_camera::shared::placeholder;
-use openrecord_virtual_camera::shared::ring::{counter_to_100ns, Layout, RingWriter};
+use openrecord_virtual_camera::shared::ring::{counter_to_100ns, initialize, Layout, RingWriter};
 use openrecord_virtual_camera::shared::security::ring_sddl;
 use openrecord_virtual_camera::windows::RingMapping;
 use windows::core::{s, Interface, BOOL, GUID, HRESULT, HSTRING, PCSTR, PWSTR};
@@ -65,8 +66,8 @@ use windows::Win32::System::LibraryLoader::{
     LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 use windows::Win32::System::Memory::{
-    CreateFileMappingW, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile, FILE_MAP_READ,
-    FILE_MAP_WRITE, PAGE_READWRITE,
+    CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_READ, FILE_MAP_WRITE,
+    PAGE_READWRITE, SEC_COMMIT,
 };
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -126,19 +127,28 @@ struct Harness {
 }
 
 impl Harness {
-    fn load() -> Result<Self, String> {
-        let path = dll_path().ok_or("the camera source DLL was not found")?;
-        println!("camera source DLL: {}", path.display());
-        let mfplat = unsafe {
+    /// `None`, after printing `SKIPPED`, only when Media Foundation is
+    /// absent (Windows N editions without the Media Feature Pack). A
+    /// missing or broken DLL fails the test.
+    fn load() -> Option<Self> {
+        let mfplat = match unsafe {
             LoadLibraryExW(
                 &HSTRING::from("mfplat.dll"),
                 None,
                 LOAD_LIBRARY_SEARCH_SYSTEM32,
             )
-        }
-        .map_err(|error| format!("mfplat.dll cannot be loaded: {error}"))?;
-        let startup = proc_address(mfplat, s!("MFStartup")).ok_or("no MFStartup")?;
-        let shutdown = proc_address(mfplat, s!("MFShutdown")).ok_or("no MFShutdown")?;
+        } {
+            Ok(mfplat) => mfplat,
+            Err(error) => {
+                println!("SKIPPED: mfplat.dll cannot be loaded ({error})");
+                return None;
+            }
+        };
+        let startup = proc_address(mfplat, s!("MFStartup")).expect("MFStartup");
+        let shutdown = proc_address(mfplat, s!("MFShutdown")).expect("MFShutdown");
+        let path = dll_path()
+            .expect("the camera source DLL was built (OPENRECORD_CAMERA_SOURCE_DLL overrides)");
+        println!("camera source DLL: {}", path.display());
         let module = unsafe {
             LoadLibraryExW(
                 &HSTRING::from(path.as_os_str()),
@@ -146,11 +156,11 @@ impl Harness {
                 LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
             )
         }
-        .map_err(|error| format!("{} cannot be loaded: {error}", path.display()))?;
+        .unwrap_or_else(|error| panic!("{} cannot be loaded: {error}", path.display()));
         let get_class_object =
-            proc_address(module, s!("DllGetClassObject")).ok_or("no DllGetClassObject")?;
+            proc_address(module, s!("DllGetClassObject")).expect("DllGetClassObject export");
         let can_unload_now =
-            proc_address(module, s!("DllCanUnloadNow")).ok_or("no DllCanUnloadNow")?;
+            proc_address(module, s!("DllCanUnloadNow")).expect("DllCanUnloadNow export");
         let (startup, mf_shutdown, get_class_object, can_unload_now) = unsafe {
             (
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, StartupFn>(startup),
@@ -165,11 +175,11 @@ impl Harness {
         };
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
             .ok()
-            .map_err(|error| format!("CoInitializeEx: {error}"))?;
+            .expect("CoInitializeEx");
         unsafe { startup(MF_VERSION, MFSTARTUP_LITE) }
             .ok()
-            .map_err(|error| format!("MFStartup: {error}"))?;
-        Ok(Self {
+            .expect("MFStartup");
+        Some(Self {
             module,
             get_class_object,
             can_unload_now,
@@ -316,12 +326,8 @@ fn request(stream: &IMFMediaStream2) -> IMFSample {
 
 #[test]
 fn the_media_source_runs_in_process() {
-    let harness = match Harness::load() {
-        Ok(harness) => harness,
-        Err(reason) => {
-            println!("SKIPPED: {reason}");
-            return;
-        }
+    let Some(harness) = Harness::load() else {
+        return;
     };
     let clsid = GUID::from_u128(SOURCE_CLSID_U128);
     let ring_name = format!("{TEST_RING_PREFIX}inproc.{}", std::process::id());
@@ -605,6 +611,38 @@ fn the_media_source_runs_in_process() {
     assert!(sample_bytes(&sample) == frame, "the published YUY2 frame");
     drop(sample);
 
+    // Every advertised format carries the writer's frame byte for byte
+    // (which checks the plane layout of Media Foundation's 2D buffers),
+    // with the format's frame duration.
+    for (index, format) in MEDIA_FORMATS.iter().enumerate() {
+        unsafe { source.Stop() }.unwrap();
+        expect_event(&stream_events, MEStreamStopped.0);
+        expect_event(&source_events, MESourceStopped.0);
+        select_type(&descriptor, format);
+        unsafe { source.Start(&descriptor, &GUID::zeroed(), &raw const empty) }.unwrap();
+        expect_event(&source_events, MESourceStarted.0);
+        drop(unknown_value(&expect_event(
+            &source_events,
+            MEUpdatedStream.0,
+        )));
+        expect_event(&stream_events, MEStreamStarted.0);
+        assert_eq!(writer.requested_format(&MEDIA_FORMATS), Some(*format));
+        writer.heartbeat(now_100ns());
+        let frame = pattern(format, index as u8 + 3);
+        writer.publish(format, &frame, now_100ns()).unwrap();
+        let sample = request(&stream);
+        assert_eq!(
+            unsafe { sample.GetSampleDuration() }.unwrap(),
+            format.frame_interval().unwrap() as i64,
+            "{format:?}"
+        );
+        assert!(sample_bytes(&sample) == frame, "{format:?}");
+    }
+    println!(
+        "all {} formats delivered the published frame",
+        MEDIA_FORMATS.len()
+    );
+
     // Shutdown: every call now fails with MF_E_SHUTDOWN.
     unsafe {
         source.Shutdown().unwrap();
@@ -655,60 +693,87 @@ fn the_media_source_runs_in_process() {
     }
 }
 
-/// The ring's production security descriptor, as the source builds it,
-/// is accepted by Windows, and lets an allowed user at medium integrity
-/// open the section for reading and writing, as Open Record does. Uses a
-/// `Local\` name because creating a `Global\` section needs a privilege
-/// this test does not have.
-#[test]
-fn the_ring_security_descriptor_admits_the_allowed_user() {
-    let sid = current_user_sid();
-    let sddl = ring_sddl(&[sid.as_str()]).unwrap();
-    println!("ring SDDL: {sddl}");
+/// A section named `name` of `bytes`, created with the descriptor
+/// `sddl` as the source creates the production ring.
+fn create_section(name: &str, sddl: &str, bytes: usize) -> windows::core::Result<HANDLE> {
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            &HSTRING::from(sddl.as_str()),
+            &HSTRING::from(sddl),
             SDDL_REVISION_1,
             &raw mut descriptor,
             None,
         )
-    }
-    .expect("Windows accepts the ring SDDL");
+    }?;
     let attributes = SECURITY_ATTRIBUTES {
         nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
         lpSecurityDescriptor: descriptor.0,
         bInheritHandle: false.into(),
     };
-    let name = format!("{TEST_RING_PREFIX}sddl.{}", std::process::id());
     let created = unsafe {
         CreateFileMappingW(
             INVALID_HANDLE_VALUE,
             Some(&raw const attributes),
-            PAGE_READWRITE,
-            0,
-            65_536,
-            &HSTRING::from(name.as_str()),
+            PAGE_READWRITE | SEC_COMMIT,
+            (bytes as u64 >> 32) as u32,
+            bytes as u32,
+            &HSTRING::from(name),
         )
     };
     let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
-    let created = created.expect("a section with the ring descriptor (label included)");
+    created
+}
 
-    let opened = unsafe {
-        OpenFileMappingW(
-            FILE_MAP_READ.0 | FILE_MAP_WRITE.0,
-            false,
-            &HSTRING::from(name.as_str()),
+/// The ring's production security descriptor, as the source builds it,
+/// is accepted by Windows (mandatory label included); an allowed user at
+/// medium integrity opens the full-size ring through the app's own
+/// `RingMapping::open` and attaches its writer; a user missing from the
+/// list is refused. Uses `Local\` names because creating a `Global\`
+/// section needs a privilege this test does not have.
+#[test]
+fn the_ring_security_descriptor_admits_only_the_allowed_user() {
+    let layout = Layout::V1;
+    let sid = current_user_sid();
+    let sddl = ring_sddl(&[sid.as_str()]).unwrap();
+    println!("ring SDDL: {sddl}");
+    let name = format!("{TEST_RING_PREFIX}sddl.{}", std::process::id());
+    let section = create_section(&name, &sddl, layout.total_bytes())
+        .expect("a section with the ring descriptor");
+
+    // Initialise the header as the source does, through its own view.
+    let view = unsafe {
+        MapViewOfFile(
+            section,
+            FILE_MAP_READ | FILE_MAP_WRITE,
+            0,
+            0,
+            layout.total_bytes(),
         )
-    }
-    .expect("the allowed user opens the section for reading and writing");
-    let view = unsafe { MapViewOfFile(opened, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, 4096) };
+    };
     assert!(!view.Value.is_null());
+    let words =
+        unsafe { std::slice::from_raw_parts(view.Value.cast::<AtomicU64>(), layout.total_words()) };
+    initialize(words, &layout).unwrap();
+
+    let mapping = RingMapping::open(&name, &layout)
+        .expect("the allowed user may open the ring")
+        .expect("the ring exists");
+    let writer = RingWriter::attach(mapping, layout).expect("the writer attaches");
+    writer.set_running(true, std::process::id(), now_100ns());
+    drop(writer);
+
+    // The same descriptor naming another account: this user is refused.
+    let other = ring_sddl(&["S-1-5-21-1-2-3-1001"]).unwrap();
+    let denied_name = format!("{TEST_RING_PREFIX}denied.{}", std::process::id());
+    let denied = create_section(&denied_name, &other, 65_536).unwrap();
+    let error = RingMapping::open(&denied_name, &Layout::for_max_frame(1024).unwrap())
+        .expect_err("a user missing from the list cannot open the ring");
+    println!("unlisted user: {error}");
+
     unsafe {
-        view.Value.cast::<u8>().write(42);
         UnmapViewOfFile(view).unwrap();
-        CloseHandle(opened).unwrap();
-        CloseHandle(created).unwrap();
+        CloseHandle(section).unwrap();
+        CloseHandle(denied).unwrap();
     }
 }
 
