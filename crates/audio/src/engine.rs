@@ -129,7 +129,10 @@ fn build(
             None
         }
     };
-    let (pump_tx, pump_rx) = crossbeam_channel::unbounded();
+    // A tap slot is freed only after the pump has received its reader,
+    // so at most `max_taps` registrations are ever in flight and the
+    // control thread's send never waits.
+    let (pump_tx, pump_rx) = crossbeam_channel::bounded(config.max_taps.max(1));
     let first_pts = ns_to_samples_floor(now_ns(clock.as_ref()) - config.latency_ns());
     let processor = Processor::new(
         AudioEngineConfig::MAX_SOURCES,
