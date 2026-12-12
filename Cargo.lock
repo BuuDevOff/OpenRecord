@@ -3616,6 +3616,7 @@ dependencies = [
  "openrecord-streaming",
  "openrecord-telemetry",
  "openrecord-ui",
+ "openrecord-virtual-camera",
  "tracing",
  "tracing-subscriber",
 ]
@@ -3760,6 +3761,27 @@ dependencies = [
  "gpui_platform",
  "openrecord-application",
  "openrecord-domain",
+]
+
+[[package]]
+name = "openrecord-virtual-camera"
+version = "0.0.0"
+dependencies = [
+ "crossbeam-channel",
+ "libc",
+ "openrecord-application",
+ "openrecord-media-core",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
+name = "openrecord-virtual-camera-source"
+version = "0.0.0"
+dependencies = [
+ "openrecord-virtual-camera",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]

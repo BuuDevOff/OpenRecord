@@ -6,6 +6,7 @@
 //! - Wire the persistent destination list and the operating system's
 //!   credential store (ADR-0014).
 //! - Wire the operating system's resource counters (ADR-0015).
+//! - Wire the platform's virtual camera backend (ADR-0016).
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
 //! The remaining adapter wiring (media-core, capture, compositor, audio,
@@ -32,6 +33,7 @@ fn main() {
     // Adapters replace the remaining in-memory services as they are wired.
     let mut services = with_persistent_destinations(UiServices::in_memory());
     services.resources = Arc::new(SystemResourceMonitor::new());
+    services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     openrecord_ui::run(services);
     info!("openrecord desktop exiting");
 }
