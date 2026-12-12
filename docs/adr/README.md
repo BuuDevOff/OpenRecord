@@ -13,6 +13,7 @@ supersede an earlier one; we never edit history.
 | [0003](0003-cargo-workspace-layout.md) | Cargo workspace layout                 | accepted |
 | [0004](0004-gpui-version-pin.md)     | GPUI version pin and first window        | accepted |
 | [0005](0005-encoder-abstraction.md)  | Encoder abstraction                      | accepted |
+| [0006](0006-capture-abstraction.md)  | Capture abstraction                      | accepted |
 
 ## Writing a new ADR
 
