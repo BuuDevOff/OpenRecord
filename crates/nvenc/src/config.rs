@@ -189,9 +189,10 @@ fn rate_control(mode: RateControlMode) -> Result<RateControl, EncoderError> {
             if quality > 51 {
                 return reject("constant quality runs from 0 to 51");
             }
-            // NVENC reads a target of 0 as "automatic" (as recalled from the
-            // NVENC header; to be checked against the FFI source of
-            // ADR-0018), so the best quality it can be asked for is 1.
+            // A target of 0 may mean "automatic" to the driver. That is
+            // recalled from NVIDIA's header, not stated by either FFI
+            // source of ADR-0018 (neither documents `targetQuality`), so
+            // the best quality asked for is 1, which never depends on it.
             Ok(RateControl::ConstantQuality {
                 target: quality.max(1),
             })
