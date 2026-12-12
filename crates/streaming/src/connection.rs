@@ -364,7 +364,7 @@ impl RtmpConnection {
         self.await_command(deadline, |command| {
             let status = command.status?;
             match (command.name, status.level, status.code) {
-                (_, _, StatusCode::PublishStart) => Some(Ok(())),
+                (CommandName::OnStatus, _, StatusCode::PublishStart) => Some(Ok(())),
                 (CommandName::OnStatus | CommandName::Error, StatusLevel::Error, _)
                 | (_, _, StatusCode::PublishBadName) => {
                     Some(Err(PublishError::fatal(StreamFailure::Rejected)))

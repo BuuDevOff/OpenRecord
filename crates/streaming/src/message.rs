@@ -301,9 +301,17 @@ pub(crate) fn parse(type_id: u8, payload: &[u8]) -> Result<Inbound, MalformedMes
 }
 
 fn parse_command(payload: &[u8]) -> Result<Command, MalformedMessage> {
-    let values = Decoder::new(payload)
-        .read_all()
-        .map_err(|_| MalformedMessage)?;
+    // Values after one this decoder does not support (AMF3 values,
+    // typed objects) are dropped: the name, the transaction id and the
+    // information object come first.
+    let mut decoder = Decoder::new(payload);
+    let mut values = Vec::new();
+    while !decoder.is_empty() {
+        match decoder.read_value() {
+            Ok(value) => values.push(value),
+            Err(_) => break,
+        }
+    }
     let mut values = values.into_iter();
     let name = match values.next() {
         Some(Value::String(name)) => match name.as_str() {
@@ -648,5 +656,17 @@ mod tests {
         assert_eq!(parse(USER_CONTROL, &[0, 6, 1]), Err(MalformedMessage));
         assert_eq!(parse(COMMAND_AMF0, &[0x00, 0x3F]), Err(MalformedMessage));
         assert_eq!(parse(COMMAND_AMF0, &n(1.0)), Err(MalformedMessage));
+    }
+
+    #[test]
+    fn values_after_an_unsupported_type_are_dropped() {
+        // `_result(4, null, 7)` followed by an AMF3 switch marker.
+        let mut payload = [s("_result"), n(4.0), vec![0x05], n(7.0)].concat();
+        payload.extend_from_slice(&[0x11, 0x04, 0x01]);
+        let Ok(Inbound::Command(command)) = parse(COMMAND_AMF0, &payload) else {
+            panic!("not a command");
+        };
+        assert_eq!(command.name, CommandName::Result);
+        assert_eq!(command.number, Some(7.0));
     }
 }

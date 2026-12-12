@@ -185,6 +185,7 @@ impl<'a> Decoder<'a> {
     }
 
     /// Decode every remaining value.
+    #[cfg(test)]
     pub(crate) fn read_all(mut self) -> Result<Vec<Value>, AmfError> {
         let mut values = Vec::new();
         while !self.is_empty() {
