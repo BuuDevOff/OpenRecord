@@ -22,7 +22,7 @@ mod tokens;
 mod views;
 
 pub use app::run;
-pub use services::{Persistence, UiServices};
+pub use services::{Persistence, ScenePersistence, SceneServices, UiServices};
 pub use theme::{
     Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings, MAX_FROST_ALPHA,
     MIN_TEXT_PANEL_ALPHA,
