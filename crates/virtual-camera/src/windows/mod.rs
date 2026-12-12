@@ -30,7 +30,7 @@ mod token;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
@@ -432,7 +432,17 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
     }
 
     fn push_frame(&self, frame: &VideoFrame) -> Result<(), ApplicationError> {
-        let running = self.running()?;
+        // Never wait for start() or stop(), which may take a while inside
+        // Media Foundation: a frame offered meanwhile is dropped.
+        let running = match self.running.try_lock() {
+            Ok(running) => running,
+            Err(TryLockError::WouldBlock) => return Ok(()),
+            Err(TryLockError::Poisoned(_)) => {
+                return Err(ApplicationError::Adapter(
+                    "virtual camera state lock poisoned".into(),
+                ))
+            }
+        };
         let Some(running) = running.as_ref() else {
             return Ok(());
         };
