@@ -27,5 +27,13 @@ windows = { version = "0.101", features = [
     "Win32_System_Threading",
 ] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Both already in Cargo.lock through GPUI's macOS back-end. libc
+# (MIT OR Apache-2.0) for getrusage, sysctl and host statistics; mach2
+# (BSD-2-Clause OR MIT OR Apache-2.0) for the Mach task and host ports,
+# which libc deprecates in its favour (ADR-0015).
+libc = "0.2"
+mach2 = "0.6"
+
 [lints]
 workspace = true

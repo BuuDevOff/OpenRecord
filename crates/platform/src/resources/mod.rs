@@ -1,32 +1,40 @@
 //! CPU, memory and GPU measurements: the platform implementation of
 //! [`ResourceMonitor`] (`TASK.md` section 13, ADR-0015).
 //!
-//! On Windows:
+//! | Field | Windows | Linux | macOS |
+//! |---|---|---|---|
+//! | process CPU | `GetProcessTimes` ÷ (elapsed × logical CPUs) | `/proc/self/stat` ÷ `/proc/stat` | `getrusage` ÷ (elapsed × `hw.logicalcpu`) |
+//! | system CPU | `GetSystemTimes` (one processor group only) | `/proc/stat` | `host_statistics` CPU ticks |
+//! | process memory | `PrivateUsage` (commit charge) | `RssAnon + VmSwap` | `phys_footprint` |
+//! | system memory used | total − available physical | `MemTotal − MemAvailable` | app + wired + compressed |
+//! | system memory total | installed (SMBIOS) | `MemTotal` (usable, not installed) | `hw.memsize` |
+//! | GPU busy % | PDH `GPU Engine` counters | none | none |
+//! | process VRAM | DXGI local usage, discrete adapters known to PDH | none | none |
 //!
-//! - process CPU: `GetProcessTimes` ÷ (elapsed × logical CPUs);
-//! - system CPU: `GetSystemTimes` (one processor group only);
-//! - process memory: `PrivateUsage` (commit charge);
-//! - system memory: total − available physical, and installed (SMBIOS);
-//! - GPU busy %: PDH `GPU Engine` counters;
-//! - process VRAM: DXGI local usage, discrete adapters known to PDH.
-//!
-//! Other operating systems report nothing yet.
+//! The meaning of "process memory" differs by OS: Windows counts committed
+//! memory even if never touched, Linux only touched anonymous memory, and
+//! macOS includes compressed and IOKit memory. Compare values across
+//! operating systems with care.
 //!
 //! A Windows sample reads the PDH GPU counters of every process and takes
 //! milliseconds; the first one also creates the PDH query and the DXGI
 //! factory and takes far longer (ADR-0015 has the measurements). Callers
 //! therefore sample from a background thread, never from the UI thread.
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod cpu;
 #[cfg(any(windows, test))]
 mod gpu_engines;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 mod memory;
-#[cfg(test)]
+#[cfg(any(target_os = "linux", test))]
 mod procfs;
 
-#[cfg(not(windows))]
+#[cfg(any(target_os = "linux", test))]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod unsupported;
 #[cfg(windows)]
 mod windows;
@@ -36,7 +44,11 @@ use std::sync::{Mutex, PoisonError};
 
 use openrecord_application::ports::resources::{ResourceMonitor, ResourceSnapshot};
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+use self::linux::Backend;
+#[cfg(target_os = "macos")]
+use self::macos::Backend;
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use self::unsupported::Backend;
 #[cfg(windows)]
 use self::windows::Backend;
@@ -99,7 +111,7 @@ mod tests {
         assert_eq!(format!("{monitor:?}"), "SystemResourceMonitor { .. }");
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     #[test]
     fn samples_report_memory_and_values_in_range() {
         let monitor = SystemResourceMonitor::default();
