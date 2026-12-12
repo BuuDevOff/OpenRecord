@@ -1,0 +1,206 @@
+//! Display tab: theme and glass settings, applied live (TASK.md 11.2, 11.8).
+
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, BoxShadow, Context, Div,
+    ElementId, FontWeight, SharedString,
+};
+
+use super::shell::Shell;
+use crate::components::{glass_panel, section_header, segmented, slider, toggle, OnChange};
+use crate::theme::{BlurLevel, Palette, ThemeKind, ThemeSettings};
+use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
+
+/// Render the Display tab.
+pub fn render(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) -> AnyElement {
+    let settings = *shell.settings();
+
+    let on_opacity = Shell::settings_callback(cx, |settings, value| {
+        settings.window_opacity = value;
+    });
+    let on_glow = Shell::settings_callback(cx, |settings, value| settings.glow = value);
+    let on_blur: OnChange<usize> = Shell::settings_callback(cx, |settings, index: usize| {
+        settings.blur = BlurLevel::ALL[index];
+    });
+    let blur_labels: Vec<SharedString> = BlurLevel::ALL
+        .iter()
+        .map(|level| level.label().into())
+        .collect();
+    let blur_index = BlurLevel::ALL
+        .iter()
+        .position(|level| *level == settings.blur)
+        .unwrap_or_default();
+
+    let mut cards = div().flex().gap(px(spacing::M));
+    for kind in ThemeKind::ALL {
+        cards = cards.child(theme_card(kind, settings, palette).on_click(cx.listener(
+            move |shell, _, window, cx| {
+                shell.update_settings(|settings| settings.theme = kind, window, cx);
+            },
+        )));
+    }
+
+    let glass = glass_panel(palette)
+        .child(section_header("GLASS", None, palette))
+        .child(setting_row(
+            "Window opacity",
+            "How much of the desktop shows through the window background.",
+            slider(
+                "opacity",
+                settings.window_opacity,
+                &shell.opacity_focus,
+                palette,
+                &on_opacity,
+            ),
+            palette,
+        ))
+        .child(setting_row(
+            "Background blur",
+            "Windows draws the blur and fixes its strength: None = crisp \
+             transparency, Frosted = acrylic blur of what is behind, Mica = \
+             wallpaper tint (Windows 11; Frosted elsewhere).",
+            segmented("blur", &blur_labels, blur_index, palette, &on_blur).into_any_element(),
+            palette,
+        ))
+        .child(setting_row(
+            "Glow intensity",
+            "Violet glow on active elements and the window edge.",
+            slider("glow", settings.glow, &shell.glow_focus, palette, &on_glow),
+            palette,
+        ))
+        .child(setting_row(
+            "Opaque mode",
+            "Solid surfaces instead of glass. Automatic detection of the system \
+             transparency setting is not wired yet.",
+            toggle("opaque", settings.opaque, palette)
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.update_settings(
+                        |settings| settings.opaque = !settings.opaque,
+                        window,
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            palette,
+        ));
+
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::XL))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .child(
+                    div()
+                        .text_size(px(font_size::HEADING))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Display"),
+                )
+                .child(div().text_color(palette.text_muted).child(
+                    "Changes apply live. They are kept in memory until the storage \
+                     adapter can persist them.",
+                )),
+        )
+        .child(
+            glass_panel(palette)
+                .child(section_header("THEME", None, palette))
+                .child(cards),
+        )
+        .child(glass)
+        .into_any_element()
+}
+
+fn setting_row(title: &str, description: &str, control: AnyElement, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::L))
+        .py(px(spacing::XS))
+        .child(
+            div()
+                .w(px(320.0))
+                .flex()
+                .flex_col()
+                .gap(px(2.0))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title.to_owned()),
+                )
+                .child(
+                    div()
+                        .text_size(px(font_size::CAPTION))
+                        .text_color(palette.text_faint)
+                        .child(description.to_owned()),
+                ),
+        )
+        .child(div().flex_1().max_w(px(460.0)).child(control))
+}
+
+/// A clickable preview of `kind` rendered with the current glass settings.
+fn theme_card(kind: ThemeKind, current: ThemeSettings, palette: &Palette) -> gpui::Stateful<Div> {
+    let preview = ThemeSettings {
+        theme: kind,
+        ..current
+    }
+    .palette();
+    let selected = current.theme == kind;
+    let swatch = div()
+        .w(px(220.0))
+        .h(px(110.0))
+        .p(px(spacing::S))
+        .rounded(px(radius::MD))
+        .bg(linear_gradient(
+            135.0,
+            linear_color_stop(with_alpha(0x0022_C1EE, 1.0), 0.0),
+            linear_color_stop(with_alpha(tokens::VIOLET_600, 1.0), 1.0),
+        ))
+        .child(
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .gap(px(spacing::XS))
+                .p(px(spacing::S))
+                .rounded(px(radius::SM))
+                .bg(preview.window)
+                .border_1()
+                .border_color(preview.border)
+                .child(div().h(px(8.0)).w(px(90.0)).rounded_full().bg(preview.text))
+                .child(
+                    div()
+                        .h(px(8.0))
+                        .w(px(130.0))
+                        .rounded_full()
+                        .bg(preview.text_muted),
+                )
+                .child(
+                    div()
+                        .h(px(14.0))
+                        .w(px(60.0))
+                        .rounded(px(radius::SM))
+                        .bg(preview.shared.accent),
+                ),
+        );
+    let card = div()
+        .id(ElementId::from(("theme", kind.index())))
+        .flex()
+        .flex_col()
+        .gap(px(spacing::S))
+        .p(px(spacing::S))
+        .rounded(px(radius::LG))
+        .cursor_pointer()
+        .border_2()
+        .child(swatch)
+        .child(div().font_weight(FontWeight::MEDIUM).child(kind.label()));
+    if selected {
+        card.border_color(palette.shared.accent)
+            .shadow(vec![BoxShadow::new(px(0.0), px(0.0), palette.shared.glow)
+                .blur_radius(palette.shared.glow_radius)])
+    } else {
+        card.border_color(palette.border)
+    }
+}
