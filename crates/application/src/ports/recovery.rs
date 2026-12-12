@@ -3,14 +3,18 @@
 //! [`RecoveryJournal`] records a recording's progress while it is written.
 //! [`RecoveryPort`] looks at a directory after a crash: it finds the
 //! recordings, checks each one against its journal, and says in plain
-//! words what can be recovered.
+//! words what can be recovered. It then copies what can be kept to a new
+//! file ([`RepairOutput`]), checks a copy against its recording
+//! ([`Validation`]), and, only when asked after a passing validation,
+//! removes the recording and its journal ([`Discarded`]).
 //!
 //! # Threading
 //!
 //! [`RecoveryPort`] is synchronous and blocking. A scan reads every box
-//! header of every recording in the directory, which takes time on large
-//! files and slow disks, so it is called from a background thread, never
-//! from the UI thread.
+//! header of every recording in the directory; a repair copies and a
+//! validation reads whole recordings. That takes time on large files and
+//! slow disks, so it is called from a background thread, never from the
+//! UI thread. Long operations take a cancellation token.
 
 use std::fmt;
 use std::io;
@@ -165,7 +169,8 @@ impl fmt::Display for UnrecoverableReason {
     }
 }
 
-/// Where a recording stands after a scan.
+/// Where a recording stands after a scan. `Display` gives a plain English
+/// clause, such as "part of it can be recovered".
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStatus {
     /// Finished cleanly and intact; nothing to do.
@@ -189,6 +194,32 @@ pub enum SessionStatus {
     InProgress,
     /// An MP4 that Open Record did not write; it is ignored.
     NotARecording,
+}
+
+impl SessionStatus {
+    /// Whether a repair can copy its complete fragments to a new file, and
+    /// a copy of it can be validated: `Whole` and `Recoverable` only.
+    #[must_use]
+    pub fn is_repairable(self) -> bool {
+        matches!(self, Self::Whole | Self::Recoverable)
+    }
+}
+
+impl fmt::Display for SessionStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Clean => f.write_str("it is complete and was stopped cleanly"),
+            Self::Whole => f.write_str("it is complete but was not stopped cleanly"),
+            Self::Recoverable => f.write_str("part of it can be recovered"),
+            Self::Unrecoverable(reason) => write!(f, "nothing can be recovered: {reason}"),
+            Self::NewerVersion { version } => write!(
+                f,
+                "it was recorded by a newer version of Open Record (journal version {version})"
+            ),
+            Self::InProgress => f.write_str("it is being recorded"),
+            Self::NotARecording => f.write_str("it is not an Open Record recording"),
+        }
+    }
 }
 
 /// Why a fragment was rejected.
@@ -542,6 +573,236 @@ pub struct RecoveryScan {
     pub orphan_leftovers: Vec<PathBuf>,
 }
 
+/// How much of a recording a repair copies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RepairExtent {
+    /// Every complete fragment.
+    #[default]
+    AllComplete,
+    /// Only the fragments the journal confirms as synced to disk: the
+    /// unconfirmed end may hold stale data after a power cut.
+    ConfirmedOnly,
+}
+
+/// A repaired copy, written next to the recording and published under its
+/// final name. The recording itself is left untouched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepairOutput {
+    /// The recording it was copied from.
+    pub media: PathBuf,
+    /// The new file: `<stem>.recovered.<ext>`, or `.recovered-2` and on.
+    pub output: PathBuf,
+    /// What the copy holds.
+    pub content: Content,
+    /// How much was copied.
+    pub extent: RepairExtent,
+    /// Unfinished files of an earlier, interrupted repair of the same
+    /// recording, removed before this one started.
+    pub removed_leftovers: Vec<PathBuf>,
+}
+
+/// Something a checked copy does not match. `Display` gives a plain
+/// English sentence.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ValidationMismatch {
+    /// The checked file does not start with a usable header.
+    HeaderUnusable,
+    /// The checked file does not end right after a complete fragment.
+    NotWhole {
+        /// Why its check stopped.
+        stop: StopReason,
+    },
+    /// The copy's length is not where a fragment of the original ends.
+    NotABoundary {
+        /// The copy's length.
+        len: u64,
+    },
+    /// The lengths differ.
+    Length {
+        /// Expected bytes.
+        expected: u64,
+        /// Bytes found.
+        found: u64,
+    },
+    /// The fragment counts differ.
+    Fragments {
+        /// Expected fragments.
+        expected: u64,
+        /// Fragments found.
+        found: u64,
+    },
+    /// The tracks differ in number, identifier, kind or codec.
+    Tracks,
+    /// A track holds a different number of samples.
+    TrackSamples {
+        /// The track.
+        track_id: u32,
+        /// Expected samples.
+        expected: u64,
+        /// Samples found.
+        found: u64,
+    },
+    /// A track lasts a different time.
+    TrackDuration {
+        /// The track.
+        track_id: u32,
+        /// Expected duration.
+        expected: Duration,
+        /// Duration found.
+        found: Duration,
+    },
+    /// The copy differs from the original's bytes.
+    Bytes {
+        /// Offset of the first byte that differs.
+        offset: u64,
+    },
+}
+
+impl fmt::Display for ValidationMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::HeaderUnusable => f.write_str("The file does not start with a usable header."),
+            Self::NotWhole { stop } => {
+                f.write_str("The file does not end right after a complete fragment")?;
+                match stop {
+                    StopReason::EndOfFile => f.write_str("."),
+                    StopReason::Cut => f.write_str(": it ends in the middle of one."),
+                    StopReason::Damaged { fragment, defect } => {
+                        write!(f, ": fragment {fragment} is damaged ({defect}).")
+                    }
+                    StopReason::Unwritten => f.write_str(": it ends with blank space."),
+                }
+            }
+            Self::NotABoundary { len } => write!(
+                f,
+                "The copy's length, {}, is not where a fragment of the recording ends.",
+                plain_bytes(*len)
+            ),
+            Self::Length { expected, found } => write!(
+                f,
+                "The file holds {} instead of {}.",
+                plain_bytes(*found),
+                plain_bytes(*expected)
+            ),
+            Self::Fragments { expected, found } => {
+                write!(f, "The file holds {found} fragments instead of {expected}.")
+            }
+            Self::Tracks => f.write_str("The file's tracks are not the recording's tracks."),
+            Self::TrackSamples {
+                track_id,
+                expected,
+                found,
+            } => write!(
+                f,
+                "Track {track_id} holds {found} samples instead of {expected}."
+            ),
+            Self::TrackDuration {
+                track_id,
+                expected,
+                found,
+            } => write!(
+                f,
+                "Track {track_id} lasts {} instead of {}.",
+                plain_duration(*found),
+                plain_duration(*expected)
+            ),
+            Self::Bytes { offset } => {
+                write!(f, "The copy differs from the recording at byte {offset}.")
+            }
+        }
+    }
+}
+
+/// The result of checking a repaired copy against its recording, or a
+/// whole recording against its scan. A passing validation is what allows
+/// a discard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Validation {
+    /// The recording.
+    pub media: PathBuf,
+    /// The file checked: a repaired copy, or the recording itself.
+    pub output: PathBuf,
+    /// The recording itself was checked, to be kept as it is.
+    pub in_place: bool,
+    /// Nothing differs.
+    pub passed: bool,
+    /// What the recording holds up to the copy's length (in place: what
+    /// the scan found), when that is known.
+    pub expected: Option<Content>,
+    /// What the checked file holds, when its header is usable.
+    pub found: Option<Content>,
+    /// The checked file holds every complete fragment the recording has.
+    /// False for a copy of the confirmed part only.
+    pub complete: bool,
+    /// Everything that differs; empty when `passed`.
+    pub mismatches: Vec<ValidationMismatch>,
+}
+
+impl fmt::Display for Validation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let media = display_name(&self.media);
+        let output = display_name(&self.output);
+        if !self.passed {
+            let checked = if self.in_place {
+                format!("\"{media}\"")
+            } else {
+                format!("The repaired copy \"{output}\"")
+            };
+            write!(f, "{checked} failed its check.")?;
+            for mismatch in &self.mismatches {
+                write!(f, " {mismatch}")?;
+            }
+            return Ok(());
+        }
+        let duration = self
+            .found
+            .as_ref()
+            .map_or_else(String::new, |content| plain_duration(content.duration));
+        if self.in_place {
+            write!(
+                f,
+                "\"{media}\" is complete ({duration}) and can be kept as it is."
+            )
+        } else {
+            write!(
+                f,
+                "The repaired copy \"{output}\" ({duration}) matches \"{media}\" byte for byte"
+            )?;
+            if self.complete {
+                f.write_str(".")
+            } else {
+                f.write_str(", but holds only part of what can be recovered.")
+            }
+        }
+    }
+}
+
+/// What a discard removed and kept.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Discarded {
+    /// Removed, in this order.
+    pub removed: Vec<PathBuf>,
+    /// Kept: the validated file.
+    pub kept: Vec<PathBuf>,
+}
+
+impl fmt::Display for Discarded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let names = |paths: &[PathBuf]| {
+            paths
+                .iter()
+                .map(|path| format!("\"{}\"", display_name(path)))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        };
+        write!(f, "Removed {}", names(&self.removed))?;
+        if !self.kept.is_empty() {
+            write!(f, "; kept {}", names(&self.kept))?;
+        }
+        f.write_str(".")
+    }
+}
+
 /// Why a recovery operation failed. Messages name files by their file
 /// name only.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -554,6 +815,111 @@ pub enum RecoveryError {
         /// What the operating system said.
         kind: io::ErrorKind,
     },
+    /// The recording cannot be repaired or validated in its state.
+    #[error("\"{name}\" cannot be repaired or validated: {status}")]
+    NotRepairable {
+        /// The recording's name.
+        name: String,
+        /// Its state.
+        status: SessionStatus,
+    },
+    /// A repair of the confirmed part only was asked, and the journal
+    /// confirms no complete fragment.
+    #[error(
+        "nothing in \"{name}\" is confirmed as saved to disk; repair every complete fragment \
+         instead"
+    )]
+    NothingConfirmed {
+        /// The recording's name.
+        name: String,
+    },
+    /// The recording no longer holds what the scan found.
+    #[error("\"{name}\" changed since it was checked; scan the folder again")]
+    ChangedSinceScan {
+        /// The recording's name.
+        name: String,
+    },
+    /// Not enough free space for the copy and the safety margin.
+    #[error(
+        "not enough free space: the copy needs {} with its safety margin, {} are free",
+        plain_bytes(*.needed),
+        plain_bytes(*.available)
+    )]
+    InsufficientSpace {
+        /// Bytes needed, the margin included.
+        needed: u64,
+        /// Bytes free.
+        available: u64,
+    },
+    /// The free space of the folder could not be read; the repair was not
+    /// started.
+    #[error("the free space of the folder \"{name}\" could not be read ({kind})")]
+    FreeSpaceUnknown {
+        /// The folder's name.
+        name: String,
+        /// What the operating system said.
+        kind: io::ErrorKind,
+    },
+    /// Every name for a repaired copy is taken.
+    #[error("every name for a repaired copy of \"{name}\" is already taken")]
+    NoOutputName {
+        /// The recording's name.
+        name: String,
+    },
+    /// The operation was cancelled; nothing was left behind.
+    #[error("the operation was cancelled")]
+    Cancelled,
+    /// The file given as a repaired copy is not one.
+    #[error("\"{name}\" is not a repaired copy of this recording")]
+    NotAnOutput {
+        /// The file's name.
+        name: String,
+    },
+    /// A copy written by a repair did not check out and was removed.
+    #[error("the copy \"{name}\" did not check out after it was written and was removed")]
+    CopyCheckFailed {
+        /// The copy's name.
+        name: String,
+    },
+    /// A discard needs a passing validation made in this session.
+    #[error("\"{name}\" has no passing validation in this session; validate it first")]
+    NotValidated {
+        /// The recording's name.
+        name: String,
+    },
+    /// A file changed after its validation.
+    #[error("\"{name}\" changed since it was validated; validate it again")]
+    ChangedSinceValidation {
+        /// The file's name.
+        name: String,
+    },
+    /// A file changed very recently and may still be recorded to.
+    #[error(
+        "\"{name}\" changed a few seconds ago and may still be recording; nothing was removed"
+    )]
+    RecentlyModified {
+        /// The file's name.
+        name: String,
+    },
+    /// A file could not be read, written or removed.
+    #[error("\"{name}\" could not be read, written or removed ({kind})")]
+    Io {
+        /// The file's name.
+        name: String,
+        /// What the operating system said.
+        kind: io::ErrorKind,
+    },
+}
+
+impl RecoveryError {
+    /// [`RecoveryError::Io`] for the file at `path`.
+    #[must_use]
+    pub fn io(path: &Path, error: &io::Error) -> Self {
+        Self::Io {
+            name: display_name(path),
+            kind: error.kind(),
+        }
+    }
 }
 
 /// Finds and checks recordings left behind by a crash.
@@ -760,5 +1126,115 @@ mod tests {
             problems: Vec::new(),
         };
         assert_eq!(scan.media_name(), "clip.mp4");
+
+        let errors = [
+            RecoveryError::NotRepairable {
+                name: "clip.mp4".into(),
+                status: SessionStatus::Unrecoverable(UnrecoverableReason::Empty),
+            },
+            RecoveryError::InsufficientSpace {
+                needed: 2_340_000,
+                available: 1_000,
+            },
+            RecoveryError::io(
+                Path::new("/home/someone/Videos/clip.recovered.mp4"),
+                &io::Error::from(io::ErrorKind::PermissionDenied),
+            ),
+        ];
+        let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            messages,
+            [
+                "\"clip.mp4\" cannot be repaired or validated: nothing can be recovered: the \
+                 file is empty",
+                "not enough free space: the copy needs 2.3 MB with its safety margin, 1.0 KB \
+                 are free",
+                "\"clip.recovered.mp4\" could not be read, written or removed (permission \
+                 denied)",
+            ]
+        );
+    }
+
+    fn content(fragments: u64, seconds: u64) -> Content {
+        Content {
+            bytes: 1_000 * fragments,
+            fragments,
+            samples: 30 * fragments,
+            duration: Duration::from_secs(seconds),
+            tracks: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn validations_and_discards_read_plainly() {
+        let mut validation = Validation {
+            media: PathBuf::from("/home/someone/Videos/clip.mp4"),
+            output: PathBuf::from("/home/someone/Videos/clip.recovered.mp4"),
+            in_place: false,
+            passed: true,
+            expected: Some(content(3, 65)),
+            found: Some(content(3, 65)),
+            complete: true,
+            mismatches: Vec::new(),
+        };
+        assert_eq!(
+            validation.to_string(),
+            "The repaired copy \"clip.recovered.mp4\" (1 min 05 s) matches \"clip.mp4\" byte for \
+             byte."
+        );
+        validation.complete = false;
+        assert_eq!(
+            validation.to_string(),
+            "The repaired copy \"clip.recovered.mp4\" (1 min 05 s) matches \"clip.mp4\" byte for \
+             byte, but holds only part of what can be recovered."
+        );
+        validation.passed = false;
+        validation.mismatches = vec![
+            ValidationMismatch::NotWhole {
+                stop: StopReason::Cut,
+            },
+            ValidationMismatch::Bytes { offset: 812 },
+        ];
+        assert_eq!(
+            validation.to_string(),
+            "The repaired copy \"clip.recovered.mp4\" failed its check. The file does not end \
+             right after a complete fragment: it ends in the middle of one. The copy differs \
+             from the recording at byte 812."
+        );
+        let in_place = Validation {
+            output: validation.media.clone(),
+            in_place: true,
+            passed: true,
+            mismatches: Vec::new(),
+            ..validation
+        };
+        assert_eq!(
+            in_place.to_string(),
+            "\"clip.mp4\" is complete (1 min 05 s) and can be kept as it is."
+        );
+        let discarded = Discarded {
+            removed: vec![
+                PathBuf::from("/home/someone/Videos/clip.mp4.orjournal"),
+                PathBuf::from("/home/someone/Videos/clip.mp4"),
+            ],
+            kept: vec![PathBuf::from("/home/someone/Videos/clip.recovered.mp4")],
+        };
+        assert_eq!(
+            discarded.to_string(),
+            "Removed \"clip.mp4.orjournal\" and \"clip.mp4\"; kept \"clip.recovered.mp4\"."
+        );
+        assert_eq!(
+            ValidationMismatch::TrackDuration {
+                track_id: 2,
+                expected: Duration::from_millis(1_500),
+                found: Duration::from_millis(1_400),
+            }
+            .to_string(),
+            "Track 2 lasts 1.4 s instead of 1.5 s."
+        );
+        assert!(SessionStatus::Whole.is_repairable());
+        assert!(SessionStatus::Recoverable.is_repairable());
+        assert!(!SessionStatus::Clean.is_repairable());
+        assert!(!SessionStatus::NewerVersion { version: 2 }.is_repairable());
     }
 }
