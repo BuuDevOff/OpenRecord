@@ -15,7 +15,7 @@ use crossbeam_channel::{bounded, Receiver};
 use openrecord_domain::ids::RecordingSessionId;
 use openrecord_domain::recording::{RecordingCommand, RecordingSession, RecordingState};
 use openrecord_domain::DomainError;
-use openrecord_media_core::MediaClock;
+use openrecord_media_core::{FrameStorage, MediaClock};
 use thiserror::Error;
 use tracing::{info, warn};
 
@@ -179,6 +179,14 @@ pub struct RecordingReport {
     pub mux: MuxLoopReport,
 }
 
+/// `CPU` or `GPU (<backend>)`, for error messages.
+fn describe_storage(storage: FrameStorage) -> String {
+    match storage {
+        FrameStorage::Cpu => "CPU".into(),
+        FrameStorage::Gpu { backend } => format!("GPU ({backend})"),
+    }
+}
+
 /// A running recording.
 #[derive(Debug)]
 pub struct Recording {
@@ -197,6 +205,11 @@ impl Recording {
     /// Open every stage of `plan`, start the pipeline threads, then start
     /// capturing. Frames are converted by `converter` onto its canvas and
     /// the container is written into `output`.
+    ///
+    /// Fails with [`RecordingError::InvalidPlan`], before the container or
+    /// the capture is opened, when the converter's output storage is not
+    /// the encoder's input storage (a GPU converter with a CPU encoder, or
+    /// the reverse).
     #[allow(clippy::too_many_arguments)]
     pub async fn start(
         plan: RecordingPlan,
@@ -215,6 +228,16 @@ impl Recording {
         let encoder = encoding_port
             .open_video_encoder(&plan.encoder_backend, plan.encoder.clone())
             .await?;
+        // A GPU converter can only feed an encoder that reads the same
+        // textures, and a CPU converter only a CPU encoder (ADR-0017).
+        let (produced, accepted) = (converter.output_storage(), encoder.input_storage());
+        if produced != accepted {
+            return Err(RecordingError::InvalidPlan(format!(
+                "the converter produces {} frames but the encoder takes {} frames",
+                describe_storage(produced),
+                describe_storage(accepted)
+            )));
+        }
         let track = VideoTrackConfig {
             codec: plan.encoder.codec,
             width: plan.encoder.width,
@@ -367,5 +390,367 @@ impl Recording {
             encode,
             mux,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use async_trait::async_trait;
+    use crossbeam_channel::Sender;
+    use futures::executor::block_on;
+    use openrecord_domain::recording::RecordingState;
+    use openrecord_media_core::{ColorSpace, FrameRate, ManualMediaClock, PixelFormat, VideoFrame};
+
+    use super::*;
+    use crate::errors::ApplicationError;
+    use crate::ports::capture::{
+        CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState, VideoSourceKind,
+    };
+    use crate::ports::compositor::CompositorError;
+    use crate::ports::encoding::{
+        AudioEncoder, AudioEncoderConfig, BackendDescriptor, EncodedPacket, GopConfig, LatencyMode,
+        QualityPreset, RateControlMode, VideoCodec, VideoEncoder,
+    };
+    use crate::ports::muxing::{Checkpoint, ContainerWriter, MuxSummary, TrackIndex};
+
+    const GPU: FrameStorage = FrameStorage::Gpu { backend: "test" };
+    const CANVAS: CanvasFormat = CanvasFormat {
+        width: 16,
+        height: 16,
+        pixel_format: PixelFormat::Nv12,
+        color_space: ColorSpace::BT709_SDR,
+    };
+
+    /// A converter that only declares its storage; no frame reaches it.
+    #[derive(Debug)]
+    struct StubConverter(FrameStorage);
+
+    impl FrameConverter for StubConverter {
+        fn canvas(&self) -> CanvasFormat {
+            CANVAS
+        }
+
+        fn convert(&mut self, _frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
+            Err(CompositorError::Unsupported("stub".into()))
+        }
+
+        fn output_storage(&self) -> FrameStorage {
+            self.0
+        }
+    }
+
+    #[derive(Debug)]
+    struct StubEncoder {
+        config: VideoEncoderConfig,
+        storage: FrameStorage,
+    }
+
+    impl VideoEncoder for StubEncoder {
+        fn feed(&mut self, _frame: &VideoFrame) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn drain(&mut self, _out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn flush(&mut self, _out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn request_keyframe(&mut self) {}
+
+        fn config(&self) -> &VideoEncoderConfig {
+            &self.config
+        }
+
+        fn input_storage(&self) -> FrameStorage {
+            self.storage
+        }
+    }
+
+    /// Opens [`StubEncoder`]s that take frames from `storage`, or from the
+    /// default storage when `None`.
+    #[derive(Debug)]
+    struct StubEncoding(Option<FrameStorage>);
+
+    /// An encoder that keeps the trait's default storage.
+    #[derive(Debug)]
+    struct DefaultStorageEncoder(VideoEncoderConfig);
+
+    impl VideoEncoder for DefaultStorageEncoder {
+        fn feed(&mut self, _frame: &VideoFrame) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn drain(&mut self, _out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn flush(&mut self, _out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn request_keyframe(&mut self) {}
+
+        fn config(&self) -> &VideoEncoderConfig {
+            &self.0
+        }
+    }
+
+    #[async_trait]
+    impl EncodingPort for StubEncoding {
+        async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError> {
+            Ok(Vec::new())
+        }
+
+        async fn open_video_encoder(
+            &self,
+            _backend: &BackendId,
+            config: VideoEncoderConfig,
+        ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
+            Ok(match self.0 {
+                Some(storage) => Box::new(StubEncoder { config, storage }),
+                None => Box::new(DefaultStorageEncoder(config)),
+            })
+        }
+
+        async fn open_audio_encoder(
+            &self,
+            _backend: &BackendId,
+            _config: AudioEncoderConfig,
+        ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
+            Err(EncoderError::UnsupportedConfig("no audio".into()))
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct StubWriter;
+
+    impl ContainerWriter for StubWriter {
+        fn write_packet(
+            &mut self,
+            _track: TrackIndex,
+            _packet: &EncodedPacket,
+        ) -> Result<(), MuxError> {
+            Ok(())
+        }
+
+        fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+            Ok(MuxSummary::default())
+        }
+
+        fn checkpoint(&self) -> Checkpoint {
+            Checkpoint::default()
+        }
+
+        fn sync(&mut self) -> Result<(), MuxError> {
+            Ok(())
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct StubMuxing {
+        opened: AtomicUsize,
+    }
+
+    impl MuxingPort for StubMuxing {
+        fn supported_containers(&self) -> Vec<Container> {
+            vec![Container::FMp4]
+        }
+
+        fn open(
+            &self,
+            _container: Container,
+            _tracks: Vec<TrackConfig>,
+            _sink: crate::ports::muxing::MuxSink,
+        ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(StubWriter))
+        }
+    }
+
+    /// A source that never sends a frame; its stream closes on stop.
+    #[derive(Debug)]
+    struct SilentSession {
+        descriptor: VideoCaptureSourceDescriptor,
+        frames: Option<Sender<CapturedVideoFrame>>,
+    }
+
+    impl VideoCaptureSession for SilentSession {
+        fn start(&mut self) -> Result<(), CaptureError> {
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<(), CaptureError> {
+            self.frames.take();
+            Ok(())
+        }
+
+        fn descriptor(&self) -> &VideoCaptureSourceDescriptor {
+            &self.descriptor
+        }
+
+        fn metrics(&self) -> VideoCaptureMetricsSnapshot {
+            VideoCaptureMetricsSnapshot::default()
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct SilentCapture {
+        opened: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl VideoCapturePort for SilentCapture {
+        async fn enumerate(&self) -> Result<Vec<VideoCaptureSourceDescriptor>, ApplicationError> {
+            Ok(vec![source()])
+        }
+
+        async fn permission_state(
+            &self,
+            _kind: PermissionKind,
+        ) -> Result<PermissionState, ApplicationError> {
+            Ok(PermissionState::Granted)
+        }
+
+        async fn open(
+            &self,
+            source: &VideoCaptureSourceDescriptor,
+            config: VideoCaptureConfig,
+        ) -> Result<VideoCaptureOpenResult, CaptureError> {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            let (frames_tx, frames) = bounded(config.frame_queue_capacity);
+            let (_events_tx, events) = bounded(config.event_queue_capacity);
+            Ok(VideoCaptureOpenResult {
+                session: Box::new(SilentSession {
+                    descriptor: source.clone(),
+                    frames: Some(frames_tx),
+                }),
+                frames,
+                events,
+            })
+        }
+    }
+
+    fn source() -> VideoCaptureSourceDescriptor {
+        VideoCaptureSourceDescriptor {
+            id: CaptureSourceId::new("test:silent"),
+            kind: VideoSourceKind::SyntheticTest,
+            display_name: "silent".into(),
+            native_resolution: Some((16, 16)),
+            max_frame_rate: None,
+            supports_hdr: false,
+            has_audio: false,
+        }
+    }
+
+    fn plan() -> RecordingPlan {
+        RecordingPlan {
+            id: RecordingSessionId::from_raw(1),
+            title: "storage".into(),
+            source: source(),
+            capture: VideoCaptureConfig::default(),
+            encoder_backend: BackendId::new("test"),
+            encoder: VideoEncoderConfig {
+                codec: VideoCodec::H264,
+                input_pixel_format: CANVAS.pixel_format,
+                width: CANVAS.width,
+                height: CANVAS.height,
+                frame_rate: FrameRate::FPS_30,
+                color_space: CANVAS.color_space,
+                rate_control: RateControlMode::ConstantQuantization { qp: 30 },
+                gop: GopConfig::streaming_default(30),
+                preset: QualityPreset::Balanced,
+                latency: LatencyMode::ZeroLatency,
+            },
+            repeat_after: None,
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            packet_queue_capacity: 4,
+            drain_timeout: Duration::from_secs(5),
+        }
+    }
+
+    struct Outcome {
+        result: Result<Recording, RecordingError>,
+        capture_opened: usize,
+        muxer_opened: usize,
+    }
+
+    fn start(converter: FrameStorage, encoder: Option<FrameStorage>) -> Outcome {
+        let capture = SilentCapture::default();
+        let muxing = StubMuxing::default();
+        let result = block_on(Recording::start(
+            plan(),
+            Arc::new(ManualMediaClock::new()),
+            &capture,
+            &StubEncoding(encoder),
+            Box::new(StubConverter(converter)),
+            &muxing,
+            RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        ));
+        Outcome {
+            result,
+            capture_opened: capture.opened.load(Ordering::SeqCst),
+            muxer_opened: muxing.opened.load(Ordering::SeqCst),
+        }
+    }
+
+    fn invalid_plan_message(outcome: Outcome) -> String {
+        assert_eq!(outcome.capture_opened, 0, "capture opened for a bad plan");
+        assert_eq!(outcome.muxer_opened, 0, "container opened for a bad plan");
+        match outcome.result {
+            Err(RecordingError::InvalidPlan(message)) => message,
+            other => panic!("expected InvalidPlan, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_gpu_converter_cannot_feed_a_cpu_encoder() {
+        let message = invalid_plan_message(start(GPU, Some(FrameStorage::Cpu)));
+        assert_eq!(
+            message,
+            "the converter produces GPU (test) frames but the encoder takes CPU frames"
+        );
+    }
+
+    #[test]
+    fn a_cpu_converter_cannot_feed_a_gpu_encoder() {
+        let message = invalid_plan_message(start(FrameStorage::Cpu, Some(GPU)));
+        assert_eq!(
+            message,
+            "the converter produces CPU frames but the encoder takes GPU (test) frames"
+        );
+    }
+
+    #[test]
+    fn gpu_textures_of_another_backend_are_refused() {
+        let other = FrameStorage::Gpu { backend: "other" };
+        let message = invalid_plan_message(start(GPU, Some(other)));
+        assert!(message.contains("GPU (test)") && message.contains("GPU (other)"));
+    }
+
+    #[test]
+    fn an_encoder_with_the_default_storage_takes_cpu_frames_only() {
+        invalid_plan_message(start(GPU, None));
+
+        let outcome = start(FrameStorage::Cpu, None);
+        let report = outcome.result.expect("CPU to default").stop().unwrap();
+        assert_eq!(report.state, RecordingState::Stopped);
+    }
+
+    #[test]
+    fn matching_gpu_storage_starts_and_stops_cleanly() {
+        let outcome = start(GPU, Some(GPU));
+        assert_eq!(outcome.capture_opened, 1);
+        assert_eq!(outcome.muxer_opened, 1);
+        let report = outcome.result.expect("matching storage").stop().unwrap();
+        assert_eq!(report.state, RecordingState::Stopped);
     }
 }

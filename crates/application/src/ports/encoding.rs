@@ -13,7 +13,7 @@
 use async_trait::async_trait;
 use bytes::Bytes;
 use openrecord_media_core::{
-    AudioFrame, ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame,
+    AudioFrame, ColorSpace, FrameRate, FrameStorage, PixelFormat, Timestamp, VideoFrame,
 };
 use thiserror::Error;
 
@@ -411,6 +411,14 @@ pub trait VideoEncoder: Send + std::fmt::Debug {
     /// synthetic packets.
     fn codec_config(&self) -> Option<Bytes> {
         None
+    }
+
+    /// Where the frames given to [`feed`](Self::feed) must live: CPU
+    /// memory, or textures of one GPU backend (ADR-0017). Frames from
+    /// another storage are refused with [`EncoderError::InvalidFrame`].
+    /// CPU by default.
+    fn input_storage(&self) -> FrameStorage {
+        FrameStorage::Cpu
     }
 }
 

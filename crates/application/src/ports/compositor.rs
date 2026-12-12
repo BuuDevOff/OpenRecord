@@ -6,7 +6,7 @@
 
 use std::fmt;
 
-use openrecord_media_core::{ColorSpace, PixelFormat, VideoFrame};
+use openrecord_media_core::{ColorSpace, FrameStorage, PixelFormat, VideoFrame};
 use thiserror::Error;
 
 /// Size, pixel format and color space of a canvas.
@@ -43,4 +43,14 @@ pub trait FrameConverter: Send + fmt::Debug {
 
     /// Render `frame` onto the canvas.
     fn convert(&mut self, frame: &VideoFrame) -> Result<VideoFrame, CompositorError>;
+
+    /// Where the frames returned by [`convert`](Self::convert) live. The
+    /// encoder fed by this converter must take frames from the same
+    /// storage ([`VideoEncoder::input_storage`]); a recording refuses
+    /// plans where they differ (ADR-0017). CPU by default.
+    ///
+    /// [`VideoEncoder::input_storage`]: crate::ports::encoding::VideoEncoder::input_storage
+    fn output_storage(&self) -> FrameStorage {
+        FrameStorage::Cpu
+    }
 }
