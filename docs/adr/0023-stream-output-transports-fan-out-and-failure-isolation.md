@@ -47,10 +47,11 @@ Forces and constraints:
 
 The work is split in three steps on the `track/streaming` branch:
 **rtmp** (this ADR, the port and the RTMP/RTMPS adapter), **fanout**
-(the application service: queues, congestion, reconnect, status) and an
-end-to-end step against a real receiver on CI. The fan-out, reconnect and
-status sections below were decided in the rtmp step and are implemented,
-with the refinements they state, in the fanout step.
+(the application service: queues, congestion, reconnect, status) and
+**receiver-e2e** (an end-to-end test against ffmpeg as a real receiver,
+run on Linux CI, and the SRT and WHIP evaluation). The fan-out,
+reconnect and status sections below were decided in the rtmp step and
+are implemented, with the refinements they state, in the fanout step.
 
 ## Decision
 
@@ -374,30 +375,115 @@ ADR-0014.
 - Logs carry the destination id and fixed enums only: Reconnecting and
   Failed at warn, other transitions at info, Live updates at debug.
 
-### SRT and WHIP
+### SRT and WHIP (evaluated in the receiver-e2e step)
 
 **SRT is not implemented in this track, and ADR-0024 is not created.**
-srt-tokio 0.4.4 (Apache-2.0) was last released on 2024-05-31, its README
-says it is not production ready with frequent breaking changes, and it
-requires tokio; libsrt bindings need a C/C++ build with an SSL library.
-An in-house SRT needs: an HSv5 caller with SYN cookie; StreamID
-(`#!::r=...,m=publish`); ACK, ACKACK and NAK with retransmission, TSBPD
-latency and LiveCC pacing; key material with PBKDF2, AES key wrap and
-AES-CTR; an MPEG-TS muxer (PAT/PMT, PES, PCR) for H.264, HEVC and AAC;
-the passphrase credential kind of TASK 9.3b, which does not exist yet;
-and a loopback test with an SRT listener on CI. The reference is the
-expired individual draft draft-sharabayko-srt-01.
+The reasons, re-checked on 2026-12-12:
+
+- **No usable crate.** srt-tokio is still at 0.4.4 (Apache-2.0),
+  released on 2024-05-31 (crates.io API, read on 2026-12-12). Its README
+  says it is not production ready and has frequent breaking changes. It
+  requires tokio, which the pipeline does not use (see "Threading and
+  I/O").
+- **libsrt bindings** need a C/C++ build with an SSL library on the
+  three CI systems, and FFI outside the adapters' current scope.
+- **The specification** is the expired individual Informational draft
+  draft-sharabayko-srt-01, not an RFC.
+- **The size of an in-house build.** It is larger than the whole RTMP
+  client of this track, and none of it can be checked against a real
+  receiver here.
+
+Requirements for the track that takes SRT on (each one a separate
+piece of work):
+
+1. An HSv5 caller handshake with the SYN cookie exchange and the
+   StreamID extension (`#!::r=<resource>,m=publish`), which ingests use
+   to carry the stream key.
+2. Live-mode transmission: ACK, ACKACK and NAK with retransmission,
+   TSBPD latency and LiveCC pacing, on a UDP socket with the same
+   paced, abortable I/O as `link.rs`.
+3. Encryption: key material from the passphrase with PBKDF2, AES key
+   wrap, and AES-CTR for payloads (RustCrypto crates, to be checked
+   against `deny.toml`).
+4. An MPEG-TS muxer (PAT, PMT, PES, PCR, continuity counters) for
+   H.264, HEVC and AAC, because SRT carries a TS, not FLV tags.
+5. The SRT passphrase credential kind of TASK 9.3b in the destinations
+   store (ADR-0014), which does not exist yet; the passphrase gets the
+   same redaction rules as a stream key.
+6. A loopback test against an SRT listener, for example
+   `ffmpeg -i "srt://127.0.0.1:<port>?mode=listener"` on Linux CI.
+   Whether CI's ffmpeg is built with libsrt was **not checked** in this
+   track.
+7. Its own ADR (ADR-0024 or later) with the choice between an in-house
+   stack and bindings.
 
 **WHIP is out of scope.** WebRTC carries Opus, not AAC, and the audio
 track does not deliver Opus yet. It needs an HTTPS offer/answer client
-(RFC 9725), RTP packetization and bandwidth estimation tied to the
-encoder. The clean candidate is str0m 0.26.0 (MIT OR Apache-2.0,
-sans-IO); its default aws-lc-rs backend would need the same NASM
-handling on Windows.
+(RFC 9725), ICE, DTLS-SRTP, RTP packetization, and bandwidth estimation
+tied to the encoder. The clean candidate is str0m 0.26.0 (MIT OR
+Apache-2.0, sans-IO); its default aws-lc-rs backend would need the same
+NASM handling on Windows as rustls' default.
 
 SRT and WHIP destinations fail per destination with
 `UnsupportedProtocol`: `RtmpTransport::capabilities` returns `None` for
 them and `connect` refuses them before any I/O.
+
+### Receiver end-to-end test (receiver-e2e step)
+
+`crates/streaming/tests/receiver_e2e.rs` publishes through the whole
+stack (`StreamingService`, the worker, `RtmpTransport`) to
+`ffmpeg -listen 1 -timeout 30 -i rtmp://127.0.0.1:<port>/live/<key>
+-c copy out.mkv`, then decodes the file with
+`ffprobe -count_frames`.
+
+- **Streams.** H.264 Constrained Baseline generated in test code
+  (`tests/support/h264.rs`): 64x64, 30 fps, IDR pictures of 16 I_PCM
+  macroblocks every 30 frames, P pictures that skip all 16 macroblocks,
+  Annex B with access unit delimiters, SPS and PPS before each IDR. With
+  it, silent AAC-LC at 48 kHz mono (`tests/support/aac.rs`: the
+  AudioSpecificConfig `11 88` and the 4-byte frame `01 40 20 07`, one
+  single channel element with `max_sfb` = 0). This is the legacy AVC and
+  AAC path real ingests use, bit-exact and without a codec library. The
+  second stream is 30 frames of AV1 from rav1e (`openrecord-encoding`
+  as a dev-dependency) over Enhanced RTMP, the only check of the
+  enhanced tags against a real demuxer.
+- **Hand-derived vectors.** The generator's bytes are checked against
+  vectors derived by hand from the H.264 syntax tables (SPS
+  `67 42 C0 1E DA 10 99`, PPS `68 CE 3C 80`, P slice
+  `41 9A 22 82 30` at frame_num 1, the IDR slice header and its exact
+  length), and a bit reader parses every NAL unit back, in the order
+  FFmpeg's `cbs_h264_syntax_template.c` reads it, to its stop bit.
+- **Gate.** `OPENRECORD_REQUIRE_FFMPEG=1` (set on the Linux CI job,
+  which installs ffmpeg) makes a missing `ffmpeg` or `ffprobe` a test
+  failure. Elsewhere the two ffmpeg tests print a SKIPPED line and pass.
+  The variable is separate from `OPENRECORD_REQUIRE_FFPROBE` because
+  these tests need the ffmpeg binary as a receiver.
+- **Assertions.** ffmpeg's stderr must not contain its listen-mode
+  warnings for a wrong app, an unexpected stream name or a C2 that does
+  not echo S1 (`rtmpproto.c`). ffprobe must print nothing at error level
+  and report h264 64x64 yuv420p with exactly 60 frames, AAC at 48 kHz
+  with one channel and at least one frame fewer than were sent, and
+  about 2 s; for AV1, av1 160x90 with exactly 30 frames, video only.
+  ffmpeg's exit status is printed, not asserted: its listen mode has no
+  handler for `FCUnpublish` or `deleteStream` and ends on the closed
+  socket, which `fftools/ffmpeg_demux.c` treats as the end of the input
+  unless `-xerror` is set.
+- **Start-up race.** The session starts with a 50 ms to 500 ms
+  reconnection policy (50 attempts) and waits up to 20 s for Live before
+  pushing; a refused attempt never reaches ffmpeg, so it does not use
+  its single accept. Packets are pushed at their real-time instants.
+- **The same streams to the fake server.** Two more tests publish the
+  same packets to the in-process fake server on every platform and
+  check every tag body (access unit delimiters dropped, 4-byte lengths,
+  sequence headers first, AV1 sequence header appended, temporal
+  delimiters stripped) and every timestamp. A CI failure can then be
+  attributed to the sender or the receiver.
+- **Why ffmpeg's native RTMP.** FFmpeg's own RTMP protocol has the
+  listen mode; librtmp does not. Debian's ffmpeg package does not enable
+  librtmp because the "built-in RTMP support is better, and has listen
+  mode" (Debian's README.Debian for ffmpeg). Ubuntu's package derives
+  from Debian's; that CI's ffmpeg accepts `-listen` is verified only
+  when CI runs.
 
 ### Composition root (fanout step)
 
@@ -472,10 +558,13 @@ for `StreamStatusPort` is a follow-up for the UI track.
 - AV1 OBU parsing is duplicated from `crates/muxing`, because adapters
   cannot share code.
 - One worker thread per destination; fine for about ten destinations.
-- Follow-ups: the receiver end-to-end tests on CI, a `UiServices` field
-  for the status port and the stream controls (UI track), a pipeline
-  that feeds `StreamSession::push` and honours `wants_keyframe()`, SRT
-  and WHIP as above.
+- The receiver end-to-end tests run only where ffmpeg is installed
+  (Linux CI). A mistake in the generated H.264 or AAC, or a receiver
+  behaviour the fake server does not model, shows up only there.
+- Follow-ups: the first CI run of the receiver end-to-end tests, a
+  `UiServices` field for the status port and the stream controls (UI
+  track), a pipeline that feeds `StreamSession::push` and honours
+  `wants_keyframe()`, SRT and WHIP as above.
 
 ## Verification
 
@@ -601,6 +690,41 @@ Run for the fanout step on the same machine:
 - Cargo.lock, Cargo.toml and deny.toml are unchanged in this step, so
   `cargo deny check` was not rerun.
 
+Run for the receiver-e2e step on the same machine (no ffmpeg or ffprobe
+on PATH):
+
+- `cargo test -p openrecord-streaming --test receiver_e2e -- --nocapture`:
+  18 passed. 14 are unit tests of the generators and the ffmpeg helper
+  (8 for H.264, 3 for AAC, 3 for the gate and the ffprobe report). Two
+  publish the H.264 and AAC stream (60 pictures, 94 audio frames) and
+  the rav1e AV1 stream (30 pictures) to the fake server, and check every
+  body and timestamp. The two ffmpeg tests printed
+  "SKIPPED ...: ffmpeg could not run (program not found); set
+  OPENRECORD_REQUIRE_FFMPEG=1 to require it" and passed.
+- `OPENRECORD_REQUIRE_FFMPEG=1 cargo test -p openrecord-streaming
+  --test receiver_e2e`: exit 101, 16 passed and the two ffmpeg tests
+  failed with "ffmpeg is required (OPENRECORD_REQUIRE_FFMPEG=1) but
+  ffmpeg could not run (program not found)". The gate cannot skip
+  silently on CI.
+- Mutation check: keeping access unit delimiters in `nal.rs` made the
+  fake-server H.264 test fail at "picture 0"; the change was reverted.
+- `cargo test -p openrecord-streaming -- --nocapture`: unit tests 74,
+  `fanout` 2 (slowest `push()` 934.9 µs), `receiver_e2e` 18,
+  `rtmp_publish` 14, `rtmps_publish` 3, `secrets` 1, all passed.
+- `cargo fmt --all -- --check` and `cargo clippy -p openrecord-streaming
+  --all-targets -- -D warnings`: no output, exit 0.
+- `cargo deny check` after the Cargo.lock change (two dev-dependencies
+  of the streaming crate, no new package): "advisories ok, bans ok,
+  licenses ok, sources ok", with duplicate-version warnings only.
+- `cargo run -p xtask -- check-architecture`: "architecture check
+  passed: 20 workspace crates respect ADR-0002 and ADR-0004" (the
+  dev-dependency on `openrecord-encoding` is exempt from the layer
+  rules).
+- `.github/workflows/ci.yml` gains `OPENRECORD_REQUIRE_FFMPEG` in the
+  `cargo test` step, `1` on Linux and `0` elsewhere. The branch is not
+  pushed in this track, so the receiver tests have **not run anywhere**
+  yet.
+
 ## Not verified
 
 - Publishing to any real platform (forbidden by the track rules).
@@ -614,8 +738,13 @@ Run for the fanout step on the same machine:
   service is idle there until a UI control starts a stream.
 - Push latency under a loaded machine or with a real encoder feeding the
   session; the measurements above come from tests on an idle machine.
-- HEVC and AV1 against a real receiver; the receiver end-to-end tests
-  with ffmpeg and ffprobe belong to a later step and run on Linux CI.
+- The receiver end-to-end tests with ffmpeg and ffprobe: written, gated
+  and shown to fail without ffmpeg when required, but never run against
+  ffmpeg (it is not installed on the development machine). They run on
+  Linux CI only, and stay unverified until the merged branch runs there.
+  So the generated H.264 and AAC have never been decoded, and AV1 over
+  Enhanced RTMP has never been read by a real demuxer.
+- HEVC against a real receiver (no HEVC encoder before the GPU track).
 - Sessions longer than 4.66 hours beyond the extended-timestamp unit and
   loopback tests; real-network congestion and loss.
 
@@ -627,7 +756,10 @@ ring 0.17 (Apache-2.0 AND ISC), rustls-webpki (ISC), rustls-pki-types
 (MIT OR Apache-2.0), untrusted (ISC) and per-target crates (windows-sys,
 rustls-native-certs and openssl-probe on Linux, security-framework on
 macOS). Dev-only: rcgen 0.14 (MIT OR Apache-2.0), tracing-subscriber,
-socket2 0.6. All pass `deny.toml`. OBS' `rtmp-stream.c` (GPL) was read
+socket2 0.6, serde_json (workspace) and `openrecord-encoding` (rav1e,
+BSD-2-Clause, already in the workspace). All pass `deny.toml`. ffmpeg
+is not a dependency: CI runs the distribution's binary as an external
+receiver, and nothing of FFmpeg is linked or copied. OBS' `rtmp-stream.c` (GPL) was read
 for behaviour only; no code was copied. `crates/streaming` keeps
 `#![forbid(unsafe_code)]`; all FFI stays inside ring and the platform
 verifier.
@@ -645,7 +777,17 @@ verifier.
   <https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/flv.h>,
   <https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/flvenc.c>,
   <https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/Changelog>,
-  <https://ffmpeg.org/ffmpeg-protocols.html>
+  <https://ffmpeg.org/ffmpeg-protocols.html>,
+  <https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/fftools/ffmpeg_demux.c>
+  (a demuxing error ends the input unless `-xerror`),
+  <https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavcodec/cbs_h264_syntax_template.c>
+  (the order FFmpeg reads SPS, PPS and slice headers)
+- Debian's ffmpeg README (why librtmp is not enabled):
+  <https://metadata-backend.ftp-master.debian.org/changelogs/main/f/ffmpeg/stable_README.Debian>
+- ITU-T H.264 (syntax tables of sections 7.3 and 9.1) and ISO/IEC
+  14496-3 (AudioSpecificConfig, `raw_data_block`): the generators follow
+  them; the vectors were derived by hand and cross-checked against
+  FFmpeg's parse order above
 - Twitch ingest endpoints: <https://ingest.twitch.tv/ingests>
 - OBS (behaviour only, no code copied):
   <https://raw.githubusercontent.com/obsproject/obs-studio/master/plugins/obs-outputs/rtmp-stream.c>
