@@ -105,10 +105,11 @@ Output as printed:
 | 16 | 2 | 93.40 | 97.60 | 161.00 | 3099.5 | 111.32 | 1.113 % | 0 | 507904 | 165944 | 3872714 |
 | 16 | 3 | 93.00 | 99.00 | 161.70 | 4133.3 | 113.18 | 1.132 % | 0 | 507904 | 165944 | 3872714 |
 
-Most of each block is the four resamplers: the median grows by about
-1.5 µs per track (four stereo connections and a meter each), from about
-76 µs with one track to about 98 µs with sixteen, about 1 % of the 10 ms
-budget. The spread between p95 and the maximum is scheduling, not work:
+The median is about 74 µs plus about 1.5 µs per track (four stereo
+connections and a meter each): about 76 µs with one track and about
+98 µs with sixteen, about 1 % of the 10 ms budget. How the fixed part
+splits between resampling, reading the input rings and the Master bus
+was not measured. The spread between p95 and the maximum is scheduling, not work:
 it is not reproducible from run to run. Not measured: a real device
 backend, the mixer thread at its real priority, and taps.
 

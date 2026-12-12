@@ -263,15 +263,21 @@ Render both graphs for one block and fade between their outputs.
 - Six tracks, a stream mix, destination mixes and a monitor mix can be
   routed today; the engine renders them without allocation and checks
   every plan before it reaches the mixer.
-- Contract changes (compatible, recorded here for other tracks):
-  `MixPlan.graph` (new field: struct literals need `graph: None`),
-  `GraphPlan`, `NodeKey`, `NodeKind`, `NodePlan`, `ConnectionPlan`,
-  `TapId::Bus`, `TapId::Destination`, `MeterTarget::Bus`,
-  `MeterTarget::Track`, `MeterTarget::Destination`,
-  `AudioEngineMetrics.graph` and `.preallocated_bytes`; in
-  `openrecord-audio`, `TapReader::new` takes the tap's layout,
-  `MeterBank` is per slot (`activate`, `deactivate`, `write`) and
-  `ManualDriver::master` returns a planar view.
+- Contract changes, recorded here for other tracks:
+  - additions to the engine port: `GraphPlan`, `NodeKey`, `NodeKind`,
+    `NodePlan`, `ConnectionPlan`, `GraphMetrics`, `TapId::Bus`,
+    `TapId::Destination`, `MeterTarget::Bus`, `MeterTarget::Track`,
+    `MeterTarget::Destination` (both enums are `#[non_exhaustive]`);
+  - new public fields, which break struct literals and exhaustive
+    destructuring outside the defining crate: `MixPlan.graph` (literals
+    add `graph: None`), `AudioEngineMetrics.graph` and
+    `AudioEngineMetrics.preallocated_bytes`;
+  - signature changes inside `openrecord-audio`: `TapReader::new` takes
+    the tap's layout, `MeterBank` is addressed per slot (`activate`,
+    `deactivate`, `write`), `ManualDriver::master` returns a planar view.
+    No crate outside `crates/audio` uses them (checked by search; the
+    other crates that use the engine port, `openrecord-tests` among
+    them, were linted with all targets).
 - Known limits:
   - parameter writes are atomic per slot, not per plan: when one plan
     changes several gains, a block may start with some of the new
@@ -285,6 +291,8 @@ Render both graphs for one block and fade between their outputs.
   - the peak of a meter is reset by whichever reader reads it, as in
     ADR-0019: one reader per meter source is expected;
   - track bitrates are not checked against an encoder (ADR-0022);
+  - there is no test-tone input: the specification's input list has
+    none, and the simulated devices of the tests play that role;
   - inputs of the reserved kinds are silent; there is no physical or
     virtual output node, no effect beyond gain, balance and channel
     map, and no sidechain or conditional node;
@@ -352,7 +360,7 @@ Windows 11 Pro 10.0.26300, rustc 1.100.1, AMD Ryzen 7 7800X3D.
   every item kind, corrupt and newer files, refused non-finite states,
   path claim, preset export and import through the service with an
   identifier collision, an absent device kept).
-- `cargo test -p openrecord-audio`: lib 62 passed; `graph_swap` 4,
+- `cargo test -p openrecord-audio`: lib 62 passed; `graph_swap` 5,
   `routing_scenarios` 5, `clipping_meters` 2, `hotplug` 1, `no_alloc` 1,
   `drift_sim` 24, `engine_fake` 8 passed. As printed:
   - `graph_swap` compares every node of every block with an offline
@@ -364,7 +372,10 @@ Windows 11 Pro 10.0.26300, rustc 1.100.1, AMD Ryzen 7 7800X3D.
     from track 1 to track 2: "largest step: track 1 0.0654, track 2
     0.0654" (the tone's own largest step is 0.0656; bound 0.07). The
     default graph equals the sum of the sources bit for bit. A feedback
-    loop is refused and the running graph keeps playing unchanged.
+    loop is refused and the running graph keeps playing unchanged. Two
+    structural plans sent before a block are swapped one block apart
+    ("back-to-back swaps, largest step: track 1 0.0654, track 2
+    0.0654").
   - `clipping_meters`: an input at +6 dB on a full-scale sine reads
     "peak_dbfs: [6.0206, 6.0206 …], rms_dbfs: [3.0103, 3.0103 …],
     clipped_samples: 6800, blocks: 10"; the track carries 2.0 unchanged;
@@ -388,6 +399,9 @@ Windows 11 Pro 10.0.26300, rustc 1.100.1, AMD Ryzen 7 7800X3D.
 
 - Routing on real devices (all tests use the fake backend and simulated
   devices), the mixer thread at its real priority, Linux and macOS.
+- Routing changes racing the threaded mixer: every routing test drives
+  the engine block by block through `ManualDriver`; `apply` concurrent
+  with the `openrecord-audio-mixer` thread is not exercised.
 - The desktop wiring was compiled and linted, not run.
 - The editor, the matrix UI and multitrack recording do not exist yet.
 
