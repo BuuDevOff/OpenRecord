@@ -110,19 +110,16 @@ impl Shell {
         } else {
             Tab::Production
         };
-        // A change made just before quitting is saved now rather than lost
-        // with its delayed save.
+        // A change made just before closing is saved then rather than lost
+        // with its delayed save. Closing the last window drops the shell
+        // before GPUI runs its quit handlers (Windows and Linux), so the
+        // release is the hook that always sees it; the quit handler covers
+        // an explicit quit while the window is still open.
+        cx.on_release(|shell, cx| shell.save_pending_now(cx))
+            .detach();
         cx.on_app_quit(|shell, cx| {
-            let pending = (shell.saved_edits != shell.edits)
-                .then(|| cx.try_global::<UiServices>())
-                .flatten()
-                .map(|services| (Arc::clone(&services.preferences), shell.settings));
-            async move {
-                if let Some((store, settings)) = pending {
-                    // Nowhere left to report a failure.
-                    let _ = store.save_appearance(settings.to_preferences());
-                }
-            }
+            shell.save_pending_now(cx);
+            async {}
         })
         .detach();
         Self {
@@ -156,6 +153,21 @@ impl Shell {
     /// Show `message` in the Display tab until the next successful save.
     pub(crate) fn report_preferences_error(&mut self, message: String) {
         self.preferences_error = Some(message);
+    }
+
+    /// Save on this thread a change whose delayed save has not finished, as
+    /// the shell closes. A failure has nowhere left to be shown.
+    fn save_pending_now(&mut self, cx: &App) {
+        if self.saved_edits == self.edits {
+            return;
+        }
+        self.save_task = None;
+        if let Some(services) = cx.try_global::<UiServices>() {
+            let _ = services
+                .preferences
+                .save_appearance(self.settings.to_preferences());
+        }
+        self.saved_edits = self.edits;
     }
 
     /// Save the settings once they stay unchanged for [`SAVE_DELAY`], on a
