@@ -49,8 +49,8 @@ The work is split in three steps on the `track/streaming` branch:
 **rtmp** (this ADR, the port and the RTMP/RTMPS adapter), **fanout**
 (the application service: queues, congestion, reconnect, status) and an
 end-to-end step against a real receiver on CI. The fan-out, reconnect and
-status sections below are decided here and implemented in the later
-steps.
+status sections below were decided in the rtmp step and are implemented,
+with the refinements they state, in the fanout step.
 
 ## Decision
 
@@ -283,54 +283,96 @@ ADR-0014.
 
 ### Fan-out queue and congestion (fanout step)
 
-- One `Mutex<VecDeque>` plus `Condvar` per destination, bounded by media
-  duration and bytes, not by packet count. (A single bounded channel with
-  `try_send` cannot keep audio while dropping video.)
-- `push()` from any producer thread locks each destination briefly,
-  applies the policy, enqueues and notifies. No I/O, no waiting on a
-  worker: recording and the other destinations can never block on a slow
-  one. Track indexes outside the layout and non-monotonic dts per track
-  are rejected and counted.
-- Policy, with OBS' thresholds (behaviour only, no code): when the dts
-  span of queued video exceeds 700 ms, drop queued and incoming
-  disposable video until the next keyframe; above 900 ms (at least 200 ms
-  above the first threshold), remove every queued non-key video packet
-  and skip inter frames until the next keyframe. Audio is never dropped
-  selectively. If audio alone still exceeds `max_queue_bytes` (32 MiB) or
-  the writer stalls, the queue is cleared and the destination reconnects
-  or resumes at the next keyframe.
-- While not live, pushed packets are discarded (counted); after each
-  (re)connect the first accepted packet must be a video keyframe. A
-  `wants_keyframe()` flag lets a future pipeline request one.
+- One lane per destination (`services/streaming/lane.rs`): a
+  `Mutex<PacketQueue>` plus a `Condvar`, bounded by media duration and
+  bytes, not by packet count. (A single bounded channel with `try_send`
+  cannot keep audio while dropping video.) Every decision is made in
+  `PacketQueue` (`services/streaming/queue.rs`), a pure structure tested
+  on its own.
+- `StreamSession::push()` (or a cloned `StreamSink`) from any producer
+  thread locks each lane's queue briefly, applies the policy, enqueues
+  and notifies. No I/O, no status broadcast and no waiting on a worker:
+  recording and the other destinations can never block on a slow one.
+  The worker holds the queue lock only to pop or to wait, never while
+  sending. A lane's queue lock, its link-info lock and the hub's locks
+  are never nested.
+- Validation comes first, also while offline: an audio track index
+  outside the layout, a dts without a valid time base, or a dts going
+  backwards on its track is rejected and counted (`rejected`). Audio
+  tracks beyond what the transport carries (RTMP: one) are ignored
+  without a count.
+- Policy, with OBS' thresholds (behaviour only, no code): before a video
+  packet joins the queue, the dts span of the queued video is measured.
+  Above 700 ms, queued and incoming disposable video is dropped until the
+  next keyframe; above 900 ms (`CongestionPolicy::normalized` keeps it at
+  least 200 ms above the first threshold), every queued non-key video
+  packet is removed and inter frames are skipped until the next keyframe.
+  A keyframe ends the drop level. Entering a drop level from none counts
+  one `congestion_events`. Audio is never dropped selectively.
+- When the queued bytes still exceed `max_queue_bytes` (32 MiB), the
+  queue is cleared (video counted in `dropped_gop`, audio in the new
+  `dropped_audio`), the lane waits for the next keyframe and drops what
+  comes before it, and the session raises `wants_keyframe()`. A writer
+  that stalls is handled by the transport instead: `Stalled` ends the
+  connection and the destination reconnects.
+- While not live, pushed packets are discarded and counted
+  (`discarded_offline`), and so are the packets still queued when a
+  connection ends. After each (re)connect the first accepted packet must
+  be a video keyframe; going live also raises `wants_keyframe()`, which a
+  future pipeline reads (and clears) to force one.
 - `OutputCounters`: bytes_sent, video_frames_sent, audio_packets_sent,
-  dropped_disposable, dropped_gop, discarded_offline, rejected,
-  congestion_events, reconnects, queued_ms, queued_bytes.
+  dropped_disposable, dropped_gop, dropped_audio, discarded_offline,
+  rejected, congestion_events, reconnects, queued_ms, queued_bytes.
+  `dropped_audio` is a compatible addition to the port of the rtmp step.
 
 ### Reconnect, stop and status (fanout step)
 
-- The worker drives the domain `DestinationState::apply` with
-  `ReconnectPolicy` (1 s doubling to 30 s, 10 attempts) and a new
-  `ReconnectPolicy::jittered_delay_before` (equal jitter: a delay in
-  [base/2, base], never above the cap), with an injectable jitter source
-  hashed with std `RandomState` (no rand crate).
-- Retryable: refused, timeout, DNS failure, reset or EOF, stall,
-  protocol error. Fatal: certificate errors, unsupported protocol or
-  codec, invalid URL, not configured. A rejected connect or publish is
-  fatal on the first connection (wrong key or app) and retried during a
-  reconnect, because a stale session may still hold the stream name.
-  The transport reports a rejection as fatal; the service applies this
-  rule.
-- `stop(self)` closes the queues, lets workers drain for up to 2 s, calls
-  `finish()`, reports Stopping then Stopped, then aborts and joins what is
-  left. `abort(self)` interrupts at once; `Drop` aborts and joins. No
-  detached threads.
-- `StatusHub`: a snapshot under a mutex plus subscribers on bounded(64)
-  crossbeam channels fed with `try_send`. Live updates every second
-  (bitrate from `bytes_sent()`, RTMP bytes without TLS overhead). The UI
-  never waits on a worker.
+- `StreamingService::new(transport, StreamingConfig)` and
+  `start(resolved, layout) -> StreamSession`. One session at a time per
+  service (`AlreadyStreaming`); an invalid layout or a destination listed
+  twice is refused before anything starts. Each destination that can
+  connect gets a worker thread named `openrecord-stream-{id}`.
+- The worker (`services/streaming/worker.rs`) drives the domain
+  `DestinationState::apply` with `ReconnectPolicy` (1 s doubling to 30 s,
+  10 attempts) and `ReconnectPolicy::jittered_delay_before` (equal
+  jitter: a delay in [base/2, base], never above the cap). The jitter
+  source is injectable (`JitterSource`): `RandomJitter` hashes the
+  destination, the attempt and the time with std `RandomState` (no rand
+  crate); `FixedJitter` makes tests exact. The backoff waits on the
+  lane's condition variable, never in `thread::sleep`, so a stop ends it
+  at once.
+- Retry rule (`is_retryable`): never retried, whatever the transport
+  says: not configured, unsupported protocol or codec, invalid URL,
+  certificate errors, internal errors. A rejected connect or publish is
+  retried only once the destination has been live in this session,
+  because a stale session on the server may still hold the stream name;
+  before that it means a wrong key or app and fails at once, including a
+  rejection after earlier refused attempts. (This refines "retried during
+  a reconnect" of the rtmp step.) Everything else follows the
+  transport's hint: refused, timeout, DNS failure, reset or EOF, stall
+  and protocol errors are retryable. The stop flags are checked before a
+  failure is classified, because an abort surfaces as a failed `send`.
+- `stop(self)` closes every lane. Destinations that are not live
+  (connecting or waiting to reconnect) are aborted at once; live ones
+  send what is queued and call `finish()` within one shared
+  `stop_drain` deadline (2 s), reporting Stopping then Stopped. What is
+  left is then aborted, and every thread is joined. An interrupted
+  connection is dropped without `finish()`. `abort(self)` interrupts at
+  once; `Drop` aborts and joins. No detached threads. A worker that
+  panicked is reported as Failed(Internal).
+- `StatusHub`: the session's lanes under a mutex plus subscribers on
+  bounded(64) crossbeam channels fed with `try_send`; disconnected
+  subscribers are pruned. The snapshot reads each lane's queue counters
+  at the time of the call, so a destination whose worker is blocked in
+  `send` still shows its drops and `congested`. Live updates every
+  `status_interval` (1 s; bitrate from `bytes_sent()`, RTMP bytes without
+  TLS overhead). The UI never waits on a worker. The last session's
+  statuses stay readable until the next start.
 - Destinations that fail to resolve start as Failed(NotConfigured); SRT
   and WHIP as Failed(UnsupportedProtocol); unsupported codecs as
   Failed(UnsupportedCodec), all without network I/O.
+- Logs carry the destination id and fixed enums only: Reconnecting and
+  Failed at warn, other transitions at info, Live updates at debug.
 
 ### SRT and WHIP
 
@@ -360,9 +402,11 @@ them and `connect` refuses them before any I/O.
 ### Composition root (fanout step)
 
 `apps/desktop` constructs `Arc<StreamingService>` over
-`Arc<RtmpTransport>` with the default `RtmpConfig` and keeps it alive.
-No UI change in this track; the UI field for `StreamStatusPort` is a
-follow-up for the UI track.
+`Arc<RtmpTransport>` with the default `RtmpConfig` and
+`StreamingConfig::default()`, and keeps it alive across
+`openrecord_ui::run`. Construction does no I/O and starts no thread;
+nothing starts a stream yet. No UI change in this track; the UI field
+for `StreamStatusPort` is a follow-up for the UI track.
 
 ## Options considered
 
@@ -418,17 +462,20 @@ follow-up for the UI track.
 - The disposable drop level does nothing until an encoder sets
   `StreamPacket::disposable`; until then congestion handling drops to the
   next keyframe.
-- Retrying rejections during a reconnect wastes the attempt budget if a
-  key was revoked mid-stream.
+- Retrying rejections after the destination was live wastes the attempt
+  budget if a key was revoked mid-stream.
+- Encoded packets are cloned once per destination but the last; the
+  payload is a reference-counted `Bytes`, so a clone copies no media.
 - RTMPS fails with Certificate or Tls, with no fallback, on a host
   without a CA bundle or behind a misconfigured proxy. The Windows
   verifier may fetch CRL or OCSP data for real servers.
 - AV1 OBU parsing is duplicated from `crates/muxing`, because adapters
   cannot share code.
 - One worker thread per destination; fine for about ten destinations.
-- Follow-ups: the fanout step (service, status, composition root), the
-  receiver end-to-end tests on CI, a `UiServices` field for the status
-  port (UI track), SRT and WHIP as above.
+- Follow-ups: the receiver end-to-end tests on CI, a `UiServices` field
+  for the status port and the stream controls (UI track), a pipeline
+  that feeds `StreamSession::push` and honours `wants_keyframe()`, SRT
+  and WHIP as above.
 
 ## Verification
 
@@ -486,13 +533,87 @@ Run for the rtmp step on the development machine (Windows 11, rustc
   webpki-root-certs is only a wasm32 dependency of the platform verifier
   and is not built for the shipped targets.
 
+Run for the fanout step on the same machine:
+
+- `cargo fmt --all -- --check`: no output, exit 0.
+- `cargo clippy -p openrecord-domain -p openrecord-application
+  -p openrecord-streaming --all-targets -- -D warnings`: no warnings,
+  exit 0.
+- `cargo test -p openrecord-domain -p openrecord-application
+  -p openrecord-streaming`: domain 25 passed (3 for the jittered delay,
+  with values computed by hand); application 102 passed (35 new: 12 for
+  `PacketQueue`, 5 for the lane and hub, 2 for the jitter sources, 2 for
+  the worker, 14 for the service over a scripted transport); streaming
+  unit tests 74, `fanout` 2, `rtmp_publish` 14, `rtmps_publish` 3,
+  `secrets` 1, all passed.
+- Service tests (scripted transport, millisecond backoff, fixed
+  jitter): refused attempts report Reconnecting with the exact delays
+  (5, 10, 20 ms at jitter 0; 10, 20, 40 ms at the top) and then
+  Failed(ConnectionRefused) after 4 attempts; a first rejection, and a
+  rejection after refused attempts, fail at once, while a rejection
+  after the destination was live is retried and goes live again;
+  certificate failures are never retried, even when called retryable;
+  unresolved, SRT, WHIP and unsupported-codec destinations fail without
+  `connect`; a lost connection resumes on a new connection at a
+  keyframe, with bytes summed over connections; a graceful stop sends
+  all 40 queued packets, then `finish()`; abort ends a blocked `send`
+  and a hanging `connect` in under 2 s; a stop during a connection
+  attempt or a one-hour backoff returns in under 2 s with no further
+  attempt; dropping a session joins its workers; statuses, Live bitrate,
+  subscriptions and invalid packets are covered.
+- Isolation: with one destination blocked in `send` until aborted, the
+  two others received all 200 frames and 200 audio packets while the
+  blocked one dropped whole groups of pictures and showed `congested`.
+  The slowest `push()` measured 133.1 µs, then 59.4, 50.9, 49.0, 68.1
+  and 51.9 µs in five more runs, and 121.3 and 50.7 µs in the two runs
+  with every test binary (assertion: under 100 ms). Mutation
+  check: holding the queue lock across `send` made the slowest push
+  995.9 ms and failed the test; the change was reverted.
+- `fanout` (in-process fake servers, `RtmpTransport`, 30 fps with 64 KiB
+  keyframes every 15 frames, 8 KiB inter frames and one AAC frame per
+  frame, pushed in real time): the stalling destination (8 KiB receive
+  buffer, 2 s stall timeout) dropped groups of pictures, showed
+  `congested` in the snapshot, reported Reconnecting(1, 50 ms, Stalled)
+  and went live again; the refused one reported Reconnecting(1, 50 ms)
+  and (2, 100 ms) then Failed(ConnectionRefused); the one closed after
+  40 media messages reported Reconnecting(1, 50 ms, ConnectionLost) and
+  went live again; both second connections restarted with the full
+  command sequence, both sequence headers and a keyframe at timestamp 0.
+  The healthy destination received every video frame and audio packet
+  (185 or 186 frames in about 6.2 s), with no drop, no congestion event
+  and no reconnect, and unpublished with FCUnpublish and deleteStream. A
+  rejected publish failed with Rejected and no second connection. The
+  slowest `push()` across the four destinations was 3.61 ms, 8.87 ms,
+  339 µs, 34 µs, 843 µs and 51.7 µs in six runs before the fix below,
+  and 535 µs, 1.13 ms, 453 µs and 74.1 µs in four runs after it
+  (assertion: under 100 ms).
+- A first version of `fanout` failed once when run with the other test
+  binaries: the "refused" port had been released before the fake
+  servers started, and Windows gave it to one of them. The port is now
+  kept bound without listening for the whole test; the test then passed
+  in three separate runs and in the combined run. The rtmp step's
+  `a_closed_port_is_refused` (`link.rs`) and `secrets` still release
+  their port first and carry the same small risk.
+- `cargo check -p openrecord-desktop` and `cargo clippy
+  -p openrecord-desktop -- -D warnings`: exit 0, no warnings.
+- `cargo run -p xtask -- check-architecture`: "architecture check
+  passed: 20 workspace crates respect ADR-0002 and ADR-0004".
+- Cargo.lock, Cargo.toml and deny.toml are unchanged in this step, so
+  `cargo deny check` was not rerun.
+
 ## Not verified
 
 - Publishing to any real platform (forbidden by the track rules).
 - RTMPS through the Windows or macOS OS verifier against a real,
   CA-signed server. The Linux-only test that `TlsTrust::Platform` rejects
   a private authority runs on Linux CI only.
-- Linux and macOS builds and tests of the adapter (CI only).
+- Linux and macOS builds and tests of the adapter and of the fan-out
+  service and its `fanout` test (CI only); the stall timing depends on
+  socket buffer sizes, which differ per platform.
+- The desktop application was built and linted but not run; the
+  service is idle there until a UI control starts a stream.
+- Push latency under a loaded machine or with a real encoder feeding the
+  session; the measurements above come from tests on an idle machine.
 - HEVC and AV1 against a real receiver; the receiver end-to-end tests
   with ffmpeg and ffprobe belong to a later step and run on Linux CI.
 - Sessions longer than 4.66 hours beyond the extended-timestamp unit and
