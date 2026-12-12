@@ -79,12 +79,18 @@ called from a background thread, never from the GPUI thread. The
 previous async `scan` stub and `RecoveryEntry` are removed; nothing used
 them. `RecoveryJournal` is unchanged.
 
-The model, in `ports/recovery.rs`: `FileFingerprint`, `TrackKind`,
-`TrackContent`, `Content`, `JournalFinding`, `SessionStatus`,
-`UnrecoverableReason`, `StopReason`, `Defect`, `LostTail`, `LostBasis`,
-`RecoveryProblem` (whose `Display` is a plain English sentence),
-`SessionScan`, `RecoveryScan` and `RecoveryError`. Errors and problems
-name files by their file name only, never by their full path.
+The model, in `ports/recovery.rs`: `FileFingerprint`, `Fingerprints`,
+`TrackKind`, `TrackContent`, `Content`, `JournalFinding`,
+`SessionStatus`, `UnrecoverableReason`, `StopReason`, `Defect`,
+`LostTail`, `LostBasis`, `RecoveryProblem` (whose `Display` is a plain
+English sentence), `SessionScan`, `RecoveryScan` and `RecoveryError`.
+Errors and problems name files by their file name only, never by their
+full path. `JournalFinding::NotRead` marks the journal of a recording in
+progress, which is not read.
+
+The adapter is `openrecord_recovery::FileRecovery`, built from a
+`RecoveryConfig` (recent window 15 s, zero disables it; journal cap
+64 MiB; walker caps of 16 MiB for `ftyp`/`moov`, `moof` and `mfra`).
 
 ### The walker
 
@@ -221,9 +227,9 @@ Applied in order:
 | 4 | Media missing / cannot be opened or read | `Unrecoverable(MediaMissing / Unreadable)` |
 | 5 | Media is 0 bytes, journal finalized at 0 bytes, 0 fragments, 0 samples | `Clean` (empty recording stopped cleanly) |
 | 5 | Media is 0 bytes otherwise | `Unrecoverable(Empty)` |
-| 6 | Not `ftyp`, or no `mvex`, without a journal | `NotARecording` |
+| 6 | Cut inside `ftyp` or `moov` (or fewer than 8 bytes) | `Unrecoverable(HeaderIncomplete)` |
+| 6 | Not `ftyp`, malformed, or no `mvex`, without a journal | `NotARecording` |
 | 6 | Not `ftyp`, malformed, or no `mvex`, with a journal | `Unrecoverable(HeaderDamaged / NotFragmented)` |
-| 6 | Cut inside `ftyp` or `moov` | `Unrecoverable(HeaderIncomplete)` |
 | 7 | Init segment but no complete fragment | `Unrecoverable(NoCompleteFragment)` |
 | 8 | Fragments and a clean end, finalized record matching bytes, fragments and samples | `Clean` |
 | 8 | Fragments and a clean end, finalized record that does not match | `Whole`, problem `FinishedButChanged` |
@@ -233,7 +239,9 @@ Applied in order:
 | 9 | Fragments, then cut, damaged or unwritten | `Recoverable` |
 
 A whole file without a journal cannot be told apart from a file cut
-exactly at a fragment boundary; both are `Clean`.
+exactly at a fragment boundary; both are `Clean`. A journal file that
+exists but is corrupt, unreadable or names another file still counts as
+"with a journal" for row 6: the file was meant to be a recording.
 
 Unreadable files (permission denied, locked) get their own reason so
 that one file cannot fail the whole scan.
@@ -254,7 +262,9 @@ durable checkpoint:
 - No durable record (`SyncPolicy::Never`): `NotConfirmed` over
   everything.
 
-The cross-check never widens what is recovered beyond the walk.
+The cross-check never widens what is recovered beyond the walk. It runs
+for `Whole` and `Recoverable` sessions; a `Clean` session is confirmed
+when its final record is durable, and is not checked further.
 
 **Lost tail**, only ever a lower bound: the bytes after the recovered
 prefix, and at least the larger of the cut fragment's own duration
@@ -273,8 +283,10 @@ one. Files named like a session's repair output (`<stem>.recovered.<ext>`
 and `<stem>.recovered-2.<ext>` to `-99`) are linked to it; non-empty
 ones are outputs, empty ones and `*.orpartial` files are leftovers of an
 interrupted repair. Leftovers with no session are listed as orphans and
-never deleted by the scan. File names that are not valid Unicode are
-skipped.
+never deleted by the scan; that includes an empty `*.mp4` named like a
+copy of a recording that is gone. A non-empty copy whose recording is
+gone is a recording of its own (`solo.recovered.mp4` without
+`solo.mp4`). File names that are not valid Unicode are skipped.
 
 Files are opened with `File::open` only. On Windows, std's default share
 mode does not block a live writer. Fingerprints (length, modification
@@ -284,7 +296,11 @@ used because on Windows it comes from the directory listing. Results
 are sorted by file name.
 
 **Recordings still being written.** The caller passes the paths it is
-recording to; they are `InProgress` and not read. For other processes, a
+recording to; they are `InProgress` and not read. A path matches a
+recording of the scanned directory when its parent is that directory
+(compared as given, then canonicalized) or empty, and its file name is
+equal ignoring ASCII case. The match is over-inclusive on purpose: a
+recording wrongly taken as in progress is only left alone. For other processes, a
 recent-change flag is set when the media or the journal changed within
 a window (15 s by default): a live recording closes a fragment at least
 every ~2.5 s (2 s fragments, canvas repeats of ADR-0012). Repair is
@@ -368,7 +384,66 @@ recording.
 
 ## Verification
 
-Pending: filled in from the commands actually run, with their output.
+Step 1 (the scanner), on Windows 11 x86_64 with rustc 1.100.1, from the
+`track/recovery` worktree:
+
+- `cargo test -p openrecord-recovery`: 58 unit tests and 10 integration
+  tests passed, none failed.
+  - `bmff` (5): plain and `largesize` headers; cut, blank, zero-size,
+    too small and overflowing headers told apart; child iteration up to
+    the first bad child; bounded field reads.
+  - `walk` (18): hand-built files with one video and two audio tracks
+    (Opus-like and AAC-like defaults), legacy base offsets, an explicit
+    base data offset, `tfhd`/`trex` defaults, a `largesize` `mdat`, an
+    `mfra` index, malformed and out-of-sequence fragments, bad init
+    segments, timeline jumps. Recordings from the real writer: boundaries
+    equal the writer's checkpoints; a cut at every byte keeps exactly the
+    complete fragments; a flipped byte in a fragment header rejects that
+    fragment where the design says it must; a flipped sample-data byte is
+    not detected; no flip (masks `0x01`, `0x80`, `0xFF`, every byte)
+    panics or finds more than was written.
+  - `classify` (21): one test per table row, the cross-check (durable,
+    not durable, ahead of the file, disagreeing), damaged versus torn
+    journal tails, the lost tail, timeline problems, recent changes and
+    interrupted repairs.
+  - `naming` (4), `scanner` (4), and the existing `journal` tests (6).
+  - `tests/scan.rs` (10): real files written to disk by the real writer
+    and journal writer, replaying the mux loop: finished and cancelled
+    recordings; cuts inside `ftyp`, `moov`, `moof` headers, `traf`,
+    `trun` samples, `mdat` headers and payloads, at every boundary, one
+    byte before the end and every 37 bytes across the file, each with
+    the journal a crash at that offset leaves; a blank tail; a flipped
+    sample size; a broken header checksum, a damaged checkpoint, a
+    version 2 header (the recording is not opened), a version 0 header,
+    journals naming another file or `../`; empty, missing, foreign and
+    unfragmented files; a recording in progress; the recent flag;
+    repaired copies and leftovers; a recording locked by another handle
+    without sharing (reported as unreadable, the rest of the directory
+    scanned). Every scan compares the directory before and after:
+    entries, lengths, modification times, CRC-32 and full contents.
+- Mutation checks, reverted afterwards: making the journal reader set the
+  journal's modification time made 9 of the 10 integration tests fail
+  with "... was modified" (the tenth scans a missing directory);
+  disabling the data layout check made 5 walker tests fail.
+- `cargo test -p openrecord-application`: 60 passed.
+- `cargo clippy -p openrecord-recovery --all-targets -- -D warnings` and
+  `cargo clippy -p openrecord-application --all-targets -- -D warnings`:
+  no warnings.
+- `cargo fmt --all -- --check`: clean.
+- `cargo run -p xtask -- check-architecture`: "architecture check
+  passed: 20 workspace crates respect ADR-0002 and ADR-0004".
+- `cargo check --workspace --all-targets`: no errors, no warnings.
+- `cargo deny check`: "advisories ok, bans ok, licenses ok, sources ok",
+  with 38 `duplicate` warnings, none caused by this change: `Cargo.lock`
+  only gains two edges of `openrecord-recovery`, to `bytes` and
+  `openrecord-muxing`, both already in the workspace.
+
+Not verified: the generated or cut files in ffprobe or any other reader;
+Linux and macOS; the offset rules against the ISO text; FAT32, exFAT and
+ReFS; a real power loss; files over 4 GiB (the `largesize` path is
+covered by a hand-built header only); H.264, HEVC and audio tracks from
+the real writer, which writes AV1 only today (those layouts come from
+hand-built boxes).
 
 ## Compliance and license notes
 
@@ -384,8 +459,8 @@ own dependencies, `rustix` 1 and `windows-sys` 0.101, are already in
 - ISO/IEC 14496-12 (ISO base media file format). **Not consulted**
   (paywalled). The field layouts come from the in-repo writer
   (`crates/muxing/src/fmp4.rs`, `boxes.rs`, `scan.rs`), and the offset
-  rules from the W3C sources below; they are unverified against the
-  standard.
+  rules from the W3C sources below, read during this track's research;
+  they are unverified against the standard.
 - W3C, ISO BMFF Byte Stream Format:
   <https://www.w3.org/TR/mse-byte-stream-format-isobmff/>.
 - W3C bug 24345, base offsets of later `traf` boxes and runs without a
