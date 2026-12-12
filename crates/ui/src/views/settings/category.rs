@@ -3,7 +3,7 @@
 /// One Settings category: an entry of the rail and the page it opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum SettingsCategory {
-    /// Language, startup and update channel.
+    /// Language and startup.
     #[default]
     General,
     /// Platform accounts the user signs in to.

@@ -97,12 +97,14 @@ sliders, switches and buttons.
 
 ## Settings
 
-Added on 2026-12-12 with the Settings pages (`TASK.md` 11.7), then
-checked on screen the same day: PrintWindow captures of a debug build on
-Windows 11 at 100 % scale, in a 1440 × 900 window, measured pixel by
-pixel. Translucent glass was captured over black, so colours over glass
-are the opaque fallback's or close to it. Other scales, macOS and Linux
-are not checked.
+Added on 2026-12-12 with the Settings pages (`TASK.md` 11.7). Sizes,
+colours and contrast ratios below were then measured on screen the same
+day: PrintWindow captures of a debug build on Windows 11 at 100 % scale,
+in a 1440 × 900 window, read pixel by pixel. Translucent glass was
+captured over black, so colours over glass are the opaque fallback's or
+close to it; Light Glass was captured opaque only. Behaviour that no
+capture exercised is marked as following from the code; the last item
+lists it. Other scales, macOS and Linux are not checked.
 
 - **Rail and page.** A 208 px glass rail of 32 px category rows, 2 px
   apart, on the left, 16 px from the page; the selected row is filled
@@ -129,11 +131,12 @@ are not checked.
   (5.4:1 on the graphite panel) and `#B91C1C` on Light Glass (6.5:1 on
   white), because the meter red reaches only 2.8:1 on white. Red stays a
   functional signal.
-- **Stream keys.** Key fields show one bullet per character until the
-  user presses Show inside the field, hide again as soon as focus leaves
-  the field, and never copy or cut: GPUI 0.3 cannot mark clipboard
-  content as excluded from the Windows clipboard history, so secrets are
-  not put on the clipboard at all.
+- **Stream keys.** Key fields show one bullet per character (captured)
+  until the user presses Show inside the field. By the code, they hide
+  again as soon as focus leaves the field (including when the window or
+  the tab is left, as GPUI 0.3 reports it), and never copy or cut: GPUI
+  0.3 cannot mark clipboard content as excluded from the Windows
+  clipboard history, so secrets are not put on the clipboard at all.
 - **Destinations.** 56 px rows with a 32 px platform badge, the channel,
   one caption line (platform, protocol, server, cut with an ellipsis), an
   on/off switch, Edit and Remove. Removing asks inline, under the row,
@@ -149,11 +152,13 @@ are not checked.
   it, "OAuth sign-in is not available yet"; the categories that have no
   settings yet say what is true of this build and what will come, with
   no control that would do nothing.
-- **Keyboard.** Tab and Shift+Tab move between the controls of the tab;
-  Escape leaves the picker, the form or a removal question. Buttons,
-  switches, tiles and rows take Enter and Space. The protocol choice and
-  the category filter are one Tab stop each, moved with the arrow keys
-  like a radio group; the rail moves with Up and Down.
+- **Keyboard.** Tab moves between the controls of the tab; the protocol
+  choice and the category filter are one Tab stop each, moved with the
+  arrow keys like a radio group (both captured). By the code: the rail
+  moves with Up, Down, Home and End, Shift+Tab moves back, Escape leaves
+  the picker, the form or a removal question, and buttons, switches,
+  tiles and rows take Enter and Space (GPUI 0.3 turns them into a click
+  on a focused element).
 - **Focus ring.** When the keyboard moved focus, the control gets a 2 px
   ring in `Palette::focus_ring`, 1 px outside its border and concentric
   with its corners: violet 400 on Dark Glass (6.0:1 on the window),
@@ -162,6 +167,11 @@ are not checked.
   border moved from #936AF1 to #A78BFA, 1.4:1. The ring is an element
   drawn over the control, not a spread shadow, which showed through the
   translucent rail. Mouse focus draws no ring, as with `:focus-visible`.
+- **Not exercised on screen.** Enter, Space, Escape, Shift+Tab and the
+  rail's arrow keys;
+  hiding a revealed key when focus leaves; the protocol and category
+  rings in Light Glass; Light Glass with translucency on; hover states;
+  input methods; screen readers.
 
 ## Accessibility
 
