@@ -1,11 +1,12 @@
-//! In-memory stand-ins for the destination, credential, resource and
-//! virtual camera ports.
+//! In-memory stand-ins for the destination, credential, resource,
+//! virtual camera and scene collection ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
 //! credential store is for tests and development only and must never back
 //! a release build.
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use openrecord_domain::ids::DestinationId;
@@ -15,6 +16,7 @@ use openrecord_media_core::VideoFrame;
 use crate::errors::ApplicationError;
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::resources::{ResourceMonitor, ResourceSnapshot};
+use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, SceneDocument};
 use crate::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
 
 fn poisoned() -> ApplicationError {
@@ -139,6 +141,72 @@ impl VirtualCameraPort for UnavailableVirtualCamera {
     }
 }
 
+/// A scene collection kept in memory: it is lost when the process exits.
+#[derive(Debug, Default)]
+pub struct InMemorySceneRepository {
+    document: Mutex<Option<SceneDocument>>,
+}
+
+impl InMemorySceneRepository {
+    /// A repository holding `document`, as if it had been saved.
+    #[must_use]
+    pub fn with(document: SceneDocument) -> Self {
+        Self {
+            document: Mutex::new(Some(document)),
+        }
+    }
+
+    /// What was saved last, if anything.
+    pub fn saved(&self) -> Result<Option<SceneDocument>, ApplicationError> {
+        Ok(self.document.lock().map_err(|_| poisoned())?.clone())
+    }
+}
+
+impl SceneCollectionRepository for InMemorySceneRepository {
+    fn load(&self) -> Result<Option<SceneDocument>, ApplicationError> {
+        self.saved()
+    }
+
+    fn save(&self, document: &SceneDocument) -> Result<(), ApplicationError> {
+        *self.document.lock().map_err(|_| poisoned())? = Some(document.clone());
+        Ok(())
+    }
+}
+
+/// Scene import and export that are not available on this build.
+#[derive(Debug, Clone)]
+pub struct UnavailableSceneFiles {
+    reason: String,
+}
+
+impl UnavailableSceneFiles {
+    /// Files reporting `reason` as why import and export are unavailable.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl SceneCollectionFiles for UnavailableSceneFiles {
+    fn read(&self, _path: &Path) -> Result<SceneDocument, ApplicationError> {
+        Err(ApplicationError::NotImplemented("scene import"))
+    }
+
+    fn write(&self, _path: &Path, _document: &SceneDocument) -> Result<(), ApplicationError> {
+        Err(ApplicationError::NotImplemented("scene export"))
+    }
+
+    fn suggested_directory(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn unavailable_reason(&self) -> Option<String> {
+        Some(self.reason.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use openrecord_domain::platform::PlatformId;
@@ -174,6 +242,35 @@ mod tests {
         repository.remove(DestinationId::from_raw(1)).unwrap();
         repository.remove(DestinationId::from_raw(9)).unwrap();
         assert_eq!(repository.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_scene_repository_returns_what_was_saved() {
+        let repository = InMemorySceneRepository::default();
+        assert_eq!(repository.load().unwrap(), None);
+        let document = SceneDocument::empty();
+        repository.save(&document).unwrap();
+        assert_eq!(repository.load().unwrap(), Some(document.clone()));
+        assert_eq!(
+            InMemorySceneRepository::with(document.clone())
+                .load()
+                .unwrap(),
+            Some(document)
+        );
+    }
+
+    #[test]
+    fn unavailable_scene_files_say_why() {
+        let files = UnavailableSceneFiles::new("not in this build");
+        assert_eq!(
+            files.unavailable_reason().as_deref(),
+            Some("not in this build")
+        );
+        assert!(files.read(Path::new("scenes.json")).is_err());
+        assert!(files
+            .write(Path::new("scenes.json"), &SceneDocument::empty())
+            .is_err());
+        assert_eq!(files.suggested_directory(), None);
     }
 
     #[test]
