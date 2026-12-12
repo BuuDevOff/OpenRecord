@@ -206,6 +206,9 @@ impl ScenesRail {
                 .aria_expanded(expanded)
                 .child(Self::chevron_button(id, expanded, palette, cx));
         }
+        if in_group {
+            base = base.child(indent_guide(palette));
+        }
         let mut base = base
             .child(text)
             .child(Self::eye(row, palette, cx))
@@ -412,6 +415,18 @@ impl ScenesRail {
             _ => {}
         }
     }
+}
+
+/// A 1 px line under a group's chevron, down the rows of its members,
+/// joined across the gaps between rows.
+fn indent_guide(palette: &Palette) -> Div {
+    div()
+        .absolute()
+        .left(px(ROOT_INSET + ICON / 2.0 - 1.0))
+        .top(px(-(ROW_GAP / 2.0) - BORDER))
+        .bottom(px(-(ROW_GAP / 2.0) - BORDER))
+        .w(px(1.0))
+        .bg(palette.border)
 }
 
 /// The name over the caption of a row.
