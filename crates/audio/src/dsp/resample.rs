@@ -1,11 +1,31 @@
-//! Sample-rate conversion to the internal 48 kHz (ADR-0019).
+//! Sample-rate conversion to the internal 48 kHz (ADR-0019, ADR-0020).
 //!
-//! Sources not at 48 kHz go through rubato's adjustable-ratio `Async`
-//! sinc resampler with a fixed output of one block (480 frames) per call:
-//! each call asks for [`Resampler::input_frames_next`] input frames. The
-//! ratio can later be steered within ±1 % for drift correction
-//! (ADR-0020). Sources already at 48 kHz pass through untouched unless
-//! the engine is configured to resample everything.
+//! Sources go through rubato's adjustable-ratio `Async` sinc resampler
+//! with a fixed output of one block (480 frames) per call: each call asks
+//! for [`Resampler::input_frames_next`] input frames. Drift correction
+//! (ADR-0020) steers the read rate within ±1 % of nominal through
+//! [`Resampler::set_read_rate`], so 48 kHz sources are resampled too when
+//! it is on; with it off they pass through bit-exact.
+//!
+//! # Read position
+//!
+//! The drift controller needs the device position the next output sample
+//! shows. Rubato keeps it as a private fractional index; this wrapper
+//! mirrors it exactly from the same formulas (rubato 5.1.1,
+//! `asynchro.rs`):
+//!
+//! - after a reset the index is `−(L − 1)`, `L` being the interpolator
+//!   length (`sinc_len` rounded up to a multiple of 8);
+//! - a call that ramps the step `t = 1/ratio` from `t₀` to `t₁` over `n`
+//!   output frames advances it by `n·t₀ + (t₁ − t₀)(n + 1)/2`, then
+//!   subtracts the frames it consumed;
+//! - the output sample at index `i` is the sinc centred on input frame
+//!   `i + L/2 − 1 + 1/F` (window start plus the kernel centre, `F` being
+//!   the oversampling factor) counted from the first frame of that call.
+//!
+//! [`Resampler::lead_frames`] is therefore the distance between the next
+//! input frame to feed and the frame the next output sample shows. A unit
+//! test checks it against the measured position of an impulse.
 //!
 //! `process` does not allocate: rubato's `process_into_buffer` writes
 //! into the caller's preallocated planar buffers through borrowed
@@ -29,6 +49,19 @@ pub struct Resampler {
     kind: Kind,
     channels: usize,
     input_rate: u32,
+    /// Mirror of rubato's fractional read index, relative to the next
+    /// input frame to feed.
+    index: f64,
+    /// Rubato's current ratio (output over input rate).
+    ratio: f64,
+    /// Rubato's target ratio, reached by the end of the next call.
+    target: f64,
+    /// Nominal ratio.
+    nominal: f64,
+    /// Interpolator length.
+    points: f64,
+    /// Oversampling factor.
+    oversampling: f64,
 }
 
 enum Kind {
@@ -42,6 +75,7 @@ impl std::fmt::Debug for Resampler {
             .field("input_rate", &self.input_rate)
             .field("channels", &self.channels)
             .field("passthrough", &self.is_passthrough())
+            .field("ratio", &self.ratio)
             .finish_non_exhaustive()
     }
 }
@@ -60,6 +94,7 @@ impl Resampler {
                 "cannot resample {input_rate} Hz with {channels} channels"
             ));
         }
+        let nominal = f64::from(SAMPLE_RATE) / f64::from(input_rate);
         let kind = if input_rate == SAMPLE_RATE && !force {
             Kind::Passthrough
         } else {
@@ -71,7 +106,7 @@ impl Resampler {
                 window: WindowFunction::BlackmanHarris2,
             };
             let resampler = Async::<f32>::new_sinc(
-                f64::from(SAMPLE_RATE) / f64::from(input_rate),
+                nominal,
                 MAX_RELATIVE_RATIO,
                 &parameters,
                 BLOCK_FRAMES,
@@ -81,11 +116,23 @@ impl Resampler {
             .map_err(|error| error.to_string())?;
             Kind::Sinc(Box::new(resampler))
         };
-        Ok(Self {
+        #[allow(clippy::cast_precision_loss)]
+        let points = quality.sinc_len.next_multiple_of(8) as f64;
+        #[allow(clippy::cast_precision_loss)]
+        let oversampling = quality.oversampling as f64;
+        let mut resampler = Self {
             kind,
             channels,
             input_rate,
-        })
+            index: 0.0,
+            ratio: nominal,
+            target: nominal,
+            nominal,
+            points,
+            oversampling,
+        };
+        resampler.reset();
+        Ok(resampler)
     }
 
     /// Whether samples are copied unchanged.
@@ -118,14 +165,32 @@ impl Resampler {
         }
     }
 
-    /// Delay of the filter, in output frames: input frame 0 comes out at
-    /// output frame `output_delay`.
+    /// Delay of the filter, in output frames, as rubato reports it.
     #[must_use]
     pub fn output_delay(&self) -> usize {
         match &self.kind {
             Kind::Passthrough => 0,
             Kind::Sinc(inner) => inner.output_delay(),
         }
+    }
+
+    /// Input frames between the next frame to feed and the frame the next
+    /// output sample shows (0 for a passthrough).
+    #[must_use]
+    pub fn lead_frames(&self) -> f64 {
+        match &self.kind {
+            Kind::Passthrough => 0.0,
+            Kind::Sinc(_) => {
+                -(self.index + 1.0 / self.ratio + self.points / 2.0 - 1.0 + 1.0 / self.oversampling)
+            }
+        }
+    }
+
+    /// Current read rate over the nominal rate: input frames consumed per
+    /// output frame, relative to `input_rate / 48000`.
+    #[must_use]
+    pub fn read_rate(&self) -> f64 {
+        self.nominal / self.ratio
     }
 
     /// Convert exactly [`input_frames_next`](Self::input_frames_next)
@@ -153,31 +218,54 @@ impl Resampler {
                 else {
                     return false;
                 };
-                matches!(
+                let done = matches!(
                     inner.process_into_buffer(&adapter_in, &mut adapter_out, None),
-                    Ok((_, written)) if written == BLOCK_FRAMES
-                )
+                    Ok((consumed, written)) if consumed == needed && written == BLOCK_FRAMES
+                );
+                if done {
+                    let (t0, t1) = (1.0 / self.ratio, 1.0 / self.target);
+                    #[allow(clippy::cast_precision_loss)]
+                    let n = BLOCK_FRAMES as f64;
+                    #[allow(clippy::cast_precision_loss)]
+                    let consumed = needed as f64;
+                    self.index += n * t0 + (t1 - t0) * (n + 1.0) / 2.0 - consumed;
+                    self.ratio = self.target;
+                }
+                done
             }
         }
     }
 
-    /// Forget the filter history and the ratio adjustment.
+    /// Forget the filter history and return to the nominal ratio.
     pub fn reset(&mut self) {
         if let Kind::Sinc(inner) = &mut self.kind {
             inner.reset();
         }
+        self.index = -(self.points - 1.0);
+        self.ratio = self.nominal;
+        self.target = self.nominal;
     }
 
-    /// Steer the ratio relative to nominal (1.0 = nominal), clamped to
-    /// the allowed range. Returns `false` for a passthrough converter.
-    pub fn set_ratio_relative(&mut self, relative: f64) -> bool {
-        match &mut self.kind {
-            Kind::Passthrough => false,
-            Kind::Sinc(inner) => {
-                let clamped = relative.clamp(1.0 / MAX_RELATIVE_RATIO, MAX_RELATIVE_RATIO);
-                inner.set_resample_ratio_relative(clamped, true).is_ok()
-            }
+    /// Read input at `rate` times the nominal rate from the next call on,
+    /// clamped to ±1 %. With `ramp`, the rate moves linearly to the new
+    /// value over the next block; without, it applies at once (right
+    /// after a reset). Returns `false` for a passthrough converter.
+    pub fn set_read_rate(&mut self, rate: f64, ramp: bool) -> bool {
+        let Kind::Sinc(inner) = &mut self.kind else {
+            return false;
+        };
+        if !rate.is_finite() || rate <= 0.0 {
+            return false;
         }
+        let relative = (1.0 / rate).clamp(1.0 / MAX_RELATIVE_RATIO, MAX_RELATIVE_RATIO);
+        if inner.set_resample_ratio_relative(relative, ramp).is_err() {
+            return false;
+        }
+        self.target = self.nominal * relative;
+        if !ramp {
+            self.ratio = self.target;
+        }
+        true
     }
 }
 
@@ -242,7 +330,8 @@ mod tests {
         let mut out = vec![vec![0.0; 480]; 2];
         assert!(resampler.process(&input, &mut out));
         assert_eq!(out, input);
-        assert!(!resampler.set_ratio_relative(1.001));
+        assert!(!resampler.set_read_rate(1.001, true));
+        assert_eq!(resampler.lead_frames(), 0.0);
     }
 
     #[test]
@@ -251,7 +340,8 @@ mod tests {
         assert!(!resampler.is_passthrough());
         assert!(resampler.output_delay() > 0);
         let nominal = resampler.input_frames_next();
-        assert!(resampler.set_ratio_relative(2.0));
+        // Reading at half speed is clamped to 1 % slower.
+        assert!(resampler.set_read_rate(0.5, true));
         let mut staging = vec![vec![0.0; resampler.input_frames_max()]];
         let mut out = vec![vec![0.0; BLOCK_FRAMES]];
         for _ in 0..3 {
@@ -260,11 +350,101 @@ mod tests {
             staging[0][..need].fill(0.0);
             assert!(resampler.process(&staging, &mut out));
         }
-        // Ratio clamped to 1.01: about 1 % fewer input frames per block.
+        assert!((resampler.read_rate() - 1.0 / 1.01).abs() < 1e-12);
+        // About 1 % fewer input frames per block.
         let steered = resampler.input_frames_next();
         assert!(
             steered < nominal && steered + 10 >= nominal,
             "{nominal} -> {steered}"
         );
+        assert!(!resampler.set_read_rate(f64::NAN, true));
+        resampler.reset();
+        assert_eq!(resampler.read_rate(), 1.0);
+    }
+
+    /// Feed an impulse at input frame `impulse` while the read rate is
+    /// steered, and return where the lead predicted it would come out and
+    /// where it did, in output frames.
+    fn impulse_position(rate: u32, force: bool, impulse: u64) -> (f64, f64) {
+        let mut resampler = Resampler::new(rate, 1, ResamplerQuality::default(), force).unwrap();
+        let mut staging = vec![vec![0.0; resampler.input_frames_max()]];
+        let mut out = vec![vec![0.0; BLOCK_FRAMES]];
+        let mut output = Vec::new();
+        let mut fed = 0_u64;
+        let mut predicted = None;
+        #[allow(clippy::cast_precision_loss)]
+        let target = impulse as f64;
+        for block in 0..60_u32 {
+            // Steer up and down with ramps for 12 blocks, then hold a
+            // steady rate.
+            let read_rate = match block {
+                0..12 if block % 2 == 0 => 1.004,
+                0..12 => 0.997,
+                _ => 1.002,
+            };
+            if block <= 12 {
+                assert!(resampler.set_read_rate(read_rate, true));
+            } else {
+                // The mirrored index matches rubato's own input need.
+                #[allow(clippy::cast_precision_loss)]
+                let expected =
+                    (resampler.index + BLOCK_FRAMES as f64 / resampler.ratio + resampler.points)
+                        .ceil();
+                #[allow(clippy::cast_precision_loss)]
+                let actual = resampler.input_frames_next() as f64;
+                assert_eq!(actual, expected, "block {block}");
+            }
+            // Input frame shown by this block's first output sample, and
+            // the input step per output sample.
+            #[allow(clippy::cast_precision_loss)]
+            let first = fed as f64 - resampler.lead_frames();
+            let step = 1.0 / resampler.ratio;
+            if block > 13 && predicted.is_none() && (first..first + 480.0 * step).contains(&target)
+            {
+                #[allow(clippy::cast_precision_loss)]
+                let base = output.len() as f64;
+                predicted = Some(base + (target - first) / step);
+            }
+            let need = resampler.input_frames_next();
+            for (i, sample) in staging[0][..need].iter_mut().enumerate() {
+                *sample = if fed + i as u64 == impulse { 1.0 } else { 0.0 };
+            }
+            fed += need as u64;
+            assert!(resampler.process(&staging, &mut out));
+            output.extend_from_slice(&out[0]);
+        }
+        // Peak, refined by a parabola through its neighbours.
+        let (peak, _) = output
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .unwrap();
+        let (left, centre, right) = (
+            f64::from(output[peak - 1]),
+            f64::from(output[peak]),
+            f64::from(output[peak + 1]),
+        );
+        let shift = 0.5 * (left - right) / (left - 2.0 * centre + right);
+        #[allow(clippy::cast_precision_loss)]
+        let measured = peak as f64 + shift;
+        (predicted.expect("impulse inside the run"), measured)
+    }
+
+    #[test]
+    fn the_lead_predicts_where_an_input_frame_comes_out() {
+        for (rate, force, impulse) in [
+            (44_100, false, 9_000),
+            (48_000, true, 10_000),
+            (96_000, false, 20_000),
+        ] {
+            let (predicted, measured) = impulse_position(rate, force, impulse);
+            println!(
+                "{rate} Hz: impulse predicted at output {predicted:.4}, measured {measured:.4}"
+            );
+            assert!(
+                (predicted - measured).abs() < 0.05,
+                "{rate} Hz: predicted {predicted}, measured {measured}"
+            );
+        }
     }
 }
