@@ -13,12 +13,12 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use openrecord_application::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use openrecord_application::ports::recovery::{
-    RecoveryError, RecoveryPort, RecoveryProblem, RecoveryScan, RepairExtent, SessionScan,
-    SessionStatus,
+    Discarded, RecoveryError, RecoveryPort, RecoveryProblem, RecoveryScan, RepairExtent,
+    SessionScan, SessionStatus, StopReason, Validation, ValidationMismatch,
 };
 use openrecord_recovery::{FileRecovery, RecoveryConfig, SpaceProbe};
 use support::{assert_same, fresh_dir, raw_header, record, record_with, snapshot, End, Seen};
@@ -455,4 +455,371 @@ fn an_interrupted_repair_is_cleaned_up_by_the_next_one() {
     before.remove("clip.recovered.mp4");
     before.remove("clip.recovered.mp4.orpartial");
     assert_same(&before, &after);
+}
+
+/// A recording cut inside fragment 10, its journal as the crash left it,
+/// scanned, repaired and validated by `recovery`.
+struct Repaired {
+    dir: PathBuf,
+    recording: support::Recording,
+    session: SessionScan,
+    validation: Validation,
+}
+
+fn repair_cut(test: &str, recovery: &FileRecovery) -> Repaired {
+    let dir = fresh_dir(test);
+    let recording = clip("clip.mp4", End::Finalized);
+    let (start, _) = recording.moof(10);
+    write_cut(&dir, "clip.mp4", &recording, start + 60);
+    let found = scan_with(recovery, &dir);
+    let session = session(&found, "clip.mp4").clone();
+    let (_canceller, cancel) = token();
+    let output = recovery
+        .repair(&session, RepairExtent::AllComplete, &cancel)
+        .unwrap();
+    let before = snapshot(&dir);
+    let validation = recovery
+        .validate(&session, &output.output, &cancel)
+        .unwrap();
+    assert_same(&before, &snapshot(&dir));
+    assert!(validation.passed, "{validation}");
+    Repaired {
+        dir,
+        recording,
+        session,
+        validation,
+    }
+}
+
+/// Set the modification time of `path` without changing its content.
+fn touch(path: &Path, seconds_ago: u64) {
+    fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(SystemTime::now() - Duration::from_secs(seconds_ago))
+        .unwrap();
+}
+
+#[test]
+fn a_repaired_copy_matches_its_recording_byte_for_byte() {
+    let recovery = recovery();
+    let repaired = repair_cut("validate_copy", &recovery);
+    let validation = &repaired.validation;
+    let recovered = repaired.session.recoverable.clone().unwrap();
+    assert_eq!(validation.media, repaired.dir.join("clip.mp4"));
+    assert_eq!(validation.output, repaired.dir.join("clip.recovered.mp4"));
+    assert!(!validation.in_place && validation.complete);
+    assert_eq!(validation.expected.as_ref(), Some(&recovered));
+    assert_eq!(validation.found.as_ref(), Some(&recovered));
+    assert_eq!(validation.mismatches, vec![]);
+
+    // A copy of the confirmed part only is valid too, but not complete.
+    let dir = fresh_dir("validate_confirmed");
+    let recording = clip("clip.mp4", End::Finalized);
+    let cut = usize::try_from(recording.checkpoints[9].bytes_written).unwrap() + 30;
+    fs::write(dir.join("clip.mp4"), &recording.media[..cut]).unwrap();
+    fs::write(
+        dir.join("clip.mp4.orjournal"),
+        &recording.journal[..recording.record_ends[4]],
+    )
+    .unwrap();
+    let found = scan_with(&recovery, &dir);
+    let clip = session(&found, "clip.mp4");
+    let (_canceller, cancel) = token();
+    let output = recovery
+        .repair(clip, RepairExtent::ConfirmedOnly, &cancel)
+        .unwrap();
+    let validation = recovery.validate(clip, &output.output, &cancel).unwrap();
+    assert!(validation.passed && !validation.complete, "{validation}");
+    assert_eq!(validation.found, clip.confirmed);
+}
+
+#[test]
+fn a_damaged_or_foreign_copy_fails_and_allows_no_discard() {
+    let recovery = recovery();
+    let repaired = repair_cut("validate_damaged", &recovery);
+    let (dir, session) = (&repaired.dir, &repaired.session);
+    let copy = dir.join("clip.recovered.mp4");
+    let good = fs::read(&copy).unwrap();
+    let (_canceller, cancel) = token();
+
+    // One byte of sample data flipped: the structure is intact, the bytes
+    // are not.
+    let (start, size) = repaired.recording.moof(4);
+    let at = start + size + 8 + 5;
+    let mut flipped = good.clone();
+    flipped[at] ^= 0x40;
+    fs::write(&copy, &flipped).unwrap();
+    let before = snapshot(dir);
+    let validation = recovery.validate(session, &copy, &cancel).unwrap();
+    assert_same(&before, &snapshot(dir));
+    assert!(!validation.passed);
+    assert_eq!(
+        validation.mismatches,
+        vec![ValidationMismatch::Bytes { offset: at as u64 }]
+    );
+    // The failed validation replaced the passing one: no discard, not
+    // even with the earlier passing validation in hand.
+    for attempt in [&validation, &repaired.validation] {
+        assert_eq!(
+            recovery.discard(session, attempt),
+            Err(RecoveryError::NotValidated {
+                name: "clip.mp4".into()
+            })
+        );
+    }
+    assert_same(&before, &snapshot(dir));
+
+    // Cut inside its last fragment.
+    fs::write(&copy, &good[..good.len() - 7]).unwrap();
+    let validation = recovery.validate(session, &copy, &cancel).unwrap();
+    assert!(!validation.passed);
+    assert_eq!(
+        validation.mismatches,
+        vec![
+            ValidationMismatch::NotWhole {
+                stop: StopReason::Cut
+            },
+            ValidationMismatch::NotABoundary {
+                len: good.len() as u64 - 7
+            }
+        ]
+    );
+
+    // Not named like a copy of this recording, or not next to it.
+    fs::write(&copy, &good).unwrap();
+    let elsewhere = fresh_dir("validate_elsewhere").join("clip.recovered.mp4");
+    fs::write(&elsewhere, &good).unwrap();
+    fs::write(dir.join("other.recovered.mp4"), &good).unwrap();
+    for path in [
+        elsewhere,
+        dir.join("other.recovered.mp4"),
+        dir.join("x.mp4"),
+    ] {
+        assert_eq!(
+            recovery.validate(session, &path, &cancel),
+            Err(RecoveryError::NotAnOutput {
+                name: path.file_name().unwrap().to_str().unwrap().into()
+            })
+        );
+    }
+}
+
+#[test]
+fn discard_needs_a_passing_validation_made_by_the_same_instance() {
+    let recovery = recovery();
+    let repaired = repair_cut("discard_instance", &recovery);
+    let (dir, session) = (&repaired.dir, &repaired.session);
+    let before = snapshot(dir);
+    // Another instance, as after a restart, has validated nothing.
+    assert_eq!(
+        self::recovery().discard(session, &repaired.validation),
+        Err(RecoveryError::NotValidated {
+            name: "clip.mp4".into()
+        })
+    );
+    // A validation built by hand, or naming another file, is refused.
+    let forged = Validation {
+        output: dir.join("clip.recovered-2.mp4"),
+        ..repaired.validation.clone()
+    };
+    let failed = Validation {
+        passed: false,
+        ..repaired.validation.clone()
+    };
+    let in_place = Validation {
+        output: session.media.clone(),
+        in_place: true,
+        ..repaired.validation.clone()
+    };
+    for attempt in [&forged, &failed, &in_place] {
+        assert_eq!(
+            recovery.discard(session, attempt),
+            Err(RecoveryError::NotValidated {
+                name: "clip.mp4".into()
+            })
+        );
+    }
+    assert_same(&before, &snapshot(dir));
+}
+
+#[test]
+fn discard_is_refused_when_a_file_changed_or_changed_recently() {
+    let recovery = recovery();
+    for (test, changed) in [
+        ("discard_media_changed", "clip.mp4"),
+        ("discard_journal_changed", "clip.mp4.orjournal"),
+        ("discard_copy_changed", "clip.recovered.mp4"),
+    ] {
+        let repaired = repair_cut(test, &recovery);
+        let dir = &repaired.dir;
+        // Same content, another modification time.
+        touch(&dir.join(changed), 3_600);
+        let before = snapshot(dir);
+        assert_eq!(
+            recovery.discard(&repaired.session, &repaired.validation),
+            Err(RecoveryError::ChangedSinceValidation {
+                name: changed.into()
+            }),
+            "{changed}"
+        );
+        assert_same(&before, &snapshot(dir));
+    }
+
+    let repaired = repair_cut("discard_grown", &recovery);
+    let media = repaired.dir.join("clip.mp4");
+    let mut grown = fs::read(&media).unwrap();
+    grown.push(0);
+    fs::write(&media, &grown).unwrap();
+    assert_eq!(
+        recovery.discard(&repaired.session, &repaired.validation),
+        Err(RecoveryError::ChangedSinceValidation {
+            name: "clip.mp4".into()
+        })
+    );
+
+    // With a one-hour window, files written a moment ago are recent.
+    let wary = FileRecovery::new(RecoveryConfig {
+        recent_window: Duration::from_secs(3_600),
+        ..RecoveryConfig::default()
+    });
+    let repaired = repair_cut("discard_recent", &wary);
+    let before = snapshot(&repaired.dir);
+    assert_eq!(
+        wary.discard(&repaired.session, &repaired.validation),
+        Err(RecoveryError::RecentlyModified {
+            name: "clip.mp4".into()
+        })
+    );
+    assert_same(&before, &snapshot(&repaired.dir));
+}
+
+#[test]
+fn a_discard_removes_the_journal_then_the_recording_and_keeps_the_copy() {
+    let recovery = recovery();
+    let repaired = repair_cut("discard_done", &recovery);
+    let dir = &repaired.dir;
+    let mut before = snapshot(dir);
+    let discarded = recovery
+        .discard(&repaired.session, &repaired.validation)
+        .unwrap();
+    assert_eq!(
+        discarded,
+        Discarded {
+            removed: vec![dir.join("clip.mp4.orjournal"), dir.join("clip.mp4")],
+            kept: vec![dir.join("clip.recovered.mp4")],
+        }
+    );
+    assert!(before.remove("clip.mp4").is_some());
+    assert!(before.remove("clip.mp4.orjournal").is_some());
+    assert_same(&before, &snapshot(dir));
+
+    // The same validation cannot remove anything twice.
+    assert_eq!(
+        recovery.discard(&repaired.session, &repaired.validation),
+        Err(RecoveryError::NotValidated {
+            name: "clip.mp4".into()
+        })
+    );
+    // The copy is now a recording of its own, whole and without a journal.
+    let found = scan_with(&recovery, dir);
+    let copy = session(&found, "clip.recovered.mp4");
+    assert_eq!(copy.status, SessionStatus::Clean);
+    assert_eq!(copy.recoverable, repaired.session.recoverable);
+}
+
+#[test]
+fn a_whole_recording_can_be_kept_as_it_is() {
+    let dir = fresh_dir("keep_as_is");
+    let recording = clip("cancelled.mp4", End::Cancelled);
+    recording.write(&dir, "cancelled.mp4");
+    let cut = clip("cut.mp4", End::Finalized);
+    write_cut(&dir, "cut.mp4", &cut, cut.media.len() - 5);
+    let recovery = recovery();
+    let found = scan_with(&recovery, &dir);
+    let whole = session(&found, "cancelled.mp4");
+    assert_eq!(whole.status, SessionStatus::Whole);
+    let (_canceller, cancel) = token();
+
+    let before = snapshot(&dir);
+    let validation = recovery.validate(whole, &whole.media, &cancel).unwrap();
+    assert_same(&before, &snapshot(&dir));
+    assert!(validation.passed && validation.in_place && validation.complete);
+    assert_eq!(validation.found, whole.recoverable);
+
+    // A recording with a cut end cannot be kept as it is.
+    let cut = session(&found, "cut.mp4");
+    let refused = recovery.validate(cut, &cut.media, &cancel).unwrap();
+    assert!(!refused.passed);
+    assert_eq!(
+        refused.mismatches,
+        vec![ValidationMismatch::NotWhole {
+            stop: StopReason::Cut
+        }]
+    );
+    assert_eq!(
+        recovery.discard(cut, &refused),
+        Err(RecoveryError::NotValidated {
+            name: "cut.mp4".into()
+        })
+    );
+
+    let discarded = recovery.discard(whole, &validation).unwrap();
+    assert_eq!(
+        discarded,
+        Discarded {
+            removed: vec![dir.join("cancelled.mp4.orjournal")],
+            kept: vec![dir.join("cancelled.mp4")],
+        }
+    );
+    let mut before = before;
+    assert!(before.remove("cancelled.mp4.orjournal").is_some());
+    assert_same(&before, &snapshot(&dir));
+    let found = scan_with(&recovery, &dir);
+    assert_eq!(
+        session(&found, "cancelled.mp4").status,
+        SessionStatus::Clean
+    );
+}
+
+#[test]
+fn sessions_without_anything_to_keep_cannot_be_validated_or_discarded() {
+    let dir = fresh_dir("validate_refused");
+    clip("done.mp4", End::Finalized).write(&dir, "done.mp4");
+    fs::write(dir.join("empty.mp4"), b"").unwrap();
+    fs::write(dir.join("empty.mp4.orjournal"), raw_header(1, "empty.mp4")).unwrap();
+    let newer = clip("newer.mp4", End::Finalized);
+    fs::write(dir.join("newer.mp4"), &newer.media).unwrap();
+    fs::write(dir.join("newer.mp4.orjournal"), raw_header(2, "newer.mp4")).unwrap();
+    let recovery = recovery();
+    let found = scan_with(&recovery, &dir);
+    let before = snapshot(&dir);
+    let (_canceller, cancel) = token();
+    for name in ["done.mp4", "empty.mp4", "newer.mp4"] {
+        let session = session(&found, name);
+        assert!(!session.status.is_repairable(), "{name}");
+        assert_eq!(
+            recovery.validate(session, &session.media, &cancel),
+            Err(RecoveryError::NotRepairable {
+                name: name.into(),
+                status: session.status
+            })
+        );
+        let pretend = Validation {
+            media: session.media.clone(),
+            output: session.media.clone(),
+            in_place: true,
+            passed: true,
+            expected: None,
+            found: None,
+            complete: true,
+            mismatches: Vec::new(),
+        };
+        assert_eq!(
+            recovery.discard(session, &pretend),
+            Err(RecoveryError::NotValidated { name: name.into() })
+        );
+    }
+    assert_same(&before, &snapshot(&dir));
 }

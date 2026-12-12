@@ -949,6 +949,32 @@ pub trait RecoveryPort: Send + Sync {
         extent: RepairExtent,
         cancel: &CancellationToken,
     ) -> Result<RepairOutput, RecoveryError>;
+
+    /// Check `output`, a repaired copy of a `Whole` or `Recoverable`
+    /// session next to it, against the recording: it must be whole, end
+    /// where a fragment of the recording ends, hold the same fragments,
+    /// samples and durations per track, and equal the recording's first
+    /// bytes. Pass the recording itself as `output` to check that a whole
+    /// recording can be kept as it is. Only reads. A passing validation is
+    /// remembered by this instance, for [`RecoveryPort::discard`].
+    fn validate(
+        &self,
+        session: &SessionScan,
+        output: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Validation, RecoveryError>;
+
+    /// Remove the recording of `session` and its journal, or only the
+    /// journal when `validation` checked the recording in place, and keep
+    /// the validated file. Refused unless `validation` passed and was made
+    /// by this same instance in this process, none of the files changed
+    /// since, and neither the recording nor its journal changed recently.
+    /// The only operation that deletes a recording: never run on its own.
+    fn discard(
+        &self,
+        session: &SessionScan,
+        validation: &Validation,
+    ) -> Result<Discarded, RecoveryError>;
 }
 
 /// The last component of `path`, for messages that must not show where

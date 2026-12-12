@@ -7,12 +7,18 @@
 //! - The startup recovery scanner (ADR-0025): [`FileRecovery`] finds the
 //!   recordings of a directory, walks their fragmented MP4 structure
 //!   without decoding, cross-checks it with the journal and says what can
-//!   be recovered. It only reads files.
+//!   be recovered. A scan only reads files.
+//! - Repair to a separate file (ADR-0025): the complete fragments are
+//!   copied to `<stem>.recovered.<ext>`, published with `create_new` and a
+//!   rename after a free-space check ([`SpaceProbe`]). The recording and
+//!   its journal are only read.
+//! - Validation of a repaired copy against its recording, and a discard of
+//!   the recording that only a passing validation made by the same
+//!   [`FileRecovery`] allows.
 //!
 //! Planned capabilities:
 //!
-//! - Repair to a separate file, validation and discard (ADR-0025, step 2),
-//!   and a user-facing recovery report.
+//! - The recovery report UI and the scan at desktop startup.
 //! - Configurable 15-second encoded packet buffer with an explicit memory
 //!   cap.
 //! - Disk-space monitoring and preallocated emergency reserve.
@@ -33,6 +39,7 @@ mod scanner;
 mod space;
 #[cfg(test)]
 mod testing;
+mod validate;
 mod walk;
 
 pub use adapter::{FileRecovery, RecoveryConfig};

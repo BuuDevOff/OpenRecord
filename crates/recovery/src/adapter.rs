@@ -6,12 +6,14 @@ use std::time::{Duration, SystemTime};
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::recovery::{
-    RecoveryError, RecoveryPort, RecoveryScan, RepairExtent, RepairOutput, SessionScan,
+    Discarded, RecoveryError, RecoveryPort, RecoveryScan, RepairExtent, RepairOutput, SessionScan,
+    Validation,
 };
 
 use crate::repair::{repair, RepairSettings};
 use crate::scanner::{scan, Limits};
 use crate::space::{SpaceProbe, SystemSpace};
+use crate::validate::{discard, validate, Registry};
 use crate::walk::WalkLimits;
 
 const MIB: u64 = 1024 * 1024;
@@ -61,11 +63,14 @@ impl RecoveryConfig {
 }
 
 /// Finds recordings left by a crash, copies what can be kept to new files
-/// and checks the copies. It never writes to a recording or its journal.
+/// and checks the copies. It never writes to a recording or its journal,
+/// and removes them only through [`RecoveryPort::discard`], after a
+/// passing validation it made itself. Clones share their validations.
 #[derive(Debug, Clone)]
 pub struct FileRecovery {
     config: RecoveryConfig,
     space: Arc<dyn SpaceProbe>,
+    validated: Arc<Registry>,
 }
 
 impl Default for FileRecovery {
@@ -81,6 +86,7 @@ impl FileRecovery {
         Self {
             config,
             space: Arc::new(SystemSpace),
+            validated: Arc::new(Registry::default()),
         }
     }
 
@@ -125,5 +131,34 @@ impl RecoveryPort for FileRecovery {
             space: &*self.space,
         };
         repair(&settings, session, extent, cancel)
+    }
+
+    fn validate(
+        &self,
+        session: &SessionScan,
+        output: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Validation, RecoveryError> {
+        validate(
+            &self.config.walk_limits(),
+            &self.validated,
+            session,
+            output,
+            cancel,
+        )
+    }
+
+    fn discard(
+        &self,
+        session: &SessionScan,
+        validation: &Validation,
+    ) -> Result<Discarded, RecoveryError> {
+        discard(
+            &self.config.walk_limits(),
+            &self.validated,
+            self.config.recent_window,
+            session,
+            validation,
+        )
     }
 }

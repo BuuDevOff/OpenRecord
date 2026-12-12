@@ -193,7 +193,11 @@ fn fingerprint(file: &File) -> io::Result<FileFingerprint> {
 
 /// Whether `fingerprint` changed within `window` before `now`. A time in
 /// the future counts as recent.
-fn is_recent(fingerprint: Option<FileFingerprint>, window: Duration, now: SystemTime) -> bool {
+pub(crate) fn is_recent(
+    fingerprint: Option<FileFingerprint>,
+    window: Duration,
+    now: SystemTime,
+) -> bool {
     let Some(modified) = fingerprint.and_then(|fingerprint| fingerprint.modified) else {
         return false;
     };
