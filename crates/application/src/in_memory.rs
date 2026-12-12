@@ -1,18 +1,21 @@
-//! In-memory stand-ins for the destination, credential, resource and
-//! virtual camera ports.
+//! In-memory stand-ins for the destination, credential, audio routing,
+//! resource and virtual camera ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
 //! credential store is for tests and development only and must never back
 //! a release build.
 
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 
+use openrecord_domain::audio_routing::AudioRoutingState;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::Destination;
 use openrecord_media_core::VideoFrame;
 
 use crate::errors::ApplicationError;
+use crate::ports::audio_routing::AudioRoutingRepository;
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::resources::{ResourceMonitor, ResourceSnapshot};
 use crate::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
@@ -89,6 +92,62 @@ impl CredentialStore for InMemoryCredentialStore {
             .lock()
             .map_err(|_| poisoned())?
             .retain(|(k, _)| *k != key);
+        Ok(())
+    }
+}
+
+/// The audio routing state kept in memory. It starts empty: loading
+/// returns the default state until something is saved.
+#[derive(Debug, Default)]
+pub struct InMemoryAudioRoutingRepository {
+    state: Mutex<Option<AudioRoutingState>>,
+    saves: AtomicU64,
+    fail_saves: AtomicBool,
+}
+
+impl InMemoryAudioRoutingRepository {
+    /// A repository holding `state`.
+    #[must_use]
+    pub fn with(state: AudioRoutingState) -> Self {
+        Self {
+            state: Mutex::new(Some(state)),
+            ..Self::default()
+        }
+    }
+
+    /// Successful saves so far.
+    pub fn saves(&self) -> u64 {
+        self.saves.load(Ordering::Relaxed)
+    }
+
+    /// Make every later save fail (`true`) or succeed again, as a full
+    /// disk would. For tests.
+    pub fn fail_saves(&self, fail: bool) {
+        self.fail_saves.store(fail, Ordering::Relaxed);
+    }
+
+    /// The stored state, if anything was saved or given.
+    pub fn stored(&self) -> Option<AudioRoutingState> {
+        self.state.lock().ok().and_then(|state| state.clone())
+    }
+}
+
+impl AudioRoutingRepository for InMemoryAudioRoutingRepository {
+    fn load(&self) -> Result<AudioRoutingState, ApplicationError> {
+        Ok(self
+            .state
+            .lock()
+            .map_err(|_| poisoned())?
+            .clone()
+            .unwrap_or_default())
+    }
+
+    fn save(&self, state: &AudioRoutingState) -> Result<(), ApplicationError> {
+        if self.fail_saves.load(Ordering::Relaxed) {
+            return Err(ApplicationError::Adapter("simulated write failure".into()));
+        }
+        *self.state.lock().map_err(|_| poisoned())? = Some(state.clone());
+        self.saves.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }

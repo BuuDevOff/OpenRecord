@@ -44,6 +44,7 @@ pub mod routes;
 pub mod validate;
 
 pub use commands::{CommandError, RoutingCommand};
+pub use defaults::default_document;
 pub use ids::{BusId, ConnectionId, GroupId, InputId, PresetId, ProcessorId};
 pub use matrix::{MatrixCell, RoutingMatrix};
 pub use model::{
