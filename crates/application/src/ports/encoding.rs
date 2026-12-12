@@ -1,10 +1,29 @@
-//! Encoding port.
+//! Encoder port.
+//!
+//! Defines the trait boundary between the application layer and the
+//! encoder adapter crates. See `docs/adr/0005-encoder-abstraction.md`
+//! for the design rationale.
+//!
+//! The hot-path encoder traits ([`VideoEncoder`], [`AudioEncoder`]) are
+//! **synchronous**; they run on dedicated encoder threads and must not
+//! block on async I/O. The factory [`EncodingPort`] is async because
+//! it enumerates backends and allocates sessions, which happens off the
+//! real-time path.
 
 use async_trait::async_trait;
+use bytes::Bytes;
+use openrecord_media_core::{
+    AudioFrame, ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame,
+};
+use thiserror::Error;
 
 use crate::errors::ApplicationError;
 
-/// Hardware or software video codec identifiers.
+// ---------------------------------------------------------------------------
+// Codec identifiers
+// ---------------------------------------------------------------------------
+
+/// Video codec identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum VideoCodec {
     /// H.264 / AVC.
@@ -32,10 +51,514 @@ pub enum AudioCodec {
     Pcm,
 }
 
-/// Encoder adapter port.
+// ---------------------------------------------------------------------------
+// Rate-control, GOP, latency
+// ---------------------------------------------------------------------------
+
+/// Rate-control mode kind, independent of its parameters.
+///
+/// Used by [`BackendDescriptor::rate_control_modes`] to advertise what a
+/// backend supports before a caller builds a full [`RateControlMode`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RateControlModeKind {
+    /// Constant bitrate.
+    Cbr,
+    /// Variable bitrate with an average and a cap.
+    Vbr,
+    /// Constant quality (CRF / ICQ / global-quality).
+    Cq,
+    /// Constant quantization parameter.
+    Cqp,
+}
+
+/// Rate-control mode and its parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RateControlMode {
+    /// Constant bitrate, with a VBV buffer size in milliseconds.
+    ConstantBitrate {
+        /// Target bitrate in kilobits per second.
+        bitrate_kbps: u32,
+        /// VBV buffer size in milliseconds.
+        buffer_ms: u32,
+    },
+    /// Variable bitrate with an average and a maximum.
+    VariableBitrate {
+        /// Average bitrate target in kilobits per second.
+        average_kbps: u32,
+        /// Peak bitrate cap in kilobits per second.
+        max_kbps: u32,
+    },
+    /// Constant quality: lower is better, 0..=51 for H.264/HEVC CRF.
+    ConstantQuality {
+        /// Quality target (CRF for software, ICQ for hardware).
+        quality: u8,
+    },
+    /// Constant quantization parameter.
+    ConstantQuantization {
+        /// Quantization parameter, 0..=51.
+        qp: u8,
+    },
+}
+
+impl RateControlMode {
+    /// Return the kind of this rate-control configuration.
+    #[must_use]
+    pub const fn kind(self) -> RateControlModeKind {
+        match self {
+            Self::ConstantBitrate { .. } => RateControlModeKind::Cbr,
+            Self::VariableBitrate { .. } => RateControlModeKind::Vbr,
+            Self::ConstantQuality { .. } => RateControlModeKind::Cq,
+            Self::ConstantQuantization { .. } => RateControlModeKind::Cqp,
+        }
+    }
+}
+
+/// Group-of-pictures configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GopConfig {
+    /// Maximum number of frames between keyframes.
+    pub keyframe_interval_frames: u32,
+    /// Maximum number of consecutive B-frames; `0` disables them.
+    pub max_b_frames: u8,
+    /// Whether the encoder may insert extra keyframes at scene cuts.
+    pub scene_cut_detection: bool,
+}
+
+impl GopConfig {
+    /// A streaming-friendly GOP: 2-second interval at 60 FPS, no B-frames.
+    #[must_use]
+    pub const fn streaming_default(fps: u32) -> Self {
+        Self {
+            keyframe_interval_frames: fps * 2,
+            max_b_frames: 0,
+            scene_cut_detection: false,
+        }
+    }
+}
+
+/// Encoder latency mode. Separate from quality because latency is
+/// primarily about lookahead window size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LatencyMode {
+    /// No lookahead, no B-frames. Streaming default.
+    ZeroLatency,
+    /// Minimal lookahead. Low-latency streaming.
+    LowLatency,
+    /// Moderate lookahead. Balanced recording.
+    Balanced,
+    /// Generous lookahead. Recording only.
+    HighQuality,
+}
+
+/// Coarse speed vs. quality preset. Each backend maps this to its own
+/// scale (`x264` preset names, NVENC presets, QSV target-usage, etc.).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum QualityPreset {
+    /// Prioritize speed above all else.
+    UltraFast,
+    /// Faster than real time, lower quality.
+    Fast,
+    /// Default balance.
+    Balanced,
+    /// Slower than real time, higher quality.
+    HighQuality,
+    /// Slowest, best quality.
+    Placebo,
+}
+
+// ---------------------------------------------------------------------------
+// Encoder configs
+// ---------------------------------------------------------------------------
+
+/// Video encoder configuration.
+#[derive(Debug, Clone)]
+pub struct VideoEncoderConfig {
+    /// Target codec.
+    pub codec: VideoCodec,
+    /// Expected input pixel format.
+    pub input_pixel_format: PixelFormat,
+    /// Encoded width in pixels.
+    pub width: u32,
+    /// Encoded height in pixels.
+    pub height: u32,
+    /// Target frame rate.
+    pub frame_rate: FrameRate,
+    /// Color space description.
+    pub color_space: ColorSpace,
+    /// Rate-control mode and parameters.
+    pub rate_control: RateControlMode,
+    /// Group-of-pictures configuration.
+    pub gop: GopConfig,
+    /// Quality preset.
+    pub preset: QualityPreset,
+    /// Latency mode.
+    pub latency: LatencyMode,
+}
+
+/// Audio encoder configuration.
+#[derive(Debug, Clone, Copy)]
+pub struct AudioEncoderConfig {
+    /// Target codec.
+    pub codec: AudioCodec,
+    /// Sample rate in Hertz.
+    pub sample_rate: u32,
+    /// Channel count.
+    pub channels: u8,
+    /// Target bitrate in kilobits per second (ignored for PCM/FLAC).
+    pub bitrate_kbps: u32,
+}
+
+// ---------------------------------------------------------------------------
+// Backend descriptors
+// ---------------------------------------------------------------------------
+
+/// Opaque, stable identifier of a backend (e.g. `"software.x264"` or
+/// `"hardware.nvenc"`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct BackendId(pub String);
+
+impl BackendId {
+    /// Construct a backend identifier from a string slice.
+    #[must_use]
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    /// Return the identifier as a string slice.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for BackendId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// What family of backend this is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BackendKind {
+    /// CPU software encoder (x264, x265, libaom, …).
+    Software,
+    /// NVIDIA NVENC.
+    HardwareNvidia,
+    /// AMD AMF.
+    HardwareAmd,
+    /// Intel Quick Sync / oneVPL.
+    HardwareIntel,
+    /// Apple VideoToolbox.
+    HardwareApple,
+    /// Linux VA-API.
+    HardwareVaApi,
+    /// Any other backend not yet enumerated.
+    HardwareOther,
+}
+
+/// Capability matrix for one backend.
+#[derive(Debug, Clone)]
+pub struct BackendDescriptor {
+    /// Opaque identifier.
+    pub id: BackendId,
+    /// Human-readable name.
+    pub display_name: String,
+    /// Family.
+    pub kind: BackendKind,
+    /// Video codecs this backend can encode.
+    pub supported_video_codecs: Vec<VideoCodec>,
+    /// Audio codecs this backend can encode.
+    pub supported_audio_codecs: Vec<AudioCodec>,
+    /// Pixel formats this backend accepts as input.
+    pub supported_pixel_formats: Vec<PixelFormat>,
+    /// Rate-control modes the backend advertises.
+    pub rate_control_modes: Vec<RateControlModeKind>,
+    /// Maximum encoded width in pixels.
+    pub max_width: u32,
+    /// Maximum encoded height in pixels.
+    pub max_height: u32,
+    /// Maximum frame-rate numerator (paired with [`Self::max_fps_den`]).
+    pub max_fps_num: u32,
+    /// Maximum frame-rate denominator.
+    pub max_fps_den: u32,
+    /// Whether the backend supports B-frames.
+    pub supports_b_frames: bool,
+    /// Whether the backend can output HDR metadata.
+    pub supports_hdr: bool,
+}
+
+impl BackendDescriptor {
+    /// Return `true` when [`Self`] advertises support for `codec`.
+    #[must_use]
+    pub fn supports_video_codec(&self, codec: VideoCodec) -> bool {
+        self.supported_video_codecs.contains(&codec)
+    }
+
+    /// Return `true` when [`Self`] advertises support for `kind`.
+    #[must_use]
+    pub fn supports_rate_control(&self, kind: RateControlModeKind) -> bool {
+        self.rate_control_modes.contains(&kind)
+    }
+
+    /// Return `true` when [`Self`] can be opened for `config` purely on
+    /// the declared capability matrix. Backends may still refuse at
+    /// `open` time for reasons that cannot be expressed statically
+    /// (GPU generation, driver version, licence state).
+    #[must_use]
+    pub fn accepts_video_config(&self, config: &VideoEncoderConfig) -> bool {
+        self.supports_video_codec(config.codec)
+            && self
+                .supported_pixel_formats
+                .contains(&config.input_pixel_format)
+            && self.supports_rate_control(config.rate_control.kind())
+            && config.width <= self.max_width
+            && config.height <= self.max_height
+            && (self.supports_b_frames || config.gop.max_b_frames == 0)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Encoded packet
+// ---------------------------------------------------------------------------
+
+/// One encoded packet handed from an encoder to one or more consumers.
+#[derive(Debug, Clone)]
+pub struct EncodedPacket {
+    /// Video codec that produced this packet, if video. `None` means
+    /// audio; the audio codec is carried out-of-band in the
+    /// [`AudioEncoderConfig`] of the producing session.
+    pub video_codec: Option<VideoCodec>,
+    /// Encoded payload, reference-counted for zero-copy fan-out.
+    pub data: Bytes,
+    /// Presentation timestamp.
+    pub pts: Timestamp,
+    /// Decoding timestamp. For codecs without B-frames `dts == pts`.
+    pub dts: Timestamp,
+    /// Whether this packet begins with a keyframe (IDR for H.264/HEVC).
+    pub is_keyframe: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------
+
+/// Errors raised by encoder backends.
+#[derive(Debug, Clone, Error)]
+pub enum EncoderError {
+    /// The config asks for a combination the backend declines.
+    #[error("unsupported encoder config: {0}")]
+    UnsupportedConfig(String),
+
+    /// Backend-specific initialisation failed.
+    #[error("encoder init failed: {0}")]
+    InitializationFailed(String),
+
+    /// The underlying device (GPU, codec engine) was lost. Orchestration
+    /// may attempt a single transparent reopen before surfacing the
+    /// error to the user.
+    #[error("device lost")]
+    DeviceLost,
+
+    /// A frame passed to [`VideoEncoder::feed`] was invalid for the
+    /// current session (wrong format, wrong dimensions, …).
+    #[error("invalid frame: {0}")]
+    InvalidFrame(String),
+
+    /// The backend cannot accept the frame right now; back off.
+    #[error("encoder busy")]
+    EncoderBusy,
+
+    /// Any other backend error, with the backend identifier for
+    /// diagnostics.
+    #[error("backend {backend} failed: {message}")]
+    BackendError {
+        /// Backend identifier.
+        backend: BackendId,
+        /// Error message from the backend.
+        message: String,
+    },
+}
+
+// ---------------------------------------------------------------------------
+// Encoder sessions (hot path, sync)
+// ---------------------------------------------------------------------------
+
+/// A live video-encoder session, driven by the encoder thread.
+///
+/// `drain` and `flush` take a mutable `Vec<EncodedPacket>` provided by
+/// the caller so the encoder thread can own a single reusable scratch
+/// buffer and avoid per-frame heap churn in the steady state.
+pub trait VideoEncoder: Send + std::fmt::Debug {
+    /// Submit one frame for encoding.
+    fn feed(&mut self, frame: &VideoFrame) -> Result<(), EncoderError>;
+
+    /// Pull every packet the backend has produced so far into `out`.
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError>;
+
+    /// Signal end of stream, drain the remaining packets and allow the
+    /// backend to finalise its internal state.
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError>;
+
+    /// Ask the backend to emit the next frame as a keyframe.
+    fn request_keyframe(&mut self);
+
+    /// Return the session's negotiated configuration.
+    fn config(&self) -> &VideoEncoderConfig;
+}
+
+/// A live audio-encoder session, driven by the encoder thread.
+pub trait AudioEncoder: Send + std::fmt::Debug {
+    /// Submit one audio frame for encoding.
+    fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError>;
+
+    /// Pull every packet the backend has produced so far into `out`.
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError>;
+
+    /// Signal end of stream.
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError>;
+
+    /// Return the session's negotiated configuration.
+    fn config(&self) -> &AudioEncoderConfig;
+}
+
+// ---------------------------------------------------------------------------
+// Factory port (lifecycle, async)
+// ---------------------------------------------------------------------------
+
+/// Encoder factory port.
 #[async_trait]
 pub trait EncodingPort: Send + Sync {
-    /// Return the list of codecs the current host can encode in hardware or
-    /// software.
-    async fn supported_codecs(&self) -> Result<Vec<VideoCodec>, ApplicationError>;
+    /// Return every backend currently available on this host.
+    async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError>;
+
+    /// Open a video-encoder session on the backend identified by `id`.
+    ///
+    /// Implementations must validate `config` against the backend's
+    /// capability matrix and reject any combination the matrix cannot
+    /// honour with [`EncoderError::UnsupportedConfig`].
+    async fn open_video_encoder(
+        &self,
+        backend: &BackendId,
+        config: VideoEncoderConfig,
+    ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError>;
+
+    /// Open an audio-encoder session on the backend identified by `id`.
+    async fn open_audio_encoder(
+        &self,
+        backend: &BackendId,
+        config: AudioEncoderConfig,
+    ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError>;
+}
+
+// ---------------------------------------------------------------------------
+// Compatibility re-exports
+// ---------------------------------------------------------------------------
+
+/// Legacy alias kept for the first integration tests; new code should
+/// use [`EncodingPort::describe_backends`] instead.
+pub type SupportedCodecs = Vec<VideoCodec>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_descriptor() -> BackendDescriptor {
+        BackendDescriptor {
+            id: BackendId::new("software.x264"),
+            display_name: "x264 (software)".into(),
+            kind: BackendKind::Software,
+            supported_video_codecs: vec![VideoCodec::H264],
+            supported_audio_codecs: vec![],
+            supported_pixel_formats: vec![PixelFormat::Nv12, PixelFormat::I420],
+            rate_control_modes: vec![
+                RateControlModeKind::Cbr,
+                RateControlModeKind::Vbr,
+                RateControlModeKind::Cq,
+            ],
+            max_width: 4096,
+            max_height: 2160,
+            max_fps_num: 60,
+            max_fps_den: 1,
+            supports_b_frames: true,
+            supports_hdr: false,
+        }
+    }
+
+    fn sample_config() -> VideoEncoderConfig {
+        VideoEncoderConfig {
+            codec: VideoCodec::H264,
+            input_pixel_format: PixelFormat::Nv12,
+            width: 1920,
+            height: 1080,
+            frame_rate: FrameRate::FPS_60,
+            color_space: ColorSpace::BT709_SDR,
+            rate_control: RateControlMode::ConstantBitrate {
+                bitrate_kbps: 6_000,
+                buffer_ms: 2_000,
+            },
+            gop: GopConfig::streaming_default(60),
+            preset: QualityPreset::Balanced,
+            latency: LatencyMode::LowLatency,
+        }
+    }
+
+    #[test]
+    fn descriptor_accepts_a_matching_h264_cbr_config() {
+        let descriptor = sample_descriptor();
+        let config = sample_config();
+        assert!(descriptor.accepts_video_config(&config));
+    }
+
+    #[test]
+    fn descriptor_rejects_av1_when_not_listed() {
+        let descriptor = sample_descriptor();
+        let mut config = sample_config();
+        config.codec = VideoCodec::Av1;
+        assert!(!descriptor.accepts_video_config(&config));
+    }
+
+    #[test]
+    fn descriptor_rejects_pixel_format_outside_matrix() {
+        let descriptor = sample_descriptor();
+        let mut config = sample_config();
+        config.input_pixel_format = PixelFormat::P010;
+        assert!(!descriptor.accepts_video_config(&config));
+    }
+
+    #[test]
+    fn descriptor_rejects_bframes_when_backend_has_none() {
+        let mut descriptor = sample_descriptor();
+        descriptor.supports_b_frames = false;
+        let mut config = sample_config();
+        config.gop.max_b_frames = 2;
+        assert!(!descriptor.accepts_video_config(&config));
+    }
+
+    #[test]
+    fn rate_control_kind_matches_variant() {
+        assert_eq!(
+            RateControlMode::ConstantBitrate {
+                bitrate_kbps: 6_000,
+                buffer_ms: 2_000,
+            }
+            .kind(),
+            RateControlModeKind::Cbr
+        );
+        assert_eq!(
+            RateControlMode::VariableBitrate {
+                average_kbps: 6_000,
+                max_kbps: 12_000,
+            }
+            .kind(),
+            RateControlModeKind::Vbr
+        );
+        assert_eq!(
+            RateControlMode::ConstantQuality { quality: 22 }.kind(),
+            RateControlModeKind::Cq
+        );
+        assert_eq!(
+            RateControlMode::ConstantQuantization { qp: 25 }.kind(),
+            RateControlModeKind::Cqp
+        );
+    }
 }

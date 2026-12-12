@@ -13,7 +13,12 @@ publish.workspace = true
 openrecord-application.workspace = true
 openrecord-media-core.workspace = true
 async-trait.workspace = true
+bytes.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+# Block-on executor for async fixture tests, see crates/encoding/src/lib.rs.
+futures.workspace = true
 
 [lints]
 workspace = true

@@ -11,9 +11,11 @@ publish.workspace = true
 
 [dependencies]
 openrecord-domain.workspace = true
+openrecord-media-core.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 async-trait.workspace = true
+bytes.workspace = true
 futures.workspace = true
 
 [lints]

@@ -3523,8 +3523,10 @@ name = "openrecord-application"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "futures",
  "openrecord-domain",
+ "openrecord-media-core",
  "thiserror 1.0.69",
  "tracing",
 ]
@@ -3598,6 +3600,8 @@ name = "openrecord-encoding"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
+ "futures",
  "openrecord-application",
  "openrecord-media-core",
  "tracing",

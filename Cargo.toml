@@ -59,6 +59,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 futures = "0.3"
 async-trait = "0.1"
+# Shared bytes buffer for encoded packets (see ADR-0005).
+bytes = "1"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
