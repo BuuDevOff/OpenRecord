@@ -107,6 +107,10 @@ pub(in crate::resources) struct Backend {
     gpu_query: Lazy<PdhQuery>,
     /// Whether the previous PDH collection failed too.
     gpu_collect_failed: bool,
+    /// Consecutive samples whose PDH formatting failed.
+    gpu_format_failures: u32,
+    /// Whether repeated formatting failures were logged.
+    gpu_format_failure_logged: bool,
     gpu_aggregator: GpuAggregator,
     vram: Lazy<DxgiVram>,
 }
@@ -120,6 +124,8 @@ impl Backend {
             installed_memory: OnceCell::new(),
             gpu_query: Lazy::new("PDH GPU engine query"),
             gpu_collect_failed: false,
+            gpu_format_failures: 0,
+            gpu_format_failure_logged: false,
             gpu_aggregator: GpuAggregator::new(std::process::id()),
             vram: Lazy::new("DXGI factory"),
         }
@@ -174,19 +180,7 @@ impl Backend {
             return None;
         }
         let times = ffi::system_times_100ns()?;
-        self.system_cpu.update(times, |previous, current| {
-            let (Some(idle), Some(kernel), Some(user)) = (
-                current.idle.checked_sub(previous.idle),
-                current.kernel.checked_sub(previous.kernel),
-                current.user.checked_sub(previous.user),
-            ) else {
-                return Step::Restart;
-            };
-            let Some(total) = kernel.checked_add(user) else {
-                return Step::Restart;
-            };
-            ratio_step(Some(total.saturating_sub(idle)), Some(total))
-        })
+        self.system_cpu.update(times, system_busy)
     }
 
     /// Must run after [`Self::gpu_busy`], which records the adapters that
@@ -227,12 +221,43 @@ impl Backend {
         self.gpu_collect_failed = false;
         let aggregator = &mut self.gpu_aggregator;
         // Formatting may fail after the first collection (a rate counter
-        // needs two); that is not a reason to rebuild.
+        // needs two); that is not a reason to rebuild. Two failures in a
+        // row are not expected and are logged once.
         match query.for_each_item(|name, value| aggregator.add(name, value)) {
-            Ok(()) => aggregator.finish(),
-            Err(_) => GpuBusy::default(),
+            Ok(()) => {
+                self.gpu_format_failures = 0;
+                aggregator.finish()
+            }
+            Err(status) => {
+                self.gpu_format_failures = self.gpu_format_failures.saturating_add(1);
+                if self.gpu_format_failures >= 2 && !self.gpu_format_failure_logged {
+                    debug!(
+                        status = format_args!("0x{status:08X}"),
+                        "resource monitor: PDH formatting keeps failing; GPU figures unavailable"
+                    );
+                    self.gpu_format_failure_logged = true;
+                }
+                GpuBusy::default()
+            }
         }
     }
+}
+
+/// System CPU busy share between two `GetSystemTimes` readings. Kernel
+/// time includes idle time, so busy = kernel + user − idle out of
+/// kernel + user.
+fn system_busy(previous: SystemTimes, current: SystemTimes) -> Step<f32> {
+    let (Some(idle), Some(kernel), Some(user)) = (
+        current.idle.checked_sub(previous.idle),
+        current.kernel.checked_sub(previous.kernel),
+        current.user.checked_sub(previous.user),
+    ) else {
+        return Step::Restart;
+    };
+    let Some(total) = kernel.checked_add(user) else {
+        return Step::Restart;
+    };
+    ratio_step(Some(total.saturating_sub(idle)), Some(total))
 }
 
 #[cfg(test)]
@@ -265,6 +290,34 @@ mod tests {
         assert_eq!(
             lazy.get_or_create(start + SETUP_RETRY, || Ok(9)).copied(),
             Some(9)
+        );
+    }
+
+    #[test]
+    fn system_busy_counts_idle_inside_kernel_time() {
+        let times = |idle, kernel, user| SystemTimes { idle, kernel, user };
+        // 1000 units: kernel 700 (of which 600 idle) + user 300, so 400
+        // busy.
+        assert_eq!(
+            system_busy(times(0, 0, 0), times(600, 700, 300)),
+            Step::Value(40.0)
+        );
+        // Fully idle.
+        assert_eq!(
+            system_busy(times(10, 20, 5), times(110, 120, 5)),
+            Step::Value(0.0)
+        );
+        // No time passed.
+        assert_eq!(system_busy(times(1, 2, 3), times(1, 2, 3)), Step::Wait);
+        // A counter went backwards.
+        assert_eq!(
+            system_busy(times(100, 200, 50), times(90, 300, 60)),
+            Step::Restart
+        );
+        // Idle above kernel + user (inconsistent readings) is clamped to 0.
+        assert_eq!(
+            system_busy(times(0, 0, 0), times(500, 100, 100)),
+            Step::Value(0.0)
         );
     }
 
