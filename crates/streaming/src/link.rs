@@ -547,9 +547,14 @@ mod tests {
 
     #[test]
     fn a_closed_port_is_refused() {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
+        // Bound but not listening: connections are refused, and no other
+        // socket of the test binary can be given the port meanwhile.
+        let closed =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        closed
+            .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+            .unwrap();
+        let port = closed.local_addr().unwrap().as_socket().unwrap().port();
         // Windows retries a refused SYN on loopback for about two
         // seconds before it reports the refusal.
         let error = Link::open(

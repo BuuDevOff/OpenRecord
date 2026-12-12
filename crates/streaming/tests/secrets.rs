@@ -19,7 +19,7 @@ use tracing_subscriber::fmt::MakeWriter;
 
 use support::certs::TestCa;
 use support::fake_rtmp::{Behavior, FakeRtmp};
-use support::{annex_b_frame, config, h264_layout, target, video, KEY};
+use support::{annex_b_frame, closed_port, config, h264_layout, target, video, KEY};
 
 /// A path segment that must stay private too: some services put a token
 /// in the application path.
@@ -149,11 +149,9 @@ fn failures(transport: &RtmpTransport, path: &str) {
     assert_eq!(error.failure, StreamFailure::Rejected);
     assert_private(&format!("{error} {error:?}"), "a rejection");
 
-    let closed_port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let (_closed, closed_port) = closed_port();
     let error = connect(&format!("rtmp://127.0.0.1:{closed_port}/{path}"));
+    assert_eq!(error.failure, StreamFailure::ConnectionRefused);
     assert_private(&format!("{error} {error:?}"), "a refused connection");
     let error = connect(&format!(
         "rtmp://127.0.0.1:{closed_port}/{PRIVATE_PATH}//x/"

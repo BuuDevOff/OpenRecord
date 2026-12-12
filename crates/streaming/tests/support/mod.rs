@@ -8,6 +8,7 @@
 pub mod certs;
 pub mod fake_rtmp;
 
+use std::net::SocketAddr;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -22,6 +23,7 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Protocol;
 use openrecord_media_core::{FrameRate, Timestamp};
 use openrecord_streaming::{RtmpConfig, TlsTrust};
+use socket2::{Domain, Socket, Type};
 
 /// The stream key of every test; it must never appear in logs, errors or
 /// `Debug` output.
@@ -42,6 +44,19 @@ pub const AVCC_TWO_BYTE_LENGTHS: &[u8] = &[
 
 /// AAC-LC, 48 kHz, stereo.
 pub const AUDIO_SPECIFIC_CONFIG: &[u8] = &[0x11, 0x90];
+
+/// A loopback port that refuses connections while the returned socket
+/// lives: it is bound, so no other socket can be given the port, but it
+/// does not listen. (Releasing a port instead lets another server of the
+/// same test binary reuse it.)
+pub fn closed_port() -> (Socket, u16) {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    socket
+        .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+    (socket, port)
+}
 
 pub fn target(protocol: Protocol, url: &str, key: Option<&str>) -> PublishTarget {
     PublishTarget {
