@@ -378,7 +378,9 @@ impl<W: Write + Send> ContainerWriter for Fmp4Writer<W> {
             return Err(MuxError::InvalidState("writer already finished".into()));
         }
         let Some(last_dts) = self.last_dts else {
-            return Err(MuxError::InvalidState("no packet was written".into()));
+            // Nothing was recorded: write nothing, not even an init segment.
+            self.finished = true;
+            return Ok(MuxSummary::default());
         };
         let next = last_dts + self.frame_ticks()?;
         self.flush_fragment(next)?;
@@ -625,8 +627,12 @@ mod tests {
             Err(MuxError::InvalidState(_))
         ));
 
-        let mut empty = Fmp4Writer::new(Vec::new(), track(), Duration::from_secs(2)).unwrap();
+        let mut out = Vec::new();
+        let mut empty = Fmp4Writer::new(&mut out, track(), Duration::from_secs(2)).unwrap();
+        assert_eq!(empty.finish().unwrap(), MuxSummary::default());
         assert!(matches!(empty.finish(), Err(MuxError::InvalidState(_))));
+        drop(empty);
+        assert!(out.is_empty(), "an empty recording writes no bytes");
 
         let mut h264 = track();
         h264.codec = VideoCodec::H264;

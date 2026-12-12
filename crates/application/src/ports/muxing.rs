@@ -98,8 +98,9 @@ pub trait ContainerWriter: Send + fmt::Debug {
     /// decoding order.
     fn write_packet(&mut self, track: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError>;
 
-    /// Write what is still buffered and close the container. Later calls
-    /// fail with [`MuxError::InvalidState`].
+    /// Write what is still buffered and close the container. A writer that
+    /// received no packet writes nothing and reports an empty summary.
+    /// Later calls fail with [`MuxError::InvalidState`].
     fn finish(&mut self) -> Result<MuxSummary, MuxError>;
 }
 
