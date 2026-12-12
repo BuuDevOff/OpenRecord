@@ -12,6 +12,7 @@ supersede an earlier one; we never edit history.
 | [0002](0002-hexagonal-architecture.md) | Hexagonal architecture                 | accepted |
 | [0003](0003-cargo-workspace-layout.md) | Cargo workspace layout                 | accepted |
 | [0004](0004-gpui-version-pin.md)     | GPUI version pin and first window        | accepted |
+| [0005](0005-encoder-abstraction.md)  | Encoder abstraction                      | accepted |
 
 ## Writing a new ADR
 
