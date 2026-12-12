@@ -22,7 +22,7 @@
 //! graph that no longer refers to them: a slot released by generation
 //! `g` becomes free when the applied generation reaches `g`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use openrecord_application::ports::audio_engine::{
@@ -259,7 +259,10 @@ impl GraphCompiler {
             targets: Vec::new(),
             allocated: Vec::new(),
         };
-        match self.build(plan, order, source_slot, &mut build) {
+        let order = self
+            .order_with_ghosts(plan)
+            .unwrap_or_else(|| order.to_vec());
+        match self.build(plan, &order, source_slot, &mut build) {
             Ok(compiled) => Ok(self.commit(build, compiled)),
             Err(error) => {
                 self.param_slots.free.extend(build.allocated);
@@ -269,6 +272,48 @@ impl GraphCompiler {
                 Err(error)
             }
         }
+    }
+
+    /// A render order where, besides every connection of `plan`, each
+    /// connection of the previous graph between two nodes that remain
+    /// goes from an earlier to a later node, so it can ramp out as a
+    /// ghost. `None` if those extra edges would make a loop (the plan
+    /// alone has none): such a connection is then cut instead.
+    fn order_with_ghosts(&self, plan: &GraphPlan) -> Option<Vec<usize>> {
+        let index: HashMap<NodeKey, usize> = plan
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.key, i))
+            .collect();
+        let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let plan_edges = plan.connections.iter().map(|c| (c.from, c.to));
+        let ghost_edges = self.previous.connections.keys().map(|c| (c.from, c.to));
+        for (from, to) in plan_edges.chain(ghost_edges) {
+            if let (Some(&from), Some(&to)) = (index.get(&from), index.get(&to)) {
+                edges.insert((from, to));
+            }
+        }
+        let mut indegree = vec![0_usize; plan.nodes.len()];
+        let mut outgoing = vec![Vec::new(); plan.nodes.len()];
+        for &(from, to) in &edges {
+            indegree[to] += 1;
+            outgoing[from].push(to);
+        }
+        let mut ready: BTreeSet<usize> = (0..plan.nodes.len())
+            .filter(|&n| indegree[n] == 0)
+            .collect();
+        let mut order = Vec::with_capacity(plan.nodes.len());
+        while let Some(node) = ready.pop_first() {
+            order.push(node);
+            for &next in &outgoing[node] {
+                indegree[next] -= 1;
+                if indegree[next] == 0 {
+                    ready.insert(next);
+                }
+            }
+        }
+        (order.len() == plan.nodes.len()).then_some(order)
     }
 
     #[allow(clippy::too_many_lines)]
