@@ -8,7 +8,7 @@
 mod support;
 
 use std::collections::HashMap;
-use std::net::TcpListener;
+use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +22,7 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::{Protocol, ReconnectPolicy};
 use openrecord_streaming::{RtmpConfig, RtmpTransport, TlsTrust};
+use socket2::{Domain, Socket, Type};
 
 use support::fake_rtmp::{Behavior, FakeRtmp, Message, Session};
 use support::{annex_b_frame, audio, config, h264_layout, video, KEY};
@@ -34,12 +35,17 @@ const HEALTHY: u64 = 4;
 /// Frames between keyframes: half a second at 30 fps.
 const GOP: usize = 15;
 
-/// A loopback port nothing listens on.
-fn closed_port() -> u16 {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = listener.local_addr().unwrap().port();
-    drop(listener);
-    port
+/// A loopback port that refuses connections while the returned socket
+/// lives: it is bound, so no other socket can be given the port, but it
+/// does not listen. (Releasing a port instead lets the next server of
+/// this test reuse it.)
+fn closed_port() -> (Socket, u16) {
+    let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
+    socket
+        .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
+        .unwrap();
+    let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+    (socket, port)
 }
 
 fn resolved(destination: u64, url: String) -> ResolvedTarget {
@@ -173,7 +179,7 @@ fn assert_restarts_cleanly(session: &Session) {
 
 #[test]
 fn one_stream_reaches_a_healthy_destination_whatever_the_others_do() {
-    let refused_port = closed_port();
+    let (_refusing, refused_port) = closed_port();
     let stalling = FakeRtmp::start(vec![
         Behavior {
             stall_after_publish: true,
