@@ -107,8 +107,24 @@ pub(crate) fn scan(
             names.insert(name);
         }
     }
-    let listing = sort_names(&names);
+    let mut listing = sort_names(&names);
     let recording = recording_now(directory, in_progress);
+
+    // An empty file named like a copy of a recording that is gone is the
+    // leftover of a repair, not a recording.
+    listing.sessions.retain(|media, &mut has_journal| {
+        let leftover = !has_journal
+            && output_of(media).is_some()
+            && file_len(&directory.join(media)) == Some(0);
+        if leftover {
+            listing.orphans.push(media.clone());
+            if let Some(copies) = listing.linked.remove(media) {
+                listing.orphans.extend(copies);
+            }
+        }
+        !leftover
+    });
+    listing.orphans.sort();
 
     let mut orphan_leftovers = Vec::new();
     let mut linked = listing.linked;
