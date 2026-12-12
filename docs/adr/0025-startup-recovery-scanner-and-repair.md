@@ -1,6 +1,6 @@
 # ADR-0025: Startup recovery scanner, repair to a separate file and validation
 
-- **Status:** proposed
+- **Status:** accepted
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` section 8, "startup recovery scanner, repair/remux
@@ -58,8 +58,8 @@ cannot use the muxing scanner. With its own walker, the recovery crate
 does the check itself and ADR-0002 holds without an adapter-to-adapter
 edge.
 
-The application layer holds the port, the session model and, in step 2,
-a `RecoveryService` use case and the report.
+The application layer holds the port, the session model, the
+`RecoveryService` use case and the report.
 
 ### Port
 
@@ -70,14 +70,23 @@ a `RecoveryService` use case and the report.
 pub trait RecoveryPort: Send + Sync {
     fn scan(&self, directory: &Path, in_progress: &[PathBuf])
         -> Result<RecoveryScan, RecoveryError>;
-    // step 2: repair, validate, discard
+    fn repair(&self, session: &SessionScan, extent: RepairExtent,
+        cancel: &CancellationToken) -> Result<RepairOutput, RecoveryError>;
+    fn validate(&self, session: &SessionScan, output: &Path,
+        cancel: &CancellationToken) -> Result<Validation, RecoveryError>;
+    fn discard(&self, session: &SessionScan, validation: &Validation)
+        -> Result<Discarded, RecoveryError>;
 }
 ```
 
-It does file I/O proportional to the number of fragments, so it is
-called from a background thread, never from the GPUI thread. The
-previous async `scan` stub and `RecoveryEntry` are removed; nothing used
-them. `RecoveryJournal` is unchanged.
+A scan does file I/O proportional to the number of fragments, and a
+repair or a validation reads whole recordings, so the port is called
+from a background thread, never from the GPUI thread; the long
+operations take a `CancellationToken`. The previous async `scan` stub
+and `RecoveryEntry` are removed; nothing used them. `RecoveryJournal` is
+unchanged. `discard` takes the validation it relies on, so the caller
+states which check allows the removal; the adapter still accepts only
+its own.
 
 The model, in `ports/recovery.rs`: `FileFingerprint`, `Fingerprints`,
 `TrackKind`, `TrackContent`, `Content`, `JournalFinding`,
@@ -86,11 +95,16 @@ The model, in `ports/recovery.rs`: `FileFingerprint`, `Fingerprints`,
 English sentence), `SessionScan`, `RecoveryScan` and `RecoveryError`.
 Errors and problems name files by their file name only, never by their
 full path. `JournalFinding::NotRead` marks the journal of a recording in
-progress, which is not read.
+progress, which is not read. The repair step adds `RepairExtent`,
+`RepairOutput`, `Validation`, `ValidationMismatch` and `Discarded`, a
+plain `Display` for `SessionStatus` with `is_repairable` (`Whole` and
+`Recoverable` only), and the refusals of `RecoveryError`.
 
 The adapter is `openrecord_recovery::FileRecovery`, built from a
 `RecoveryConfig` (recent window 15 s, zero disables it; journal cap
-64 MiB; walker caps of 16 MiB for `ftyp`/`moov`, `moof` and `mfra`).
+64 MiB; walker caps of 16 MiB for `ftyp`/`moov`, `moof` and `mfra`;
+free-space margin 256 MiB), with `with_space_probe` to replace the
+free-space query in tests.
 
 ### The walker
 
@@ -309,36 +323,149 @@ is harmless; discard is refused. The composition root must pass the
 outputs it is recording; discard is never offered for a session that is
 recording.
 
-### Repair, validation and discard (step 2)
+### Repair
 
-- **Repair** writes a byte-identical prefix of the original: `ftyp` and
-  `moov` verbatim, then the complete validated fragments up to the
-  chosen boundary (`AllComplete`, the default, or `ConfirmedOnly`). No
-  `mfra` is written and nothing in `moov` is patched, so the output stays
-  valid for any codec and track count. The output is
-  `<stem>.recovered.<ext>`, then `-2` up to `-99`. The name is reserved
-  with `create_new`; the data goes to `<output>.orpartial` (also
-  `create_new`) through a bounded buffer, is synced, walked again, and
-  renamed over the empty placeholder; on Unix the directory is synced.
-  Every error or cancellation removes the temporary file and the
-  placeholder. Hard links were rejected: `CreateHardLinkW` works only on
-  NTFS.
-- **Free space** is checked first with `fs4` 1.1.1 `available_space`
-  (bytes available to the caller): at least the prefix plus a margin
-  (256 MiB by default). A failed query refuses the repair.
-- **Validation** walks the output to a clean end, checks that its length
-  is a boundary of the original with the same fragments, per-track
-  samples and durations, and compares it byte for byte with the
-  original's prefix. In-place validation (keep a whole file as it is) is
-  allowed only for `Whole` sessions.
-- **Discard** needs a passing validation made by the same adapter
-  instance in this process, with unchanged lengths and modification
-  times of the media, the journal and the output, and no recent change.
-  It deletes the journal first, then the media (only the journal for an
-  in-place validation), and keeps the output. Journal first: a crash in
-  between leaves a damaged file with its validated output, which the next
-  scan can handle again; the other order would leave a journal that can
-  never be discarded. The use case never discards on its own.
+`repair` accepts `Whole` and `Recoverable` sessions only
+(`NotRepairable` otherwise) and copies a byte-identical prefix of the
+recording: `ftyp` and `moov` verbatim, then the complete fragments up to
+the chosen boundary, every complete one (`AllComplete`, the default) or
+only those the journal confirms (`ConfirmedOnly`, refused with
+`NothingConfirmed` when the journal confirms none). No `mfra` is written
+and nothing in `moov` is patched, so the copy stays valid for any codec
+and track count, explicit base offsets stay right, and the validation
+is an exact comparison. In order:
+
+1. The recording is opened once, read only. Through that handle it is
+   walked again; the chosen boundary must still hold exactly the content
+   the scan reported, or the repair is refused with `ChangedSinceScan`.
+   The copy later reads from the same handle, and a short read is also
+   `ChangedSinceScan`.
+2. Unfinished files of an earlier repair of this recording are removed:
+   its `<copy>.orpartial` files, and its copies that are empty. The
+   directory is listed again for this, rather than trusting the scan's
+   list, which may be stale (an empty copy then may hold data now); a
+   copy is removed only if it is still empty. Leftovers of other
+   recordings and orphan leftovers are never touched.
+3. Free space: `SpaceProbe::available` (`SystemSpace`, through `fs4`
+   `available_space`, the bytes available to the calling user) must be
+   at least the copy plus `free_space_margin` (256 MiB by default), or
+   the repair is refused with `InsufficientSpace`. A failed query refuses
+   it with `FreeSpaceUnknown`.
+4. The final name, `<stem>.recovered.<ext>` then `-2` up to `-99`, is
+   reserved with an empty file created with `create_new`, which never
+   replaces anything. A name whose `.orpartial` already exists is
+   released and the next one tried; with all 99 taken, `NoOutputName`.
+5. The data goes to `<copy>.orpartial`, also created with `create_new`,
+   in 1 MiB chunks, checking the cancellation token before each.
+6. `sync_all`, then the copy is walked: its length must be the boundary,
+   it must end right after its last fragment, without an index, and hold
+   exactly the chosen content (`CopyCheckFailed` otherwise).
+7. `std::fs::rename` over the empty reserved file, then on Unix the
+   directory is synced (`sync_parent`, now shared with the journal).
+
+Any error or cancellation removes the reserved file and the `.orpartial`
+file, each only while it still has the length the repair gave it, so a
+file someone else put under one of these names is left alone. Hard links
+were rejected for publishing: `CreateHardLinkW` works only on NTFS.
+
+### Validation
+
+`validate(session, output)` accepts `Whole` and `Recoverable` sessions
+only and only reads. A separate `output` must be a regular file in the
+recording's folder, named as one of its copies (`NotAnOutput`
+otherwise). It passes when:
+
+- the copy ends right after a complete fragment, without an index;
+- its length is a fragment boundary of the recording (after at least one
+  fragment), walked again now;
+- it holds the same fragments, the same tracks (identifier, kind,
+  codec) and the same samples and duration per track as the recording up
+  to that boundary;
+- it equals the recording's first bytes, compared in 1 MiB chunks with
+  cancellation, which is stronger than a hash of either.
+
+`Validation` carries what was expected and found, every mismatch in
+plain words, and `complete`: whether the copy holds every complete
+fragment the recording has (false for a confirmed-only copy).
+
+Passing the recording itself as `output` validates in place, to keep a
+whole recording as it is: it passes when the recording ends at a clean
+end of file and holds what its scan found. A `Recoverable` recording
+fails that check (its end is cut, damaged or blank).
+
+A passing validation is recorded by the `FileRecovery` that made it
+(clones share the record), keyed by recording, with the length and
+modification time of the recording, its journal (or its absence) and
+the checked file. Any other validation of the same recording replaces
+it; a failed one removes it.
+
+### Discard
+
+`discard(session, validation)` is the only operation that removes a
+recording. It is refused with `NotValidated` unless the adapter holds a
+record for this recording and the validation given passed, is about
+this recording, and names the recorded file and mode; a validation made
+by another instance, made before a restart, or built by hand removes
+nothing. Then:
+
+- the recording, the journal and the kept file are opened again and
+  must have the recorded lengths and modification times
+  (`ChangedSinceValidation` otherwise);
+- neither the recording nor its journal may have changed within the
+  recent window (`RecentlyModified`);
+- the kept file is walked again and must still be whole;
+- the journal is removed first, then the recording (only the journal
+  for an in-place validation), and on Unix the directory is synced. The
+  record is dropped, so one validation removes once.
+
+Journal first: if the process dies in between, what is left is a
+recording without a journal next to its validated copy, which the next
+scan shows again. The other order would leave a journal whose recording
+is gone, which no validation could ever clear.
+
+### Use case and report
+
+`openrecord_application::services::recovery::RecoveryService` wraps
+the port. `scan` returns a `RecoveryReport`; `repair(sessions, extent,
+cancel)` repairs the given sessions one after the other and validates
+every copy it wrote, returning a `RepairResult` per session (once the
+token is cancelled, the sessions not started report `Cancelled`);
+`validate` and `keep_as_is` check a copy or a whole recording;
+`discard(session, validation)` refuses a validation that did not pass or
+is about another recording, then asks the port. Nothing calls `discard`
+on its own.
+
+`SessionReport` says per recording, in plain words: what it is (one
+sentence), what a repair keeps, what the journal confirms, what is known
+to be lost (a lower bound, with the note that frames still being encoded
+never reached the file), the copies made earlier, and every problem. A
+recording needs attention when it has a journal and is not `Clean`, or
+is `Recoverable`, and never while it is `InProgress`. Every text names
+files by their file name only.
+
+`cargo run -p openrecord-recovery --example recover -- <folder>
+[--repair] [--confirmed-only]` prints the report, and with `--repair`
+repairs and validates every repairable session. It never discards.
+
+### Limits of repair and discard
+
+- The guards against a recording that another process is still writing
+  are heuristics: the caller's `in_progress` list, the recent window,
+  and the length and modification-time checks. The composition root must
+  pass the outputs it is recording, and never offer a discard for them.
+- A concurrent repair of the same recording by another process could
+  have its `.orpartial` file removed as a leftover; its rename then
+  fails and it cleans up. No original is touched either way.
+- Between the reservation and the rename, a third party could replace
+  the empty reserved file; the rename then replaces it. The rename is
+  atomic on NTFS, ext4 and APFS and best effort on FAT and exFAT.
+- The byte comparison may read the copy back from the operating
+  system's cache, not the disk; `sync_all` runs before it. It proves the
+  copy is identical, not that the disk kept it.
+- Modification times are coarse on FAT (2 s); the length check and the
+  recent window compensate.
+- Large recordings are read in full by a validation; there is
+  cancellation, but no progress reporting yet.
 
 ## Options considered
 
@@ -376,11 +503,18 @@ recording.
   are a follow-up.
 - Fragments written but not synced before a power cut can look whole and
   hold stale data; they are reported as not confirmed.
+- A repair never writes to, renames or removes the recording or its
+  journal; the tests prove it the same way. Only `discard` removes them,
+  and only after a passing validation made by the same instance, so a
+  restart always needs a new validation before anything is removed.
+- A repaired copy is an exact prefix of the recording, so a recording
+  without an `mfra` index stays without one, and a player seeks in the
+  copy as it would in the recording.
 - Follow-ups: desktop startup wiring with the outputs being recorded; a
   recovery report UI; a "dismiss" for unrecoverable or clean-journal
   sessions; salvage after a damaged middle fragment at keyframes;
-  progress reporting; recursive scans; an advisory lock for live
-  recordings.
+  progress reporting for repair and validation; recursive scans; an
+  advisory lock for live recordings.
 
 ## Verification
 
@@ -438,12 +572,84 @@ Step 1 (the scanner), on Windows 11 x86_64 with rustc 1.100.1, from the
   only gains two edges of `openrecord-recovery`, to `bytes` and
   `openrecord-muxing`, both already in the workspace.
 
-Not verified: the generated or cut files in ffprobe or any other reader;
-Linux and macOS; the offset rules against the ISO text; FAT32, exFAT and
-ReFS; a real power loss; files over 4 GiB (the `largesize` path is
-covered by a hand-built header only); H.264, HEVC and audio tracks from
-the real writer, which writes AV1 only today (those layouts come from
-hand-built boxes).
+Step 2 (repair, validation, discard, use case), same machine,
+toolchain and worktree:
+
+- `cargo test -p openrecord-recovery`: 63 unit tests, 16 repair tests
+  and 10 scan tests passed, none failed.
+  - Unit: the cleanup guard removes only files that still have the
+    length it gave them; leftovers of other recordings and copies that
+    hold data are kept; names already taken are skipped; validation
+    differences are listed field by field; the system reports free
+    space where the tests write.
+  - `tests/repair.rs` (16), on files written to disk by the real writer
+    and journal writer: a recording cut inside fragment 10 is copied to
+    `clip.recovered.mp4`, which holds exactly the complete fragments and
+    equals the recording's first bytes; every kind of damage (a cut
+    inside an `mdat` payload, an `mdat` header or a `moof` header, a
+    blank tail, a flipped sample size) is repaired to the last complete
+    fragment; a whole recording not stopped cleanly is copied whole;
+    `ConfirmedOnly` copies only what the journal confirms; clean,
+    unrecoverable, newer-version, in-progress and foreign recordings are
+    refused; a recording changed since its scan is not copied; without
+    enough free space (a fake probe) nothing is created; a repair
+    cancelled during the copy leaves nothing behind; the files of an
+    interrupted repair are removed by the next one; a flipped sample
+    byte, a cut copy, a foreign file and a copy in another folder fail
+    their validation; a discard is refused for another instance, a
+    forged or failed validation, a changed recording, journal or copy,
+    and a recent change; a discard removes the journal, then the
+    recording, and keeps the copy; a whole recording can be kept as it
+    is (only its journal is removed). Each call compares the directory
+    before and after: entries, lengths, modification times, CRC-32 and
+    full contents, allowing only the files expected.
+- `cargo test -p openrecord-tests --test recovery_repair`: 1 passed.
+  rav1e encodes 60 frames; the mux loop writes them to disk with every
+  checkpoint synced and journaled (500 ms fragments); copies are cut
+  inside the payload of fragment 3, inside the `moof` of fragment 4 and
+  exactly after fragment 2, each with the journal such a crash leaves.
+  `RecoveryService` reports them as recoverable (1.0 s and 1.5 s kept)
+  and whole (1.0 s), repairs and validates each; the recordings and
+  journals keep their length, modification time, CRC-32 and content.
+  The ffprobe decode check printed "SKIPPED decode check: ffprobe is not
+  installed (program not found)" on this machine; it is required on the
+  Linux CI runner (`OPENRECORD_REQUIRE_FFPROBE=1`).
+- `cargo test -p openrecord-application`: 67 passed, including 6 tests
+  of `RecoveryService` with a port that logs its calls (a repair
+  validates and never discards; a cancelled repair starts nothing; a
+  failed validation and a validation of another recording allow no
+  discard; the report reads as expected and names no folder).
+- Mutation checks, reverted afterwards: setting the recording's
+  modification time after a repair made 6 of the 9 repair tests of that
+  time fail with "... was modified"; skipping the byte comparison made
+  the damaged-copy test fail; ignoring the validation record made 5
+  tests fail; ignoring the recording's fingerprint at discard made the
+  changed-file test fail.
+- A real crash: the `recording_pipeline` test that kills a recording
+  process mid-way left `crash.mp4` (6108 bytes, 9 fragments, 45
+  samples) and its journal in `target/tmp/crash_recovery`.
+  `cargo run -p openrecord-recovery --example recover --
+  target/tmp/crash_recovery --repair` reported it as complete but not
+  stopped cleanly (11 s in 9 fragments), wrote `crash.recovered.mp4` and
+  printed that it matches byte for byte. SHA-256 before and after:
+  `crash.mp4` `6f345341…985078c7` and `crash.mp4.orjournal`
+  `215a21dd…7ee7ea14`, unchanged; the copy has the recording's hash.
+- `cargo clippy --workspace --all-targets -- -D warnings`: no warnings.
+- `cargo fmt --all -- --check`: clean. `cargo run -p xtask --
+  check-architecture`: passed, 20 crates.
+- `cargo deny check` after adding `fs4`: "advisories ok, bans ok,
+  licenses ok, sources ok", with the same 38 `duplicate` warnings;
+  `Cargo.lock` gains the `fs4` package and one edge.
+
+Not verified: the generated, cut or repaired files in ffprobe or any
+other reader (the decode check runs on the Linux CI runner only); Linux
+and macOS, including the directory sync after a rename and `statvfs`;
+the offset rules against the ISO text; FAT32, exFAT and ReFS, where the
+rename and the modification-time checks are weaker; a real power loss
+during a repair; files over 4 GiB (the `largesize` path is covered by a
+hand-built header only); H.264, HEVC and audio tracks from the real
+writer, which writes AV1 only today (those layouts come from hand-built
+boxes).
 
 ## Compliance and license notes
 
