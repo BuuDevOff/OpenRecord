@@ -21,6 +21,11 @@
 #[allow(dead_code)]
 mod bmff;
 mod journal;
+#[cfg(test)]
+mod testing;
+// Used by the scanner, wired in a later commit of this series.
+#[allow(dead_code)]
+mod walk;
 
 pub use journal::{
     crc32, create_durable_file, create_journal_file, journal_path_for, read_journal,

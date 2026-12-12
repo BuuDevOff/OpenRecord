@@ -17,5 +17,12 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+# Real fragmented MP4 files for the scanner tests. A dev-dependency only:
+# the recovery adapter never depends on the muxing adapter (ADR-0002,
+# ADR-0025).
+openrecord-muxing.workspace = true
+bytes.workspace = true
+
 [lints]
 workspace = true

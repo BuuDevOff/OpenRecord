@@ -3690,8 +3690,10 @@ name = "openrecord-recovery"
 version = "0.0.0"
 dependencies = [
  "async-trait",
+ "bytes",
  "openrecord-application",
  "openrecord-media-core",
+ "openrecord-muxing",
  "serde",
  "serde_json",
  "tracing",
