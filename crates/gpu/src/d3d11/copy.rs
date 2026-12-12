@@ -25,7 +25,8 @@ pub(crate) fn check_device(
     }
 }
 
-fn desc(texture: &ID3D11Texture2D) -> D3D11_TEXTURE2D_DESC {
+/// The description of `texture`.
+pub(crate) fn texture_desc(texture: &ID3D11Texture2D) -> D3D11_TEXTURE2D_DESC {
     let mut desc = D3D11_TEXTURE2D_DESC::default();
     // SAFETY: `desc` is a valid out-parameter for the description.
     unsafe { texture.GetDesc(&raw mut desc) };
@@ -48,7 +49,7 @@ pub fn copy_region(
 ) -> Result<(), GpuError> {
     check_device(guard, destination)?;
     check_device(guard, source)?;
-    let (to, from) = (desc(destination), desc(source));
+    let (to, from) = (texture_desc(destination), texture_desc(source));
     if to.Format != from.Format
         || to.SampleDesc.Count != 1
         || from.SampleDesc.Count != 1
@@ -99,7 +100,7 @@ pub fn copy_texture(
     destination: &ID3D11Texture2D,
     source: &ID3D11Texture2D,
 ) -> Result<(), GpuError> {
-    let (to, from) = (desc(destination), desc(source));
+    let (to, from) = (texture_desc(destination), texture_desc(source));
     if (to.Width, to.Height) != (from.Width, from.Height) {
         return Err(GpuError::Invalid(format!(
             "cannot copy a {}x{} texture into a {}x{} one",

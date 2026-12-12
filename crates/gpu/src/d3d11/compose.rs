@@ -1,0 +1,1109 @@
+//! The compositor's Direct3D 11 passes (ADR-0017): pixel shaders drawing
+//! full-viewport triangles, from captured or uploaded BGRA/RGBA textures to
+//! an NV12 texture the hardware encoder reads.
+//!
+//! Two pipelines share the NV12 conversion:
+//!
+//! - **Fit**: one source scaled to fit the canvas and centered on black,
+//!   with the CPU converter's integer area average, into an `R8G8B8A8_UINT`
+//!   canvas. Integer arithmetic throughout, so the result is bit-exact with
+//!   `CpuConverter` (`crates/compositor`).
+//! - **Scene**: layers drawn back to front onto an `R32G32B32A32_FLOAT`
+//!   canvas (transform, crop, scale, rotation, opacity, Normal blend), then
+//!   quantized to 8 bits.
+//!
+//! The conversion writes the NV12 planes through `R8_UINT` and `R8G8_UINT`
+//! render-target views with the CPU converter's integer BT.709/BT.601
+//! limited-range arithmetic. The caller supplies the geometry and the
+//! coefficients, so the safe compositor crate keeps one source of truth for
+//! both and its CPU reference computes the same thing.
+//!
+//! Every pass binds the whole pipeline state it uses, after
+//! `ClearState`, and unbinds its views at the end, because the immediate
+//! context is shared (ADR-0017).
+
+use std::fmt;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
+
+use windows::core::Interface;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct3D::{
+    D3D11_SRV_DIMENSION_TEXTURE2D, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
+};
+use windows::Win32::Graphics::Direct3D11::{
+    ID3D11BlendState, ID3D11Buffer, ID3D11PixelShader, ID3D11RasterizerState,
+    ID3D11RenderTargetView, ID3D11Resource, ID3D11ShaderResourceView, ID3D11Texture2D,
+    ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET,
+    D3D11_BIND_SHADER_RESOURCE, D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE,
+    D3D11_BLEND_OP_ADD, D3D11_BUFFER_DESC, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_CPU_ACCESS_WRITE,
+    D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_FORMAT_SUPPORT, D3D11_FORMAT_SUPPORT_BLENDABLE,
+    D3D11_FORMAT_SUPPORT_RENDER_TARGET, D3D11_FORMAT_SUPPORT_SHADER_LOAD,
+    D3D11_FORMAT_SUPPORT_TEXTURE2D, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_WRITE_DISCARD,
+    D3D11_RASTERIZER_DESC, D3D11_RENDER_TARGET_BLEND_DESC, D3D11_RENDER_TARGET_VIEW_DESC,
+    D3D11_RENDER_TARGET_VIEW_DESC_0, D3D11_RTV_DIMENSION_TEXTURE2D,
+    D3D11_SHADER_RESOURCE_VIEW_DESC, D3D11_SHADER_RESOURCE_VIEW_DESC_0, D3D11_TEX2D_RTV,
+    D3D11_TEX2D_SRV, D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT,
+};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R32G32B32A32_FLOAT,
+    DXGI_FORMAT_R8G8B8A8_UINT, DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R8G8_UINT,
+    DXGI_FORMAT_R8_UINT,
+};
+
+use super::context::ContextGuard;
+use super::copy::texture_desc;
+use super::device::D3d11Device;
+use super::pool::PooledTexture;
+use super::shader::{compile_all, Compiled, ShaderSource};
+use super::timing::{GpuTimer, TimerSpan};
+use crate::GpuError;
+
+const FULLSCREEN_HLSL: &str = include_str!("shaders/fullscreen.hlsl");
+const FIT_SCALE_HLSL: &str = include_str!("shaders/fit_scale.hlsl");
+const TO_NV12_HLSL: &str = include_str!("shaders/to_nv12.hlsl");
+const LAYER_HLSL: &str = include_str!("shaders/layer.hlsl");
+
+/// Index of each shader in [`SHADERS`].
+const VS_FULLSCREEN: usize = 0;
+const PS_FIT_SCALE: usize = 1;
+const PS_LUMA: usize = 2;
+const PS_CHROMA: usize = 3;
+const PS_SCENE_LUMA: usize = 4;
+const PS_SCENE_CHROMA: usize = 5;
+const PS_LAYER: usize = 6;
+const SHADER_COUNT: usize = 7;
+
+const SHADERS: [ShaderSource; SHADER_COUNT] = [
+    ShaderSource {
+        name: c"fullscreen.hlsl",
+        text: FULLSCREEN_HLSL,
+        entry: c"main",
+        target: c"vs_5_0",
+        defines: &[],
+    },
+    ShaderSource {
+        name: c"fit_scale.hlsl",
+        text: FIT_SCALE_HLSL,
+        entry: c"main",
+        target: c"ps_5_0",
+        defines: &[],
+    },
+    ShaderSource {
+        name: c"to_nv12.hlsl",
+        text: TO_NV12_HLSL,
+        entry: c"luma_main",
+        target: c"ps_5_0",
+        defines: &[],
+    },
+    ShaderSource {
+        name: c"to_nv12.hlsl",
+        text: TO_NV12_HLSL,
+        entry: c"chroma_main",
+        target: c"ps_5_0",
+        defines: &[],
+    },
+    ShaderSource {
+        name: c"to_nv12.hlsl",
+        text: TO_NV12_HLSL,
+        entry: c"luma_main",
+        target: c"ps_5_0",
+        defines: &[(c"FLOAT_CANVAS", c"1")],
+    },
+    ShaderSource {
+        name: c"to_nv12.hlsl",
+        text: TO_NV12_HLSL,
+        entry: c"chroma_main",
+        target: c"ps_5_0",
+        defines: &[(c"FLOAT_CANVAS", c"1")],
+    },
+    ShaderSource {
+        name: c"layer.hlsl",
+        text: LAYER_HLSL,
+        entry: c"main",
+        target: c"ps_5_0",
+        defines: &[],
+    },
+];
+
+/// The compositor's shaders, compiled on first use, once per process.
+fn bytecode() -> Result<&'static Compiled<SHADER_COUNT>, GpuError> {
+    static BYTECODE: OnceLock<Result<Compiled<SHADER_COUNT>, GpuError>> = OnceLock::new();
+    BYTECODE
+        .get_or_init(|| {
+            let compiled = compile_all(&SHADERS)?;
+            tracing::info!(took = ?compiled.took, "compositor shaders compiled");
+            Ok(compiled)
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// Compile the compositor's shaders now, if no engine did yet, and report
+/// how long compiling took (once per process; later calls return the same
+/// duration).
+pub fn compile_compositor_shaders() -> Result<Duration, GpuError> {
+    bytecode().map(|compiled| compiled.took)
+}
+
+/// The f32 nearest to 1 / 255, which the layer shader writes as the bits
+/// `0x3B808081` so that both sides use the same constant.
+pub const ALPHA_SCALE: f32 = 1.0 / 255.0;
+
+/// Integer R'G'B' to limited-range Y'CbCr coefficients scaled by 65536, as
+/// the CPU converter uses them: `Y = ((luma · rgb + 32768) >> 16) + 16`,
+/// `Cb = ((cb · rgb + 32768) >> 16) + 128`, likewise Cr.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct YuvMatrix {
+    /// Luma coefficients for R', G', B'.
+    pub luma: [i32; 3],
+    /// Cb coefficients.
+    pub cb: [i32; 3],
+    /// Cr coefficients.
+    pub cr: [i32; 3],
+}
+
+/// Where the fit pipeline puts the scaled source on the canvas, in pixels.
+/// All four values must be even (4:2:0 chroma blocks never straddle an
+/// edge), and the rectangle must lie inside the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FitPlacement {
+    /// Left edge.
+    pub x: u32,
+    /// Top edge.
+    pub y: u32,
+    /// Width of the scaled image.
+    pub width: u32,
+    /// Height of the scaled image.
+    pub height: u32,
+}
+
+/// How a layer samples its source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerFilter {
+    /// Area average over each pixel's footprint, for axis-aligned layers
+    /// drawn at their source size or smaller.
+    Area,
+    /// Bilinear interpolation, for rotated layers and upscaling.
+    Bilinear,
+}
+
+/// One layer's geometry and appearance, as the layer shader reads it.
+/// Values are computed by the caller (the compositor crate), which also
+/// uses them for its CPU reference.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LayerParams {
+    /// Canvas position of the layer's center.
+    pub center: [f32; 2],
+    /// Cosine and sine of the clockwise rotation.
+    pub rotation: [f32; 2],
+    /// Half the layer size, in canvas pixels.
+    pub half_size: [f32; 2],
+    /// Layer size, in canvas pixels.
+    pub size: [f32; 2],
+    /// Source texels per layer pixel, horizontally and vertically.
+    pub to_source: [f32; 2],
+    /// Top-left corner of the crop, in source texels.
+    pub crop_origin: [f32; 2],
+    /// Crop texel bounds: x0, y0, x1, y1 (end exclusive), inside the source.
+    pub crop: [i32; 4],
+    /// Opacity, 0 to 1.
+    pub opacity: f32,
+    /// Sampling filter.
+    pub filter: LayerFilter,
+    /// Canvas pixels the layer may cover: x0, y0, x1, y1 (end exclusive),
+    /// inside the canvas. Pixels outside are not evaluated.
+    pub bounds: [u32; 4],
+}
+
+/// A layer to draw: its source texture and its parameters.
+#[derive(Debug, Clone, Copy)]
+pub struct LayerDraw<'a> {
+    /// The source, a BGRA8 or RGBA8 UNORM texture of the engine's device
+    /// that shaders may read.
+    pub source: &'a PooledTexture,
+    /// Where and how it is drawn.
+    pub params: LayerParams,
+}
+
+/// GPU times of finished frames, oldest first. `None` marks a frame the GPU
+/// could not time (its clock changed frequency). The two lists may differ
+/// in length at a given poll.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GpuPassTimes {
+    /// Drawing the canvas: the fit scale pass, or every layer of a scene.
+    pub composite: Vec<Option<Duration>>,
+    /// Converting the canvas to NV12.
+    pub convert: Vec<Option<Duration>>,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct FitConstants {
+    placement: [u32; 4],
+    source: [u32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct YuvConstants {
+    luma: [i32; 4],
+    cb: [i32; 4],
+    cr: [i32; 4],
+}
+
+/// `cbuffer LayerConstants` of layer.hlsl, with HLSL packing (no vector
+/// straddles a 16-byte register).
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LayerConstants {
+    center: [f32; 2],
+    rotation: [f32; 2],
+    half_size: [f32; 2],
+    size: [f32; 2],
+    to_source: [f32; 2],
+    crop_origin: [f32; 2],
+    crop: [i32; 4],
+    opacity: f32,
+    filter: u32,
+    unused: [f32; 2],
+}
+
+const _: () = {
+    assert!(std::mem::size_of::<FitConstants>() == 32);
+    assert!(std::mem::size_of::<YuvConstants>() == 48);
+    assert!(std::mem::size_of::<LayerConstants>() == 80);
+    assert!(std::mem::offset_of!(LayerConstants, crop) == 48);
+    assert!(std::mem::offset_of!(LayerConstants, opacity) == 64);
+};
+
+/// Size of the one constant buffer every pass rewrites.
+const CONSTANTS_SIZE: u32 = 128;
+
+/// A texture the engine draws into and then reads.
+struct Target {
+    _texture: ID3D11Texture2D,
+    rtv: ID3D11RenderTargetView,
+    srv: ID3D11ShaderResourceView,
+}
+
+/// Timers of the two halves of a frame.
+struct PassTimers {
+    composite: GpuTimer,
+    convert: GpuTimer,
+}
+
+/// The compositor's Direct3D 11 passes on one device, for one canvas size.
+pub struct ComposeEngine {
+    device: Arc<D3d11Device>,
+    width: u32,
+    height: u32,
+    yuv: YuvConstants,
+    vertex: ID3D11VertexShader,
+    fit_scale: ID3D11PixelShader,
+    luma: ID3D11PixelShader,
+    chroma: ID3D11PixelShader,
+    scene_luma: ID3D11PixelShader,
+    scene_chroma: ID3D11PixelShader,
+    layer: ID3D11PixelShader,
+    over: ID3D11BlendState,
+    rasterizer: ID3D11RasterizerState,
+    constants: ID3D11Buffer,
+    fit_canvas: Target,
+    scene_canvas: Option<Target>,
+    timers: Option<PassTimers>,
+}
+
+impl fmt::Debug for ComposeEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ComposeEngine")
+            .field("device", &self.device.id())
+            .field("size", &(self.width, self.height))
+            .field("scene_canvas", &self.scene_canvas.is_some())
+            .field("timing", &self.timers.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ComposeEngine {
+    /// An engine drawing `width` × `height` NV12 canvases (both even) with
+    /// `matrix` on `device`.
+    ///
+    /// Fails with [`GpuError::Invalid`] when the device cannot render NV12
+    /// or the canvas formats, or when the shaders do not compile.
+    pub fn new(
+        device: Arc<D3d11Device>,
+        width: u32,
+        height: u32,
+        matrix: YuvMatrix,
+    ) -> Result<Self, GpuError> {
+        if width < 2 || height < 2 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(GpuError::Invalid(format!(
+                "an NV12 canvas needs an even width and height of at least 2, not {width}x{height}"
+            )));
+        }
+        check_support(&device)?;
+        let compiled = bytecode()?;
+        let d3d = device.device();
+        let vertex = {
+            let mut shader = None;
+            // SAFETY: the bytecode is a complete vs_5_0 DXBC container from
+            // D3DCompile; the out-parameter points to a local.
+            unsafe {
+                d3d.CreateVertexShader(
+                    &compiled.bytecode[VS_FULLSCREEN],
+                    None,
+                    Some(&raw mut shader),
+                )
+            }
+            .map_err(|e| device.error("CreateVertexShader", &e))?;
+            shader.ok_or_else(|| missing("CreateVertexShader"))?
+        };
+        let pixel = |index: usize| -> Result<ID3D11PixelShader, GpuError> {
+            let mut shader = None;
+            // SAFETY: as above, for a ps_5_0 container.
+            unsafe {
+                d3d.CreatePixelShader(&compiled.bytecode[index], None, Some(&raw mut shader))
+            }
+            .map_err(|e| device.error("CreatePixelShader", &e))?;
+            shader.ok_or_else(|| missing("CreatePixelShader"))
+        };
+        let fit_scale = pixel(PS_FIT_SCALE)?;
+        let luma = pixel(PS_LUMA)?;
+        let chroma = pixel(PS_CHROMA)?;
+        let scene_luma = pixel(PS_SCENE_LUMA)?;
+        let scene_chroma = pixel(PS_SCENE_CHROMA)?;
+        let layer = pixel(PS_LAYER)?;
+        let over = create_over_blend(&device)?;
+        let rasterizer = create_rasterizer(&device)?;
+        let constants = create_constants(&device)?;
+        let fit_canvas = create_target(&device, width, height, DXGI_FORMAT_R8G8B8A8_UINT)?;
+        // Fail now, not on the first frame, when NV12 planes cannot be
+        // render targets through integer views.
+        let probe = device.create_texture(2, 2, DXGI_FORMAT_NV12, nv12_bind_flags(), 0)?;
+        plane_views(&device, &probe)?;
+        let widen = |c: [i32; 3]| [c[0], c[1], c[2], 0];
+        Ok(Self {
+            yuv: YuvConstants {
+                luma: widen(matrix.luma),
+                cb: widen(matrix.cb),
+                cr: widen(matrix.cr),
+            },
+            device,
+            width,
+            height,
+            vertex,
+            fit_scale,
+            luma,
+            chroma,
+            scene_luma,
+            scene_chroma,
+            layer,
+            over,
+            rasterizer,
+            constants,
+            fit_canvas,
+            scene_canvas: None,
+            timers: None,
+        })
+    }
+
+    /// The device the engine draws with.
+    #[must_use]
+    pub fn device(&self) -> &Arc<D3d11Device> {
+        &self.device
+    }
+
+    /// `(width, height)` of the canvas.
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Time the composite and convert halves of every following frame with
+    /// timestamp queries; `depth` frames may be in flight before frames go
+    /// untimed.
+    pub fn enable_timing(&mut self, depth: usize) -> Result<(), GpuError> {
+        self.timers = Some(PassTimers {
+            composite: GpuTimer::new(&self.device, depth)?,
+            convert: GpuTimer::new(&self.device, depth)?,
+        });
+        Ok(())
+    }
+
+    /// Times of frames whose GPU work finished, without waiting.
+    pub fn poll_timing(&mut self, guard: &ContextGuard<'_>) -> Result<GpuPassTimes, GpuError> {
+        self.check_guard(guard)?;
+        let Some(timers) = &mut self.timers else {
+            return Ok(GpuPassTimes::default());
+        };
+        Ok(GpuPassTimes {
+            composite: timers.composite.poll(guard)?,
+            convert: timers.convert.poll(guard)?,
+        })
+    }
+
+    /// Times of every frame submitted so far, waiting for the GPU. Blocks
+    /// while holding `guard`: for measurements only.
+    pub fn wait_timing(&mut self, guard: &ContextGuard<'_>) -> Result<GpuPassTimes, GpuError> {
+        self.check_guard(guard)?;
+        let Some(timers) = &mut self.timers else {
+            return Ok(GpuPassTimes::default());
+        };
+        Ok(GpuPassTimes {
+            composite: timers.composite.wait_all(guard)?,
+            convert: timers.convert.wait_all(guard)?,
+        })
+    }
+
+    /// Fit pipeline: scale `source` into `placement` on a black canvas and
+    /// convert it into `output`, an NV12 texture of the canvas size made
+    /// with [`nv12_bind_flags`]. The commands are flushed to the GPU before
+    /// returning.
+    pub fn fit(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        source: &PooledTexture,
+        placement: FitPlacement,
+        output: &PooledTexture,
+    ) -> Result<(), GpuError> {
+        self.check_guard(guard)?;
+        let (width, height) = (self.width, self.height);
+        if [placement.x, placement.y, placement.width, placement.height]
+            .iter()
+            .any(|value| !value.is_multiple_of(2))
+            || placement.width == 0
+            || placement.height == 0
+            || placement.x + placement.width > width
+            || placement.y + placement.height > height
+        {
+            return Err(GpuError::Invalid(format!(
+                "placement {placement:?} is not an even rectangle inside the {width}x{height} canvas"
+            )));
+        }
+        let source_view = self.source_view(source)?;
+        let (luma_view, chroma_view) = self.output_views(output)?;
+        let (source_width, source_height) = source.size();
+        let constants = FitConstants {
+            placement: [placement.x, placement.y, placement.width, placement.height],
+            source: [source_width, source_height, 0, 0],
+        };
+
+        let context = guard.context();
+        let mut timers = self.timers.take();
+        let result = (|| {
+            let span = begin(&mut timers, guard, Pass::Composite);
+            self.bind_common(guard);
+            self.write_constants(guard, &constants)?;
+            // SAFETY: every view and shader was created on the guard's
+            // device and outlives the call; the source view is not bound as
+            // a target; the guard gives this thread the context.
+            unsafe {
+                context.OMSetRenderTargets(Some(&[Some(self.fit_canvas.rtv.clone())]), None);
+                context.RSSetViewports(Some(&[viewport(width, height)]));
+                context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
+                context.PSSetShader(&self.fit_scale, None);
+                context.PSSetShaderResources(0, Some(&[Some(source_view.clone())]));
+                context.Draw(3, 0);
+                // The canvas is read next: it must not stay a target.
+                context.OMSetRenderTargets(None, None);
+            }
+            end(&mut timers, guard, Pass::Composite, span);
+            let span = begin(&mut timers, guard, Pass::Convert);
+            self.convert(
+                guard,
+                &self.fit_canvas.srv,
+                [&self.luma, &self.chroma],
+                &luma_view,
+                &chroma_view,
+            )?;
+            end(&mut timers, guard, Pass::Convert, span);
+            Ok(())
+        })();
+        self.timers = timers;
+        Self::unbind(guard);
+        result?;
+        guard.flush();
+        Ok(())
+    }
+
+    /// Scene pipeline: clear the canvas to `background` (R'G'B'), draw
+    /// `layers` back to front, and convert the canvas into `output` (as in
+    /// [`fit`](Self::fit)). The commands are flushed to the GPU before
+    /// returning.
+    pub fn compose(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        background: [u8; 3],
+        layers: &[LayerDraw<'_>],
+        output: &PooledTexture,
+    ) -> Result<(), GpuError> {
+        self.check_guard(guard)?;
+        let (width, height) = (self.width, self.height);
+        let mut prepared = Vec::with_capacity(layers.len());
+        for layer in layers {
+            let [x0, y0, x1, y1] = layer.params.bounds;
+            if x0 > x1 || y0 > y1 || x1 > width || y1 > height {
+                return Err(GpuError::Invalid(format!(
+                    "layer bounds {:?} are not inside the {width}x{height} canvas",
+                    layer.params.bounds
+                )));
+            }
+            if x0 == x1 || y0 == y1 {
+                continue;
+            }
+            prepared.push((
+                self.source_view(layer.source)?,
+                layer_constants(&layer.params),
+                rect(x0, y0, x1, y1),
+            ));
+        }
+        let (luma_view, chroma_view) = self.output_views(output)?;
+        if self.scene_canvas.is_none() {
+            self.scene_canvas = Some(create_target(
+                &self.device,
+                width,
+                height,
+                DXGI_FORMAT_R32G32B32A32_FLOAT,
+            )?);
+        }
+
+        let context = guard.context();
+        let mut timers = self.timers.take();
+        let result = (|| {
+            let Some(canvas) = &self.scene_canvas else {
+                unreachable!("created above");
+            };
+            let span = begin(&mut timers, guard, Pass::Composite);
+            self.bind_common(guard);
+            let clear = [
+                f32::from(background[0]),
+                f32::from(background[1]),
+                f32::from(background[2]),
+                1.0,
+            ];
+            // SAFETY: as in `fit`; the blend state, views and shaders belong
+            // to the guard's device.
+            unsafe {
+                context.OMSetRenderTargets(Some(&[Some(canvas.rtv.clone())]), None);
+                context.ClearRenderTargetView(&canvas.rtv, &clear);
+                context.OMSetBlendState(&self.over, None, u32::MAX);
+                context.RSSetViewports(Some(&[viewport(width, height)]));
+                context.PSSetShader(&self.layer, None);
+            }
+            for (view, constants, scissor) in &prepared {
+                self.write_constants(guard, constants)?;
+                // SAFETY: as above; the source view is never a target.
+                unsafe {
+                    context.RSSetScissorRects(Some(&[*scissor]));
+                    context.PSSetShaderResources(0, Some(&[Some(view.clone())]));
+                    context.Draw(3, 0);
+                }
+            }
+            // SAFETY: as above.
+            unsafe {
+                context.OMSetBlendState(None, None, u32::MAX);
+                context.OMSetRenderTargets(None, None);
+            }
+            end(&mut timers, guard, Pass::Composite, span);
+            let span = begin(&mut timers, guard, Pass::Convert);
+            self.convert(
+                guard,
+                &canvas.srv,
+                [&self.scene_luma, &self.scene_chroma],
+                &luma_view,
+                &chroma_view,
+            )?;
+            end(&mut timers, guard, Pass::Convert, span);
+            Ok(())
+        })();
+        self.timers = timers;
+        Self::unbind(guard);
+        result?;
+        guard.flush();
+        Ok(())
+    }
+
+    /// The NV12 passes: luma at canvas size, chroma at half size.
+    fn convert(
+        &self,
+        guard: &ContextGuard<'_>,
+        canvas: &ID3D11ShaderResourceView,
+        [luma, chroma]: [&ID3D11PixelShader; 2],
+        luma_view: &ID3D11RenderTargetView,
+        chroma_view: &ID3D11RenderTargetView,
+    ) -> Result<(), GpuError> {
+        let (width, height) = (self.width, self.height);
+        self.write_constants(guard, &self.yuv)?;
+        let context = guard.context();
+        // SAFETY: the canvas view is no longer bound as a target (the
+        // callers unbind it); the NV12 views and shaders belong to the
+        // guard's device; the guard gives this thread the context.
+        unsafe {
+            context.OMSetBlendState(None, None, u32::MAX);
+            context.PSSetShaderResources(0, Some(&[Some(canvas.clone())]));
+            context.OMSetRenderTargets(Some(&[Some(luma_view.clone())]), None);
+            context.RSSetViewports(Some(&[viewport(width, height)]));
+            context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
+            context.PSSetShader(luma, None);
+            context.Draw(3, 0);
+            context.OMSetRenderTargets(Some(&[Some(chroma_view.clone())]), None);
+            context.RSSetViewports(Some(&[viewport(width / 2, height / 2)]));
+            context.RSSetScissorRects(Some(&[rect(0, 0, width / 2, height / 2)]));
+            context.PSSetShader(chroma, None);
+            context.Draw(3, 0);
+        }
+        Ok(())
+    }
+
+    /// Reset the context and bind what every pass shares.
+    fn bind_common(&self, guard: &ContextGuard<'_>) {
+        let context = guard.context();
+        // SAFETY: ClearState only resets bindings; the shaders, states and
+        // buffer belong to the guard's device; the guard gives this thread
+        // the context.
+        unsafe {
+            context.ClearState();
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.VSSetShader(&self.vertex, None);
+            context.RSSetState(&self.rasterizer);
+            context.PSSetConstantBuffers(0, Some(&[Some(self.constants.clone())]));
+        }
+    }
+
+    /// Leave no view of ours bound to the shared context.
+    fn unbind(guard: &ContextGuard<'_>) {
+        let context = guard.context();
+        // SAFETY: unbinding has no preconditions; the guard gives this
+        // thread the context.
+        unsafe {
+            context.OMSetRenderTargets(None, None);
+            context.PSSetShaderResources(0, Some(&[None]));
+            context.OMSetBlendState(None, None, u32::MAX);
+        }
+    }
+
+    /// Replace the content of the constant buffer with `value`.
+    fn write_constants<T: Copy>(
+        &self,
+        guard: &ContextGuard<'_>,
+        value: &T,
+    ) -> Result<(), GpuError> {
+        let size = std::mem::size_of::<T>();
+        debug_assert!(size <= CONSTANTS_SIZE as usize);
+        let context = guard.context();
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: the buffer is a dynamic, CPU-writable buffer of
+        // CONSTANTS_SIZE bytes on the guard's device; WRITE_DISCARD maps a
+        // fresh region of that size, so copying `size` (at most
+        // CONSTANTS_SIZE) bytes of the plain-data `T` stays inside it, and
+        // Unmap balances the Map.
+        unsafe {
+            context
+                .Map(
+                    &self.constants,
+                    0,
+                    D3D11_MAP_WRITE_DISCARD,
+                    0,
+                    Some(&raw mut mapped),
+                )
+                .map_err(|e| self.device.error("Map(constants)", &e))?;
+            std::ptr::copy_nonoverlapping(
+                std::ptr::from_ref(value).cast::<u8>(),
+                mapped.pData.cast::<u8>(),
+                size,
+            );
+            context.Unmap(&self.constants, 0);
+        }
+        Ok(())
+    }
+
+    fn check_guard(&self, guard: &ContextGuard<'_>) -> Result<(), GpuError> {
+        if guard.device().id() == self.device.id() {
+            Ok(())
+        } else {
+            Err(GpuError::WrongDevice(format!(
+                "the context guard of {}, expected {}",
+                guard.device().id(),
+                self.device.id()
+            )))
+        }
+    }
+
+    /// A shader view of a BGRA8 or RGBA8 UNORM source of this device.
+    fn source_view(&self, source: &PooledTexture) -> Result<ID3D11ShaderResourceView, GpuError> {
+        if source.device_id() != self.device.id() {
+            return Err(GpuError::WrongDevice(format!(
+                "a source texture of {}, expected {}",
+                source.device_id(),
+                self.device.id()
+            )));
+        }
+        let desc = texture_desc(source.texture());
+        if !matches!(
+            desc.Format,
+            DXGI_FORMAT_B8G8R8A8_UNORM | DXGI_FORMAT_R8G8B8A8_UNORM
+        ) || desc.SampleDesc.Count != 1
+            || desc.BindFlags & bind(D3D11_BIND_SHADER_RESOURCE.0) == 0
+        {
+            return Err(GpuError::Invalid(format!(
+                "a source must be a single-sampled BGRA8 or RGBA8 UNORM texture that shaders can \
+                 read, not format {} with bind flags {:#x}",
+                desc.Format.0, desc.BindFlags
+            )));
+        }
+        shader_view(&self.device, source.texture(), desc.Format)
+    }
+
+    /// The luma and chroma render-target views of an NV12 output of this
+    /// device and of the canvas size.
+    fn output_views(
+        &self,
+        output: &PooledTexture,
+    ) -> Result<(ID3D11RenderTargetView, ID3D11RenderTargetView), GpuError> {
+        if output.device_id() != self.device.id() {
+            return Err(GpuError::WrongDevice(format!(
+                "an output texture of {}, expected {}",
+                output.device_id(),
+                self.device.id()
+            )));
+        }
+        let desc = texture_desc(output.texture());
+        if desc.Format != DXGI_FORMAT_NV12
+            || (desc.Width, desc.Height) != (self.width, self.height)
+            || desc.BindFlags & bind(D3D11_BIND_RENDER_TARGET.0) == 0
+        {
+            return Err(GpuError::Invalid(format!(
+                "the output must be a {}x{} NV12 render target, not {}x{} format {} with bind \
+                 flags {:#x}",
+                self.width, self.height, desc.Width, desc.Height, desc.Format.0, desc.BindFlags
+            )));
+        }
+        plane_views(&self.device, output.texture())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Pass {
+    Composite,
+    Convert,
+}
+
+fn begin(
+    timers: &mut Option<PassTimers>,
+    guard: &ContextGuard<'_>,
+    pass: Pass,
+) -> Option<TimerSpan> {
+    let timers = timers.as_mut()?;
+    match pass {
+        Pass::Composite => timers.composite.begin(guard),
+        Pass::Convert => timers.convert.begin(guard),
+    }
+}
+
+fn end(
+    timers: &mut Option<PassTimers>,
+    guard: &ContextGuard<'_>,
+    pass: Pass,
+    span: Option<TimerSpan>,
+) {
+    let (Some(timers), Some(span)) = (timers.as_mut(), span) else {
+        return;
+    };
+    match pass {
+        Pass::Composite => timers.composite.end(guard, span),
+        Pass::Convert => timers.convert.end(guard, span),
+    }
+}
+
+/// Bind flags of NV12 textures the engine renders into and the encoder
+/// reads: render target and shader resource.
+#[must_use]
+pub fn nv12_bind_flags() -> u32 {
+    bind(D3D11_BIND_RENDER_TARGET.0) | bind(D3D11_BIND_SHADER_RESOURCE.0)
+}
+
+fn bind(flag: i32) -> u32 {
+    flag.cast_unsigned()
+}
+
+fn layer_constants(params: &LayerParams) -> LayerConstants {
+    LayerConstants {
+        center: params.center,
+        rotation: params.rotation,
+        half_size: params.half_size,
+        size: params.size,
+        to_source: params.to_source,
+        crop_origin: params.crop_origin,
+        crop: params.crop,
+        opacity: params.opacity,
+        filter: match params.filter {
+            LayerFilter::Area => 0,
+            LayerFilter::Bilinear => 1,
+        },
+        unused: [0.0; 2],
+    }
+}
+
+/// Fail unless the device renders every format the engine uses.
+fn check_support(device: &D3d11Device) -> Result<(), GpuError> {
+    let required: [(DXGI_FORMAT, &str, &[D3D11_FORMAT_SUPPORT]); 3] = [
+        (
+            DXGI_FORMAT_NV12,
+            "NV12",
+            &[
+                D3D11_FORMAT_SUPPORT_TEXTURE2D,
+                D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+            ],
+        ),
+        (
+            DXGI_FORMAT_R8G8B8A8_UINT,
+            "R8G8B8A8_UINT",
+            &[
+                D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+                D3D11_FORMAT_SUPPORT_SHADER_LOAD,
+            ],
+        ),
+        (
+            DXGI_FORMAT_R32G32B32A32_FLOAT,
+            "R32G32B32A32_FLOAT",
+            &[
+                D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+                D3D11_FORMAT_SUPPORT_BLENDABLE,
+                D3D11_FORMAT_SUPPORT_SHADER_LOAD,
+            ],
+        ),
+    ];
+    for (format, name, needs) in required {
+        // SAFETY: CheckFormatSupport only reads the format; the device is
+        // free-threaded.
+        let support = unsafe { device.device().CheckFormatSupport(format) }.unwrap_or(0);
+        for need in needs {
+            if support & need.0.cast_unsigned() == 0 {
+                return Err(GpuError::Invalid(format!(
+                    "{} cannot use {name} as the compositor needs (format support {support:#x}, \
+                     missing {:#x})",
+                    device.adapter().description,
+                    need.0
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn create_over_blend(device: &D3d11Device) -> Result<ID3D11BlendState, GpuError> {
+    let target = D3D11_RENDER_TARGET_BLEND_DESC {
+        BlendEnable: true.into(),
+        SrcBlend: D3D11_BLEND_ONE,
+        DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+        BlendOp: D3D11_BLEND_OP_ADD,
+        SrcBlendAlpha: D3D11_BLEND_ONE,
+        DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+        BlendOpAlpha: D3D11_BLEND_OP_ADD,
+        // The write mask is a byte; ALL is 0x0F.
+        RenderTargetWriteMask: u8::try_from(D3D11_COLOR_WRITE_ENABLE_ALL.0).unwrap_or(0x0F),
+    };
+    let desc = D3D11_BLEND_DESC {
+        AlphaToCoverageEnable: false.into(),
+        IndependentBlendEnable: false.into(),
+        RenderTarget: [target; 8],
+    };
+    let mut state = None;
+    // SAFETY: `desc` is valid and outlives the call; the out-parameter
+    // points to a local.
+    unsafe {
+        device
+            .device()
+            .CreateBlendState(&raw const desc, Some(&raw mut state))
+    }
+    .map_err(|e| device.error("CreateBlendState", &e))?;
+    state.ok_or_else(|| missing("CreateBlendState"))
+}
+
+fn create_rasterizer(device: &D3d11Device) -> Result<ID3D11RasterizerState, GpuError> {
+    let desc = D3D11_RASTERIZER_DESC {
+        FillMode: D3D11_FILL_SOLID,
+        CullMode: D3D11_CULL_NONE,
+        FrontCounterClockwise: false.into(),
+        DepthBias: 0,
+        DepthBiasClamp: 0.0,
+        SlopeScaledDepthBias: 0.0,
+        DepthClipEnable: true.into(),
+        ScissorEnable: true.into(),
+        MultisampleEnable: false.into(),
+        AntialiasedLineEnable: false.into(),
+    };
+    let mut state = None;
+    // SAFETY: `desc` is valid and outlives the call; the out-parameter
+    // points to a local.
+    unsafe {
+        device
+            .device()
+            .CreateRasterizerState(&raw const desc, Some(&raw mut state))
+    }
+    .map_err(|e| device.error("CreateRasterizerState", &e))?;
+    state.ok_or_else(|| missing("CreateRasterizerState"))
+}
+
+fn create_constants(device: &D3d11Device) -> Result<ID3D11Buffer, GpuError> {
+    let desc = D3D11_BUFFER_DESC {
+        ByteWidth: CONSTANTS_SIZE,
+        Usage: D3D11_USAGE_DYNAMIC,
+        BindFlags: bind(D3D11_BIND_CONSTANT_BUFFER.0),
+        CPUAccessFlags: D3D11_CPU_ACCESS_WRITE.0.cast_unsigned(),
+        MiscFlags: 0,
+        StructureByteStride: 0,
+    };
+    let mut buffer = None;
+    // SAFETY: `desc` describes a dynamic constant buffer (size a multiple
+    // of 16); no initial data; the out-parameter points to a local.
+    unsafe {
+        device
+            .device()
+            .CreateBuffer(&raw const desc, None, Some(&raw mut buffer))
+    }
+    .map_err(|e| device.error("CreateBuffer", &e))?;
+    buffer.ok_or_else(|| missing("CreateBuffer"))
+}
+
+fn create_target(
+    device: &D3d11Device,
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+) -> Result<Target, GpuError> {
+    let texture = device.create_texture(
+        width,
+        height,
+        format,
+        bind(D3D11_BIND_RENDER_TARGET.0) | bind(D3D11_BIND_SHADER_RESOURCE.0),
+        0,
+    )?;
+    let rtv = render_view(device, &texture, format)?;
+    let srv = shader_view(device, &texture, format)?;
+    Ok(Target {
+        _texture: texture,
+        rtv,
+        srv,
+    })
+}
+
+fn render_view(
+    device: &D3d11Device,
+    texture: &ID3D11Texture2D,
+    format: DXGI_FORMAT,
+) -> Result<ID3D11RenderTargetView, GpuError> {
+    let desc = D3D11_RENDER_TARGET_VIEW_DESC {
+        Format: format,
+        ViewDimension: D3D11_RTV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D11_RENDER_TARGET_VIEW_DESC_0 {
+            Texture2D: D3D11_TEX2D_RTV { MipSlice: 0 },
+        },
+    };
+    let resource: ID3D11Resource = texture
+        .cast()
+        .map_err(|e| device.error("QueryInterface(ID3D11Resource)", &e))?;
+    let mut view = None;
+    // SAFETY: `texture` belongs to `device` and has the render-target bind
+    // flag; `desc` names mip 0 in a format compatible with the texture (for
+    // NV12, R8_UINT selects the luma plane and R8G8_UINT the chroma plane);
+    // the out-parameter points to a local.
+    unsafe {
+        device.device().CreateRenderTargetView(
+            &resource,
+            Some(&raw const desc),
+            Some(&raw mut view),
+        )
+    }
+    .map_err(|e| device.error("CreateRenderTargetView", &e))?;
+    view.ok_or_else(|| missing("CreateRenderTargetView"))
+}
+
+fn shader_view(
+    device: &D3d11Device,
+    texture: &ID3D11Texture2D,
+    format: DXGI_FORMAT,
+) -> Result<ID3D11ShaderResourceView, GpuError> {
+    let desc = D3D11_SHADER_RESOURCE_VIEW_DESC {
+        Format: format,
+        ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2D,
+        Anonymous: D3D11_SHADER_RESOURCE_VIEW_DESC_0 {
+            Texture2D: D3D11_TEX2D_SRV {
+                MostDetailedMip: 0,
+                MipLevels: 1,
+            },
+        },
+    };
+    let resource: ID3D11Resource = texture
+        .cast()
+        .map_err(|e| device.error("QueryInterface(ID3D11Resource)", &e))?;
+    let mut view = None;
+    // SAFETY: `texture` belongs to `device` and has the shader-resource
+    // bind flag (checked by the callers); `desc` names its one mip in its
+    // own format; the out-parameter points to a local.
+    unsafe {
+        device.device().CreateShaderResourceView(
+            &resource,
+            Some(&raw const desc),
+            Some(&raw mut view),
+        )
+    }
+    .map_err(|e| device.error("CreateShaderResourceView", &e))?;
+    view.ok_or_else(|| missing("CreateShaderResourceView"))
+}
+
+/// Luma (`R8_UINT`) and chroma (`R8G8_UINT`) render-target views of an
+/// NV12 texture.
+fn plane_views(
+    device: &D3d11Device,
+    texture: &ID3D11Texture2D,
+) -> Result<(ID3D11RenderTargetView, ID3D11RenderTargetView), GpuError> {
+    Ok((
+        render_view(device, texture, DXGI_FORMAT_R8_UINT)?,
+        render_view(device, texture, DXGI_FORMAT_R8G8_UINT)?,
+    ))
+}
+
+#[allow(clippy::cast_precision_loss)] // canvas sizes are far below 2^24
+fn viewport(width: u32, height: u32) -> D3D11_VIEWPORT {
+    D3D11_VIEWPORT {
+        TopLeftX: 0.0,
+        TopLeftY: 0.0,
+        Width: width as f32,
+        Height: height as f32,
+        MinDepth: 0.0,
+        MaxDepth: 1.0,
+    }
+}
+
+fn rect(x0: u32, y0: u32, x1: u32, y1: u32) -> RECT {
+    let signed = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+    RECT {
+        left: signed(x0),
+        top: signed(y0),
+        right: signed(x1),
+        bottom: signed(y1),
+    }
+}
+
+fn missing(call: &str) -> GpuError {
+    GpuError::Invalid(format!("{call} returned no object"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_alpha_scale_matches_the_bits_the_shader_uses() {
+        assert_eq!(ALPHA_SCALE.to_bits(), 0x3B80_8081);
+        assert!(LAYER_HLSL.contains("asfloat(0x3B808081)"));
+    }
+
+    #[test]
+    fn every_compositor_shader_compiles() {
+        let took = compile_compositor_shaders().expect("shaders compile");
+        println!("compositor shaders compiled in {took:?}");
+    }
+}

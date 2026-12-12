@@ -4,12 +4,14 @@
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
-use openrecord_media_core::GpuTextureHandle;
+use openrecord_media_core::{GpuTextureHandle, PixelFormat};
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8B8A8_UNORM,
+};
 
 use super::device::{D3d11Device, DeviceId};
 use super::BACKEND;
@@ -45,6 +47,20 @@ impl TexturePoolConfig {
             misc_flags: 0,
             capacity,
             max_textures: capacity.saturating_mul(2),
+        }
+    }
+
+    /// NV12 textures the compositor renders and the encoder reads
+    /// ([`nv12_bind_flags`](super::nv12_bind_flags)): `capacity` kept, at
+    /// most `max_textures` alive.
+    #[must_use]
+    pub fn nv12_render_target(capacity: usize, max_textures: usize) -> Self {
+        Self {
+            format: DXGI_FORMAT_NV12,
+            bind_flags: super::nv12_bind_flags(),
+            misc_flags: 0,
+            capacity,
+            max_textures,
         }
     }
 }
@@ -337,6 +353,13 @@ impl PooledTexture {
         self.format
     }
 
+    /// The pixel format of the texture, when frames describe it: BGRA8 and
+    /// RGBA8 UNORM, and NV12.
+    #[must_use]
+    pub fn pixel_format(&self) -> Option<PixelFormat> {
+        pixel_format_of(self.format)
+    }
+
     /// Publish the texture as a `"d3d11"` handle.
     #[must_use]
     pub fn into_handle(self) -> GpuTextureHandle {
@@ -377,4 +400,22 @@ impl Drop for PooledTexture {
             pool.give_back(self.texture.clone(), self.generation);
         }
     }
+}
+
+/// The DXGI format of textures holding `format`: BGRA8 and RGBA8 as UNORM,
+/// and NV12. `None` for formats this crate does not put in textures.
+#[must_use]
+pub fn dxgi_format(format: PixelFormat) -> Option<DXGI_FORMAT> {
+    match format {
+        PixelFormat::Bgra8 => Some(DXGI_FORMAT_B8G8R8A8_UNORM),
+        PixelFormat::Rgba8 => Some(DXGI_FORMAT_R8G8B8A8_UNORM),
+        PixelFormat::Nv12 => Some(DXGI_FORMAT_NV12),
+        _ => None,
+    }
+}
+
+fn pixel_format_of(format: DXGI_FORMAT) -> Option<PixelFormat> {
+    [PixelFormat::Bgra8, PixelFormat::Rgba8, PixelFormat::Nv12]
+        .into_iter()
+        .find(|candidate| dxgi_format(*candidate) == Some(format))
 }
