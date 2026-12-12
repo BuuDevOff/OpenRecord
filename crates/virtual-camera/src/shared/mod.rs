@@ -26,6 +26,7 @@
     clippy::arithmetic_side_effects
 )]
 
+pub mod feed;
 pub mod formats;
 pub mod ids;
 pub mod pacing;
