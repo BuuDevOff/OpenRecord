@@ -52,6 +52,48 @@ pub enum ColorRange {
     Full,
 }
 
+impl ColorPrimaries {
+    /// Code point in ITU-T H.273 (`ColourPrimaries`).
+    #[must_use]
+    pub const fn h273_code(self) -> u8 {
+        match self {
+            Self::Bt709 => 1,
+            Self::Bt601Pal => 5,
+            Self::Bt601Ntsc => 6,
+            Self::Bt2020 => 9,
+            Self::DisplayP3 => 12,
+        }
+    }
+}
+
+impl TransferFunction {
+    /// Code point in ITU-T H.273 (`TransferCharacteristics`).
+    #[must_use]
+    pub const fn h273_code(self) -> u8 {
+        match self {
+            Self::Bt709 => 1,
+            Self::Linear => 8,
+            Self::Srgb => 13,
+            Self::SmpteSt2084 => 16,
+            Self::HlgBt2100 => 18,
+        }
+    }
+}
+
+impl MatrixCoefficients {
+    /// Code point in ITU-T H.273 (`MatrixCoefficients`). BT.601 maps to
+    /// SMPTE 170M (6), which has the same coefficients as BT.470 BG (5).
+    #[must_use]
+    pub const fn h273_code(self) -> u8 {
+        match self {
+            Self::Identity => 0,
+            Self::Bt709 => 1,
+            Self::Bt601 => 6,
+            Self::Bt2020Ncl => 9,
+        }
+    }
+}
+
 /// Opto-colorimetric description of a video stream.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ColorSpace {
