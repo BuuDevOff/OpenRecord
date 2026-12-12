@@ -291,11 +291,13 @@ pub(super) fn render(
         return panel.child(empty(palette, cx));
     }
 
+    // 4 px between rows: two channels switched on keep their rims apart,
+    // and rows step on the 4 px grid (48 px).
     let mut scroller = div()
         .id("channel-list")
         .flex()
         .flex_col()
-        .gap(px(2.0))
+        .gap(px(spacing::XS))
         .min_h(px(0.0))
         .overflow_y_scroll();
     for row in &rows {
