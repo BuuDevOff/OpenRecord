@@ -447,6 +447,34 @@ mod tests {
         ));
     }
 
+    /// Cost of one 3440x1440 frame, the development machine's primary
+    /// display, onto the usual canvases. Run with `--release`.
+    #[test]
+    #[ignore = "measurement; run with --release -- --ignored --nocapture"]
+    fn measure_display_size_conversion() {
+        let frame = bgra(3440, 1440, |x, y| {
+            [
+                u8::try_from(x % 256).unwrap(),
+                u8::try_from(y % 256).unwrap(),
+                u8::try_from((x + y) % 256).unwrap(),
+            ]
+        });
+        for (width, height) in [(640, 360), (1280, 720), (1920, 1080)] {
+            let mut converter =
+                CpuConverter::new(canvas(width, height, PixelFormat::I420)).unwrap();
+            converter.convert(&frame).unwrap();
+            let runs = 20_u32;
+            let started = std::time::Instant::now();
+            for _ in 0..runs {
+                converter.convert(&frame).unwrap();
+            }
+            println!(
+                "3440x1440 BGRA -> {width}x{height} I420: {:?} per frame",
+                started.elapsed() / runs
+            );
+        }
+    }
+
     #[test]
     fn placement_keeps_aspect_and_even_coordinates() {
         assert_eq!(
