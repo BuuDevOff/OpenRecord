@@ -3729,6 +3729,7 @@ dependencies = [
  "gpui_platform",
  "openrecord-application",
  "openrecord-domain",
+ "unicode-segmentation",
 ]
 
 [[package]]
