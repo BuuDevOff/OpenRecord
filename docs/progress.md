@@ -23,6 +23,68 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — ADR-0005 encoder abstraction; Null fixture backend
+
+- Task / milestone: `TASK.md` §2 (ADR) and the slot for §7 (encoding and
+  media output) design. Discharges ADR-0005.
+- Implementation:
+  - Added `docs/adr/0005-encoder-abstraction.md` with the design
+    rationale: sync `VideoEncoder` / `AudioEncoder` traits on the hot
+    path, async `EncodingPort` factory, `BackendDescriptor` capability
+    matrix, discriminated-union `RateControlMode`, `GopConfig`,
+    `LatencyMode`, `QualityPreset`, `EncodedPacket` with `bytes::Bytes`
+    payload for zero-copy fan-out, and a typed `EncoderError`.
+  - Expanded `crates/media-core` with `FrameRate`, `ChannelLayout`,
+    `ColorPrimaries`, `TransferFunction`, `MatrixCoefficients`,
+    `ColorRange`, `ColorSpace` (with `BT709_SDR` and `BT2020_HDR10`
+    presets), `PixelFormat` additions (`I420`, `I422`, `I444`),
+    `GpuTextureHandle`, `VideoFrame` enum (Cpu / Gpu) and `AudioFrame`.
+  - Replaced the stub `crates/application/src/ports/encoding.rs` with
+    the full port.
+  - Replaced the stub `crates/encoding/src/lib.rs` with
+    `NullVideoEncoder`, `NullAudioEncoder` and `NullBackendRegistry`
+    (an `EncodingPort` implementation) so the composition root can
+    exercise the trait before any real backend exists.
+  - Re-added `bytes = "1"` to `workspace.dependencies`.
+  - Implemented `std::fmt::Display` for `BackendId` for the `thiserror`
+    formatter and required `Debug` on both encoder trait objects so
+    they can be used inside `Result::unwrap_err()` in tests.
+- Tests and actual results:
+  - `cargo check --workspace` — clean.
+  - `cargo fmt --all -- --check` — clean.
+  - `cargo clippy --workspace --all-targets -- -D warnings` — clean.
+  - `cargo test --workspace --no-fail-fast` — 14 real tests pass:
+    5 in `crates/application` (`BackendDescriptor` capability
+    negotiation and `RateControlMode::kind`), 5 in `crates/encoding`
+    (Null encoder feed-counts / frame validation and
+    `NullBackendRegistry` round-trip through `EncodingPort`), 3 in
+    `crates/media-core` (channel counts, `VideoFrame` accessors,
+    `ColorSpace` constants), 1 smoke test unchanged.
+  - `cargo build -p openrecord-desktop` — 4 s incremental; binary
+    still opens a GPUI window on Windows (same evidence as the
+    previous entry; the encoder port is not wired into the composition
+    root yet).
+- Platforms verified / not verified:
+  - Verified: Windows 11 Pro 10.0.26300, x86_64-pc-windows-msvc,
+    rustc 1.100.1. Trait-only changes, so Linux and macOS should also
+    compile but are not exercised yet.
+- Benchmark evidence: not applicable; no encoding takes place yet.
+- Known limitations / blockers:
+  - No real encoder backend is implemented. x264, x265, libaom/rav1e,
+    NVENC, AMF, QSV/oneVPL, VideoToolbox and VA-API land in ADR-0007.
+  - `BackendDescriptor::accepts_video_config` only validates the
+    statically expressible properties. Backends may still refuse at
+    `open_video_encoder` time for reasons that cannot be modelled as
+    a capability matrix (GPU generation, driver version, licence
+    state); those come back as `EncoderError::UnsupportedConfig` with
+    a plain-text reason.
+  - The composition root does not yet construct a `NullBackendRegistry`
+    nor expose it to the application layer; that wiring waits for
+    ADR-0006 (capture) so the frame-producer and frame-consumer sides
+    can be stitched together in one change.
+- Commit / PR: see `main` for the `docs(adr): ADR-0005 …`,
+  `feat(media-core): …`, `feat(encoding): …` commits.
+
 ### 2026-12-12 — GPUI 0.3.0 pinned; first native window on Windows
 
 - Task / milestone: `TASK.md` §2 (ADR), §3 (GPUI application shell) and

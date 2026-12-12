@@ -17,7 +17,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
 - Cargo workspace layout with crate skeletons under `apps/` and `crates/`.
-- Initial Architecture Decision Records (ADR) index and ADRs 0001–0004.
+- Initial Architecture Decision Records (ADR) index and ADRs 0001–0005.
+- ADR-0005 defines the encoder port: sync `VideoEncoder`/`AudioEncoder`
+  traits on the hot path, async `EncodingPort` factory, capability
+  matrix with discriminated-union rate-control modes, GOP and latency
+  configuration, `EncodedPacket` with `bytes::Bytes` payload, and a
+  typed `EncoderError`. The `NullBackendRegistry` fixture backend ships
+  so the composition root can exercise the port before real backends
+  land.
+- `crates/media-core` gains `FrameRate`, `ChannelLayout`, color-space
+  value objects (`ColorPrimaries`, `TransferFunction`,
+  `MatrixCoefficients`, `ColorRange`, `ColorSpace` with presets),
+  `GpuTextureHandle`, `VideoFrame`, `AudioFrame`.
 - ADR-0004 pins `gpui = "0.3.0"` and `gpui_platform = "0.3.0"` from
   crates.io, with per-target feature selection, and opens a minimal
   native window (Windows verified, RTX 3090 Ti, D3D 11.1).
