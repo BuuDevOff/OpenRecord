@@ -8,6 +8,8 @@ members = [
     "crates/capture",
     "crates/compositor",
     "crates/audio",
+    "crates/audio-devices",
+    "crates/audio-codecs",
     "crates/encoding",
     "crates/muxing",
     "crates/streaming",
@@ -40,6 +42,8 @@ openrecord-media-core = { path = "crates/media-core" }
 openrecord-capture = { path = "crates/capture" }
 openrecord-compositor = { path = "crates/compositor" }
 openrecord-audio = { path = "crates/audio" }
+openrecord-audio-devices = { path = "crates/audio-devices" }
+openrecord-audio-codecs = { path = "crates/audio-codecs" }
 openrecord-encoding = { path = "crates/encoding" }
 openrecord-muxing = { path = "crates/muxing" }
 openrecord-streaming = { path = "crates/streaming" }

@@ -18,6 +18,9 @@ openrecord-application.workspace = true
 openrecord-media-core.workspace = true
 
 [dev-dependencies]
+openrecord-audio.workspace = true
+openrecord-audio-codecs.workspace = true
+openrecord-audio-devices.workspace = true
 openrecord-capture.workspace = true
 openrecord-compositor.workspace = true
 openrecord-encoding.workspace = true
