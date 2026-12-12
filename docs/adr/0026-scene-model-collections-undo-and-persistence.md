@@ -479,15 +479,21 @@ while the rename field has focus:
 
 On Windows 11 Pro 10.0.26300, rustc 1.100.1:
 
-- `cargo test -p openrecord-domain`: 74 tests. They cover every invariant
-  refused with the collection unchanged; a direct cycle, a cycle through
-  a group and a self-reference; depth 8 accepted and 9 refused; group
-  rules; non-finite floats; and render lists with exact matrices
-  (identity, translation, rotation about the centre, bounds with crop,
-  group composition, a cropped nested scene and its clip, clip order, a
-  scene nested twice, a hidden subtree, unsized sources, the layer and
-  visit caps), and leaving or entering a group against the composed
-  matrices.
+- `cargo test -p openrecord-domain`: 74 tests.
+  - The collection: every invariant refused with the collection
+    unchanged; a direct cycle, a cycle through a group and a
+    self-reference; depth 8 accepted and 9 refused; a group in a group,
+    and crop, bounds or an anchor on a group, refused; non-finite floats.
+  - Transforms (`Transform::matrix`, which the render list composes):
+    position and rotation about each of the nine anchors, each of the
+    five fit modes, bounds alignment, mirroring, and leaving or entering
+    a group against the composed matrices.
+  - Render lists with exact matrices: identity, translation and order,
+    rotation about the centre, Contain bounds with crop, group
+    composition, a cropped nested scene and its clip, clip order, a
+    scene nested twice, a hidden subtree, unsized sources, the layer and
+    visit caps. These use one anchor and one fit mode; the others are
+    covered at the transform level only.
 - `cargo test -p openrecord-application`: 104 tests, 45 of them for the
   scene service.
   - 300 seeded sequences of up to 40 steps (24 kinds of step: every
@@ -509,12 +515,21 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     merging and the capacity; lock; notifications; flush with a failing
     repository and a retry; repair on load; the render list through the
     service.
+- A compile-time assertion that `SceneService` is `Send + Sync` and
+  `SceneSubscription` is `Send` (checked to fail with a non-`Send`
+  type).
 - `cargo clippy -p openrecord-domain --all-targets -- -D warnings` and
-  the same for `openrecord-application`: clean.
+  the same for `openrecord-application`: clean. `cargo check
+  --workspace` passes, so no other crate's library or binary used the
+  old types; their test targets were not built.
 
 ## Not verified
 
 - Nothing is drawn: no compositor consumes the render list yet.
+- Use from several threads at once (an edit during a flush): the locking
+  was reviewed and the thread-safety bounds are checked at compile time,
+  but every test runs on one thread.
+- Linux and macOS: nothing was run there.
 - The storage adapters, import and export, the rail, its shortcuts,
   context menus and focus handling are designed here but not yet built.
 - The macOS rename key (Return), the Linux F2 and Delete conventions and
