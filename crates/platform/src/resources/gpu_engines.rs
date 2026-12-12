@@ -10,6 +10,13 @@
 //! - the GPU's load is its busiest engine;
 //! - a process's load is its busiest engine.
 //!
+//! An instance that appeared since the previous collection has no rate
+//! yet (PDH marks its value invalid), so its share of the interval is
+//! unknown and any engine could be busier than the others show. If any
+//! instance has no value the system figure is `None`, and if one of this
+//! process's instances has none the process figure is `None` too. On the
+//! machine ADR-0015 describes, 1 idle sample in 90 had such instances.
+//!
 //! The set of adapter LUIDs seen in the instance names is kept as well:
 //! it tells real GPUs apart from DXGI adapters that only alias one (see
 //! the Windows backend's video memory).
@@ -149,6 +156,10 @@ pub(crate) struct GpuAggregator {
     own_pid: u32,
     engines: HashMap<EngineKey, EngineLoad>,
     adapters: HashSet<AdapterLuid>,
+    /// Whether any instance had no valid value.
+    unmeasured: bool,
+    /// Whether an instance of this process had no valid value.
+    own_unmeasured: bool,
 }
 
 impl GpuAggregator {
@@ -157,6 +168,8 @@ impl GpuAggregator {
             own_pid,
             engines: HashMap::new(),
             adapters: HashSet::new(),
+            unmeasured: false,
+            own_unmeasured: false,
         }
     }
 
@@ -164,18 +177,25 @@ impl GpuAggregator {
     pub(crate) fn clear(&mut self) {
         self.engines.clear();
         self.adapters.clear();
+        self.unmeasured = false;
+        self.own_unmeasured = false;
     }
 
     /// Add one instance. `value` is `None` when PDH has no valid value
-    /// for it yet; its adapter is still recorded. Names that do not parse
-    /// and values that are not finite are ignored; negative values count
-    /// as zero.
+    /// for it yet; its adapter is still recorded, but the system figure
+    /// becomes unknown, and so does the process figure if the instance is
+    /// this process's. Names that do not parse are ignored; values that
+    /// are not finite count as no value; negative values count as zero.
     pub(crate) fn add(&mut self, name: &[u16], value: Option<f64>) {
         let Some((pid, engine)) = parse_instance(name) else {
             return;
         };
         self.adapters.insert(engine.adapter());
         let Some(value) = value.filter(|value| value.is_finite()) else {
+            self.unmeasured = true;
+            if pid == self.own_pid {
+                self.own_unmeasured = true;
+            }
             return;
         };
         let value = value.max(0.0);
@@ -198,8 +218,10 @@ impl GpuAggregator {
     }
 
     /// The busiest engine on the system and the busiest engine of this
-    /// process. Both are `None` when no instance was added. The process
-    /// value is `Some(0.0)` when instances exist but none is ours.
+    /// process. Both are `None` when no instance with a value was added.
+    /// The system value is `None` when any instance had no value. The
+    /// process value is `Some(0.0)` when instances exist but none is ours,
+    /// and `None` when one of ours had no value.
     pub(crate) fn finish(&self) -> GpuBusy {
         if self.engines.is_empty() {
             return GpuBusy::default();
@@ -211,8 +233,16 @@ impl GpuAggregator {
             process = process.max(load.own);
         }
         GpuBusy {
-            system: clamp_percent(system),
-            process: clamp_percent(process),
+            system: if self.unmeasured {
+                None
+            } else {
+                clamp_percent(system)
+            },
+            process: if self.own_unmeasured {
+                None
+            } else {
+                clamp_percent(process)
+            },
         }
     }
 }
@@ -408,6 +438,68 @@ mod tests {
         aggregator.clear();
         assert!(!aggregator.has_adapter(AdapterLuid { high: 0, low: 1 }));
         assert!(!aggregator.knows_adapters());
+    }
+
+    #[test]
+    fn an_own_instance_without_a_value_makes_both_figures_unknown() {
+        let mut aggregator = GpuAggregator::new(42);
+        // Another process is rated; our new instance is not yet.
+        aggregator.add(
+            &wide("pid_7_luid_0x0_0x1_phys_0_eng_0_engtype_3D"),
+            Some(12.0),
+        );
+        aggregator.add(&wide("pid_42_luid_0x0_0x1_phys_0_eng_0_engtype_3D"), None);
+        let busy = aggregator.finish();
+        assert_eq!(busy, GpuBusy::default());
+
+        // Also when another of our engines has a value: the figure would
+        // only be a lower bound.
+        aggregator.add(
+            &wide("pid_42_luid_0x0_0x1_phys_0_eng_1_engtype_Copy"),
+            Some(30.0),
+        );
+        assert_eq!(aggregator.finish().process, None);
+
+        // A non-finite value counts as no value.
+        aggregator.clear();
+        aggregator.add(
+            &wide("pid_7_luid_0x0_0x1_phys_0_eng_0_engtype_3D"),
+            Some(12.0),
+        );
+        aggregator.add(
+            &wide("pid_42_luid_0x0_0x1_phys_0_eng_0_engtype_3D"),
+            Some(f64::INFINITY),
+        );
+        assert_eq!(aggregator.finish().process, None);
+    }
+
+    #[test]
+    fn another_instance_without_a_value_hides_only_the_system_figure() {
+        let mut aggregator = GpuAggregator::new(42);
+        aggregator.add(
+            &wide("pid_42_luid_0x0_0x1_phys_0_eng_0_engtype_3D"),
+            Some(20.0),
+        );
+        // A newcomer on another engine might be busier than ours.
+        aggregator.add(&wide("pid_7_luid_0x0_0x1_phys_0_eng_1_engtype_Copy"), None);
+        let busy = aggregator.finish();
+        assert!(close(busy.process, 20.0), "{busy:?}");
+        assert_eq!(busy.system, None, "{busy:?}");
+    }
+
+    #[test]
+    fn clear_forgets_unmeasured_instances() {
+        let mut aggregator = GpuAggregator::new(42);
+        aggregator.add(&wide("pid_42_luid_0x0_0x1_phys_0_eng_0_engtype_3D"), None);
+        aggregator.add(&wide("pid_7_luid_0x0_0x1_phys_0_eng_0_engtype_3D"), None);
+        aggregator.clear();
+        aggregator.add(
+            &wide("pid_42_luid_0x0_0x1_phys_0_eng_0_engtype_3D"),
+            Some(9.0),
+        );
+        let busy = aggregator.finish();
+        assert!(close(busy.process, 9.0), "{busy:?}");
+        assert!(close(busy.system, 9.0), "{busy:?}");
     }
 
     #[test]
