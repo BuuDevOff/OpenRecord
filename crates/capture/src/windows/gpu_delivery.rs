@@ -8,6 +8,7 @@ use openrecord_gpu::d3d11::{
     copy_region, D3d11Device, GpuTimer, PooledTexture, TexturePool, TexturePoolConfig,
 };
 use openrecord_gpu::GpuError;
+use tracing::debug;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
@@ -88,8 +89,18 @@ impl GpuDelivery {
         copied?;
         // Submit the copy before the surface is checked back in.
         guard.flush();
-        for interval in timer.poll(&guard)? {
-            stats.record_gpu_copy(interval);
+        // Timing is diagnostics: a failed query costs the measurement, not
+        // the frame, unless it says the device is gone.
+        match timer.poll(&guard) {
+            Ok(intervals) => {
+                for interval in intervals {
+                    stats.record_gpu_copy(interval);
+                }
+            }
+            Err(error) if error.is_device_lost() => return Err(error),
+            // The failed query stays pending; once every query set is
+            // pending, later copies are counted as untimed.
+            Err(error) => debug!(%error, "GPU copy timing unavailable"),
         }
         Ok(Copied::Texture(texture))
     }
