@@ -17,9 +17,9 @@
     clippy::too_many_lines,
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    clippy::undocumented_unsafe_blocks
+    clippy::cast_sign_loss
 )]
+#![warn(clippy::undocumented_unsafe_blocks)]
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -118,6 +118,7 @@ fn dll_path() -> Option<PathBuf> {
 }
 
 fn proc_address(module: HMODULE, name: PCSTR) -> Option<unsafe extern "system" fn() -> isize> {
+    // SAFETY: `module` is a loaded module and `name` a NUL-terminated literal.
     unsafe { GetProcAddress(module, name) }
 }
 
@@ -134,6 +135,7 @@ impl Harness {
     /// absent (Windows N editions without the Media Feature Pack). A
     /// missing or broken DLL fails the test.
     fn load() -> Option<Self> {
+        // SAFETY: a valid HSTRING; the search is limited to System32.
         let mfplat = match unsafe {
             LoadLibraryExW(
                 &HSTRING::from("mfplat.dll"),
@@ -152,6 +154,8 @@ impl Harness {
         let path = dll_path()
             .expect("the camera source DLL was built (OPENRECORD_CAMERA_SOURCE_DLL overrides)");
         println!("camera source DLL: {}", path.display());
+        // SAFETY: a valid HSTRING path to the DLL Cargo built from this workspace;
+        // its initialisation is part of the code under test.
         let module = unsafe {
             LoadLibraryExW(
                 &HSTRING::from(path.as_os_str()),
@@ -164,6 +168,10 @@ impl Harness {
             proc_address(module, s!("DllGetClassObject")).expect("DllGetClassObject export");
         let can_unload_now =
             proc_address(module, s!("DllCanUnloadNow")).expect("DllCanUnloadNow export");
+        // SAFETY: these exports have exactly these signatures (MFStartup(ULONG, DWORD),
+        // MFShutdown(), DllGetClassObject(REFCLSID, REFIID, LPVOID*),
+        // DllCanUnloadNow()), and both modules stay loaded until the end of
+        // the test, which frees the DLL only after its last use.
         let (startup, mf_shutdown, get_class_object, can_unload_now) = unsafe {
             (
                 std::mem::transmute::<unsafe extern "system" fn() -> isize, StartupFn>(startup),
@@ -176,9 +184,12 @@ impl Harness {
                 ),
             )
         };
+        // SAFETY: puts this test thread in the multithreaded apartment, never left,
+        // so COM stays usable for every interface used below.
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }
             .ok()
             .expect("CoInitializeEx");
+        // SAFETY: `startup` is MFStartup (see above), given the version this SDK expects.
         unsafe { startup(MF_VERSION, MFSTARTUP_LITE) }
             .ok()
             .expect("MFStartup");
@@ -192,17 +203,23 @@ impl Harness {
 
     fn class_object(&self, clsid: &GUID) -> windows::core::Result<IClassFactory> {
         let mut factory = std::ptr::null_mut();
+        // SAFETY: DllGetClassObject with valid GUID pointers and an out-pointer to a
+        // local.
         unsafe { (self.get_class_object)(clsid, &IClassFactory::IID, &raw mut factory) }.ok()?;
+        // SAFETY: the call succeeded, so `factory` is an owned IClassFactory reference,
+        // adopted here exactly once.
         Ok(unsafe { IClassFactory::from_raw(factory) })
     }
 
     fn can_unload_now(&self) -> HRESULT {
+        // SAFETY: DllCanUnloadNow takes no arguments, and the DLL is loaded.
         unsafe { (self.can_unload_now)() }
     }
 }
 
 fn now_100ns() -> u64 {
     let (mut counter, mut frequency) = (0i64, 0i64);
+    // SAFETY: both out-parameters are valid locals.
     unsafe {
         QueryPerformanceCounter(&raw mut counter).unwrap();
         QueryPerformanceFrequency(&raw mut frequency).unwrap();
@@ -214,6 +231,7 @@ fn now_100ns() -> u64 {
 fn next_event(generator: &IMFMediaEventGenerator) -> IMFMediaEvent {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
+        // SAFETY: `generator` is a live interface owned by this test for the whole call.
         match unsafe { generator.GetEvent(MF_EVENT_FLAG_NO_WAIT) } {
             Ok(event) => return event,
             Err(error) => assert!(
@@ -226,19 +244,26 @@ fn next_event(generator: &IMFMediaEventGenerator) -> IMFMediaEvent {
 }
 
 fn event_kind(event: &IMFMediaEvent) -> i32 {
+    // SAFETY: `event` is a live interface owned by this test for the whole call.
     let kind = unsafe { event.GetType() }.unwrap();
+    // SAFETY: `event` is a live interface owned by this test for the whole call.
     assert_eq!(unsafe { event.GetStatus() }.unwrap(), S_OK);
     kind as i32
 }
 
 /// The `VT_UNKNOWN` value of `event`.
 fn unknown_value(event: &IMFMediaEvent) -> windows::core::IUnknown {
+    // SAFETY: `event` is live; the PROPVARIANT returned is owned and cleared below.
     let mut value: PROPVARIANT = unsafe { event.GetValue() }.unwrap();
+    // SAFETY: `punkVal` is read only after `vt` is checked to be VT_UNKNOWN; the
+    // clone adds its own reference, and the variant keeps its own until
+    // PropVariantClear.
     let unknown = unsafe {
         let inner = &value.Anonymous.Anonymous;
         assert_eq!(inner.vt, VT_UNKNOWN);
         (*inner.Anonymous.punkVal).clone().unwrap()
     };
+    // SAFETY: `value` is an initialised PROPVARIANT owned here and cleared once.
     unsafe { PropVariantClear(&raw mut value) }.unwrap();
     unknown
 }
@@ -251,6 +276,8 @@ fn expect_event(generator: &IMFMediaEventGenerator, kind: i32) -> IMFMediaEvent 
 
 /// The bytes of `sample`, tightly packed.
 fn sample_bytes(sample: &IMFSample) -> Vec<u8> {
+    // SAFETY: `sample` is live; `data` is valid for `length` bytes while the
+    // buffer is locked, and the bytes are copied before `Unlock`.
     unsafe {
         let buffer = sample.ConvertToContiguousBuffer().unwrap();
         let mut data = std::ptr::null_mut();
@@ -281,6 +308,8 @@ fn pack(high: u32, low: u32) -> u64 {
 
 /// The media type of `handler` equal to `format`.
 fn select_type(descriptor: &IMFPresentationDescriptor, format: &MediaFormat) {
+    // SAFETY: `descriptor` is live, the out-parameters are valid locals, and each
+    // interface returned is owned by its wrapper.
     unsafe {
         let mut selected = BOOL::default();
         let mut stream = None;
@@ -323,6 +352,7 @@ fn placeholder_of(format: &MediaFormat) -> Vec<u8> {
 
 /// Request one sample and return it.
 fn request(stream: &IMFMediaStream2) -> IMFSample {
+    // SAFETY: `stream` is a live interface owned by this test for the whole call.
     unsafe { stream.RequestSample(None) }.unwrap();
     next_sample(&stream.cast().unwrap())
 }
@@ -354,11 +384,15 @@ fn the_media_source_runs_in_process() {
 
     // The factory creates the activation object and refuses aggregation.
     let outer: windows::core::IUnknown = factory.cast().unwrap();
+    // SAFETY: `factory` and `outer` are live interfaces; aggregation is refused.
     let aggregated = unsafe { factory.CreateInstance::<_, IMFActivate>(&outer) }.map(|_| ());
     assert_eq!(aggregated.unwrap_err().code(), CLASS_E_NOAGGREGATION);
+    // SAFETY: `factory` is a live interface owned by this test for the whole call.
     let activate: IMFActivate = unsafe { factory.CreateInstance(None) }.unwrap();
 
     // A test ring may never be a Global name.
+    // SAFETY: `activate` is live; `ring_key` is a local GUID and each string a
+    // valid HSTRING for the duration of its call.
     unsafe {
         activate
             .SetString(
@@ -377,7 +411,9 @@ fn the_media_source_runs_in_process() {
             .SetString(&raw const ring_key, &HSTRING::from(ring_name.as_str()))
             .unwrap();
     }
+    // SAFETY: `activate` is a live interface owned by this test for the whole call.
     let source: IMFMediaSource = unsafe { activate.ActivateObject() }.unwrap();
+    // SAFETY: `activate` is a live interface owned by this test for the whole call.
     let again: IMFMediaSource = unsafe { activate.ActivateObject() }.unwrap();
     assert!(same_object(&source, &again), "the source is reused");
     drop(again);
@@ -387,6 +423,10 @@ fn the_media_source_runs_in_process() {
     let ks: IKsControl = source.cast().unwrap();
     let service: IMFGetService = source.cast().unwrap();
     let source_events: IMFMediaEventGenerator = source.cast().unwrap();
+    // SAFETY: every interface used here is live and owned by this test; the
+    // pointers passed (`property`, `returned`, `ring_key`, `selected`,
+    // `stream_descriptor`) are locals that outlive the calls, and the null
+    // property buffer is declared with a length of 0.
     unsafe {
         assert_eq!(
             source.GetCharacteristics().unwrap(),
@@ -502,16 +542,20 @@ fn the_media_source_runs_in_process() {
 
     // Start at 1280x720 NV12, 30 fps.
     let nv12 = MediaFormat::new(1280, 720, Fourcc::Nv12, 30, 1);
+    // SAFETY: `source` is a live interface owned by this test for the whole call.
     let descriptor = unsafe { source.CreatePresentationDescriptor() }.unwrap();
     select_type(&descriptor, &nv12);
     let empty = PROPVARIANT::default();
     let bad_format = GUID::from_u128(1);
     assert_eq!(
+        // SAFETY: `source` and `descriptor` are live; `bad_format` and `empty` are
+        // locals that outlive the call.
         unsafe { source.Start(&descriptor, &raw const bad_format, &raw const empty) }
             .unwrap_err()
             .code(),
         MF_E_UNSUPPORTED_TIME_FORMAT
     );
+    // SAFETY: `source` and `descriptor` are live; `empty` outlives the call.
     unsafe { source.Start(&descriptor, &GUID::zeroed(), &raw const empty) }.unwrap();
     expect_event(&source_events, MESourceStarted.0);
     let stream: IMFMediaStream2 = unknown_value(&expect_event(&source_events, MENewStream.0))
@@ -519,6 +563,7 @@ fn the_media_source_runs_in_process() {
         .unwrap();
     let stream_events: IMFMediaEventGenerator = stream.cast().unwrap();
     expect_event(&stream_events, MEStreamStarted.0);
+    // SAFETY: `stream` is a live interface owned by this test for the whole call.
     unsafe {
         assert!(same_object(&stream.GetMediaSource().unwrap(), &source));
         assert_eq!(stream.GetStreamState().unwrap(), MF_STREAM_STATE_RUNNING);
@@ -527,6 +572,7 @@ fn the_media_source_runs_in_process() {
     // No writer yet: placeholder samples, paced at 30 fps. At most 8
     // requests wait; one carries a token, which the sample returns.
     let token: windows::core::IUnknown = activate.cast().unwrap();
+    // SAFETY: `stream` and `token` are live interfaces owned by this test.
     unsafe {
         stream.RequestSample(&token).unwrap();
         for _ in 1..8 {
@@ -540,6 +586,7 @@ fn the_media_source_runs_in_process() {
     let samples: Vec<IMFSample> = (0..8).map(|_| next_sample(&stream_events)).collect();
     let times: Vec<i64> = samples
         .iter()
+        // SAFETY: each sample is a live interface owned by this test for the whole call.
         .map(|sample| unsafe { sample.GetSampleTime() }.unwrap())
         .collect();
     let spacing = (times[7] - times[0]) / 7;
@@ -548,6 +595,7 @@ fn the_media_source_runs_in_process() {
         (250_000..=450_000).contains(&spacing),
         "spacing {spacing} is not near 333333"
     );
+    // SAFETY: the samples are live interfaces owned by this test.
     unsafe {
         let carried: windows::core::IUnknown =
             samples[0].GetUnknown(&MFSampleExtension_Token).unwrap();
@@ -589,9 +637,11 @@ fn the_media_source_runs_in_process() {
     );
 
     // Stop: both queues report it, and requests are refused.
+    // SAFETY: `source` is a live interface owned by this test for the whole call.
     unsafe { source.Stop() }.unwrap();
     expect_event(&stream_events, MEStreamStopped.0);
     expect_event(&source_events, MESourceStopped.0);
+    // SAFETY: `stream` is a live interface owned by this test for the whole call.
     unsafe {
         assert_eq!(stream.GetStreamState().unwrap(), MF_STREAM_STATE_STOPPED);
         assert_eq!(
@@ -604,6 +654,7 @@ fn the_media_source_runs_in_process() {
     // asked for the new format.
     let yuy2 = MediaFormat::new(640, 360, Fourcc::Yuy2, 30, 1);
     select_type(&descriptor, &yuy2);
+    // SAFETY: `source` and `descriptor` are live; `empty` outlives the call.
     unsafe { source.Start(&descriptor, &GUID::zeroed(), &raw const empty) }.unwrap();
     expect_event(&source_events, MESourceStarted.0);
     let updated: IMFMediaStream2 = unknown_value(&expect_event(&source_events, MEUpdatedStream.0))
@@ -617,6 +668,7 @@ fn the_media_source_runs_in_process() {
     let frame = pattern(&yuy2, 2);
     writer.publish(&yuy2, &frame, now_100ns()).unwrap();
     let sample = request(&stream);
+    // SAFETY: `sample` is a live interface owned by this test for the whole call.
     assert_eq!(unsafe { sample.GetSampleDuration() }.unwrap(), 333_333);
     assert!(sample_bytes(&sample) == frame, "the published YUY2 frame");
     drop(sample);
@@ -625,10 +677,12 @@ fn the_media_source_runs_in_process() {
     // (which checks the plane layout of Media Foundation's 2D buffers),
     // with the format's frame duration.
     for (index, format) in MEDIA_FORMATS.iter().enumerate() {
+        // SAFETY: `source` is a live interface owned by this test for the whole call.
         unsafe { source.Stop() }.unwrap();
         expect_event(&stream_events, MEStreamStopped.0);
         expect_event(&source_events, MESourceStopped.0);
         select_type(&descriptor, format);
+        // SAFETY: `source` and `descriptor` are live; `empty` outlives the call.
         unsafe { source.Start(&descriptor, &GUID::zeroed(), &raw const empty) }.unwrap();
         expect_event(&source_events, MESourceStarted.0);
         drop(unknown_value(&expect_event(
@@ -642,6 +696,7 @@ fn the_media_source_runs_in_process() {
         writer.publish(format, &frame, now_100ns()).unwrap();
         let sample = request(&stream);
         assert_eq!(
+            // SAFETY: `sample` is a live interface owned by this test for the whole call.
             unsafe { sample.GetSampleDuration() }.unwrap(),
             format.frame_interval().unwrap() as i64,
             "{format:?}"
@@ -652,9 +707,11 @@ fn the_media_source_runs_in_process() {
         // Pacing at this format's rate: 8 queued requests are answered
         // one frame interval apart on average.
         for _ in 0..8 {
+            // SAFETY: `stream` is a live interface owned by this test for the whole call.
             unsafe { stream.RequestSample(None) }.unwrap();
         }
         let times: Vec<i64> = (0..8)
+            // SAFETY: each sample returned is a live interface owned by this closure.
             .map(|_| unsafe { next_sample(&stream_events).GetSampleTime() }.unwrap())
             .collect();
         let spacing = (times[7] - times[0]) / 7;
@@ -671,6 +728,9 @@ fn the_media_source_runs_in_process() {
     );
 
     // Shutdown: every call now fails with MF_E_SHUTDOWN.
+    // SAFETY: the source, stream and event generator are live interfaces owned
+    // by this test (shutting them down does not release them);
+    // `descriptor` and `empty` outlive the calls.
     unsafe {
         source.Shutdown().unwrap();
         assert_eq!(
@@ -701,19 +761,26 @@ fn the_media_source_runs_in_process() {
     assert!(!writer.reader_streaming(now_100ns()));
 
     // A shut-down source is not reused by the activation object.
+    // SAFETY: `activate` is a live interface owned by this test for the whole call.
     let fresh: IMFMediaSource = unsafe { activate.ActivateObject() }.unwrap();
     assert!(!same_object(&fresh, &source));
+    // SAFETY: `fresh` is a live interface owned by this test for the whole call.
     unsafe { fresh.Shutdown() }.unwrap();
 
     // Once everything is released (and only then), the DLL may unload.
     drop((fresh, source_ex, ks, service, source_events, stream_events));
     drop((stream, descriptor, source, token, outer, activate, writer));
+    // SAFETY: `factory` is a live interface owned by this test for the whole call.
     unsafe { factory.LockServer(true) }.unwrap();
     assert_eq!(harness.can_unload_now(), S_FALSE);
+    // SAFETY: `factory` is live; this undoes the lock taken just above.
     unsafe { factory.LockServer(false) }.unwrap();
     drop(factory);
     assert_eq!(harness.can_unload_now(), S_OK);
 
+    // SAFETY: every object of the DLL was released above and DllCanUnloadNow
+    // returned S_OK, so none of its code runs after it is freed;
+    // `mf_shutdown` is MFShutdown, matching the MFStartup of `load`.
     unsafe {
         (harness.mf_shutdown)().unwrap();
         FreeLibrary(harness.module).unwrap();
@@ -724,6 +791,7 @@ fn the_media_source_runs_in_process() {
 /// `sddl` as the source creates the production ring.
 fn create_section(name: &str, sddl: &str, bytes: usize) -> windows::core::Result<HANDLE> {
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: a valid SDDL string and an out-parameter to a local.
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             &HSTRING::from(sddl),
@@ -737,6 +805,8 @@ fn create_section(name: &str, sddl: &str, bytes: usize) -> windows::core::Result
         lpSecurityDescriptor: descriptor.0,
         bInheritHandle: false.into(),
     };
+    // SAFETY: `attributes` and the descriptor it points to outlive the call; the
+    // name is a valid HSTRING.
     let created = unsafe {
         CreateFileMappingW(
             INVALID_HANDLE_VALUE,
@@ -747,6 +817,7 @@ fn create_section(name: &str, sddl: &str, bytes: usize) -> windows::core::Result
             &HSTRING::from(name),
         )
     };
+    // SAFETY: the descriptor was allocated by the conversion above, freed once.
     let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
     created
 }
@@ -768,6 +839,7 @@ fn the_ring_security_descriptor_admits_only_the_allowed_user() {
         .expect("a section with the ring descriptor");
 
     // Initialise the header as the source does, through its own view.
+    // SAFETY: `section` is a valid section handle of `total_bytes()` bytes.
     let view = unsafe {
         MapViewOfFile(
             section,
@@ -778,6 +850,9 @@ fn the_ring_security_descriptor_admits_only_the_allowed_user() {
         )
     };
     assert!(!view.Value.is_null());
+    // SAFETY: the view is `total_bytes()` long, page-aligned (so aligned for
+    // `AtomicU64`) and `total_words()` words; it is accessed only through
+    // atomics and stays mapped until after the last use of `words`.
     let words =
         unsafe { std::slice::from_raw_parts(view.Value.cast::<AtomicU64>(), layout.total_words()) };
     initialize(words, &layout).unwrap();
@@ -797,6 +872,8 @@ fn the_ring_security_descriptor_admits_only_the_allowed_user() {
         .expect_err("a user missing from the list cannot open the ring");
     println!("unlisted user: {error}");
 
+    // SAFETY: the view, mapped above, is unmapped after the last use of `words`,
+    // and each handle created above is closed once.
     unsafe {
         UnmapViewOfFile(view).unwrap();
         CloseHandle(section).unwrap();
@@ -806,6 +883,10 @@ fn the_ring_security_descriptor_admits_only_the_allowed_user() {
 
 /// The current user's SID string.
 fn current_user_sid() -> String {
+    // SAFETY: the token is opened and closed once; `buffer` is u64-aligned and as
+    // large as the size the first call reported, so after the second call
+    // it starts with a TOKEN_USER whose SID lies inside `buffer`; the
+    // string from ConvertSidToStringSidW is freed once with LocalFree.
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token).unwrap();
