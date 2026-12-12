@@ -30,6 +30,67 @@ channels; it does not drive the recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Platform catalog, destination service and secure credential storage (ADR-0014)
+
+- Task / milestone: `TASK.md` §9 items 1 and 3 and §3 item 4, partially:
+  9.1a checked; 9.1b, 9.3a, 9.3b and 3.4a added unchecked.
+- Implementation:
+  - Catalog (`crates/domain/src/platform.rs`): 23 platforms plus the
+    custom server, every field taken from official pages read on
+    2026-12-12 and cited per entry; 10 candidates dropped with reasons
+    (no documented third-party ingest). Additive helpers:
+    `Protocol::{ALL, scheme}`, `UNBRANDED_RGB`,
+    `PlatformInfo::{is_custom, supports, endpoints, default_url}`.
+  - Service (`crates/application/src/services/destinations.rs`):
+    `DestinationService` with catalog-based validation, key ordering
+    (store the key, then save with rollback; delete secrets before the
+    destination; purge stale secrets under a reused id), stream-start
+    resolution into `PublishTarget`, and one lock covering writes and
+    key reads. Errors and `Debug` never echo a key, URL or channel;
+    `PublishTarget` shows only scheme and host.
+  - Storage (`crates/storage`): `config_dir()` (local, non-roaming,
+    overridable with `OPENRECORD_CONFIG_DIR`); `destinations.json`
+    schema v1 with a per-list profile id, written atomically; a corrupt
+    file is set aside, a newer version is refused untouched.
+    `OsCredentialStore` on keyring-core 1.1 (Windows Credential Manager
+    with Local persistence, macOS Keychain, Linux Secret Service through
+    pure-Rust zbus) with fixed error strings.
+  - Desktop: both ports wired together, or both kept in memory with a
+    warning; also kept in memory while the debug `OPENRECORD_UI_DEMO`
+    switch is set, so the demo never writes the user's list.
+  - UI: channel badges show the Simple Icons brand mark (CC0) for the 15
+    catalog platforms Simple Icons draws, from an embedded GPUI asset
+    source, in white unless white falls below 3:1 on the brand colour;
+    the others keep a monogram.
+- Tests and actual results: on the track at `49a6b5a`, 222 passed, 0
+  failed, 6 ignored (domain 22, application 56 including 27 service
+  tests and a lock probe checked by a negative control, storage 37
+  including an end-to-end test showing the raw file holds no key; the 3
+  live OS-store tests ignored and not run); clippy, fmt, architecture
+  check and `cargo deny check` clean; 21 catalog entries re-read against
+  their official pages in review. After the merge on `main` (`74b5ac4`)
+  the full gate passed again (fmt, clippy `-D warnings`, `cargo test
+  --workspace` with every result line ok, architecture check, `cargo
+  deny check`). With the badge change: openrecord-ui 82 passed,
+  clippy clean for ui and desktop.
+- Platforms verified / not verified: Windows build and tests only. The
+  Linux Secret Service and macOS Keychain backends were not compiled
+  locally (CI will); the real Windows Credential Manager was not
+  exercised; Unix permissions and directory sync are untested; no live
+  ingest was tried; the badges with marks were not captured on screen
+  yet.
+- Benchmark evidence (if applicable): n/a.
+- Known limitations / blockers: the Settings editor does not call the
+  service yet; every port call blocks (fsync, OS unlock prompts), so
+  callers stay off the UI thread; no OAuth; SRT passphrases have no
+  credential kind; a key pasted into a URL path lands in the file and in
+  derived `Debug`; two processes on one file are not coordinated; a
+  removed highest id is reused; keys stay orphaned after a corrupt file
+  is set aside. Telegram's Simple Icons mark was not downloaded.
+- Commit / PR: `8716d6c`..`49a6b5a` (19 commits on `track/platforms`),
+  merged in `74b5ac4`; `c4613d8` (badges), `38f7a97` (demo switch), and
+  this entry's commit.
+
 ### 2026-12-12 — Production workspace redesign (track/production-ui)
 
 - Task / milestone: `TASK.md` §11 (11.4b and 11.6b checked), with

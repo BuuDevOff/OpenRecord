@@ -88,6 +88,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement capability detection and graceful fallback for unsupported GPU, OS version, capture or transparency features.
 - [ ] Implement native file dialogs, clipboard, notifications, shortcuts, DPI scaling, multi-monitor, accessibility and window lifecycle.
 - [ ] Implement versioned settings, atomic writes, migrations, backup and reset; use OS credential stores for secrets.
+  - [ ] 3.4a Versioned (v1), atomically written destination list in the per-user local config directory, with corrupt-file set-aside, newer-version refusal and one open per path (ADR-0014). Unit-tested on Windows; the Unix paths are not compiled locally.
 - [ ] Implement localization infrastructure (English/French initially), keyboard navigation, screen-reader support where backend permits, reduced motion and high contrast.
 
 ## 4. Capture and GPU pipeline
@@ -195,8 +196,12 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 9. Multistream and accounts
 - [ ] Implement destination registry for Twitch, YouTube, TikTok, Instagram, Kick and custom endpoints; add provider capability matrix and eligibility restrictions.
+  - [x] 9.1a Platform catalog: 23 platforms plus a custom server, every field taken from official pages read 2026-12-12, with ingest endpoints, auth method, limits, orientation and restrictions (ADR-0014). Evidence: catalog invariant tests, 21 entries re-read against their official pages in review. Brand marks from Simple Icons (CC0) for 15 of them in the UI badges.
+  - [ ] 9.1b DestinationService: catalog-based validation, key ordering (store, then save with rollback; delete secrets before the destination), stream-start resolution, key reads under one lock (ADR-0014). 27 service tests pass; the Settings editor does not call it yet.
 - [ ] Implement RTMP/RTMPS, SRT and WHIP where applicable; validate TLS and reconnect with bounded exponential backoff.
 - [ ] Implement OAuth/PKCE where supported, manual stream keys, secure credential storage, token refresh/revocation and redacted logs.
+  - [ ] 9.3a Manual stream keys in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service through keyring-core) with fixed redacted errors (ADR-0014). Mock-store tests pass; the live OS-store tests have not been run.
+  - [ ] 9.3b SRT passphrase credential kind; until then SRT destinations that need a passphrase (Restream, Amazon IVS) cannot connect.
 - [ ] Implement independent destination activation, canvas assignment, codec/bitrate/FPS/audio profile, start/stop and connection status.
 - [ ] Keep all advanced stream configuration and credentials in Settings; production view shows only linked channels, toggles and compact status.
   - [ ] 9.5a Production Channels panel shows linked channels and go-live switches (done, UI side); compact live status per channel awaits a streaming status port.

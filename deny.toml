@@ -30,11 +30,13 @@ ignore = [
     # Unmaintained, not vulnerable. Transitive: gpui_platform_* -> cosmic-text
     # -> fontdb -> ttf-parser. No safe upgrade exists yet.
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, transitive via GPUI text stack, no upgrade available; tracked at https://github.com/harfbuzz/ttf-parser/issues/217" },
-    # Unmaintained, not vulnerable. Transitive: gpui_platform_linux -> ashpd
-    # (xdg-desktop-portal client) -> zbus. No safe upgrade exists yet.
-    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
-    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
-    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
+    # Unmaintained, not vulnerable. Transitive through zbus on Linux only:
+    # gpui_platform_linux -> ashpd (xdg-desktop-portal client) -> zbus, and
+    # openrecord-storage -> zbus-secret-service-keyring-store and
+    # secret-service (ADR-0014) -> zbus. No safe upgrade exists yet.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained, transitive via zbus (GPUI Linux portal client; Linux Secret Service credential store, ADR-0014), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained, transitive via zbus (GPUI Linux portal client; Linux Secret Service credential store, ADR-0014), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained, transitive via zbus (GPUI Linux portal client; Linux Secret Service credential store, ADR-0014), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
     # Unmaintained, not vulnerable. A proc-macro used by rav1e at compile
     # time; none of its code ships in the binary. No upgrade exists.
     { id = "RUSTSEC-2024-0436", reason = "paste unmaintained, compile-time proc-macro of rav1e (ADR-0009), no code shipped, no upgrade available; tracked at https://github.com/dtolnay/paste" },

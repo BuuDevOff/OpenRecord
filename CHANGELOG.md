@@ -37,6 +37,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   a virtual camera control driven by its port, and a compact
   CPU/GPU/RAM/VRAM readout sampled once a second only while the tab is
   shown. Nothing streams or records yet. Seen on Windows 11 only.
+- Streaming platform catalog: 23 platforms plus a custom server, sourced
+  from official pages, with brand marks from Simple Icons for 15 of them;
+  a destination service with validation; destinations saved atomically
+  to `destinations.json` in the per-user local config directory; stream
+  keys stored in the operating system's credential store (Windows
+  Credential Manager, macOS Keychain, Linux Secret Service). Not yet
+  reachable from the Settings editor.
 - Initial repository scaffolding: `README.md`, `TASK.md`, draft `LICENSE`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
