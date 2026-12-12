@@ -477,11 +477,16 @@ impl Recording {
             }
             None => None,
         };
+        // Healthy audio: every track reached the video's end (not cut
+        // short by the grace period or a closed tap), or there was no
+        // video at all; and every encoder drained its input.
         let audio_healthy = audio.as_ref().is_none_or(|audio| {
-            matches!(
-                audio.gate.exit,
-                AudioGateExit::Ended | AudioGateExit::NoVideo
-            ) && audio.tracks.iter().all(|track| {
+            let gate = match audio.gate.exit {
+                AudioGateExit::Ended => audio.tracks.iter().all(|track| track.gate.reached_end),
+                AudioGateExit::NoVideo => true,
+                AudioGateExit::VideoStopped | AudioGateExit::Cancelled => false,
+            };
+            gate && audio.tracks.iter().all(|track| {
                 track
                     .encode
                     .as_ref()
