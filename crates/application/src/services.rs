@@ -1,6 +1,7 @@
 //! Application services — thin orchestrators that compose ports and apply
 //! domain rules. Each submodule owns one use-case family.
 
+pub mod audio_encode_hub;
 pub mod audio_plan;
 pub mod audio_routing;
 pub mod canvas_loop;
