@@ -41,8 +41,7 @@ use tracing::{debug, info, warn};
 pub use session::{CameraRequest, CameraSession, MfApi, SystemMf};
 pub use shared_memory::RingMapping;
 
-use crate::convert::{Converter, Source};
-use crate::loopback::check_frame;
+use crate::convert::{check_frame, Converter, Source};
 use crate::shared::formats::MEDIA_FORMATS;
 use crate::shared::ids;
 use crate::shared::ring::{Layout, RingWriter};

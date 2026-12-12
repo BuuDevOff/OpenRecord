@@ -15,8 +15,11 @@
 //! per row. Odd sizes have `ceil(size / 2)` chroma samples.
 
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+use openrecord_application::ApplicationError;
 use openrecord_media_core::{PixelFormat, VideoFrame};
+use tracing::warn;
 
 use crate::shared::formats::{copy_rows, Fourcc, MediaFormat};
 
@@ -206,6 +209,26 @@ impl<'a> Source<'a> {
                 ..pixel
             },
         ])
+    }
+}
+
+/// The `push_frame` checks shared by every backend: GPU frames are not
+/// supported yet (warned once), other frames must be valid CPU frames in
+/// NV12, I420, BGRA8 or RGBA8.
+pub fn check_frame(frame: &VideoFrame, gpu_warned: &AtomicBool) -> Result<(), ApplicationError> {
+    match Source::new(frame) {
+        Ok(_) => Ok(()),
+        Err(ConvertError::Gpu) => {
+            if !gpu_warned.swap(true, Ordering::Relaxed) {
+                warn!("virtual camera: GPU frames are not supported yet; they are refused");
+            }
+            Err(ApplicationError::NotImplemented(
+                "virtual camera: GPU frames",
+            ))
+        }
+        Err(error) => Err(ApplicationError::Adapter(format!(
+            "virtual camera: {error}"
+        ))),
     }
 }
 

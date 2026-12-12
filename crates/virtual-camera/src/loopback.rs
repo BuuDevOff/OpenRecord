@@ -21,7 +21,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
@@ -29,7 +29,7 @@ use openrecord_application::ApplicationError;
 use openrecord_media_core::VideoFrame;
 use tracing::{info, warn};
 
-use crate::convert::{Converter, Source};
+use crate::convert::{check_frame, Converter, Source};
 use crate::shared::formats::Fourcc;
 use crate::shared::ids::LINUX_CARD_LABEL;
 use crate::v4l2_abi::{
@@ -326,26 +326,6 @@ impl<O: DeviceOpener> VirtualCameraPort for LoopbackCamera<O> {
         check_frame(frame, &self.gpu_warned)?;
         worker.offer(frame);
         Ok(())
-    }
-}
-
-/// The `push_frame` checks shared by every backend: GPU frames are not
-/// supported yet (warned once), other frames must be valid CPU frames in
-/// NV12, I420, BGRA8 or RGBA8.
-pub fn check_frame(frame: &VideoFrame, gpu_warned: &AtomicBool) -> Result<(), ApplicationError> {
-    match Source::new(frame) {
-        Ok(_) => Ok(()),
-        Err(crate::convert::ConvertError::Gpu) => {
-            if !gpu_warned.swap(true, Ordering::Relaxed) {
-                warn!("virtual camera: GPU frames are not supported yet; they are refused");
-            }
-            Err(ApplicationError::NotImplemented(
-                "virtual camera: GPU frames",
-            ))
-        }
-        Err(error) => Err(ApplicationError::Adapter(format!(
-            "virtual camera: {error}"
-        ))),
     }
 }
 
