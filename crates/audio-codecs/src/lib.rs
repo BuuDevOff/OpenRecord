@@ -29,8 +29,8 @@ use std::fmt;
 use async_trait::async_trait;
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::encoding::{
-    AudioCodec, AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, BackendKind,
-    EncoderError, EncodingPort, VideoEncoder, VideoEncoderConfig,
+    AudioCodec, AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncoderError,
+    EncodingPort, VideoEncoder, VideoEncoderConfig,
 };
 
 #[cfg(windows)]
@@ -118,7 +118,7 @@ impl AudioCodecRegistry {
             return Some(BackendDescriptor {
                 id: BackendId::new(MF_AAC_BACKEND),
                 display_name: "Media Foundation AAC".into(),
-                kind: BackendKind::Software,
+                kind: openrecord_application::ports::encoding::BackendKind::Software,
                 supported_video_codecs: Vec::new(),
                 supported_audio_codecs: vec![AudioCodec::Aac],
                 supported_pixel_formats: Vec::new(),
