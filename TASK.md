@@ -7,7 +7,9 @@ Repository: https://github.com/BuuDevOff/OpenRecord
 Status: planned. All unchecked items are requirements, not implemented features. Targets are provisional until measured. Native Rust + GPUI; no web-based application shell. Windows, Linux and macOS are first-class targets, with documented platform-specific limitations.
 
 ## 0. Execution contract
-- [ ] Read this entire file, inspect the repository and record current state before changing code.
+_The first item is a one-time action. The others are standing rules that apply to every task, so they stay open; compliance is recorded per task in `docs/progress.md`._
+
+- [x] Read this entire file, inspect the repository and record current state before changing code.
 - [ ] Maintain dependency-ordered milestones; assign stable task IDs when splitting tasks.
 - [ ] For each task: design, implement, test, document, review diff, update checklist, commit and push.
 - [ ] Mark a task complete only with working implementation and evidence; record commit, tests, platform and known limitations in `docs/progress.md`.
@@ -18,29 +20,57 @@ Status: planned. All unchecked items are requirements, not implemented features.
 - [ ] Keep secrets, recordings, local configuration and build outputs out of Git.
 
 ## 1. Repository and governance
-- [ ] Inspect existing Git history and remote; never overwrite existing work or force push.
-- [ ] Initialize repository if empty, create professional README.md with development status, goals, screenshots only if labeled mockups, installation roadmap and contribution instructions.
-- [ ] Configure origin https://github.com/BuuDevOff/OpenRecord.git and main branch; push initial documentation once authentication is available.
-- [ ] Add TASK.MD, CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, CHANGELOG.md, NOTICE, AUTHORS and `.gitignore`.
-- [ ] Draft custom Source Available license for owner approval: attribution, copyright notice preservation, permitted use/modification/redistribution, prohibition on selling software or modified copies, clarify commercial use of recordings and donations separately. Do not label it OSI open source.
+- [x] Inspect existing Git history and remote; never overwrite existing work or force push.
+- [x] Initialize repository if empty, create professional README.md with development status, goals, screenshots only if labeled mockups, installation roadmap and contribution instructions.
+- [x] Configure origin https://github.com/BuuDevOff/OpenRecord.git and main branch; push initial documentation once authentication is available.
+- [x] Add TASK.MD, CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, CHANGELOG.md, NOTICE, AUTHORS and `.gitignore`.
+- [x] Draft custom Source Available license for owner approval: attribution, copyright notice preservation, permitted use/modification/redistribution, prohibition on selling software or modified copies, clarify commercial use of recordings and donations separately. Do not label it OSI open source.
+  - [ ] 1.5a Owner and legal approval of the final license. Open questions in `LICENSE`: §3.5 commercial use of recordings, §8.1 governing law, CLA/DCO, time-delayed open-source clause, trademark policy.
 - [ ] Identify actual copyright holder; do not claim ownership of third-party code; evaluate CLA and dependency license compatibility before adopting restrictive terms.
 - [ ] Configure Conventional Commits (`feat(audio): add stereo routing`), scoped atomic commits, PR templates, issue templates, branch protections and required checks where permissions permit.
+  - [x] 1.7a Conventional Commits with scoped, atomic commits; pull request and issue templates under `.github/`.
+  - [ ] 1.7b Branch protection on `main` with the `ci` and `cargo-deny` checks required.
 - [ ] Use short-lived feature branches and PRs; push each completed task or coherent subtask; merge only after checks pass. Never bypass protections.
 - [ ] Establish SemVer, release tags, signed releases where possible, SBOM and third-party notices.
 
 ## 2. Research and architecture
 - [ ] Write ADRs for GPUI, graphics backend, media pipeline, encoder integration, audio backend, storage and plugin ABI.
+  - [x] 2.1a GPUI: ADR-0001 (framework choice), ADR-0004 (version pin and first window).
+  - [ ] 2.1b Graphics backend.
+  - [x] 2.1c Media pipeline port boundaries: encoder (ADR-0005) and capture (ADR-0006).
+  - [ ] 2.1d Media pipeline end to end: media clock, compositor, fan-out to muxers and outputs.
+  - [ ] 2.1e Encoder integration (concrete hardware and software backends).
+  - [ ] 2.1f Audio backend.
+  - [ ] 2.1g Storage.
+  - [ ] 2.1h Plugin ABI.
 - [ ] Audit upstream repositories and pin reviewed versions: https://github.com/zed-industries/zed (GPUI), https://github.com/obsproject/obs-studio (behavior reference; GPL constraints), https://github.com/FFmpeg/FFmpeg (license varies by build), https://github.com/gfx-rs/wgpu, https://github.com/RustAudio/cpal, https://github.com/cisco/openh264 (review licensing and binary distribution), https://github.com/xiph/rav1e, https://github.com/bytecodealliance/wasmtime, https://github.com/getsentry/sentry-rust (optional opt-in diagnostics).
+  - [x] 2.2a GPUI: `gpui` and `gpui_platform` 0.3.0 from crates.io, Apache-2.0, now developed in https://github.com/zed-industries/gpui (ADR-0004).
+  - [ ] 2.2b OBS Studio, FFmpeg, wgpu, CPAL, openh264, rav1e, wasmtime, sentry-rust.
 - [ ] Prefer official platform SDKs and upstream docs: Windows Graphics Capture/DXGI/WASAPI, Apple ScreenCaptureKit/Metal/VideoToolbox/CoreAudio, PipeWire/Wayland portals/VA-API, NVIDIA Video Codec SDK, AMD AMF, Intel oneVPL.
 - [ ] Build dependency/license matrix including transitive dependencies, codec patents, redistribution terms and GPL incompatibilities; reject incompatible dependencies or revise license with owner approval. Do not copy OBS code into incompatible licensing.
-- [ ] Establish Cargo workspace: `apps/desktop`, `crates/domain`, `crates/application`, `crates/media-core`, `crates/capture`, `crates/compositor`, `crates/audio`, `crates/encoding`, `crates/muxing`, `crates/streaming`, `crates/recovery`, `crates/storage`, `crates/plugins`, `crates/platform`, `crates/ui`, `crates/telemetry`, `tests`, `benches`, `docs` (adjust via ADR).
+- [x] Establish Cargo workspace: `apps/desktop`, `crates/domain`, `crates/application`, `crates/media-core`, `crates/capture`, `crates/compositor`, `crates/audio`, `crates/encoding`, `crates/muxing`, `crates/streaming`, `crates/recovery`, `crates/storage`, `crates/plugins`, `crates/platform`, `crates/ui`, `crates/telemetry`, `tests`, `benches`, `docs` (adjust via ADR).
+  - Note: per ADR-0003, `benches/` is created together with the first Criterion suite.
 - [ ] Define domain entities, use cases, inbound/outbound ports, adapters and composition root; keep domain independent of GPUI and platform APIs.
+  - [x] 2.6a Domain entities (identifiers, canvas, scene, source, audio track, recording session, destination), independent of GPUI and platform APIs; composition root in `apps/desktop`.
+  - [x] 2.6b Outbound ports for capture (ADR-0006) and encoding (ADR-0005), each with a Null adapter.
+  - [ ] 2.6c Use cases (scene, recording and streaming services are placeholders) and the remaining ports: compositor, audio, muxing, streaming, recovery, storage, platform, plugins.
 - [ ] Define typed errors, cancellation, lifecycle state machines, resource ownership, bounded queues, backpressure and structured tracing.
+  - [x] 2.7a Typed errors (`DomainError`, `ApplicationError`, `EncoderError`, `CaptureError`), bounded queues with an explicit backpressure policy (ADR-0006), structured tracing with `tracing`.
+  - [ ] 2.7b Cancellation, lifecycle state machines and resource-ownership rules.
 - [ ] Define media clock, timestamps, frame ownership, pixel/audio formats, GPU handles and capability negotiation.
+  - [x] 2.8a Timestamps, frame ownership (`VideoFrame`, `AudioFrame`), pixel and sample formats, color spaces and opaque GPU texture handles in `media-core`.
+  - [x] 2.8b Capability negotiation: encoder backend matrix (ADR-0005), capture open-time validation (ADR-0006).
+  - [ ] 2.8c Media clock.
 - [ ] Build headless integration harness and mock adapters; document threading and real-time constraints.
+  - [x] 2.9a Mock adapters: Null encoder and Null video/audio capture fixtures.
+  - [ ] 2.9b Headless integration harness wiring the fixtures end to end.
+  - [ ] 2.9c Threading and real-time constraints document.
 
 ## 3. Native platform foundation
 - [ ] Build GPUI application shell on Windows, Linux (Wayland/X11 where supported), macOS (Apple Silicon and Intel where supported).
+  - [x] 3.1a Windows: the GPUI window opens (Windows 11 Pro 10.0.26300, RTX 3090 Ti, Direct3D 11.1), ADR-0004.
+  - [ ] 3.1b Linux: builds and passes clippy and tests on `ubuntu-latest` CI; no window opened yet on Wayland or X11.
+  - [ ] 3.1c macOS: builds and passes clippy and tests on `macos-latest` CI; no window opened yet on Apple Silicon or Intel.
 - [ ] Implement capability detection and graceful fallback for unsupported GPU, OS version, capture or transparency features.
 - [ ] Implement native file dialogs, clipboard, notifications, shortcuts, DPI scaling, multi-monitor, accessibility and window lifecycle.
 - [ ] Implement versioned settings, atomic writes, migrations, backup and reset; use OS credential stores for secrets.
@@ -150,7 +180,11 @@ Status: planned. All unchecked items are requirements, not implemented features.
 
 ## 14. Testing and CI/CD
 - [ ] Configure rustfmt, Clippy, cargo test, cargo-nextest where suitable, cargo-deny, cargo-audit and reproducible dependency lockfile.
+  - [x] 14.1a rustfmt, Clippy (`-D warnings`), `cargo test`, cargo-deny and the committed `Cargo.lock` run in CI.
+  - [ ] 14.1b cargo-audit (cargo-deny already checks RustSec advisories) and cargo-nextest once the suite warrants it.
 - [ ] Build GitHub Actions matrix for Windows, Linux and macOS; cache builds safely and pin third-party actions to reviewed SHAs.
+  - [x] 14.2a Windows, Linux and macOS matrix with a cargo cache; green on `main`.
+  - [ ] 14.2b Pin third-party actions to reviewed commit SHAs.
 - [ ] Add domain unit tests, adapter contract tests, integration tests, property tests, UI smoke tests and media golden tests.
 - [ ] Add GPU/audio hardware test plan; distinguish mocked CI tests from real hardware tests.
 - [ ] Add long-duration soak tests, resource leak tests, multi-output failure isolation, recovery fault injection and upgrade/migration tests.
