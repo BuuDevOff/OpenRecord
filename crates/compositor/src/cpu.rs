@@ -11,12 +11,13 @@ use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, F
 use openrecord_media_core::{ColorRange, MatrixCoefficients, PixelFormat, VideoFrame};
 
 /// Integer R'G'B' to limited-range Y'CbCr coefficients, scaled by 65536.
-/// Each chroma row sums to zero so that grays stay neutral.
+/// Each chroma row sums to zero so that grays stay neutral. The GPU
+/// compositor runs the same arithmetic with these values.
 #[derive(Debug, Clone, Copy)]
-struct Coefficients {
-    y: [i32; 3],
-    cb: [i32; 3],
-    cr: [i32; 3],
+pub(crate) struct Coefficients {
+    pub(crate) y: [i32; 3],
+    pub(crate) cb: [i32; 3],
+    pub(crate) cr: [i32; 3],
 }
 
 /// BT.709: Kr = 0.2126, Kb = 0.0722.
@@ -34,11 +35,11 @@ const BT601: Coefficients = Coefficients {
 };
 
 impl Coefficients {
-    fn luma(&self, [r, g, b]: [i32; 3]) -> u8 {
+    pub(crate) fn luma(&self, [r, g, b]: [i32; 3]) -> u8 {
         clamp_u8(((self.y[0] * r + self.y[1] * g + self.y[2] * b + 32_768) >> 16) + 16)
     }
 
-    fn chroma(&self, [r, g, b]: [i32; 3]) -> (u8, u8) {
+    pub(crate) fn chroma(&self, [r, g, b]: [i32; 3]) -> (u8, u8) {
         let cb = ((self.cb[0] * r + self.cb[1] * g + self.cb[2] * b + 32_768) >> 16) + 128;
         let cr = ((self.cr[0] * r + self.cr[1] * g + self.cr[2] * b + 32_768) >> 16) + 128;
         (clamp_u8(cb), clamp_u8(cr))
@@ -51,11 +52,11 @@ fn clamp_u8(value: i32) -> u8 {
 
 /// Where the scaled image sits on the canvas; all values even.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Placement {
-    x: usize,
-    y: usize,
-    width: usize,
-    height: usize,
+pub(crate) struct Placement {
+    pub(crate) x: usize,
+    pub(crate) y: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
 }
 
 fn round_down_even(value: usize) -> usize {
@@ -63,7 +64,12 @@ fn round_down_even(value: usize) -> usize {
 }
 
 /// Fit a `width`x`height` source into the canvas, keeping its aspect ratio.
-fn place(width: usize, height: usize, canvas_width: usize, canvas_height: usize) -> Placement {
+pub(crate) fn place(
+    width: usize,
+    height: usize,
+    canvas_width: usize,
+    canvas_height: usize,
+) -> Placement {
     // Compare width / height ratios without floating point.
     let (fit_width, fit_height) = if width * canvas_height >= height * canvas_width {
         (canvas_width, (height * canvas_width / width).max(2))
@@ -90,6 +96,91 @@ fn source_span(index: usize, out_len: usize, src_len: usize) -> (usize, usize) {
     (start, end)
 }
 
+/// The coefficients for `canvas`: an I420 or NV12 canvas of even size,
+/// limited range, BT.709 or BT.601. `who` names the compositor in errors.
+pub(crate) fn canvas_coefficients(
+    canvas: &CanvasFormat,
+    who: &str,
+) -> Result<Coefficients, CompositorError> {
+    if !matches!(canvas.pixel_format, PixelFormat::I420 | PixelFormat::Nv12) {
+        return Err(CompositorError::Unsupported(format!(
+            "{who} renders I420 or NV12, not {:?}",
+            canvas.pixel_format
+        )));
+    }
+    if canvas.width < 2
+        || canvas.height < 2
+        || !canvas.width.is_multiple_of(2)
+        || !canvas.height.is_multiple_of(2)
+    {
+        return Err(CompositorError::Unsupported(
+            "a 4:2:0 canvas needs an even width and height of at least 2".into(),
+        ));
+    }
+    if canvas.color_space.range != ColorRange::Limited {
+        return Err(CompositorError::Unsupported(format!(
+            "{who} renders limited-range video only"
+        )));
+    }
+    match canvas.color_space.matrix {
+        MatrixCoefficients::Bt709 => Ok(BT709),
+        MatrixCoefficients::Bt601 => Ok(BT601),
+        other => Err(CompositorError::Unsupported(format!(
+            "{who} has no {other:?} matrix"
+        ))),
+    }
+}
+
+/// Convert `rgb`, a `placement.width` × `placement.height` R'G'B' image
+/// placed at `placement` on an otherwise black canvas, to limited-range
+/// 4:2:0 in the canvas's pixel format (I420 or NV12): luma per pixel,
+/// chroma from the rounded average of each 2x2 block.
+pub(crate) fn rgb_to_yuv420(
+    rgb: &[[u8; 3]],
+    placement: Placement,
+    canvas: &CanvasFormat,
+    coefficients: &Coefficients,
+) -> Vec<u8> {
+    let (canvas_width, canvas_height) = (canvas.width as usize, canvas.height as usize);
+    // Canvas starts black: Y = 16, Cb = Cr = 128.
+    let luma_len = canvas_width * canvas_height;
+    let mut out = vec![16_u8; luma_len + luma_len / 2];
+    out[luma_len..].fill(128);
+    let (luma, chroma) = out.split_at_mut(luma_len);
+
+    for y in 0..placement.height {
+        let row = &rgb[y * placement.width..(y + 1) * placement.width];
+        let target = (placement.y + y) * canvas_width + placement.x;
+        for (x, pixel) in row.iter().enumerate() {
+            luma[target + x] = coefficients.luma(pixel.map(i32::from));
+        }
+    }
+
+    let chroma_width = canvas_width / 2;
+    let chroma_plane = chroma_width * (canvas_height / 2);
+    for cy in 0..placement.height / 2 {
+        for cx in 0..placement.width / 2 {
+            let mut sum = [0_i32; 3];
+            for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+                let pixel = rgb[(cy * 2 + dy) * placement.width + cx * 2 + dx];
+                for channel in 0..3 {
+                    sum[channel] += i32::from(pixel[channel]);
+                }
+            }
+            let (cb, cr) = coefficients.chroma(sum.map(|channel| (channel + 2) / 4));
+            let index = (placement.y / 2 + cy) * chroma_width + placement.x / 2 + cx;
+            if canvas.pixel_format == PixelFormat::I420 {
+                chroma[index] = cb;
+                chroma[chroma_plane + index] = cr;
+            } else {
+                chroma[index * 2] = cb;
+                chroma[index * 2 + 1] = cr;
+            }
+        }
+    }
+    out
+}
+
 /// [`FrameConverter`] running on the CPU.
 #[derive(Debug)]
 pub struct CpuConverter {
@@ -102,35 +193,7 @@ pub struct CpuConverter {
 impl CpuConverter {
     /// A converter for `canvas`, or the reason it cannot be rendered.
     pub fn new(canvas: CanvasFormat) -> Result<Self, CompositorError> {
-        if !matches!(canvas.pixel_format, PixelFormat::I420 | PixelFormat::Nv12) {
-            return Err(CompositorError::Unsupported(format!(
-                "the CPU converter renders I420 or NV12, not {:?}",
-                canvas.pixel_format
-            )));
-        }
-        if canvas.width < 2
-            || canvas.height < 2
-            || !canvas.width.is_multiple_of(2)
-            || !canvas.height.is_multiple_of(2)
-        {
-            return Err(CompositorError::Unsupported(
-                "a 4:2:0 canvas needs an even width and height of at least 2".into(),
-            ));
-        }
-        if canvas.color_space.range != ColorRange::Limited {
-            return Err(CompositorError::Unsupported(
-                "the CPU converter renders limited-range video only".into(),
-            ));
-        }
-        let coefficients = match canvas.color_space.matrix {
-            MatrixCoefficients::Bt709 => BT709,
-            MatrixCoefficients::Bt601 => BT601,
-            other => {
-                return Err(CompositorError::Unsupported(format!(
-                    "the CPU converter has no {other:?} matrix"
-                )))
-            }
-        };
+        let coefficients = canvas_coefficients(&canvas, "the CPU converter")?;
         Ok(Self {
             canvas,
             coefficients,
@@ -218,45 +281,7 @@ impl FrameConverter for CpuConverter {
             (self.canvas.width as usize, self.canvas.height as usize);
         let placement = place(width, height, canvas_width, canvas_height);
         self.scale(data, stride, (width, height), bgra, placement);
-
-        // Canvas starts black: Y = 16, Cb = Cr = 128.
-        let luma_len = canvas_width * canvas_height;
-        let mut out = vec![16_u8; luma_len + luma_len / 2];
-        out[luma_len..].fill(128);
-        let (luma, chroma) = out.split_at_mut(luma_len);
-
-        for y in 0..placement.height {
-            let row = &self.scratch[y * placement.width..(y + 1) * placement.width];
-            let target = (placement.y + y) * canvas_width + placement.x;
-            for (x, rgb) in row.iter().enumerate() {
-                luma[target + x] = self.coefficients.luma(rgb.map(i32::from));
-            }
-        }
-
-        let chroma_width = canvas_width / 2;
-        let chroma_plane = chroma_width * (canvas_height / 2);
-        for cy in 0..placement.height / 2 {
-            for cx in 0..placement.width / 2 {
-                let mut sum = [0_i32; 3];
-                for (dy, dx) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
-                    let rgb = self.scratch[(cy * 2 + dy) * placement.width + cx * 2 + dx];
-                    for channel in 0..3 {
-                        sum[channel] += i32::from(rgb[channel]);
-                    }
-                }
-                let (cb, cr) = self
-                    .coefficients
-                    .chroma(sum.map(|channel| (channel + 2) / 4));
-                let index = (placement.y / 2 + cy) * chroma_width + placement.x / 2 + cx;
-                if self.canvas.pixel_format == PixelFormat::I420 {
-                    chroma[index] = cb;
-                    chroma[chroma_plane + index] = cr;
-                } else {
-                    chroma[index * 2] = cb;
-                    chroma[index * 2 + 1] = cr;
-                }
-            }
-        }
+        let out = rgb_to_yuv420(&self.scratch, placement, &self.canvas, &self.coefficients);
 
         Ok(VideoFrame::Cpu {
             format: self.canvas.pixel_format,
