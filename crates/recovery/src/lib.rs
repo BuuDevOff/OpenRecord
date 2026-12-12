@@ -29,6 +29,7 @@ mod classify;
 mod journal;
 mod naming;
 mod scanner;
+mod space;
 #[cfg(test)]
 mod testing;
 mod walk;
@@ -39,3 +40,4 @@ pub use journal::{
     JournalCheckpoint, JournalHeader, JournalReadError, JournalState, JournalWriter,
     JOURNAL_EXTENSION, JOURNAL_VERSION,
 };
+pub use space::{SpaceProbe, SystemSpace};
