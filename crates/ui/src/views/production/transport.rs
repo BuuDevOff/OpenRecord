@@ -1,0 +1,233 @@
+//! Transport bar along the bottom of the Production tab (TASK.md 11.6):
+//! the output controls, a status line explaining them, the compact
+//! resource readout and the chat toggle.
+
+use gpui::{div, prelude::*, Context, Div, Role, SharedString, Stateful};
+
+use super::actions::{aria_shortcut, CHAT_KEYS, PERFORMANCE_KEYS};
+use super::controls::{
+    self, Availability, Hint, StatusLine, VirtualCameraControl, PIPELINE_WIRED, REPLAY_UNWIRED,
+    SCREENSHOT_UNWIRED,
+};
+use super::surfaces::Drawer;
+use super::ProductionView;
+use crate::components::{button, ghost_button, glass_panel, stat, ButtonKind};
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, spacing};
+
+/// Width of a percentage figure in the compact readout.
+const PERCENT_SLOT: f32 = 40.0;
+/// Width of a byte figure in the compact readout.
+const BYTES_SLOT: f32 = 64.0;
+/// Diameter of the dot drawn on the Record button.
+const RECORD_DOT: f32 = 8.0;
+
+/// Render the transport bar.
+pub(super) fn render(
+    view: &ProductionView,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Div {
+    let go_live = controls::go_live(PIPELINE_WIRED, view.channels.enabled_count());
+    let record = controls::record(PIPELINE_WIRED);
+    let camera =
+        VirtualCameraControl::from_status(view.camera.status.as_ref(), view.camera.pending);
+    let status: SharedString = StatusLine {
+        hovered: view.hint,
+        camera_error: view.camera.error.as_ref(),
+        go_live: &go_live,
+        record: &record,
+        camera: &camera,
+    }
+    .text();
+
+    glass_panel(palette)
+        .flex_none()
+        .flex_row()
+        .items_center()
+        .gap(px(spacing::S))
+        .child(output_button(
+            button(
+                "go-live",
+                "Go Live",
+                ButtonKind::Primary,
+                go_live.is_blocked(),
+                palette,
+            ),
+            "Go Live",
+            &go_live,
+            Hint::GoLive,
+            cx,
+        ))
+        .child(output_button(
+            // Reversed so the drawn dot leads the label.
+            button(
+                "record",
+                "Record",
+                ButtonKind::Primary,
+                record.is_blocked(),
+                palette,
+            )
+            .flex_row_reverse()
+            .child(
+                div()
+                    .size(px(RECORD_DOT))
+                    .rounded_full()
+                    .bg(palette.shared.on_accent),
+            ),
+            "Record",
+            &record,
+            Hint::Record,
+            cx,
+        ))
+        .child(hairline(palette))
+        .child(camera_button(&camera, palette, cx))
+        .child(output_button(
+            button("replay", "Replay", ButtonKind::Secondary, true, palette),
+            "Replay",
+            &Availability::blocked(REPLAY_UNWIRED),
+            Hint::Replay,
+            cx,
+        ))
+        .child(output_button(
+            button(
+                "screenshot",
+                "Screenshot",
+                ButtonKind::Secondary,
+                true,
+                palette,
+            ),
+            "Screenshot",
+            &Availability::blocked(SCREENSHOT_UNWIRED),
+            Hint::Screenshot,
+            cx,
+        ))
+        .child(hairline(palette))
+        .child(
+            div()
+                .id("transport-status")
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_muted)
+                .role(Role::Status)
+                .aria_label(status.clone())
+                .child(status),
+        )
+        .child(readout_button(view, palette, cx))
+        .child(chat_button(view, palette, cx))
+}
+
+/// Accessibility, hover hint and (none yet) action of an output control.
+fn output_button(
+    element: Stateful<Div>,
+    label: &'static str,
+    availability: &Availability,
+    hint: Hint,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let element = element
+        .role(Role::Button)
+        .aria_label(label)
+        .on_hover(cx.listener(move |view, hovered: &bool, _, cx| view.hover(hint, *hovered, cx)));
+    match &availability.reason {
+        Some(reason) => element.aria_description(reason.clone()),
+        None => element,
+    }
+}
+
+fn camera_button(
+    camera: &VirtualCameraControl,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let element = button(
+        "virtual-camera",
+        camera.label,
+        camera.kind,
+        camera.action.is_none(),
+        palette,
+    )
+    .role(Role::Button)
+    .aria_label("Virtual camera")
+    .aria_description(camera.hint())
+    .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
+        view.hover(Hint::VirtualCamera, *hovered, cx);
+    }));
+    match camera.action {
+        Some(action) => {
+            element.on_click(cx.listener(move |view, _, _, cx| view.run_camera(action, cx)))
+        }
+        None => element,
+    }
+}
+
+/// The compact process readout. It opens the performance panel.
+fn readout_button(
+    view: &ProductionView,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let open = view.surfaces.is_open(Drawer::Performance);
+    let readout = &view.readout;
+    ghost_button("readout", open, false, palette)
+        .gap(px(spacing::M))
+        .role(Role::Button)
+        .aria_label(format!(
+            "Open Record resource use: CPU {}, GPU {}, memory {}, video memory {}. \
+             Opens the performance panel.",
+            readout.process_cpu, readout.process_gpu, readout.process_memory, readout.process_vram
+        ))
+        .aria_expanded(open)
+        .aria_keyshortcuts(aria_shortcut(PERFORMANCE_KEYS))
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Performance, cx)))
+        .on_hover(
+            cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Readout, *hovered, cx)),
+        )
+        .child(stat(
+            "CPU",
+            readout.process_cpu.clone(),
+            PERCENT_SLOT,
+            palette,
+        ))
+        .child(stat(
+            "GPU",
+            readout.process_gpu.clone(),
+            PERCENT_SLOT,
+            palette,
+        ))
+        .child(stat(
+            "RAM",
+            readout.process_memory.clone(),
+            BYTES_SLOT,
+            palette,
+        ))
+        .child(stat(
+            "VRAM",
+            readout.process_vram.clone(),
+            BYTES_SLOT,
+            palette,
+        ))
+}
+
+fn chat_button(
+    view: &ProductionView,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let open = view.surfaces.is_open(Drawer::Chat);
+    ghost_button("chat-toggle", open, false, palette)
+        .role(Role::Button)
+        .aria_label("Chat")
+        .aria_expanded(open)
+        .aria_keyshortcuts(aria_shortcut(CHAT_KEYS))
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)))
+        .on_hover(cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Chat, *hovered, cx)))
+        .child("Chat")
+}
+
+/// A 1 px vertical separator.
+fn hairline(palette: &Palette) -> Div {
+    div().flex_none().w(px(1.0)).h(px(20.0)).bg(palette.border)
+}

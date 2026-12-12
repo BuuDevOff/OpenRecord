@@ -1,0 +1,652 @@
+//! Channels panel: the user's configured destinations, each with a
+//! go-live switch and its status (TASK.md 9.5, UI side).
+//!
+//! The list comes from the destination repository and is written back
+//! through it; Production never shows an ingest URL or anything from the
+//! credential store. The status is always "Offline" for now: no port
+//! reports a destination's connection state yet.
+
+use std::fmt;
+
+use gpui::{
+    div, prelude::*, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, Toggled,
+};
+use openrecord_domain::ids::DestinationId;
+use openrecord_domain::platform::{self, PlatformInfo};
+use openrecord_domain::stream::{Destination, DestinationState, Protocol};
+
+use super::layout::{header_meta, panel_header};
+use super::{ProductionEvent, ProductionView};
+use crate::components::{
+    button, empty_state, ghost_button, glass_panel, platform_badge, status_dot, toggle, ButtonKind,
+    StatusTone,
+};
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, radius, spacing};
+
+/// Height of a channel row, in logical pixels.
+const ROW_HEIGHT: f32 = 44.0;
+/// Size of the platform badge in a row.
+const BADGE: f32 = 28.0;
+/// Most of the rail the channel list takes while a drawer is open.
+const SHARE_WITH_DRAWER: f32 = 0.45;
+
+/// Shown for a channel the user left unnamed.
+const UNNAMED: &str = "Unnamed channel";
+/// Shown for a platform missing from the catalog. The raw identifier is
+/// never shown (`PlatformId`).
+const UNKNOWN_PLATFORM: &str = "Unknown platform";
+
+/// User-facing name of `protocol`.
+pub fn protocol_label(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Rtmp => "RTMP",
+        Protocol::Rtmps => "RTMPS",
+        Protocol::Srt => "SRT",
+        Protocol::Whip => "WHIP",
+    }
+}
+
+/// How a channel's connection state reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChannelStatus {
+    /// One word for the state.
+    pub label: &'static str,
+    /// Its tone.
+    pub tone: StatusTone,
+}
+
+/// The status of a channel whose connection state is `state`; `None`
+/// while no streaming service reports one, which reads as offline.
+pub fn channel_status(state: Option<DestinationState>) -> ChannelStatus {
+    let (label, tone) = match state {
+        None | Some(DestinationState::Idle | DestinationState::Stopped) => {
+            ("Offline", StatusTone::Neutral)
+        }
+        Some(DestinationState::Connecting) => ("Connecting", StatusTone::Warning),
+        Some(DestinationState::Live) => ("Live", StatusTone::Accent),
+        Some(DestinationState::Reconnecting { .. }) => ("Reconnecting", StatusTone::Warning),
+        Some(DestinationState::Stopping) => ("Stopping", StatusTone::Neutral),
+        Some(DestinationState::Failed) => ("Failed", StatusTone::Danger),
+    };
+    ChannelStatus { label, tone }
+}
+
+/// One row of the Channels panel, as displayed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChannelRow {
+    /// The destination.
+    pub id: DestinationId,
+    /// Channel name or handle.
+    pub channel: SharedString,
+    /// Catalog entry of its platform, if the catalog knows it.
+    pub platform: Option<&'static PlatformInfo>,
+    /// Platform name, or a neutral stand-in.
+    pub platform_name: &'static str,
+    /// Transport protocol.
+    pub protocol: &'static str,
+    /// Whether it goes live with the next stream.
+    pub enabled: bool,
+    /// Whether a change to it is being saved.
+    pub pending: bool,
+    /// Connection status.
+    pub status: ChannelStatus,
+}
+
+impl ChannelRow {
+    /// The row for `destination`.
+    pub fn from_destination(destination: &Destination, pending: bool) -> Self {
+        let platform = platform::find(&destination.platform);
+        let channel = destination.channel.trim();
+        Self {
+            id: destination.id,
+            channel: if channel.is_empty() {
+                UNNAMED.into()
+            } else {
+                SharedString::from(channel.to_owned())
+            },
+            platform,
+            platform_name: platform.map_or(UNKNOWN_PLATFORM, |platform| platform.name),
+            protocol: protocol_label(destination.protocol),
+            enabled: destination.enabled,
+            pending,
+            status: channel_status(None),
+        }
+    }
+
+    /// Second line of the row: status, platform and protocol.
+    pub fn detail(&self) -> String {
+        format!(
+            "{} · {} · {}",
+            self.status.label, self.platform_name, self.protocol
+        )
+    }
+}
+
+/// The channel list held by the view: the repository's last answer, plus
+/// the switches being saved.
+///
+/// Reloads are numbered so a slow, older answer never replaces a newer
+/// one, and a channel whose switch is being saved keeps its local value
+/// until the save completes and the next reload reports the truth.
+#[derive(Default)]
+pub struct ChannelList {
+    destinations: Vec<Destination>,
+    loaded: bool,
+    pending: Vec<DestinationId>,
+    load_error: Option<SharedString>,
+    save_error: Option<SharedString>,
+    issued: u64,
+    applied: u64,
+}
+
+impl fmt::Debug for ChannelList {
+    // Destinations are not printed: a custom ingest URL may embed a key.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChannelList")
+            .field("count", &self.destinations.len())
+            .field("loaded", &self.loaded)
+            .field("pending", &self.pending.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ChannelList {
+    /// The rows to display, in the user's order.
+    pub fn rows(&self) -> Vec<ChannelRow> {
+        self.destinations
+            .iter()
+            .map(|destination| {
+                ChannelRow::from_destination(destination, self.pending.contains(&destination.id))
+            })
+            .collect()
+    }
+
+    /// How many channels are switched on.
+    pub fn enabled_count(&self) -> usize {
+        self.destinations.iter().filter(|d| d.enabled).count()
+    }
+
+    /// Whether the repository has answered at least once.
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    /// Errors to show, most recent action first.
+    pub fn errors(&self) -> impl Iterator<Item = &SharedString> {
+        self.save_error.iter().chain(self.load_error.iter())
+    }
+
+    /// Number the next reload.
+    pub fn begin_reload(&mut self) -> u64 {
+        self.issued += 1;
+        self.issued
+    }
+
+    /// Apply the answer to reload `sequence`. Returns whether anything
+    /// shown changed.
+    pub fn apply_reload(
+        &mut self,
+        sequence: u64,
+        result: Result<Vec<Destination>, String>,
+    ) -> bool {
+        if sequence <= self.applied {
+            return false;
+        }
+        self.applied = sequence;
+        match result {
+            Ok(mut fresh) => {
+                for destination in &mut fresh {
+                    if self.pending.contains(&destination.id) {
+                        if let Some(local) =
+                            self.destinations.iter().find(|d| d.id == destination.id)
+                        {
+                            destination.enabled = local.enabled;
+                        }
+                    }
+                }
+                let changed =
+                    !self.loaded || self.load_error.is_some() || fresh != self.destinations;
+                self.destinations = fresh;
+                self.loaded = true;
+                self.load_error = None;
+                changed
+            }
+            Err(error) => {
+                let message: SharedString = format!("Could not load your channels: {error}").into();
+                let changed = self.load_error.as_ref() != Some(&message);
+                self.load_error = Some(message);
+                changed
+            }
+        }
+    }
+
+    /// Flip the switch of `id` locally and return the record to save, or
+    /// `None` when it is unknown or a save of it is already in flight.
+    pub fn begin_toggle(&mut self, id: DestinationId) -> Option<Destination> {
+        if self.pending.contains(&id) {
+            return None;
+        }
+        let destination = self.destinations.iter_mut().find(|d| d.id == id)?;
+        destination.enabled = !destination.enabled;
+        self.pending.push(id);
+        self.save_error = None;
+        Some(destination.clone())
+    }
+
+    /// The save of `id` completed with `result`. The caller reloads next,
+    /// which restores the repository's value if the save failed.
+    pub fn finish_toggle(&mut self, id: DestinationId, result: Result<(), String>) {
+        self.pending.retain(|pending| *pending != id);
+        if let Err(error) = result {
+            self.save_error = Some(format!("Could not save the change: {error}").into());
+        }
+    }
+}
+
+/// Render the Channels panel. `shares_rail` is set while a drawer sits
+/// below it.
+pub(super) fn render(
+    view: &ProductionView,
+    palette: &Palette,
+    shares_rail: bool,
+    cx: &mut Context<'_, ProductionView>,
+) -> Div {
+    let list = &view.channels;
+    let rows = list.rows();
+    let mut header = panel_header("Channels", palette);
+    if !rows.is_empty() {
+        header = header.child(header_meta(
+            format!("{} of {} on", list.enabled_count(), rows.len()),
+            palette,
+        ));
+    }
+    header = header.child(
+        ghost_button("channels-manage", false, false, palette)
+            .role(Role::Button)
+            .aria_label("Manage channels in Settings")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings)))
+            .child("Manage"),
+    );
+
+    let mut panel = glass_panel(palette).min_h(px(0.0)).child(header);
+    panel = if shares_rail {
+        panel
+            .flex_shrink(1.0)
+            .max_h(gpui::relative(SHARE_WITH_DRAWER))
+    } else {
+        panel.flex_1()
+    };
+    for error in list.errors() {
+        panel = panel.child(error_line(error.clone(), palette));
+    }
+
+    if !list.is_loaded() {
+        if list.errors().next().is_none() {
+            panel = panel.child(caption("Loading your channels…", palette));
+        }
+        return panel;
+    }
+    if rows.is_empty() {
+        return panel.child(empty(palette, cx));
+    }
+
+    let mut scroller = div()
+        .id("channel-list")
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .min_h(px(0.0))
+        .overflow_y_scroll();
+    for row in &rows {
+        scroller = scroller.child(channel_row(row, palette, cx));
+    }
+    panel
+        .child(caption(
+            "A channel switched on goes live with the next stream.",
+            palette,
+        ))
+        .child(scroller)
+}
+
+/// The panel without any channel: an invitation to add one.
+fn empty(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
+    empty_state(
+        "No channels yet",
+        "Add the channels you stream to. Each one gets a switch here to take it live.",
+        palette,
+    )
+    .child(
+        div().pt(px(spacing::S)).child(
+            button(
+                "channels-add",
+                "Add a channel",
+                ButtonKind::Primary,
+                false,
+                palette,
+            )
+            .role(Role::Button)
+            .aria_label("Add a channel in Settings")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(ProductionEvent::OpenDestinationSettings))),
+        ),
+    )
+}
+
+fn channel_row(row: &ChannelRow, palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
+    let badge = match row.platform {
+        Some(platform) => platform_badge(platform, BADGE),
+        None => unknown_badge(palette),
+    };
+    let rim = if row.enabled {
+        Hsla {
+            a: palette.shared.accent_edge.a * 0.6,
+            ..palette.shared.accent_edge
+        }
+    } else {
+        Hsla {
+            a: 0.0,
+            ..palette.border
+        }
+    };
+    let text = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .truncate()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(palette.text)
+                .child(row.channel.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .min_w(px(0.0))
+                .child(status_dot(row.status.tone, palette))
+                .child(
+                    div()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(font_size::CAPTION))
+                        .text_color(palette.text_faint)
+                        .child(row.detail()),
+                ),
+        );
+
+    let base = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::S))
+        .h(px(ROW_HEIGHT))
+        .px(px(spacing::S))
+        .rounded(px(radius::MD))
+        .border_1()
+        .border_color(rim)
+        .child(badge)
+        .child(text)
+        .child(switch(row, palette, cx));
+    let base = if row.enabled {
+        base.bg(palette.raised)
+    } else {
+        base
+    };
+    if row.pending {
+        base.opacity(0.6)
+    } else {
+        base
+    }
+}
+
+fn switch(
+    row: &ChannelRow,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let switch = toggle(("channel-switch", row.id.get()), row.enabled, palette)
+        .role(Role::Switch)
+        .aria_label(format!("Go live on {}", row.channel))
+        .aria_toggled(Toggled::from(row.enabled));
+    if row.pending {
+        // Saving: no handler, so a second press cannot overtake the first.
+        switch.aria_description("Saving…")
+    } else {
+        let id = row.id;
+        switch.on_click(cx.listener(move |view, _, _, cx| view.toggle_channel(id, cx)))
+    }
+}
+
+/// A neutral tile for a platform the catalog does not know.
+fn unknown_badge(palette: &Palette) -> Div {
+    div()
+        .flex_none()
+        .size(px(BADGE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px((BADGE * 0.28).round()))
+        .bg(palette.panel_strong)
+        .border_1()
+        .border_color(palette.border)
+        .text_size(px((BADGE * 0.5).round()))
+        .font_weight(FontWeight::BOLD)
+        .text_color(palette.text_muted)
+        .child("?")
+}
+
+fn caption(text: impl Into<SharedString>, palette: &Palette) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_faint)
+        .child(text.into())
+}
+
+fn error_line(text: SharedString, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .items_start()
+        .gap(px(6.0))
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_muted)
+        .child(
+            div()
+                .pt(px(3.0))
+                .child(status_dot(StatusTone::Danger, palette)),
+        )
+        .child(div().flex_1().min_w(px(0.0)).child(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::platform::PlatformId;
+
+    use super::*;
+
+    fn destination(id: u64, platform: PlatformId, channel: &str, enabled: bool) -> Destination {
+        Destination {
+            id: DestinationId::from_raw(id),
+            platform,
+            channel: channel.to_owned(),
+            protocol: Protocol::Rtmps,
+            ingest_url: None,
+            enabled,
+        }
+    }
+
+    fn loaded(destinations: Vec<Destination>) -> ChannelList {
+        let mut list = ChannelList::default();
+        let sequence = list.begin_reload();
+        assert!(list.apply_reload(sequence, Ok(destinations)));
+        list
+    }
+
+    #[test]
+    fn a_known_platform_shows_its_name_and_badge() {
+        let row = ChannelRow::from_destination(
+            &destination(1, PlatformId::custom(), "studio-main", true),
+            false,
+        );
+        assert_eq!(row.platform.map(|p| p.id), Some(platform::CUSTOM_ID));
+        assert_eq!(row.platform_name, "Custom server");
+        assert_eq!(row.channel, "studio-main");
+        assert_eq!(row.detail(), "Offline · Custom server · RTMPS");
+    }
+
+    #[test]
+    fn an_unknown_platform_never_shows_its_identifier() {
+        let row = ChannelRow::from_destination(
+            &destination(1, PlatformId::new("no-such-platform"), "nova", false),
+            false,
+        );
+        assert!(row.platform.is_none());
+        assert_eq!(row.platform_name, UNKNOWN_PLATFORM);
+        assert!(!row.detail().contains("no-such-platform"));
+    }
+
+    #[test]
+    fn an_empty_channel_name_reads_as_unnamed() {
+        let row =
+            ChannelRow::from_destination(&destination(1, PlatformId::custom(), "  ", false), false);
+        assert_eq!(row.channel, UNNAMED);
+    }
+
+    #[test]
+    fn protocols_have_user_facing_labels() {
+        assert_eq!(protocol_label(Protocol::Rtmp), "RTMP");
+        assert_eq!(protocol_label(Protocol::Rtmps), "RTMPS");
+        assert_eq!(protocol_label(Protocol::Srt), "SRT");
+        assert_eq!(protocol_label(Protocol::Whip), "WHIP");
+    }
+
+    #[test]
+    fn statuses_map_to_tones() {
+        use DestinationState as S;
+        let tone = |state| channel_status(state).tone;
+        assert_eq!(channel_status(None).label, "Offline");
+        assert_eq!(tone(None), StatusTone::Neutral);
+        assert_eq!(tone(Some(S::Idle)), StatusTone::Neutral);
+        assert_eq!(tone(Some(S::Connecting)), StatusTone::Warning);
+        assert_eq!(tone(Some(S::Live)), StatusTone::Accent);
+        assert_eq!(
+            tone(Some(S::Reconnecting { attempt: 2 })),
+            StatusTone::Warning
+        );
+        assert_eq!(tone(Some(S::Stopping)), StatusTone::Neutral);
+        assert_eq!(tone(Some(S::Stopped)), StatusTone::Neutral);
+        assert_eq!(tone(Some(S::Failed)), StatusTone::Danger);
+    }
+
+    #[test]
+    fn rows_keep_the_users_order_and_count_the_switches_on() {
+        let list = loaded(vec![
+            destination(3, PlatformId::custom(), "c", true),
+            destination(1, PlatformId::custom(), "a", false),
+            destination(2, PlatformId::custom(), "b", true),
+        ]);
+        let channels: Vec<_> = list.rows().into_iter().map(|row| row.channel).collect();
+        assert_eq!(channels, ["c", "a", "b"]);
+        assert_eq!(list.enabled_count(), 2);
+    }
+
+    #[test]
+    fn nothing_is_loaded_until_the_repository_answers() {
+        let mut list = ChannelList::default();
+        assert!(!list.is_loaded());
+        let sequence = list.begin_reload();
+        assert!(list.apply_reload(sequence, Ok(Vec::new())));
+        assert!(list.is_loaded());
+        assert_eq!(list.rows().len(), 0);
+        // The same answer again changes nothing.
+        let sequence = list.begin_reload();
+        assert!(!list.apply_reload(sequence, Ok(Vec::new())));
+    }
+
+    #[test]
+    fn an_older_answer_never_replaces_a_newer_one() {
+        let mut list = ChannelList::default();
+        let older = list.begin_reload();
+        let newer = list.begin_reload();
+        assert!(list.apply_reload(
+            newer,
+            Ok(vec![destination(1, PlatformId::custom(), "new", true)])
+        ));
+        assert!(!list.apply_reload(
+            older,
+            Ok(vec![destination(1, PlatformId::custom(), "old", false)])
+        ));
+        assert_eq!(list.rows()[0].channel, "new");
+    }
+
+    #[test]
+    fn a_switch_flips_at_once_and_saves_one_at_a_time() {
+        let id = DestinationId::from_raw(1);
+        let mut list = loaded(vec![destination(1, PlatformId::custom(), "a", false)]);
+        let saved = list.begin_toggle(id).expect("a known channel");
+        assert!(saved.enabled);
+        assert!(list.rows()[0].enabled);
+        assert!(list.rows()[0].pending);
+        assert!(list.begin_toggle(id).is_none(), "single flight");
+        assert!(list.begin_toggle(DestinationId::from_raw(9)).is_none());
+
+        // A reload issued before the save lands keeps the local value.
+        let sequence = list.begin_reload();
+        list.apply_reload(
+            sequence,
+            Ok(vec![destination(1, PlatformId::custom(), "a", false)]),
+        );
+        assert!(list.rows()[0].enabled);
+
+        list.finish_toggle(id, Ok(()));
+        assert!(!list.rows()[0].pending);
+        assert_eq!(list.errors().count(), 0);
+    }
+
+    #[test]
+    fn a_failed_save_is_reported_and_the_reload_restores_the_truth() {
+        let id = DestinationId::from_raw(1);
+        let mut list = loaded(vec![destination(1, PlatformId::custom(), "a", false)]);
+        list.begin_toggle(id);
+        list.finish_toggle(id, Err("disk full".into()));
+        let errors: Vec<_> = list.errors().cloned().collect();
+        assert_eq!(errors, ["Could not save the change: disk full"]);
+        let sequence = list.begin_reload();
+        assert!(list.apply_reload(
+            sequence,
+            Ok(vec![destination(1, PlatformId::custom(), "a", false)])
+        ));
+        assert!(!list.rows()[0].enabled);
+        // The save error stays until the next switch.
+        assert_eq!(list.errors().count(), 1);
+        list.begin_toggle(id);
+        assert_eq!(list.errors().count(), 0);
+    }
+
+    #[test]
+    fn a_failed_load_is_reported_and_cleared_by_the_next_one() {
+        let mut list = ChannelList::default();
+        let sequence = list.begin_reload();
+        assert!(list.apply_reload(sequence, Err("locked".into())));
+        assert!(!list.is_loaded());
+        let errors: Vec<_> = list.errors().cloned().collect();
+        assert_eq!(errors, ["Could not load your channels: locked"]);
+        let sequence = list.begin_reload();
+        assert!(list.apply_reload(sequence, Ok(Vec::new())));
+        assert_eq!(list.errors().count(), 0);
+    }
+
+    #[test]
+    fn the_debug_output_never_prints_a_destination() {
+        let mut secret = destination(1, PlatformId::custom(), "studio", true);
+        secret.ingest_url = Some("rtmp://example.invalid/app/live_key".into());
+        let list = loaded(vec![secret]);
+        let printed = format!("{list:?}");
+        assert!(!printed.contains("live_key"));
+        assert!(!printed.contains("studio"));
+    }
+}

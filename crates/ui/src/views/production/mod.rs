@@ -1,38 +1,419 @@
 //! Production tab: the live workspace (TASK.md 11.4 to 11.6).
 //!
 //! [`ProductionView`] is its own GPUI entity so that it can hold its own
-//! state (open drawers, sampled metrics) without touching the shell. It
-//! reads the appearance and the services from GPUI globals.
+//! state (open drawers, sampled figures, the channel list) without
+//! touching the shell. It reads the appearance and the services from GPUI
+//! globals, and asks the shell for anything outside the tab through
+//! [`ProductionEvent`].
+//!
+//! Port calls are synchronous, so every one of them runs on the
+//! background executor; the UI thread never waits on them
+//! (`docs/architecture/threading.md`). The view redraws only when what it
+//! shows changes: no animation, no continuous repaint.
 
 mod actions;
+mod channels;
 mod controls;
 #[cfg(debug_assertions)]
 mod demo;
+mod drawers;
 mod layout;
+mod library;
+mod mixer;
 mod readout;
 mod sampling;
+mod stage;
 mod surfaces;
+mod transport;
 
-use gpui::{prelude::*, Context, Render, Window};
+use std::fmt;
+use std::sync::Arc;
 
+use gpui::{
+    div, prelude::*, Context, EventEmitter, FocusHandle, MouseButton, Render, SharedString,
+    Subscription, Task, Window,
+};
+use openrecord_application::ports::resources::ResourceSnapshot;
+use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
+use openrecord_domain::ids::DestinationId;
+
+use self::actions::{CloseDrawer, ToggleChat, ToggleMixer, TogglePerformance, KEY_CONTEXT};
+use self::channels::ChannelList;
+use self::controls::{CameraAction, Hint};
+use self::readout::ResourceReadout;
+use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
+use self::surfaces::{Drawer, Surfaces};
+use super::shell::Shell;
+use crate::services::UiServices;
 use crate::theme::Appearance;
 
+/// What the Production tab asks of the shell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProductionEvent {
+    /// Show the settings where channels are added and edited.
+    OpenDestinationSettings,
+}
+
+/// The virtual camera as the view knows it.
+#[derive(Debug, Default)]
+struct CameraState {
+    /// Last status read from the port; `None` until the first answer.
+    status: Option<VirtualCameraStatus>,
+    /// A start or stop in flight.
+    pending: Option<CameraAction>,
+    /// The last failure, shown until the next camera action.
+    error: Option<SharedString>,
+}
+
 /// The Production tab.
-#[derive(Debug)]
-pub struct ProductionView;
+pub struct ProductionView {
+    focus: FocusHandle,
+    surfaces: Surfaces,
+    channels: ChannelList,
+    readout: ResourceReadout,
+    gate: SamplerGate,
+    /// The sampling loop; dropping it cancels the loop.
+    sampler: Option<Task<()>>,
+    camera: CameraState,
+    /// The transport control under the pointer.
+    hint: Option<Hint>,
+    /// Whether the window-dependent observers are installed.
+    window_wired: bool,
+    subscriptions: Vec<Subscription>,
+    /// Debug builds: seed the demo channels with the first reload.
+    #[cfg(debug_assertions)]
+    seed_demo_channels: bool,
+}
+
+impl fmt::Debug for ProductionView {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProductionView")
+            .field("surfaces", &self.surfaces)
+            .field("channels", &self.channels)
+            .field("gate", &self.gate)
+            .field("hint", &self.hint)
+            .finish_non_exhaustive()
+    }
+}
+
+impl EventEmitter<ProductionEvent> for ProductionView {}
 
 impl ProductionView {
-    /// A Production view that redraws when the appearance changes.
+    /// A Production view that redraws when the appearance changes. Window
+    /// observers are installed by the first render.
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
-        cx.observe_global::<Appearance>(|_, cx| cx.notify())
-            .detach();
-        Self
+        actions::bind_keys(cx);
+        let appearance =
+            cx.observe_global::<Appearance>(|view: &mut Self, cx| view.request_redraw(cx));
+        #[allow(unused_mut)] // Mutated by the debug-only demo switch.
+        let mut view = Self {
+            focus: cx.focus_handle(),
+            surfaces: Surfaces::default(),
+            channels: ChannelList::default(),
+            readout: ResourceReadout::default(),
+            gate: SamplerGate::default(),
+            sampler: None,
+            camera: CameraState::default(),
+            hint: None,
+            window_wired: false,
+            subscriptions: vec![appearance],
+            #[cfg(debug_assertions)]
+            seed_demo_channels: false,
+        };
+        #[cfg(debug_assertions)]
+        view.apply_demo(demo::from_env());
+        view
+    }
+
+    #[cfg(debug_assertions)]
+    fn apply_demo(&mut self, flags: demo::DemoFlags) {
+        self.seed_demo_channels = flags.seed_channels;
+        if let Some(drawer) = flags.drawer {
+            self.surfaces.toggle(drawer);
+        }
+        if flags.mixer_collapsed {
+            self.surfaces.toggle_mixer();
+        }
+    }
+
+    /// Every redraw request goes through here, so the sampler can tell
+    /// whether the view is still on screen (see [`sampling`]).
+    fn request_redraw(&mut self, cx: &mut Context<'_, Self>) {
+        self.gate.redraw_requested();
+        cx.notify();
+    }
+
+    /// Install the observers that need the window: the shell, whose every
+    /// change may hide or show this tab, and the window's visibility.
+    fn wire_window(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.window_wired {
+            return;
+        }
+        self.window_wired = true;
+        // A shell change (a tab switch, a setting) redraws this view next
+        // frame if it is shown; if no render follows, it is hidden. In any
+        // other window only the view's own requests feed the gate.
+        if let Some(Some(shell)) = window.root::<Shell>() {
+            let shell = cx.observe_in(&shell, window, |view, _, _, _| {
+                view.gate.redraw_requested();
+            });
+            self.subscriptions.push(shell);
+        }
+        // Restart sampling when the window comes back from being
+        // minimised.
+        let visibility = cx.observe_window_visibility(window, |_, visibility, _, cx| {
+            if visibility.is_visible() {
+                cx.notify();
+            }
+        });
+        self.subscriptions.push(visibility);
+    }
+
+    /// The view became active: start sampling and refresh what the ports
+    /// may have changed while it was hidden.
+    fn activate(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
+        self.sampler = Some(Self::spawn_sampler(window, cx));
+        self.reload_channels(cx);
+        Self::refresh_camera(cx);
+    }
+
+    /// Keyboard shortcuts follow the focus path, so the view takes focus
+    /// whenever it is shown without holding it (on first show, and back
+    /// from a tab where a control took it).
+    fn claim_focus(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if !self.focus.contains_focused(window, cx) {
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+    }
+
+    fn spawn_sampler(window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
+        let monitor = Arc::clone(&cx.global::<UiServices>().resources);
+        cx.spawn_in(window, async move |this, cx| {
+            // The first sample after a (re)start only primes the monitor.
+            let mut priming = true;
+            loop {
+                let tick = cx.update(|window, cx| {
+                    let visible = window.is_visible();
+                    this.update(cx, |view, cx| view.tick(visible, cx))
+                });
+                if !matches!(tick, Ok(Ok(Tick::Sample))) {
+                    break;
+                }
+                let monitor = Arc::clone(&monitor);
+                let snapshot = cx
+                    .background_executor()
+                    .spawn(async move { monitor.sample() })
+                    .await;
+                let applied = this.update(cx, |view, cx| {
+                    view.apply_snapshot(&snapshot, priming, cx);
+                });
+                if applied.is_err() {
+                    break;
+                }
+                priming = false;
+                cx.background_executor().timer(SAMPLE_PERIOD).await;
+            }
+        })
+    }
+
+    fn tick(&mut self, window_visible: bool, cx: &mut Context<'_, Self>) -> Tick {
+        let tick = self.gate.tick(window_visible);
+        if tick == Tick::Stop {
+            self.readout = self.readout.without_rates();
+            // Redraws only if the view is still shown, which restarts
+            // sampling; a hidden view ignores it.
+            cx.notify();
+        }
+        tick
+    }
+
+    fn apply_snapshot(
+        &mut self,
+        snapshot: &ResourceSnapshot,
+        priming: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let readout = ResourceReadout::from_snapshot(snapshot, priming);
+        if readout != self.readout {
+            self.readout = readout;
+            self.request_redraw(cx);
+        }
+    }
+
+    fn reload_channels(&mut self, cx: &mut Context<'_, Self>) {
+        let sequence = self.channels.begin_reload();
+        let repository = Arc::clone(&cx.global::<UiServices>().destinations);
+        #[cfg(debug_assertions)]
+        let seed = std::mem::take(&mut self.seed_demo_channels);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    #[cfg(debug_assertions)]
+                    if seed {
+                        demo::seed_channels(repository.as_ref())
+                            .map_err(|error| error.to_string())?;
+                    }
+                    repository.list().map_err(|error| error.to_string())
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                if view.channels.apply_reload(sequence, result) {
+                    view.request_redraw(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn toggle_channel(&mut self, id: DestinationId, cx: &mut Context<'_, Self>) {
+        let Some(updated) = self.channels.begin_toggle(id) else {
+            return;
+        };
+        self.request_redraw(cx);
+        let repository = Arc::clone(&cx.global::<UiServices>().destinations);
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    repository
+                        .upsert(updated)
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.channels.finish_toggle(id, result);
+                view.request_redraw(cx);
+                view.reload_channels(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn refresh_camera(cx: &mut Context<'_, Self>) {
+        let port = Arc::clone(&cx.global::<UiServices>().virtual_camera);
+        cx.spawn(async move |this, cx| {
+            let status = cx
+                .background_executor()
+                .spawn(async move { port.status() })
+                .await;
+            this.update(cx, |view, cx| {
+                if view.camera.status.as_ref() != Some(&status) {
+                    view.camera.status = Some(status);
+                    view.request_redraw(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn run_camera(&mut self, action: CameraAction, cx: &mut Context<'_, Self>) {
+        if self.camera.pending.is_some() {
+            return;
+        }
+        self.camera.pending = Some(action);
+        self.camera.error = None;
+        self.request_redraw(cx);
+        let port = Arc::clone(&cx.global::<UiServices>().virtual_camera);
+        cx.spawn(async move |this, cx| {
+            let (result, status) = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = match action {
+                        CameraAction::Start => port.start(),
+                        CameraAction::Stop => port.stop(),
+                    };
+                    (result.map_err(|error| error.to_string()), port.status())
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.camera.pending = None;
+                view.camera.status = Some(status);
+                if let Err(error) = result {
+                    let verb = match action {
+                        CameraAction::Start => "start",
+                        CameraAction::Stop => "stop",
+                    };
+                    view.camera.error =
+                        Some(format!("Could not {verb} the virtual camera: {error}").into());
+                }
+                view.request_redraw(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The pointer entered (`hovered`) or left the control `hint`.
+    fn hover(&mut self, hint: Hint, hovered: bool, cx: &mut Context<'_, Self>) {
+        let next = if hovered {
+            Some(hint)
+        } else if self.hint == Some(hint) {
+            None
+        } else {
+            return;
+        };
+        if next != self.hint {
+            self.hint = next;
+            self.request_redraw(cx);
+        }
+    }
+
+    fn toggle_drawer(&mut self, drawer: Drawer, cx: &mut Context<'_, Self>) {
+        self.surfaces.toggle(drawer);
+        self.request_redraw(cx);
+    }
+
+    fn toggle_mixer(&mut self, cx: &mut Context<'_, Self>) {
+        self.surfaces.toggle_mixer();
+        self.request_redraw(cx);
+    }
+
+    fn close_drawer(&mut self, cx: &mut Context<'_, Self>) {
+        if self.surfaces.close() {
+            self.request_redraw(cx);
+        }
+    }
+
+    fn on_close_drawer(&mut self, _: &CloseDrawer, _: &mut Window, cx: &mut Context<'_, Self>) {
+        if self.surfaces.close() {
+            self.request_redraw(cx);
+        } else {
+            // Nothing to close: let Escape reach whoever else wants it.
+            cx.propagate();
+        }
     }
 }
 
 impl Render for ProductionView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        self.wire_window(window, cx);
+        if self.gate.rendered(window.is_visible()) {
+            self.activate(window, cx);
+        }
+        self.claim_focus(window, cx);
+
         let palette = cx.global::<Appearance>().settings.palette();
-        layout::render(&palette)
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|view, _: &ToggleChat, _, cx| {
+                view.toggle_drawer(Drawer::Chat, cx);
+            }))
+            .on_action(cx.listener(|view, _: &TogglePerformance, _, cx| {
+                view.toggle_drawer(Drawer::Performance, cx);
+            }))
+            .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
+            .on_action(cx.listener(Self::on_close_drawer))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| view.focus.focus(window, cx)),
+            )
+            .child(layout::render(self, &palette, cx))
     }
 }
