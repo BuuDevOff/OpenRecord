@@ -188,7 +188,8 @@ abort signal is checked before and after it (a stated risk).
   OpenRecord/<version>)" and `tcUrl`, plus `fourCcList` and
   `videoFourCcInfoMap` {fourcc: CanEncode} for HEVC and AV1;
   `releaseStream` (2) and `FCPublish` (3), de facto commands outside the
-  specification whose replies and `_error` are ignored; `createStream`
+  specification whose replies and `_error` are ignored, matched by
+  transaction id whenever they arrive, live included; `createStream`
   (4), whose `_result` gives the stream id, never assumed to be 1;
   `publish(0, null, name, "live")` on that stream, then wait for
   `onStatus` `NetStream.Publish.Start`; then
@@ -455,9 +456,13 @@ stack (`StreamingService`, the worker, `RtmpTransport`) to
   FFmpeg's `cbs_h264_syntax_template.c` reads it, to its stop bit.
 - **Gate.** `OPENRECORD_REQUIRE_FFMPEG=1` (set on the Linux CI job,
   which installs ffmpeg) makes a missing `ffmpeg` or `ffprobe` a test
-  failure. Elsewhere the two ffmpeg tests print a SKIPPED line and pass.
-  The variable is separate from `OPENRECORD_REQUIRE_FFPROBE` because
-  these tests need the ffmpeg binary as a receiver.
+  failure. `0` (set on the Windows and macOS CI jobs) skips the two
+  ffmpeg tests without looking for the tools, so they run on Linux CI
+  only even if a runner image ships ffmpeg. Unset (a developer machine),
+  they run when both tools are installed. A skipped test prints a
+  SKIPPED line and passes. The variable is separate from
+  `OPENRECORD_REQUIRE_FFPROBE` because these tests need the ffmpeg
+  binary as a receiver.
 - **Assertions.** ffmpeg's stderr must not contain its listen-mode
   warnings for a wrong app, an unexpected stream name or a C2 that does
   not echo S1 (`rtmpproto.c`). ffprobe must print nothing at error level
@@ -681,8 +686,9 @@ Run for the fanout step on the same machine:
   servers started, and Windows gave it to one of them. The port is now
   kept bound without listening for the whole test; the test then passed
   in three separate runs and in the combined run. The rtmp step's
-  `a_closed_port_is_refused` (`link.rs`) and `secrets` still release
-  their port first and carry the same small risk.
+  `a_closed_port_is_refused` (`link.rs`) and `secrets` released their
+  port first too; the review step below gave them the same bound,
+  non-listening port.
 - `cargo check -p openrecord-desktop` and `cargo clippy
   -p openrecord-desktop -- -D warnings`: exit 0, no warnings.
 - `cargo run -p xtask -- check-architecture`: "architecture check
@@ -724,6 +730,47 @@ on PATH):
   `cargo test` step, `1` on Linux and `0` elsewhere. The branch is not
   pushed in this track, so the receiver tests have **not run anywhere**
   yet.
+
+Run for the review step on the same machine (track diff `1753dc3..HEAD`;
+the baseline `cargo test --workspace` before the fixes: 577 passed, 0
+failed, 7 ignored):
+
+- Late `_error` replies: a fake server answering `FCPublish` with
+  `_error` (level "error") after the `createStream` result made
+  `connect` fail with `Rejected`, fatal and never retried; the same
+  reply once live ended the connection with `ConnectionLost`. Errors to
+  transactions 2 and 3 are now ignored whenever they arrive.
+  `late_fc_publish_errors_are_ignored` failed before the fix with
+  "PublishError { failure: Rejected, retry: Never }" and passes after
+  it; removing only the live-phase filter made it fail with
+  `ConnectionLost`, and the filter was restored.
+- Gate: `OPENRECORD_REQUIRE_FFMPEG=0` now skips without looking for the
+  tools. On this machine, unset: the two ffmpeg tests printed
+  "SKIPPED ...: ffmpeg could not run (program not found)"; `0`: printed
+  "SKIPPED ...: OPENRECORD_REQUIRE_FFMPEG=0"; `1`: exit 101, both failed
+  with "ffmpeg is required". 18 passed in the first two runs.
+- `a_closed_port_is_refused` and `secrets` keep their refused port
+  bound without listening, through the helper now shared with `fanout`;
+  `secrets` also asserts `ConnectionRefused`.
+- Deadlines from `RtmpConfig` timeouts (setup, stall, close) saturate,
+  and the lane's idle wait accepts any duration. With the old
+  arithmetic, `unbounded_timeouts_do_not_overflow` and the lane test
+  waiting with `Duration::MAX` panicked with "overflow when adding
+  duration to instant"; with the fix both pass.
+- Checked without change: no non-loopback address in code or tests;
+  no `dangerous` TLS configuration and no way to disable verification;
+  the AMF0 decoder limits nesting to 16 levels and never reserves more
+  than the remaining bytes; the chunk reader caps inbound messages at
+  1 MiB and chunk streams at 64; the stream key appears in no log
+  field, error or `Debug` output.
+- `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets
+  -- -D warnings`, `cargo run -p xtask -- check-architecture`
+  ("architecture check passed: 20 workspace crates respect ADR-0002 and
+  ADR-0004"), `cargo deny check` ("advisories ok, bans ok, licenses ok,
+  sources ok", 38 duplicate-version warnings only) and `cargo test
+  --workspace` (581 passed, 0 failed, 7 ignored; streaming unit tests
+  76, `rtmp_publish` 16, `fanout` 2, `receiver_e2e` 18, `rtmps_publish`
+  3, `secrets` 1; application 102; domain 25): all exit 0.
 
 ## Not verified
 
