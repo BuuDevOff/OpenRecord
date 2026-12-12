@@ -76,6 +76,8 @@ Run at least:
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+cargo run -p xtask -- check-architecture
+cargo deny check
 ```
 
 Performance-sensitive changes must include a Criterion benchmark and raw
@@ -131,7 +133,11 @@ buildable.
 - **Hexagonal / ports and adapters.** `crates/domain` and `crates/application`
   know nothing about GPUI, FFmpeg, WGPU, platform APIs or network. Adapters
   implement traits declared by `application`. The composition root lives in
-  `apps/desktop`.
+  `apps/desktop`. These rules are enforced by
+  `cargo run -p xtask -- check-architecture` in CI: adapters never depend
+  on each other, only `openrecord-ui` may use GPUI, the inner layers use an
+  allow-list of third-party crates, and every new workspace crate must be
+  classified in `xtask/src/architecture.rs`.
 - **Trait-based polymorphism.** Prefer small, focused traits over large ones.
   Keep public APIs minimal; make internal types `pub(crate)`.
 - **Error handling.** Use typed errors (`thiserror`) for library crates, and

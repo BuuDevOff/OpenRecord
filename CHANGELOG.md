@@ -25,6 +25,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   permission probing. `NullVideoCapturePort` and `NullAudioCapturePort`
   fixtures ship with a session/pump split for deterministic tests.
 - `ChannelLayout::from_channel_count` in `crates/media-core`.
+- `cargo run -p xtask -- check-architecture` enforces the crate layering
+  of ADR-0002 and ADR-0004 (no adapter-to-adapter dependencies, GPUI only
+  in the UI crate, third-party allow-lists for the inner layers) and runs
+  in CI.
 - ADR-0005 defines the encoder port: sync `VideoEncoder`/`AudioEncoder`
   traits on the hot path, async `EncodingPort` factory, capability
   matrix with discriminated-union rate-control modes, GOP and latency

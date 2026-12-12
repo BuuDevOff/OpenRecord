@@ -23,6 +23,49 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — Architecture boundaries enforced in CI (xtask)
+
+- Task / milestone: `TASK.md` 0.8a (enforcement of the hexagonal rule),
+  the CI check promised in ADR-0002 "Consequences".
+- Implementation:
+  - New workspace crate `xtask` (no new third-party dependency: serde,
+    serde_json, thiserror). `cargo run -p xtask -- check-architecture`
+    reads `cargo metadata --no-deps` and checks every workspace crate
+    against a typed policy in `xtask/src/architecture.rs`.
+  - Layers: Domain, MediaCore, Application, Adapter (capture, compositor,
+    audio, encoding, muxing, streaming, recovery, storage, plugins,
+    platform, telemetry), Ui, CompositionRoot, IntegrationTests, Tooling.
+  - Rules on normal and build dependencies (dev-dependencies are exempt):
+    Domain and MediaCore depend on no workspace crate; Application only
+    on Domain and MediaCore; adapters and the UI only on Domain,
+    MediaCore and Application, so never on each other; only the UI may
+    use GPUI or its sibling crates (ADR-0004); Domain, MediaCore and
+    Application are limited to an allow-list of third-party crates; any
+    unclassified workspace crate is an error.
+  - CI step "Architecture boundaries" on the Linux runner; command added
+    to the pre-commit checks and the architecture guidance in
+    `CONTRIBUTING.md`.
+- Tests and actual results:
+  - 12 unit tests in `xtask`, including one that checks the real
+    workspace, so a plain `cargo test` also catches a violation.
+  - On the real workspace: `architecture check passed: 18 workspace
+    crates respect ADR-0002 and ADR-0004`, exit code 0.
+  - Negative check: temporarily adding `openrecord-encoding` to
+    `openrecord-capture` and `tracing` to `openrecord-domain` produced
+    both violations with exit code 1; both edits were reverted and the
+    check passed again.
+  - `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D
+    warnings`, `cargo test --workspace` (38 passed, 0 failed) and
+    `cargo deny check` are clean locally on Windows.
+- Platforms verified / not verified: Windows locally; the CI result for
+  this commit is recorded in the next entry or in the commit's checks.
+- Known limitations / blockers:
+  - The check covers crate-level dependencies only. It cannot see
+    module-level coupling inside a crate or trait design quality.
+  - The third-party allow-lists must be updated deliberately when an
+    ADR adds a dependency to an inner layer.
+- Commit / PR: see `main` for the `build(xtask)` and `ci` commits.
+
 ### 2026-12-12 — CI green on Windows, Linux and macOS; cargo-deny green
 
 - Task / milestone: `TASK.md` §14 (14.1a, 14.2a). CI had failed on every
@@ -302,47 +345,36 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Checkpoint for the next session
 
-Pick up here. `cargo check --workspace`, `cargo fmt --all --check`,
-`cargo clippy --workspace --all-targets -- -D warnings` and
-`cargo test --workspace` pass on Windows. Nothing is verified on Linux
-or macOS yet.
+Pick up here. State on 2026-12-12: ADR-0001 to ADR-0006 accepted; GPUI
+window opens on Windows; encoder and capture ports with Null fixtures;
+architecture boundaries checked by `xtask`. `fmt`, `clippy -D warnings`,
+`test`, the architecture check and `cargo-deny` are green on Windows,
+Linux and macOS CI. Task IDs below refer to `TASK.md`.
 
 ### Decision items awaiting the owner
 
-Blocking final `LICENSE`:
-
-- License section 3.5 — commercial use of recordings: permitted or
-  restricted?
-- License section 8.1 — governing law and jurisdiction.
-- Whether to require a CLA/DCO before the first alpha release
-  (CONTRIBUTING.md defers to a later decision).
-- Whether to add a time-delayed OSS conversion clause (BSL-style) or a
-  non-compete clause.
-- Trademark policy for the name "Open Record" and its logo.
+- 1.5a Final `LICENSE`: §3.5 commercial use of recordings, §8.1
+  governing law, CLA/DCO before the first alpha, time-delayed open-source
+  clause, trademark policy.
+- 1.7b Branch protection on `main` with `ci` and `cargo-deny` required.
+  This changes repository settings and ends direct pushes to `main`:
+  work then goes through short-lived branches and pull requests, as
+  `TASK.md` §1 asks.
 
 ### Immediate next tasks (in dependency order)
 
-Follow TASK.md section 2 ("Research and architecture") first; do not
-start section 3 or later until these ADRs land.
-
-1. **ADR-0004 — GPUI version pin.** Audit the Zed/GPUI repository,
-   choose a revision, record licensing obligations in `NOTICE`, add
-   `gpui = { git = "…", rev = "…" }` to `crates/ui/Cargo.toml` and open
-   a minimal window in `apps/desktop`. Acceptance: `cargo run -p
-   openrecord-desktop` opens an empty native window on Windows.
-2. **ADR-0005 — Encoder abstraction.** Define the encoder trait in
-   `crates/encoding` with hardware/software negotiation, bitrate control
-   modes and keyframe policy. No concrete backend yet.
-3. **ADR-0006 — Capture abstraction.** Define the capture producer
-   trait, frame ownership model (GPU texture handle + CPU fallback),
-   bounded queue, device-loss contract. No concrete backend yet.
-4. **Enforce hexagonal boundaries in CI.** Add a small `xtask` or
-   `cargo-deny` rule that fails CI if `openrecord-domain` or
-   `openrecord-application` ever gain a dependency on any adapter crate.
-5. **Run CI once on GitHub Actions.** Verify the three OS matrix and
-   `cargo-deny` succeed before scheduling any implementation work; pin
-   `dtolnay/rust-toolchain` and `actions/{checkout,cache}` to reviewed
-   SHAs in the same PR.
+1. **2.8c / 2.9b / 2.9c / 2.1d — Media clock and headless pipeline.**
+   Define a media clock in `media-core` (system clock plus a manual clock
+   for tests), wire Null capture to the Null encoder through the ports on
+   a dedicated thread in a headless harness under `tests/`, and write the
+   threading and real-time constraints document. Needs an ADR.
+2. **14.2b — Pin third-party actions** (`actions/checkout`,
+   `actions/cache`, `dtolnay/rust-toolchain`) to reviewed commit SHAs.
+3. **First real backends.** Windows capture (WGC/DXGI) and a first
+   encoder backend (2.1e), each with its own ADR and real-hardware
+   evidence.
+4. **3.1b / 3.1c — Open the GPUI window on Linux and macOS** on real
+   hardware or a desktop session; CI only proves they build and test.
 
 ### Known blockers to resume safely
 

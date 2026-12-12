@@ -17,6 +17,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Keep all code, comments, identifiers, commits and technical documentation in English.
 - [ ] Use idiomatic Rust object-oriented principles: encapsulation, composition, traits, polymorphism and explicit interfaces; avoid inheritance emulation and unnecessary abstractions.
 - [ ] Enforce hexagonal architecture, dependency inversion, SOLID where applicable, reusable modules, no duplicated business logic.
+  - [x] 0.8a Crate dependency boundaries checked in CI by `cargo run -p xtask -- check-architecture` (ADR-0002, ADR-0004).
 - [ ] Keep secrets, recordings, local configuration and build outputs out of Git.
 
 ## 1. Repository and governance
