@@ -1,3 +1,7 @@
+use std::sync::Arc;
+
+use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::scenes::{SceneCollectionRepository, SceneDocument};
 use openrecord_application::services::scene::SceneService;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::source::CaptureTarget;
@@ -506,4 +510,54 @@ fn the_removal_question_follows_the_members_of_a_removed_group() {
     );
     assert_eq!(removal_question_after(&collapsed, &[group]), Some(group));
     assert_eq!(removal_question_after(&open, &[]), None);
+}
+
+/// A repository whose saves fail until told otherwise.
+#[derive(Default)]
+struct FailingRepository {
+    fail: std::sync::atomic::AtomicBool,
+}
+
+impl SceneCollectionRepository for FailingRepository {
+    fn load(&self) -> Result<Option<SceneDocument>, ApplicationError> {
+        Ok(None)
+    }
+
+    fn save(&self, _: &SceneDocument) -> Result<(), ApplicationError> {
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            Err(ApplicationError::Adapter("the disk is full".into()))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[test]
+fn a_change_after_a_failed_save_schedules_another_save() {
+    use crate::services::ScenePersistence::{Memory, Saved};
+    let repository = Arc::new(FailingRepository::default());
+    let service = SceneService::new(repository.clone()).unwrap();
+    assert!(!save_due(false, Saved, &service.save_state()));
+
+    service.add_scene(Some("Main")).unwrap();
+    assert!(save_due(true, Saved, &service.save_state()));
+    assert!(!save_due(true, Memory, &service.save_state()));
+
+    repository
+        .fail
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(service.flush().is_err());
+    // The next change keeps the state `Failed`, and must still be saved.
+    service.add_scene(Some("Intro")).unwrap();
+    let failed = service.save_state();
+    assert!(matches!(failed, SaveState::Failed(_)), "{failed:?}");
+    assert!(save_due(true, Saved, &failed));
+    // Nothing changed: no save, even after a failure.
+    assert!(!save_due(false, Saved, &failed));
+
+    repository
+        .fail
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    service.flush().unwrap();
+    assert!(!save_due(true, Saved, &service.save_state()));
 }

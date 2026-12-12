@@ -440,11 +440,14 @@ that ADR's destination list:
   action is a service intent, so undo covers everything the rail does.
   A refused intent changes nothing and its reason is shown in the panel
   it came from (`describe`, which never repeats user content).
-- **Saving.** When the persistence is `Saved` and the revision changed,
-  the rail schedules a flush 500 ms after the last edit and runs the
-  blocking `flush()` on GPUI's background executor; a newer edit
-  replaces the pending task. A failed save shows its reason above the
-  scene list.
+- **Saving.** When the persistence is `Saved`, the revision changed and
+  the save state is not `Saved`, the rail schedules a flush 500 ms after
+  the last edit and runs the blocking `flush()` on GPUI's background
+  executor; a newer edit replaces the pending task. A failed save shows
+  its reason above the scene list. The state stays `Failed` after newer
+  edits, so a failure counts as unsaved and the next change tries again
+  (`model::save_due`). As first written, only `Pending` did, so after
+  one failure nothing was saved until the exit flush.
 - **Pure rules in `model.rs`.** Rows, captions, the selection (with an
   anchor for Shift ranges), drop targets, Alt+arrow steps, group and
   ungroup eligibility, nest choices and the removal questions are plain
@@ -688,7 +691,9 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     directory.
   - `write_new` never replaces a file.
 - `cargo test -p openrecord-ui`: 198 tests, one new for the in-memory
-  `SceneServices`. With the rail: 232 tests. The 30 rail tests cover the
+  `SceneServices`. With the rail: 232 tests, and 233 after the review
+  added the save scheduling test (a change after a failed save, with a
+  failing repository behind a real service). The 30 rail tests cover the
   rows and captions, the selection, drops and Alt+arrow steps against
   the real service, group and ungroup rules, nest choices with cycles
   blocked, the removal questions (a group's members counted, the

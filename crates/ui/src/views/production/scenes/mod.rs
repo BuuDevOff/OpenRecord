@@ -44,7 +44,7 @@ use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
 use super::layout::LEFT_RAIL;
 use crate::components::{FieldState, TextInput, TextInputEvent};
-use crate::services::{ScenePersistence, SceneServices, UiServices};
+use crate::services::{SceneServices, UiServices};
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
 
@@ -250,10 +250,7 @@ impl ScenesRail {
             .retain(|id| scene.is_some_and(|scene| scene.item(*id).is_some()));
         self.prune_targets(&snapshot);
 
-        if changed
-            && self.scenes.persistence == ScenePersistence::Saved
-            && self.save == SaveState::Pending
-        {
+        if model::save_due(changed, self.scenes.persistence, &self.save) {
             self.schedule_save(cx);
         }
         cx.notify();

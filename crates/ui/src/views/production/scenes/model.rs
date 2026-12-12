@@ -7,12 +7,15 @@
 
 use std::collections::HashSet;
 
+use openrecord_application::services::scene::SaveState;
 use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::limits::{MAX_NAME_CHARS, MAX_NESTING_DEPTH};
 use openrecord_domain::scene::{
     ItemContent, ItemLocation, NameProblem, Scene, SceneCollection, SceneError, SceneItem,
 };
 use openrecord_domain::source::{SourceKind, SourceKindTag};
+
+use crate::services::ScenePersistence;
 
 /// Shown for an item whose source or scene is missing. A valid collection
 /// has none; this only guards the display.
@@ -554,6 +557,15 @@ pub fn item_removal_question(
         (_, count) => format!(" and {count} grouped items"),
     };
     format!("Remove {what}{with}? A source no other item uses goes too. Undo brings it back.")
+}
+
+/// Whether the rail schedules a save after the service reported a
+/// change: the collection is kept in a file, the revision `changed`, and
+/// `save` (the service's save state) is not `Saved`. A failed save stays
+/// `Failed` after newer edits, so it counts too: the next change tries
+/// again, as the rail tells the user.
+pub fn save_due(changed: bool, persistence: ScenePersistence, save: &SaveState) -> bool {
+    changed && persistence == ScenePersistence::Saved && *save != SaveState::Saved
 }
 
 /// A refused edit, as the rail says it. Scene errors never carry user
