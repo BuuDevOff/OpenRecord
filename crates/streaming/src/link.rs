@@ -112,6 +112,24 @@ impl Pacer {
     }
 }
 
+/// The instant `timeout` from now, saturating: a timeout too long to add
+/// to the current instant (`Duration::MAX` in an [`RtmpConfig`]) gives
+/// the latest instant that can be represented, within a factor of two,
+/// instead of a panic.
+///
+/// [`RtmpConfig`]: crate::RtmpConfig
+pub(crate) fn deadline_after(timeout: Duration) -> Instant {
+    let now = Instant::now();
+    let mut timeout = timeout;
+    loop {
+        // Ends at the latest with a zero timeout, which always fits.
+        if let Some(deadline) = now.checked_add(timeout) {
+            return deadline;
+        }
+        timeout /= 2;
+    }
+}
+
 /// How long a write may make no progress.
 #[derive(Debug, Clone, Copy)]
 enum WriteLimit {
@@ -153,7 +171,7 @@ impl Write for PacedSocket {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         let (deadline, on_deadline) = match self.limit {
             WriteLimit::Until(deadline) => (deadline, StreamFailure::TimedOut),
-            WriteLimit::Stall(stall) => (Instant::now() + stall, StreamFailure::Stalled),
+            WriteLimit::Stall(stall) => (deadline_after(stall), StreamFailure::Stalled),
         };
         let mut pacer = Pacer::new();
         loop {
@@ -543,6 +561,18 @@ mod tests {
             let error = io_failure(&io::Error::new(kind, "localised text"));
             assert_eq!(error, PublishError::retryable(failure), "{kind:?}");
         }
+    }
+
+    #[test]
+    fn deadlines_saturate_instead_of_overflowing() {
+        let before = Instant::now();
+        let near = deadline_after(Duration::from_secs(5));
+        assert!(near >= before + Duration::from_secs(5));
+        assert!(near <= Instant::now() + Duration::from_secs(5));
+        assert!(deadline_after(Duration::ZERO) <= Instant::now());
+        // Far beyond any session (a century), without a panic.
+        let far = deadline_after(Duration::MAX);
+        assert!(far > Instant::now() + Duration::from_hours(100 * 365 * 24));
     }
 
     #[test]

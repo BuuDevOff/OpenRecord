@@ -32,7 +32,7 @@ use crate::chunk::{ChunkReader, ChunkWriter, Header};
 use crate::endpoint::Endpoint;
 use crate::flv::{self, AudioMetadata, FourCc, Metadata};
 use crate::handshake::{self, HANDSHAKE_SIZE};
-use crate::link::Link;
+use crate::link::{self, Link};
 use crate::message::{
     self, CommandName, ConnectParams, Inbound, StatusCode, StatusLevel, CSID_AUDIO, CSID_COMMAND,
     CSID_CONTROL, CSID_STREAM, CSID_VIDEO,
@@ -261,7 +261,7 @@ impl RtmpConnection {
         abort: &AbortSignal,
     ) -> Result<Self, PublishError> {
         let started_at = Instant::now();
-        let deadline = started_at + config.setup_timeout;
+        let deadline = link::deadline_after(config.setup_timeout);
         debug!(origin = %endpoint.origin(), "rtmp connecting");
         let link = Link::open(&endpoint, tls, config.connect_timeout, abort, deadline)?;
         let mut connection = Self {
@@ -717,7 +717,7 @@ impl PublishConnection for RtmpConnection {
     }
 
     fn finish(mut self: Box<Self>) -> Result<(), PublishError> {
-        let deadline = Instant::now() + self.close_timeout;
+        let deadline = link::deadline_after(self.close_timeout);
         self.link.limit_writes_until(deadline);
         let stream_id = self.stream_id;
         message::fc_unpublish(&mut self.body, self.endpoint.stream_name());

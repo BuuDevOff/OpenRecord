@@ -459,6 +459,27 @@ fn late_fc_publish_errors_are_ignored() {
     assert_eq!(names[names.len() - 2..], ["FCUnpublish", "deleteStream"]);
 }
 
+/// Timeouts too long to add to an instant mean "no limit": setup, live
+/// writes and closing all compute their deadlines without a panic.
+#[test]
+fn unbounded_timeouts_do_not_overflow() {
+    let server = FakeRtmp::start(vec![Behavior::default()]);
+    let transport = RtmpTransport::new(RtmpConfig {
+        connect_timeout: Duration::MAX,
+        setup_timeout: Duration::MAX,
+        stall_timeout: Duration::MAX,
+        close_timeout: Duration::MAX,
+        ..config(TlsTrust::Platform)
+    });
+    let mut connection = connect(&transport, &server, "app").unwrap();
+    connection
+        .send(&video(0, 0, true, annex_b_frame(true, 1_000, 1)))
+        .unwrap();
+    connection.finish().unwrap();
+    let sessions = server.wait_until(WAIT, ended);
+    assert_eq!(sessions[0].media().len(), 2 + 1);
+}
+
 #[test]
 fn rejections_are_fatal() {
     let transport = transport();

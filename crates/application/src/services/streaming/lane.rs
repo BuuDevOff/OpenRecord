@@ -95,7 +95,7 @@ impl Lane {
 
     /// The next packet, waiting at most `timeout`.
     pub(crate) fn next(&self, timeout: Duration) -> Next {
-        let deadline = Instant::now() + timeout;
+        let deadline = Instant::now().checked_add(timeout);
         let mut queue = lock(&self.queue);
         loop {
             if let Some(packet) = queue.pop() {
@@ -108,12 +108,15 @@ impl Lane {
                 return Next::Drained;
             }
             let now = Instant::now();
-            if now >= deadline {
-                return Next::Idle;
-            }
+            let remaining = match deadline {
+                Some(deadline) if now >= deadline => return Next::Idle,
+                Some(deadline) => deadline - now,
+                // A timeout too long to represent: wait in long steps.
+                None => Duration::from_secs(3_600),
+            };
             queue = self
                 .ready
-                .wait_timeout(queue, deadline - now)
+                .wait_timeout(queue, remaining)
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
@@ -301,7 +304,8 @@ mod tests {
         let worker = {
             let lane = Arc::clone(&lane);
             std::thread::spawn(move || {
-                let first = lane.next(Duration::from_secs(10));
+                // A timeout too long to add to an instant must not panic.
+                let first = lane.next(Duration::MAX);
                 let second = lane.next(Duration::from_secs(10));
                 (first, second)
             })
