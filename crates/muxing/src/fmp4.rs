@@ -425,7 +425,7 @@ fn ticks(at: Timestamp, timescale: u32) -> Result<i64, MuxError> {
 }
 
 /// The `av01` visual sample entry with its `av1C` box.
-fn write_av01_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, av1c: &[u8]) {
+pub(crate) fn write_av01_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, av1c: &[u8]) {
     write_box(out, *b"av01", |out| {
         out.extend_from_slice(&[0; 6]);
         out.put_u16(1); // data_reference_index
