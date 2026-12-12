@@ -672,13 +672,21 @@ pub struct OutputCounters {
     pub audio_packets_sent: u64,
     /// Disposable video frames dropped under congestion.
     pub dropped_disposable: u64,
-    /// Video frames dropped with the rest of their group of pictures.
+    /// Video frames dropped with the rest of their group of pictures, or
+    /// while waiting for a keyframe after the queue was cleared.
     pub dropped_gop: u64,
-    /// Packets discarded while the destination was not live.
+    /// Audio packets dropped when the queue was cleared because it held
+    /// too many bytes, or while waiting for the next keyframe after that.
+    /// The congestion policy never drops audio alone.
+    pub dropped_audio: u64,
+    /// Packets discarded while the destination was not live: connecting,
+    /// reconnecting, stopped or failed, waiting for the first keyframe of
+    /// a new connection, or still queued when a connection was lost.
     pub discarded_offline: u64,
     /// Packets refused as invalid (unknown track, time going backwards).
     pub rejected: u64,
-    /// Times the congestion policy started dropping.
+    /// Times the congestion policy started dropping, including each time
+    /// the queue was cleared for holding too many bytes.
     pub congestion_events: u64,
     /// Successful reconnections.
     pub reconnects: u64,
