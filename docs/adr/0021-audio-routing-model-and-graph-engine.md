@@ -403,7 +403,8 @@ Windows 11 Pro 10.0.26300, rustc 1.100.1, AMD Ryzen 7 7800X3D.
   the engine block by block through `ManualDriver`; `apply` concurrent
   with the `openrecord-audio-mixer` thread is not exercised.
 - The desktop wiring was compiled and linted, not run.
-- The editor, the matrix UI and multitrack recording do not exist yet.
+- The editor and the matrix UI do not exist yet. Multitrack recording
+  came later, with ADR-0022.
 
 ## References
 
