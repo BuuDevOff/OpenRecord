@@ -45,8 +45,13 @@ channels; it does not drive the recording pipeline yet.
     file refused and left untouched, percentages above 100 refused.
   - `ui`: the saved appearance is read before the window opens (its
     backdrop is fixed at creation); each change is saved 400 ms after
-    the last one on a background thread, and at quit if a save is
-    pending; a read or save error is shown in the Display tab. The
+    the last one on a background thread, and on this thread when the
+    shell is released with a save pending. In GPUI 0.3.0 (read in
+    `app.rs`), closing the last window drops the shell before
+    `cx.quit()` runs the quit handlers on Windows and Linux, so a quit
+    handler alone would never see the shell; it stays for an explicit
+    quit with the window open. A read or save error is shown in the
+    Display tab. The
     Display tab and the General settings page say whether the settings
     are saved, following `UiServices::preferences_persistence`.
   - `apps/desktop`: wires the file; keeps preferences in memory while a
@@ -60,14 +65,28 @@ channels; it does not drive the recording pipeline yet.
   architecture check (20 crates) and `cargo deny check` clean. CI run
   48997684050 on `0d5c77a`: the 31 storage tests pass on Ubuntu, macOS
   and Windows (counted in the job logs), which is the evidence for 3.4a.
+  CI on `e8a88eb` failed on Ubuntu and macOS, in one test only
+  (`a_failed_write_changes_nothing_in_memory`): with a file in place of
+  the parent directory, Unix fails when the store is opened (not a
+  directory), Windows only when it writes. The test now puts a
+  directory in place of the file, as the destination list's test does,
+  and also checks that the previous appearance is kept.
 - Platforms verified / not verified: Windows 11, my own instance with a
   scratch config directory and the app log: a Light Glass
   `preferences.json` is applied at start (captured) and not rewritten;
   a corrupt file is moved aside to `preferences.json.corrupt-<seconds>`
   with a warning; a version 2 file is refused, left byte-identical, and
-  the session keeps its settings in memory. Not verified: the delayed
-  save after a live change and the save at quit (I sent no input to the
-  window), Linux and macOS beyond CI.
+  the session keeps its settings in memory. With clicks posted to my
+  instance's own window only: from an empty config directory, Light
+  Glass clicked in the Display tab wrote no file within 150 ms and
+  `"theme": "light"` within 1.5 s. After switching to Dark Glass (a
+  first close attempt took 636 ms, too slow to tell the two saves
+  apart), Light Glass was clicked and the window closed 61 ms after the
+  button was released, before the 400 ms delay: the file said
+  `"theme": "light"`, and the next start opened in Light Glass
+  (captured). Not verified: the explicit-quit path with the
+  window open (no menu or shortcut quits the app yet), Linux and macOS
+  beyond CI.
 - Known limitations / blockers: two processes over one preferences file
   are not coordinated (last writer wins); the window's size and position
   are not saved yet.
