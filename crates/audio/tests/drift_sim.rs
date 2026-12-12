@@ -298,6 +298,7 @@ fn rig(scenario: &Scenario) -> Rig {
                 gain: 1.0,
                 muted: false,
             }],
+            graph: None,
         })
         .unwrap();
     Rig {

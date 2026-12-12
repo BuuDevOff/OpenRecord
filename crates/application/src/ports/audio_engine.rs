@@ -8,17 +8,21 @@
 //! [`CapturedAudioFrame`](crate::ports::capture::CapturedAudioFrame)s on
 //! a bounded channel, the input type of the existing audio encode loop.
 //!
-//! The plan is deliberately small today: a set of sources mixed into the
-//! master bus, which feeds track 1. The routing graph (buses, tracks,
-//! pre- and post-fader sends, destination mixes) extends it later
-//! without renaming what is here.
+//! A plan is a set of device sources and a [`GraphPlan`]: input, bus,
+//! track, destination and processing nodes joined by pre- or post-fader
+//! connections (ADR-0021). Application services build it from a
+//! validated routing document; a plan without a graph mixes every source
+//! into a master bus that feeds track 1, as the first engine did.
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use openrecord_domain::ids::AudioTrackId;
+use openrecord_domain::audio_routing::limits::MAX_GAIN;
+use openrecord_domain::audio_routing::{BusId, BusKind, ChannelRoute, ProcessorId, TapPoint};
+use openrecord_domain::ids::{AudioTrackId, DestinationId};
 use openrecord_media_core::ChannelLayout;
 use thiserror::Error;
 
@@ -53,17 +57,23 @@ pub struct SourcePlan {
     pub endpoint: EndpointSelector,
     /// Loopback of a render endpoint or capture of an input endpoint.
     pub mode: StreamMode,
-    /// Linear gain into the master bus (1.0 = unity).
+    /// Linear trim (1.0 = unity), ramped over one block. It is applied
+    /// before the source's input node, so the node's pre-fader sends
+    /// include it. Plans built from a routing document leave it at unity
+    /// and use the input node's fader instead.
     pub gain: f32,
-    /// Whether the source is muted.
+    /// Whether the trim silences the source (pre-fader sends included).
     pub muted: bool,
 }
 
 /// What the engine should mix.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MixPlan {
-    /// Sources mixed into the master bus.
+    /// Device sources. Each one has an input node in the graph.
     pub sources: Vec<SourcePlan>,
+    /// The mix graph. `None`: every source into a stereo master bus that
+    /// feeds track 1 ([`GraphPlan::default_for`]).
+    pub graph: Option<GraphPlan>,
 }
 
 impl MixPlan {
@@ -71,7 +81,7 @@ impl MixPlan {
     pub const MAX_SOURCES: usize = 64;
 
     /// Highest gain a source may have (+24 dB).
-    pub const MAX_GAIN: f32 = 15.848_932;
+    pub const MAX_GAIN: f32 = MAX_GAIN;
 
     /// The default plan: desktop audio from the default render endpoint,
     /// in loopback. It opens no microphone.
@@ -86,13 +96,29 @@ impl MixPlan {
                 gain: 1.0,
                 muted: false,
             }],
+            graph: None,
+        }
+    }
+
+    /// The graph the engine runs: [`Self::graph`], or the default one.
+    #[must_use]
+    pub fn effective_graph(&self) -> Cow<'_, GraphPlan> {
+        match &self.graph {
+            Some(graph) => Cow::Borrowed(graph),
+            None => Cow::Owned(GraphPlan::default_for(&self.sources)),
         }
     }
 
     /// Check the plan before it reaches the engine: unique keys, at most
-    /// [`Self::MAX_SOURCES`], finite gains in `0..=MAX_GAIN`, and an
-    /// endpoint flow that matches the mode.
+    /// [`Self::MAX_SOURCES`], finite gains in `0..=MAX_GAIN`, an endpoint
+    /// flow that matches the mode, and a valid graph
+    /// ([`GraphPlan::validate`]).
     pub fn validate(&self) -> Result<(), AudioEngineError> {
+        self.validate_sources()?;
+        self.effective_graph().validate(&self.sources).map(|_| ())
+    }
+
+    fn validate_sources(&self) -> Result<(), AudioEngineError> {
         if self.sources.len() > Self::MAX_SOURCES {
             return Err(AudioEngineError::InvalidPlan(format!(
                 "{} sources, at most {} are allowed",
@@ -131,14 +157,379 @@ impl MixPlan {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Mix graph (ADR-0021)
+// ---------------------------------------------------------------------------
+
+/// Master bus of a plan without a graph. Routing documents never
+/// allocate identifier 0.
+pub const DEFAULT_MASTER_BUS: BusId = BusId::from_raw(0);
+
+/// Track fed by the master bus in a plan without a graph.
+pub const DEFAULT_TRACK: AudioTrackId = AudioTrackId::from_raw(1);
+
+/// Stable key of a graph node. Between two plans, a node that keeps its
+/// key keeps its fader position, and a connection between two kept
+/// nodes with the same tap point and channel routes keeps its gain
+/// position: only real changes ramp.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum NodeKey {
+    /// The input node of a source.
+    Input(SourceKey),
+    /// A bus.
+    Bus(BusId),
+    /// A track.
+    Track(AudioTrackId),
+    /// The mix of a streaming destination.
+    Destination(DestinationId),
+    /// A processing node.
+    Processor(ProcessorId),
+}
+
+impl fmt::Display for NodeKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Input(key) => write!(f, "input-{}", key.0),
+            Self::Bus(id) => write!(f, "bus-{}", id.get()),
+            Self::Track(id) => write!(f, "track-{}", id.get()),
+            Self::Destination(id) => write!(f, "destination-{}", id.get()),
+            Self::Processor(id) => write!(f, "processor-{}", id.get()),
+        }
+    }
+}
+
+/// What a node does.
+///
+/// Every node sums its connections into its *pre-fader* signal, in its
+/// input layout (an input node takes its source's signal instead). Its
+/// *post-fader* signal is the pre-fader signal times the fader
+/// (`gain`, or silence when `muted`), then the node's own processing.
+#[derive(Debug, Clone, PartialEq)]
+pub enum NodeKind {
+    /// The signal of the source with the same key, after its trim. Its
+    /// layout is stereo.
+    Input,
+    /// A summing bus.
+    Bus(BusKind),
+    /// An output track.
+    Track,
+    /// The mix of a streaming destination.
+    Destination,
+    /// A gain stage: the fader only.
+    Gain,
+    /// Stereo balance in `-1.0..=1.0` after the fader: the quieter side
+    /// is scaled by `1 - |balance|`, the louder side stays at unity.
+    Balance(f32),
+    /// A channel matrix after the fader.
+    ChannelMap {
+        /// Layout of the output.
+        output: ChannelLayout,
+        /// Non-zero coefficients, from input to output channels.
+        routes: Vec<ChannelRoute>,
+    },
+}
+
+/// One node of a [`GraphPlan`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct NodePlan {
+    /// Stable key.
+    pub key: NodeKey,
+    /// What it does.
+    pub kind: NodeKind,
+    /// Layout of the signal it receives.
+    pub layout: ChannelLayout,
+    /// Linear fader gain, in `0..=MAX_GAIN`.
+    pub gain: f32,
+    /// Silences the post-fader signal; pre-fader sends are unaffected.
+    pub muted: bool,
+}
+
+impl NodePlan {
+    /// Layout of the post-fader signal.
+    #[must_use]
+    pub fn output_layout(&self) -> ChannelLayout {
+        match &self.kind {
+            NodeKind::ChannelMap { output, .. } => *output,
+            _ => self.layout,
+        }
+    }
+}
+
+/// One connection of a [`GraphPlan`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConnectionPlan {
+    /// Source node.
+    pub from: NodeKey,
+    /// Destination node; never an input.
+    pub to: NodeKey,
+    /// Signal read from the source node.
+    pub tap: TapPoint,
+    /// Linear gain, in `0..=MAX_GAIN`.
+    pub gain: f32,
+    /// Silences this connection.
+    pub muted: bool,
+    /// Explicit channel routes. `None`: the default conversion between
+    /// the two layouts (ADR-0021).
+    pub map: Option<Vec<ChannelRoute>>,
+}
+
+/// The mix graph of a [`MixPlan`].
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct GraphPlan {
+    /// Nodes, in any order.
+    pub nodes: Vec<NodePlan>,
+    /// Connections, at most one per pair of nodes.
+    pub connections: Vec<ConnectionPlan>,
+}
+
+fn invalid(message: impl Into<String>) -> AudioEngineError {
+    AudioEngineError::InvalidPlan(message.into())
+}
+
+fn is_gain(gain: f32) -> bool {
+    (0.0..=MAX_GAIN).contains(&gain)
+}
+
+fn check_channel_routes(
+    subject: &dyn fmt::Display,
+    routes: &[ChannelRoute],
+    inputs: u8,
+    outputs: u8,
+) -> Result<(), AudioEngineError> {
+    for route in routes {
+        if route.from >= inputs
+            || route.to >= outputs
+            || !route.gain.is_finite()
+            || route.gain.abs() > MAX_GAIN
+        {
+            return Err(invalid(format!(
+                "{subject}: channel route {} -> {} does not fit {inputs} -> {outputs} channels",
+                route.from, route.to
+            )));
+        }
+    }
+    Ok(())
+}
+
+impl GraphPlan {
+    /// Most nodes of a plan: the routing document's nodes plus one per
+    /// destination mix, with room to spare.
+    pub const MAX_NODES: usize = 512;
+
+    /// Most connections of a plan.
+    pub const MAX_CONNECTIONS: usize = 8192;
+
+    /// The graph of a plan without one: each source's input node into a
+    /// stereo master bus ([`DEFAULT_MASTER_BUS`]), the master into track
+    /// 1 ([`DEFAULT_TRACK`]), all post-fader at unity.
+    #[must_use]
+    pub fn default_for(sources: &[SourcePlan]) -> Self {
+        let master = NodeKey::Bus(DEFAULT_MASTER_BUS);
+        let track = NodeKey::Track(DEFAULT_TRACK);
+        let node = |key, kind| NodePlan {
+            key,
+            kind,
+            layout: ChannelLayout::Stereo,
+            gain: 1.0,
+            muted: false,
+        };
+        let connection = |from, to| ConnectionPlan {
+            from,
+            to,
+            tap: TapPoint::PostFader,
+            gain: 1.0,
+            muted: false,
+            map: None,
+        };
+        let mut nodes: Vec<NodePlan> = sources
+            .iter()
+            .map(|s| node(NodeKey::Input(s.key), NodeKind::Input))
+            .collect();
+        nodes.push(node(master, NodeKind::Bus(BusKind::Master)));
+        nodes.push(node(track, NodeKind::Track));
+        let mut connections: Vec<ConnectionPlan> = sources
+            .iter()
+            .map(|s| connection(NodeKey::Input(s.key), master))
+            .collect();
+        connections.push(connection(master, track));
+        Self { nodes, connections }
+    }
+
+    /// The node `key`.
+    #[must_use]
+    pub fn node(&self, key: NodeKey) -> Option<&NodePlan> {
+        self.nodes.iter().find(|n| n.key == key)
+    }
+
+    /// The node a tap reads: [`TapId::Master`] is the Master bus.
+    #[must_use]
+    pub fn tap_node(&self, tap: TapId) -> Option<&NodePlan> {
+        match tap {
+            TapId::Master => self
+                .nodes
+                .iter()
+                .find(|n| n.kind == NodeKind::Bus(BusKind::Master)),
+            TapId::Track(id) => self.node(NodeKey::Track(id)),
+            TapId::Bus(id) => self.node(NodeKey::Bus(id)),
+            TapId::Destination(id) => self.node(NodeKey::Destination(id)),
+        }
+    }
+
+    /// Check the graph and return its node indices in an order where
+    /// every node follows the nodes that feed it (Kahn's algorithm,
+    /// ties in list order). Checked: limits, unique keys, kinds that
+    /// match their keys, stereo input nodes, one input node per source,
+    /// gains, balance, channel routes within the layouts, connections
+    /// between existing nodes (never into an input or a node itself, at
+    /// most one per pair), at most one Master bus, no cycle.
+    pub fn validate(&self, sources: &[SourcePlan]) -> Result<Vec<usize>, AudioEngineError> {
+        if self.nodes.len() > Self::MAX_NODES || self.connections.len() > Self::MAX_CONNECTIONS {
+            return Err(invalid(format!(
+                "{} nodes and {} connections, at most {} and {} are allowed",
+                self.nodes.len(),
+                self.connections.len(),
+                Self::MAX_NODES,
+                Self::MAX_CONNECTIONS
+            )));
+        }
+        let mut index = HashMap::with_capacity(self.nodes.len());
+        let mut masters = 0;
+        for (i, node) in self.nodes.iter().enumerate() {
+            if index.insert(node.key, i).is_some() {
+                return Err(invalid(format!("node {} appears twice", node.key)));
+            }
+            Self::check_node(node)?;
+            if node.kind == NodeKind::Bus(BusKind::Master) {
+                masters += 1;
+            }
+        }
+        if masters > 1 {
+            return Err(invalid("more than one Master bus"));
+        }
+        for source in sources {
+            if !index.contains_key(&NodeKey::Input(source.key)) {
+                return Err(invalid(format!(
+                    "source {} has no input node",
+                    source.key.0
+                )));
+            }
+        }
+        let mut pairs = HashSet::with_capacity(self.connections.len());
+        let mut indegree = vec![0_usize; self.nodes.len()];
+        let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
+        for connection in &self.connections {
+            let subject = format!("connection {} -> {}", connection.from, connection.to);
+            let (Some(&from), Some(&to)) = (index.get(&connection.from), index.get(&connection.to))
+            else {
+                return Err(invalid(format!(
+                    "{subject} joins a node that does not exist"
+                )));
+            };
+            if from == to || matches!(connection.to, NodeKey::Input(_)) {
+                return Err(invalid(format!(
+                    "{subject} feeds an input or the node itself"
+                )));
+            }
+            if !pairs.insert((from, to)) {
+                return Err(invalid(format!("{subject} appears twice")));
+            }
+            if !is_gain(connection.gain) {
+                return Err(invalid(format!("{subject} gain is outside 0..={MAX_GAIN}")));
+            }
+            if let Some(map) = &connection.map {
+                check_channel_routes(
+                    &subject,
+                    map,
+                    self.nodes[from].output_layout().channel_count(),
+                    self.nodes[to].layout.channel_count(),
+                )?;
+            }
+            indegree[to] += 1;
+            outgoing[from].push(to);
+        }
+        let mut ready: VecDeque<usize> = (0..self.nodes.len())
+            .filter(|&n| indegree[n] == 0)
+            .collect();
+        let mut order = Vec::with_capacity(self.nodes.len());
+        while let Some(node) = ready.pop_front() {
+            order.push(node);
+            for &next in &outgoing[node] {
+                indegree[next] -= 1;
+                if indegree[next] == 0 {
+                    ready.push_back(next);
+                }
+            }
+        }
+        if order.len() < self.nodes.len() {
+            let stuck: BTreeSet<NodeKey> = (0..self.nodes.len())
+                .filter(|&n| indegree[n] > 0)
+                .map(|n| self.nodes[n].key)
+                .collect();
+            let names: Vec<String> = stuck.iter().map(ToString::to_string).collect();
+            return Err(invalid(format!(
+                "feedback loop through {}",
+                names.join(", ")
+            )));
+        }
+        Ok(order)
+    }
+
+    fn check_node(node: &NodePlan) -> Result<(), AudioEngineError> {
+        let key = node.key;
+        let matches = matches!(
+            (key, &node.kind),
+            (NodeKey::Input(_), NodeKind::Input)
+                | (NodeKey::Bus(_), NodeKind::Bus(_))
+                | (NodeKey::Track(_), NodeKind::Track)
+                | (NodeKey::Destination(_), NodeKind::Destination)
+                | (
+                    NodeKey::Processor(_),
+                    NodeKind::Gain | NodeKind::Balance(_) | NodeKind::ChannelMap { .. }
+                )
+        );
+        if !matches {
+            return Err(invalid(format!("node {key} has a kind of another key")));
+        }
+        if node.kind == NodeKind::Input && node.layout != ChannelLayout::Stereo {
+            return Err(invalid(format!("input node {key} is not stereo")));
+        }
+        if !is_gain(node.gain) {
+            return Err(invalid(format!(
+                "node {key} gain is outside 0..={MAX_GAIN}"
+            )));
+        }
+        match &node.kind {
+            NodeKind::Balance(balance) => {
+                if !(-1.0..=1.0).contains(balance) || node.layout != ChannelLayout::Stereo {
+                    return Err(invalid(format!(
+                        "balance node {key} needs a stereo input and a balance in -1..=1"
+                    )));
+                }
+            }
+            NodeKind::ChannelMap { output, routes } => check_channel_routes(
+                &key,
+                routes,
+                node.layout.channel_count(),
+                output.channel_count(),
+            )?,
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
 /// A point of the mix that can be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum TapId {
-    /// The master bus.
+    /// The Master bus.
     Master,
-    /// An output track. Today only track 1 exists, fed by the master bus.
+    /// An output track.
     Track(AudioTrackId),
+    /// A bus.
+    Bus(BusId),
+    /// The mix of a streaming destination.
+    Destination(DestinationId),
 }
 
 impl fmt::Display for TapId {
@@ -146,6 +537,8 @@ impl fmt::Display for TapId {
         match self {
             Self::Master => f.write_str("master"),
             Self::Track(id) => write!(f, "track-{}", id.get()),
+            Self::Bus(id) => write!(f, "bus-{}", id.get()),
+            Self::Destination(id) => write!(f, "destination-{}", id.get()),
         }
     }
 }
@@ -166,13 +559,20 @@ impl Default for TapConfig {
 }
 
 /// An open tap. Dropping `frames` closes it.
+///
+/// A tap reads the post-fader signal of its node. Its layout is fixed
+/// when it opens: if a later plan changes the node's layout, the tap
+/// keeps its own (extra channels are dropped, missing ones are silent),
+/// and if the node disappears the tap delivers silence, so a recording
+/// keeps its timeline.
 #[derive(Debug)]
 pub struct AudioTapStream {
     /// The tapped point.
     pub tap: TapId,
     /// Sample rate of the frames ([`ENGINE_SAMPLE_RATE`]).
     pub sample_rate: u32,
-    /// Channel layout of the frames.
+    /// Channel layout of the frames: the node's layout when the tap
+    /// opened.
     pub layout: ChannelLayout,
     /// One frame per engine block, interleaved `f32`, stamped in the
     /// 1/48000 time base on the media clock. Blocks lost to a tap
@@ -180,14 +580,20 @@ pub struct AudioTapStream {
     pub frames: AudioFrameReceiver,
 }
 
-/// What a meter measures.
+/// What a meter measures. Every meter reads a node's post-fader signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum MeterTarget {
-    /// One source, after its gain.
+    /// The input node of a source: after its trim and fader.
     Source(SourceKey),
-    /// The master bus.
+    /// The Master bus.
     Master,
+    /// Another bus.
+    Bus(BusId),
+    /// A track.
+    Track(AudioTrackId),
+    /// The mix of a streaming destination.
+    Destination(DestinationId),
 }
 
 /// Levels of one meter since the previous read.
@@ -334,11 +740,38 @@ pub struct TapMetrics {
     pub filled_blocks: u64,
 }
 
+/// Counters of the mix graph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GraphMetrics {
+    /// Generation of the last graph compiled and sent to the mixer.
+    pub generation_sent: u64,
+    /// Generation of the graph the mixer runs.
+    pub generation_applied: u64,
+    /// First sample (1/48000 time base) rendered with that graph.
+    pub applied_pts: i64,
+    /// Graphs swapped in by the mixer.
+    pub swaps: u64,
+    /// Plans whose changes were all gains and mutes: written to the
+    /// parameter bank without a new graph.
+    pub parameter_updates: u64,
+    /// Nodes of the running graph.
+    pub nodes: u32,
+    /// Connections of the running graph.
+    pub connections: u32,
+    /// Bytes allocated for the running graph (buffers and tables).
+    pub bytes: u64,
+}
+
 /// Snapshot of every engine counter.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct AudioEngineMetrics {
     /// Mixer thread.
     pub mixer: MixerMetrics,
+    /// Mix graph.
+    pub graph: GraphMetrics,
+    /// Bytes the engine allocated before the mixer started: rings,
+    /// source slots (resamplers included), meters and taps.
+    pub preallocated_bytes: u64,
     /// One entry per source of the current plan.
     pub sources: Vec<SourceMetrics>,
     /// One entry per open tap.
@@ -448,5 +881,116 @@ mod tests {
             TapId::Track(AudioTrackId::from_raw(1)).to_string(),
             "track-1"
         );
+        assert_eq!(TapId::Bus(BusId::from_raw(4)).to_string(), "bus-4");
+        assert_eq!(
+            TapId::Destination(DestinationId::from_raw(2)).to_string(),
+            "destination-2"
+        );
+    }
+
+    #[test]
+    fn a_plan_without_graph_runs_the_default_graph() {
+        let plan = MixPlan::desktop_audio();
+        let graph = plan.effective_graph();
+        assert_eq!(graph.nodes.len(), 3);
+        assert_eq!(graph.connections.len(), 2);
+        assert_eq!(
+            graph.tap_node(TapId::Master).map(|n| n.key),
+            Some(NodeKey::Bus(DEFAULT_MASTER_BUS))
+        );
+        assert_eq!(
+            graph.tap_node(TapId::Track(DEFAULT_TRACK)).map(|n| n.key),
+            Some(NodeKey::Track(DEFAULT_TRACK))
+        );
+        let order = graph.validate(&plan.sources).unwrap();
+        let keys: Vec<NodeKey> = order.iter().map(|&i| graph.nodes[i].key).collect();
+        assert_eq!(
+            keys,
+            [
+                NodeKey::Input(SourceKey(1)),
+                NodeKey::Bus(DEFAULT_MASTER_BUS),
+                NodeKey::Track(DEFAULT_TRACK)
+            ]
+        );
+    }
+
+    fn graph_error(plan: &MixPlan) -> String {
+        match plan.validate() {
+            Err(AudioEngineError::InvalidPlan(message)) => message,
+            other => panic!("expected an invalid plan, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn graph_validation_rejects_cycles_and_bad_references() {
+        let base = MixPlan::desktop_audio();
+        let graph = base.effective_graph().into_owned();
+        let master = NodeKey::Bus(DEFAULT_MASTER_BUS);
+        let track = NodeKey::Track(DEFAULT_TRACK);
+        let with = |edit: &dyn Fn(&mut GraphPlan)| {
+            let mut plan = base.clone();
+            let mut graph = graph.clone();
+            edit(&mut graph);
+            plan.graph = Some(graph);
+            plan
+        };
+
+        let looped = with(&|g| {
+            g.connections.push(ConnectionPlan {
+                from: track,
+                to: master,
+                tap: TapPoint::PreFader,
+                gain: 1.0,
+                muted: false,
+                map: None,
+            });
+        });
+        let message = graph_error(&looped);
+        assert!(message.contains("feedback loop"), "{message}");
+        assert!(message.contains("bus-0") && message.contains("track-1"));
+
+        let dangling = with(&|g| g.connections[1].to = NodeKey::Track(AudioTrackId::from_raw(9)));
+        assert!(graph_error(&dangling).contains("does not exist"));
+        let into_input = with(&|g| {
+            g.connections[1].to = NodeKey::Input(SourceKey(1));
+        });
+        assert!(graph_error(&into_input).contains("feeds an input"));
+        let twice = with(&|g| g.connections.push(g.connections[0].clone()));
+        assert!(graph_error(&twice).contains("appears twice"));
+        let no_input = with(&|g| {
+            g.nodes.remove(0);
+            g.connections.remove(0);
+        });
+        assert!(graph_error(&no_input).contains("no input node"));
+        let mono_input = with(&|g| g.nodes[0].layout = ChannelLayout::Mono);
+        assert!(graph_error(&mono_input).contains("not stereo"));
+        let two_masters = with(&|g| {
+            let mut extra = g.nodes[1].clone();
+            extra.key = NodeKey::Bus(BusId::from_raw(50));
+            g.nodes.push(extra);
+        });
+        assert!(graph_error(&two_masters).contains("Master"));
+        let route = with(&|g| {
+            g.connections[1].map = Some(vec![ChannelRoute {
+                from: 2,
+                to: 0,
+                gain: 1.0,
+            }]);
+        });
+        assert!(graph_error(&route).contains("channel route"));
+        let gain = with(&|g| g.connections[0].gain = f32::INFINITY);
+        assert!(graph_error(&gain).contains("gain"));
+        let balance = with(&|g| {
+            g.nodes.push(NodePlan {
+                key: NodeKey::Processor(ProcessorId::from_raw(70)),
+                kind: NodeKind::Balance(2.0),
+                layout: ChannelLayout::Stereo,
+                gain: 1.0,
+                muted: false,
+            });
+        });
+        assert!(graph_error(&balance).contains("balance"));
+        let wrong_kind = with(&|g| g.nodes[2].kind = NodeKind::Destination);
+        assert!(graph_error(&wrong_kind).contains("kind"));
     }
 }

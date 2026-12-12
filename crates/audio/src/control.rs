@@ -24,8 +24,8 @@ use openrecord_application::ports::audio::{
     StreamMode,
 };
 use openrecord_application::ports::audio_engine::{
-    AudioEngineError, AudioEngineMetrics, AudioTapStream, MixPlan, SourceKey, SourceMetrics,
-    SourcePlan, SourceStatus, TapConfig, TapId, TapMetrics, ENGINE_SAMPLE_RATE,
+    AudioEngineError, AudioEngineMetrics, AudioTapStream, GraphMetrics, MixPlan, SourceKey,
+    SourceMetrics, SourcePlan, SourceStatus, TapConfig, TapId, TapMetrics, ENGINE_SAMPLE_RATE,
 };
 use openrecord_domain::ids::AudioTrackId;
 use openrecord_media_core::{ChannelLayout, MediaClock};
@@ -574,6 +574,8 @@ impl ControlCore {
             .collect();
         AudioEngineMetrics {
             mixer: self.mixer.snapshot(),
+            graph: GraphMetrics::default(),
+            preallocated_bytes: 0,
             sources,
             taps,
             device_events: self.device_events,
