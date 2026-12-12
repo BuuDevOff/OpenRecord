@@ -68,6 +68,9 @@ pub const METER_OK: u32 = 0x0034_D399;
 pub const METER_WARN: u32 = 0x00FB_BF24;
 /// Clipping.
 pub const METER_CLIP: u32 = 0x00F8_7171;
+/// Error text on light glass: 6.5:1 on white, where the meter red only
+/// reaches 2.8:1.
+pub const RED_700: u32 = 0x00B9_1C1C;
 
 /// Spacing scale, in logical pixels.
 pub mod spacing {

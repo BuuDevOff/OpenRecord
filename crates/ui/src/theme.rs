@@ -244,6 +244,7 @@ impl ThemeSettings {
                 text: with_alpha(tokens::WHITE, 0.95),
                 text_muted: with_alpha(tokens::INK_300, 1.0),
                 text_faint: with_alpha(tokens::INK_400, 1.0),
+                error_text: with_alpha(tokens::METER_CLIP, 1.0),
                 accent_text: with_alpha(tokens::VIOLET_200, 1.0),
                 track: with_alpha(tokens::WHITE, 0.12),
                 well: with_alpha(tokens::BLACK, 0.30),
@@ -269,6 +270,7 @@ impl ThemeSettings {
                 text: with_alpha(tokens::SLATE_900, 1.0),
                 text_muted: with_alpha(tokens::SLATE_600, 1.0),
                 text_faint: with_alpha(tokens::SLATE_400, 1.0),
+                error_text: with_alpha(tokens::RED_700, 1.0),
                 accent_text: accent,
                 track: with_alpha(tokens::SLATE_900, 0.12),
                 well: with_alpha(tokens::SLATE_900, 0.07),
@@ -351,6 +353,10 @@ pub struct Palette {
     pub text_muted: Hsla,
     /// Captions and placeholders.
     pub text_faint: Hsla,
+    /// Validation errors and invalid field borders. Red is a functional
+    /// signal, never decoration; it keeps WCAG AA contrast (4.5:1) on the
+    /// panels of its theme.
+    pub error_text: Hsla,
     /// Accent-colored text.
     pub accent_text: Hsla,
     /// Meter tracks.
@@ -538,6 +544,77 @@ mod tests {
             assert!(full.specular.a > off.specular.a);
             // A surface always keeps a faint rim, even with the lights off.
             assert!(off.specular.a > 0.0);
+        }
+    }
+
+    /// WCAG 2.x relative luminance of an opaque sRGB color
+    /// (<https://www.w3.org/TR/WCAG22/#dfn-relative-luminance>).
+    fn luminance(color: Hsla) -> f32 {
+        let rgba = Rgba::from(color);
+        let linear = |c: f32| {
+            if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(rgba.r) + 0.7152 * linear(rgba.g) + 0.0722 * linear(rgba.b)
+    }
+
+    /// WCAG 2.x contrast ratio between two opaque colors.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        let (light, dark) = if a > b { (a, b) } else { (b, a) };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    /// The opaque colors text sits on in `theme`: the panel base, the
+    /// raised panel base and the window base.
+    fn opaque_bases(theme: ThemeKind) -> [Hsla; 3] {
+        let base = |hex| tokens::with_alpha(hex, 1.0);
+        match theme {
+            ThemeKind::DarkGlass => [
+                base(tokens::GRAPHITE_800),
+                base(tokens::GRAPHITE_700),
+                base(tokens::GRAPHITE_900),
+            ],
+            ThemeKind::LightGlass => [
+                base(tokens::WHITE),
+                base(tokens::SNOW_100),
+                base(tokens::MIST_100),
+            ],
+        }
+    }
+
+    #[test]
+    fn error_text_keeps_aa_contrast_in_both_themes() {
+        for theme in ThemeKind::ALL {
+            let palette = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            for base in opaque_bases(theme) {
+                let ratio = contrast(palette.error_text, base);
+                assert!(ratio >= 4.5, "{theme:?}: error text at {ratio:.2}:1");
+            }
+        }
+        // The meter red alone would fail on light glass, hence RED_700.
+        let meter_red = tokens::with_alpha(tokens::METER_CLIP, 1.0);
+        assert!(contrast(meter_red, tokens::with_alpha(tokens::WHITE, 1.0)) < 3.0);
+    }
+
+    #[test]
+    fn faint_text_keeps_aa_contrast_on_panels() {
+        for theme in ThemeKind::ALL {
+            let palette = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            let [panel, ..] = opaque_bases(theme);
+            let ratio = contrast(palette.text_faint, panel);
+            assert!(ratio >= 4.5, "{theme:?}: faint text at {ratio:.2}:1");
         }
     }
 
