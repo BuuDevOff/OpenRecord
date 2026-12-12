@@ -10,7 +10,11 @@
 //! The run covers 10,000 blocks (100 s of audio) after warm-up, with two
 //! sources (one at 48 kHz stereo, one resampled from 44.1 kHz 5.1), a
 //! master tap, a gain ramp, and a default-device switch that replaces a
-//! source runtime on the mixer.
+//! source runtime on the mixer. Both device clocks drift (+300 and
+//! −700 ppm) with ±0.5 ms timestamp jitter, so drift estimation and rate
+//! steering run on every block; one device timeline moves by 50 ms
+//! (estimator restart, then a hard resync) and the other goes idle for
+//! a second (re-anchor on resume), all while armed.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -99,6 +103,9 @@ const BLOCKS: u64 = 10_000;
 struct Device {
     stream: FakeStream,
     sim: SimDevice,
+    /// Media time until which the device delivers nothing.
+    idle_until: i64,
+    flag_next: bool,
 }
 
 /// Give every newly started stream a simulated device (control side).
@@ -119,6 +126,11 @@ fn attach_new_streams(
             continue;
         }
         let format = stream.format();
+        let ppm = if format.sample_rate == 48_000 {
+            300.0
+        } else {
+            -700.0
+        };
         devices.push(Device {
             stream: stream.clone(),
             sim: SimDevice::new(
@@ -128,8 +140,58 @@ fn attach_new_streams(
                 now,
                 440.0,
                 0.25,
-            ),
+            )
+            .with_drift_ppm(ppm)
+            .with_jitter(500_000, devices.len() as u64 + 1),
+            idle_until: 0,
+            flag_next: false,
         });
+    }
+}
+
+impl Device {
+    /// Push every packet complete by `now` (device thread).
+    fn deliver(&mut self, now: i64) {
+        if now < self.idle_until {
+            self.flag_next = true;
+            // Nothing renders: the frames are never delivered.
+            while self.sim.next_ready_ns() <= now {
+                let _ = self.sim.next_packet(PacketFlags::NONE);
+            }
+            return;
+        }
+        while self.sim.next_ready_ns() <= now {
+            let flags = if self.flag_next {
+                self.flag_next = false;
+                PacketFlags::DISCONTINUITY
+            } else {
+                PacketFlags::NONE
+            };
+            self.stream.push(self.sim.next_packet(flags));
+        }
+    }
+}
+
+/// Timing disturbances, `step` iterations after warm-up (control side).
+fn disturb(devices: &mut [Device], step: u64, now: i64) {
+    if step == 2000 {
+        // The 48 kHz device's timeline moves 50 ms back: its packets
+        // keep coming, stamped 50 ms earlier than the fitted line.
+        for device in devices
+            .iter_mut()
+            .filter(|d| d.stream.format().sample_rate == 48_000)
+        {
+            device.sim.shift_time(-50_000_000);
+        }
+    }
+    if step == 5000 {
+        // The HDMI loopback renders nothing for a second.
+        for device in devices
+            .iter_mut()
+            .filter(|d| d.stream.format().sample_rate == 44_100)
+        {
+            device.idle_until = now + 1_000_000_000;
+        }
     }
 }
 
@@ -193,6 +255,9 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
             plan.sources[0].gain = 0.5;
             engine.apply(plan.clone()).unwrap();
         }
+        if iteration > warm_up {
+            disturb(&mut devices, iteration - warm_up, clock.now().ticks);
+        }
         if iteration == warm_up + 7000 {
             backend.set_default("hdmi");
         }
@@ -204,11 +269,7 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
         // Device and mixer work, armed.
         arm(measure);
         for device in &mut devices {
-            while device.sim.next_ready_ns() <= now {
-                device
-                    .stream
-                    .push(device.sim.next_packet(PacketFlags::NONE));
-            }
+            device.deliver(now);
         }
         while driver.next_deadline_ns() <= now {
             driver.run_block();
@@ -239,7 +300,8 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
 }
 
 /// The run did real work: every block reached the tap, the default
-/// switch replaced the desktop source, nothing overflowed.
+/// switch replaced the desktop source, the drift paths ran, nothing
+/// overflowed.
 fn check_work(metrics: &AudioEngineMetrics, received: u64, armed_blocks: u64) {
     assert!(
         received >= armed_blocks,
@@ -252,9 +314,25 @@ fn check_work(metrics: &AudioEngineMetrics, received: u64, armed_blocks: u64) {
         .unwrap();
     assert_eq!(desktop.endpoint, Some(AudioEndpointId::new("hdmi")));
     assert_eq!(desktop.reopens, 1);
+    // The moved timeline: one estimator restart, then one hard resync
+    // when the new fit shows the 50 ms phase error.
+    assert_eq!(desktop.resyncs, 1, "{desktop:?}");
+    assert_eq!(desktop.idle_resumes, 0, "{desktop:?}");
+    assert!(desktop.sync.estimator_restarts >= 1, "{desktop:?}");
+    let hdmi = metrics
+        .sources
+        .iter()
+        .find(|s| s.key == SourceKey(2))
+        .unwrap();
+    // The idle second: one re-anchor, not a resync.
+    assert_eq!(hdmi.resyncs, 0, "{hdmi:?}");
+    assert_eq!(hdmi.idle_resumes, 1, "{hdmi:?}");
+    assert!(hdmi.idle_blocks >= 95, "{hdmi:?}");
+    let drift = hdmi.sync.drift_ppm.unwrap();
+    assert!((drift + 700.0).abs() < 10.0, "{hdmi:?}");
     for source in &metrics.sources {
+        assert!(source.sync.corrected, "{source:?}");
         assert_eq!(source.overrun_frames, 0, "{source:?}");
-        assert_eq!(source.resyncs, 0, "{source:?}");
     }
     assert_eq!(metrics.mixer.garbage_leaked, 0);
     assert_eq!(metrics.taps[0].overflow_blocks, 0);
