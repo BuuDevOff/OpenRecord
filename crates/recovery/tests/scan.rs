@@ -17,7 +17,7 @@ use openrecord_application::ports::recovery::{
     RecoveryJournal, RecoveryPort, RecoveryProblem, RecoveryScan, SessionScan, SessionStatus,
     StopReason, TrackKind, UnrecoverableReason,
 };
-use openrecord_recovery::{FileRecovery, JournalHeader, JournalWriter, RecoveryConfig};
+use openrecord_recovery::{crc32, FileRecovery, JournalHeader, JournalWriter, RecoveryConfig};
 use support::{fresh_dir, raw_header, record, record_with, scan, scan_unchanged, End, Recording};
 
 /// 45 frames, a keyframe every 15, 15 fragments of 3 frames (100 ms).
@@ -465,6 +465,37 @@ fn broken_and_newer_journals_are_reported() {
     assert_eq!(newer.fingerprints.media, None);
     assert!(newer.fingerprints.journal.is_some());
     assert_eq!((&newer.recoverable, &newer.problems), (&None, &vec![]));
+}
+
+#[test]
+fn a_newer_journal_with_unknown_fields_and_records_is_left_alone() {
+    // As a future version might write it: an extra field in its header,
+    // then a record of a type this version does not know. It reads as a
+    // newer version only while the header record keeps today's shape
+    // (ADR-0025); otherwise it is corrupt.
+    let dir = fresh_dir("future_journal");
+    let recording = clip("future.mp4", End::Finalized);
+    let line = |json: &str| format!("{json} {:08x}\n", crc32(json.as_bytes())).into_bytes();
+    let journal = [
+        line(
+            "{\"type\":\"header\",\"version\":2,\"session\":9,\"media\":\"future.mp4\",\
+             \"container\":\"fmp4\",\"tracks\":[\"av01\",\"Opus\"]}",
+        ),
+        line("{\"type\":\"segment\",\"index\":1,\"bytes\":4096}"),
+    ]
+    .concat();
+    fs::write(dir.join("future.mp4"), &recording.media).unwrap();
+    fs::write(dir.join("future.mp4.orjournal"), journal).unwrap();
+
+    let found = scan(&dir);
+    let future = session(&found, "future.mp4");
+    assert_eq!(future.status, SessionStatus::NewerVersion { version: 2 });
+    assert_eq!(
+        future.journal_finding,
+        JournalFinding::NewerVersion { version: 2 }
+    );
+    assert_eq!(future.fingerprints.media, None);
+    assert_eq!((&future.recoverable, &future.problems), (&None, &vec![]));
 }
 
 #[test]
