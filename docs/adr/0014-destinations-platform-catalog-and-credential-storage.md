@@ -343,17 +343,20 @@ Run on Windows 11 Pro 10.0.26300 (x86_64-pc-windows-msvc), rustc 1.100.1:
 
 - `cargo test -p openrecord-domain`: catalog invariants (identifiers,
   https sources, URL schemes, plausible limits) and `Protocol::scheme`.
-- `cargo test -p openrecord-application`: 25 service tests over the
+- `cargo test -p openrecord-application`: 28 service tests over the
   in-memory ports, covering validation, ordering, rollback, resolution,
-  isolation, redaction and concurrent adds.
-- `cargo test -p openrecord-storage`: 36 unit tests. They cover atomic
+  isolation, redaction (including a key pasted into the URL), concurrent
+  adds, and key reads under the service lock (a probe store that fails
+  when the lock is removed from `has_stream_key`).
+- `cargo test -p openrecord-storage`: 37 unit tests. They cover atomic
   writes (new file, replace, failure before rename, stale temporary
   names), the config path, the schema, the repository (round trip,
   missing file, corrupt file set aside, newer version refused, duplicate
   identifiers, one open per path, failed write, and 8 threads × 25
-  upserts with nothing lost, which passed 20 runs in a row), and the
-  credential adapter against keyring-core's mock store. The 3 live tests
-  are ignored.
+  upserts with nothing lost, which passed 20 runs in a row), the
+  credential adapter against keyring-core's mock store, and
+  `DestinationService` over the JSON repository (the raw file holds no
+  key). The 3 live tests are ignored.
 - `cargo clippy --workspace --all-targets -- -D warnings` and
   `cargo fmt --all -- --check`; `cargo build -p openrecord-desktop`;
   `cargo deny check` (advisories, bans, licenses, sources ok);
@@ -366,15 +369,27 @@ Run on Windows 11 Pro 10.0.26300 (x86_64-pc-windows-msvc), rustc 1.100.1:
   destination file path and created no file or directory.
 - `cargo test --workspace --no-fail-fast` passes; the live tests of
   every crate stay ignored.
+- In review, the catalog was re-read against the official pages of
+  Twitch (ingest list and broadcasting guidelines), YouTube, Instagram,
+  Kick, Facebook, X, LinkedIn, Steam, Vimeo (protocols and media kit),
+  Dailymotion, Mixcloud, Telegram, Huya, Weibo, Odnoklassniki, TikTok,
+  Restream (servers and SRT), Amazon IVS, Amazon IVS Real-Time,
+  Cloudflare Stream and Owncast on 2026-12-12: every fixed URL and every
+  limit matched the pages (LinkedIn's 30 fps and Twitch's 1080p60 at
+  6000 kbps are the pages' encoder settings rather than stated maximums);
+  the Kick, Steam and Restream notes were corrected.
 
 Not verified:
 
 - The Linux Secret Service and macOS keychain backends were never
-  compiled or run here; CI compiles them.
+  compiled or run here; only CI would compile them, and this branch has
+  not been through CI yet.
 - The live tests in `crates/storage/tests/os_credential_store_live.rs`
-  are ignored and were not run, so no secret was ever written to the
-  real Windows Credential Manager, and its real behaviour (target name,
-  persistence, UTF-16 length limit) is not exercised.
+  are ignored and were not run (no run passed `--ignored`), so the real
+  Windows Credential Manager behaviour (target name, persistence, UTF-16
+  length limit) is not exercised. `cmdkey /list` shows no `OpenRecord`
+  entry; that is consistent with the tests not having run, not a proof,
+  because they delete their entries.
 - Directory sync on Unix; a Windows rename failing while another program
   (antivirus, an editor) holds the file open.
 - Catalog values against live ingests; every catalog fact comes from the
