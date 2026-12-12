@@ -40,6 +40,11 @@ define_id!(
     SourceId
 );
 define_id!(
+    /// Opaque identifier of one item placed in a scene: a source, a nested
+    /// scene or a group.
+    SceneItemId
+);
+define_id!(
     /// Opaque canvas identifier.
     CanvasId
 );
