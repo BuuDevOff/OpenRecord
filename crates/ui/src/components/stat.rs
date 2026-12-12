@@ -16,8 +16,11 @@ pub fn tabular_digits() -> FontFeatures {
     FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
-/// An inline figure: a caption `label` followed by `value`, right-aligned
-/// in a slot `value_width` logical pixels wide.
+/// An inline figure: a caption `label` followed by `value` in a slot
+/// `value_width` logical pixels wide, so the figures after it never move.
+/// The value starts the slot, next to its own label: right-aligned, a
+/// short value such as a dash sat closer to the next figure's label than
+/// to its own.
 pub fn stat(
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
@@ -35,7 +38,6 @@ pub fn stat(
             div()
                 .w(px(value_width))
                 .flex()
-                .justify_end()
                 .whitespace_nowrap()
                 .text_color(palette.text_muted)
                 .font_features(tabular_digits())

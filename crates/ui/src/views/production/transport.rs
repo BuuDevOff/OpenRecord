@@ -15,10 +15,13 @@ use crate::components::{button, ghost_button, glass_panel, stat, ButtonKind};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
-/// Width of a percentage figure in the compact readout.
-const PERCENT_SLOT: f32 = 40.0;
-/// Width of a byte figure in the compact readout.
-const BYTES_SLOT: f32 = 64.0;
+/// Width of a percentage figure in the compact readout. The widest one,
+/// "100 %", measured 29 px in Segoe UI at 11 px; the rest is room for
+/// wider system fonts.
+const PERCENT_SLOT: f32 = 36.0;
+/// Width of a byte figure in the compact readout. The widest one,
+/// "1023 MiB", measured 46 px in Segoe UI at 11 px.
+const BYTES_SLOT: f32 = 56.0;
 /// Diameter of the dot drawn on the Record button.
 const RECORD_DOT: f32 = 8.0;
 
