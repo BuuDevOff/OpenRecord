@@ -199,6 +199,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement OAuth/PKCE where supported, manual stream keys, secure credential storage, token refresh/revocation and redacted logs.
 - [ ] Implement independent destination activation, canvas assignment, codec/bitrate/FPS/audio profile, start/stop and connection status.
 - [ ] Keep all advanced stream configuration and credentials in Settings; production view shows only linked channels, toggles and compact status.
+  - [ ] 9.5a Production Channels panel shows linked channels and go-live switches (done, UI side); compact live status per channel awaits a streaming status port.
 - [ ] Implement local direct fan-out and optional user-configured relay; estimate aggregate upload bandwidth and warn before starting.
 - [ ] Isolate slow or failed destinations, report congestion/dropped frames, preserve healthy outputs and recording.
 - [ ] Implement provider metadata/title/category where official APIs permit; respect platform terms and simultaneous-stream restrictions.
@@ -223,9 +224,11 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 11.3b Icons, tooltips, visible focus rings, measured WCAG AA contrast over busy backdrops.
 - [ ] Make preview dominant; use compact scene/source tree, dockable audio mixer and compact destination list; no recording configuration card in Production.
   - [x] 11.4a Production layout with placeholders: PC 16:9 and Mobile 9:16 canvases, scenes/sources sidebar, destinations and Chat Global panel with labeled sample data, mixer dock with placeholder strips. Nothing is wired to the pipeline.
+  - [x] 11.4b Production workspace: preview-dominant three-column layout (scenes and sources rail, preview stage over a collapsible mixer dock, channels rail with one on-demand drawer); channels listed from the destination repository with platform badge, Offline status and a go-live switch saved through it; "Add a channel" and "Manage" hand off to Settings; honest empty states for scenes, sources, mixer and chat (no sample data, superseding 11.4a's); Chat and Performance drawers and mixer collapse by button or Ctrl+Shift+C/P/M (Cmd on macOS), Esc closes. Verified on Windows 11 at 100 % scale; Linux and macOS not verified.
 - [ ] Implement resizable split panes, detachable windows, saved layouts, hide/collapse panels and fullscreen preview.
 - [ ] Implement bottom transport controls: stream, record, replay, screenshot, timers and compact resource indicators.
   - [x] 11.6a Transport bar layout: Go Live, Record, Replay, Screenshot shown disabled, resource indicators showing "—"; no timers.
+  - [x] 11.6b Transport bar: Go Live, Record, Replay and Screenshot disabled with the missing piece named in a status line and accessible description; virtual camera control driven by its port; compact process CPU, GPU, RAM and VRAM readout opening a Performance panel, sampled once a second only while the tab is shown in a non-minimised window (dashes until a monitor adapter is wired); no timers yet. Verified on Windows 11; Linux and macOS not verified.
 - [ ] Implement Settings categories: general, accounts, destinations, output, recording, recovery, video, audio, hotkeys, advanced, privacy and updates.
   - [x] 11.7a Settings tab listing the twelve categories, each marked not implemented.
 - [ ] Implement Display settings for themes, layout, preview quality, UI scaling and animation preferences.
@@ -244,6 +247,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 13. Performance, reliability and security
 - [ ] Instrument process CPU, RAM, GPU engine utilization, VRAM, encode/render latency, frame drops, audio underruns and network throughput.
+  - [ ] 13.1a UI readout and Performance panel for process and system CPU, GPU busiest engine, memory and VRAM (done, UI side); a ResourceMonitor adapter and encode, render, dropped-frame, underrun and network figures remain.
 - [ ] Implement bounded pools, texture reuse, zero-copy where supported, idle resource release and adaptive preview quality.
 - [ ] Implement opt-in adaptive resource policy; never silently degrade recording quality without configured policy.
 - [ ] Implement graceful shutdown, crash logs with redaction, optional consent-based telemetry (off by default), safe mode and configuration recovery.

@@ -28,6 +28,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   controls, buttons and tab underline; glow defaults to a light 20 %.
   Nothing animates or tracks the pointer. Seen on Windows 11 in Dark
   Glass only.
+- Production workspace: a preview-dominant layout with scenes and
+  sources, a collapsible mixer, a channel list from your destinations
+  with a go-live switch per channel and an "Add a channel" shortcut to
+  Settings, on-demand Chat and Performance drawers (Ctrl+Shift+C and
+  Ctrl+Shift+P, Cmd on macOS; Ctrl+Shift+M collapses the mixer; Esc
+  closes), a transport bar whose disabled controls say what is missing,
+  a virtual camera control driven by its port, and a compact
+  CPU/GPU/RAM/VRAM readout sampled once a second only while the tab is
+  shown. Nothing streams or records yet. Seen on Windows 11 only.
 - Initial repository scaffolding: `README.md`, `TASK.md`, draft `LICENSE`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.

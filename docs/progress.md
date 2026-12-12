@@ -25,10 +25,67 @@ fragments keep reaching the file while the screen is idle, and the
 readable prefix of a cut file can be found. Each fragment can be synced
 to stable storage and recorded in a checksummed recovery journal (no
 startup recovery scanner yet). The desktop app shows the Glass UI shell
-(Windows verified) with placeholder content; it does not drive the
-recording pipeline yet.
+(Windows verified) with a Production workspace that lists the configured
+channels; it does not drive the recording pipeline yet.
 
 ## Entries
+
+### 2026-12-12 — Production workspace redesign (track/production-ui)
+
+- Task / milestone: `TASK.md` §11 (11.4b and 11.6b checked), with
+  partial progress on §9 item 5 (9.5a) and §13 item 1 (13.1a, UI side).
+  No parent box is checked on this evidence.
+- Implementation: `crates/ui` only. The Production tab is a
+  preview-dominant workspace: a 232 px left rail (Scenes, Sources), the
+  preview stage sized with `container_query` (empty PC 16:9 and Mobile
+  9:16 wells, no invented resolution) over a collapsible mixer dock, a
+  296 px right rail (Channels plus one on-demand drawer, Chat or
+  Performance) and a 60 px transport bar. Channels come from
+  `UiServices.destinations`, each with a platform badge (a neutral "?"
+  for unknown platforms), "Offline · platform · protocol" and a go-live
+  switch saved through `upsert` on the background executor. Saves are
+  single-flight per channel; a failed save puts the switch back and is
+  reported; reload answers older than a save are dropped. With no
+  channel, "Add a channel" (and "Manage") emit
+  `ProductionEvent::OpenDestinationSettings`; the shell's only change is
+  to switch to Settings on it. Go Live, Record, Replay and Screenshot
+  stay disabled and name what is missing in a status line (58-character
+  budget, unit-tested) and in accessible descriptions. The virtual
+  camera control is driven by its port; status refreshes older than a
+  start or stop are dropped. A compact CPU/GPU/RAM/VRAM readout opens
+  the Performance panel; one 1 Hz sampler runs on the background
+  executor, gated by a pure `SamplerGate`, only while the tab is shown
+  and the window is not minimised. Shortcuts: Ctrl+Shift+C/P/M (Cmd on
+  macOS) and Esc in the "Production" key context. New components: quiet
+  button, status dot and pill, stat and stat row, empty state. A
+  debug-only `OPENRECORD_UI_DEMO` switch seeds sample channels for
+  captures.
+- Tests and actual results (at `afad9dc`): `cargo test --workspace` 211
+  passed, 0 failed, 3 ignored (openrecord-ui 77); `cargo clippy
+  --workspace --all-targets -- -D warnings` clean, also with debug
+  assertions off; `cargo fmt --all -- --check` clean; architecture check
+  passed (18 crates). Cargo files unchanged, so cargo-deny was not rerun.
+- Platforms verified / not verified: Windows 11 (RTX 3090 Ti), 100 %
+  scale. PrintWindow captures of the app's own window at 1440x900 and
+  1280x720 in Dark and Light Glass with pixel measurements (12 px gaps,
+  44 px rows 4 px apart, one text baseline per row). Runtime log of the
+  sampler: after a tab switch at most one more sample within 1 s and a
+  stop within 2 s; minimising stops it at the next tick; restoring
+  restarts it. Contrast computed from the palette (every text role at
+  least 4.5:1), not measured over busy backdrops. Not verified: Linux,
+  macOS, the Ctrl+Shift shortcuts with a real keyboard, changing live
+  figures (no monitor adapter yet, only dashes), camera
+  Ready/Running/NotInstalled on screen, live channel statuses, a fully
+  covered window, other DPI scales, screen readers.
+- Benchmark evidence (if applicable): not applicable.
+- Known limitations / blockers: "Add a channel" opens the Settings tab
+  but not yet the Destinations category (needs `SettingsView::select`
+  from the Settings track). Channel status is always Offline (no
+  streaming status port). Switches write the in-memory repository, so
+  nothing persists yet, and they upsert the whole record. Port-supplied
+  reasons may be cut off at 1280x720.
+- Commit / PR: `b6dba63` to `afad9dc` (17 commits), fast-forwarded into
+  `main`, and this entry's commit.
 
 ### 2026-12-12 — Glass UI refresh: graphite, blur intensity, lit controls
 
