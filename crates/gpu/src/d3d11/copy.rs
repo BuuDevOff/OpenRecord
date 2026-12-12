@@ -4,7 +4,23 @@ use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::{ID3D11Texture2D, D3D11_BOX, D3D11_TEXTURE2D_DESC};
 
 use super::context::ContextGuard;
+use super::device::D3d11Device;
 use crate::GpuError;
+
+/// [`GpuError::WrongDevice`] unless `texture` was made by `device`.
+pub(crate) fn check_owner(device: &D3d11Device, texture: &ID3D11Texture2D) -> Result<(), GpuError> {
+    // SAFETY: GetDevice only returns the creating device, with a reference.
+    let owner = unsafe { texture.GetDevice() }
+        .map_err(|e| device.error("ID3D11DeviceChild::GetDevice", &e))?;
+    if owner.as_raw() == device.device().as_raw() {
+        Ok(())
+    } else {
+        Err(GpuError::WrongDevice(format!(
+            "a texture of another Direct3D 11 device than {}",
+            device.id()
+        )))
+    }
+}
 
 /// [`GpuError::WrongDevice`] unless `texture` was made by the guard's
 /// device.
@@ -12,17 +28,7 @@ pub(crate) fn check_device(
     guard: &ContextGuard<'_>,
     texture: &ID3D11Texture2D,
 ) -> Result<(), GpuError> {
-    // SAFETY: GetDevice only returns the creating device, with a reference.
-    let owner = unsafe { texture.GetDevice() }
-        .map_err(|e| guard.device().error("ID3D11DeviceChild::GetDevice", &e))?;
-    if owner.as_raw() == guard.device().device().as_raw() {
-        Ok(())
-    } else {
-        Err(GpuError::WrongDevice(format!(
-            "a texture of another Direct3D 11 device than {}",
-            guard.device().id()
-        )))
-    }
+    check_owner(guard.device(), texture)
 }
 
 /// The description of `texture`.

@@ -31,7 +31,7 @@ pub fn upload_image(
         0,
     )?;
     write_texture(guard, &texture, data, stride)?;
-    Ok(PooledTexture::standalone(device, texture))
+    PooledTexture::standalone(device, texture)
 }
 
 fn image_format(

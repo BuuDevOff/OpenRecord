@@ -13,6 +13,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_R8G8B8A8_UNORM,
 };
 
+use super::copy::check_owner;
 use super::device::{D3d11Device, DeviceId};
 use super::BACKEND;
 use crate::GpuError;
@@ -311,13 +312,16 @@ impl fmt::Debug for PooledTexture {
 }
 
 impl PooledTexture {
-    /// Wrap a texture made outside any pool, such as a test pattern or a
-    /// still image. It is released when the last clone of its handle drops.
-    pub fn standalone(device: &D3d11Device, texture: ID3D11Texture2D) -> Self {
+    /// Wrap a texture of `device` made outside any pool, such as a test
+    /// pattern or a still image. It is released when the last clone of its
+    /// handle drops. [`GpuError::WrongDevice`] when another device made it:
+    /// the recorded device is what every later check trusts.
+    pub fn standalone(device: &D3d11Device, texture: ID3D11Texture2D) -> Result<Self, GpuError> {
+        check_owner(device, &texture)?;
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         // SAFETY: `desc` is a valid out-parameter for the description.
         unsafe { texture.GetDesc(&raw mut desc) };
-        Self {
+        Ok(Self {
             texture,
             device: device.id(),
             width: desc.Width,
@@ -325,7 +329,7 @@ impl PooledTexture {
             format: desc.Format,
             generation: 0,
             pool: Weak::new(),
-        }
+        })
     }
 
     /// The texture. Read it only while holding the device's context guard,

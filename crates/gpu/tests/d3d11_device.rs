@@ -70,7 +70,7 @@ fn upload(device: &D3d11Device, width: u32, height: u32, seed: u32) -> PooledTex
     let guard = device.lock_context();
     write_texture(&guard, &texture, &pattern(width, height, seed), width * 4).expect("upload");
     drop(guard);
-    PooledTexture::standalone(device, texture)
+    PooledTexture::standalone(device, texture).expect("a texture of this device")
 }
 
 fn assert_holds_pattern(device: &D3d11Device, texture: &PooledTexture, seed: u32) {
@@ -403,6 +403,19 @@ fn the_gpu_timer_measures_submitted_work() {
         timer.end(&guard, second).unwrap();
         assert_eq!(timer.wait_all(&guard).unwrap().len(), 2);
     }
+}
+
+#[test]
+fn a_standalone_texture_must_belong_to_its_device() {
+    let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
+    let other = D3d11Device::create(AdapterPreference::Warp).unwrap();
+    let texture = other
+        .create_texture(8, 8, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 0)
+        .unwrap();
+    let error = PooledTexture::standalone(&device, texture.clone()).unwrap_err();
+    assert!(matches!(error, GpuError::WrongDevice(_)), "{error:?}");
+    let wrapped = PooledTexture::standalone(&other, texture).unwrap();
+    assert_eq!(wrapped.device_id(), other.id());
 }
 
 #[test]
