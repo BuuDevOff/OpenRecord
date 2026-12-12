@@ -18,8 +18,10 @@ pub enum ColorPrimaries {
 /// Transfer function (opto-electronic transfer function family).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TransferFunction {
-    /// BT.709 / sRGB curve, applied to SDR footage.
+    /// BT.709 curve, applied to SDR video.
     Bt709,
+    /// IEC 61966-2-1 sRGB curve, used by desktop and window content.
+    Srgb,
     /// SMPTE ST 2084 Perceptual Quantizer, used by HDR10.
     SmpteSt2084,
     /// Hybrid Log-Gamma (BT.2100 HLG).
@@ -70,6 +72,15 @@ impl ColorSpace {
         transfer: TransferFunction::Bt709,
         matrix: MatrixCoefficients::Bt709,
         range: ColorRange::Limited,
+    };
+
+    /// Desktop content as captured from a compositor: sRGB, RGB (identity
+    /// matrix), full range.
+    pub const SRGB: Self = Self {
+        primaries: ColorPrimaries::Bt709,
+        transfer: TransferFunction::Srgb,
+        matrix: MatrixCoefficients::Identity,
+        range: ColorRange::Full,
     };
 
     /// HDR10 description: BT.2020 primaries, PQ transfer, limited range.
