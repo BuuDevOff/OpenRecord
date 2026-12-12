@@ -47,6 +47,7 @@ const PLATFORM_MARKS: &[PlatformMark] = &[
     mark!("odnoklassniki", 0x00EE_8208),
     mark!("sinaweibo", 0x00E6_162D),
     mark!("steam", 0x0000_0000),
+    mark!("telegram", 0x0026_A5E4),
     mark!("tiktok", 0x0000_0000),
     mark!("twitch", 0x0091_46FF),
     mark!("vimeo", 0x001A_B7EA),

@@ -1,0 +1,64 @@
+[package]
+name = "openrecord-virtual-camera-source"
+description = "Windows camera media source DLL that the Camera Frame Server loads to show Open Record as a webcam (ADR-0016)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# The DLL registered for the camera. The rlib only lets Cargo build the
+# crate like any other; nothing links it.
+crate-type = ["cdylib", "rlib"]
+# The unit-test binary would import mfplat.dll at load time and fail to
+# start where Media Foundation is absent. The DLL is tested in-process by
+# tests/in_process.rs instead, which skips cleanly in that case. The
+# platform-free logic lives in openrecord-virtual-camera's shared module
+# and is unit-tested there.
+test = false
+doctest = false
+
+[target.'cfg(windows)'.dependencies]
+# Official Microsoft bindings (MIT OR Apache-2.0), already in Cargo.lock.
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Memory",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }
+# `#[implement]` expands to `::windows_core` paths.
+windows-core = "0.101"
+
+[target.'cfg(windows)'.dev-dependencies]
+# The test drives the DLL with the app's own ring writer. Dev-dependencies
+# are exempt from the layer rules (ADR-0002); the DLL itself never links
+# the adapter.
+openrecord-virtual-camera.workspace = true
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Media_KernelStreaming",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Performance",
+    "Win32_System_Threading",
+    "Win32_System_Variant",
+] }
+
+[lints]
+workspace = true

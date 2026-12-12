@@ -9,6 +9,7 @@ pub mod encoding;
 pub mod muxing;
 pub mod platform;
 pub mod plugins;
+pub mod preferences;
 pub mod recovery;
 pub mod resources;
 pub mod storage;

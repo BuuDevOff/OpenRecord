@@ -1,7 +1,7 @@
 //! Display tab: theme and glass settings, applied live (TASK.md 11.2, 11.8).
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, BoxShadow, Context, Div,
+    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App, BoxShadow, Context, Div,
     ElementId, FontWeight, SharedString,
 };
 
@@ -9,6 +9,7 @@ use super::shell::Shell;
 use crate::components::{
     glass_panel, rim, section_header, segmented, sheen, slider, toggle, OnChange,
 };
+use crate::services::{Persistence, UiServices};
 use crate::theme::{BlurMaterial, Palette, ThemeKind, ThemeSettings};
 use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
 
@@ -41,10 +42,17 @@ pub fn render(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) -> 
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Display"),
                 )
-                .child(div().text_color(palette.text_muted).child(
-                    "Changes apply live. They are kept in memory until the storage \
-                     adapter can persist them.",
-                )),
+                .child(
+                    div()
+                        .text_color(palette.text_muted)
+                        .child(saving_note(preferences_persistence(cx))),
+                )
+                .children(shell.preferences_error().map(|error| {
+                    div()
+                        .id("display-preferences-error")
+                        .text_color(palette.error_text)
+                        .child(SharedString::from(error.to_owned()))
+                })),
         )
         .child(
             glass_panel(palette)
@@ -53,6 +61,28 @@ pub fn render(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) -> 
         )
         .child(glass_section(shell, palette, cx))
         .into_any_element()
+}
+
+/// Where the composition root keeps the appearance settings.
+pub(super) fn preferences_persistence(cx: &App) -> Persistence {
+    cx.try_global::<UiServices>()
+        .map_or(Persistence::Memory, |services| {
+            services.preferences_persistence
+        })
+}
+
+/// What happens to the settings once changed, said under the title and on
+/// the General settings page.
+pub(super) fn saving_note(persistence: Persistence) -> &'static str {
+    match persistence {
+        Persistence::Saved => {
+            "Changes apply live and are saved for the next time Open Record starts."
+        }
+        Persistence::Memory => {
+            "Changes apply live. In this session they are kept in memory and return to \
+             their defaults when Open Record closes."
+        }
+    }
 }
 
 /// The glass settings: opacity, blur, glow and the opaque fallback.

@@ -23,6 +23,7 @@ supersede an earlier one; we never edit history.
 | [0013](0013-durable-checkpoints-and-recovery-journal.md) | Durable checkpoints and the recovery journal | accepted |
 | [0014](0014-destinations-platform-catalog-and-credential-storage.md) | Destinations, platform catalog and credential storage | accepted |
 | [0015](0015-resource-monitoring.md) | Resource monitoring with the operating system's own counters | accepted |
+| [0016](0016-virtual-camera.md) | Virtual camera through the OS camera frameworks and a shared frame ring | proposed |
 
 ## Writing a new ADR
 

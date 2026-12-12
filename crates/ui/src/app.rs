@@ -15,8 +15,15 @@ use crate::views::Shell;
 /// the ports the views call, wired by the composition root.
 pub fn run(services: UiServices) {
     application().with_assets(Assets).run(move |cx: &mut App| {
+        // The saved appearance, read before the window opens: its
+        // background material is fixed at creation.
+        let saved = services.preferences.appearance();
         cx.set_global(services);
-        let settings = ThemeSettings::default();
+        let (settings, load_error) = match saved {
+            Ok(Some(saved)) => (ThemeSettings::from_preferences(saved), None),
+            Ok(None) => (ThemeSettings::default(), None),
+            Err(error) => (ThemeSettings::default(), Some(error.to_string())),
+        };
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -30,7 +37,16 @@ pub fn run(services: UiServices) {
         };
 
         cx.open_window(options, move |_, cx| {
-            cx.new(move |cx| Shell::new(settings, cx))
+            cx.new(move |cx| {
+                let mut shell = Shell::new(settings, cx);
+                if let Some(error) = load_error {
+                    shell.report_preferences_error(format!(
+                        "Open Record could not read your saved display settings, so it \
+                         uses the defaults: {error}."
+                    ));
+                }
+                shell
+            })
         })
         .detach_and_log_err(cx);
 

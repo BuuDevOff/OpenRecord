@@ -88,7 +88,8 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement capability detection and graceful fallback for unsupported GPU, OS version, capture or transparency features.
 - [ ] Implement native file dialogs, clipboard, notifications, shortcuts, DPI scaling, multi-monitor, accessibility and window lifecycle.
 - [ ] Implement versioned settings, atomic writes, migrations, backup and reset; use OS credential stores for secrets.
-  - [ ] 3.4a Versioned (v1), atomically written destination list in the per-user local config directory, with corrupt-file set-aside, newer-version refusal and one open per path (ADR-0014). Unit-tested on Windows; the Unix paths are not compiled locally.
+  - [x] 3.4a Versioned (v1), atomically written destination list in the per-user local config directory, with corrupt-file set-aside, newer-version refusal and one open per path (ADR-0014). Unit-tested on Windows locally; the 31 storage tests also pass on Ubuntu and macOS in CI (run 48997684050 on `0d5c77a`).
+  - [x] 3.4b Versioned (v1), atomically written preferences file (`preferences.json`, the Display tab's appearance) with the same corrupt-file set-aside and newer-version refusal; read before the window opens, saved on a background thread 400 ms after the last change, and when the window closes (or the app quits) with a save pending; in memory while a debug UI variable is set. Unit-tested (the store tests on Ubuntu, macOS and Windows in CI); in the running app on Windows: loading, a corrupt file, a newer file, the delayed save, the save on a close 61 ms after the change, and the restore at the next start.
 - [ ] Implement localization infrastructure (English/French initially), keyboard navigation, screen-reader support where backend permits, reduced motion and high contrast.
 
 ## 4. Capture and GPU pipeline
@@ -179,6 +180,14 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Verify files with ffprobe and playback/decode tests, including seeking, duration, A/V sync and metadata.
   - [x] 7.8a ffprobe decode check required on the Linux CI runner: codec, size, frame rate, every frame decoded, duration (ADR-0010).
   - [ ] 7.8b Seeking, A/V sync, metadata and playback tests.
+- [ ] Virtual camera output: the program output exposed as a webcam other applications can open (owner request, 2026-12-12; ADR-0016).
+  - [x] 7.9a Frame ring protocol v1 between the app and the camera source: a seqlock over shared memory, reader and writer heartbeats, a format request and a security descriptor builder. Evidence: ring, feed and security unit tests; in-process, Windows accepts the production SDDL, a listed user opens the ring and an unlisted SID is denied (same session only).
+  - [x] 7.9b Windows media source DLL (class factory, IMFActivate, IMFMediaSourceEx, IKsControl, IMFGetService, IMFMediaStream2, 12 media types, pacing thread, Stop/Shutdown, DllCanUnloadNow), verified in-process only: the test loads the DLL and drives it without registration.
+  - [x] 7.9c App-side Windows backend with honest status (Unsupported, NotInstalled, Ready, Running), a non-blocking status read, start and stop through a control thread (Session lifetime, CurrentUser access), and BGRA/RGBA/NV12/I420 to NV12/YUY2 conversion; tested with fakes. A real MFCreateVirtualCamera call has never been made; this machine reports NotInstalled.
+  - [ ] 7.9d Owner installation (install.ps1 as administrator) and verification that Frame Server loads the DLL and the camera appears in applications (Camera app, Teams, browsers), per the ADR-0016 owner's test plan.
+  - [ ] 7.9e Linux v4l2loopback backend: the code exists, compiled on CI only, never run against a device.
+  - [ ] 7.9f macOS virtual camera (Camera Extension; needs an app bundle, entitlements and signing).
+  - [ ] 7.9g Feed the virtual camera from the program output once the scene compositor is wired.
 
 ## 8. Recording and Smart Recovery
 - [ ] Implement recording start/pause/resume/stop, configurable naming, output directory, file splitting and independent canvas/track selection.
@@ -196,12 +205,13 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 9. Multistream and accounts
 - [ ] Implement destination registry for Twitch, YouTube, TikTok, Instagram, Kick and custom endpoints; add provider capability matrix and eligibility restrictions.
-  - [x] 9.1a Platform catalog: 23 platforms plus a custom server, every field taken from official pages read 2026-12-12, with ingest endpoints, auth method, limits, orientation and restrictions (ADR-0014). Evidence: catalog invariant tests, 21 entries re-read against their official pages in review. Brand marks from Simple Icons (CC0) for 15 of them in the UI badges.
+  - [x] 9.1a Platform catalog: 23 platforms plus a custom server, every field taken from official pages read 2026-12-12, with ingest endpoints, auth method, limits, orientation and restrictions (ADR-0014). Evidence: catalog invariant tests, 21 entries re-read against their official pages in review. Brand marks from Simple Icons (CC0) for 16 of them in the UI badges (Telegram added on the owner's approval).
   - [ ] 9.1b DestinationService: catalog-based validation, key ordering (store, then save with rollback; delete secrets before the destination), stream-start resolution, key reads under one lock (ADR-0014). 27 service tests pass; the Settings editor does not call it yet.
 - [ ] Implement RTMP/RTMPS, SRT and WHIP where applicable; validate TLS and reconnect with bounded exponential backoff.
 - [ ] Implement OAuth/PKCE where supported, manual stream keys, secure credential storage, token refresh/revocation and redacted logs.
   - [ ] 9.3a Manual stream keys in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service through keyring-core) with fixed redacted errors (ADR-0014). Mock-store tests pass; the live OS-store tests have not been run.
   - [ ] 9.3b SRT passphrase credential kind; until then SRT destinations that need a passphrase (Restream, Amazon IVS) cannot connect.
+  - [x] 9.3c Manual stream key entry in Settings: masked, never logged or copied, written only through the credential store port (the OS store on `main`, whose live write is covered by 9.3a).
 - [ ] Implement independent destination activation, canvas assignment, codec/bitrate/FPS/audio profile, start/stop and connection status.
 - [ ] Keep all advanced stream configuration and credentials in Settings; production view shows only linked channels, toggles and compact status.
   - [ ] 9.5a Production Channels panel shows linked channels and go-live switches (done, UI side); compact live status per channel awaits a streaming status port.
@@ -227,6 +237,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement design tokens, reusable components, typography, compact spacing, icons, tooltips, focus and accessible contrast.
   - [x] 11.3a Tokens (palette, spacing, radii, type scale) and components: glass panel, section header, primary/secondary button, toggle, segmented control, slider (pointer and keyboard), tab bar.
   - [ ] 11.3b Icons, tooltips, visible focus rings, measured WCAG AA contrast over busy backdrops.
+  - [x] 11.3c Single-line text field component: grapheme-aware caret and deletion (UAX #29 via unicode-segmentation), per-OS editing keys, IME through EntityInputHandler, and a masked secret mode (bullets, Show/Hide, hidden again on blur, no copy or cut, redacted Debug, wiped on close). Unit-tested; IME, macOS and Linux keys and screen readers not verified.
 - [ ] Make preview dominant; use compact scene/source tree, dockable audio mixer and compact destination list; no recording configuration card in Production.
   - [x] 11.4a Production layout with placeholders: PC 16:9 and Mobile 9:16 canvases, scenes/sources sidebar, destinations and Chat Global panel with labeled sample data, mixer dock with placeholder strips. Nothing is wired to the pipeline.
   - [x] 11.4b Production workspace: preview-dominant three-column layout (scenes and sources rail, preview stage over a collapsible mixer dock, channels rail with one on-demand drawer); channels listed from the destination repository with platform badge, Offline status and a go-live switch saved through it; "Add a channel" and "Manage" hand off to Settings; honest empty states for scenes, sources, mixer and chat (no sample data, superseding 11.4a's); Chat and Performance drawers and mixer collapse by button or Ctrl+Shift+C/P/M (Cmd on macOS), Esc closes. Verified on Windows 11 at 100 % scale; Linux and macOS not verified.
@@ -236,6 +247,10 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 11.6b Transport bar: Go Live, Record, Replay and Screenshot disabled with the missing piece named in a status line and accessible description; virtual camera control driven by its port; compact process CPU, GPU, RAM and VRAM readout opening a Performance panel, sampled once a second only while the tab is shown in a non-minimised window (dashes until a monitor adapter is wired); no timers yet. Verified on Windows 11; Linux and macOS not verified.
 - [ ] Implement Settings categories: general, accounts, destinations, output, recording, recovery, video, audio, hotkeys, advanced, privacy and updates.
   - [x] 11.7a Settings tab listing the twelve categories, each marked not implemented.
+  - [x] 11.7b Settings rail with the twelve categories (keyboard: Up/Down/Home/End), `select()`/`leave()` for the shell, and pages that state what this build does for categories without settings, with no pretend controls.
+  - [x] 11.7c Destinations page: list with platform badge, protocol and server, an on/off switch, edit, and removal confirmed inline; a two-step add flow (searchable, category-filtered platform picker over the real catalog; form with protocol, server choice, validated address and masked key); writes through the destination repository (`destinations.json`) and the credential store with rollback. Seen on screen with the real catalog (picker and Twitch form); live keyboard activation, IME and a real OS-store write not verified.
+  - [x] 11.7d Accounts page listing the platforms that offer sign-in, with Connect disabled and the reason shown; "Use a stream key" opens the Destinations form.
+  - [ ] 11.7e Shell integration: done for `select(Destinations)` from Production, `leave()` when the Settings tab is hidden, and a debug start hook (`OPENRECORD_UI_START`); the appearance settings are persisted (3.4b); routing writes through `DestinationService` (9.1b) and off the UI thread remains.
 - [ ] Implement Display settings for themes, layout, preview quality, UI scaling and animation preferences.
   - [x] 11.8a Display tab: theme, window opacity, background blur, glow intensity and opaque mode, applied live to the running window.
 - [ ] Implement Marketplace browsing, search, categories, installed plugins, permissions, updates and uninstall.

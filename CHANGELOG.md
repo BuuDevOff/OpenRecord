@@ -49,6 +49,23 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   percentage and this process's dedicated video memory, shown in the
   Production readout and Performance panel. Verified on Windows; Linux
   and macOS run on CI only.
+- Display settings (theme, opacity, blur, material, light, glow, opaque
+  mode) are saved in `preferences.json` and restored at the next start;
+  a corrupt file is set aside and a newer one is never overwritten.
+- Settings tab with twelve category pages: add, edit, switch on or off
+  and remove streaming destinations through a searchable platform picker
+  and a validated form whose stream key field stays masked and never
+  copies to the clipboard; an Accounts page listing sign-in platforms
+  with Connect disabled until sign-in exists; other categories state
+  what this build does. "Add a channel" in Production opens it on
+  Destinations. Verified on Windows 11 only.
+- Virtual camera preview (Windows 11, ADR-0016): Open Record can appear
+  as a webcam through a Media Foundation session camera fed by a camera
+  source DLL over a secured shared-memory ring, with install, uninstall
+  and status scripts in `tools/virtual-camera`. It needs a one-time
+  administrator install and has not yet run under the Windows camera
+  service; nothing feeds it until the scene compositor is wired. A Linux
+  v4l2loopback writer is included but untested.
 - Initial repository scaffolding: `README.md`, `TASK.md`, draft `LICENSE`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.

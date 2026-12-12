@@ -1,0 +1,41 @@
+[package]
+name = "openrecord-virtual-camera"
+description = "Virtual camera adapters: Media Foundation on Windows 11, v4l2loopback on Linux (ADR-0016)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+openrecord-application.workspace = true
+openrecord-media-core.workspace = true
+crossbeam-channel.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Official Microsoft bindings (MIT OR Apache-2.0), already used by the
+# capture adapter. Media Foundation functions are resolved at run time
+# (see src/windows/system.rs), so these features add no load-time import
+# of mfplat.dll or mfsensorgroup.dll to the binaries that link this crate.
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Media_MediaFoundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_System_Com",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Performance",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# MIT OR Apache-2.0. Only the ioctl call of src/linux.rs uses it.
+libc = "0.2"
+
+[lints]
+workspace = true

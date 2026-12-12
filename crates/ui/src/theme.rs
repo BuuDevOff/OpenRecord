@@ -3,10 +3,13 @@
 //!
 //! [`ThemeSettings`] is what the Display tab edits. It resolves into a
 //! [`Palette`] for the views and a [`WindowBackgroundAppearance`] for the
-//! window. Settings live in memory for now: persisting them belongs to the
-//! storage adapter, which does not exist yet.
+//! window, and is kept through the preferences port as
+//! [`AppearancePreferences`].
 
 use gpui::{Global, Hsla, Pixels, Rgba, WindowBackgroundAppearance};
+use openrecord_application::ports::preferences::{
+    AppearancePreferences, AppearanceTheme, BackdropMaterial,
+};
 
 use crate::tokens::{self, with_alpha};
 
@@ -134,6 +137,48 @@ impl Default for ThemeSettings {
     }
 }
 
+impl ThemeSettings {
+    /// The settings `saved` describes. Percentages above 100 are clamped.
+    #[must_use]
+    pub fn from_preferences(saved: AppearancePreferences) -> Self {
+        Self {
+            theme: match saved.theme {
+                AppearanceTheme::Dark => ThemeKind::DarkGlass,
+                AppearanceTheme::Light => ThemeKind::LightGlass,
+            },
+            window_opacity: Percent::new(saved.window_opacity),
+            blur: Percent::new(saved.blur),
+            material: match saved.material {
+                BackdropMaterial::Acrylic => BlurMaterial::Acrylic,
+                BackdropMaterial::Mica => BlurMaterial::Mica,
+            },
+            glow: Percent::new(saved.glow),
+            light: Percent::new(saved.light),
+            opaque: saved.opaque,
+        }
+    }
+
+    /// The settings as the preferences port keeps them.
+    #[must_use]
+    pub fn to_preferences(self) -> AppearancePreferences {
+        AppearancePreferences {
+            theme: match self.theme {
+                ThemeKind::DarkGlass => AppearanceTheme::Dark,
+                ThemeKind::LightGlass => AppearanceTheme::Light,
+            },
+            window_opacity: self.window_opacity.get(),
+            blur: self.blur.get(),
+            material: match self.material {
+                BlurMaterial::Acrylic => BackdropMaterial::Acrylic,
+                BlurMaterial::Mica => BackdropMaterial::Mica,
+            },
+            glow: self.glow.get(),
+            light: self.light.get(),
+            opaque: self.opaque,
+        }
+    }
+}
+
 /// The current appearance settings, as a GPUI global. The shell owns the
 /// settings and updates this global; views observe it to redraw.
 #[derive(Debug, Clone, Copy)]
@@ -150,6 +195,10 @@ pub const MIN_TEXT_PANEL_ALPHA: f32 = 0.45;
 
 /// Density of the frost veil at full blur intensity.
 pub const MAX_FROST_ALPHA: f32 = 0.35;
+
+/// Opacity of the violet fill of a selected row, as in the scene list of
+/// Production.
+const SELECTED_ALPHA: f32 = 0.22;
 
 /// `top` (alpha `top_alpha`) composited over `bottom` (alpha
 /// `bottom_alpha`), both 0xRRGGBB: the single color that looks the same
@@ -244,7 +293,10 @@ impl ThemeSettings {
                 text: with_alpha(tokens::WHITE, 0.95),
                 text_muted: with_alpha(tokens::INK_300, 1.0),
                 text_faint: with_alpha(tokens::INK_400, 1.0),
+                error_text: with_alpha(tokens::METER_CLIP, 1.0),
                 accent_text: with_alpha(tokens::VIOLET_200, 1.0),
+                focus_ring: with_alpha(tokens::VIOLET_400, 1.0),
+                selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
                 track: with_alpha(tokens::WHITE, 0.12),
                 well: with_alpha(tokens::BLACK, 0.30),
                 well_shade: with_alpha(tokens::BLACK, 0.55),
@@ -269,7 +321,12 @@ impl ThemeSettings {
                 text: with_alpha(tokens::SLATE_900, 1.0),
                 text_muted: with_alpha(tokens::SLATE_600, 1.0),
                 text_faint: with_alpha(tokens::SLATE_400, 1.0),
+                error_text: with_alpha(tokens::RED_700, 1.0),
                 accent_text: accent,
+                // The dark theme's lighter violet reaches only 2.6:1 on
+                // white.
+                focus_ring: accent,
+                selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
                 track: with_alpha(tokens::SLATE_900, 0.12),
                 well: with_alpha(tokens::SLATE_900, 0.07),
                 well_shade: with_alpha(tokens::SLATE_900, 0.18),
@@ -351,8 +408,21 @@ pub struct Palette {
     pub text_muted: Hsla,
     /// Captions and placeholders.
     pub text_faint: Hsla,
+    /// Validation errors and invalid field borders. Red is a functional
+    /// signal, never decoration; it keeps WCAG AA contrast (4.5:1) on the
+    /// panels of its theme.
+    pub error_text: Hsla,
     /// Accent-colored text.
     pub accent_text: Hsla,
+    /// Keyboard focus ring. Keeps 3:1 contrast against the window and
+    /// panels of its theme, so a focused control stands out (WCAG 2.x
+    /// non-text contrast).
+    pub focus_ring: Hsla,
+    /// Fill of a selected row in a list, a menu or a rail: a violet tint
+    /// that shows on dark and light glass alike. Text on it uses `text`
+    /// or `text_muted`; `text_faint` falls under 4.5:1 on it in Light
+    /// Glass.
+    pub selected: Hsla,
     /// Meter tracks.
     pub track: Hsla,
     /// Sunken wells: slider rails, switch tracks, segmented controls.
@@ -389,6 +459,32 @@ mod tests {
         assert_eq!(Percent::new(3).stepped(-1).get(), 0);
         assert_eq!(Percent::new(98).stepped(2).get(), 100);
         assert!((Percent::new(25).fraction() - 0.25).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn settings_survive_the_preferences_round_trip() {
+        let settings = ThemeSettings {
+            theme: ThemeKind::LightGlass,
+            window_opacity: Percent::new(85),
+            blur: Percent::new(0),
+            material: BlurMaterial::Mica,
+            glow: Percent::new(35),
+            light: Percent::new(100),
+            opaque: true,
+        };
+        for each in [settings, ThemeSettings::default()] {
+            let saved = each.to_preferences();
+            assert!(saved.is_valid());
+            assert_eq!(ThemeSettings::from_preferences(saved), each);
+        }
+        let out_of_range = AppearancePreferences {
+            glow: 200,
+            ..settings.to_preferences()
+        };
+        assert_eq!(
+            ThemeSettings::from_preferences(out_of_range).glow,
+            Percent::new(100)
+        );
     }
 
     #[test]
@@ -538,6 +634,122 @@ mod tests {
             assert!(full.specular.a > off.specular.a);
             // A surface always keeps a faint rim, even with the lights off.
             assert!(off.specular.a > 0.0);
+        }
+    }
+
+    /// WCAG 2.x relative luminance of an opaque sRGB color
+    /// (<https://www.w3.org/TR/WCAG22/#dfn-relative-luminance>).
+    fn luminance(color: Hsla) -> f32 {
+        let rgba = Rgba::from(color);
+        let linear = |c: f32| {
+            if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * linear(rgba.r) + 0.7152 * linear(rgba.g) + 0.0722 * linear(rgba.b)
+    }
+
+    /// WCAG 2.x contrast ratio between two opaque colors.
+    fn contrast(a: Hsla, b: Hsla) -> f32 {
+        let (a, b) = (luminance(a), luminance(b));
+        let (light, dark) = if a > b { (a, b) } else { (b, a) };
+        (light + 0.05) / (dark + 0.05)
+    }
+
+    /// The opaque colors text sits on in `theme`: the panel base, the
+    /// raised panel base and the window base.
+    fn opaque_bases(theme: ThemeKind) -> [Hsla; 3] {
+        let base = |hex| tokens::with_alpha(hex, 1.0);
+        match theme {
+            ThemeKind::DarkGlass => [
+                base(tokens::GRAPHITE_800),
+                base(tokens::GRAPHITE_700),
+                base(tokens::GRAPHITE_900),
+            ],
+            ThemeKind::LightGlass => [
+                base(tokens::WHITE),
+                base(tokens::SNOW_100),
+                base(tokens::MIST_100),
+            ],
+        }
+    }
+
+    #[test]
+    fn error_text_keeps_aa_contrast_in_both_themes() {
+        for theme in ThemeKind::ALL {
+            let palette = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            for base in opaque_bases(theme) {
+                let ratio = contrast(palette.error_text, base);
+                assert!(ratio >= 4.5, "{theme:?}: error text at {ratio:.2}:1");
+            }
+        }
+        // The meter red alone would fail on light glass, hence RED_700.
+        let meter_red = tokens::with_alpha(tokens::METER_CLIP, 1.0);
+        assert!(contrast(meter_red, tokens::with_alpha(tokens::WHITE, 1.0)) < 3.0);
+    }
+
+    #[test]
+    fn focus_ring_stands_out_in_both_themes() {
+        for theme in ThemeKind::ALL {
+            let palette = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            for base in opaque_bases(theme) {
+                let ratio = contrast(palette.focus_ring, base);
+                assert!(ratio >= 3.0, "{theme:?}: focus ring at {ratio:.2}:1");
+            }
+        }
+    }
+
+    /// `top`, translucent, seen over the opaque `base`.
+    fn flatten(top: Hsla, base: Hsla) -> Hsla {
+        let (top, base) = (Rgba::from(top), Rgba::from(base));
+        let mix = |t: f32, b: f32| t * top.a + b * (1.0 - top.a);
+        Hsla::from(Rgba {
+            r: mix(top.r, base.r),
+            g: mix(top.g, base.g),
+            b: mix(top.b, base.b),
+            a: 1.0,
+        })
+    }
+
+    #[test]
+    fn selected_rows_show_and_keep_their_text_readable() {
+        for theme in ThemeKind::ALL {
+            let palette = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            for base in opaque_bases(theme) {
+                let fill = flatten(palette.selected, base);
+                let text = contrast(palette.text_muted, fill);
+                assert!(text >= 4.5, "{theme:?}: muted text at {text:.2}:1");
+                let tint = contrast(fill, base);
+                assert!(tint > 1.1, "{theme:?}: selection at {tint:.2}:1");
+            }
+        }
+    }
+
+    #[test]
+    fn faint_text_keeps_aa_contrast_on_panels() {
+        for theme in ThemeKind::ALL {
+            let palette = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            let [panel, ..] = opaque_bases(theme);
+            let ratio = contrast(palette.text_faint, panel);
+            assert!(ratio >= 4.5, "{theme:?}: faint text at {ratio:.2}:1");
         }
     }
 

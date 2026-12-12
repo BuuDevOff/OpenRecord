@@ -30,6 +30,184 @@ channels; it does not drive the recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Display settings kept between launches
+
+- Task / milestone: `TASK.md` 3.4b checked; 3.4a checked on CI
+  evidence; 11.7e updated (only the `DestinationService` routing
+  remains).
+- Implementation:
+  - `application`: a typed `PreferencesStore` port
+    (`ports/preferences.rs`, `AppearancePreferences` as plain data) and
+    `InMemoryPreferencesStore`.
+  - `storage`: `JsonPreferencesStore` over `preferences.json` in the
+    config directory: format `openrecord.preferences` v1, atomic writes,
+    memory updated after the disk, a corrupt file moved aside, a newer
+    file refused and left untouched, percentages above 100 refused.
+  - `ui`: the saved appearance is read before the window opens (its
+    backdrop is fixed at creation); each change is saved 400 ms after
+    the last one on a background thread, and on this thread when the
+    shell is released with a save pending. In GPUI 0.3.0 (read in
+    `app.rs`), closing the last window drops the shell before
+    `cx.quit()` runs the quit handlers on Windows and Linux, so a quit
+    handler alone would never see the shell; it stays for an explicit
+    quit with the window open. A read or save error is shown in the
+    Display tab. The
+    Display tab and the General settings page say whether the settings
+    are saved, following `UiServices::preferences_persistence`.
+  - `apps/desktop`: wires the file; keeps preferences in memory while a
+    debug UI variable (`OPENRECORD_UI_DEMO`, `_START`, `_THEME`,
+    `_FOCUS`) is set. An empty variable now counts as unset (PowerShell
+    7.7 keeps a variable assigned `''`, which made my capture script
+    switch the demo mode on with an empty value).
+- Tests and actual results: fmt, clippy `-D warnings`, `cargo test
+  --workspace` (540 passed, 0 failed; 7 new store tests, the port's
+  range test, the theme round trip, the General/Privacy notes test),
+  architecture check (20 crates) and `cargo deny check` clean. CI run
+  48997684050 on `0d5c77a`: the 31 storage tests pass on Ubuntu, macOS
+  and Windows (counted in the job logs), which is the evidence for 3.4a.
+  CI on `e8a88eb` failed on Ubuntu and macOS, in one test only
+  (`a_failed_write_changes_nothing_in_memory`): with a file in place of
+  the parent directory, Unix fails when the store is opened (not a
+  directory), Windows only when it writes. The test now puts a
+  directory in place of the file, as the destination list's test does,
+  and also checks that the previous appearance is kept.
+- Platforms verified / not verified: Windows 11, my own instance with a
+  scratch config directory and the app log: a Light Glass
+  `preferences.json` is applied at start (captured) and not rewritten;
+  a corrupt file is moved aside to `preferences.json.corrupt-<seconds>`
+  with a warning; a version 2 file is refused, left byte-identical, and
+  the session keeps its settings in memory. With clicks posted to my
+  instance's own window only: from an empty config directory, Light
+  Glass clicked in the Display tab wrote no file within 150 ms and
+  `"theme": "light"` within 1.5 s. After switching to Dark Glass (a
+  first close attempt took 636 ms, too slow to tell the two saves
+  apart), Light Glass was clicked and the window closed 61 ms after the
+  button was released, before the 400 ms delay: the file said
+  `"theme": "light"`, and the next start opened in Light Glass
+  (captured). Not verified: the explicit-quit path with the
+  window open (no menu or shortcut quits the app yet), Linux and macOS
+  beyond CI.
+- Known limitations / blockers: two processes over one preferences file
+  are not coordinated (last writer wins); the window's size and position
+  are not saved yet.
+- Commit / PR: this entry's commits.
+
+### 2026-12-12 — Telegram brand mark
+
+- Task / milestone: `TASK.md` 9.1a (now 16 brand marks); download
+  approved by the owner.
+- Implementation: `crates/ui/assets/platforms/telegram.svg`, taken
+  unmodified from `simple-icons@16.40.0` through jsDelivr (742 bytes, one
+  `<svg>` with a single path, no script, link or external reference; no
+  licence of its own in `data/simple-icons.json`, so the package's
+  CC0-1.0), compiled in as `mark!("telegram", 0x0026_A5E4)`.
+- Tests and actual results: openrecord-ui 197 passed, 0 failed (the
+  asset tests check that every mark is in the catalog, is a single SVG
+  without script or href, and is served by path; the ink test checks
+  that Telegram's blue takes black ink, white reaching only 2.8:1);
+  fmt and clippy `-D warnings` clean.
+- Platforms verified / not verified: Windows 11, captured in the
+  platform picker with my own instance and a scratch config directory:
+  black mark on `#26A5E4`, crisp at 100 % scale.
+- Known limitations / blockers: none.
+- Commit / PR: `56fb74f` and this entry's commit.
+
+### 2026-12-12 — Settings pages, text field and destination editor
+
+- Task / milestone: `TASK.md` §11: 11.3c, 11.7b, 11.7c and 11.7d
+  checked, 11.7e open; §9: 9.3c checked.
+- Implementation: `crates/ui` only, plus a one-line `unicode-segmentation`
+  dependency already in `Cargo.lock` through GPUI. A Settings rail with
+  the twelve categories and `SettingsCategory`; a reusable single-line
+  `TextInput` (grapheme-aware editing, per-OS keys, IME through
+  `EntityInputHandler`, masked secret mode with Show/Hide, hidden on
+  blur, no copy or cut, redacted `Debug`); the Destinations page (list,
+  switch, edit, inline remove confirmation, a searchable,
+  category-filtered platform picker, a validated form with protocol,
+  server choice and masked key, writes through the repository and the
+  credential store with rollback); the Accounts page (Connect disabled
+  with the reason); honest pages for the other categories. Palette gains
+  `error_text`, `focus_ring` and `selected`. Review fixes: redacted
+  `Debug` of a revealed field's display, the painted line of a secret
+  dropped when it hides, over-long keys and addresses reported instead
+  of cut. On merge: the shell now opens Settings › Destinations from
+  Production's "Add a channel" and "Manage", calls `leave()` when the
+  Settings tab is hidden (closing a form wipes a typed key), and a
+  debug-only `OPENRECORD_UI_START=settings/...` opens the Settings tab
+  for captures.
+- Tests and actual results: on the track at `791dc8b`, 263 passed, 0
+  failed, 3 ignored (openrecord-ui 129). After the merge on `main`
+  (`e7bbf22`): fmt, clippy `-D warnings`, `cargo test --workspace` (529
+  passed, 0 failed; openrecord-ui 195), architecture check (20 crates)
+  and `cargo deny check` clean.
+- Platforms verified / not verified: Windows 11, 100 % scale. The
+  implementer captured every page with sample data and a synthetic
+  30-platform catalog. After the merge I captured, with my own app
+  instance and a scratch config directory, the platform picker (23
+  platforms plus custom, 15 brand marks, category counts) and the Twitch
+  form (RTMPS and RTMP, the documented default server, masked key). Not
+  verified: Enter, Space, Escape, Shift+Tab and rail keys on screen,
+  hiding a revealed key on blur, IME, screen readers, other DPI scales,
+  Light Glass with translucency, Linux and macOS.
+- Known limitations / blockers: Settings writes call the ports on the UI
+  thread (the JSON file sync and the OS store take milliseconds) and do
+  not go through `DestinationService` yet; a failed edit can keep the
+  new key while the destination save fails; the Privacy page's "no
+  network connection" statement must change when streaming merges.
+- Commit / PR: `d9cef71`..`791dc8b` on `track/settings-ui`, merged in
+  `e7bbf22`, and this entry's commit.
+
+### 2026-12-12 — Virtual camera (ADR-0016, proposed)
+
+- Task / milestone: new `TASK.md` §7 item "Virtual camera output" (owner
+  request): 7.9a, 7.9b and 7.9c checked on in-process evidence; 7.9d to
+  7.9g open.
+- Implementation:
+  - `crates/virtual-camera`: the shared frame-ring protocol v1 (a
+    seqlock over shared memory, heartbeats, format request, security
+    descriptor builder), a Windows 11 backend that creates a
+    Session-lifetime, CurrentUser Media Foundation virtual camera from a
+    control thread (no administrator rights at run time), frame
+    conversion to NV12/YUY2 with a drop-newest worker, and a Linux
+    v4l2loopback writer. Status is honest: Unsupported, NotInstalled
+    (read-only registry check), Ready, Running; `start` cannot reach
+    Media Foundation unless the status is Ready.
+  - `crates/virtual-camera-source`: the Frame Server custom media source
+    DLL (two exports, static CRT in release), placeholder frames when the
+    app is not feeding it. The ring lives in `Global\` and is created by
+    the source inside Frame Server, so the app only opens it.
+  - `tools/virtual-camera`: install, uninstall and status scripts for
+    the owner, to run as administrator; never run by the track.
+  - Review fixes: Shutdown under the source lock (no pacing thread left
+    behind by a racing Start); test rings refused under service accounts;
+    a non-blocking `status()`; overflow-checked frame sizes.
+  - The desktop app wires `platform_virtual_camera()` into `UiServices`,
+    so the Production camera control now reflects the real status.
+- Tests and actual results: on the track at `a84b2e2`, 232 passed, 0
+  failed, 3 ignored; the in-process test loaded the DLL without
+  registration and delivered all 12 formats (placeholder spacing 33.36 ms
+  at 30 fps, debug and release DLLs); `dumpbin` shows two exports and no
+  VCRUNTIME140 dependency; the status example prints "not installed" on
+  this machine. One in-process failure was seen once in a follow-up run
+  (panic text not captured); the racy request-limit check was rewritten.
+  Stress: 0 of 48 failures at 16 parallel copies, 6 of 128 at 64 copies
+  on 16 threads (all on the 1280x720 YUY2 60 fps spacing check). After
+  the merge on `main` (`a6d07c4`): fmt, clippy `-D warnings`, `cargo test
+  --workspace` (416 passed, 0 failed), architecture check (20 crates) and
+  `cargo deny check` clean.
+- Platforms verified / not verified: Windows 11 x64, in-process only.
+  Not verified: Frame Server loading the DLL, the camera in any
+  application, the production `Global\` ring in Session 0, the install
+  and uninstall scripts, the pacing thread's implicit MTA inside Frame
+  Server, Linux v4l2loopback on a device, ARM64 Windows and N editions.
+  macOS is unsupported for now.
+- Known limitations / blockers: the owner must install the source as
+  administrator and run the ADR-0016 test plan; nothing feeds the camera
+  until the scene compositor is wired; release builds print an LNK4104
+  linker warning for the two exports.
+- Commit / PR: `06ee2f4`..`a84b2e2` on `track/virtual-camera`, merged in
+  `a6d07c4`, and this entry's commit.
+
 ### 2026-12-12 — Resource monitor: CPU, memory, GPU and VRAM (ADR-0015)
 
 - Task / milestone: `TASK.md` §13 item 1, CPU/RAM/GPU/VRAM part: 13.1a

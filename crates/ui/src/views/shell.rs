@@ -3,19 +3,26 @@
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use gpui::{
     div, img, prelude::*, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
-    Image, ImageFormat, Render, SharedString, Window, WindowBackgroundAppearance,
+    Image, ImageFormat, Render, SharedString, Task, Window, WindowBackgroundAppearance,
 };
 
 use super::production::ProductionEvent;
+use super::settings::SettingsCategory;
 use super::{display, marketplace, ProductionView, SettingsView};
 use crate::components::{tab_bar, OnChange};
+use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::tokens::{font_size, px, radius, spacing};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
+
+/// How long the settings must stay unchanged before they are saved, so
+/// that dragging a slider writes the file once, not at every step.
+const SAVE_DELAY: Duration = Duration::from_millis(400);
 
 /// Top-level tabs (TASK.md 11.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -61,6 +68,14 @@ pub struct Shell {
     logo: Arc<Image>,
     production: Entity<ProductionView>,
     settings_view: Entity<SettingsView>,
+    /// Changes made to the settings, counted.
+    edits: u64,
+    /// The count of changes last saved.
+    saved_edits: u64,
+    /// The delayed save of the latest change; a new change replaces it.
+    save_task: Option<Task<()>>,
+    /// Why the settings could not be read or saved, for the Display tab.
+    preferences_error: Option<String>,
 }
 
 impl fmt::Debug for Shell {
@@ -77,22 +92,50 @@ impl Shell {
     pub fn new(settings: ThemeSettings, cx: &mut Context<'_, Self>) -> Self {
         cx.set_global(Appearance { settings });
         let production = cx.new(ProductionView::new);
-        // Selecting the Destinations category inside Settings needs an API
-        // from the Settings view; until then the event opens the tab.
         cx.subscribe(&production, |shell, _, event, cx| match event {
-            ProductionEvent::OpenDestinationSettings => shell.select_tab(Tab::Settings, cx),
+            ProductionEvent::OpenDestinationSettings => {
+                shell.settings_view.update(cx, |settings, cx| {
+                    settings.select(SettingsCategory::Destinations, cx);
+                });
+                shell.select_tab(Tab::Settings, cx);
+            }
+        })
+        .detach();
+        // Debug builds only: `OPENRECORD_UI_START=settings/...` opens the
+        // Settings tab at start, for captures (`settings/debug_start.rs`).
+        let tab = if cfg!(debug_assertions)
+            && std::env::var("OPENRECORD_UI_START").is_ok_and(|v| v.starts_with("settings"))
+        {
+            Tab::Settings
+        } else {
+            Tab::Production
+        };
+        // A change made just before closing is saved then rather than lost
+        // with its delayed save. Closing the last window drops the shell
+        // before GPUI runs its quit handlers (Windows and Linux), so the
+        // release is the hook that always sees it; the quit handler covers
+        // an explicit quit while the window is still open.
+        cx.on_release(|shell, cx| shell.save_pending_now(cx))
+            .detach();
+        cx.on_app_quit(|shell, cx| {
+            shell.save_pending_now(cx);
+            async {}
         })
         .detach();
         Self {
             production,
             settings_view: cx.new(SettingsView::new),
             settings,
-            tab: Tab::Production,
+            tab,
             opacity_focus: cx.focus_handle(),
             glow_focus: cx.focus_handle(),
             blur_focus: cx.focus_handle(),
             light_focus: cx.focus_handle(),
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
+            edits: 0,
+            saved_edits: 0,
+            save_task: None,
+            preferences_error: None,
         }
     }
 
@@ -101,7 +144,74 @@ impl Shell {
         &self.settings
     }
 
+    /// Why the appearance settings could not be read or saved, if they
+    /// could not.
+    pub(super) fn preferences_error(&self) -> Option<&str> {
+        self.preferences_error.as_deref()
+    }
+
+    /// Show `message` in the Display tab until the next successful save.
+    pub(crate) fn report_preferences_error(&mut self, message: String) {
+        self.preferences_error = Some(message);
+    }
+
+    /// Save on this thread a change whose delayed save has not finished, as
+    /// the shell closes. A failure has nowhere left to be shown.
+    fn save_pending_now(&mut self, cx: &App) {
+        if self.saved_edits == self.edits {
+            return;
+        }
+        self.save_task = None;
+        if let Some(services) = cx.try_global::<UiServices>() {
+            let _ = services
+                .preferences
+                .save_appearance(self.settings.to_preferences());
+        }
+        self.saved_edits = self.edits;
+    }
+
+    /// Save the settings once they stay unchanged for [`SAVE_DELAY`], on a
+    /// background thread: the store syncs the disk.
+    fn schedule_save(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(store) = cx
+            .try_global::<UiServices>()
+            .map(|services| Arc::clone(&services.preferences))
+        else {
+            return;
+        };
+        self.save_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_DELAY).await;
+            let Ok((edit, appearance)) = this.update(cx, |shell, _| {
+                (shell.edits, shell.settings.to_preferences())
+            }) else {
+                return;
+            };
+            let result = cx
+                .background_executor()
+                .spawn(async move { store.save_appearance(appearance) })
+                .await;
+            let _ = this.update(cx, |shell, cx| {
+                match result {
+                    Ok(()) => {
+                        shell.saved_edits = shell.saved_edits.max(edit);
+                        shell.preferences_error = None;
+                    }
+                    Err(error) => {
+                        shell.preferences_error = Some(format!(
+                            "Open Record could not save your display settings: {error}."
+                        ));
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
+        if self.tab == Tab::Settings && tab != Tab::Settings {
+            // Closes an open destination form and wipes a typed stream key.
+            self.settings_view.update(cx, SettingsView::leave);
+        }
         self.tab = tab;
         cx.notify();
     }
@@ -115,7 +225,12 @@ impl Shell {
         cx: &mut Context<'_, Self>,
     ) {
         let before = self.settings.background_appearance();
+        let previous = self.settings;
         change(&mut self.settings);
+        if self.settings != previous {
+            self.edits += 1;
+            self.schedule_save(cx);
+        }
         cx.set_global(Appearance {
             settings: self.settings,
         });

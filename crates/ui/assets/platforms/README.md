@@ -7,22 +7,23 @@ when white would not reach 3:1, on the Simple Icons colour below;
 platforms without a mark show a monogram instead.
 
 Compiled in (catalog ids): cloudflare, dailymotion, facebook, instagram,
-kick, mixcloud, niconico, odnoklassniki, sinaweibo, steam, tiktok,
-twitch, vimeo, x, youtube. Kept but not compiled in, because their
-platform is not in the catalog yet: bilibili, kuaishou, picartodottv,
-rumble, vk. Catalog platforms with a monogram: LinkedIn, Huya, Douyu,
-Restream, Amazon IVS, Owncast (not in Simple Icons 16.40.0), and
-Telegram (in Simple Icons as `telegram`, CC0, `#26A5E4`, but its file
-was not downloaded).
+kick, mixcloud, niconico, odnoklassniki, sinaweibo, steam, telegram,
+tiktok, twitch, vimeo, x, youtube. Kept but not compiled in, because
+their platform is not in the catalog yet: bilibili, kuaishou,
+picartodottv, rumble, vk. Catalog platforms with a monogram: LinkedIn,
+Huya, Douyu, Restream, Amazon IVS and Owncast (not in Simple Icons
+16.40.0).
 
 ## Source and licence
 
 - Source: [Simple Icons](https://simpleicons.org) 16.40.0, files taken
   unmodified from the npm package `simple-icons@16.40.0` (`icons/<slug>.svg`)
-  through the jsDelivr CDN on 2026-12-12.
-- Licence of the SVG files: CC0-1.0, as declared for every file listed
-  here in the package's `data/simple-icons.json` (no file with another
-  licence was taken; PeerTube's mark, under CC-BY-SA-4.0, was left out).
+  through the jsDelivr CDN on 2026-12-12 (`telegram.svg` later the same
+  day).
+- Licence of the SVG files: CC0-1.0, the package's licence; none of the
+  files listed here carries a licence of its own in the package's
+  `data/simple-icons.json` (no file with another licence was taken;
+  PeerTube's mark, under CC-BY-SA-4.0, was left out).
 - The marks themselves are trademarks of their owners. CC0 covers the
   drawing, not the trademark: each brand's own guidelines apply, and the
   marks are used only to identify the platform a destination streams to.
@@ -46,6 +47,7 @@ was not downloaded).
 | `rumble.svg` | Rumble | `#85C742` | none published in Simple Icons |
 | `sinaweibo.svg` | Sina Weibo | `#E6162D` | none published in Simple Icons |
 | `steam.svg` | Steam | `#000000` | [brand guidelines](https://partner.steamgames.com/doc/marketing/branding) |
+| `telegram.svg` | Telegram | `#26A5E4` | none published in Simple Icons |
 | `tiktok.svg` | TikTok | `#000000` | none published in Simple Icons |
 | `twitch.svg` | Twitch | `#9146FF` | [brand guidelines](https://brand.twitch.tv) |
 | `vimeo.svg` | Vimeo | `#1AB7EA` | [brand guidelines](https://press.vimeo.com/brand-guidelines) |

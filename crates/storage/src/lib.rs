@@ -12,7 +12,9 @@
 //! - [`destinations`]: the user's streaming destinations in a versioned
 //!   JSON file, written atomically;
 //! - [`credentials`]: stream keys and tokens in the operating system's
-//!   credential store.
+//!   credential store;
+//! - [`preferences`]: the user's preferences (the window's appearance) in
+//!   a versioned JSON file, written atomically.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -21,10 +23,12 @@ mod atomic;
 pub mod credentials;
 pub mod destinations;
 pub mod paths;
+pub mod preferences;
 
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use paths::config_dir;
+pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};
 
 /// Placeholder for the storage facade.
 #[derive(Debug, Default)]

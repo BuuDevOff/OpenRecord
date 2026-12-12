@@ -19,6 +19,8 @@ members = [
     "crates/platform",
     "crates/ui",
     "crates/telemetry",
+    "crates/virtual-camera",
+    "crates/virtual-camera-source",
     "tests",
     "xtask",
 ]
@@ -53,6 +55,7 @@ openrecord-plugins = { path = "crates/plugins" }
 openrecord-platform = { path = "crates/platform" }
 openrecord-ui = { path = "crates/ui" }
 openrecord-telemetry = { path = "crates/telemetry" }
+openrecord-virtual-camera = { path = "crates/virtual-camera" }
 
 # Third-party dependencies in use today. Additional libraries (tokio,
 # bytes, parking_lot, crossbeam-channel, …) are added to this block when
