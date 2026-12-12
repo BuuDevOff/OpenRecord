@@ -185,11 +185,6 @@ impl TextInput {
         self.buffer.plain_text()
     }
 
-    /// Whether the field is empty.
-    pub fn is_empty(&self) -> bool {
-        self.buffer.is_empty()
-    }
-
     /// Run `read` on the value without copying it: how validation reads a
     /// secret.
     pub fn with_secret<R>(&self, read: impl FnOnce(&str) -> R) -> R {
@@ -213,16 +208,27 @@ impl TextInput {
         cx.notify();
     }
 
-    /// Replace the text, caret at the end. Emits no
-    /// [`TextInputEvent::Changed`]: that event reports the user's edits.
-    pub fn set_text(&mut self, text: &str, cx: &mut Context<'_, Self>) {
+    /// This field holding `text`, caret at the end: for a field that opens
+    /// on a stored value. Not for secrets, which are never loaded back
+    /// into a field.
+    #[must_use]
+    pub fn with_text(mut self, text: &str) -> Self {
+        debug_assert!(!self.buffer.is_secret(), "secrets are not loaded back");
         self.buffer.set_text(text);
-        cx.notify();
+        self
     }
 
-    /// The field's state.
-    pub fn state(&self) -> FieldState {
-        self.state
+    /// Change the placeholder and the accessible name, when what the
+    /// field asks for changes (a stream key becoming a bearer token).
+    pub fn set_labels(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        aria_label: impl Into<SharedString>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        self.aria_label = aria_label.into();
+        cx.notify();
     }
 
     /// Mark the field valid, invalid or disabled.
@@ -247,11 +253,6 @@ impl TextInput {
                 cx.notify();
             }
         }
-    }
-
-    /// Move keyboard focus to the field.
-    pub fn focus(&self, window: &mut Window, cx: &mut App) {
-        window.focus(&self.focus, cx);
     }
 
     /// Drop everything derived from the value that was painted, and hide

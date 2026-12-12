@@ -141,11 +141,6 @@ impl EditBuffer {
         self.secret
     }
 
-    /// Whether the text is empty.
-    pub(super) fn is_empty(&self) -> bool {
-        self.text.is_empty()
-    }
-
     /// The text of a plain field; empty for a secret.
     pub(super) fn plain_text(&self) -> &str {
         if self.secret {
@@ -905,11 +900,11 @@ mod tests {
     fn taking_and_wiping_leave_the_field_empty() {
         let mut buffer = secret("live_123");
         assert_eq!(buffer.take(), "live_123");
-        assert!(buffer.is_empty());
+        assert_eq!(buffer.text, "");
         assert_eq!(buffer.selected_range(), 0..0);
         type_text(&mut buffer, "again");
         buffer.wipe();
-        assert!(buffer.is_empty());
+        assert_eq!(buffer.text, "");
         assert_eq!(text(&buffer), "");
         assert_eq!(buffer.selected_range(), 0..0);
     }

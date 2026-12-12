@@ -4,6 +4,10 @@
 //! which keeps its editing state between frames, is an entity instead.
 
 mod button;
+// Used by the Settings destination form, which comes next; drop this
+// allowance once it does.
+#[allow(dead_code)]
+mod field;
 mod panel;
 // Used by the Production and Settings destination views, which are being
 // rebuilt; drop this allowance once they call it.
@@ -19,6 +23,8 @@ mod text_input;
 mod toggle;
 
 pub use button::{button, ButtonKind};
+#[allow(unused_imports)]
+pub use field::{field, FieldMessage};
 pub use panel::{glass_panel, rim, section_header, sheen};
 #[allow(unused_imports)]
 pub use platform_badge::platform_badge;
