@@ -87,11 +87,20 @@ impl Shell {
             }
         })
         .detach();
+        // Debug builds only: `OPENRECORD_UI_START=settings/...` opens the
+        // Settings tab at start, for captures (`settings/debug_start.rs`).
+        let tab = if cfg!(debug_assertions)
+            && std::env::var("OPENRECORD_UI_START").is_ok_and(|v| v.starts_with("settings"))
+        {
+            Tab::Settings
+        } else {
+            Tab::Production
+        };
         Self {
             production,
             settings_view: cx.new(SettingsView::new),
             settings,
-            tab: Tab::Production,
+            tab,
             opacity_focus: cx.focus_handle(),
             glow_focus: cx.focus_handle(),
             blur_focus: cx.focus_handle(),
