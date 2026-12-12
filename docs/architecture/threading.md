@@ -52,7 +52,7 @@ clock, encode loop, cancellation),
 | Mixer → tap pump | `rtrb` ring per tap | 200 blocks (2 s) | block replaced by silence downstream and reported in `dropped_since_last` | implemented |
 | Tap pump → consumer | bounded `crossbeam_channel` | `TapConfig::queue_blocks` (50 by default) | the pump holds the frame and stops reading the ring; never drops | implemented |
 | Device backend → control (events) | bounded `crossbeam_channel` | 64 | event dropped and a "missed" flag set; control rescans the defaults | implemented |
-| Control → tap pump (tap registrations) | unbounded `crossbeam_channel`, control plane only | one message per tap opened or closed (at most `max_taps`, 16, open at once) | n/a | implemented |
+| Control → tap pump (tap registrations) | bounded `crossbeam_channel` | `max_taps` (16 by default) | cannot fill: a tap slot is freed only after the pump has received its registration | implemented |
 
 Backpressure therefore always ends at a place where dropping is safe:
 raw frames at the capture queue, or whole GOPs for one slow network

@@ -201,13 +201,21 @@ and returns actions, so hours of hotplug are tested in microseconds:
 
 ### `cpal` instead of direct WASAPI bindings
 
-- Pros: portable, maintained, permissive licence.
-- Cons: it hides the per-packet QPC capture time and device position,
-  which the timeline is built on; loopback, default-device following
-  and format-change handling would need patches or a fork; its callback
-  model does not let the engine own buffer sizing.
-- Not chosen. The Linux and macOS backends will be written against the
-  same ports.
+- Pros: portable (WASAPI, CoreAudio, ALSA, JACK and others) and
+  maintained. Version 0.18.2 passes a capture timestamp to input
+  callbacks (`InputStreamTimestamp::capture`), opens a loopback stream
+  when an input stream is built on a render endpoint, and follows the
+  default device by activating the virtual default-device interface, so
+  that Windows reroutes the stream itself.
+- Cons: because Windows reroutes the default stream, the engine would
+  not see a switch as an event, and could not count it, re-anchor or
+  reopen in the new endpoint's mix format. The flow and state check
+  that makes a loopback request unable to open a capture endpoint, the
+  buffer size, `NOPERSIST` and the drain loop would not be ours. We did
+  not check whether it exposes the device position used here to detect
+  gaps.
+- Not chosen for Windows. It remains a candidate for the Linux and
+  macOS backends, behind the same ports.
 
 ### Locked queues or `crossbeam` channels on the real-time path
 
@@ -296,9 +304,10 @@ New crates in `Cargo.lock`, all accepted by `cargo deny check`
   (MIT OR Apache-2.0), `audio-codec-algorithms` 0.8.1
   (0BSD OR Apache-2.0), `visibility` 0.1.1 (Zlib OR MIT OR Apache-2.0)
   and `windowfunctions` 0.1.1 (MIT);
-- `windows-core` 0.101 becomes a direct dependency of
-  `openrecord-audio-devices` (already in the tree through `windows`,
-  MIT OR Apache-2.0), for its `#[implement]` macro.
+- `windows` 0.101 and `windows-core` 0.101 (MIT OR Apache-2.0) become
+  direct dependencies of `openrecord-audio-devices`; both were already
+  in `Cargo.lock` at that version, so no new package entered it.
+  `windows-core` is named for its `#[implement]` macro.
 
 No SDK, header or binary was downloaded. Unsafe code is confined to
 `crates/audio-devices/src/wasapi/` and the two test allocators, with a
@@ -350,7 +359,9 @@ All on Windows 11 Pro 10.0.26300, rustc 1.100.1.
     0 wait timeouts, 0 split packets;
   - packet interval at the sink: mean 10.00 ms, p50 10.04 ms, p99
     10.86 ms, max 11.25 ms;
-  - capture-to-callback latency: mean 17.75 ms, p50 17.82 ms, p99
+  - capture-to-callback latency (media-clock time when the sink got
+    the packet minus the capture time of its first frame, so it
+    includes the packet's own 10 ms): mean 17.75 ms, p50 17.82 ms, p99
     18.86 ms, max 19.28 ms;
   - mixer: MMCSS on, 505 blocks, 0 late, worst lateness 0.79 ms; 503 tap
     frames received and dropped; 0 overruns, underruns, gaps, resyncs;
@@ -383,6 +394,8 @@ All on Windows 11 Pro 10.0.26300, rustc 1.100.1.
   <https://learn.microsoft.com/en-us/windows/win32/api/mmreg/ns-mmreg-waveformatextensible>
 - rubato 5.1.1 `Async`: <https://docs.rs/rubato/5.1.1/rubato/struct.Async.html>
 - rtrb 0.4.1: <https://docs.rs/rtrb/0.4.1/rtrb/>
+- cpal 0.18.2: <https://docs.rs/cpal/0.18.2/cpal/struct.InputStreamTimestamp.html>
+  and `src/host/wasapi/device.rs` in its source
 - Rust standard library, `std::thread::sleep` on Windows (high-resolution
   waitable timer, `Sleep` fallback):
   <https://github.com/rust-lang/rust/blob/master/library/std/src/sys/thread/windows.rs>
