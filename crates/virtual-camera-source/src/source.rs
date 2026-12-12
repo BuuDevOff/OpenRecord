@@ -3,14 +3,15 @@
 //! a custom media source.
 //!
 //! - One stream (id 0) with the 12 media types of `shared::formats`,
-//!   1920x1080 NV12 at 30 fps first. The table is static because
-//!   FrameServerMonitor enumerates it before Open Record runs.
+//!   1920x1080 NV12 at 30 fps first. The table is static because the
+//!   source is enumerated whether or not Open Record runs.
 //! - A live source: `GetCharacteristics` reports `MFMEDIASOURCE_IS_LIVE`;
 //!   `Pause` returns `MF_E_INVALID_STATE_TRANSITION`; no seek, no end of
 //!   stream events.
 //! - The constructor does no work besides building descriptors: the frame
-//!   ring is created on the first `Start`, because FrameServerMonitor
-//!   instantiates the source only to enumerate it.
+//!   ring is created on the first `Start`. Frame Server also instantiates
+//!   the source to publish its sensor group, without starting it, and the
+//!   documentation asks to defer work to `Start`.
 //! - `Start` queues `MESourceStarted`, then `MENewStream` (first start) or
 //!   `MEUpdatedStream` on the source queue, and `MEStreamStarted` on the
 //!   stream's own queue, in the order of the Frame Server documentation's

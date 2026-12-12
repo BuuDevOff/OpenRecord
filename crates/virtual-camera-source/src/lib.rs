@@ -2,14 +2,15 @@
 //!
 //! On Windows 11, Open Record creates a virtual camera with
 //! `MFCreateVirtualCamera`, pointing at this DLL's CLSID. The Windows
-//! Camera Frame Server loads the DLL (as LOCAL SERVICE in Session 0 to
-//! stream, as LocalSystem in FrameServerMonitor to enumerate) and
+//! Camera Frame Server loads the DLL, as Local Service in Session 0, and
 //! activates the media source it exports. The source reads frames from
 //! the shared frame ring that Open Record writes and hands them to every
 //! application using the camera.
 //!
-//! Layout, following Microsoft's Frame Server documentation and its
-//! VirtualCamera sample:
+//! Layout, following Microsoft's Frame Server documentation
+//! (<https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/frame-server-custom-media-source>)
+//! and, where the documentation is silent, its VirtualCamera sample
+//! (<https://github.com/microsoft/Windows-Camera/tree/master/Samples/VirtualCamera>):
 //!
 //! - `exports`: `DllGetClassObject` and `DllCanUnloadNow`, the only two
 //!   exports, backed by object and lock counters;
