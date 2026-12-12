@@ -1,8 +1,8 @@
 # ADR-0026: Scene model, collections, undo/redo and persistence
 
 - **Status:** proposed (the domain model, the application service, the
-  storage adapters, import and export, and the desktop wiring are
-  implemented; the scenes rail is the next step of the Scenes track)
+  storage adapters, import and export, the desktop wiring and the scenes
+  rail are implemented)
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.1 (scene collections, nested scenes, groups,
@@ -428,10 +428,38 @@ that ADR's destination list:
   These are never logged; logs carry identifiers, counts and revisions
   only. A user who shares an export shares them.
 
-### Keyboard shortcuts (the scenes rail, a later step)
+### The scenes rail (`openrecord_ui::views::production::scenes`)
 
-Bound per OS in a `SceneRail && !TextInput` context, so they are off
-while the rename field has focus:
+- **One source of truth.** The rail holds an `Arc` of the service's
+  snapshot and redraws when the subscription reports a change; every
+  action is a service intent, so undo covers everything the rail does.
+  A refused intent changes nothing and its reason is shown in the panel
+  it came from (`describe`, which never repeats user content).
+- **Saving.** When the persistence is `Saved` and the revision changed,
+  the rail schedules a flush 500 ms after the last edit and runs the
+  blocking `flush()` on GPUI's background executor; a newer edit
+  replaces the pending task. A failed save shows its reason above the
+  scene list.
+- **Pure rules in `model.rs`.** Rows, captions, the selection (with an
+  anchor for Shift ranges), drop targets, Alt+arrow steps, group and
+  ungroup eligibility, nest choices and the removal questions are plain
+  functions tested against the real `SceneService`.
+- **Menus.** GPUI 0.3 has no per-element context menu, so menus are
+  drawn with `deferred(anchored())` from shared pieces in
+  `components/menu.rs`; the view owns what is open and what is
+  highlighted. Disabled entries stay readable and say why.
+- **Selection.** Selection, the collapsed groups and the open rename
+  are view state, not part of the collection, and are not saved; they
+  are pruned when the snapshot no longer holds their targets.
+- **Demo.** In debug builds, `OPENRECORD_UI_DEMO=scenes` replaces an
+  empty in-memory service with a sample document; other tokens open a
+  rename, a removal question or a menu at start, for screenshots.
+
+### Keyboard shortcuts (the scenes rail)
+
+Bound per OS in a `SceneRail && !TextInput && !SceneMenu &&
+!SceneConfirm` context, so they are off while the rename field, a menu
+or the removal question has focus:
 
 | Action | Windows | Linux | macOS |
 |---|---|---|---|
@@ -450,6 +478,11 @@ while the rename field has focus:
 - Escape is bound in `SceneRail` without `!TextInput`. It cancels the
   rename, the menu or the removal question, and propagates when there is
   nothing to cancel, so drawers still close.
+- Inside the lists, plain keys are handled by the list: Up, Down, Home
+  and End move (Shift extends in the tree), Right and Left expand,
+  collapse or move between a group and its members. In a menu, Up, Down,
+  Home and End move the highlight, Enter or Space runs the entry, Tab
+  and Escape close it.
 
 ## Options considered
 
@@ -546,11 +579,15 @@ while the rename field has focus:
 - The render-list contract (pivot at the anchor, bounds replacing scale,
   clip chains instead of intermediate targets, no opacity) may need an
   adapter or a follow-up ADR when the GPU track defines its layer types.
-- Follow-ups in this track: the scenes rail (which will show the loaded
-  collection, schedule the debounced flush and drive the import and
-  export dialogs), its shortcuts and the debug demo. Later: the source
-  inspector, filters, transform handles, per-canvas layouts, opacity and
-  blend modes, and the excluded source kinds.
+- The Production left rail is now the scenes rail; the placeholder
+  `views/production/library.rs` is gone. The UI crate gains shared line
+  icons (`assets/icons`, served by `assets::icon_path`), a focus ring
+  and menu pieces in `components`, and exports `FIELD_HEIGHT`.
+- Adding a source only records it in the scene: choosing a display,
+  window or device, and drawing anything, come with the source inspector
+  and the compositor. Later: the source inspector, filters, transform
+  handles, per-canvas layouts, opacity and blend modes, and the excluded
+  source kinds.
 
 ## Verification
 
@@ -644,7 +681,16 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     directory.
   - `write_new` never replaces a file.
 - `cargo test -p openrecord-ui`: 198 tests, one new for the in-memory
-  `SceneServices`.
+  `SceneServices`. With the rail: 232 tests. The 30 rail tests cover the
+  rows and captions, the selection, drops and Alt+arrow steps against
+  the real service, group and ungroup rules, nest choices with cycles
+  blocked, the removal questions (a group's members counted, the
+  question placed after them), the refusal sentences, the menus'
+  entries and disabled reasons, the bindings parsing on this platform
+  and staying off in fields, menus and questions, and the demo document
+  passing the domain checks. Four more cover the icons (served by file
+  name, drawn on a 16-unit grid, no script or image), the focus ring
+  and opaque menus in both themes.
 - `cargo clippy` with `-D warnings` for storage, UI and desktop, `cargo
   fmt --all -- --check`, `cargo run -p xtask -- check-architecture`
   (20 crates), and `cargo build -p openrecord-desktop`.
@@ -664,6 +710,34 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
   - no file: nothing created at startup or exit;
   - `OPENRECORD_UI_DEMO` set: scenes kept in memory with the warning,
     the file untouched.
+- The rail, in the same kind of runs, driven with mouse and key
+  messages posted to that window only (no modifier keys: GPUI reads them
+  with `GetKeyState`, which posted messages do not change) and captured
+  after each step:
+  - with `OPENRECORD_UI_DEMO=scenes`: selecting a scene shows its
+    sources; Add creates "Scene", makes it active and opens its name
+    selected; typing replaces it and Enter keeps it; F2 renames; Delete
+    shows the question with Keep focused, Esc keeps; the eye hides a
+    group and dims its members; Down moves the selection; right clicks
+    open the scene and item menus at the pointer; the Sources Add menu
+    adds a Color source; the … menu's "Undo add source" removes it;
+    dragging "Starting soon" onto "Overlay" moved it after it; Tab
+    visits the Scenes Add and … buttons, the scene list, the Sources
+    Add button and the tree, each with its ring;
+  - every demo start state, and the light theme;
+  - a rename survives the window going to the background and back
+    (`WM_ACTIVATE` posted to the window), then takes typing and Enter;
+  - with no file: the empty states, then Add, a name typed over the
+    selected "Scene" and Enter; the debounced flush wrote it
+    (`scenes.json` held "Intro"), and on exit the log said `scene
+    collection already saved revision=2`;
+  - with the fixture of the first smoke run: the loaded group, hidden
+    and nested items drawn as in the file.
+  - Measured on the captures: scene rows 32 px and source rows 40 px,
+    2 px apart, 12 px from the panel's inner edges on both sides; the
+    ring 2 px wide with a 1 px gap on every side. Contrast of the
+    caption colours against the backgrounds sampled there: 5.8:1 (dark)
+    and 5.6:1 (light) on a selected row, 5.8:1 and 4.7:1 on the panel.
 
 ## Not verified
 
@@ -673,11 +747,20 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
   but every test runs on one thread.
 - Linux and macOS: nothing was run there, including file permissions,
   the directory sync after a rename and `dirs::document_dir`.
-- The rail, its shortcuts, context menus, focus handling, the debounced
-  flush and the import and export dialogs are designed here but not yet
-  built: the smoke runs show the loaded collection in the log only.
+- Shortcuts with modifiers (Ctrl+Z, Ctrl+Y, Alt+Up/Down, Shift+F10),
+  Ctrl+click and Shift+click were not pressed in the app: posted
+  messages cannot carry modifiers. Their bindings are unit-tested, and
+  the same actions were run from the menus.
+- Dragging items within and between groups in the app (only a scene was
+  dragged there; the item drop rules are unit-tested), and dropping
+  outside any row.
+- Screen readers: the roles, names and states are set but were not
+  heard with Narrator, VoiceOver or Orca.
 - Native file dialogs were not opened; import and export are covered by
-  the storage and service tests.
+  the storage and service tests, and the rail's import and export code
+  was not run.
+- A failed debounced save shown in the rail (the failing repository is
+  covered by the service tests).
 - Two processes writing the same file (the last writer wins, as for the
   destination list).
 - The macOS rename key (Return), the Linux F2 and Delete conventions and
