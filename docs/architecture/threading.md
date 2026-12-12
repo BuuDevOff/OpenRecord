@@ -24,7 +24,7 @@ device, context guard, texture pools).
 | UI (GPUI main thread) | `openrecord-ui` | 1 | implemented (Glass UI shell, not wired to the pipeline) |
 | Capture producer | capture adapter, inside each session (WGC: its frame-pool callback) | 1 per capture session | implemented on Windows (WGC) and in fixtures; other backends planned |
 | Recording canvas | `services::canvas_loop` | 1 per recording | implemented |
-| Compositor | compositor adapter (`CpuConverter`, or `D3d11Compositor` on Windows), called by the recording canvas as its `FrameConverter` | none of its own: runs on each canvas thread; a thread ticking all canvases is planned | implemented for fit conversion; scenes (`compose`) are not wired into the canvas yet |
+| Compositor | compositor adapter (`CpuConverter`, or `D3d11Compositor` on Windows), called by the recording canvas as its `FrameConverter` | none of its own: runs on each canvas thread; a thread ticking all canvases is planned | `D3d11Compositor` is available as a `FrameConverter` but not yet exercised in a recording (no GPU-input encoder before NVENC); scenes (`compose`) are not wired into the canvas |
 | Encoder | `services::encode_loop` | 1 per encoder session | implemented |
 | Output fan-out | application service | 1 per encoded stream | planned |
 | Muxer / recorder | `services::mux_loop` driving a muxing adapter; also syncs checkpoints and writes the recovery journal | 1 per recording output | implemented |
@@ -183,8 +183,8 @@ transition not listed is rejected with
   frame rate and stamps them from the slot index; it checks for idle
   slots every `FrameRate::frame_duration()` on the media clock
   (implemented, ADR-0012). With `D3d11Compositor` as its converter, the
-  canvas hands NV12 textures of the shared device to the encoder
-  (ADR-0017).
+  canvas will hand NV12 textures of the shared device to the encoder once
+  a GPU-input encoder exists (ADR-0017, ADR-0018).
 
 ## Shutdown
 
