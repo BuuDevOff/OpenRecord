@@ -207,9 +207,12 @@ pub enum SceneError {
     /// A list position is past the end of the list.
     #[error("the position is outside the list")]
     IndexOutOfRange,
-    /// The item is locked against moves and transform changes.
+    /// The item is locked: its transform cannot be changed by the user.
     #[error("the item is locked")]
     Locked,
+    /// The action needs at least one item and none was given.
+    #[error("no item is selected")]
+    NothingSelected,
     /// The group is scaled unevenly or to zero, so its items cannot leave
     /// or enter it without moving.
     #[error(
