@@ -36,8 +36,12 @@ synchronous `MuxingPort` / `ContainerWriter` port in
   with `mvex`/`trex`) is written when
   the first keyframe arrives, then one fragment (`moof` + `mdat`) per GOP.
   A fragment is cut earlier when it would exceed the maximum fragment
-  duration (2 s by default), so a crash loses at most 2 s. Every fragment
-  is written as soon as it is complete.
+  duration (2 s by default), and is written as soon as the next packet
+  closes it. A crash loses the fragment in progress: about 2 s of
+  continuous video. A source that delivers frames only on change
+  (Windows.Graphics.Capture) can keep a fragment open longer, so a
+  time-based flush or a constant-rate canvas clock is a prerequisite of
+  crash resistance (`TASK.md` 8.2a).
 - `tfhd` uses `default-base-is-moof`; `trun` carries the data offset and
   each sample's duration, size and flags, plus signed composition offsets
   (version 1) only when a sample has one.
@@ -48,7 +52,10 @@ synchronous `MuxingPort` / `ContainerWriter` port in
 - **AV1 binding** (AV1 Codec ISO Media File Format Binding): the `av01` sample entry carries an
   `av1C` record built from the encoder's 4-byte header plus the sequence
   header OBU taken from the first keyframe. Temporal delimiter OBUs are
-  stripped from samples, as the binding requires.
+  stripped from samples, as the binding requires. The entry also carries
+  a `colr` box (`nclx`) with the ITU-T H.273 code points and range of the
+  track's color space, matching what the encoder signals in the
+  bitstream.
 - The writer owns its `Box<dyn Write + Send>` sink. The port is
   synchronous because the mux loop runs on its own thread
   (ADR-0007); there is nothing to await.
@@ -73,7 +80,17 @@ synchronous `MuxingPort` / `ContainerWriter` port in
   timestamps and split long GOPs, rejected streams and calls.
 - `tests/tests/av1_fmp4.rs`: 60 rav1e frames at 160×90 muxed into a
   4,125-byte file of 2 fragments and 2 s.
-- CI run on commit `f953534` (Ubuntu, ffmpeg 8.0.1, ffprobe required):
-  the file decodes; `ffprobe -count_frames` reports `av1`, 160×90,
-  `30/1`, 60 frames read, duration 2.0 s. Windows and macOS skip the
-  decode check because their runners have no ffprobe.
+- CI run on commit `f953534` (Ubuntu, ffmpeg 8.0.1,
+  `OPENRECORD_REQUIRE_FFPROBE=1`): the test's assertions on the JSON
+  report of `ffprobe -count_frames` pass: `av1`, 160×90, `30/1`, all 60
+  frames decoded, duration within 50 ms of 2 s. The report itself is not
+  in the log, because cargo captures the output of passing tests.
+  Windows and macOS skip the decode check because their runners have no
+  ffprobe.
+- The same test also asserts that ffprobe reads BT.709 primaries, transfer
+  and matrix and limited (`tv`) range.
+
+## Revisions
+
+- 2026-12-12: corrected the crash-loss bound (it holds for continuous
+  frames only) and the wording of the CI evidence; added the `colr` box.

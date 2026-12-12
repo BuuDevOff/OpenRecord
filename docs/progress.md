@@ -43,9 +43,17 @@ yet.
   7,622 bytes, 2 fragments, 2 s (17.2 s in a debug build). Workspace:
   101 tests pass, 1 ignored (the live WGC test); `clippy -D warnings`,
   `fmt`, the architecture check and `cargo deny check` are clean.
+- Review fixes in the same slice: the capture port contract says `stop`
+  closes the frame stream and every backend releases its sender
+  explicitly (WinRT may keep the WGC callbacks alive); the recording keeps
+  the capture events and reports the unread ones; a recording without
+  frames ends `Stopped` with an empty file; the muxer writes a `colr`
+  box and the ffprobe checks assert BT.709 limited range. Workspace after
+  the fixes: 103 tests pass, 1 ignored.
 - Platforms verified / not verified: Windows locally; ffprobe is not
-  installed locally, so the decode check of this file runs on the Linux
-  CI runner only. CI result recorded with the next push.
+  installed locally, so the decode check runs on the Linux CI runner
+  only. CI on `a3f896e`: green on all three OS and cargo-deny, the
+  pipeline file decoded under the ffprobe requirement.
 - Known limitations / blockers: one source, video only; CPU conversion on
   the encode thread; variable frame rate with WGC (no canvas clock yet);
   pause/resume is in the domain but not yet in the pipeline.
@@ -63,13 +71,16 @@ yet.
   `tests/tests/av1_fmp4.rs` muxes 60 rav1e frames at 160×90 into 4,125
   bytes, 2 fragments, 2 s (7.6 s debug). CI run on `f953534`: all three
   OS jobs and cargo-deny green; on Ubuntu (ffmpeg 8.0.1,
-  `OPENRECORD_REQUIRE_FFPROBE=1`) ffprobe decodes the file: `av1`,
-  160×90, `30/1`, 60 frames read, duration 2.0 s.
+  `OPENRECORD_REQUIRE_FFPROBE=1`) the test's assertions on ffprobe's
+  report pass: `av1`, 160×90, `30/1`, all 60 frames decoded, duration
+  within 50 ms of 2 s (the JSON is not in the log: cargo captures the
+  output of passing tests).
 - Platforms verified / not verified: decode verified on Linux CI;
   Windows and macOS runners write the file but skip the decode check.
 - Known limitations / blockers: one AV1 video track; no audio, H.264,
-  HEVC, Matroska, WebM or classic MP4 yet; a crash-truncation test is
-  still to come with section 8.
+  HEVC, Matroska, WebM or classic MP4 yet. The "about 2 s lost on a
+  crash" bound holds for continuous frames only: an on-change source can
+  keep a fragment open longer (8.2a). No crash-truncation test yet.
 - Commit / PR: `3a45dfc`, `9ed8f4a`, `f953534`.
 
 ### 2026-12-12 — ADR-0009 software AV1 encoder (rav1e)

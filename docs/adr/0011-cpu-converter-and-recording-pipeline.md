@@ -66,10 +66,19 @@ capture backend ──frames (bounded, drop newest)──▶ encode thread
 - The mux loop writes every packet and finishes the container when the
   packet stream closes. On cancellation it still finishes the container
   so complete fragments stay readable.
-- `Recording::stop` stops the capture and drops its session, which closes
-  the frame stream; the encoder flushes, the packet stream closes, the
-  muxer finishes. If that drain exceeds the plan's timeout, the pipeline
-  is cancelled. The domain `RecordingSession` moves through `Starting →
+- The capture port contract now states that `stop` closes the frame
+  stream: the receiver disconnects once the queued frames are drained.
+  Backends release their sender explicitly on stop, because WinRT may
+  keep the WGC callbacks, and the state they hold, alive a while longer.
+- `Recording::stop` stops the capture; the encoder drains the queue and
+  flushes, the packet stream closes, the muxer finishes. If that drain
+  exceeds the plan's timeout, the pipeline is cancelled. It blocks for up
+  to that timeout, so the UI must call it off its main thread.
+- The recording keeps the capture's event stream: callers can watch it
+  while recording, and unread events (a lost source, for instance) are in
+  the final report.
+- A recording that captured no frame ends `Stopped` with an empty
+  container: a writer that received no packet writes nothing. The domain `RecordingSession` moves through `Starting →
   Recording → Stopping → Stopped`, or `Failed` when any stage did not end
   cleanly, and reports the recorded duration on the media clock.
 - The video track timescale is 90 kHz, so capture timestamps survive
@@ -101,4 +110,15 @@ capture backend ──frames (bounded, drop newest)──▶ encode thread
   through `Recording::start` / `stop`, the CPU converter (160×90 I420),
   rav1e and the fragmented MP4 muxer: state `Stopped`, 60 frames captured,
   encoded and written, no busy skips, a 7,622-byte file of 2 fragments
-  and 2 s. On the Linux CI runner ffprobe must decode all 60 frames.
+  and 2 s. A second test records no frame: `Stopped`, an empty file.
+- CI run on commit `a3f896e`: green on Windows, Linux and macOS; on
+  Ubuntu, with ffprobe required, the assertions on its report pass (all
+  60 frames decoded, 160×90, 2 s). The BT.709 / limited-range assertions
+  run from the next commit on.
+- A capture fixture test checks that `stop` ends the frame stream after
+  the queued frames even while the producer side is still alive.
+
+## Revisions
+
+- 2026-12-12: stop closes the frame stream by contract; events kept in
+  the report; empty recordings; color signalling checked.
