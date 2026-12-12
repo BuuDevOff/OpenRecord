@@ -429,7 +429,20 @@ impl<W: SyncWrite> ContainerWriter for Fmp4Writer<W> {
         let dts = ticks(packet.dts, timescale)?;
         let pts = ticks(packet.pts, timescale)?;
         let origin = *self.origin.get_or_insert(dts);
-        let dts = dts - origin;
+        let since_origin = |at: i64, what: &str| {
+            at.checked_sub(origin).ok_or_else(|| {
+                MuxError::InvalidPacket(format!(
+                    "{what} {at} is too far from the first decoding time {origin}"
+                ))
+            })
+        };
+        let dts = since_origin(dts, "decoding time")?;
+        let pts = since_origin(pts, "presentation time")?;
+        let composition_offset = pts.checked_sub(dts).ok_or_else(|| {
+            MuxError::InvalidPacket(format!(
+                "presentation time {pts} is too far from decoding time {dts}"
+            ))
+        })?;
         if let Some(last) = self.last_dts {
             if dts <= last {
                 return Err(MuxError::InvalidPacket(format!(
@@ -455,18 +468,18 @@ impl<W: SyncWrite> ContainerWriter for Fmp4Writer<W> {
                     })?;
                 *config_obus = Some(Bytes::copy_from_slice(header));
             }
-            self.write_init(pts - origin)?;
+            self.write_init(pts)?;
         }
 
         if let Some(first) = self.pending.first() {
-            if packet.is_keyframe || dts - first.dts >= self.max_fragment_ticks {
+            if packet.is_keyframe || dts.saturating_sub(first.dts) >= self.max_fragment_ticks {
                 self.flush_fragment(dts)?;
                 self.keyframe_aligned = packet.is_keyframe;
             }
         }
         self.pending.push(Sample {
             dts,
-            composition_offset: pts - origin - dts,
+            composition_offset,
             data,
             keyframe: packet.is_keyframe,
         });
@@ -852,6 +865,23 @@ pub(crate) mod tests {
             writer.write_packet(0, &packet(6, false)),
             Err(MuxError::InvalidState(_))
         ));
+
+        // Timestamps whose distance from the first decoding time leaves
+        // 64-bit ticks are refused, not wrapped.
+        let mut out = Vec::new();
+        let mut far = Fmp4Writer::new(&mut out, track(), Duration::from_secs(2)).unwrap();
+        let mut first = packet(0, true);
+        first.dts = Timestamp::new(i64::MIN + 1, 30);
+        first.pts = first.dts;
+        far.write_packet(0, &first).unwrap();
+        let mut late = packet(1, false);
+        late.dts = Timestamp::new(i64::MAX - 1, 30);
+        late.pts = late.dts;
+        assert!(matches!(
+            far.write_packet(0, &late),
+            Err(MuxError::InvalidPacket(_))
+        ));
+        drop(far);
 
         let mut out = Vec::new();
         let mut empty = Fmp4Writer::new(&mut out, track(), Duration::from_secs(2)).unwrap();
