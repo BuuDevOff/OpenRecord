@@ -39,7 +39,9 @@ use super::backend_error;
 use super::clock::ClockMap;
 use super::com::{ComScope, OwnedEvent};
 use super::enumerate::{create_enumerator, open_device};
-use crate::format::{convert_to_f32, parse_wave_format, WaveFormat, WAVEFORMATEX_SIZE};
+use crate::format::{
+    convert_to_f32, parse_wave_format, WaveFormat, WAVEFORMATEX_SIZE, WAVE_FORMAT_PCM,
+};
 
 /// Requested buffer duration, in 100 ns units (100 ms). In event-driven
 /// shared mode packets still arrive every device period; a larger buffer
@@ -322,17 +324,47 @@ impl MixFormat {
         Ok(Self(format))
     }
 
-    /// The structure's bytes: the fixed part plus `cbSize` extra bytes.
+    /// The structure's bytes ([`format_bytes`]).
     fn bytes(&self) -> Vec<u8> {
-        // SAFETY: `GetMixFormat` returns at least a full WAVEFORMATEX.
-        // The struct is packed, so the fields are read unaligned through
-        // a raw pointer, never through a reference.
-        let extra = unsafe { std::ptr::addr_of!((*self.0).cbSize).read_unaligned() };
-        let len = WAVEFORMATEX_SIZE + usize::from(extra);
-        // SAFETY: a WAVEFORMATEX is followed by `cbSize` bytes of extra
-        // format information in the same allocation.
-        unsafe { std::slice::from_raw_parts(self.0.cast::<u8>(), len) }.to_vec()
+        // SAFETY: `GetMixFormat` returned a non-null format that `Self`
+        // owns until drop.
+        unsafe { format_bytes(self.0) }
     }
+}
+
+/// Size of `PCMWAVEFORMAT`: a `WAVEFORMATEX` without `cbSize`.
+const PCMWAVEFORMAT_SIZE: usize = WAVEFORMATEX_SIZE - 2;
+
+/// The bytes of the format at `format`. For `WAVE_FORMAT_PCM` Windows
+/// ignores `cbSize` (the structure may end before it, or it may hold
+/// anything), so only the 16 bytes of `PCMWAVEFORMAT` are read and
+/// `cbSize` is returned as 0. Any other tag gives the fixed part plus
+/// `cbSize` extra bytes.
+///
+/// # Safety
+///
+/// `format` must point to a valid `WAVEFORMATEX` (a `PCMWAVEFORMAT` for
+/// the PCM tag) followed by its `cbSize` extra bytes, alive for the call.
+unsafe fn format_bytes(format: *const WAVEFORMATEX) -> Vec<u8> {
+    // SAFETY: the caller guarantees at least the 16 bytes of a
+    // `PCMWAVEFORMAT`, which start with `wFormatTag`. The struct is
+    // packed, so fields are read unaligned through a raw pointer, never
+    // through a reference.
+    let tag = unsafe { std::ptr::addr_of!((*format).wFormatTag).read_unaligned() };
+    if tag == WAVE_FORMAT_PCM {
+        // SAFETY: a PCM format holds at least `PCMWAVEFORMAT_SIZE` bytes.
+        let mut bytes =
+            unsafe { std::slice::from_raw_parts(format.cast::<u8>(), PCMWAVEFORMAT_SIZE) }.to_vec();
+        bytes.extend_from_slice(&0_u16.to_le_bytes());
+        return bytes;
+    }
+    // SAFETY: any other tag is a full WAVEFORMATEX, whose `cbSize` is
+    // meaningful; read unaligned as above.
+    let extra = unsafe { std::ptr::addr_of!((*format).cbSize).read_unaligned() };
+    let len = WAVEFORMATEX_SIZE + usize::from(extra);
+    // SAFETY: the caller guarantees `cbSize` bytes of extra format
+    // information after the fixed part, in the same allocation.
+    unsafe { std::slice::from_raw_parts(format.cast::<u8>(), len) }.to_vec()
 }
 
 impl Drop for MixFormat {
@@ -596,5 +628,61 @@ fn stream_end(error: &::windows::core::Error) -> StreamEnd {
         StreamEnd::DeviceLost
     } else {
         StreamEnd::Failed(error.code().0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::ports::audio::SampleEncoding;
+
+    use super::*;
+    use crate::format::{EXTENSIBLE_EXTRA, SUBTYPE_IEEE_FLOAT, WAVE_FORMAT_EXTENSIBLE};
+
+    /// A `WAVEFORMATEX` header: tag, channels, rate, bits, `cbSize`.
+    fn header(tag: u16, channels: u16, rate: u32, bits: u16, extra: u16) -> Vec<u8> {
+        let block = channels * bits / 8;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&tag.to_le_bytes());
+        bytes.extend_from_slice(&channels.to_le_bytes());
+        bytes.extend_from_slice(&rate.to_le_bytes());
+        bytes.extend_from_slice(&(rate * u32::from(block)).to_le_bytes());
+        bytes.extend_from_slice(&block.to_le_bytes());
+        bytes.extend_from_slice(&bits.to_le_bytes());
+        bytes.extend_from_slice(&extra.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn a_pcm_format_ignores_cb_size() {
+        // A PCM format whose `cbSize` holds garbage: only the 16 bytes
+        // of `PCMWAVEFORMAT` are read and `cbSize` comes back as 0.
+        let memory = header(WAVE_FORMAT_PCM, 2, 48_000, 16, 0xFFFF);
+        // SAFETY: `memory` holds a PCM format; `WAVEFORMATEX` is packed,
+        // so any address is aligned for it.
+        let bytes = unsafe { format_bytes(memory.as_ptr().cast()) };
+        assert_eq!(bytes.len(), WAVEFORMATEX_SIZE);
+        assert_eq!(bytes[..PCMWAVEFORMAT_SIZE], memory[..PCMWAVEFORMAT_SIZE]);
+        assert_eq!(bytes[PCMWAVEFORMAT_SIZE..], [0, 0]);
+        let wave = parse_wave_format(&bytes).unwrap();
+        assert_eq!(wave.channels, 2);
+        assert_eq!(wave.sample_rate, 48_000);
+    }
+
+    #[test]
+    fn other_formats_keep_their_extra_bytes() {
+        let extra = u16::try_from(EXTENSIBLE_EXTRA).unwrap();
+        let mut memory = header(WAVE_FORMAT_EXTENSIBLE, 2, 48_000, 32, extra);
+        memory.extend_from_slice(&32_u16.to_le_bytes()); // valid bits
+        memory.extend_from_slice(&3_u32.to_le_bytes()); // front left and right
+        memory.extend_from_slice(&SUBTYPE_IEEE_FLOAT);
+        // Bytes past the structure must not be read.
+        let len = memory.len();
+        memory.extend_from_slice(&[0xAA; 8]);
+        // SAFETY: `memory` holds an extensible format and its extra bytes.
+        let bytes = unsafe { format_bytes(memory.as_ptr().cast()) };
+        assert_eq!(bytes, memory[..len]);
+        let wave = parse_wave_format(&bytes).unwrap();
+        assert_eq!(wave.encoding, SampleEncoding::Float32);
+        assert_eq!(wave.channel_mask, 3);
     }
 }
