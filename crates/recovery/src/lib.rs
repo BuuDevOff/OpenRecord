@@ -21,6 +21,9 @@
 #[allow(dead_code)]
 mod bmff;
 mod journal;
+// Used by the scanner, wired in a later commit of this series.
+#[allow(dead_code)]
+mod naming;
 #[cfg(test)]
 mod testing;
 // Used by the scanner, wired in a later commit of this series.
