@@ -64,7 +64,11 @@ and an empty catalog. `openrecord-storage` has `#![forbid(unsafe_code)]`.
 
 `DestinationService` is the one place that adds, edits, removes and
 resolves destinations, over `Arc<dyn DestinationRepository>` and
-`Arc<dyn CredentialStore>`. One lock serialises every read-modify-write.
+`Arc<dyn CredentialStore>`. One lock serialises every read-modify-write,
+and every read that pairs a destination with its key (`has_stream_key`,
+`resolve_publish_target`, `resolve_enabled`): without it, a concurrent
+remove and add could reuse the identifier between the lookup and the key
+read and pair one destination's URL with another's key.
 
 - **Validation**, as pure functions usable by the UI for inline feedback:
   - the platform must be in the catalog, and a platform that only accepts
@@ -103,7 +107,9 @@ resolves destinations, over `Arc<dyn DestinationRepository>` and
   stored destination is validated again before it is resolved, because
   the settings file can be edited by hand.
   `PublishTarget` keeps the server URL and the key separate; the
-  streaming adapter composes them as its protocol requires. A missing key
+  streaming adapter composes them as its protocol requires. Its `Debug`
+  output redacts the key and shows only the scheme and host of the URL,
+  because a key pasted into the URL path cannot be detected. A missing key
   is an error except for the custom server. `resolve_enabled` returns one
   result per enabled destination, so one broken destination does not stop
   the others.
@@ -249,11 +255,22 @@ track's follow-up.
   runs.
 - **Covered.**
   - Secrets stay out of the settings file, logs, error messages and
-    `Debug` output. Tests check the `Debug` output of `PublishTarget`,
+    `Debug` output. Tests check the `Debug` output of `PublishTarget`
+    (also with a key pasted into its URL path or query),
     `StreamKeyChange`, `DestinationService`, `OsCredentialStore` and a
     destination; the `Display` of every rejected channel, URL and key
-    error; and the `Display` and `Debug` of every store error mapped from
-    an injected error that carries the secret.
+    error; the `Display` and `Debug` of every store error mapped from an
+    injected error that carries the secret; and, through
+    `DestinationService` over the JSON repository, that the raw file
+    holds none of the keys added or replaced.
+  - keyring-core logs at `debug` level, through the `log` crate, the
+    entry of every password read, write and delete. The desktop's
+    `tracing-subscriber` forwards `log` records (its `tracing-log`
+    feature), so with a `debug` filter those lines can appear; they carry
+    the credential's `Debug` (Windows: target name and persistence;
+    Secret Service: label, service and user; keychain: service and
+    account), never the secret. The three store crates and
+    `secret-service` log nothing on the paths used here.
   - The OS store protects secrets with its own per-user access control:
     Credential Manager, the login keychain, and the Secret Service
     collection, reached over a Diffie-Hellman encrypted session
@@ -270,13 +287,18 @@ track's follow-up.
     drop is best effort (`Secret`, and the adapter's handling of rejected
     bytes).
   - A key the user pastes into the URL path (`rtmp://host/app/KEY`) cannot
-    be told apart from a path and lands in the file.
+    be told apart from a path and lands in the file, and in the derived
+    `Debug` output of `Destination`, `DestinationDraft` and
+    `CheckedDestination` (only `PublishTarget` hides the path).
   - Two Open Record processes on the same file: the last writer wins.
   - Keychain or Secret Service unlock prompts block the calling thread.
-  - SRT passphrases have no credential kind yet, so encrypted SRT ingest
-    (Restream, Amazon IVS, Vimeo) cannot be configured without putting the
-    passphrase where it does not belong. They are refused instead; a
-    separate `CredentialKind` is the streaming track's follow-up.
+  - SRT passphrases have no credential kind yet. An SRT URL that carries
+    a `passphrase` or `streamid` parameter is refused, so neither reaches
+    the file. Nothing else stops an SRT destination whose platform needs
+    a passphrase (Restream generates one for every SRT stream; Amazon IVS
+    needs one unless the channel allows insecure ingest): it is saved and
+    resolves without a passphrase, and will fail to connect. A separate
+    `CredentialKind` is the streaming track's follow-up.
 
 ## Consequences
 
