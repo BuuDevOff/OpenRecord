@@ -28,6 +28,11 @@ rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 tracing-subscriber.workspace = true
 # Small receive buffers for the stalled-server test.
 socket2 = "0.6"
+# The receiver end-to-end test: ffprobe's JSON report, and rav1e AV1 for
+# the Enhanced RTMP stream (dev-dependencies are exempt from the layer
+# rules, ADR-0002).
+serde_json.workspace = true
+openrecord-encoding.workspace = true
 
 [lints]
 workspace = true
