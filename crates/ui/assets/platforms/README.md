@@ -1,8 +1,19 @@
 # Platform logos
 
 Monochrome brand marks for the streaming platforms in the destination
-catalog. The UI draws them in one colour on the platform's brand colour;
-platforms without a file here show a monogram instead.
+catalog. The UI (`crates/ui/src/assets.rs`) compiles in the marks whose
+file name matches a catalog id and draws each one in white, or in black
+when white would not reach 3:1, on the Simple Icons colour below;
+platforms without a mark show a monogram instead.
+
+Compiled in (catalog ids): cloudflare, dailymotion, facebook, instagram,
+kick, mixcloud, niconico, odnoklassniki, sinaweibo, steam, tiktok,
+twitch, vimeo, x, youtube. Kept but not compiled in, because their
+platform is not in the catalog yet: bilibili, kuaishou, picartodottv,
+rumble, vk. Catalog platforms with a monogram: LinkedIn, Huya, Douyu,
+Restream, Amazon IVS, Owncast (not in Simple Icons 16.40.0), and
+Telegram (in Simple Icons as `telegram`, CC0, `#26A5E4`, but its file
+was not downloaded).
 
 ## Source and licence
 

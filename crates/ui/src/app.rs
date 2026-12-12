@@ -3,6 +3,7 @@
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 use gpui_platform::application;
 
+use crate::assets::Assets;
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
 use crate::views::Shell;
@@ -13,7 +14,7 @@ use crate::views::Shell;
 /// closes the last window or the OS terminates the process. `services` are
 /// the ports the views call, wired by the composition root.
 pub fn run(services: UiServices) {
-    application().run(move |cx: &mut App| {
+    application().with_assets(Assets).run(move |cx: &mut App| {
         cx.set_global(services);
         let settings = ThemeSettings::default();
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);

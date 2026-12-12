@@ -14,6 +14,7 @@
 #![deny(missing_docs)]
 
 mod app;
+mod assets;
 mod components;
 mod services;
 mod theme;

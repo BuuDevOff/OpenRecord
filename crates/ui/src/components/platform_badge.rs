@@ -1,29 +1,50 @@
 //! Platform badge: a rounded tile in the platform's brand colour.
 //!
-//! It shows a monogram for now. Official logos are trademarks of their
-//! owners; they will replace the monogram only once a vetted, licensed
-//! source has been approved by the project owner, and the monogram stays
-//! the fallback for platforms without one.
+//! Platforms with a Simple Icons brand mark (`crate::assets`) show the
+//! mark in one colour on the Simple Icons brand colour; the others show a
+//! monogram on the catalog's `brand_rgb`. The marks are trademarks of
+//! their owners, used only to identify the platform a channel streams to
+//! (`assets/platforms/README.md`).
 
-use gpui::{div, prelude::*, Div, FontWeight};
+use gpui::{div, prelude::*, svg, Div, FontWeight};
 use openrecord_domain::platform::PlatformInfo;
 
 use super::panel::rim;
+use crate::assets::platform_mark;
 use crate::tokens::{px, with_alpha, BLACK, WHITE};
 
 /// A square badge `size` logical pixels wide for `platform`.
 pub fn platform_badge(platform: &PlatformInfo, size: f32) -> Div {
-    let brand = platform.brand_rgb;
-    let ink = if is_light(brand) { BLACK } else { WHITE };
-    div()
-        .flex_none()
-        .size(px(size))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px((size * 0.28).round()))
-        .bg(with_alpha(brand, 1.0))
-        .shadow(vec![rim(with_alpha(WHITE, 0.25))])
+    let tile = |rgb: u32| {
+        div()
+            .flex_none()
+            .size(px(size))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px((size * 0.28).round()))
+            .bg(with_alpha(rgb, 1.0))
+            .shadow(vec![rim(with_alpha(WHITE, 0.25))])
+    };
+    if let Some(mark) = platform_mark(platform.id) {
+        let ink = if mark_needs_dark_ink(mark.rgb) {
+            BLACK
+        } else {
+            WHITE
+        };
+        return tile(mark.rgb).child(
+            svg()
+                .path(mark.path)
+                .size(px((size * 0.58).round()))
+                .text_color(with_alpha(ink, 1.0)),
+        );
+    }
+    let ink = if is_light(platform.brand_rgb) {
+        BLACK
+    } else {
+        WHITE
+    };
+    tile(platform.brand_rgb)
         .text_size(px((size * 0.5).round()))
         .font_weight(FontWeight::BOLD)
         .text_color(with_alpha(ink, 0.92))
@@ -37,9 +58,8 @@ fn monogram(name: &str) -> String {
         .map_or_else(String::new, |c| c.to_uppercase().collect())
 }
 
-/// Whether `rgb` (0xRRGGBB) is light enough to need dark text, by its
-/// relative luminance (WCAG 2.x).
-fn is_light(rgb: u32) -> bool {
+/// Relative luminance of `rgb` (0xRRGGBB), WCAG 2.x.
+fn luminance(rgb: u32) -> f32 {
     let channel = |shift: u32| {
         let value = f32::from(u8::try_from((rgb >> shift) & 0xFF).unwrap_or(0)) / 255.0;
         if value <= 0.040_45 {
@@ -48,9 +68,20 @@ fn is_light(rgb: u32) -> bool {
             ((value + 0.055) / 1.055).powf(2.4)
         }
     };
-    let luminance = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
-    // Above this, black text contrasts more than white text does.
-    luminance > 0.179
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// Whether `rgb` is light enough to need dark text: above this, black
+/// text contrasts more than white text does.
+fn is_light(rgb: u32) -> bool {
+    luminance(rgb) > 0.179
+}
+
+/// Whether a brand mark on `rgb` must be drawn in black. Marks are
+/// graphics, for which WCAG 2.x asks 3:1; white keeps the brand's usual
+/// look, so it is used whenever it reaches 3:1 (luminance at most 0.3).
+fn mark_needs_dark_ink(rgb: u32) -> bool {
+    luminance(rgb) > 0.3
 }
 
 #[cfg(test)]
@@ -72,5 +103,14 @@ mod tests {
         assert!(!is_light(0x0091_46FF)); // a violet
         assert!(is_light(0x00FF_0000)); // pure red reads better with black
         assert!(!is_light(0x00B9_1C1C)); // a dark red
+    }
+
+    #[test]
+    fn marks_stay_white_while_white_reaches_three_to_one() {
+        assert!(!mark_needs_dark_ink(0x00FF_0000)); // YouTube red, 4.0:1
+        assert!(!mark_needs_dark_ink(0x0091_46FF)); // Twitch violet
+        assert!(!mark_needs_dark_ink(0x0000_0000)); // black brands
+        assert!(mark_needs_dark_ink(0x0053_FC19)); // Kick green
+        assert!(mark_needs_dark_ink(0x00F3_8020)); // Cloudflare orange
     }
 }
