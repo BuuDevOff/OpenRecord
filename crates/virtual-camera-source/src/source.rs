@@ -307,6 +307,9 @@ impl IMFMediaSource_Impl for MediaSource_Impl {
             }
         }
         let mut state = self.lock()?;
+        // Again under the lock: a Shutdown that began meanwhile has set
+        // the flag and waits for this lock before shutting the stream down.
+        self.check()?;
         let format = MediaSource::selection(descriptor)?;
         // A live source starts "now": the start time is the QPC-based
         // system time, as in the Frame Server documentation's sample.
@@ -359,6 +362,7 @@ impl IMFMediaSource_Impl for MediaSource_Impl {
     fn Stop(&self) -> windows_core::Result<()> {
         self.check()?;
         let mut state = self.lock()?;
+        self.check()?;
         if state.phase == Phase::Started && state.stream_was_selected {
             self.stream.stop()?;
         }
@@ -380,8 +384,14 @@ impl IMFMediaSource_Impl for MediaSource_Impl {
         if self.shut_down.swap(true, Ordering::SeqCst) {
             return Err(MF_E_SHUTDOWN.into());
         }
+        // The stream is shut down under the state lock: a Start or Stop
+        // already past its first check finishes first (and its pacing
+        // thread is joined here), and a later one sees the flag. The
+        // pacing thread never takes this lock, so joining it here cannot
+        // deadlock.
+        let mut state = self.state.lock().ok();
         self.stream.shutdown();
-        if let Ok(mut state) = self.state.lock() {
+        if let Some(state) = state.as_mut() {
             if let Some(ring) = state.ring.take() {
                 if let Ok(reader) = ring.lock() {
                     reader.set_streaming(false, now_100ns());
@@ -389,6 +399,7 @@ impl IMFMediaSource_Impl for MediaSource_Impl {
             }
             state.phase = Phase::Stopped;
         }
+        drop(state);
         // SAFETY: a plain call on our live queue; it releases the events it
         // still holds.
         unsafe { self.queue.Shutdown() }

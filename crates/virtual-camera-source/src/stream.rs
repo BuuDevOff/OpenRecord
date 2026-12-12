@@ -11,10 +11,11 @@
 //! resynchronises instead of bursting.
 //!
 //! The thread holds only the event queue and shared state, never a COM
-//! reference to the stream or source, so a final `Release` can never run
-//! on it. It is joined by `stop`, `shutdown` and `Drop`, before the
-//! stream's object count is released, so `DllCanUnloadNow` cannot let the
-//! DLL unload under it.
+//! reference to the stream or source, so the final `Release` of either can
+//! never run on it (it does release the request tokens, which belong to
+//! the pipeline). It is joined by `stop`, `shutdown` and `Drop`, before
+//! the stream's object count is released, so `DllCanUnloadNow` cannot let
+//! the DLL unload under it.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
