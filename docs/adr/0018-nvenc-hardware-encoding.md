@@ -1,6 +1,10 @@
 # ADR-0018: NVENC hardware encoding, and H.264/HEVC in fragmented MP4
 
-- **Status:** proposed
+- **Status:** proposed. Implemented so far: the pure modules
+  (parameter sets, `avcC`/`hvcC`, configuration mapping, timestamps,
+  status mapping), the run-time loader and the H.264/HEVC muxer.
+  `sys.rs`, the session and the backend wait for confirmation that the
+  FFI source below may be used (see "The FFI").
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.6b and 5. Implements a backend of
@@ -63,7 +67,8 @@ NVENC backend. It depends on `openrecord-application`,
   the process (`OnceLock`).
 - The crate speaks NVENC API 13.0. The driver must report a maximum
   version of at least `(13 << 4) | 0`. The SDK 13.0 Read Me requires
-  driver 570 or newer.
+  driver 570 or newer. On this machine (driver 621.40) the library
+  reports API 13.1 (`library::tests`).
 - Failures are clear and typed:
   - no DLL: `EncoderError::InitializationFailed("NVENC is not
     available: nvEncodeAPI64.dll was not found in System32 (an NVIDIA
