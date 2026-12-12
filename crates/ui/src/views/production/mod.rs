@@ -18,10 +18,10 @@ mod controls;
 mod demo;
 mod drawers;
 mod layout;
-mod library;
 mod mixer;
 mod readout;
 mod sampling;
+mod scenes;
 mod stage;
 mod surfaces;
 mod transport;
@@ -30,8 +30,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, Context, EventEmitter, FocusHandle, MouseButton, Render, SharedString,
-    Subscription, Task, Window,
+    div, prelude::*, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Render,
+    SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::resources::ResourceSnapshot;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
@@ -42,6 +42,7 @@ use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
 use self::readout::ResourceReadout;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
+use self::scenes::ScenesRail;
 use self::surfaces::{Drawer, Surfaces};
 use super::shell::Shell;
 use crate::services::UiServices;
@@ -106,6 +107,8 @@ impl CameraState {
 pub struct ProductionView {
     focus: FocusHandle,
     surfaces: Surfaces,
+    /// The scenes and sources rail on the left.
+    scenes: Entity<ScenesRail>,
     channels: ChannelList,
     readout: ResourceReadout,
     gate: SamplerGate,
@@ -145,6 +148,7 @@ impl ProductionView {
         Self {
             focus: cx.focus_handle(),
             surfaces: Surfaces::default(),
+            scenes: cx.new(ScenesRail::new),
             channels: ChannelList::default(),
             readout: ResourceReadout::default(),
             gate: SamplerGate::default(),
@@ -453,6 +457,24 @@ impl Render for ProductionView {
                 MouseButton::Left,
                 cx.listener(|view, _, window, cx| view.focus.focus(window, cx)),
             )
+            // Tab and Shift+Tab move through the tab stops (the scenes
+            // rail's lists and buttons); nothing else here handles Tab.
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key != "tab"
+                    || modifiers.control
+                    || modifiers.alt
+                    || modifiers.platform
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                if modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            })
             .child(layout::render(self, &palette, cx))
     }
 }
