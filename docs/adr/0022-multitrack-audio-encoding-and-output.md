@@ -381,7 +381,9 @@ command outputs are in the work report; the main results:
   tone tracks 59.3 to 61.3 dB isolated, 11 fragments of which a cut at
   two thirds keeps 7, the pipeline drained 0.42 s after stop. Nothing was
   playing, so Desktop Audio recorded silence. No capture endpoint was
-  opened and no audio setting changed; the file stayed in `target/`.
+  opened and no audio setting changed. That run left the file in
+  `target/`; the test now deletes the file and its journal when it ends,
+  also after a failed check, so a live run keeps nothing it captured.
 - `tests/tests/six_track_mf_local.rs` writes the committed fixture
   `tests/fixtures/audio/six_track_av1_aac.mp4` (AV1 64×36, three frames,
   six mono AAC tracks at 96 kbit/s, 0.1 s, 13,156 bytes; the smallest

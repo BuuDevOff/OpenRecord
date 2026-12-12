@@ -1108,12 +1108,26 @@ mod windows {
         }
     }
 
+    /// Deletes a recording and its journal when dropped, also when a
+    /// check panics: a live run captures the screen and whatever the
+    /// render endpoint plays, and none of it is kept.
+    struct Discard(PathBuf);
+
+    impl Drop for Discard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(journal_path_for(&self.0));
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
     #[test]
     #[ignore = "records the primary display and the default render endpoint; run with --ignored"]
     fn live_desktop_audio_and_tones_with_the_display() {
         if !available() {
             return;
         }
+        let _discard =
+            Discard(Path::new(env!("CARGO_TARGET_TMPDIR")).join("av_multitrack_live.mp4"));
         assert!(WindowsCapturePort::is_supported(), "WGC not supported");
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
         let tones = tone_backend(false);
@@ -1177,6 +1191,9 @@ mod windows {
         let peak = decoded[0].iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
         println!("Desktop Audio (Track 1): peak {peak:.4}");
         check_tones(&decoded, true);
-        println!("file: {}", recorded.path.display());
+        println!(
+            "deleting {} at the end of the test",
+            recorded.path.display()
+        );
     }
 }
