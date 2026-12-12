@@ -40,6 +40,24 @@ their copyrights are acknowledged:
   `windows = "0.101"` on Windows only, for Windows.Graphics.Capture and
   Direct3D 11 (ADR-0008).
 
+- nvenc 0.1.0 — Copyright 2025 AlsoSylv, licensed under MIT. Upstream
+  repository: https://github.com/AlsoSylv/nvenc . The NVENC API 13.0
+  structure layouts, structure versions, GUIDs and function table order
+  in `crates/nvenc/src/sys.rs` are transcribed from its `src/sys`
+  modules (ADR-0018); its MIT notice is kept in that file. It is not a
+  dependency.
+
+- nvidia-video-codec-sdk 0.4.0 — Copyright 2023 Viliam Vadocz, licensed
+  under MIT. Upstream repository:
+  https://github.com/ViliamVadocz/nvidia-video-codec-sdk . The sizes,
+  field offsets and enum values in `crates/nvenc/src/sys.rs` were
+  checked against its generated bindings (ADR-0018). No code is copied
+  from it, and it is not a dependency.
+
+- NVIDIA NVENC (`nvEncodeAPI64.dll`) — part of the NVIDIA display
+  driver, loaded from System32 at run time when present. Open Record
+  neither links against it at build time nor redistributes it.
+
 - rav1e — Copyright (c) the rav1e contributors, licensed under the
   BSD 2-Clause License. Upstream repository: https://github.com/xiph/rav1e .
   Open Record uses `rav1e = "0.8.1"` as its software AV1 encoder

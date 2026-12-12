@@ -27,9 +27,12 @@
 //!
 //! # `nvenc` 0.1.0 license notice
 //!
-//! The layouts are transcribed from the `nvenc` crate, distributed under
-//! the MIT License:
+//! The layouts are transcribed from the `nvenc` crate
+//! (<https://github.com/AlsoSylv/nvenc>), distributed under the MIT
+//! License:
 //!
+//! > Copyright 2025 AlsoSylv
+//! >
 //! > Permission is hereby granted, free of charge, to any person obtaining
 //! > a copy of this software and associated documentation files (the
 //! > "Software"), to deal in the Software without restriction, including
