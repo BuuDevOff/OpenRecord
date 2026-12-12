@@ -313,22 +313,27 @@ polled without waiting.
 | 1 | 0.112 / 0.163 / 0.639 ms (229 frames) | 0.080 / 0.130 / 0.131 ms | 6.52 / 7.88 / 8.75 ms (208 frames) |
 | 2 | 0.105 / 0.135 / 0.650 ms (201 frames) | 0.103 / 0.215 / 0.246 ms | 3.85 / 5.71 / 9.37 ms (207 frames) |
 | 3 | 0.101 / 0.133 / 0.570 ms (211 frames) | 0.104 / 0.214 / 0.232 ms | 3.33 / 3.68 / 4.48 ms (232 frames) |
+| 4 | 0.119 / 0.154 / 0.662 ms (248 frames) | 0.070 / 0.108 / 0.117 ms | 3.87 / 4.82 / 5.68 ms (246 frames) |
+
+Runs 1 to 3 predate two fixes that touch only error paths (the device-loss
+hint at open, and a failed timing query); run 4 is the final code.
 
 - No frame was dropped and no GPU copy went untimed in any run.
 - `crates/capture/tests/wgc_live.rs` (CPU readback, unchanged), run in
   the same session: 117 frames in 3 s, readback mean 5.68 ms, max
-  11.18 ms. The earlier reference for the same display is 5.48 ms mean
-  and 17.46 ms max.
+  11.18 ms; at the final code, 132 frames, mean 5.78 ms, max 8.75 ms.
+  The earlier reference for the same display is 5.48 ms mean and
+  17.46 ms max.
 - Per frame, the GPU path costs the capture thread about 0.1 ms against
   3.3 to 6.5 ms for readback in the same runs, and 5.5 ms for the
   reference: about 30 to 60 times less. The CPU memory traffic of
   readback (19.8 MB per 3440×1440 frame, about 2 GB/s at 100 fps) is
   gone.
 - A consumer that keeps every frame stops at 12 textures (2 × (3 + 3))
-  and the following 192 to 214 frames of 5 s were dropped and counted as
+  and the following 192 to 233 frames of 5 s were dropped and counted as
   pool exhaustion, with no further allocation.
 - One delivered texture per run was read back after the capture: 3440×1440
-  with 300 to 523 distinct colors in a sparse sample, so the copy carried
+  with 262 to 523 distinct colors in a sparse sample, so the copy carried
   the desktop image.
 - On the same device, four 1024×1024 BGRA copies take about 49 µs of GPU
   time (`crates/gpu/tests/d3d11_device.rs`), and 1.7 ms on WARP.
