@@ -6,3 +6,5 @@
 //! deterministic on CI runners without GPU, audio or network.
 
 #![forbid(unsafe_code)]
+
+pub mod fmp4;
