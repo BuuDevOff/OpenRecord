@@ -126,13 +126,19 @@ impl Backend {
     }
 
     pub(in crate::resources) fn sample(&mut self) -> ResourceSnapshot {
+        // CPU first: the GPU collection below can take hundreds of
+        // milliseconds (the first sample sets up PDH and DXGI), which must
+        // not fall between a CPU counter and the time it is divided by.
+        let process_cpu_percent = self.process_cpu_percent();
+        let system_cpu_percent = self.system_cpu_percent();
+        let process_memory_bytes = ffi::private_bytes();
+        let memory = ffi::memory_status();
         let now = Instant::now();
         let gpu = self.gpu_busy(now);
-        let memory = ffi::memory_status();
         ResourceSnapshot {
-            process_cpu_percent: self.process_cpu_percent(now),
-            system_cpu_percent: self.system_cpu_percent(),
-            process_memory_bytes: ffi::private_bytes(),
+            process_cpu_percent,
+            system_cpu_percent,
+            process_memory_bytes,
             system_memory_used_bytes: memory
                 .map(|status| status.total_phys.saturating_sub(status.avail_phys)),
             system_memory_total_bytes: *self
@@ -144,11 +150,13 @@ impl Backend {
         }
     }
 
-    fn process_cpu_percent(&mut self, now: Instant) -> Option<f32> {
+    fn process_cpu_percent(&mut self) -> Option<f32> {
         let cpu_100ns = ffi::process_cpu_time_100ns()?;
+        // Taken right after the counter it is paired with.
+        let at = Instant::now();
         let logical_processors = ffi::active_logical_processors();
         self.process_cpu
-            .update(ProcessCpu { at: now, cpu_100ns }, |previous, current| {
+            .update(ProcessCpu { at, cpu_100ns }, |previous, current| {
                 let elapsed = current.at.saturating_duration_since(previous.at);
                 let Ok(elapsed_100ns) = u64::try_from(elapsed.as_nanos() / 100) else {
                     return Step::Restart;

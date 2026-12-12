@@ -64,7 +64,6 @@ impl Backend {
     }
 
     pub(in crate::resources) fn sample(&mut self) -> ResourceSnapshot {
-        let now = Instant::now();
         let constants = *self.constants.get_or_insert_with(|| Constants {
             logical_processors: ffi::logical_processors(),
             installed_memory: ffi::installed_memory_bytes(),
@@ -74,28 +73,26 @@ impl Backend {
             self.host = ffi::HostPort::get();
         }
 
-        let process_cpu_percent = constants
-            .logical_processors
-            .zip(ffi::process_cpu_micros())
-            .and_then(|(logical_processors, cpu_micros)| {
-                self.process_cpu.update(
-                    ProcessCpu {
-                        at: now,
-                        cpu_micros,
-                    },
-                    |previous, current| {
-                        let elapsed = current.at.saturating_duration_since(previous.at);
-                        let Ok(elapsed_micros) = u64::try_from(elapsed.as_micros()) else {
-                            return Step::Restart;
-                        };
-                        process_share(
-                            current.cpu_micros.checked_sub(previous.cpu_micros),
-                            elapsed_micros,
-                            logical_processors,
-                        )
-                    },
-                )
-            });
+        // The timestamp is taken right after the counter it is paired with.
+        let process_cpu = ffi::process_cpu_micros().map(|cpu_micros| ProcessCpu {
+            at: Instant::now(),
+            cpu_micros,
+        });
+        let process_cpu_percent = constants.logical_processors.zip(process_cpu).and_then(
+            |(logical_processors, reading)| {
+                self.process_cpu.update(reading, |previous, current| {
+                    let elapsed = current.at.saturating_duration_since(previous.at);
+                    let Ok(elapsed_micros) = u64::try_from(elapsed.as_micros()) else {
+                        return Step::Restart;
+                    };
+                    process_share(
+                        current.cpu_micros.checked_sub(previous.cpu_micros),
+                        elapsed_micros,
+                        logical_processors,
+                    )
+                })
+            },
+        );
 
         let system_cpu_percent = self
             .host

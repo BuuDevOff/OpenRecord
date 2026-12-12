@@ -16,6 +16,9 @@ const ALLOCATED: u64 = 256 * MIB;
 #[test]
 fn allocating_256_mib_raises_private_memory() {
     let monitor = SystemResourceMonitor::new();
+    // The first sample sets up the OS objects, which allocates; measure
+    // from a second sample so that memory is not counted as the rise.
+    monitor.sample();
     let before = monitor
         .sample()
         .process_memory_bytes

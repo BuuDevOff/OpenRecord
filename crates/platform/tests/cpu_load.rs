@@ -38,11 +38,11 @@ fn two_busy_threads_raise_process_cpu() {
     let floor = ideal / 2.0;
 
     let monitor = SystemResourceMonitor::new();
-    let baseline = monitor.sample();
-    assert_eq!(
-        baseline.process_cpu_percent, None,
-        "first sample has no rate"
-    );
+    let first = monitor.sample();
+    assert_eq!(first.process_cpu_percent, None, "first sample has no rate");
+    // The first sample also sets up the OS objects and can take a long
+    // time; measure from a second sample taken right before the burn.
+    let _baseline = monitor.sample();
 
     let threads: Vec<_> = (0..BUSY_THREADS)
         .map(|_| std::thread::spawn(|| burn_for(Duration::from_secs(1))))
