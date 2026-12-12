@@ -713,7 +713,8 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
 - The rail, in the same kind of runs, driven with mouse and key
   messages posted to that window only (no modifier keys: GPUI reads them
   with `GetKeyState`, which posted messages do not change) and captured
-  after each step:
+  after each step. A run was abandoned and repeated whenever the real
+  pointer was over the window, because real pointer moves reach it too.
   - with `OPENRECORD_UI_DEMO=scenes`: selecting a scene shows its
     sources; Add creates "Scene", makes it active and opens its name
     selected; typing replaces it and Enter keeps it; F2 renames; Delete
@@ -723,8 +724,21 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     adds a Color source; the … menu's "Undo add source" removes it;
     dragging "Starting soon" onto "Overlay" moved it after it; Tab
     visits the Scenes Add and … buttons, the scene list, the Sources
-    Add button and the tree, each with its ring;
-  - every demo start state, and the light theme;
+    Add button and the tree, each with its ring (from the tree, Tab
+    wraps to the Scenes Add button: these are Production's only tab
+    stops);
+  - from the menus, opened with the Menu key or the pointer and driven
+    with the arrows, End and Enter: Duplicate scene (the copy becomes
+    active), Move up, Undo and Redo from the … menu, Remove… confirmed
+    with Tab and Enter; for items, Move down, Group, Ungroup, and a
+    scene nested from the Add menu; Remove confirmed for an item; the
+    lock switched on; a member dragged onto a root row left its group;
+  - a rename closed by clicking another scene keeps the name typed; a
+    refused name closed that way leaves "Name not changed. Another
+    scene already has this name." above the list; after Enter the field
+    stays open with the reason under it;
+  - every demo start state; the light theme for the rail, the scene
+    menu and the removal question;
   - a rename survives the window going to the background and back
     (`WM_ACTIVATE` posted to the window), then takes typing and Enter;
   - with no file: the empty states, then Add, a name typed over the
@@ -749,11 +763,13 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
   the directory sync after a rename and `dirs::document_dir`.
 - Shortcuts with modifiers (Ctrl+Z, Ctrl+Y, Alt+Up/Down, Shift+F10),
   Ctrl+click and Shift+click were not pressed in the app: posted
-  messages cannot carry modifiers. Their bindings are unit-tested, and
-  the same actions were run from the menus.
-- Dragging items within and between groups in the app (only a scene was
-  dragged there; the item drop rules are unit-tested), and dropping
-  outside any row.
+  messages cannot carry modifiers. Their bindings are unit-tested;
+  Undo, Redo, Move up and Move down were run from the menus instead.
+- Menu entries not run in the app: Rename and Duplicate for items,
+  Hide from the menu (the eye was used), Move up for items, Move down
+  for scenes, Unlock.
+- In the app, only one scene and one member were dragged; dragging into
+  a group, and dropping outside any row, are covered by unit tests only.
 - Screen readers: the roles, names and states are set but were not
   heard with Narrator, VoiceOver or Orca.
 - Native file dialogs were not opened; import and export are covered by
