@@ -1,0 +1,556 @@
+# ADR-0026: Scene model, collections, undo/redo and persistence
+
+- **Status:** proposed (the domain model and the application service are
+  implemented; the storage adapters, import and export, and the scenes
+  rail are the next steps of the Scenes track)
+- **Date:** 2026-12-12
+- **Authors:** BuuDevOff
+- **Related:** `TASK.md` 5.1 (scene collections, nested scenes, groups,
+  ordering, visibility, lock, duplicate, rename, undo/redo and
+  import/export), the context-menu and shortcut part of 5.4 for the scene
+  list, and 11.4 (compact scene and source tree).
+  `openrecord_domain::scene`, `openrecord_domain::source`,
+  `openrecord_application::services::scene`,
+  `openrecord_application::ports::scenes`. Layer rules of
+  [ADR-0002](0002-hexagonal-architecture.md); file handling of
+  [ADR-0014](0014-destinations-platform-catalog-and-credential-storage.md).
+- **Supersedes / superseded by:** none
+
+## Context
+
+Production needs scenes. A scene is an ordered list of things drawn on
+the canvas: sources (a display, a window, a camera, an image, a colour, a
+text), other scenes, and groups of items. Users expect what OBS offers:
+
+- several scenes, one of them shown;
+- sources shared between scenes;
+- nested scenes and groups;
+- ordering, visibility, lock, rename and duplicate;
+- undo and redo;
+- the collection kept across restarts, and imported or exported as a
+  file.
+
+Before this ADR the domain had a placeholder `Scene` holding a list of
+sources and a 16-variant `SourceKind` with no data. Nothing used them, on
+`main` or in the other worktrees. The application had a `SceneService`
+stub.
+
+Constraints:
+
+- **Layers (ADR-0002).** The domain stays pure: no serde, no I/O, no
+  clock. The application depends only on the domain, `media-core` and its
+  small allow-list (`futures` among them).
+- **No new dependency.** No property-testing crate, no new crate.
+- **The UI thread.** GPUI calls the service from the UI thread on every
+  click and on every step of a drag. Those calls must never wait on the
+  disk.
+- **Untrusted files.** A scene file can be hand-edited, imported from
+  someone else, or written by a newer version. It must never be able to
+  create a cycle, an unbounded tree or a render list without limit.
+- **Privacy.** Scene files hold local image paths and window titles.
+  Neither may reach a log or an error message.
+- **Other tracks.** The GPU track will consume the render list; the audio
+  track keys its routing by `SourceId`, so identifiers must stay stable
+  and must never be reused within a file's life.
+
+## Decision
+
+### Scope: one collection per file
+
+Version 1 keeps one current collection, in `scenes.json` in the
+configuration directory. Switching between several collections is out of
+scope: no screen asks for it. The file describes exactly one collection,
+so a later directory of collections can reuse the format unchanged.
+Import merges a file into the current collection as one edit that can be
+undone, so it never destroys anything. Export writes the whole
+collection.
+
+### The model (`openrecord_domain::scene`)
+
+- `SceneCollection { name, sources: Vec<Source>, scenes: Vec<Arc<Scene>> }`.
+  - The fields are private, with read accessors.
+  - `Arc<Scene>` lets a clone share every scene it does not change, so
+    the copy made for each edit and each snapshot is cheap. Mutators use
+    `Arc::make_mut`.
+- `Scene { id: SceneId, name, items: Vec<SceneItem> }`. Items are stored
+  back to front, in draw order.
+- `SceneItem { id: SceneItemId, name: Option<String>, content, transform,
+  visible, locked }`.
+- `ItemContent::{Source(SourceId), Scene(SceneId), Group(Vec<SceneItem>)}`.
+  - A group lives inline in its scene and belongs to it alone.
+  - A group cannot contain a group, as in OBS. Deeper reuse goes through
+    nested scenes.
+- `Source { id, name, kind: SourceKind }` (`openrecord_domain::source`).
+  Visibility and lock belong to items, not sources, so one source can be
+  shown in one scene and hidden in another.
+- `SceneItemId` joins the identifiers in `ids.rs`.
+- Every mutator returns the value it replaced, which is what the
+  application stores as the inverse.
+
+### Invariants and limits
+
+One module, `scene/check.rs`, holds every rule. `SceneCollection::from_parts`
+runs it on the whole collection. Every structural mutator runs it on a
+changed copy and swaps the copy in only when it passes, so a refused
+change leaves the collection as it was.
+
+- Identifiers are unique across sources, scenes and items.
+- Every reference resolves.
+- Nested scenes form no cycle, self-reference included. Nesting is at
+  most 8 levels deep. Depth is measured with an iterative search, so a
+  hostile file cannot overflow the stack.
+- No group inside a group.
+- A group has no crop and no bounds, and its alignment is top-left
+  (below).
+- Names are trimmed, 1 to 100 characters, with no control character. An
+  item's name is optional.
+- Text sources accept line breaks and no other control character.
+- Every float is finite, so `PartialEq` is reliable and undo can be
+  checked by equality.
+- Ranges: |position| ≤ 100,000; |scale| ≤ 1000; |rotation| ≤ 3600
+  degrees; crop edges ≤ 16,384; bounds sizes and colour sizes from 1 to
+  16,384; text size from 1 to 1024 px.
+- Counts: 1000 scenes, 5000 sources, 1000 items per scene, 20,000 items
+  in all; text up to 4096 characters; paths up to 4096 bytes; capture
+  keys and labels up to 512 and 256 bytes.
+- A source or a scene that is still placed somewhere cannot be removed.
+  The service removes the placements first, in the same edit.
+- The kind of a source cannot change (`KindChanged`); only its settings
+  can.
+
+Errors are a typed `SceneError`. Its `Display` never repeats a name, a
+path or a text, so an error can be logged or shown without leaking user
+content. Scene names may repeat in the domain; the service keeps them
+unique (below).
+
+### Source kinds in version 1
+
+Kinds are data:
+
+- `Display { target: Option<CaptureTarget>, cursor: bool }`
+- `Window { target: Option<CaptureTarget>, cursor: bool }`
+- `VideoDevice { device: Option<CaptureTarget> }`: webcams and capture
+  cards, which are the same device class in Media Foundation, V4L2 and
+  AVFoundation.
+- `Image { file: Option<String> }`: a UTF-8 path, never opened by the
+  domain.
+- `Color { rgba: u32, size: Size }`: 1920×1080 violet by default.
+- `Text { text, size_px: u32, rgba: u32 }`: "Text", 64 px, white by
+  default.
+
+`CaptureTarget { key, label }` is an opaque key from a capture adapter
+and a label to show. Nothing enumerates capture devices yet, so capture
+kinds are created with no target and nothing is opened. `SourceKindTag`
+names a kind without its data; it drives menus, labels and default
+names.
+
+Left out until they can be drawn, each to come with a format version
+bump: game capture, browser and widgets, chat, alerts, slideshow, media
+playlist, video file, network source, plugin source and audio file.
+Audio inputs belong to the audio track.
+
+### Transforms
+
+`Transform { position, alignment, scale, rotation_deg, crop, bounds }`.
+
+- **Units.** Canvas pixels, x to the right and y down; degrees,
+  clockwise on screen.
+- **Content.** The source after cropping, or for a nested scene the
+  canvas after cropping.
+- **Box.** Without bounds, the content scaled by `|scale|`. With bounds,
+  the bounds rectangle: the content is fitted into it (`Stretch`,
+  `Contain`, `Cover`, `Width`, `Height`) and placed by the bounds
+  alignment. Bounds replace the scale except for its sign, and the scale
+  is kept so that removing the bounds restores it. `Cover` may overflow
+  the bounds; it is not clipped.
+- **Anchor.** The box's alignment anchor (one of nine) is placed at
+  `position` and is the pivot of the rotation.
+- **Mirroring.** A negative scale component mirrors the content inside
+  its own rectangle, so flipping never moves an item.
+- **Groups.** A group has no size, so it has no box. Its local origin is
+  placed at `position`; its rotation and scale apply about that origin.
+  This is why a group's alignment is fixed at top-left and it has no crop
+  or bounds.
+- **Matrices.** `Affine2` is computed in `f64`, so composing through
+  groups and nested scenes does not accumulate `f32` rounding. Multiples
+  of 90 degrees are exact.
+- **Re-parenting in place.** When an item enters or leaves a group, or a
+  group is ungrouped, its transform is rewritten so it stays exactly
+  where it was drawn. That needs a group scaled evenly (`|x| = |y|`, not
+  zero; a mirror is fine). Otherwise the result would need a shear, which
+  a transform cannot hold, so the action is refused with
+  `GroupNotUniform`.
+
+The fit modes follow the behaviour OBS documents for its bounds types; no
+code was taken.
+
+### The render list
+
+`render_list(&SceneCollection, SceneId, canvas: Size, size_of: &dyn
+Fn(SourceId) -> Option<Size>) -> Result<RenderList, SceneError>` is a
+pure function in the domain.
+
+- `RenderList { canvas, layers, unsized_sources, truncated }`, layers
+  back to front. (The field is `unsized_sources` because `unsized` is a
+  reserved word in Rust.)
+- `RenderLayer { path, source, source_size, crop, content_size,
+  transform, clips }`:
+  - `path` lists the item identifiers from the scene down to the layer.
+    It is the per-instance key, so a scene nested twice gives distinct
+    layers.
+  - `transform` maps the cropped content rectangle to canvas pixels,
+    composed through every group and nested scene above it.
+  - `clips` holds one `Clip { to_canvas, rect }` per nested-scene
+    instance, outermost first: the nested canvas minus its crop. A
+    rotated nested scene is therefore exact without an intermediate
+    render target.
+- Source sizes come from the caller's resolver, then from the kind
+  itself (only `Color` has one). Sources with no size are listed once in
+  `unsized_sources` and drawn nowhere.
+- Hidden items and their subtrees are dropped. So are layers whose
+  cropped content is empty and layers with a zero-determinant transform.
+- The walk checks the depth again (8) and stops at 4096 layers or 65,536
+  visited items; past any of these it sets `truncated` and skips the
+  rest. A file that passed the checks cannot make it unbounded, and
+  neither can a future bug.
+- Opacity is not modelled: layers are opaque. Mapping layers onto the
+  compositor's types is left to the GPU track.
+
+### Edits and their inverses (`services/scene/edit.rs`)
+
+- Primitives: `Edit::{InsertScene, RemoveScene, MoveScene, RenameScene,
+  InsertSource, RemoveSource, RenameSource, SetSourceKind, ReplaceItems,
+  SetItemName, SetItemVisible, SetItemLocked, SetItemTransform,
+  Batch(Vec<Edit>)}`.
+- `apply(self, &mut SceneCollection) -> Result<Edit, SceneError>` calls
+  the domain mutator and returns the inverse, built from the prior value,
+  never from a negated delta.
+- A `Batch` applies to a copy and is all or nothing. Its inverse is the
+  inverses in reverse order.
+- An inverse is never refused for policy reasons: `SetItemTransform`
+  applies to a locked item, so undo always works. The lock is enforced by
+  the intent.
+
+Intents compose primitives:
+
+- **Remove scene:** `ReplaceItems` for every scene that places it, then
+  `RemoveScene`, then `RemoveSource` for every source no remaining item
+  places. One undo puts everything back where it was.
+- **Remove items:** `ReplaceItems`, then `RemoveSource` for the sources
+  no item places any more. A source placed elsewhere stays.
+- **Group, ungroup, move into or out of a group:** `ReplaceItems`. A new
+  group takes the place of the front-most selected item and is named
+  "Group", or the first free "Group 2", "Group 3"… in that scene. A
+  hidden group leaves its members hidden when ungrouped.
+- **Duplicate scene:** `InsertScene` right after the original, with new
+  item identifiers, the same sources (shared), and the name "<name> 2",
+  or the first free number.
+- **Duplicate item:** the copy goes right in front of the original, with
+  new identifiers (a group's members too) and the same source or scene.
+- **Import:** one `Batch` that inserts the sources, then the scenes
+  empty, then their items. Every identifier is remapped to a new one, and
+  a scene whose name is taken gets the first free number.
+- **Names.** The service keeps scene names unique: adding or renaming to
+  a taken name is refused with `DuplicateSceneName`, and copies get a
+  number. Long names are cut so that the number still fits in 100
+  characters. Sources and items may share names.
+
+The service applies each edit to a copy of the collection and swaps it
+in only on success, so a refused intent leaves the collection, the
+history, the revision and the identifier allocator untouched. An intent
+that changes nothing records nothing and wakes no one.
+
+### History
+
+- At most 100 entries (`HISTORY_CAPACITY`) in a `VecDeque`; the oldest
+  is dropped. A new edit clears redo.
+- Each entry has an `EditLabel` ("Rename scene", "Group items"…) for
+  "Undo Rename scene" in menus and accessible names.
+- **Merging never uses the clock.** An edit may carry a `CoalesceKey {
+  target, gesture: GestureId }`. Consecutive edits with an equal key and
+  label merge into one entry that keeps the oldest inverse.
+  `begin_gesture()` hands out a gesture; `end_gesture()`, undo, redo, an
+  edit with another key and an edit with no key all end the merge.
+- Gestures serve repeated Alt+arrow moves of one scene or item now, and
+  drags, handles and typing in a text source later.
+- Not in history: the active scene (saved, like OBS's current scene), the
+  selection and group expansion (UI only).
+
+### Identifiers
+
+- One allocator hands out identifiers to scenes, sources and items. It
+  lives in the service's state, outside history, is saved as `next_id`,
+  and only grows: undo never rewinds it.
+- So N undos restore the collection exactly, an identifier is never
+  reused within a file's life, and redo reuses the recorded identifiers,
+  because the inverse of an inverse carries the same values.
+- The allocator advances only when an edit succeeds.
+- On load it starts at `max(next_id, largest identifier + 1, 1)`. A
+  missing or dangling active scene points at the first scene. Both are
+  repaired rather than treated as corruption (`SceneDocument::repaired`),
+  and the repaired document is saved on the next flush.
+
+### Threading, notifications and saving
+
+- `SceneService` holds `Mutex<State { collection: Arc<SceneCollection>,
+  active, ids, history, revision }>`, a lock-free `AtomicU64` revision, a
+  save lock holding the last saved revision, the save state and the
+  subscribers.
+- Edits, undo, redo and `set_active` change memory only and never call a
+  port, so the UI calls them on the UI thread. The state lock is held
+  while one edit is applied to a copy, or while a snapshot's `Arc` is
+  cloned. Subscribers are notified after the lock is released.
+- The active scene, when its scene is removed, moves to the scene now at
+  the same position, or the last one, or none when no scene is left.
+  `set_active` bumps the revision so it gets saved, but adds no history.
+- `flush()` is the only blocking method: it takes a snapshot under the
+  lock, saves outside it, is serialised by the save lock, and does
+  nothing when the revision is already saved. The UI will run it on
+  GPUI's background executor about 500 ms after a change, and
+  `apps/desktop` once more after `openrecord_ui::run` returns.
+- **A failed save** keeps the edits applied and in history, sets
+  `SaveState::Failed(message)` for the rail to show, and is retried by
+  the next flush. A crash loses at most the unsaved window; the file
+  always holds the last successful flush. The message is the adapter
+  error's `Display`, so adapters must keep paths and names out of it.
+- `subscribe()` returns a `SceneSubscription` with `async fn changed(&mut
+  self) -> Option<SceneEvent { revision }>`. Each subscriber has a
+  `futures::channel::mpsc` channel with one slot, filled with
+  `try_send`: a full slot means a wake is already pending, so a burst of
+  edits wakes a subscriber once, and the event carries the latest
+  revision read on wake. Disconnected subscribers are dropped. `None`
+  means the service is gone.
+- GPUI awaits `changed()` on a foreground task, so no thread is parked,
+  and the UI crate needs no `futures` dependency.
+- `revision()` is lock-free, so the compositor can keep a cached render
+  list and rebuild it only when the revision moves.
+
+### File format and migration (next step: `openrecord-storage`)
+
+Mirroring ADR-0014:
+
+- The format is `{"format":"openrecord.scenes","version":1,"next_id":N,
+  "active_scene":id|null,"collection":{"name","sources":[{id,name,
+  kind:{type,…}}],"scenes":[{id,name,items:[{id,name,visible,locked,
+  transform,content:{type:"source"|"scene"|"group",…}}]}]}}`,
+  pretty-printed with a final newline.
+- The DTOs are private to storage, so the domain stays free of serde.
+  The domain's optional `serde` feature is not used for scenes.
+- Decoding goes through `SceneCollection::from_parts`, which applies
+  every invariant; any failure means the file is corrupt. A low
+  `next_id` and a missing or dangling active scene are repaired.
+- A missing file means nothing is stored, and opening creates nothing.
+  Reads are capped at 16 MiB. Writes are atomic.
+- A corrupt file is moved to `scenes.json.corrupt-<unix seconds>[-n]`.
+  If it cannot be moved, opening fails.
+- A newer version is refused and the file is left byte for byte as it
+  was. Each path is opened once per process.
+- Unknown fields are ignored and lost on the next write, so adding any
+  field raises the version.
+- Migration: an ordered table of steps from version n to n + 1 over
+  `serde_json::Value`, empty in version 1. A migrated original is copied
+  to `scenes.json.v<n>` before the first save.
+- The path-claim and set-aside helpers move out of `destinations.rs`
+  into a private module shared by both repositories, without changing
+  their behaviour.
+
+### Import and export
+
+- Port `SceneCollectionFiles { read, write, suggested_directory,
+  unavailable_reason }`, next to `SceneCollectionRepository { load, save
+  }`, in `ports/scenes.rs`. `SceneDocument` is the collection, the active
+  scene and `next_id`.
+- `unavailable_reason` defaults to `None`. The in-memory stand-in,
+  `UnavailableSceneFiles`, returns its reason there, so the UI can show
+  Import and Export disabled with that reason.
+- The adapter (next step) reads with the same schema and never moves,
+  renames or writes the file the user picked. It checks the envelope,
+  the version, the size cap and every invariant, because GPUI 0.3's
+  `PathPromptOptions` has no file-type filter. Its errors say: not an
+  Open Record scene file, written by a newer version, too large, or not
+  valid.
+- `service.import(&document)` is one undoable edit; its active scene and
+  allocator are ignored. Export writes `service.document()`.
+- Exports contain image paths and capture labels such as window titles.
+  These are never logged; logs carry identifiers, counts and revisions
+  only. A user who shares an export shares them.
+
+### Keyboard shortcuts (the scenes rail, a later step)
+
+Bound per OS in a `SceneRail && !TextInput` context, so they are off
+while the rename field has focus:
+
+| Action | Windows | Linux | macOS |
+|---|---|---|---|
+| Undo | Ctrl+Z | Ctrl+Z | Cmd+Z |
+| Redo | Ctrl+Y, Ctrl+Shift+Z | Ctrl+Shift+Z, Ctrl+Y | Cmd+Shift+Z |
+| Rename | F2 | F2 (convention, unverified) | Return (Finder convention, unverified) |
+| Remove (asks first) | Delete | Delete (convention, unverified) | Delete, Cmd+Delete, forward delete |
+| Duplicate | none (Ctrl+D means delete in Microsoft's list) | Ctrl+U (GNOME) | Cmd+D (Finder) |
+| Context menu | Shift+F10, Menu key | Shift+F10, Menu key (key name unverified) | Shift+F10 (a Windows convention; no macOS equivalent was found) |
+| Reorder | Alt+Up/Down | Alt+Up/Down | Alt+Up/Down |
+
+- Group and ungroup get no shortcut: Cmd+G and Ctrl+G mean Find Next on
+  macOS and in GNOME.
+- Alt+Up/Down is a convention; GNOME uses Alt+Up for "Up" in file
+  browsers, so it is scoped to the rail.
+- Escape is bound in `SceneRail` without `!TextInput`. It cancels the
+  rename, the menu or the removal question, and propagates when there is
+  nothing to cancel, so drawers still close.
+
+## Options considered
+
+### Option A — Snapshot memento instead of inverse edits
+
+- Pros: undo is trivially exact; no inverse to get wrong.
+- Cons: every entry holds a whole collection. With `Arc<Scene>` that is
+  cheap in memory, but a gesture merge, a label and the identity of what
+  changed (for the UI and the compositor) would still need the edit.
+- Rejected: inverse edits that store prior values are exact too, and the
+  seeded random test checks them against snapshots.
+
+### Option B — Groups as hidden scenes, as OBS stores them
+
+- Pros: one recursive structure; groups reuse the nested-scene path.
+- Cons: hidden scenes leak into lists, identifiers and import; a group
+  could be placed twice; the "no group in a group" rule becomes a rule
+  about hidden scenes.
+- Rejected: inline groups owned by their scene.
+
+### Option C — Serde on the domain types
+
+- Pros: no DTO layer.
+- Cons: the file format would follow every rename in the domain, and the
+  domain would depend on serde (ADR-0002 keeps it pure).
+- Rejected: private DTOs in storage, decoded through `from_parts`.
+
+### Option D — proptest instead of a seeded generator
+
+- Pros: shrinking of failing cases.
+- Cons: a new dev-dependency and a `cargo deny` review for a test that
+  a 20-line xorshift generator covers. Every failure already names its
+  seed and step, which replays it exactly.
+- Rejected.
+
+### Option E — An autosave thread instead of a UI-scheduled flush
+
+- Pros: works without the UI.
+- Cons: another thread with its own timer and shutdown, and a second
+  writer to coordinate with the exit flush.
+- Rejected: `flush()` on GPUI's background executor, debounced, plus one
+  at exit.
+
+### Option F — Free scene names
+
+- Pros: no refusal when renaming.
+- Cons: two scenes with the same name cannot be told apart in the rail,
+  in menus or by screen readers.
+- Chosen: unique scene names, enforced by the service, numbered copies.
+  Sources and items may share names.
+
+### Option G — One file per collection in a directory
+
+- Pros: ready for several collections.
+- Cons: a picker, renaming and deletion of collections that nothing asks
+  for yet.
+- Rejected for version 1: one file, in a format a directory can reuse.
+
+## Consequences
+
+- The domain types `Scene` and `SourceKind` change shape; nothing used
+  the old ones.
+- Exact undo rests on two rules: inverses store prior values, and every
+  float is finite. A future edit that stores a delta, or skips the
+  copy-then-swap, would break it; the seeded random test guards both.
+- Copying the collection on every edit is cheap thanks to `Arc<Scene>`.
+  Rendering hundreds of rows without virtualisation may not be; the rail
+  redraws only on change, and `uniform_list` is a later option.
+- A crash or an OS kill loses up to about 500 ms of edits, and `run()`
+  may not return when the OS ends the process.
+- The render-list contract (pivot at the anchor, bounds replacing scale,
+  clip chains instead of intermediate targets, no opacity) may need an
+  adapter or a follow-up ADR when the GPU track defines its layer types.
+- Follow-ups in this track: the storage adapters, import and export, the
+  scenes rail, its shortcuts and the debug demo. Later: the source
+  inspector, filters, transform handles, per-canvas layouts, opacity and
+  blend modes, and the excluded source kinds.
+
+## Verification
+
+On Windows 11 Pro 10.0.26300, rustc 1.100.1:
+
+- `cargo test -p openrecord-domain`: 74 tests. They cover every invariant
+  refused with the collection unchanged; a direct cycle, a cycle through
+  a group and a self-reference; depth 8 accepted and 9 refused; group
+  rules; non-finite floats; and render lists with exact matrices
+  (identity, translation, rotation about the centre, bounds with crop,
+  group composition, a cropped nested scene and its clip, clip order, a
+  scene nested twice, a hidden subtree, unsized sources, the layer and
+  visit caps), and leaving or entering a group against the composed
+  matrices.
+- `cargo test -p openrecord-application`: 104 tests, 45 of them for the
+  scene service.
+  - 300 seeded sequences of up to 40 steps (24 kinds of step: every
+    intent, valid or not, plus undo, redo and gesture bursts) over a collection with
+    nested scenes, a group, a shared source, a hidden and a locked item.
+    After every step: a refused intent changed nothing; the history
+    matches the recorded states; the collection passes `from_parts`; the
+    active scene resolves; new identifiers are above all earlier ones.
+    At the end, undoing every entry gives back each recorded state down
+    to the original exactly, extra undos change nothing, and redoing
+    gives every state back to the end. The test also asserts that each
+    path ran often enough; the run recorded 3339 entries, merged 689
+    edits, refused 1536 intents and unwound 3225 entries at the end.
+  - Targeted tests: cycle refusal through intents; group and ungroup;
+    ungrouping keeps every layer's matrix; uneven groups refused; moving
+    into and out of a group; removing a scene nested twice and undoing
+    it; a shared source living until its last item goes; duplicate scene
+    and item; import (remapping, renaming, one entry, limits); gesture
+    merging and the capacity; lock; notifications; flush with a failing
+    repository and a retry; repair on load; the render list through the
+    service.
+- `cargo clippy -p openrecord-domain --all-targets -- -D warnings` and
+  the same for `openrecord-application`: clean.
+
+## Not verified
+
+- Nothing is drawn: no compositor consumes the render list yet.
+- The storage adapters, import and export, the rail, its shortcuts,
+  context menus and focus handling are designed here but not yet built.
+- The macOS rename key (Return), the Linux F2 and Delete conventions and
+  the Menu-key name outside Windows.
+- Performance at the limits (20,000 items) was not measured.
+
+## Compliance and license notes
+
+- No new dependency: no `Cargo.toml` and no `Cargo.lock` change.
+  `futures` and `thiserror` were already dependencies of the crates
+  that use them.
+- OBS's documentation was read as a behaviour reference for bounds
+  types and alignment only; no code was copied.
+- The shortcut choices follow the platform guidance listed below; no
+  text was copied.
+
+## References
+
+- OBS scene API reference (bounds types, alignment):
+  <https://docs.obsproject.com/reference-scenes>
+- Microsoft, keyboard accelerators (Undo, Redo, Rename, Delete, scoped
+  accelerators):
+  <https://learn.microsoft.com/en-us/windows/apps/design/input/keyboard-accelerators>
+- Microsoft, keyboard shortcuts in Windows (Shift+F10, F2, Ctrl+Y, Esc):
+  <https://support.microsoft.com/en-us/windows/keyboard-shortcuts-in-windows-dcc61a57-8ff0-cffe-9796-cb9706c75eec>
+- Apple Human Interface Guidelines, keyboards (data behind the page):
+  <https://developer.apple.com/tutorials/data/design/human-interface-guidelines/keyboards.json>
+- Apple, Mac keyboard shortcuts (Finder Cmd+D, Cmd+Delete,
+  Shift-Cmd-Z): <https://support.apple.com/en-us/102650>
+- GNOME HIG, keyboard (Undo, Redo, Duplicate Ctrl+U, Find Next Ctrl+G,
+  Alt+Up): <https://developer.gnome.org/hig/reference/keyboard.html>
+- GPUI 0.3.0 `App` (`prompt_for_paths`, `prompt_for_new_path`):
+  <https://docs.rs/gpui/0.3.0/gpui/struct.App.html>
+- GPUI 0.3.0 `InteractiveElement` and `StatefulInteractiveElement` (drag
+  and drop, key contexts, focus):
+  <https://docs.rs/gpui/0.3.0/gpui/trait.InteractiveElement.html>,
+  <https://docs.rs/gpui/0.3.0/gpui/trait.StatefulInteractiveElement.html>
+- S. Vigna, "An experimental exploration of Marsaglia's xorshift
+  generators, scrambled" (xorshift64*), 2016.
