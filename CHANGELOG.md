@@ -44,6 +44,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   keys stored in the operating system's credential store (Windows
   Credential Manager, macOS Keychain, Linux Secret Service). Not yet
   reachable from the Settings editor.
+- Live performance figures (ADR-0015): process and system CPU and
+  memory on Windows, Linux and macOS, and on Windows the GPU busy
+  percentage and this process's dedicated video memory, shown in the
+  Production readout and Performance panel. Verified on Windows; Linux
+  and macOS run on CI only.
 - Initial repository scaffolding: `README.md`, `TASK.md`, draft `LICENSE`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.

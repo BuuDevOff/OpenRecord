@@ -21,6 +21,8 @@ supersede an earlier one; we never edit history.
 | [0011](0011-cpu-converter-and-recording-pipeline.md) | CPU frame converter and the recording pipeline | accepted |
 | [0012](0012-constant-rate-canvas-and-truncation-recovery.md) | Constant-rate canvas pacing and truncation recovery | accepted |
 | [0013](0013-durable-checkpoints-and-recovery-journal.md) | Durable checkpoints and the recovery journal | accepted |
+| [0014](0014-destinations-platform-catalog-and-credential-storage.md) | Destinations, platform catalog and credential storage | accepted |
+| [0015](0015-resource-monitoring.md) | Resource monitoring with the operating system's own counters | accepted |
 
 ## Writing a new ADR
 

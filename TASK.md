@@ -252,7 +252,11 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 13. Performance, reliability and security
 - [ ] Instrument process CPU, RAM, GPU engine utilization, VRAM, encode/render latency, frame drops, audio underruns and network throughput.
-  - [ ] 13.1a UI readout and Performance panel for process and system CPU, GPU busiest engine, memory and VRAM (done, UI side); a ResourceMonitor adapter and encode, render, dropped-frame, underrun and network figures remain.
+  - [x] 13.1a UI readout and Performance panel for process and system CPU, GPU busiest engine, memory and VRAM, sampled about once a second on a background executor while the tab is shown, a dash when a figure is not measured (Windows verified, see 11.6b).
+  - [ ] 13.1b Resource monitor (ResourceMonitor port, ADR-0015) for process and system CPU and memory on Windows, Linux (/proc) and macOS (Mach). Windows: unit and integration tests (2 busy threads read about 12 % of 16 CPUs; +256 MiB private bytes seen) and a cross-check against Get-Counter/Get-Process (process CPU 24.61 vs 24.66 %). Linux and macOS: compiled and tested on CI only, never run on a desktop.
+  - [x] 13.1c Windows GPU engine utilization (PDH GPU Engine, busiest engine, None while an instance is unrated) and process dedicated VRAM (DXGI, discrete adapters only), about 1.3 to 1.55 ms per sample. Evidence: the live test (VRAM 0 to 264 MiB for 256 MiB allocated; process GPU 17.5 to 19.9 % under a D3D11 load) and a cross-check against PDH (system GPU within 0.81 points).
+  - [ ] 13.1d Linux GPU (for example DRM fdinfo) and macOS GPU figures.
+  - [ ] 13.1e Encode and render latency, frame drops, audio underruns and network throughput.
 - [ ] Implement bounded pools, texture reuse, zero-copy where supported, idle resource release and adaptive preview quality.
 - [ ] Implement opt-in adaptive resource policy; never silently degrade recording quality without configured policy.
 - [ ] Implement graceful shutdown, crash logs with redaction, optional consent-based telemetry (off by default), safe mode and configuration recovery.

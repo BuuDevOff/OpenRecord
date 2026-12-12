@@ -30,6 +30,57 @@ channels; it does not drive the recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Resource monitor: CPU, memory, GPU and VRAM (ADR-0015)
+
+- Task / milestone: `TASK.md` §13 item 1, CPU/RAM/GPU/VRAM part: 13.1a
+  (UI side, from the Production track) and 13.1c checked; 13.1b, 13.1d
+  and 13.1e open. The parent box stays unchecked.
+- Implementation: `openrecord_platform::SystemResourceMonitor`
+  implements the unchanged `ResourceMonitor` port and is wired in
+  `apps/desktop/src/main.rs`, so the Production readout and Performance
+  panel now show live figures.
+  - Windows CPU: `GetProcessTimes` over elapsed time × active logical
+    processors; system CPU from `GetSystemTimes` (None with more than one
+    processor group).
+  - Windows memory: `PrivateUsage`, `GlobalMemoryStatusEx`,
+    `GetPhysicallyInstalledSystemMemory`.
+  - Windows GPU: one PDH `\GPU Engine(*)` wildcard query, busiest
+    engine; both GPU figures None in a sample where PDH gives an
+    instance no value yet.
+  - Windows VRAM: DXGI `QueryVideoMemoryInfo` LOCAL usage on discrete
+    adapters that have PDH engines (drops DXGI aliases).
+  - Linux reads `/proc` with std only; macOS uses `getrusage`,
+    `host_statistics` and `phys_footprint` through libc and mach2.
+  - `openrecord-platform` moves from `forbid` to `deny(unsafe_code)`,
+    with `unsafe` allowed in two FFI modules only, the ADR-0008
+    precedent; accepted on merge.
+- Tests and actual results: on the track (Windows 11, 16 logical CPUs,
+  RTX 3090 Ti, AMD iGPU), openrecord-platform 44 unit tests; cpu_load: 2
+  busy threads read 12.16 % (ideal 12.5); private_memory: 9 to 266 MiB
+  for 256 MiB; `windows_gpu_live --ignored` passed (first loaded sample
+  None, then process GPU 17.5 to 19.9 %, VRAM 0 to 264 MiB for a 256 MiB
+  render target). Cross-check against Get-Counter/Get-Process for the
+  same pid (before the unrated-instance rule): process CPU 24.61 vs
+  24.66 %, private bytes within 0.3 MiB, system GPU within 0.81 points,
+  VRAM -0.94 % vs PDH. After the merge on `main` (`1c19c01`): fmt,
+  clippy `-D warnings`, `cargo test --workspace` (334 passed, 0 failed),
+  architecture check and `cargo deny check` clean.
+- Platforms verified / not verified: Windows verified. Linux and macOS
+  are compiled and tested on CI only. Not run: more than one processor
+  group, Windows on ARM, UMA-only laptops, counters disabled. The figures
+  were not looked at in the running app yet.
+- Benchmark evidence: release `sample()`, 100 samples at 1 s, 854 GPU
+  Engine instances, 9 runs: median 1.31 to 1.54 ms, first sample 0.34 to
+  0.48 s, one unexplained 99.6 ms sample in one run; GPU figures None in
+  6 of 60 samples while a GPU process started every 10 s. Kept as is on
+  merge: about 0.15 % of one core at one sample a second.
+- Known limitations / blockers: callers must sample off the UI thread
+  (the Production view does); "process memory" and "system total" mean
+  different things per OS; no Linux or macOS GPU figures; encode,
+  render, drop, underrun and network figures are not measured.
+- Commit / PR: `f9dbd86`..`eb6a517` (17 commits on `track/metrics`),
+  merged in `1c19c01`, and this entry's commit.
+
 ### 2026-12-12 — Platform catalog, destination service and secure credential storage (ADR-0014)
 
 - Task / milestone: `TASK.md` §9 items 1 and 3 and §3 item 4, partially:
@@ -73,9 +124,11 @@ channels; it does not drive the recording pipeline yet.
   --workspace` with every result line ok, architecture check, `cargo
   deny check`). With the badge change: openrecord-ui 82 passed,
   clippy clean for ui and desktop.
-- Platforms verified / not verified: Windows build and tests only. The
-  Linux Secret Service and macOS Keychain backends were not compiled
-  locally (CI will); the real Windows Credential Manager was not
+- Platforms verified / not verified: Windows build and tests locally.
+  The Linux Secret Service and macOS Keychain backends compile and their
+  unit tests pass on CI (run 48990997267 on `72f34e7`, green on Windows,
+  Linux and macOS); they were never run on a desktop. The real Windows
+  Credential Manager was not
   exercised; Unix permissions and directory sync are untested; no live
   ingest was tried. The badges were captured on screen at `f926ed4`
   (debug build, Windows 11, 100 % scale, PrintWindow of the app's own

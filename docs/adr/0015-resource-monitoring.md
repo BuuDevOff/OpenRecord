@@ -1,7 +1,7 @@
 # ADR-0015: Resource monitoring with the operating system's own counters
 
-- **Status:** proposed (the `unsafe` exception below awaits the
-  owner's approval; the ADR becomes accepted with it)
+- **Status:** accepted (2026-12-12, on merge into `main`; see
+  "`unsafe`" and "Sampling cost" for the two decisions taken then)
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 13 ("Instrument process CPU, RAM, GPU engine
@@ -183,11 +183,12 @@ waits for the next sample, and results are clamped to 0–100.
 
 ### `unsafe`
 
-**Pending the owner's approval:** project policy keeps
-`forbid(unsafe_code)` in crates that declare it, and
-`openrecord-platform` did. Win32, PDH, DXGI and Mach calls cannot be
-made without `unsafe`, so this ADR asks for the same exception that
-ADR-0008 made for the capture crate.
+**Accepted on merge:** the track rules kept `forbid(unsafe_code)` in
+crates that declared it, and `openrecord-platform` did. Win32, PDH,
+DXGI and Mach calls cannot be made without `unsafe`, so this ADR takes
+the same exception ADR-0008 made for the capture crate: `unsafe` is
+allowed in adapter crates only, confined to FFI modules, every block
+documented. The exception is accepted on those terms.
 
 - The crate root moves to `deny(unsafe_code)`.
 - Only `resources/windows/ffi.rs` and `resources/macos/ffi.rs` allow
@@ -308,7 +309,10 @@ The budget set when the monitor was designed was a release median
   budget, the pid-scoped wildcard, was therefore deliberately not
   applied, also after the 0.03 ms median miss of review run 1. Its
   cost (no system GPU figure, a different alias filter) needs evidence
-  first; the owner decides.
+  first. Decision on merge: keep the full wildcard. At one sample a
+  second on a background thread, 1.3 to 1.55 ms is about 0.15 % of one
+  core; revisit if a profile shows it in the capture or encode path, or
+  if the unexplained 99.6 ms sample recurs.
 - **Callers sample off the UI thread anyway**, because of the
   first-sample cost.
 
