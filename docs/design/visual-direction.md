@@ -10,9 +10,10 @@ it must follow it or record why it cannot.
   through. Panels are slightly denser glass layers with thin light
   borders and rounded corners.
 - **Two themes**, each with an opaque fallback:
-  - **Dark Glass** (the "Darker" theme): graphite glass, a grey with a
-    hint of violet (`#242329` base), not near-black; the owner asked for
-    a greyer background on 2026-12-12.
+  - **Dark Glass** (the "Darker" theme): graphite glass, black lifted
+    slightly towards grey (`#1E1E24` base, panels `#27272E`). On
+    2026-12-12 the owner first asked for a greyer background, then for
+    something darker, close to Discord's near-black greys.
   - **Light Glass**: frosted white glass with dark text.
 - **Palette: black and violet**, from the logo. The brand accent is
   violet (`#7C3AED` to `#A78BFA`), used for the active tab, primary
@@ -43,9 +44,9 @@ cannot set its radius.
   continuous through the background tint. **The blur radius is fixed by
   Windows.** The blur setting is still continuous: 0 asks for
   `Transparent`, anything above asks for the chosen material, and Open
-  Record composites a light grey frost veil (up to 45 % alpha) into the
-  window tint, so a higher value diffuses the backdrop further and makes
-  the glass greyer. The veil lowers the contrast of what shows through;
+  Record composites a frost veil (up to 45 % alpha) into the window
+  tint, so a higher value diffuses the backdrop further. In Dark Glass
+  the veil is one step above the base, so the glass stays dark. The veil lowers the contrast of what shows through;
   it does not change the system blur radius.
 - **macOS.** Translucent materials with a few system-defined blur
   strengths; steps map to those materials.

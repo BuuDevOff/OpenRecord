@@ -13,7 +13,7 @@ use crate::tokens::{self, with_alpha};
 /// The two Glass themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ThemeKind {
-    /// Graphite glass ("Darker"): grey with a hint of violet.
+    /// Graphite glass ("Darker"): black lifted towards grey.
     DarkGlass,
     /// Frosted white glass.
     LightGlass,
@@ -369,7 +369,7 @@ mod tests {
         }
         // 30 % tint under a 45 % veil: 1 - 0.7 × 0.55.
         assert!((last - 0.615).abs() < 1e-4);
-        // The veil greys the dark glass: lighter, less saturated.
+        // The veil lifts the dark glass a little and never tints it.
         let (clear, frosted) = (at(0).palette().window, at(100).palette().window);
         assert!(frosted.l > clear.l);
         assert!(frosted.s <= clear.s);
@@ -394,16 +394,16 @@ mod tests {
     }
 
     #[test]
-    fn dark_glass_is_graphite_grey() {
+    fn dark_glass_is_near_black_graphite() {
         let window = ThemeSettings {
             blur: Percent::new(0),
             ..ThemeSettings::default()
         }
         .palette()
         .window;
-        // A grey with a hint of violet, not near-black.
-        assert!(window.l > 0.12 && window.l < 0.25, "lightness {}", window.l);
-        assert!(window.s < 0.15, "saturation {}", window.s);
+        // Black lifted towards grey: darker than mid-grey, barely tinted.
+        assert!(window.l > 0.09 && window.l < 0.16, "lightness {}", window.l);
+        assert!(window.s < 0.12, "saturation {}", window.s);
     }
 
     #[test]
