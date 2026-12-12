@@ -113,6 +113,15 @@ impl FocusPool {
             .or_insert_with(|| cx.focus_handle().tab_stop(true))
             .clone()
     }
+
+    /// The handle named `kind` and `index`, if a control has used it.
+    #[cfg(debug_assertions)]
+    pub(super) fn existing(&self, kind: &str, index: u64) -> Option<FocusHandle> {
+        self.handles
+            .iter()
+            .find(|((name, number), _)| *name == kind && *number == index)
+            .map(|(_, handle)| handle.clone())
+    }
 }
 
 /// `element` reachable with Tab, with a focus ring when focused from the

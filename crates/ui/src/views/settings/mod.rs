@@ -16,11 +16,13 @@
 
 mod accounts;
 mod category;
+#[cfg(debug_assertions)]
+mod debug_start;
 mod destinations;
 mod info_pages;
 mod page;
 mod rail;
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 mod test_catalog;
 
 use std::rc::Rc;
@@ -51,6 +53,9 @@ pub struct SettingsView {
     /// Where to move keyboard focus once the frame is drawn: state changes
     /// that open a field often happen where no window is at hand.
     pending_focus: Option<FocusHandle>,
+    /// The start state of a debug build (`debug_start.rs`).
+    #[cfg(debug_assertions)]
+    debug: debug_start::DebugStart,
 }
 
 impl SettingsView {
@@ -59,14 +64,19 @@ impl SettingsView {
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         cx.observe_global::<Appearance>(|_, cx| cx.notify())
             .detach();
-        Self {
+        let view = Self {
             category: SettingsCategory::default(),
             rail_focus: cx.focus_handle().tab_stop(true),
             catalog: PLATFORMS,
             destinations: DestinationsPage::default(),
             focus: FocusPool::default(),
             pending_focus: None,
-        }
+            #[cfg(debug_assertions)]
+            debug: debug_start::DebugStart::default(),
+        };
+        #[cfg(debug_assertions)]
+        let view = debug_start::started(view, cx);
+        view
     }
 
     /// The category shown.
@@ -101,6 +111,8 @@ impl Render for SettingsView {
         if let Some(focus) = self.pending_focus.take() {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
+        #[cfg(debug_assertions)]
+        debug_start::finish(self, window, cx);
         let palette = cx.global::<Appearance>().settings.palette();
         let this = cx.entity().downgrade();
         let on_select: OnChange<SettingsCategory> = Rc::new(move |category, _window, cx| {
@@ -112,6 +124,14 @@ impl Render for SettingsView {
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             category => info_pages::render(category, &palette).into_any_element(),
         };
+        let scroller = div()
+            .id("settings-page")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll();
+        #[cfg(debug_assertions)]
+        let scroller = scroller.children(debug_start::banner(&self.debug, &palette));
         div()
             .size_full()
             .flex()
@@ -139,14 +159,6 @@ impl Render for SettingsView {
                 &palette,
                 &on_select,
             ))
-            .child(
-                div()
-                    .id("settings-page")
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .child(page),
-            )
+            .child(scroller.child(page))
     }
 }

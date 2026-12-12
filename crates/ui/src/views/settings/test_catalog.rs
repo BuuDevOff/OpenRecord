@@ -2,6 +2,9 @@
 //! custom server, so search, filters and the Accounts list can be tested
 //! at the size the real catalog is expected to reach. Every name is
 //! obviously fake and every address ends in `.invalid` (RFC 2606).
+//!
+//! Debug builds also offer it on screen, for layout checks
+//! (`OPENRECORD_UI_DEMO=catalog`, see `debug_start.rs`).
 
 use openrecord_domain::platform::AuthMethod::{OAuth, OAuthOrStreamKey, StreamKey};
 use openrecord_domain::platform::PlatformCategory::{
@@ -250,6 +253,7 @@ pub(crate) static CATALOG: &[PlatformInfo] = &[
 ];
 
 /// The synthetic entry `id`.
+#[cfg(test)]
 pub(crate) fn entry(id: &str) -> &'static PlatformInfo {
     CATALOG
         .iter()

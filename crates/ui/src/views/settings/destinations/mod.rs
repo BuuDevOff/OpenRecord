@@ -13,6 +13,8 @@
 //! again on every render, so changes made in Production show at once.
 
 pub(super) mod catalog;
+#[cfg(debug_assertions)]
+pub(super) mod demo;
 pub(super) mod form;
 mod form_view;
 mod list;
