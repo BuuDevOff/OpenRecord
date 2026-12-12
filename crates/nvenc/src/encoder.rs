@@ -1,0 +1,694 @@
+//! The NVENC video encoder: `VideoEncoder` over a [`Session`] (ADR-0018).
+//!
+//! Synchronous mode. `feed` maps the frame's texture and submits it under
+//! the device's context guard; `drain` waits for each encoded picture in
+//! submission order, outside the guard, and unmaps its input. With
+//! B-frames, `nvEncEncodePicture` queues pictures until a reference
+//! arrives; their inputs stay mapped and their textures alive until then.
+
+#![allow(unsafe_code)]
+#![warn(clippy::undocumented_unsafe_blocks)]
+
+use std::collections::VecDeque;
+use std::fmt;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use openrecord_application::ports::encoding::{
+    BackendId, EncodedPacket, EncoderError, VideoEncoder, VideoEncoderConfig,
+};
+use openrecord_gpu::d3d11::{
+    copy_texture, ContextGuard, D3d11Device, PooledTexture, TexturePool, TexturePoolConfig, BACKEND,
+};
+use openrecord_gpu::GpuError;
+use openrecord_media_core::{FrameStorage, GpuTextureHandle, PixelFormat, VideoFrame};
+use windows::core::{Interface, GUID};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+
+use crate::bitstream;
+use crate::config::{self, Caps, Codec, RateControl, Settings, Tuning, Vui};
+use crate::error::{map_failure, Failure, Phase};
+use crate::library;
+use crate::session::{Bitstream, Mapping, Picture, Registration, Session, Submitted};
+use crate::sys::{self, Plain};
+use crate::timing::Timeline;
+use crate::NVENC_BACKEND_ID;
+
+/// Registered textures kept before the oldest idle one is unregistered.
+/// The compositor's pool hands out a handful of textures again and again.
+const MAX_REGISTRATIONS: usize = 32;
+
+/// Encoder-owned NV12 textures for frames whose texture is still mapped.
+const COPY_TEXTURES: usize = 4;
+
+/// Bitstream buffers beyond `1 + B-frames`, so `feed` can run ahead of
+/// `drain` by a picture or two.
+const EXTRA_BITSTREAMS: usize = 2;
+
+/// The GUID of `codec`.
+pub(crate) fn codec_guid(codec: Codec) -> GUID {
+    match codec {
+        Codec::H264 => sys::guid::CODEC_H264,
+        Codec::Hevc => sys::guid::CODEC_HEVC,
+    }
+}
+
+/// The profile this backend encodes for `codec`: H.264 High, HEVC Main.
+pub(crate) fn profile_guid(codec: Codec) -> GUID {
+    match codec {
+        Codec::H264 => sys::guid::H264_PROFILE_HIGH,
+        Codec::Hevc => sys::guid::HEVC_PROFILE_MAIN,
+    }
+}
+
+/// The `NV_ENC_TUNING_INFO` of `tuning`.
+pub(crate) fn tuning_value(tuning: Tuning) -> u32 {
+    match tuning {
+        Tuning::HighQuality => sys::tuning::HIGH_QUALITY,
+        Tuning::LowLatency => sys::tuning::LOW_LATENCY,
+        Tuning::UltraLowLatency => sys::tuning::ULTRA_LOW_LATENCY,
+    }
+}
+
+/// The GUID of preset `number`, P1 to P7.
+pub(crate) fn preset_guid(number: u8) -> GUID {
+    let index = usize::from(number.clamp(1, 7) - 1);
+    sys::guid::PRESETS[index]
+}
+
+/// What the driver reports for `codec`.
+pub(crate) fn read_caps(session: &mut Session, codec: GUID) -> Result<Caps, Failure> {
+    let mut cap = |which| {
+        session
+            .cap(codec, which)
+            .map(|value| u32::try_from(value).unwrap_or(0))
+    };
+    Ok(Caps {
+        min_width: cap(sys::caps::WIDTH_MIN)?,
+        min_height: cap(sys::caps::HEIGHT_MIN)?,
+        max_width: cap(sys::caps::WIDTH_MAX)?,
+        max_height: cap(sys::caps::HEIGHT_MAX)?,
+        max_b_frames: cap(sys::caps::NUM_MAX_BFRAMES)?,
+        ten_bit: cap(sys::caps::SUPPORT_10BIT_ENCODE)? != 0,
+    })
+}
+
+fn apply_vui(vui: &mut sys::VuiParameters, wanted: Vui) {
+    vui.video_signal_type_present_flag = 1;
+    vui.video_format = sys::VUI_VIDEO_FORMAT_UNSPECIFIED;
+    vui.video_full_range_flag = u32::from(wanted.full_range);
+    vui.colour_description_present_flag = 1;
+    vui.colour_primaries = u32::from(wanted.primaries);
+    vui.transfer_characteristics = u32::from(wanted.transfer);
+    vui.colour_matrix = u32::from(wanted.matrix);
+}
+
+/// Override the preset's configuration with `settings` (the table of
+/// ADR-0018); everything else keeps the preset's value.
+pub(crate) fn apply(settings: &Settings, config: &mut sys::EncodeConfig) {
+    config.profile_guid = profile_guid(settings.codec);
+    config.gop_length = settings.gop_length;
+    config.frame_interval_p = i32::from(settings.b_frames) + 1;
+    let rc = &mut config.rc_params;
+    match settings.rate_control {
+        RateControl::Cbr { bitrate, vbv_bits } => {
+            rc.rate_control_mode = sys::rc_mode::CBR;
+            rc.average_bit_rate = bitrate;
+            rc.max_bit_rate = bitrate;
+            rc.vbv_buffer_size = vbv_bits;
+            rc.vbv_initial_delay = vbv_bits;
+        }
+        RateControl::Vbr { average, max } => {
+            rc.rate_control_mode = sys::rc_mode::VBR;
+            rc.average_bit_rate = average;
+            rc.max_bit_rate = max;
+        }
+        RateControl::ConstantQuality { target } => {
+            rc.rate_control_mode = sys::rc_mode::VBR;
+            rc.average_bit_rate = 0;
+            rc.max_bit_rate = 0;
+            rc.target_quality = target;
+            rc.target_quality_lsb = 0;
+        }
+        RateControl::ConstantQp { qp } => {
+            let qp = u32::from(qp);
+            rc.rate_control_mode = sys::rc_mode::CONSTQP;
+            rc.const_qp = sys::Qp {
+                inter_p: qp,
+                inter_b: qp,
+                intra: qp,
+            };
+        }
+    }
+    match settings.codec {
+        Codec::H264 => {
+            // SAFETY: the preset configuration of an H.264 session fills the
+            // `h264` member; every member is plain data, so writing through
+            // it is sound whichever member the driver filled.
+            let h264 = unsafe { &mut config.codec_config.h264 };
+            h264.idr_period = settings.gop_length;
+            h264.use_bframes_as_ref = sys::BFRAME_REF_MODE_DISABLED;
+            apply_vui(&mut h264.vui, settings.vui);
+        }
+        Codec::Hevc => {
+            // SAFETY: as above, for the `hevc` member of an HEVC session.
+            let hevc = unsafe { &mut config.codec_config.hevc };
+            hevc.idr_period = settings.gop_length;
+            hevc.use_bframes_as_ref = sys::BFRAME_REF_MODE_DISABLED;
+            apply_vui(&mut hevc.vui, settings.vui);
+        }
+    }
+}
+
+/// `(idrPeriod, VUI videoFormat)` of the codec configuration of `codec`
+/// in `config`.
+pub(crate) fn codec_fields(codec: Codec, config: &sys::EncodeConfig) -> (u32, u32) {
+    match codec {
+        Codec::H264 => {
+            // SAFETY: the driver fills the member of the codec it was asked
+            // for; every member is plain data, so any bytes read are valid.
+            let h264 = unsafe { config.codec_config.h264 };
+            (h264.idr_period, h264.vui.video_format)
+        }
+        Codec::Hevc => {
+            // SAFETY: as above.
+            let hevc = unsafe { config.codec_config.hevc };
+            (hevc.idr_period, hevc.vui.video_format)
+        }
+    }
+}
+
+/// The initialization parameters for `settings` (the configuration
+/// pointer is set by the session).
+pub(crate) fn initialize_params(settings: &Settings) -> sys::InitializeParams {
+    let mut params = sys::InitializeParams::zeroed();
+    params.version = sys::version::INITIALIZE_PARAMS;
+    params.encode_guid = codec_guid(settings.codec);
+    params.preset_guid = preset_guid(settings.preset);
+    params.encode_width = settings.width;
+    params.encode_height = settings.height;
+    params.dar_width = settings.width;
+    params.dar_height = settings.height;
+    params.frame_rate_num = settings.frame_rate.num;
+    params.frame_rate_den = settings.frame_rate.den;
+    params.enable_encode_async = 0;
+    params.enable_ptd = 1;
+    params.max_encode_width = settings.width;
+    params.max_encode_height = settings.height;
+    params.tuning_info = tuning_value(settings.tuning);
+    params
+}
+
+/// A submitted picture whose packet has not been read.
+struct Pending {
+    output: Bitstream,
+    mapping: Mapping,
+    registration: Registration,
+    /// The frame's texture (or the encoder's copy), alive while mapped.
+    _texture: GpuTextureHandle,
+}
+
+/// An NVENC H.264 or HEVC encoder reading NV12 textures of one
+/// Direct3D 11 device.
+pub struct NvencEncoder {
+    session: Session,
+    config: VideoEncoderConfig,
+    settings: Settings,
+    codec_config: Bytes,
+    timeline: Timeline,
+    free: Vec<Bitstream>,
+    pending: VecDeque<Pending>,
+    /// Leading entries of `pending` whose packets are ready.
+    ready: usize,
+    /// Registered textures by address. The session holds a reference to
+    /// each, so an address is never reused while it is listed.
+    registered: Vec<(usize, Registration)>,
+    copies: TexturePool,
+    keyframe_requested: bool,
+    frame_idx: u32,
+}
+
+impl fmt::Debug for NvencEncoder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("NvencEncoder")
+            .field("codec", &self.settings.codec)
+            .field("size", &(self.settings.width, self.settings.height))
+            .field("session", &self.session)
+            .field("pending", &self.pending.len())
+            .field("ready", &self.ready)
+            .field("registered", &self.registered.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl NvencEncoder {
+    /// Open an encoder for `config` on `device`.
+    ///
+    /// `guard_fill` is the byte written after each structure handed to the
+    /// driver (0 in production; a pattern in tests, see
+    /// [`NvencBackend::with_guard_fill`](crate::NvencBackend::with_guard_fill)).
+    pub fn open(
+        device: &Arc<D3d11Device>,
+        config: VideoEncoderConfig,
+        guard_fill: u8,
+    ) -> Result<Self, EncoderError> {
+        let settings = config::settings(&config)?;
+        let library = library::library()?;
+        let open_error =
+            |failure: Failure| map_failure(&failure, Phase::Open, device.removed_reason().is_err());
+        let mut session =
+            Session::open(library, Arc::clone(device), guard_fill).map_err(open_error)?;
+        let codec = codec_guid(settings.codec);
+        if !session.codecs().map_err(open_error)?.contains(&codec) {
+            return Err(EncoderError::UnsupportedConfig(format!(
+                "this GPU ({}) does not encode {:?}",
+                device.adapter().description,
+                settings.codec
+            )));
+        }
+        let caps = read_caps(&mut session, codec).map_err(open_error)?;
+        config::check_caps(&settings, &caps)?;
+        let mut encode_config = session
+            .preset_config(
+                codec,
+                preset_guid(settings.preset),
+                tuning_value(settings.tuning),
+            )
+            .map_err(open_error)?;
+        apply(&settings, &mut encode_config);
+        session
+            .initialize(&initialize_params(&settings), &encode_config)
+            .map_err(open_error)?;
+        let parameter_sets = session.sequence_params().map_err(open_error)?;
+        let record = match settings.codec {
+            Codec::H264 => bitstream::avc_decoder_configuration(&parameter_sets),
+            Codec::Hevc => bitstream::hevc_decoder_configuration(&parameter_sets),
+        }
+        .map_err(|error| {
+            EncoderError::InitializationFailed(format!(
+                "the parameter sets NVENC returned cannot be stored: {error}"
+            ))
+        })?;
+        let buffers = 1 + usize::from(settings.b_frames) + EXTRA_BITSTREAMS;
+        let free = (0..buffers)
+            .map(|_| session.create_bitstream())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(open_error)?;
+        let copies = TexturePool::new(
+            Arc::clone(device),
+            TexturePoolConfig::nv12_render_target(COPY_TEXTURES, COPY_TEXTURES),
+        )
+        .map_err(|error| EncoderError::InitializationFailed(error.to_string()))?;
+        tracing::info!(
+            codec = ?settings.codec,
+            width = settings.width,
+            height = settings.height,
+            preset = settings.preset,
+            tuning = ?settings.tuning,
+            b_frames = settings.b_frames,
+            "NVENC encoder opened"
+        );
+        Ok(Self {
+            session,
+            timeline: Timeline::new(settings.frame_rate, settings.b_frames),
+            config,
+            settings,
+            codec_config: Bytes::from(record),
+            free,
+            pending: VecDeque::new(),
+            ready: 0,
+            registered: Vec::new(),
+            copies,
+            keyframe_requested: false,
+            frame_idx: 0,
+        })
+    }
+
+    fn device(&self) -> Arc<D3d11Device> {
+        Arc::clone(self.session.device())
+    }
+
+    fn encode_error(&self, failure: &Failure) -> EncoderError {
+        map_failure(
+            failure,
+            Phase::Encode,
+            self.session.device().removed_reason().is_err(),
+        )
+    }
+
+    fn gpu_error(error: &GpuError) -> EncoderError {
+        if error.is_device_lost() {
+            EncoderError::DeviceLost
+        } else {
+            EncoderError::BackendError {
+                backend: BackendId::new(NVENC_BACKEND_ID),
+                message: error.to_string(),
+            }
+        }
+    }
+
+    fn is_mapped(&self, key: usize) -> bool {
+        self.registered
+            .iter()
+            .find(|(known, _)| *known == key)
+            .is_some_and(|(_, registration)| {
+                self.pending
+                    .iter()
+                    .any(|pending| pending.registration == *registration)
+            })
+    }
+
+    /// The registration of `texture`, registering it if needed.
+    fn registration_for(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        texture: &ID3D11Texture2D,
+    ) -> Result<Registration, EncoderError> {
+        let key = texture.as_raw() as usize;
+        if let Some((_, registration)) = self.registered.iter().find(|(known, _)| *known == key) {
+            return Ok(*registration);
+        }
+        if self.registered.len() >= MAX_REGISTRATIONS {
+            let idle = self.registered.iter().position(|(_, registration)| {
+                !self
+                    .pending
+                    .iter()
+                    .any(|pending| pending.registration == *registration)
+            });
+            if let Some(position) = idle {
+                let (_, registration) = self.registered.remove(position);
+                self.session
+                    .unregister(guard, registration)
+                    .map_err(|failure| self.encode_error(&failure))?;
+            }
+        }
+        let registration = self
+            .session
+            .register(guard, texture, self.settings.width, self.settings.height)
+            .map_err(|failure| self.encode_error(&failure))?;
+        self.registered.push((key, registration));
+        Ok(registration)
+    }
+
+    /// Map and submit the frame's texture into `output`.
+    fn submit(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        texture: &PooledTexture,
+        handle: &GpuTextureHandle,
+        pts: openrecord_media_core::Timestamp,
+        output: Bitstream,
+    ) -> Result<(), EncoderError> {
+        let (width, height) = (self.settings.width, self.settings.height);
+        let mut source = texture.texture().clone();
+        let mut keep = handle.clone();
+        if self.is_mapped(source.as_raw() as usize) {
+            // The canvas repeats a frame whose texture is still an input of
+            // a queued picture: encode a copy instead.
+            let copy = self
+                .copies
+                .acquire(width, height)
+                .map_err(|error| Self::gpu_error(&error))?;
+            copy_texture(guard, copy.texture(), &source)
+                .map_err(|error| Self::gpu_error(&error))?;
+            source = copy.texture().clone();
+            keep = copy.into_handle();
+        }
+        let registration = self.registration_for(guard, &source)?;
+        let mapping = self
+            .session
+            .map(guard, registration)
+            .map_err(|failure| self.encode_error(&failure))?;
+        let timestamp = self.timeline.submit(pts);
+        let flags = if self.keyframe_requested {
+            sys::pic_flag::FORCEIDR | sys::pic_flag::OUTPUT_SPSPPS
+        } else {
+            0
+        };
+        let picture = Picture {
+            input: mapping,
+            output,
+            width,
+            height,
+            flags,
+            frame_idx: self.frame_idx,
+            timestamp,
+        };
+        match self.session.encode(guard, picture) {
+            Ok(submitted) => {
+                self.frame_idx = self.frame_idx.wrapping_add(1);
+                self.keyframe_requested = false;
+                self.pending.push_back(Pending {
+                    output,
+                    mapping,
+                    registration,
+                    _texture: keep,
+                });
+                if submitted == Submitted::Ready {
+                    self.ready = self.pending.len();
+                }
+                Ok(())
+            }
+            Err(failure) => {
+                self.timeline.cancel(timestamp);
+                let error = self.encode_error(&failure);
+                if let Err(unmap) = self.session.unmap(guard, mapping) {
+                    tracing::warn!(error = %unmap.describe(), "unmapping a refused input failed");
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// The packet of the oldest ready picture.
+    fn read_next(&mut self) -> Result<Option<EncodedPacket>, EncoderError> {
+        if self.ready == 0 {
+            return Ok(None);
+        }
+        let Some(entry) = self.pending.pop_front() else {
+            self.ready = 0;
+            return Ok(None);
+        };
+        self.ready -= 1;
+        let read = self.session.read(entry.output);
+        let device = self.device();
+        let unmapped = {
+            let guard = device.lock_context();
+            self.session.unmap(&guard, entry.mapping)
+        };
+        self.free.push(entry.output);
+        drop(entry);
+        let packet = read.map_err(|failure| self.encode_error(&failure))?;
+        unmapped.map_err(|failure| self.encode_error(&failure))?;
+        let (pts, dts) =
+            self.timeline
+                .packet(packet.timestamp)
+                .map_err(|error| EncoderError::BackendError {
+                    backend: BackendId::new(NVENC_BACKEND_ID),
+                    message: error.to_string(),
+                })?;
+        Ok(Some(EncodedPacket {
+            video_codec: Some(self.settings.codec.video_codec()),
+            data: Bytes::from(packet.data),
+            pts,
+            dts,
+            is_keyframe: packet.picture_type == sys::pic_type::IDR,
+        }))
+    }
+}
+
+impl VideoEncoder for NvencEncoder {
+    fn feed(&mut self, frame: &VideoFrame) -> Result<(), EncoderError> {
+        let VideoFrame::Gpu {
+            format,
+            width,
+            height,
+            handle,
+            pts,
+            ..
+        } = frame
+        else {
+            return Err(EncoderError::InvalidFrame(
+                "NVENC encodes Direct3D 11 textures, not CPU frames".into(),
+            ));
+        };
+        let expected = (self.settings.width, self.settings.height);
+        if *format != PixelFormat::Nv12 || (*width, *height) != expected {
+            return Err(EncoderError::InvalidFrame(format!(
+                "a {width}x{height} {format:?} frame; this encoder takes {}x{} NV12",
+                expected.0, expected.1
+            )));
+        }
+        let device = self.device();
+        let texture = PooledTexture::from_handle(handle, &device)
+            .map_err(|error| EncoderError::InvalidFrame(error.to_string()))?;
+        if texture.pixel_format() != Some(PixelFormat::Nv12) || texture.size() != expected {
+            return Err(EncoderError::InvalidFrame(format!(
+                "the frame's texture is {:?} {}x{}, not NV12 {}x{}",
+                texture.pixel_format(),
+                texture.size().0,
+                texture.size().1,
+                expected.0,
+                expected.1
+            )));
+        }
+        let Some(output) = self.free.pop() else {
+            return Err(EncoderError::EncoderBusy);
+        };
+        let guard = device.lock_context();
+        let submitted = self.submit(&guard, texture, handle, *pts, output);
+        drop(guard);
+        if submitted.is_err() {
+            self.free.push(output);
+        }
+        submitted
+    }
+
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        while let Some(packet) = self.read_next()? {
+            out.push(packet);
+        }
+        Ok(())
+    }
+
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        let device = self.device();
+        let ended = {
+            let guard = device.lock_context();
+            self.session.end_of_stream(&guard)
+        };
+        ended.map_err(|failure| self.encode_error(&failure))?;
+        self.ready = self.pending.len();
+        self.drain(out)
+    }
+
+    fn request_keyframe(&mut self) {
+        self.keyframe_requested = true;
+    }
+
+    fn config(&self) -> &VideoEncoderConfig {
+        &self.config
+    }
+
+    fn codec_config(&self) -> Option<Bytes> {
+        Some(self.codec_config.clone())
+    }
+
+    fn input_storage(&self) -> FrameStorage {
+        FrameStorage::Gpu { backend: BACKEND }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_media_core::FrameRate;
+
+    use super::*;
+
+    fn settings(codec: Codec, rate_control: RateControl, b_frames: u8) -> Settings {
+        Settings {
+            codec,
+            width: 1920,
+            height: 1080,
+            frame_rate: FrameRate::FPS_60,
+            preset: 4,
+            tuning: Tuning::LowLatency,
+            rate_control,
+            gop_length: 120,
+            b_frames,
+            vui: Vui {
+                primaries: 1,
+                transfer: 1,
+                matrix: 1,
+                full_range: false,
+            },
+        }
+    }
+
+    #[test]
+    fn settings_override_the_preset_for_h264() {
+        let mut config = sys::EncodeConfig::zeroed();
+        config.rc_params.vbv_buffer_size = 7;
+        apply(
+            &settings(
+                Codec::H264,
+                RateControl::Cbr {
+                    bitrate: 6_000_000,
+                    vbv_bits: 6_000_000,
+                },
+                0,
+            ),
+            &mut config,
+        );
+        assert_eq!(config.profile_guid, sys::guid::H264_PROFILE_HIGH);
+        assert_eq!(config.gop_length, 120);
+        assert_eq!(config.frame_interval_p, 1);
+        assert_eq!(config.rc_params.rate_control_mode, sys::rc_mode::CBR);
+        assert_eq!(config.rc_params.average_bit_rate, 6_000_000);
+        assert_eq!(config.rc_params.max_bit_rate, 6_000_000);
+        assert_eq!(config.rc_params.vbv_buffer_size, 6_000_000);
+        // SAFETY: the H.264 member was just written by `apply`.
+        let h264 = unsafe { config.codec_config.h264 };
+        assert_eq!(h264.idr_period, 120);
+        assert_eq!(h264.vui.colour_description_present_flag, 1);
+        assert_eq!(
+            (
+                h264.vui.colour_primaries,
+                h264.vui.transfer_characteristics,
+                h264.vui.colour_matrix
+            ),
+            (1, 1, 1)
+        );
+        assert_eq!(h264.vui.video_full_range_flag, 0);
+    }
+
+    #[test]
+    fn settings_override_the_preset_for_hevc_with_b_frames() {
+        let mut config = sys::EncodeConfig::zeroed();
+        apply(
+            &settings(Codec::Hevc, RateControl::ConstantQuality { target: 23 }, 2),
+            &mut config,
+        );
+        assert_eq!(config.profile_guid, sys::guid::HEVC_PROFILE_MAIN);
+        assert_eq!(config.frame_interval_p, 3);
+        assert_eq!(config.rc_params.rate_control_mode, sys::rc_mode::VBR);
+        assert_eq!(config.rc_params.target_quality, 23);
+        assert_eq!(config.rc_params.average_bit_rate, 0);
+        // SAFETY: the HEVC member was just written by `apply`.
+        let hevc = unsafe { config.codec_config.hevc };
+        assert_eq!(hevc.idr_period, 120);
+        assert_eq!(hevc.use_bframes_as_ref, sys::BFRAME_REF_MODE_DISABLED);
+        assert_eq!(hevc.vui.video_signal_type_present_flag, 1);
+    }
+
+    #[test]
+    fn constant_qp_sets_every_picture_type() {
+        let mut config = sys::EncodeConfig::zeroed();
+        apply(
+            &settings(Codec::H264, RateControl::ConstantQp { qp: 30 }, 0),
+            &mut config,
+        );
+        let qp = config.rc_params.const_qp;
+        assert_eq!((qp.inter_p, qp.inter_b, qp.intra), (30, 30, 30));
+        assert_eq!(config.rc_params.rate_control_mode, sys::rc_mode::CONSTQP);
+    }
+
+    #[test]
+    fn initialization_names_codec_preset_size_rate_and_tuning() {
+        let params = initialize_params(&settings(
+            Codec::Hevc,
+            RateControl::Vbr { average: 1, max: 2 },
+            0,
+        ));
+        assert_eq!(params.encode_guid, sys::guid::CODEC_HEVC);
+        assert_eq!(params.preset_guid, sys::guid::PRESETS[3]);
+        assert_eq!((params.encode_width, params.encode_height), (1920, 1080));
+        assert_eq!((params.frame_rate_num, params.frame_rate_den), (60, 1));
+        assert_eq!(params.enable_ptd, 1);
+        assert_eq!(params.enable_encode_async, 0);
+        assert_eq!(params.tuning_info, sys::tuning::LOW_LATENCY);
+        assert!(params.encode_config.is_null());
+        assert_eq!(preset_guid(0), sys::guid::PRESETS[0]);
+        assert_eq!(preset_guid(9), sys::guid::PRESETS[6]);
+    }
+}

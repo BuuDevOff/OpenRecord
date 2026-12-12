@@ -8,18 +8,35 @@
 //!   `avcC`/`hvcC` records, the mapping of a `VideoEncoderConfig` to NVENC
 //!   settings, decoding timestamps and status codes.
 //! - The driver interface (loaded from `nvEncodeAPI64.dll` at run time)
-//!   is Windows-only. Only those modules may use `unsafe`, and every block
-//!   states why it is sound.
+//!   is Windows-only: [`library`], the FFI declarations, the session, the
+//!   encoder and the backend. Only the loader, the FFI, the session and
+//!   the encoder may use `unsafe`, and every block states why it is sound.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+#[cfg(windows)]
+mod backend;
 pub mod bitstream;
 pub mod config;
+#[cfg(windows)]
+mod encoder;
 pub mod error;
 #[cfg(windows)]
 pub mod library;
+#[cfg(windows)]
+mod session;
+#[cfg(windows)]
+mod sys;
 pub mod timing;
+
+#[cfg(windows)]
+pub use backend::{descriptor, probe, CodecProbe, NvencBackend, PresetSummary, Probe};
+#[cfg(windows)]
+pub use encoder::NvencEncoder;
 
 /// Identifier of this backend.
 pub const NVENC_BACKEND_ID: &str = "hardware.nvenc";
+
+/// `NV_ENC_BUFFER_FORMAT_NV12`, as listed in [`CodecProbe::input_formats`].
+pub const BUFFER_FORMAT_NV12: u32 = 1;
