@@ -212,14 +212,6 @@ impl EditBuffer {
         self.collapse_to(inserted.end);
     }
 
-    /// Insert typed `text` over the composition, or else over the
-    /// selection.
-    pub(super) fn insert(&mut self, text: &str) {
-        let range = self.marked.take().unwrap_or_else(|| self.selected.clone());
-        let inserted = self.splice(range, text);
-        self.collapse_to(inserted.end);
-    }
-
     /// Insert pasted `text` over the selection. A secret drops the spaces
     /// and line breaks around the pasted value, which dashboards often
     /// copy along with a key.
@@ -643,19 +635,25 @@ mod tests {
         buffer.with_text(str::to_owned)
     }
 
+    /// Type `text` the way the field receives it: committed text from the
+    /// platform, over the composition or else the selection.
+    fn type_text(buffer: &mut EditBuffer, text: &str) {
+        buffer.replace_utf16(None, text);
+    }
+
     #[test]
     fn typing_inserts_at_the_caret_and_replaces_the_selection() {
         let mut buffer = plain("");
-        buffer.insert("h");
-        buffer.insert("i");
+        type_text(&mut buffer, "h");
+        type_text(&mut buffer, "i");
         assert_eq!(text(&buffer), "hi");
         assert_eq!(buffer.selected_range(), 2..2);
         buffer.move_caret(LEFT);
-        buffer.insert("e");
+        type_text(&mut buffer, "e");
         assert_eq!(text(&buffer), "hei");
         assert_eq!(buffer.cursor(), 2);
         buffer.select_all();
-        buffer.insert("yo");
+        type_text(&mut buffer, "yo");
         assert_eq!(text(&buffer), "yo");
         assert_eq!(buffer.selected_range(), 2..2);
     }
@@ -741,7 +739,10 @@ mod tests {
     fn input_is_filtered() {
         let mut buffer = plain("");
         // Bidi overrides and isolates, a control character, a ZWJ emoji.
-        buffer.insert("a\u{202E}b\u{2066}c\u{7}d\u{1F468}\u{200D}\u{1F469}");
+        type_text(
+            &mut buffer,
+            "a\u{202E}b\u{2066}c\u{7}d\u{1F468}\u{200D}\u{1F469}",
+        );
         assert_eq!(text(&buffer), "abcd\u{1F468}\u{200D}\u{1F469}");
         // Line breaks and tabs become one space each in a plain field.
         let mut buffer = plain("");
@@ -755,24 +756,24 @@ mod tests {
         buffer.paste("  live_123\r\n456 \n");
         assert_eq!(text(&buffer), "live_123456");
         // Typed spaces are kept: validation reports them instead.
-        buffer.insert(" ");
+        type_text(&mut buffer, " ");
         assert_eq!(text(&buffer), "live_123456 ");
     }
 
     #[test]
     fn max_len_cuts_at_a_cluster_boundary() {
         let mut buffer = EditBuffer::plain(6);
-        buffer.insert("abcd");
+        type_text(&mut buffer, "abcd");
         // The family emoji is 18 bytes: it does not fit, and is not split.
-        buffer.insert("\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}");
+        type_text(&mut buffer, "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}");
         assert_eq!(text(&buffer), "abcd");
         // "e" + combining acute is 3 bytes: it does not fit in 2.
-        buffer.insert("e\u{301}f");
+        type_text(&mut buffer, "e\u{301}f");
         assert_eq!(text(&buffer), "abcd");
-        buffer.insert("efg");
+        type_text(&mut buffer, "efg");
         assert_eq!(text(&buffer), "abcdef");
         buffer.select_all();
-        buffer.insert("123456789");
+        type_text(&mut buffer, "123456789");
         assert_eq!(text(&buffer), "123456");
         assert_eq!(buffer.cursor(), 6);
     }
@@ -821,7 +822,7 @@ mod tests {
         assert_eq!(buffer.selected_range(), 4..4);
         // Typing also replaces a composition.
         buffer.replace_and_mark_utf16(None, "x", None);
-        buffer.insert("y");
+        type_text(&mut buffer, "y");
         assert_eq!(text(&buffer), "a\u{4F60}yb");
         buffer.replace_and_mark_utf16(None, "z", None);
         buffer.unmark();
@@ -906,7 +907,7 @@ mod tests {
         assert_eq!(buffer.take(), "live_123");
         assert!(buffer.is_empty());
         assert_eq!(buffer.selected_range(), 0..0);
-        buffer.insert("again");
+        type_text(&mut buffer, "again");
         buffer.wipe();
         assert!(buffer.is_empty());
         assert_eq!(text(&buffer), "");
@@ -932,10 +933,10 @@ mod tests {
         let mut buffer = EditBuffer::secret(64);
         let capacity = buffer.text.capacity();
         for _ in 0..40 {
-            buffer.insert("k");
+            type_text(&mut buffer, "k");
         }
         buffer.move_caret(Motion::LineStart);
-        buffer.insert("x");
+        type_text(&mut buffer, "x");
         assert!(buffer.delete(RIGHT));
         assert_eq!(buffer.text.capacity(), capacity);
     }
