@@ -3648,6 +3648,7 @@ dependencies = [
  "mach2",
  "openrecord-application",
  "tracing",
+ "tracing-subscriber",
  "windows 0.101.0",
 ]
 
