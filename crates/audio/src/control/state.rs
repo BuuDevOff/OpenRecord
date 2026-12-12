@@ -16,7 +16,8 @@
 //! - any endpoint that appears or becomes active retries the waiting
 //!   sources at once;
 //! - a format change of the endpoint in use reopens the stream;
-//! - a failed switch keeps the stream that is running.
+//! - a failed switch keeps the stream that is running and is retried
+//!   with the same backoff until it succeeds or is no longer needed.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -126,6 +127,9 @@ struct Source {
     selector: EndpointSelector,
     mode: StreamMode,
     phase: Phase,
+    /// A switch that failed while the old stream kept running: attempts
+    /// so far and when to try again.
+    switch_retry: Option<(u32, Duration)>,
 }
 
 /// The state machine.
@@ -178,6 +182,7 @@ impl ControlState {
                             selector,
                             mode,
                             phase,
+                            switch_retry: None,
                         },
                     );
                     actions.push(Action::Open(key));
@@ -191,10 +196,15 @@ impl ControlState {
             Input::Opened { key, endpoint } => {
                 if let Some(source) = self.sources.get_mut(&key) {
                     source.phase = Phase::Running { endpoint };
+                    source.switch_retry = None;
                 }
             }
             Input::OpenFailed { key } => {
                 if let Some(source) = self.sources.get_mut(&key) {
+                    if matches!(source.phase, Phase::Running { .. }) {
+                        let attempt = source.switch_retry.map_or(0, |(a, _)| a + 1);
+                        source.switch_retry = Some((attempt, now + backoff(attempt)));
+                    }
                     source.phase = match source.phase {
                         Phase::Running { .. } => source.phase.clone(),
                         Phase::Waiting { attempt, .. } => Phase::Waiting {
@@ -213,6 +223,7 @@ impl ControlState {
                     if let Some(source) = self.sources.get_mut(&key) {
                         if matches!(source.phase, Phase::Running { .. }) {
                             source.phase = lost(now);
+                            source.switch_retry = None;
                             actions.push(Action::Close(key));
                         }
                     }
@@ -233,10 +244,13 @@ impl ControlState {
             }
             Input::Tick => {
                 for (key, source) in &mut self.sources {
-                    if let Phase::Waiting { retry_at, .. } = source.phase {
-                        if retry_at <= now {
-                            actions.push(Action::Open(*key));
-                        }
+                    let due = match (&source.phase, source.switch_retry) {
+                        (Phase::Waiting { retry_at, .. }, _) => *retry_at <= now,
+                        (Phase::Running { .. }, Some((_, retry_at))) => retry_at <= now,
+                        _ => false,
+                    };
+                    if due {
+                        actions.push(Action::Open(*key));
                     }
                 }
             }
@@ -284,7 +298,8 @@ impl ControlState {
                 continue;
             }
             match &source.phase {
-                Phase::Running { endpoint } if endpoint == id => {}
+                // Back on the endpoint in use: a pending switch is moot.
+                Phase::Running { endpoint } if endpoint == id => source.switch_retry = None,
                 Phase::Running { .. } => actions.push(Action::Open(*key)),
                 Phase::Waiting { .. } => {
                     source.phase = Phase::Starting;
@@ -299,6 +314,7 @@ impl ControlState {
         for (key, source) in &mut self.sources {
             if matches!(&source.phase, Phase::Running { endpoint } if endpoint == id) {
                 source.phase = lost(now);
+                source.switch_retry = None;
                 actions.push(Action::Close(*key));
             }
         }
@@ -498,6 +514,48 @@ mod tests {
                 endpoint: id("speakers")
             })
         );
+    }
+
+    #[test]
+    fn a_failed_switch_is_retried_with_backoff_until_it_succeeds() {
+        let mut state = ControlState::new();
+        desktop(&mut state);
+        let to_headset = Input::Device(AudioDeviceEvent::DefaultChanged {
+            flow: AudioFlow::Render,
+            role: DeviceRole::Console,
+            id: Some(id("headset")),
+        });
+        assert_eq!(state.handle(ms(0), to_headset), vec![Action::Open(KEY)]);
+        state.handle(ms(0), Input::OpenFailed { key: KEY });
+        assert_none(&state.handle(ms(200), Input::Tick));
+        assert_eq!(state.handle(ms(250), Input::Tick), vec![Action::Open(KEY)]);
+        state.handle(ms(250), Input::OpenFailed { key: KEY });
+        assert_none(&state.handle(ms(700), Input::Tick));
+        assert_eq!(state.handle(ms(750), Input::Tick), vec![Action::Open(KEY)]);
+        state.handle(
+            ms(750),
+            Input::Opened {
+                key: KEY,
+                endpoint: id("headset"),
+            },
+        );
+        assert_none(&state.handle(ms(10_000), Input::Tick));
+
+        // A switch that becomes moot is not retried.
+        let back = Input::Device(AudioDeviceEvent::DefaultChanged {
+            flow: AudioFlow::Render,
+            role: DeviceRole::Console,
+            id: Some(id("speakers")),
+        });
+        assert_eq!(state.handle(ms(11_000), back), vec![Action::Open(KEY)]);
+        state.handle(ms(11_000), Input::OpenFailed { key: KEY });
+        let again = Input::Device(AudioDeviceEvent::DefaultChanged {
+            flow: AudioFlow::Render,
+            role: DeviceRole::Console,
+            id: Some(id("headset")),
+        });
+        assert_none(&state.handle(ms(11_100), again));
+        assert_none(&state.handle(ms(20_000), Input::Tick));
     }
 
     #[test]

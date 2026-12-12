@@ -25,7 +25,7 @@ use openrecord_application::ports::audio::{
     AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector, PacketFlags, StreamMode,
 };
 use openrecord_application::ports::audio_engine::{
-    AudioEnginePort, MixPlan, SourceKey, SourcePlan, TapConfig, TapId,
+    AudioEngineMetrics, AudioEnginePort, MixPlan, SourceKey, SourcePlan, TapConfig, TapId,
 };
 use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
 use openrecord_audio::testing::sim_device::SimDevice;
@@ -235,8 +235,12 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
     assert_eq!(allocations, 0, "allocations on the real-time path");
     assert_eq!(deallocations, 0, "deallocations on the real-time path");
 
-    // The run did real work: every block reached the tap, the default
-    // switch replaced the desktop source, nothing overflowed.
+    check_work(&metrics, received, armed_blocks);
+}
+
+/// The run did real work: every block reached the tap, the default
+/// switch replaced the desktop source, nothing overflowed.
+fn check_work(metrics: &AudioEngineMetrics, received: u64, armed_blocks: u64) {
     assert!(
         received >= armed_blocks,
         "{received} frames for {armed_blocks} blocks"
