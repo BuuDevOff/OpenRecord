@@ -55,6 +55,21 @@ pub const STATE_ACTIVE: u64 = 1;
 /// Value of a state word when the side is idle or stopped.
 pub const STATE_IDLE: u64 = 0;
 
+/// Convert a performance counter reading to 100 ns units. Both sides
+/// stamp heartbeats with `QueryPerformanceCounter` through this function,
+/// so their clocks agree. Returns 0 for a non-positive frequency.
+#[must_use]
+pub fn counter_to_100ns(counter: i64, frequency: i64) -> u64 {
+    let (Ok(counter), Ok(frequency)) = (u128::try_from(counter), u128::try_from(frequency)) else {
+        return 0;
+    };
+    counter
+        .checked_mul(u128::from(formats::UNITS_PER_SECOND))
+        .and_then(|units| units.checked_div(frequency))
+        .and_then(|units| u64::try_from(units).ok())
+        .unwrap_or(0)
+}
+
 const WORD: usize = 8;
 const PAGE: usize = 4096;
 const HEADER_BYTES: usize = 4096;
@@ -698,6 +713,18 @@ mod tests {
         (0..SMALL_LEN)
             .map(|i| (seq as usize).wrapping_mul(31).wrapping_add(i) as u8)
             .collect()
+    }
+
+    #[test]
+    fn counter_readings_convert_to_100ns_units() {
+        assert_eq!(counter_to_100ns(10_000_000, 10_000_000), 10_000_000);
+        assert_eq!(counter_to_100ns(3_000_000, 3_000_000), 10_000_000);
+        assert_eq!(
+            counter_to_100ns(i64::MAX, 10_000_000),
+            u64::try_from(i64::MAX).unwrap()
+        );
+        assert_eq!(counter_to_100ns(-1, 10_000_000), 0);
+        assert_eq!(counter_to_100ns(5, 0), 0);
     }
 
     #[test]

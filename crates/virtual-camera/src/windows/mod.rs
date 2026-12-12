@@ -1,0 +1,471 @@
+//! Windows backend: a Media Foundation virtual camera (ADR-0016).
+//!
+//! Windows 11 (build 22000+) lets an app create a camera backed by a COM
+//! media source that the Windows Camera Frame Server loads. Open Record
+//! creates a per-user camera that lasts only while it runs; the media
+//! source (`openrecord-virtual-camera-source`, installed by the owner with
+//! `tools/virtual-camera/install.ps1`) reads frames from the shared frame
+//! ring this backend writes.
+//!
+//! Status, computed on demand: `Unsupported` before build 22000 or
+//! without the Media Foundation virtual camera API (the OS check is cached
+//! once); `NotInstalled` when the source is not registered under HKLM, its
+//! DLL is missing, or this account is not in the allow-list (registry
+//! reads cached for 1 s); `Running` once started; otherwise `Ready`.
+//! `start` refuses to go further unless the status is `Ready`, so it never
+//! reaches `MFCreateVirtualCamera` on a machine without the component.
+//!
+//! This is the only module of the crate besides `linux` that may use
+//! `unsafe`: Win32 and COM calls require it. Every `unsafe` block states
+//! why it is sound.
+
+#![allow(unsafe_code)]
+#![warn(clippy::undocumented_unsafe_blocks)]
+
+mod registry;
+mod session;
+mod shared_memory;
+mod system;
+mod token;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::time::{Duration, Instant};
+
+use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
+use openrecord_application::ApplicationError;
+use openrecord_media_core::VideoFrame;
+use tracing::{debug, info, warn};
+
+pub use session::{CameraRequest, CameraSession, MfApi, SystemMf};
+pub use shared_memory::RingMapping;
+
+use crate::convert::{Converter, Source};
+use crate::loopback::check_frame;
+use crate::shared::formats::MEDIA_FORMATS;
+use crate::shared::ids;
+use crate::shared::ring::{Layout, RingWriter};
+use crate::shared::security::Sid;
+use crate::worker::{FrameSink, FrameWorker};
+
+/// How long registry facts are reused.
+const INSTALL_CACHE: Duration = Duration::from_secs(1);
+/// How often a missing ring is looked for again.
+const RING_RETRY: Duration = Duration::from_millis(500);
+
+const WINDOWS_11: &str = "The virtual camera needs Windows 11, build 22000 or later.";
+const INSTALL: &str = "run tools\\virtual-camera\\install.ps1 as administrator";
+
+/// The facts the status depends on, read from the system.
+pub trait Environment: Send + Sync + 'static {
+    /// The Windows build number.
+    fn os_build(&self) -> Option<u32>;
+    /// The path registered as the media source's `InprocServer32`.
+    fn registered_server(&self) -> Option<PathBuf>;
+    /// Whether `path` exists.
+    fn file_exists(&self, path: &Path) -> bool;
+    /// The SIDs allowed to write the frame ring.
+    fn allowed_users(&self) -> Option<Vec<String>>;
+    /// The SID of the account running Open Record.
+    fn current_user(&self) -> Option<String>;
+}
+
+/// The real registry, file system and process token. Read-only.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SystemEnvironment;
+
+impl Environment for SystemEnvironment {
+    fn os_build(&self) -> Option<u32> {
+        system::os_build_number()
+    }
+
+    fn registered_server(&self) -> Option<PathBuf> {
+        registry::read_string(ids::INPROC_SERVER_KEY, None)
+            .filter(|path| !path.trim().is_empty())
+            .map(PathBuf::from)
+    }
+
+    fn file_exists(&self, path: &Path) -> bool {
+        path.is_file()
+    }
+
+    fn allowed_users(&self) -> Option<Vec<String>> {
+        registry::read_multi_string(ids::SETTINGS_KEY, ids::ALLOWED_USERS_VALUE)
+    }
+
+    fn current_user(&self) -> Option<String> {
+        token::current_user_sid()
+    }
+}
+
+/// Where the camera writes; tests use `Local\` names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Names {
+    /// The frame ring.
+    pub ring: String,
+    /// The single-writer mutex.
+    pub writer_mutex: String,
+}
+
+impl Default for Names {
+    fn default() -> Self {
+        Self {
+            ring: ids::RING_NAME.into(),
+            writer_mutex: ids::WRITER_MUTEX_NAME.into(),
+        }
+    }
+}
+
+/// The frame ring, opened lazily: it exists only while a consumer
+/// streams. Shared by `push_frame` and the writer thread.
+#[derive(Debug)]
+struct RingLink {
+    name: String,
+    layout: Layout,
+    state: Mutex<LinkState>,
+}
+
+#[derive(Debug, Default)]
+struct LinkState {
+    writer: Option<Arc<RingWriter<RingMapping>>>,
+    last_attempt: Option<Instant>,
+    reported: bool,
+}
+
+impl RingLink {
+    fn new(name: String, layout: Layout) -> Self {
+        Self {
+            name,
+            layout,
+            state: Mutex::new(LinkState::default()),
+        }
+    }
+
+    /// The writer, opening the ring at most every [`RING_RETRY`].
+    fn writer(&self) -> Option<Arc<RingWriter<RingMapping>>> {
+        let mut state = self.state.lock().ok()?;
+        if let Some(writer) = &state.writer {
+            return Some(Arc::clone(writer));
+        }
+        if state
+            .last_attempt
+            .is_some_and(|at| at.elapsed() < RING_RETRY)
+        {
+            return None;
+        }
+        state.last_attempt = Some(Instant::now());
+        let opened = RingMapping::open(&self.name, &self.layout).and_then(|mapping| {
+            mapping
+                .map(|mapping| RingWriter::attach(mapping, self.layout).map_err(|e| e.to_string()))
+                .transpose()
+        });
+        match opened {
+            Ok(Some(writer)) => {
+                writer.set_running(true, std::process::id(), system::now_100ns());
+                info!("virtual camera connected to the frame ring");
+                let writer = Arc::new(writer);
+                state.writer = Some(Arc::clone(&writer));
+                Some(writer)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                if !state.reported {
+                    warn!("virtual camera: {error}");
+                    state.reported = true;
+                }
+                None
+            }
+        }
+    }
+
+    /// The writer if the ring is open, without trying to open it.
+    fn current(&self) -> Option<Arc<RingWriter<RingMapping>>> {
+        self.state.lock().ok()?.writer.clone()
+    }
+}
+
+/// Converts frames to the requested format and publishes them.
+struct RingSink {
+    link: Arc<RingLink>,
+    converter: Converter,
+    buffer: Vec<u8>,
+}
+
+impl FrameSink for RingSink {
+    fn deliver(&mut self, frame: &VideoFrame) {
+        let Some(writer) = self.link.writer() else {
+            return;
+        };
+        let now = system::now_100ns();
+        writer.heartbeat(now);
+        let Some(format) = writer.requested_format(&MEDIA_FORMATS) else {
+            return;
+        };
+        let Ok(source) = Source::new(frame) else {
+            return;
+        };
+        if let Err(error) = self.converter.convert(
+            &source,
+            format.width,
+            format.height,
+            format.fourcc,
+            &mut self.buffer,
+        ) {
+            debug!("virtual camera: {error}");
+            return;
+        }
+        if let Err(error) = writer.publish(&format, &self.buffer, now) {
+            debug!("virtual camera: {error}");
+        }
+    }
+
+    fn idle(&mut self) {
+        if let Some(writer) = self.link.writer() {
+            writer.heartbeat(system::now_100ns());
+        }
+    }
+
+    fn finish(&mut self) {
+        if let Some(writer) = self.link.current() {
+            writer.set_running(false, std::process::id(), system::now_100ns());
+        }
+    }
+}
+
+/// A started camera.
+#[derive(Debug)]
+struct Running {
+    session: Box<dyn CameraSession>,
+    link: Arc<RingLink>,
+    worker: FrameWorker,
+}
+
+/// [`VirtualCameraPort`] backed by a Media Foundation virtual camera.
+#[derive(Debug)]
+pub struct WindowsVirtualCamera<E = SystemEnvironment, M = SystemMf> {
+    environment: E,
+    media_foundation: M,
+    names: Names,
+    layout: Layout,
+    os: OnceLock<Result<(), String>>,
+    installation: Mutex<Option<(Instant, Result<(), String>)>>,
+    running: Mutex<Option<Running>>,
+    gpu_warned: AtomicBool,
+}
+
+impl WindowsVirtualCamera {
+    /// The camera of this machine.
+    #[must_use]
+    pub fn system() -> Self {
+        Self::new(SystemEnvironment, SystemMf, Names::default(), Layout::V1)
+    }
+}
+
+impl<E: Environment, M: MfApi> WindowsVirtualCamera<E, M> {
+    /// A camera reading facts from `environment`, creating the camera with
+    /// `media_foundation`, and writing to the ring and mutex in `names`.
+    pub fn new(environment: E, media_foundation: M, names: Names, layout: Layout) -> Self {
+        Self {
+            environment,
+            media_foundation,
+            names,
+            layout,
+            os: OnceLock::new(),
+            installation: Mutex::new(None),
+            running: Mutex::new(None),
+            gpu_warned: AtomicBool::new(false),
+        }
+    }
+
+    fn running(&self) -> Result<MutexGuard<'_, Option<Running>>, ApplicationError> {
+        self.running
+            .lock()
+            .map_err(|_| ApplicationError::Adapter("virtual camera state lock poisoned".into()))
+    }
+
+    /// Windows 11 and the Media Foundation virtual camera API, checked
+    /// once.
+    fn os_support(&self) -> Result<(), String> {
+        self.os
+            .get_or_init(|| {
+                match self.environment.os_build() {
+                    Some(build) if build >= system::MIN_BUILD => {}
+                    _ => return Err(WINDOWS_11.into()),
+                }
+                self.media_foundation.check().map_err(|detail| {
+                    format!(
+                        "Media Foundation virtual cameras are not available on this edition of \
+                         Windows ({detail}). Windows N editions need the Media Feature Pack."
+                    )
+                })
+            })
+            .clone()
+    }
+
+    /// The installed component and this account's permission.
+    fn check_installation(&self) -> Result<(), String> {
+        let env = &self.environment;
+        let Some(path) = env.registered_server() else {
+            return Err(format!(
+                "The Open Record camera component is not installed: {INSTALL}."
+            ));
+        };
+        if !env.file_exists(&path) {
+            return Err(format!(
+                "The camera component registered at {} is missing: {INSTALL} again.",
+                path.display()
+            ));
+        }
+        let allowed = env.allowed_users().unwrap_or_default();
+        let Some(user) = env.current_user().as_deref().and_then(Sid::parse) else {
+            return Err("The SID of this Windows account cannot be read.".into());
+        };
+        if !allowed
+            .iter()
+            .filter_map(|sid| Sid::parse(sid))
+            .any(|sid| sid == user)
+        {
+            return Err(format!(
+                "This Windows account may not use the virtual camera: {INSTALL} with -User \
+                 set to this account."
+            ));
+        }
+        Ok(())
+    }
+
+    /// [`Self::check_installation`], reused for [`INSTALL_CACHE`] unless
+    /// `fresh`.
+    fn installation(&self, fresh: bool) -> Result<(), String> {
+        let Ok(mut cache) = self.installation.lock() else {
+            return self.check_installation();
+        };
+        if let Some((at, result)) = cache.as_ref() {
+            if !fresh && at.elapsed() < INSTALL_CACHE {
+                return result.clone();
+            }
+        }
+        let result = self.check_installation();
+        *cache = Some((Instant::now(), result.clone()));
+        result
+    }
+
+    fn status_when_stopped(&self, fresh: bool) -> VirtualCameraStatus {
+        if let Err(reason) = self.os_support() {
+            return VirtualCameraStatus::Unsupported { reason };
+        }
+        if let Err(reason) = self.installation(fresh) {
+            return VirtualCameraStatus::NotInstalled { reason };
+        }
+        VirtualCameraStatus::Ready
+    }
+
+    fn shut_down(running: Running) -> Result<(), ApplicationError> {
+        let Running {
+            session,
+            link: _,
+            mut worker,
+        } = running;
+        worker.stop();
+        let dropped = worker.dropped();
+        let result = session.shutdown();
+        info!(dropped, "virtual camera stopped");
+        result.map_err(|error| ApplicationError::Adapter(format!("virtual camera: {error}")))
+    }
+}
+
+impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> {
+    fn status(&self) -> VirtualCameraStatus {
+        match self.running() {
+            Ok(running) if running.is_some() => VirtualCameraStatus::Running,
+            _ => self.status_when_stopped(false),
+        }
+    }
+
+    fn start(&self) -> Result<(), ApplicationError> {
+        let mut running = self.running()?;
+        if running.is_some() {
+            return Ok(());
+        }
+        match self.status_when_stopped(true) {
+            VirtualCameraStatus::Ready => {}
+            VirtualCameraStatus::Unsupported { reason }
+            | VirtualCameraStatus::NotInstalled { reason } => {
+                return Err(ApplicationError::Adapter(format!(
+                    "virtual camera unavailable: {reason}"
+                )));
+            }
+            VirtualCameraStatus::Running => return Ok(()),
+        }
+        let request = CameraRequest {
+            friendly_name: ids::FRIENDLY_NAME.into(),
+            source_clsid: ids::SOURCE_CLSID.into(),
+            writer_mutex: self.names.writer_mutex.clone(),
+        };
+        let session = self.media_foundation.start_camera(&request)?;
+        let link = Arc::new(RingLink::new(self.names.ring.clone(), self.layout));
+        let sink = RingSink {
+            link: Arc::clone(&link),
+            converter: Converter::default(),
+            buffer: Vec::new(),
+        };
+        let worker = match FrameWorker::spawn("virtual camera writer", sink) {
+            Ok(worker) => worker,
+            Err(error) => {
+                if let Err(shutdown) = session.shutdown() {
+                    warn!("virtual camera: {shutdown}");
+                }
+                return Err(error);
+            }
+        };
+        *running = Some(Running {
+            session,
+            link,
+            worker,
+        });
+        info!("virtual camera started");
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<(), ApplicationError> {
+        let running = self.running()?.take();
+        running.map_or(Ok(()), Self::shut_down)
+    }
+
+    fn push_frame(&self, frame: &VideoFrame) -> Result<(), ApplicationError> {
+        let running = self.running()?;
+        let Some(running) = running.as_ref() else {
+            return Ok(());
+        };
+        check_frame(frame, &self.gpu_warned)?;
+        // Cheap early return while no application watches the camera.
+        let Some(writer) = running.link.writer() else {
+            return Ok(());
+        };
+        if !writer.reader_streaming(system::now_100ns()) {
+            return Ok(());
+        }
+        running.worker.offer(frame);
+        Ok(())
+    }
+}
+
+impl<E, M> Drop for WindowsVirtualCamera<E, M> {
+    fn drop(&mut self) {
+        let running = self.running.get_mut().ok().and_then(Option::take);
+        if let Some(running) = running {
+            let Running {
+                session,
+                link: _,
+                mut worker,
+            } = running;
+            worker.stop();
+            if let Err(error) = session.shutdown() {
+                warn!("virtual camera: {error}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
