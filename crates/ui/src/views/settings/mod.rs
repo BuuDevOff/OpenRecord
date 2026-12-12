@@ -15,6 +15,7 @@
 mod accounts;
 mod category;
 mod destinations;
+mod info_pages;
 mod page;
 mod rail;
 #[cfg(test)]
@@ -107,7 +108,7 @@ impl Render for SettingsView {
         let page = match self.category {
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
-            category => page::render(category, &palette).into_any_element(),
+            category => info_pages::render(category, &palette).into_any_element(),
         };
         div()
             .size_full()

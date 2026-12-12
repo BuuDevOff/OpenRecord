@@ -1,12 +1,10 @@
 //! Building blocks of the Settings pages: the page column, its header,
-//! notes, and keyboard focus for their controls; and the page of each
-//! category that has no settings yet.
+//! notes, lists of facts, and keyboard focus for their controls.
 
 use std::collections::HashMap;
 
 use gpui::{div, prelude::*, App, Div, FocusHandle, FontWeight, Role, SharedString, Stateful};
 
-use super::category::SettingsCategory;
 use crate::components::{glass_panel, section_header};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
@@ -81,6 +79,23 @@ pub(super) fn error_note(
         .child(text.into())
 }
 
+/// A panel titled `title` listing `facts`, one per line.
+pub(super) fn fact_list(title: &'static str, facts: &[&'static str], palette: &Palette) -> Div {
+    let mut list = div().flex().flex_col().gap(px(spacing::S));
+    for fact in facts {
+        list = list.child(
+            div()
+                .flex()
+                .gap(px(spacing::S))
+                .child(div().flex_none().text_color(palette.text_faint).child("•"))
+                .child(div().flex_1().min_w_0().child(*fact)),
+        );
+    }
+    glass_panel(palette)
+        .child(section_header(title, None, palette))
+        .child(list)
+}
+
 /// Focus handles of the controls of the Settings pages, kept between
 /// frames so focus stays where it is. A handle is named by a kind and a
 /// number (a destination identifier, a catalog index).
@@ -112,20 +127,4 @@ pub(super) fn focusable(
     element
         .track_focus(focus)
         .focus_visible(move |style| style.border_color(ring))
-}
-
-/// The page of `category`. These categories have no settings yet: each
-/// page says so instead of showing controls that do nothing.
-pub(super) fn render(category: SettingsCategory, palette: &Palette) -> Div {
-    column()
-        .child(page_header(category.label(), category.summary(), palette))
-        .child(
-            glass_panel(palette)
-                .child(section_header("Not available yet", None, palette))
-                .child(
-                    div()
-                        .text_color(palette.text_muted)
-                        .child("These settings arrive with the feature they configure."),
-                ),
-        )
 }
