@@ -26,18 +26,12 @@ pub(super) fn chat(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> D
             palette,
             cx,
         )))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .child(empty_state(
-                    "Chat is not connected",
-                    "Messages from your channels will appear here once chat is supported.",
-                    palette,
-                )),
-        )
+        // Under the header, like every other empty panel.
+        .child(empty_state(
+            "Chat is not connected",
+            "Messages from your channels will appear here once chat is supported.",
+            palette,
+        ))
 }
 
 /// Render the performance panel.
@@ -103,7 +97,8 @@ pub(super) fn performance(
         .child(body)
 }
 
-/// Figures of the stream and recording outputs: none exist yet.
+/// Figures of the stream and recording outputs: none exist yet. The pill
+/// says why every one of them is a dash.
 fn output_section(palette: &Palette) -> Div {
     let mut section = div().flex().flex_col().child(
         div()
@@ -112,7 +107,7 @@ fn output_section(palette: &Palette) -> Div {
             .justify_between()
             .h(px(SECTION_TITLE))
             .child(section_title("Output", palette))
-            .child(status_pill("Not wired", StatusTone::Neutral, palette)),
+            .child(status_pill("Not wired yet", StatusTone::Neutral, palette)),
     );
     for label in [
         "Dropped frames",
@@ -123,10 +118,7 @@ fn output_section(palette: &Palette) -> Div {
     ] {
         section = section.child(stat_row(label, DASH, palette));
     }
-    section.child(caption(
-        "Not measured: the stream and recording pipeline is not wired yet.",
-        palette,
-    ))
+    section
 }
 
 fn section(title: &'static str, palette: &Palette) -> Div {
