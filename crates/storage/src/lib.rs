@@ -10,15 +10,19 @@
 //!
 //! - [`paths`]: the per-user configuration directory;
 //! - [`destinations`]: the user's streaming destinations in a versioned
-//!   JSON file, written atomically.
+//!   JSON file, written atomically;
+//! - [`credentials`]: stream keys and tokens in the operating system's
+//!   credential store.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 mod atomic;
+pub mod credentials;
 pub mod destinations;
 pub mod paths;
 
+pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use paths::config_dir;
 
