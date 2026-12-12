@@ -26,6 +26,34 @@ recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Live recording of a Windows display into fMP4
+
+- Task / milestone: `TASK.md` 8.1a (live evidence), 4.6a (converter
+  cost).
+- Implementation: `tests/tests/wgc_recording_live.rs`, an ignored test
+  that records the primary display through `Recording::start` / `stop`
+  (WGC, CPU converter to 640×360 I420, rav1e, fragmented MP4) and checks
+  the file's box structure; an ignored measurement of the converter at
+  display size.
+- Tests and actual results (release, Windows 11 Pro 10.0.26300, RTX 3090
+  Ti, primary display 3440×1440 at 100 Hz, capture capped at 30 fps):
+  5.00 s recorded on the media clock, 4.99 s in the file; 70 frames
+  captured, encoded and written (WGC delivers on change: about 14 fps of
+  screen activity), 0 dropped at the source, 0 encoder-busy skips; capture
+  events `Started`, `Stopped`; `stop` drained the pipeline in 0.40 s;
+  8,493 bytes in `ftyp`, `moov` and 4 `moof` + `mdat` fragments; state
+  `Stopped`. A second run after a refactor of the test: 54 frames,
+  0 dropped, 0 busy skips, drain 0.31 s, 3 fragments. Converter: 3.1 ms
+  (640×360), 6.4 ms (1280×720), 12.2 ms (1920×1080) per 3440×1440 frame.
+- Platforms verified / not verified: Windows only. The live file was not
+  decoded locally (no ffprobe on this machine); the same pipeline's
+  output is decoded by ffprobe on the Linux CI runner with a synthetic
+  source. The recording holds screen content and stays in the ignored
+  target directory.
+- Known limitations / blockers: throughput under continuous full-screen
+  motion not measured; software AV1 only.
+- Commit / PR: this entry's commit.
+
 ### 2026-12-12 — Glass UI shell (GPUI), verified on Windows
 
 - Task / milestone: `TASK.md` 11.1, 11.2b, 11.3a, 11.4a, 11.6a, 11.7a,

@@ -154,7 +154,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 8. Recording and Smart Recovery
 - [ ] Implement recording start/pause/resume/stop, configurable naming, output directory, file splitting and independent canvas/track selection.
-  - [x] 8.1a Start and stop a one-source recording into a file through the domain lifecycle (ADR-0011).
+  - [x] 8.1a Start and stop a one-source recording into a file through the domain lifecycle (ADR-0011); verified live on a Windows display (`docs/progress.md`).
   - [ ] 8.1b Pause and resume in the pipeline, naming, output directory, file splitting, canvas and track selection.
 - [ ] Implement crash-resistant segmented or fragmented recording with keyframe-aligned checkpoints and durable recovery journal.
   - [ ] 8.2a Time-based fragment flush or constant-rate canvas clock, so an on-change source cannot keep a fragment open; crash-truncation test.

@@ -42,6 +42,24 @@ reproducible and honest.
 | S-07 | Multistream to 3 local sinks               | 1920×1080  | 60  | 300 s    |
 | S-08 | Long soak (resource growth check)          | 1920×1080  | 60  | 4 h      |
 
+## Component measurements so far
+
+Single-component measurements, not scenario results. Windows 11 Pro
+10.0.26300, NVIDIA RTX 3090 Ti, release builds, 2026-12-12.
+
+| Component | Measurement | Result | Reproduce |
+|-----------|-------------|--------|-----------|
+| WGC readback (ADR-0008) | GPU → CPU copy of a 3440×1440 BGRA frame | mean 5.5 ms, max 17.5 ms | `cargo test --release -p openrecord-capture --test wgc_live -- --ignored --nocapture` |
+| CPU converter (ADR-0011) | 3440×1440 BGRA → 640×360 I420 | 3.1 ms per frame | `cargo test --release -p openrecord-compositor -- --ignored --nocapture` |
+| CPU converter (ADR-0011) | 3440×1440 BGRA → 1280×720 I420 | 6.4 ms per frame | same |
+| CPU converter (ADR-0011) | 3440×1440 BGRA → 1920×1080 I420 | 12.2 ms per frame | same |
+| Live recording (ADR-0011) | primary display → 640×360 AV1 (rav1e) → fMP4, 5 s | 70 frames captured (the screen changed about 14 times a second), 0 dropped, 0 encoder-busy skips, drain on stop 0.40 s | `cargo test --release -p openrecord-tests --test wgc_recording_live -- --ignored --nocapture` |
+
+The converter's cost grows with the output size because of per-pixel
+overhead in the area filter; a separable two-pass filter is the obvious
+next step. Throughput under continuous full-screen motion is not
+measured yet.
+
 ## Metrics
 
 - Process CPU percent (per-core and total), RSS / working set, GPU
