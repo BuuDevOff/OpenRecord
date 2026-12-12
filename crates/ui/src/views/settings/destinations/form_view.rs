@@ -1,0 +1,482 @@
+//! Step 2 of adding a destination, and editing one: the form.
+
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::*, Context, Div, FontWeight, KeyDownEvent, Role, SharedString, Stateful, Toggled,
+};
+use openrecord_domain::platform::{IngestEndpoint, PlatformInfo};
+
+use super::catalog::{auth_label, category_label, is_custom};
+use super::form::{
+    endpoint_of, key_label, protocol_label, EndpointChoice, FormMode, FormModel, KeyNeed,
+};
+use super::list::transparent;
+use super::Flow;
+use crate::components::{
+    button, field, glass_panel, platform_badge, segmented, ButtonKind, FieldMessage, OnChange,
+};
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, radius, spacing};
+use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
+use crate::views::settings::SettingsView;
+
+/// Widest the form grows.
+const FORM_WIDTH: f32 = 560.0;
+/// Side of the platform badge at the top of the form.
+const BADGE: f32 = 40.0;
+/// Height of a server row.
+const SERVER_ROW_HEIGHT: f32 = 32.0;
+/// Tallest the server list grows before it scrolls.
+const SERVER_LIST_MAX_HEIGHT: f32 = 168.0;
+/// Side of the round mark of a server row.
+const RADIO: f32 = 14.0;
+/// Side of the dot inside a chosen server's mark.
+const RADIO_DOT: f32 = 6.0;
+
+/// The help line under the key field.
+fn key_help(model: &FormModel) -> String {
+    let editing = matches!(model.mode, FormMode::Edit(_));
+    let custom = is_custom(&model.platform);
+    match (editing, model.key_saved, custom) {
+        (true, true, _) => "A key is saved; leave empty to keep it.".to_owned(),
+        (true, false, true) => {
+            "No key is saved. Leave empty if your server does not use one.".to_owned()
+        }
+        (false, _, true) => "Leave empty if your server does not use a key.".to_owned(),
+        _ => format!(
+            "From your {} dashboard. Hidden until you press Show, and never copied to the \
+             clipboard.",
+            model.platform.name
+        ),
+    }
+}
+
+/// The help line under the server address field.
+fn url_help(model: &FormModel) -> String {
+    let per_account = model
+        .platform
+        .ingest
+        .iter()
+        .any(|endpoint| endpoint.protocol == model.protocol && endpoint.url.is_empty());
+    if per_account && !is_custom(&model.platform) {
+        format!(
+            "{} gives every account its own server: copy it from your dashboard, without \
+             the stream key.",
+            model.platform.name
+        )
+    } else {
+        "Server only, without the stream key.".to_owned()
+    }
+}
+
+/// The label and the address of a server choice.
+fn server_label(
+    platform: &PlatformInfo,
+    model: &FormModel,
+    choice: EndpointChoice,
+) -> (String, &'static str) {
+    let endpoint: Option<&IngestEndpoint> = endpoint_of(platform, model.protocol, choice);
+    match (choice, endpoint) {
+        (EndpointChoice::Automatic, Some(endpoint)) => {
+            (format!("Automatic: {}", endpoint.region), endpoint.url)
+        }
+        (EndpointChoice::Listed(_), Some(endpoint)) => (endpoint.region.to_owned(), endpoint.url),
+        _ => ("Custom address".to_owned(), "Typed below"),
+    }
+}
+
+impl SettingsView {
+    pub(super) fn render_form(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let Flow::Form(form) = &self.destinations.flow else {
+            return div();
+        };
+        let model = form.model.clone();
+        let (channel, url, key) = (form.channel.clone(), form.url.clone(), form.key.clone());
+        let adding = model.mode == FormMode::Add;
+        let platform = model.platform;
+
+        let header = page_header(
+            if adding {
+                "Add a destination"
+            } else {
+                "Edit destination"
+            },
+            if adding {
+                "Name the channel, then give its server and key."
+            } else {
+                "Change the channel, its server or its key."
+            },
+            palette,
+        );
+        let header = if adding {
+            let back_focus = self.focus.get("back-to-platforms", 0, cx);
+            let back = self
+                .focusable(
+                    button(
+                        "back-to-platforms",
+                        "Back to platforms",
+                        ButtonKind::Secondary,
+                        false,
+                        palette,
+                    ),
+                    &back_focus,
+                    radius::MD,
+                    palette,
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.open_picker(cx)));
+            header_with_action(header, back)
+        } else {
+            header
+        };
+
+        let errors = model.errors.clone();
+        let mut panel = glass_panel(palette)
+            .id("destination-form")
+            .role(Role::Form)
+            .aria_label(if adding {
+                "New destination"
+            } else {
+                "Destination"
+            })
+            .w_full()
+            .max_w(px(FORM_WIDTH))
+            .gap(px(spacing::L))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    view.close_destination_flow(cx);
+                }
+            }))
+            .child(identity(&model, palette))
+            .child(field(
+                "Channel",
+                channel,
+                FieldMessage::error_or_help(
+                    errors.channel.clone(),
+                    "Shown in Production and in your list of destinations.",
+                ),
+                palette,
+            ))
+            .child(field(
+                "Protocol",
+                self.protocol_control(&model, palette, cx),
+                FieldMessage::None,
+                palette,
+            ));
+        panel = panel.child(self.server_field(&model, url, palette, cx));
+        panel = match model.key_need() {
+            KeyNeed::NotUsed => panel.child(note(
+                format!(
+                    "{} only offers sign-in, which is not available yet.",
+                    platform.name
+                ),
+                palette,
+            )),
+            KeyNeed::Required | KeyNeed::Optional => panel.child(field(
+                key_label(model.protocol),
+                key,
+                FieldMessage::error_or_help(errors.key.clone(), key_help(&model)),
+                palette,
+            )),
+        };
+        if let Some(notes) = self.platform_notes(&platform, palette, cx) {
+            panel = panel.child(notes);
+        }
+        if let Some(error) = &model.save_error {
+            panel = panel.child(error_note("destination-save-error", error.clone(), palette));
+        }
+        panel = panel.child(self.form_buttons(adding, palette, cx));
+        // As wide as the form, so the header's action lines up with it.
+        column().max_w(px(FORM_WIDTH)).child(header).child(panel)
+    }
+
+    /// The server choice and, when needed, the address field.
+    fn server_field(
+        &mut self,
+        model: &FormModel,
+        url: gpui::Entity<crate::components::TextInput>,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let address = |message| field("Server address", url, message, palette);
+        let message = FieldMessage::error_or_help(model.errors.url.clone(), url_help(model));
+        let options = model.endpoint_options();
+        if options.len() == 1 {
+            // Only an address of the user's own is possible.
+            return address(message);
+        }
+        let mut list = div()
+            .id("server-list")
+            .role(Role::RadioGroup)
+            .aria_label("Server")
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .max_h(px(SERVER_LIST_MAX_HEIGHT))
+            .overflow_y_scroll();
+        for (position, choice) in options.into_iter().enumerate() {
+            list = list.child(self.server_row(position, choice, model, palette, cx));
+        }
+        let mut column = div().flex().flex_col().gap(px(spacing::S)).child(field(
+            "Server",
+            list,
+            FieldMessage::None,
+            palette,
+        ));
+        if model.url_required() {
+            column = column.child(address(message));
+        }
+        column
+    }
+
+    fn server_row(
+        &mut self,
+        position: usize,
+        choice: EndpointChoice,
+        model: &FormModel,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let selected = model.endpoint == choice;
+        let (label, address) = server_label(&model.platform, model, choice);
+        let focus = self.focus.get(
+            "server-choice",
+            u64::try_from(position).unwrap_or(u64::MAX),
+            cx,
+        );
+        let shared = palette.shared;
+        let mark = div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(RADIO))
+            .rounded_full()
+            .border_1()
+            .border_color(if selected {
+                shared.accent_edge
+            } else {
+                palette.border
+            })
+            .bg(palette.well);
+        let mark = if selected {
+            mark.child(
+                div()
+                    .size(px(RADIO_DOT))
+                    .rounded_full()
+                    .bg(shared.accent_hover),
+            )
+        } else {
+            mark
+        };
+        let row = div()
+            .id(("server-choice", position))
+            .role(Role::RadioButton)
+            .aria_label(SharedString::from(label.clone()))
+            .aria_toggled(if selected {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(spacing::S))
+            .h(px(SERVER_ROW_HEIGHT))
+            .px(px(spacing::M))
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(transparent(palette.border))
+            .child(mark)
+            .child(div().flex_none().child(label))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(font_size::CAPTION))
+                    // Faint text is too light on the selected fill.
+                    .text_color(if selected {
+                        palette.text_muted
+                    } else {
+                        palette.text_faint
+                    })
+                    .truncate()
+                    .child(address),
+            );
+        let row = if selected {
+            row.bg(palette.selected)
+        } else {
+            let hover = palette.raised;
+            row.cursor_pointer().hover(move |style| style.bg(hover))
+        };
+        self.focusable(row, &focus, radius::MD, palette)
+            .on_click(cx.listener(move |view, _, _, cx| view.set_form_endpoint(choice, cx)))
+    }
+
+    /// The platform's restrictions and a link to its guide, if it has
+    /// either.
+    fn platform_notes(
+        &mut self,
+        platform: &PlatformInfo,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        if platform.restrictions.is_empty() && platform.docs_url.is_empty() {
+            return None;
+        }
+        let mut notes = div().flex().flex_col().gap(px(spacing::S));
+        if !platform.restrictions.is_empty() {
+            notes = notes.child(note(platform.restrictions, palette));
+        }
+        if !platform.docs_url.is_empty() {
+            let url = platform.docs_url;
+            let focus = self.focus.get("platform-guide", 0, cx);
+            notes = notes.child(
+                div().flex().child(
+                    self.focusable(
+                        button(
+                            "platform-guide",
+                            "Open the platform guide",
+                            ButtonKind::Secondary,
+                            false,
+                            palette,
+                        ),
+                        &focus,
+                        radius::MD,
+                        palette,
+                    )
+                    .aria_description(format!("Opens {url} in your browser"))
+                    .on_click(cx.listener(move |_, _, _, cx| cx.open_url(url))),
+                ),
+            );
+        }
+        Some(notes)
+    }
+
+    /// Cancel and Add or Save.
+    fn form_buttons(&mut self, adding: bool, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let cancel_focus = self.focus.get("cancel-destination-form", 0, cx);
+        let save_focus = self.focus.get("save-destination-form", 0, cx);
+        let cancel = self
+            .focusable(
+                button(
+                    "cancel-destination-form",
+                    "Cancel",
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &cancel_focus,
+                radius::MD,
+                palette,
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.close_destination_flow(cx)));
+        let save = self
+            .focusable(
+                button(
+                    "save-destination-form",
+                    if adding {
+                        "Add destination"
+                    } else {
+                        "Save changes"
+                    },
+                    ButtonKind::Primary,
+                    false,
+                    palette,
+                ),
+                &save_focus,
+                radius::MD,
+                palette,
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.save_form(cx)));
+        div()
+            .flex()
+            .justify_end()
+            .gap(px(spacing::S))
+            .child(cancel)
+            .child(save)
+    }
+}
+
+/// The platform the form is about: its badge, name, family and how the
+/// user signs in.
+fn identity(model: &FormModel, palette: &Palette) -> Div {
+    let platform = &model.platform;
+    let detail = if is_custom(platform) {
+        "Any RTMP, RTMPS, SRT or WHIP server".to_owned()
+    } else {
+        format!(
+            "{} · {}",
+            category_label(platform.category),
+            auth_label(platform.auth)
+        )
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::M))
+        .child(platform_badge(platform, BADGE))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .min_w_0()
+                .child(
+                    div()
+                        .text_size(px(font_size::TITLE))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .child(platform.name),
+                )
+                .child(
+                    div()
+                        .text_size(px(font_size::CAPTION))
+                        .text_color(palette.text_faint)
+                        .child(detail),
+                ),
+        )
+}
+
+impl SettingsView {
+    /// The protocol choice, one Tab stop that arrow keys move through.
+    fn protocol_control(
+        &mut self,
+        model: &FormModel,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let protocols = model.protocol_options();
+        let labels: Vec<SharedString> = protocols
+            .iter()
+            .map(|protocol| protocol_label(*protocol).into())
+            .collect();
+        let selected = protocols
+            .iter()
+            .position(|protocol| *protocol == model.protocol)
+            .unwrap_or_default();
+        let this = cx.entity().downgrade();
+        let on_select: OnChange<usize> = Rc::new(move |index, _window, cx| {
+            if let Some(protocol) = protocols.get(index).copied() {
+                // The view only goes away with its window; nothing to do then.
+                let _ = this.update(cx, |view, cx| view.set_form_protocol(protocol, cx));
+            }
+        });
+        let choices = segmented(
+            "destination-protocol",
+            &labels,
+            selected,
+            palette,
+            &on_select,
+        );
+        let focus = self.focus.get("destination-protocol", 0, cx);
+        self.choice_group(
+            "destination-protocol-group",
+            choices,
+            (selected, labels.len()),
+            &focus,
+            palette,
+            on_select,
+        )
+    }
+}

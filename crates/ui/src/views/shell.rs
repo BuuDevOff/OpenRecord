@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::production::ProductionEvent;
+use super::settings::SettingsCategory;
 use super::{display, marketplace, ProductionView, SettingsView};
 use crate::components::{tab_bar, OnChange};
 use crate::theme::{Appearance, ThemeSettings};
@@ -77,10 +78,13 @@ impl Shell {
     pub fn new(settings: ThemeSettings, cx: &mut Context<'_, Self>) -> Self {
         cx.set_global(Appearance { settings });
         let production = cx.new(ProductionView::new);
-        // Selecting the Destinations category inside Settings needs an API
-        // from the Settings view; until then the event opens the tab.
         cx.subscribe(&production, |shell, _, event, cx| match event {
-            ProductionEvent::OpenDestinationSettings => shell.select_tab(Tab::Settings, cx),
+            ProductionEvent::OpenDestinationSettings => {
+                shell.settings_view.update(cx, |settings, cx| {
+                    settings.select(SettingsCategory::Destinations, cx);
+                });
+                shell.select_tab(Tab::Settings, cx);
+            }
         })
         .detach();
         Self {
@@ -102,6 +106,10 @@ impl Shell {
     }
 
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
+        if self.tab == Tab::Settings && tab != Tab::Settings {
+            // Closes an open destination form and wipes a typed stream key.
+            self.settings_view.update(cx, SettingsView::leave);
+        }
         self.tab = tab;
         cx.notify();
     }

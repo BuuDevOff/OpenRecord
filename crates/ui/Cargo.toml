@@ -14,6 +14,10 @@ publish.workspace = true
 openrecord-application.workspace = true
 openrecord-domain.workspace = true
 
+# UAX #29 grapheme and word boundaries for caret movement in text fields.
+# Already in the lock file through GPUI; same requirement as GPUI's.
+unicode-segmentation = "1.10"
+
 # GPUI 0.3.0 crates.io pin (see ADR-0004).
 # Default features disabled so platform-specific features are selected
 # below per target. Keep in step with ADR-0004 whenever bumping.
