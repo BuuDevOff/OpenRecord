@@ -13,7 +13,9 @@ clock, encode loop, cancellation),
 [ADR-0012](../adr/0012-constant-rate-canvas-and-truncation-recovery.md)
 (recording canvas),
 [ADR-0013](../adr/0013-durable-checkpoints-and-recovery-journal.md)
-(syncs and the recovery journal).
+(syncs and the recovery journal),
+[ADR-0019](../adr/0019-real-time-audio-engine-and-threading.md)
+(audio engine and its real-time threads).
 
 ## Threads
 
@@ -27,8 +29,11 @@ clock, encode loop, cancellation),
 | Output fan-out | application service | 1 per encoded stream | planned |
 | Muxer / recorder | `services::mux_loop` driving a muxing adapter; also syncs checkpoints and writes the recovery journal | 1 per recording output | implemented |
 | Network destination | streaming adapter | 1 per destination | planned |
-| Audio device callback | the OS (WASAPI, CoreAudio, PipeWire) | 1 per device | planned |
-| Audio mixer | audio adapter | 1 | planned |
+| Audio device thread | `openrecord-audio-devices` (WASAPI: `openrecord-wasapi-loopback` / `-capture`, MMCSS "Pro Audio"), owning the stream's COM objects | 1 per open stream | implemented on Windows; CoreAudio and PipeWire planned |
+| Audio device notifications | `openrecord-audio-devices` (`openrecord-audio-notify`, owns the registered `IMMNotificationClient`) | 1 per subscription | implemented on Windows |
+| Audio mixer | `openrecord-audio` (`openrecord-audio-mixer`, MMCSS "Pro Audio"), one 480-frame block per 10 ms deadline | 1 per engine | implemented |
+| Audio control | `openrecord-audio` (`openrecord-audio-control`): device events, (re)opening streams, plans, retired objects, logs | 1 per engine | implemented |
+| Audio tap pump | `openrecord-audio` (`openrecord-audio-taps`): tap rings → `CapturedAudioFrame` channels | 1 per engine | implemented |
 | Background I/O | storage and recovery adapters | small pool | planned |
 
 ## Channels between stages
@@ -41,7 +46,13 @@ clock, encode loop, cancellation),
 | Encoder → fan-out | bounded | set by the caller | encoder **blocks**, waking on cancellation; packets are never dropped | implemented |
 | Fan-out → destination | bounded per destination | per destination | drop until the next keyframe for that destination only | planned |
 | Fan-out → recorder | bounded | sized for the disk | block, then fail the recording with an explicit error | planned |
-| Audio callback → mixer | lock-free single-producer ring | fixed at device open | count an underrun or overrun, never block | planned |
+| Audio device thread → mixer | `rtrb` sample ring + mark ring per source | the larger of 1 s and four device buffers; one mark per 32 frames + 16 | the whole packet is dropped and counted as an overrun; never blocks | implemented |
+| Control → mixer (commands) | `rtrb` ring | 256, at most 16 applied per block | control retries on its next tick | implemented |
+| Mixer → control (retired objects) | `rtrb` ring | 256, then a 64-slot preallocated store | leaked and counted; the mixer never frees | implemented |
+| Mixer → tap pump | `rtrb` ring per tap | 200 blocks (2 s) | block replaced by silence downstream and reported in `dropped_since_last` | implemented |
+| Tap pump → consumer | bounded `crossbeam_channel` | `TapConfig::queue_blocks` (50 by default) | the pump holds the frame and stops reading the ring; never drops | implemented |
+| Device backend → control (events) | bounded `crossbeam_channel` | 64 | event dropped and a "missed" flag set; control rescans the defaults | implemented |
+| Control → tap pump (tap registrations) | unbounded `crossbeam_channel`, control plane only | one message per tap opened or closed (at most `max_taps`, 16, open at once) | n/a | implemented |
 
 Backpressure therefore always ends at a place where dropping is safe:
 raw frames at the capture queue, or whole GOPs for one slow network
@@ -75,11 +86,28 @@ report counts each case.
 - Reuse one scratch buffer for drained packets; no per-frame allocation
   in the loop itself (backends may still allocate internally).
 
-**Audio device callbacks (real time)**
+**Audio device threads and the mixer (real time)**
 
-- No allocation, no locks, no blocking I/O, no logging, no syscalls that
-  can block.
-- Exchange data only through pre-allocated lock-free buffers.
+- No allocation or freeing, no locks, no blocking I/O, no logging, no
+  syscalls that can block. The only waits are the device thread's wait
+  on its buffer event (with a stop event and a 200 ms timeout) and the
+  mixer's sleep to its next deadline.
+- Exchange data only through preallocated wait-free single-producer
+  single-consumer rings (`rtrb`) and relaxed atomics (counters, meters).
+- Everything the mixer uses is built by the control thread and handed
+  over as a command; whatever it replaces goes back to the control
+  thread to be dropped.
+- Code under `crates/audio/src/rt/` follows these rules;
+  `crates/audio/tests/no_alloc.rs` and the live loopback test fail if
+  the real-time threads allocate or free after warm-up.
+- Timestamps come from the device (QPC capture time mapped to the media
+  clock), never from when the thread ran.
+
+**Audio control, tap pump and notification threads**
+
+- Normal priority; may allocate, log and block on their own bounded
+  channels, but never wait on a real-time thread.
+- Every COM object stays on the thread that created it.
 
 **UI thread**
 
