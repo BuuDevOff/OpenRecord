@@ -191,9 +191,11 @@ everything it reads from shared memory is untrusted.
   D:P(A;;0xF001F;;;SY)(A;;0xF001F;;;LS)(A;;0x6;;;<allowed SID>)...S:(ML;;NWNR;;;ME)
   ```
 
-  - SYSTEM and LOCAL SERVICE have full access. On this machine
-    `FrameServer` runs as `NT AUTHORITY\LocalService` and
-    `FrameServerMonitor` as `LocalSystem`.
+  - SYSTEM and LOCAL SERVICE have full access. On the development
+    machine `FrameServer` runs as `NT AUTHORITY\LocalService` with an
+    unrestricted service SID (`sc qsidtype FrameServer`), so the LOCAL
+    SERVICE entry applies to it; `FrameServerMonitor` runs as
+    `LocalSystem`.
   - Each allowed account gets `FILE_MAP_READ | FILE_MAP_WRITE` only.
   - The DACL is protected, so nothing is inherited.
   - The medium mandatory label stops low-integrity and AppContainer
@@ -219,9 +221,11 @@ everything it reads from shared memory is untrusted.
   - SYSTEM and LOCAL SERVICE can read the frames.
   - The frames are the user's program output, which every camera
     application the user permits already receives.
-- **Name squatting.** It would need `SeCreateGlobalPrivilege`, which
-  standard users lack in their sessions. Administrators and services are
-  trusted.
+- **Name squatting.** Creating the name first from a user session needs
+  `SeCreateGlobalPrivilege`. The non-elevated token of the development
+  account does not hold it (`whoami /priv`); which accounts hold it by
+  default was not checked against documentation. Administrators and
+  services are trusted.
   - If the section already exists, for example while Open Record still
     holds the previous instance's mapping, the source re-initialises the
     header and keeps the existing section.
@@ -292,7 +296,8 @@ extension needs a signed application bundle installed in
 ### Option D — Other transports for the frames
 
 - **A section created by the application.** It needs
-  `SeCreateGlobalPrivilege`, which a standard user's session lacks.
+  `SeCreateGlobalPrivilege`, which the application's non-elevated token
+  did not hold on the development machine.
 - **A file-backed mapping or a file in a shared directory.** It means
   disk traffic, directory ACLs, and a writable location the service
   would read.
@@ -363,7 +368,10 @@ drives the objects as Frame Server would. It checks:
 - a published frame delivered byte for byte;
 - the held frame, then the placeholder after 2 s;
 - `Stop`, then a restart in YUY2 with `MEUpdatedStream`;
-- all 12 formats delivered byte for byte with the right durations;
+- all 12 formats delivered byte for byte with the right durations, and
+  8 queued requests answered one frame interval apart on average in each
+  (within 0.3 % of 333,333 at 30 fps and of 166,666 at 60 fps in the
+  recorded run; the test allows 25 %);
 - `Shutdown` (`MF_E_SHUTDOWN` everywhere);
 - a fresh source after shutdown;
 - `DllCanUnloadNow` (`S_FALSE` under `LockServer`, `S_OK` once
@@ -440,7 +448,8 @@ administrator account available.
    1. Build the DLL as `tools/virtual-camera/README.md` describes.
    2. Run `cargo test -p openrecord-virtual-camera-source --test
       in_process -- --nocapture` with `OPENRECORD_CAMERA_SOURCE_DLL`
-      set to the built DLL.
+      set to the absolute path of the built DLL (Cargo runs tests from
+      the crate directory, so a relative path does not resolve).
    3. Expect 2 passed, and the release path printed.
 2. **Install.**
    1. Run `install.ps1` from an elevated 64-bit PowerShell.
@@ -517,7 +526,7 @@ Report what each step showed. Any step that fails is an entry for the
 - Kernel object namespaces (`Global\`, `SeCreateGlobalPrivilege`):
   <https://learn.microsoft.com/en-us/windows/win32/termserv/kernel-object-namespaces>
 - Windows-Camera virtual camera sample, `VirtualCameraMediaSourceActivate.cpp`:
-  <https://github.com/microsoft/Windows-Camera/tree/master/Samples/VirtualCamera>
+  <https://raw.githubusercontent.com/microsoft/Windows-Camera/master/Samples/VirtualCamera/VirtualCameraMediaSource/VirtualCameraMediaSourceActivate.cpp>
 - V4L2 video output interface:
   <https://docs.kernel.org/userspace-api/media/v4l/dev-output.html>
 - v4l2loopback: <https://github.com/umlaeute/v4l2loopback>

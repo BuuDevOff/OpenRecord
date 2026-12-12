@@ -10,7 +10,8 @@
 //! Layout, following Microsoft's Frame Server documentation
 //! (<https://learn.microsoft.com/en-us/windows-hardware/drivers/stream/frame-server-custom-media-source>)
 //! and, where the documentation is silent, its VirtualCamera sample
-//! (<https://github.com/microsoft/Windows-Camera/tree/master/Samples/VirtualCamera>):
+//! (`VirtualCameraMediaSourceActivate.cpp`,
+//! <https://raw.githubusercontent.com/microsoft/Windows-Camera/master/Samples/VirtualCamera/VirtualCameraMediaSource/VirtualCameraMediaSourceActivate.cpp>):
 //!
 //! - `exports`: `DllGetClassObject` and `DllCanUnloadNow`, the only two
 //!   exports, backed by object and lock counters;
