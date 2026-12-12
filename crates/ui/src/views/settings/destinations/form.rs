@@ -1179,4 +1179,94 @@ mod tests {
             assert!(!printed.contains("9f3k"), "{printed}");
         }
     }
+
+    // ----- Streaming reads what Settings saves -----
+
+    /// Every destination this form accepts on the real catalog, saved
+    /// through the Settings store, is resolved by the application's
+    /// `DestinationService` (what a stream start reads) with the same key
+    /// and the server the form showed.
+    #[test]
+    fn the_destination_service_resolves_whatever_settings_saves() {
+        use std::sync::Arc;
+
+        use openrecord_application::in_memory::{
+            InMemoryCredentialStore, InMemoryDestinationRepository,
+        };
+        use openrecord_application::ports::destinations::{DestinationRepository, Secret};
+        use openrecord_application::services::destinations::DestinationService;
+        use openrecord_domain::platform::PLATFORMS;
+
+        use super::super::store::{add, IdMinter, Ports};
+
+        const KEY: &str = "live_4815162342_abcdefghijkl";
+
+        let repository = Arc::new(InMemoryDestinationRepository::default());
+        let credentials = Arc::new(InMemoryCredentialStore::default());
+        let ports = Ports {
+            destinations: repository.as_ref(),
+            credentials: credentials.as_ref(),
+        };
+        let mut ids = IdMinter::default();
+        // What each saved destination must resolve to: its server, and
+        // whether a key was saved.
+        let mut expected = Vec::new();
+        for platform in PLATFORMS.iter().chain([&CUSTOM]) {
+            if platform.auth == AuthMethod::OAuth {
+                continue; // No key field: streaming needs sign-in.
+            }
+            let mut form = FormModel::add(platform);
+            for protocol in form.protocol_options() {
+                form.set_protocol(protocol);
+                for endpoint in form.endpoint_options() {
+                    form.endpoint = endpoint;
+                    let typed = if form.url_required() {
+                        example_url(protocol)
+                    } else {
+                        ""
+                    };
+                    let channel = format!("Channel {}", expected.len() + 1);
+                    let listed = repository.list().unwrap();
+                    let valid =
+                        form.validate(&channel, typed, KEY, &listed)
+                            .unwrap_or_else(|errors| {
+                                panic!("{} {protocol:?} {endpoint:?}: {errors:?}", platform.id)
+                            });
+                    let server = match endpoint_of(platform, protocol, endpoint) {
+                        Some(documented) => documented.url.to_owned(),
+                        None => typed.to_owned(),
+                    };
+                    let platform_id = form.platform_id.clone();
+                    let id = add(
+                        ports,
+                        &mut ids,
+                        |id| Destination {
+                            id,
+                            platform: platform_id,
+                            channel: valid.channel.clone(),
+                            protocol: valid.protocol,
+                            ingest_url: valid.ingest_url.clone(),
+                            enabled: true,
+                        },
+                        valid.key_given.then(|| Secret::new(KEY)),
+                    )
+                    .unwrap();
+                    expected.push((id, server, valid.key_given));
+                }
+            }
+        }
+        assert!(expected.len() > PLATFORMS.len(), "{}", expected.len());
+
+        let service = DestinationService::new(repository, credentials);
+        let resolved = service.resolve_enabled().unwrap();
+        assert_eq!(resolved.len(), expected.len());
+        for ((id, outcome), (expected_id, server, key_given)) in resolved.into_iter().zip(expected)
+        {
+            assert_eq!(id, expected_id);
+            let target = outcome.unwrap_or_else(|error| panic!("{id:?}: {error}"));
+            assert_eq!(target.server_url, server, "{id:?}");
+            assert!(key_given, "{id:?}");
+            assert_eq!(target.stream_key.unwrap().expose(), KEY, "{id:?}");
+        }
+    }
 }
