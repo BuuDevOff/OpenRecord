@@ -10,6 +10,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# media-core holds pure value types (frame rates, timestamps) with no
+# platform dependency; the domain reuses them instead of duplicating them.
+openrecord-media-core.workspace = true
 thiserror.workspace = true
 serde = { workspace = true, optional = true }
 

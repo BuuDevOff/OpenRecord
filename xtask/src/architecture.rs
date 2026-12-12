@@ -65,7 +65,9 @@ impl Layer {
     /// Whether a crate in `self` may depend on a workspace crate in `other`.
     pub fn may_depend_on(self, other: Layer) -> bool {
         match self {
-            Layer::Domain | Layer::MediaCore | Layer::Tooling => false,
+            Layer::MediaCore | Layer::Tooling => false,
+            // media-core holds pure value types (ADR-0007).
+            Layer::Domain => other == Layer::MediaCore,
             Layer::Application => matches!(other, Layer::Domain | Layer::MediaCore),
             Layer::Adapter | Layer::Ui => {
                 matches!(other, Layer::Domain | Layer::MediaCore | Layer::Application)
@@ -205,7 +207,10 @@ mod tests {
     /// The layering of the current workspace, reduced to what matters.
     fn valid_workspace() -> Vec<Package> {
         vec![
-            package("openrecord-domain", vec![dep("thiserror"), dep("serde")]),
+            package(
+                "openrecord-domain",
+                vec![dep("openrecord-media-core"), dep("thiserror"), dep("serde")],
+            ),
             package("openrecord-media-core", vec![dep("thiserror")]),
             package(
                 "openrecord-application",
@@ -246,6 +251,16 @@ mod tests {
     #[test]
     fn valid_workspace_has_no_violations() {
         assert_eq!(check(&valid_workspace()), Vec::<Violation>::new());
+    }
+
+    #[test]
+    fn media_core_must_not_depend_on_the_domain() {
+        let mut workspace = valid_workspace();
+        workspace[1].dependencies.push(dep("openrecord-domain"));
+        assert_eq!(
+            reasons(&workspace),
+            vec!["openrecord-media-core -> openrecord-domain: MediaCore must not depend on Domain (ADR-0002)"]
+        );
     }
 
     #[test]

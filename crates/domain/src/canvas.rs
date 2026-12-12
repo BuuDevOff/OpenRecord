@@ -4,6 +4,8 @@
 //! rate, a color space and an orientation. Open Record supports multiple
 //! independent canvases simultaneously (PC-only, mobile-only, dual, custom).
 
+use openrecord_media_core::FrameRate;
+
 use crate::ids::CanvasId;
 
 /// The orientation mode of a canvas.
@@ -34,27 +36,6 @@ impl Size {
     pub const fn new(width: u32, height: u32) -> Self {
         Self { width, height }
     }
-}
-
-/// A frame rate expressed as a rational number (numerator / denominator).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct FrameRate {
-    /// Numerator.
-    pub num: u32,
-    /// Denominator.
-    pub den: u32,
-}
-
-impl FrameRate {
-    /// 30 frames per second.
-    pub const FPS_30: Self = Self { num: 30, den: 1 };
-    /// 60 frames per second.
-    pub const FPS_60: Self = Self { num: 60, den: 1 };
-    /// 24000/1001 (approximately 23.976 frames per second).
-    pub const FILM: Self = Self {
-        num: 24_000,
-        den: 1_001,
-    };
 }
 
 /// A single composition output.

@@ -1,8 +1,9 @@
 //! Smoke tests that confirm the hexagonal boundaries hold at the type
 //! level. These tests do not exercise any platform I/O.
 
-use openrecord_domain::canvas::{Canvas, CanvasMode, FrameRate, Size};
+use openrecord_domain::canvas::{Canvas, CanvasMode, Size};
 use openrecord_domain::ids::CanvasId;
+use openrecord_media_core::FrameRate;
 
 #[test]
 fn canvas_value_object_round_trip() {

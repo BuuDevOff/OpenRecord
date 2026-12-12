@@ -3603,6 +3603,7 @@ dependencies = [
 name = "openrecord-domain"
 version = "0.0.0"
 dependencies = [
+ "openrecord-media-core",
  "serde",
  "thiserror 1.0.69",
 ]
