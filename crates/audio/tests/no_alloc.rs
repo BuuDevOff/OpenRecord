@@ -15,6 +15,11 @@
 //! steering run on every block; one device timeline moves by 50 ms
 //! (estimator restart, then a hard resync) and the other goes idle for
 //! a second (re-anchor on resume), all while armed.
+//!
+//! Every 10 blocks the routing changes (ADR-0021): a new graph is swapped
+//! in (tracks, a destination, a balance processor, mono and 5.1 layouts
+//! come and go) or only gains change, and the meters are read, so graph
+//! swaps, ramps, ghosts and meter writes run armed too.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -29,12 +34,15 @@ use openrecord_application::ports::audio::{
     AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector, PacketFlags, StreamMode,
 };
 use openrecord_application::ports::audio_engine::{
-    AudioEngineMetrics, AudioEnginePort, MixPlan, SourceKey, SourcePlan, TapConfig, TapId,
+    AudioEngineMetrics, AudioEnginePort, ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind,
+    NodePlan, SourceKey, SourcePlan, TapConfig, TapId,
 };
 use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
 use openrecord_audio::testing::sim_device::SimDevice;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
-use openrecord_media_core::{ManualMediaClock, MediaClock, Timestamp};
+use openrecord_domain::audio_routing::{ProcessorId, TapPoint};
+use openrecord_domain::ids::{AudioTrackId, DestinationId};
+use openrecord_media_core::{ChannelLayout, ManualMediaClock, MediaClock, Timestamp};
 
 struct CountingAllocator;
 
@@ -195,7 +203,90 @@ fn disturb(devices: &mut [Device], step: u64, now: i64) {
     }
 }
 
+fn node(key: NodeKey, kind: NodeKind, layout: ChannelLayout, gain: f32) -> NodePlan {
+    NodePlan {
+        key,
+        kind,
+        layout,
+        gain,
+        muted: false,
+    }
+}
+
+fn link(from: NodeKey, to: NodeKey, tap: TapPoint, gain: f32) -> ConnectionPlan {
+    ConnectionPlan {
+        from,
+        to,
+        tap,
+        gain,
+        muted: false,
+        map: None,
+    }
+}
+
+/// The routing of change `step`: the default graph, then extra tracks,
+/// a destination and a balance processor in turn. Steps 2 and 3 differ
+/// only by gains.
+fn routing(sources: &[SourcePlan], step: u64) -> GraphPlan {
+    let mut graph = GraphPlan::default_for(sources);
+    let desktop = NodeKey::Input(SourceKey(1));
+    let hdmi = NodeKey::Input(SourceKey(2));
+    let master = graph.nodes[2].key;
+    let track = |id| NodeKey::Track(AudioTrackId::from_raw(id));
+    match step % 4 {
+        0 => {}
+        1 => {
+            let stream = NodeKey::Destination(DestinationId::from_raw(1));
+            graph
+                .nodes
+                .push(node(track(2), NodeKind::Track, ChannelLayout::Stereo, 0.8));
+            graph.nodes.push(node(
+                stream,
+                NodeKind::Destination,
+                ChannelLayout::Stereo,
+                1.0,
+            ));
+            graph
+                .connections
+                .push(link(hdmi, track(2), TapPoint::PreFader, 0.5));
+            graph
+                .connections
+                .push(link(master, stream, TapPoint::PostFader, 1.0));
+        }
+        n => {
+            let gain = if n == 2 { 1.0 } else { 0.25 };
+            let balance = NodeKey::Processor(ProcessorId::from_raw(5));
+            graph
+                .nodes
+                .push(node(track(2), NodeKind::Track, ChannelLayout::Mono, gain));
+            graph.nodes.push(node(
+                track(3),
+                NodeKind::Track,
+                ChannelLayout::FivePointOne,
+                1.0,
+            ));
+            graph.nodes.push(node(
+                balance,
+                NodeKind::Balance(if n == 2 { -0.3 } else { 0.6 }),
+                ChannelLayout::Stereo,
+                1.0,
+            ));
+            graph
+                .connections
+                .push(link(desktop, balance, TapPoint::PostFader, gain));
+            graph
+                .connections
+                .push(link(balance, track(2), TapPoint::PostFader, 1.0));
+            graph
+                .connections
+                .push(link(hdmi, track(3), TapPoint::PostFader, 1.0));
+        }
+    }
+    graph
+}
+
 #[test]
+#[allow(clippy::too_many_lines)]
 fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
     // The counter works: an armed allocation is seen.
     arm(true);
@@ -239,6 +330,11 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
         .open_tap(TapId::Master, TapConfig { queue_blocks: 64 })
         .unwrap();
 
+    let meters = engine.meters();
+    let mut readings = Vec::with_capacity(64);
+    let mut meter_blocks = 0_u64;
+    let mut routing_changes = 0_u64;
+
     let mut devices: Vec<Device> = Vec::with_capacity(8);
     let mut seen = 0;
     let mut received = 0_u64;
@@ -260,6 +356,13 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
         }
         if iteration == warm_up + 7000 {
             backend.set_default("hdmi");
+        }
+        if iteration > warm_up && (iteration - warm_up).is_multiple_of(10) {
+            routing_changes += 1;
+            plan.graph = Some(routing(&plan.sources, routing_changes));
+            engine.apply(plan.clone()).unwrap();
+            meters.read(&mut readings);
+            meter_blocks += readings.iter().map(|r| r.blocks).sum::<u64>();
         }
 
         clock.advance(Duration::from_millis(10));
@@ -297,6 +400,23 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
     assert_eq!(deallocations, 0, "deallocations on the real-time path");
 
     check_work(&metrics, received, armed_blocks);
+
+    // The routing changes reached the mixer: three of four built a graph,
+    // the fourth only moved gains.
+    let graph = metrics.graph;
+    println!(
+        "routing changes: {routing_changes}, graph swaps: {}, parameter updates: {}, \
+         graph bytes: {}, preallocated bytes: {}, meter blocks read: {meter_blocks}",
+        graph.swaps, graph.parameter_updates, graph.bytes, metrics.preallocated_bytes
+    );
+    assert!(routing_changes >= 999);
+    assert!(graph.swaps >= routing_changes * 3 / 4, "{graph:?}");
+    assert!(
+        graph.parameter_updates >= routing_changes / 4 - 1,
+        "{graph:?}"
+    );
+    assert_eq!(graph.generation_applied, graph.generation_sent);
+    assert!(meter_blocks > armed_blocks);
 }
 
 /// The run did real work: every block reached the tap, the default
