@@ -5,23 +5,7 @@ use std::time::Duration;
 
 use crate::errors::DomainError;
 use crate::ids::DestinationId;
-
-/// Supported streaming providers. "Custom" allows user-defined endpoints.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Provider {
-    /// Twitch.tv.
-    Twitch,
-    /// YouTube Live.
-    YouTube,
-    /// TikTok Live (where API access is authorized).
-    TikTok,
-    /// Instagram Live (where API access is authorized).
-    Instagram,
-    /// Kick.com.
-    Kick,
-    /// A user-defined endpoint.
-    Custom,
-}
+use crate::platform::PlatformId;
 
 /// Supported transport protocols.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -36,20 +20,24 @@ pub enum Protocol {
     Whip,
 }
 
-/// A domain-level streaming destination descriptor. Credentials and endpoint
-/// URLs are held by the storage adapter and are **not** part of the domain
-/// representation.
-#[derive(Debug, Clone)]
+/// A channel the user configured to stream to. Credentials (stream keys,
+/// tokens) are **not** part of it: they live in the credential store, keyed
+/// by the destination's identifier.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Destination {
     /// Identifier.
     pub id: DestinationId,
-    /// User-visible name.
-    pub name: String,
-    /// Provider.
-    pub provider: Provider,
+    /// Catalog entry of the platform (see [`crate::platform`]).
+    pub platform: PlatformId,
+    /// The configured channel as the user knows it: a channel name or
+    /// handle such as `nova_plays`. Shown in Production.
+    pub channel: String,
     /// Transport protocol.
     pub protocol: Protocol,
-    /// Whether the destination is activated for the current session.
+    /// Ingest server URL without the stream key; `None` uses the
+    /// platform's first documented endpoint for `protocol`.
+    pub ingest_url: Option<String>,
+    /// Whether the destination goes live with the next stream.
     pub enabled: bool,
 }
 

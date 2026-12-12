@@ -15,7 +15,7 @@ use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
 const SAMPLE: &str = "Sample data";
 
 /// Render the Production tab.
-pub fn render(palette: &Palette) -> AnyElement {
+pub(super) fn render(palette: &Palette) -> AnyElement {
     div()
         .size_full()
         .flex()

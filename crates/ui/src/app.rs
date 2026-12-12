@@ -3,15 +3,18 @@
 use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
 use gpui_platform::application;
 
+use crate::services::UiServices;
 use crate::theme::ThemeSettings;
 use crate::views::Shell;
 
 /// Run the Open Record GPUI event loop until the main window closes.
 ///
 /// Called from the desktop composition root. Returns only when the user
-/// closes the last window or the OS terminates the process.
-pub fn run() {
-    application().run(|cx: &mut App| {
+/// closes the last window or the OS terminates the process. `services` are
+/// the ports the views call, wired by the composition root.
+pub fn run(services: UiServices) {
+    application().run(move |cx: &mut App| {
+        cx.set_global(services);
         let settings = ThemeSettings::default();
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
         let options = WindowOptions {

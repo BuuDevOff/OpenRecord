@@ -4,10 +4,13 @@
 pub mod audio;
 pub mod capture;
 pub mod compositor;
+pub mod destinations;
 pub mod encoding;
 pub mod muxing;
 pub mod platform;
 pub mod plugins;
 pub mod recovery;
+pub mod resources;
 pub mod storage;
 pub mod streaming;
+pub mod virtual_camera;

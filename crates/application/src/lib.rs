@@ -23,6 +23,7 @@
 
 pub mod cancellation;
 pub mod errors;
+pub mod in_memory;
 pub mod ports;
 pub mod services;
 

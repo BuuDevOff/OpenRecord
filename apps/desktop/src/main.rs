@@ -20,7 +20,8 @@ fn main() {
         version = env!("CARGO_PKG_VERSION"),
         "openrecord desktop starting"
     );
-    openrecord_ui::run();
+    // Adapters replace these in-memory services as they are wired.
+    openrecord_ui::run(openrecord_ui::UiServices::in_memory());
     info!("openrecord desktop exiting");
 }
 

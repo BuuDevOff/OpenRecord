@@ -6,7 +6,7 @@
 //! window. Settings live in memory for now: persisting them belongs to the
 //! storage adapter, which does not exist yet.
 
-use gpui::{Hsla, Pixels, Rgba, WindowBackgroundAppearance};
+use gpui::{Global, Hsla, Pixels, Rgba, WindowBackgroundAppearance};
 
 use crate::tokens::{self, with_alpha};
 
@@ -133,6 +133,16 @@ impl Default for ThemeSettings {
         }
     }
 }
+
+/// The current appearance settings, as a GPUI global. The shell owns the
+/// settings and updates this global; views observe it to redraw.
+#[derive(Debug, Clone, Copy)]
+pub struct Appearance {
+    /// The settings.
+    pub settings: ThemeSettings,
+}
+
+impl Global for Appearance {}
 
 /// Panels that hold text never get thinner than this, whatever the window
 /// opacity, so text keeps its contrast (visual direction, Accessibility).

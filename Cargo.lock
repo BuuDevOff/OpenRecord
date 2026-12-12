@@ -3727,6 +3727,8 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "openrecord-application",
+ "openrecord-domain",
 ]
 
 [[package]]

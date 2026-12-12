@@ -10,8 +10,9 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Internal crate dependencies will be added as views bind to application
-# ports (TASK.md sections 5+). Right now the UI only owns the GPUI shell.
+# The UI calls application ports and reads domain types only (ADR-0002).
+openrecord-application.workspace = true
+openrecord-domain.workspace = true
 
 # GPUI 0.3.0 crates.io pin (see ADR-0004).
 # Default features disabled so platform-specific features are selected

@@ -18,6 +18,7 @@ pub mod audio;
 pub mod canvas;
 pub mod errors;
 pub mod ids;
+pub mod platform;
 pub mod recording;
 pub mod scene;
 pub mod source;

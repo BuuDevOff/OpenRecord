@@ -15,12 +15,15 @@
 
 mod app;
 mod components;
+mod services;
 mod theme;
 mod tokens;
 mod views;
 
 pub use app::run;
+pub use services::UiServices;
 pub use theme::{
-    BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings, MAX_FROST_ALPHA, MIN_TEXT_PANEL_ALPHA,
+    Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings, MAX_FROST_ALPHA,
+    MIN_TEXT_PANEL_ALPHA,
 };
-pub use views::{Shell, Tab};
+pub use views::{ProductionView, SettingsView, Shell, Tab};

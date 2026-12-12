@@ -5,13 +5,13 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, img, prelude::*, App, BoxShadow, Context, Div, FocusHandle, FontWeight, Hsla, Image,
-    ImageFormat, Render, SharedString, Window, WindowBackgroundAppearance,
+    div, img, prelude::*, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
+    Image, ImageFormat, Render, SharedString, Window, WindowBackgroundAppearance,
 };
 
-use super::{display, marketplace, production, settings};
+use super::{display, marketplace, ProductionView, SettingsView};
 use crate::components::{tab_bar, OnChange};
-use crate::theme::ThemeSettings;
+use crate::theme::{Appearance, ThemeSettings};
 use crate::tokens::{font_size, px, radius, spacing};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
@@ -58,6 +58,8 @@ pub struct Shell {
     pub(super) blur_focus: FocusHandle,
     pub(super) light_focus: FocusHandle,
     logo: Arc<Image>,
+    production: Entity<ProductionView>,
+    settings_view: Entity<SettingsView>,
 }
 
 impl fmt::Debug for Shell {
@@ -72,7 +74,10 @@ impl fmt::Debug for Shell {
 impl Shell {
     /// A shell showing the Production tab with `settings`.
     pub fn new(settings: ThemeSettings, cx: &mut Context<'_, Self>) -> Self {
+        cx.set_global(Appearance { settings });
         Self {
+            production: cx.new(ProductionView::new),
+            settings_view: cx.new(SettingsView::new),
             settings,
             tab: Tab::Production,
             opacity_focus: cx.focus_handle(),
@@ -103,6 +108,9 @@ impl Shell {
     ) {
         let before = self.settings.background_appearance();
         change(&mut self.settings);
+        cx.set_global(Appearance {
+            settings: self.settings,
+        });
         let after = self.settings.background_appearance();
         if before != after {
             // GPUI 0.3 on Windows applies Mica through the DWM system
@@ -152,8 +160,8 @@ impl Render for Shell {
         });
 
         let content = match self.tab {
-            Tab::Production => production::render(&palette),
-            Tab::Settings => settings::render(&palette),
+            Tab::Production => self.production.clone().into_any_element(),
+            Tab::Settings => self.settings_view.clone().into_any_element(),
             Tab::Display => display::render(self, &palette, cx),
             Tab::Marketplace => marketplace::render(&palette),
         };
