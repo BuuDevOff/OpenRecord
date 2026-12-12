@@ -30,6 +30,51 @@ channels; it does not drive the recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Settings pages, text field and destination editor
+
+- Task / milestone: `TASK.md` §11: 11.3c, 11.7b, 11.7c and 11.7d
+  checked, 11.7e open; §9: 9.3c checked.
+- Implementation: `crates/ui` only, plus a one-line `unicode-segmentation`
+  dependency already in `Cargo.lock` through GPUI. A Settings rail with
+  the twelve categories and `SettingsCategory`; a reusable single-line
+  `TextInput` (grapheme-aware editing, per-OS keys, IME through
+  `EntityInputHandler`, masked secret mode with Show/Hide, hidden on
+  blur, no copy or cut, redacted `Debug`); the Destinations page (list,
+  switch, edit, inline remove confirmation, a searchable,
+  category-filtered platform picker, a validated form with protocol,
+  server choice and masked key, writes through the repository and the
+  credential store with rollback); the Accounts page (Connect disabled
+  with the reason); honest pages for the other categories. Palette gains
+  `error_text`, `focus_ring` and `selected`. Review fixes: redacted
+  `Debug` of a revealed field's display, the painted line of a secret
+  dropped when it hides, over-long keys and addresses reported instead
+  of cut. On merge: the shell now opens Settings › Destinations from
+  Production's "Add a channel" and "Manage", calls `leave()` when the
+  Settings tab is hidden (closing a form wipes a typed key), and a
+  debug-only `OPENRECORD_UI_START=settings/...` opens the Settings tab
+  for captures.
+- Tests and actual results: on the track at `791dc8b`, 263 passed, 0
+  failed, 3 ignored (openrecord-ui 129). After the merge on `main`
+  (`e7bbf22`): fmt, clippy `-D warnings`, `cargo test --workspace` (529
+  passed, 0 failed; openrecord-ui 195), architecture check (20 crates)
+  and `cargo deny check` clean.
+- Platforms verified / not verified: Windows 11, 100 % scale. The
+  implementer captured every page with sample data and a synthetic
+  30-platform catalog. After the merge I captured, with my own app
+  instance and a scratch config directory, the platform picker (23
+  platforms plus custom, 15 brand marks, category counts) and the Twitch
+  form (RTMPS and RTMP, the documented default server, masked key). Not
+  verified: Enter, Space, Escape, Shift+Tab and rail keys on screen,
+  hiding a revealed key on blur, IME, screen readers, other DPI scales,
+  Light Glass with translucency, Linux and macOS.
+- Known limitations / blockers: Settings writes call the ports on the UI
+  thread (the JSON file sync and the OS store take milliseconds) and do
+  not go through `DestinationService` yet; a failed edit can keep the
+  new key while the destination save fails; the Privacy page's "no
+  network connection" statement must change when streaming merges.
+- Commit / PR: `d9cef71`..`791dc8b` on `track/settings-ui`, merged in
+  `e7bbf22`, and this entry's commit.
+
 ### 2026-12-12 — Virtual camera (ADR-0016, proposed)
 
 - Task / milestone: new `TASK.md` §7 item "Virtual camera output" (owner
