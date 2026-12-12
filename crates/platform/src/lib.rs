@@ -13,6 +13,8 @@
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+mod resources;
+
 #[cfg(target_os = "windows")]
 pub mod windows;
 
