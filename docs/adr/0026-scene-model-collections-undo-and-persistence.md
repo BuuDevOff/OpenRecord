@@ -1,8 +1,8 @@
 # ADR-0026: Scene model, collections, undo/redo and persistence
 
-- **Status:** proposed (the domain model and the application service are
-  implemented; the storage adapters, import and export, and the scenes
-  rail are the next steps of the Scenes track)
+- **Status:** proposed (the domain model, the application service, the
+  storage adapters, import and export, and the desktop wiring are
+  implemented; the scenes rail is the next step of the Scenes track)
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 5.1 (scene collections, nested scenes, groups,
@@ -325,22 +325,48 @@ that changes nothing records nothing and wakes no one.
 - `revision()` is lock-free, so the compositor can keep a cached render
   list and rebuild it only when the revision moves.
 
-### File format and migration (next step: `openrecord-storage`)
+### File format and migration (`openrecord_storage::scenes`)
 
-Mirroring ADR-0014:
+`JsonSceneRepository` implements `SceneCollectionRepository` over
+`scenes.json` in the configuration directory of ADR-0014, and mirrors
+that ADR's destination list:
 
 - The format is `{"format":"openrecord.scenes","version":1,"next_id":N,
   "active_scene":id|null,"collection":{"name","sources":[{id,name,
   kind:{type,…}}],"scenes":[{id,name,items:[{id,name,visible,locked,
   transform,content:{type:"source"|"scene"|"group",…}}]}]}}`,
   pretty-printed with a final newline.
+  - Kinds: `display` and `window` (`target`, `cursor`), `video_device`
+    (`device`), `image` (`file`), `color` (`rgba`, `width`, `height`),
+    `text` (`text`, `size_px`, `rgba`). A target is `{key, label}`;
+    colours are `"#rrggbbaa"`.
+  - Contents: `source` (`source`), `scene` (`scene`), `group` (`items`).
+  - A transform is `{position:{x,y}, alignment, scale:{x,y},
+    rotation_deg, crop:{left,top,right,bottom}, bounds:null|{width,
+    height, fit, align}}`, with snake-case alignments and fit modes.
+  - Floats are written as `f32` in their shortest form. `float_roundtrip`
+    is off in this workspace's `serde_json`, so a seeded sweep of more
+    than 100 000 values of every magnitude the limits allow (subnormals
+    and `-0.0` included, at the root and inside groups, where serde
+    buffers them) checks that every one reads back bit for bit.
 - The DTOs are private to storage, so the domain stays free of serde.
   The domain's optional `serde` feature is not used for scenes.
 - Decoding goes through `SceneCollection::from_parts`, which applies
   every invariant; any failure means the file is corrupt. A low
-  `next_id` and a missing or dangling active scene are repaired.
+  `next_id` and a missing or dangling active scene are not corruption:
+  they are read as written and repaired by the service, which saves the
+  repaired document on its next flush.
 - A missing file means nothing is stored, and opening creates nothing.
-  Reads are capped at 16 MiB. Writes are atomic.
+  Writes are atomic; memory changes only after the disk did.
+- **Size.** Reads stop at 16 MiB + 1 byte. A collection at the domain
+  limits encodes to about 106.8 MiB (measured: 5000 texts of 4096
+  four-byte characters and 20 000 named items with bounds), so the cap
+  is enforced on writing too: a collection that would encode past
+  16 MiB is not written (`TooLargeToWrite`, the edits stay in memory
+  and the save state shows the error). This build therefore never
+  writes a file it would refuse to read. A `scenes.json` past the cap
+  was not written by this build and may come from a newer one, so it
+  is refused and left untouched rather than set aside.
 - A corrupt file is moved to `scenes.json.corrupt-<unix seconds>[-n]`.
   If it cannot be moved, opening fails.
 - A newer version is refused and the file is left byte for byte as it
@@ -348,11 +374,22 @@ Mirroring ADR-0014:
 - Unknown fields are ignored and lost on the next write, so adding any
   field raises the version.
 - Migration: an ordered table of steps from version n to n + 1 over
-  `serde_json::Value`, empty in version 1. A migrated original is copied
-  to `scenes.json.v<n>` before the first save.
-- The path-claim and set-aside helpers move out of `destinations.rs`
-  into a private module shared by both repositories, without changing
-  their behaviour.
+  `serde_json::Value`, empty in version 1, so a version 0 file is
+  corrupt. A migrated file is not written when it is opened. Just
+  before the first save, its original bytes are copied to
+  `scenes.json.v<n>` (`-1`, `-2`... if taken) with a create-new write
+  that never replaces a file; if the copy fails, the save fails and
+  `scenes.json` is left as it was. Tests run the hook with a test-only
+  table (`decode_with`).
+- Error messages (`SceneFileError`) never contain a path or anything
+  read from the file: `SaveState::Failed` shows them as they are, and
+  `serde_json` messages, which quote what they could not parse, are
+  never passed on. The composition root logs the config file's path
+  next to them.
+- The path claim, `set_aside` and `unix_seconds` moved out of
+  `destinations.rs` into a private `claim` module shared by both
+  repositories, without changing their behaviour; the claim now reports
+  a neutral `AlreadyOpen` that each repository maps to its own error.
 
 ### Import and export
 
@@ -363,14 +400,27 @@ Mirroring ADR-0014:
 - `unavailable_reason` defaults to `None`. The in-memory stand-in,
   `UnavailableSceneFiles`, returns its reason there, so the UI can show
   Import and Export disabled with that reason.
-- The adapter (next step) reads with the same schema and never moves,
-  renames or writes the file the user picked. It checks the envelope,
-  the version, the size cap and every invariant, because GPUI 0.3's
-  `PathPromptOptions` has no file-type filter. Its errors say: not an
-  Open Record scene file, written by a newer version, too large, or not
-  valid.
+- The adapter, `JsonSceneFiles`, reads with the same schema and never
+  moves, renames or writes the file the user picked. It checks the
+  envelope, the version, the size cap and every invariant, because
+  GPUI 0.3's `PathPromptOptions` has no file-type filter. An older
+  version is migrated in memory only. Its errors say: not an Open Record
+  scene file, written by a newer version, larger than 16 MiB, or not a
+  valid scene collection (with the broken invariant, whose message holds
+  identifiers only). Export replaces the target atomically, refuses a
+  collection past the cap, and does not create a missing directory.
+  The suggested directory is the documents folder, else the home
+  folder (`dirs`).
 - `service.import(&document)` is one undoable edit; its active scene and
   allocator are ignored. Export writes `service.document()`.
+- **Wiring.** `UiServices` gains an additive `scenes: SceneServices {
+  service, files, persistence: ScenePersistence::{Memory, Saved} }`.
+  `UiServices::in_memory()` keeps scenes in memory with
+  `UnavailableSceneFiles`. `apps/desktop` always wires `JsonSceneFiles`,
+  and replaces the service with one over `JsonSceneRepository` unless
+  `OPENRECORD_UI_DEMO` is set in a debug build, there is no config
+  directory, or the file is refused (then a warning, and memory for the
+  session). After `openrecord_ui::run` returns, it flushes once more.
 - Exports contain image paths and capture labels such as window titles.
   These are never logged; logs carry identifiers, counts and revisions
   only. A user who shares an export shares them.
@@ -455,6 +505,24 @@ while the rename field has focus:
   for yet.
 - Rejected for version 1: one file, in a format a directory can reuse.
 
+### Option H — A read cap large enough for the domain limits
+
+- Pros: every valid collection can be saved.
+- Cons: about 107 MiB of JSON at the limits, read whole into memory
+  from any file a user imports; no real collection comes close to
+  16 MiB (that takes over a thousand texts of 4096 non-ASCII
+  characters).
+- Rejected: 16 MiB on reading and on writing, so a collection past it
+  is refused with a message instead of being written and then refused
+  on the next launch.
+
+### Option I — Set an oversized `scenes.json` aside as corrupt
+
+- Pros: the next launch starts with a saved, empty collection.
+- Cons: this build never writes such a file, so it may be a newer
+  build's; moving it would hide it from that build after a downgrade.
+- Rejected: it is refused and left in place, like a newer version.
+
 ## Consequences
 
 - The domain types `Scene` and `SourceKind` change shape; nothing used
@@ -466,12 +534,18 @@ while the rename field has focus:
   Rendering hundreds of rows without virtualisation may not be; the rail
   redraws only on change, and `uniform_list` is a later option.
 - A crash or an OS kill loses up to about 500 ms of edits, and `run()`
-  may not return when the OS ends the process.
+  may not return when the OS ends the process. On Windows, GPUI 0.3
+  ends the process itself at the end of a session (`WM_ENDSESSION`,
+  `std::process::exit`), so the exit flush does not run then; the UI's
+  debounced flush is what saves in that case.
+- A collection that would encode past 16 MiB is kept in memory but not
+  saved, and says so; the domain limits allow about 107 MiB.
 - The render-list contract (pivot at the anchor, bounds replacing scale,
   clip chains instead of intermediate targets, no opacity) may need an
   adapter or a follow-up ADR when the GPU track defines its layer types.
-- Follow-ups in this track: the storage adapters, import and export, the
-  scenes rail, its shortcuts and the debug demo. Later: the source
+- Follow-ups in this track: the scenes rail (which will show the loaded
+  collection, schedule the debounced flush and drive the import and
+  export dialogs), its shortcuts and the debug demo. Later: the source
   inspector, filters, transform handles, per-canvas layouts, opacity and
   blend modes, and the excluded source kinds.
 
@@ -522,6 +596,69 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
   the same for `openrecord-application`: clean. `cargo check
   --workspace` passes, so no other crate's library or binary used the
   old types; their test targets were not built.
+- `cargo test -p openrecord-storage`: 74 tests (37 before this step, all
+  unchanged after the `claim` move), 37 of them new.
+  - Schema (14): a rich document (every kind, captures with and without
+    a target, a nested scene, a group, every fit mode, crop, rotation,
+    negative scale, `-0.0`, user text with quotes, backslashes, a line
+    break and non-ASCII characters) round-trips exactly and bit for bit,
+    and encodes deterministically; every documented field checked
+    through `serde_json::Value`; the float sweep above; files that are
+    not scene files; 25 malformed collections, each with its expected
+    error (duplicate identifier, dangling source and scene,
+    self-reference, a group in a group, `1e39`, `"NaN"` and `"inf"` as
+    strings, values past the limits, unknown kinds, contents and
+    alignments, malformed colours, untrimmed names, 1001 items in a
+    scene, version 0 without a step); 5000 nested groups refused by
+    the parser's depth limit, not a stack overflow; newer versions;
+    unknown fields ignored; bookkeeping left for repair; the read cap;
+    the write cap; the migration hook through a test-only step, and a
+    failing, useless or misplaced step.
+  - Repository (14): a missing file creates nothing until the first
+    save, which creates the directory; round trip with the active scene
+    and `next_id`; the on-disk fields; four kinds of corrupt file set
+    aside byte for byte and never overwritten; a newer version refused
+    with the bytes and the directory unchanged and the claim released;
+    an oversized newer file refused and left; one open per path; a
+    failed write keeps the file and memory and its message names
+    neither the path nor anything planted in the collection; a
+    collection past the cap not saved; a migrated file not written on
+    open, its original copied to `scenes.json.v0` on the first save and
+    only once, an earlier copy never replaced (`.v0-1`), and a failed
+    copy failing the save with `scenes.json` unchanged until a name is
+    free; `Debug` without user content; through `SceneService`, a
+    dangling active scene and a low `next_id` repaired and saved on the
+    next flush, then an edit saved and reloaded.
+  - Files (8): export then import; six refused files (garbage, another
+    format, newer, a cycle, a malformed field, too large) with their
+    exact messages, the bytes and the directory listing unchanged; a
+    missing file; an older file migrated in memory only; an export past
+    the cap writes nothing; an export into a missing directory fails
+    without creating it; an export imported into another service
+    through `import` (renamed, remapped, one undo); the suggested
+    directory.
+  - `write_new` never replaces a file.
+- `cargo test -p openrecord-ui`: 198 tests, one new for the in-memory
+  `SceneServices`.
+- `cargo clippy` with `-D warnings` for storage, UI and desktop, `cargo
+  fmt --all -- --check`, `cargo run -p xtask -- check-architecture`
+  (20 crates), and `cargo build -p openrecord-desktop`.
+- Smoke runs of `target/debug/openrecord.exe` on this machine, each with
+  `OPENRECORD_CONFIG_DIR` under the worktree's `target/`, the window of
+  that process only captured with `PrintWindow` and closed with
+  `WM_CLOSE`:
+  - a hand-written `scenes.json` with a dangling active scene and
+    `next_id` 1: logged `scenes=2 sources=3 revision=1`; closing the
+    window returned from `run()`, and the exit flush wrote the repaired
+    file (`active_scene` 1, `next_id` 31, `-0.0` kept);
+  - a file with a self-referencing scene: moved to
+    `scenes.json.corrupt-<secs>`, identical to the fixture (`cmp`), with
+    the warning naming the new path; nothing written on exit;
+  - a version 2 file: refused with the warning, SHA-256 identical before
+    and after, scenes kept in memory;
+  - no file: nothing created at startup or exit;
+  - `OPENRECORD_UI_DEMO` set: scenes kept in memory with the warning,
+    the file untouched.
 
 ## Not verified
 
@@ -529,18 +666,25 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
 - Use from several threads at once (an edit during a flush): the locking
   was reviewed and the thread-safety bounds are checked at compile time,
   but every test runs on one thread.
-- Linux and macOS: nothing was run there.
-- The storage adapters, import and export, the rail, its shortcuts,
-  context menus and focus handling are designed here but not yet built.
+- Linux and macOS: nothing was run there, including file permissions,
+  the directory sync after a rename and `dirs::document_dir`.
+- The rail, its shortcuts, context menus, focus handling, the debounced
+  flush and the import and export dialogs are designed here but not yet
+  built: the smoke runs show the loaded collection in the log only.
+- Native file dialogs were not opened; import and export are covered by
+  the storage and service tests.
+- Two processes writing the same file (the last writer wins, as for the
+  destination list).
 - The macOS rename key (Return), the Linux F2 and Delete conventions and
   the Menu-key name outside Windows.
-- Performance at the limits (20,000 items) was not measured.
+- Performance at the limits (20,000 items) was not measured; only the
+  encoded size there was.
 
 ## Compliance and license notes
 
 - No new dependency: no `Cargo.toml` and no `Cargo.lock` change.
-  `futures` and `thiserror` were already dependencies of the crates
-  that use them.
+  `futures`, `thiserror`, `serde`, `serde_json` and `dirs` were already
+  dependencies of the crates that use them.
 - OBS's documentation was read as a behaviour reference for bounds
   types and alignment only; no code was copied.
 - The shortcut choices follow the platform guidance listed below; no
@@ -569,3 +713,10 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
   <https://docs.rs/gpui/0.3.0/gpui/trait.StatefulInteractiveElement.html>
 - S. Vigna, "An experimental exploration of Marsaglia's xorshift
   generators, scrambled" (xorshift64*), 2016.
+- `serde_json` 1.0.157 source, read in the local Cargo registry:
+  `src/de.rs` (float parsing without the `float_roundtrip` feature, which
+  this workspace does not enable; the depth limit; `ignore_value`, which
+  skips unknown fields without recursion).
+- `gpui_platform_windows` 0.3.0 source, read in the local Cargo
+  registry: `src/platform.rs` (`run` returns after `WM_QUIT`;
+  `WM_ENDSESSION` ends the process with `std::process::exit`).
