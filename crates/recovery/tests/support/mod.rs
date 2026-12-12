@@ -1,4 +1,4 @@
-//! Real recordings on disk for the scanner tests.
+//! Real recordings on disk for the scanner and repair tests.
 //!
 //! A recording is written by the real fragmented MP4 writer of
 //! `openrecord-muxing` with the real journal writer, replaying what the
@@ -9,6 +9,9 @@
 //! The packets are synthetic AV1 (a temporal delimiter, a sequence header
 //! on keyframes, one frame OBU of varying length); they do not decode, and
 //! the scanner never decodes.
+
+// Each test binary uses part of these helpers.
+#![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::fs;

@@ -28,6 +28,7 @@ mod bmff;
 mod classify;
 mod journal;
 mod naming;
+mod repair;
 mod scanner;
 mod space;
 #[cfg(test)]

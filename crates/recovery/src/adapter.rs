@@ -1,11 +1,17 @@
 //! The file system implementation of [`RecoveryPort`] (ADR-0025).
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use openrecord_application::ports::recovery::{RecoveryError, RecoveryPort, RecoveryScan};
+use openrecord_application::cancellation::CancellationToken;
+use openrecord_application::ports::recovery::{
+    RecoveryError, RecoveryPort, RecoveryScan, RepairExtent, RepairOutput, SessionScan,
+};
 
+use crate::repair::{repair, RepairSettings};
 use crate::scanner::{scan, Limits};
+use crate::space::{SpaceProbe, SystemSpace};
 use crate::walk::WalkLimits;
 
 const MIB: u64 = 1024 * 1024;
@@ -14,8 +20,8 @@ const MIB: u64 = 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecoveryConfig {
     /// A recording or journal changed within this window is flagged as
-    /// recently modified: another process may still be writing it. Zero
-    /// disables the flag. Default: 15 s.
+    /// recently modified: another process may still be writing it, and it
+    /// is never discarded. Zero disables the flag. Default: 15 s.
     pub recent_window: Duration,
     /// Journals larger than this are reported as unreadable instead of
     /// being read. Default: 64 MiB.
@@ -26,6 +32,9 @@ pub struct RecoveryConfig {
     pub max_fragment_header: u64,
     /// Largest `mfra` box read. Default: 16 MiB.
     pub max_index: u64,
+    /// Free space a repair leaves on the volume after its copy. Default:
+    /// 256 MiB.
+    pub free_space_margin: u64,
 }
 
 impl Default for RecoveryConfig {
@@ -36,22 +45,50 @@ impl Default for RecoveryConfig {
             max_init_box: 16 * MIB,
             max_fragment_header: 16 * MIB,
             max_index: 16 * MIB,
+            free_space_margin: 256 * MIB,
         }
     }
 }
 
-/// Finds and checks recordings left by a crash, reading files and never
-/// changing them.
-#[derive(Debug, Clone, Default)]
+impl RecoveryConfig {
+    fn walk_limits(&self) -> WalkLimits {
+        WalkLimits {
+            init_box: self.max_init_box,
+            fragment_header: self.max_fragment_header,
+            index: self.max_index,
+        }
+    }
+}
+
+/// Finds recordings left by a crash, copies what can be kept to new files
+/// and checks the copies. It never writes to a recording or its journal.
+#[derive(Debug, Clone)]
 pub struct FileRecovery {
     config: RecoveryConfig,
+    space: Arc<dyn SpaceProbe>,
+}
+
+impl Default for FileRecovery {
+    fn default() -> Self {
+        Self::new(RecoveryConfig::default())
+    }
 }
 
 impl FileRecovery {
-    /// A scanner with these settings.
+    /// Recovery with these settings, asking the system for free space.
     #[must_use]
     pub fn new(config: RecoveryConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            space: Arc::new(SystemSpace),
+        }
+    }
+
+    /// The same, asking `space` for free space instead of the system.
+    #[must_use]
+    pub fn with_space_probe(mut self, space: Arc<dyn SpaceProbe>) -> Self {
+        self.space = space;
+        self
     }
 
     /// Its settings.
@@ -71,12 +108,22 @@ impl RecoveryPort for FileRecovery {
         let limits = Limits {
             recent_window: config.recent_window,
             max_journal: config.max_journal,
-            walk: WalkLimits {
-                init_box: config.max_init_box,
-                fragment_header: config.max_fragment_header,
-                index: config.max_index,
-            },
+            walk: config.walk_limits(),
         };
         scan(&limits, directory, in_progress, SystemTime::now())
+    }
+
+    fn repair(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        cancel: &CancellationToken,
+    ) -> Result<RepairOutput, RecoveryError> {
+        let settings = RepairSettings {
+            limits: self.config.walk_limits(),
+            margin: self.config.free_space_margin,
+            space: &*self.space,
+        };
+        repair(&settings, session, extent, cancel)
     }
 }

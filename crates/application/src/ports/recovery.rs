@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime};
 
 use thiserror::Error;
 
+use crate::cancellation::CancellationToken;
 use crate::ports::muxing::{Checkpoint, MuxSummary};
 
 /// Durable record of a recording's progress, kept next to the recording
@@ -935,6 +936,19 @@ pub trait RecoveryPort: Send + Sync {
         directory: &Path,
         in_progress: &[PathBuf],
     ) -> Result<RecoveryScan, RecoveryError>;
+
+    /// Copy the complete fragments of a `Whole` or `Recoverable` session
+    /// (or only the confirmed ones) to a new file next to it, named
+    /// `<stem>.recovered.<ext>`, then `-2` up to `-99`. The recording and
+    /// its journal are only read; no existing file is replaced. Unfinished
+    /// files of an earlier repair of the same recording are removed first.
+    /// On any error or cancellation, nothing new is left behind.
+    fn repair(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        cancel: &CancellationToken,
+    ) -> Result<RepairOutput, RecoveryError>;
 }
 
 /// The last component of `path`, for messages that must not show where

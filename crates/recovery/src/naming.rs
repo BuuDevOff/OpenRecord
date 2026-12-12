@@ -31,13 +31,6 @@ fn split_extension(name: &str) -> (&str, Option<&str>) {
 
 /// The name of repaired copy `index` (1 to [`MAX_OUTPUTS`]) of the
 /// recording `media`.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the repair of ADR-0025 step 2 names its copies with it"
-    )
-)]
 pub(crate) fn output_name(media: &str, index: u32) -> String {
     let (stem, extension) = split_extension(media);
     let tag = if index <= 1 {
@@ -52,13 +45,6 @@ pub(crate) fn output_name(media: &str, index: u32) -> String {
 }
 
 /// The temporary name of a repaired copy while it is written.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the repair of ADR-0025 step 2 names its copies with it"
-    )
-)]
 pub(crate) fn partial_name(output: &str) -> String {
     format!("{output}.{PARTIAL_EXTENSION}")
 }
