@@ -166,8 +166,9 @@ jitter and 10 ms packets, from 10 s after the first block:
 - no resync, underrun, gap or overrun, and no clamped block.
 
 The tolerance is checked in simulation with white (independent)
-jitter. The live timestamps also wander slowly: the slope of each third
-of a 180 s run differs by up to 1.88 ppm, and the engine's 32 s estimate
+jitter. The live timestamps also wander slowly: the slopes of the
+thirds of a run spread by 1.88 ppm (final 180 s run), 3.02 ppm (earlier
+180 s run) and 6.30 ppm (60 s run), and the engine's 32 s estimate
 ranged from −2.845 to +7.305 ppm around an offline fit of +0.804 ppm
 (Verification). The ±5 ppm bound is therefore stated for simulation
 only; on this machine the estimate differed from the 180 s fit by at
@@ -227,8 +228,9 @@ a resampler but produces a skip or a gap every threshold/drift seconds
 
 - Every source follows the media clock instead of accumulating offset:
   in simulation, after 10 minutes at up to ±2000 ppm the mean offset
-  over the last 10 s is between −13.4 and +16.3 µs (results below),
-  no larger than at the start of the steady state.
+  over the last 10 s is between −13.4 and +16.3 µs, and no 100 ms
+  window from 10 s to 600 s is more than 2.347 samples (48.9 µs) off
+  (results below).
 - 48 kHz sources pass through the sinc resampler by default, so they
   pay for the filter like 44.1 and 96 kHz sources and are no longer
   bit-exact; a 1 kHz tone keeps its level within ±0.1 dB through it
@@ -383,8 +385,10 @@ deferred: 0, leaked: 0".
 
 `tests/tests/wasapi_drift_live.rs`, release build, default render
 endpoint in shared-mode loopback, `OPENRECORD_AUDIO_LIVE_SECS=180`, at
-`03dd92d`. Something was playing on the endpoint for the whole run
-(the test does not play anything); samples were discarded. Printed:
+`03dd92d`. The test plays nothing and discards every sample; packets
+covered the whole run (180.1 s of 180.0 s, 0 packets flagged silent),
+so some render stream was active on the endpoint throughout. The audio
+level was not measured. Printed:
 
 ```text
 loopback stream: 48000 Hz, 2 channels, device period 10ms; run 180.0 s
@@ -416,6 +420,8 @@ is no ground truth for where the audio landed.
 - The real A/V offset of a live device (no reference signal on
   hardware); devices with large drift (only one endpoint, near 0 ppm,
   was measured); timestamp wander slower than 32 s.
+- Loopback idle and resume on hardware (all three live runs had full
+  packet coverage; idle handling is covered by simulation only).
 - Microphones (never opened), Linux and macOS, hotplug on hardware,
   other machines.
 - Keeping an idle loopback alive with a silent render stream (not
