@@ -23,6 +23,64 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — ADR-0006 capture abstraction; Null video and audio fixtures
+
+- Task / milestone: `TASK.md` §2 (ADR) and the design slot for §4
+  (capture) and the capture side of §6 (audio). Discharges ADR-0006.
+- Implementation:
+  - Added `docs/adr/0006-capture-abstraction.md`: async
+    `VideoCapturePort` / `AudioCapturePort` factories, sync
+    `VideoCaptureSession` / `AudioCaptureSession` producers, one bounded
+    `crossbeam_channel` frame queue and one bounded event queue per
+    session, drop-newest overflow policy with the drop count carried to
+    the next accepted frame, `CaptureEvent` lifecycle stream,
+    `CaptureError::DeviceLost { recoverable }`, `PermissionKind` /
+    `PermissionState` probing.
+  - Replaced the one-method stub in
+    `crates/application/src/ports/capture.rs` with the full port,
+    including `VideoFrameReceiverExt::drain_to_latest` for the
+    compositor. Removed the legacy `CapturePort` /
+    `CaptureSourceDescriptor` aliases (no callers).
+  - Replaced the stub `crates/capture/src/lib.rs` with
+    `NullVideoCapturePort` (synthetic 1080p60 source, limited-range black
+    NV12 frames) and `NullAudioCapturePort` (synthetic stereo microphone,
+    `f32` silence). Each fixture is split into a session (control side,
+    returned by `open` as a trait object) and a pump (device side,
+    returned by `open_with_pump`). Shared `Lifecycle` and
+    `DropNewestProducer<T>` building blocks keep video and audio free of
+    duplicated queue logic. `open` validates the source id, queue
+    capacities, rational frame rate against the source maximum, sample
+    rate and channel count.
+  - Added `ChannelLayout::from_channel_count` to `crates/media-core`.
+  - Re-added `crossbeam-channel = "0.5"` to `workspace.dependencies`.
+  - Removed the unused `SupportedCodecs` alias introduced with ADR-0005.
+- Tests and actual results:
+  - `cargo fmt --all -- --check` — clean.
+  - `cargo check --workspace` — clean, no warnings.
+  - `cargo clippy --workspace --all-targets -- -D warnings` — clean.
+  - `cargo test --workspace --no-fail-fast` — 26 passed, 0 failed
+    (12 new: 11 in `crates/capture` covering enumeration, the
+    trait-object path, rational timestamps including 24000/1001,
+    limited-range black, lifecycle gating, drop-newest backpressure with
+    carried drop counts, `drain_to_latest`, ordered lifecycle and
+    device-loss events, and `open` validation; 1 in `crates/media-core`
+    for the channel-layout round trip).
+- Platforms verified / not verified:
+  - Verified: Windows 11 Pro 10.0.26300, x86_64-pc-windows-msvc,
+    rustc 1.100.1. Platform-independent code only; Linux and macOS are
+    not exercised.
+- Benchmark evidence: not applicable; no real capture takes place.
+- Known limitations / blockers:
+  - No real capture backend exists. WGC/DXGI, PipeWire + portal, X11,
+    ScreenCaptureKit, Media Foundation, V4L2, AVFoundation, WASAPI,
+    PipeWire audio and CoreAudio each need their own ADR and hardware
+    verification.
+  - Lifecycle events are best effort: if the orchestrator lets the
+    bounded event queue fill, further events are discarded. Revisit when
+    the orchestration layer lands.
+  - The composition root wires neither capture nor encoding yet.
+- Commit / PR: see `main` for the ADR-0006 commit series.
+
 ### 2026-12-12 — ADR-0005 encoder abstraction; Null fixture backend
 
 - Task / milestone: `TASK.md` §2 (ADR) and the slot for §7 (encoding and

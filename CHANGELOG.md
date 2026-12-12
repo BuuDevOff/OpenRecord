@@ -17,7 +17,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
 - Cargo workspace layout with crate skeletons under `apps/` and `crates/`.
-- Initial Architecture Decision Records (ADR) index and ADRs 0001–0005.
+- Initial Architecture Decision Records (ADR) index and ADRs 0001–0006.
+- ADR-0006 defines the capture port: async `VideoCapturePort` /
+  `AudioCapturePort` factories, sync capture sessions, bounded frame and
+  event queues with a drop-newest overflow policy, a `CaptureEvent`
+  lifecycle stream, recoverable vs. unrecoverable device loss and OS
+  permission probing. `NullVideoCapturePort` and `NullAudioCapturePort`
+  fixtures ship with a session/pump split for deterministic tests.
+- `ChannelLayout::from_channel_count` in `crates/media-core`.
 - ADR-0005 defines the encoder port: sync `VideoEncoder`/`AudioEncoder`
   traits on the hot path, async `EncodingPort` factory, capability
   matrix with discriminated-union rate-control modes, GOP and latency
