@@ -1,0 +1,205 @@
+//! Presentation and decoding timestamps of the packets NVENC returns
+//! (ADR-0018).
+//!
+//! NVENC carries one 64-bit `inputTimeStamp` per picture through to the
+//! packet's `outputTimeStamp`. The session stores the submission index
+//! there and keeps the frames' own [`Timestamp`]s here, so any time base
+//! survives. With B-frames, packets come out in decode order; the decoding
+//! time of the i-th packet is the presentation time of the i-th submitted
+//! frame minus the reorder delay, `max_b_frames` frame durations. For
+//! frames at a constant rate this keeps decoding times increasing and
+//! never after the presentation time.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use openrecord_media_core::{FrameRate, Timestamp};
+
+/// Why a packet's timestamps could not be found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TimelineError {
+    /// The packet names a picture that was never submitted, or whose packet
+    /// already came out.
+    UnknownPicture(u64),
+    /// More packets than submitted pictures.
+    NoPendingPicture,
+}
+
+impl std::fmt::Display for TimelineError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::UnknownPicture(index) => {
+                write!(f, "a packet for picture {index}, which is not in flight")
+            }
+            Self::NoPendingPicture => f.write_str("more packets than submitted pictures"),
+        }
+    }
+}
+
+impl std::error::Error for TimelineError {}
+
+/// Timestamps of the pictures in flight.
+#[derive(Debug, Clone)]
+pub struct Timeline {
+    frame_rate: FrameRate,
+    reorder_frames: u32,
+    next_index: u64,
+    /// Presentation time of each picture whose packet has not come out,
+    /// by submission index.
+    presentation: BTreeMap<u64, Timestamp>,
+    /// Presentation times in submission order, consumed one per packet to
+    /// give its decoding time.
+    decode_order: VecDeque<Timestamp>,
+}
+
+impl Timeline {
+    /// A timeline for frames at `frame_rate`, reordered by up to
+    /// `b_frames` B-frames.
+    #[must_use]
+    pub fn new(frame_rate: FrameRate, b_frames: u8) -> Self {
+        Self {
+            frame_rate,
+            reorder_frames: u32::from(b_frames),
+            next_index: 0,
+            presentation: BTreeMap::new(),
+            decode_order: VecDeque::new(),
+        }
+    }
+
+    /// Record a picture presented at `pts`; returns the index to store in
+    /// its `inputTimeStamp`.
+    pub fn submit(&mut self, pts: Timestamp) -> u64 {
+        let index = self.next_index;
+        self.next_index += 1;
+        self.presentation.insert(index, pts);
+        self.decode_order.push_back(pts);
+        index
+    }
+
+    /// Forget the picture last submitted, when the driver refused it.
+    pub fn cancel(&mut self, index: u64) {
+        if index + 1 == self.next_index && self.presentation.remove(&index).is_some() {
+            self.decode_order.pop_back();
+            self.next_index = index;
+        }
+    }
+
+    /// Pictures submitted whose packet has not come out.
+    #[must_use]
+    pub fn in_flight(&self) -> usize {
+        self.presentation.len()
+    }
+
+    /// `(pts, dts)` of the next packet in decode order, which carries
+    /// `output_timestamp`.
+    pub fn packet(
+        &mut self,
+        output_timestamp: u64,
+    ) -> Result<(Timestamp, Timestamp), TimelineError> {
+        let pts = self
+            .presentation
+            .remove(&output_timestamp)
+            .ok_or(TimelineError::UnknownPicture(output_timestamp))?;
+        let Some(nth) = self.decode_order.pop_front() else {
+            // Keep the state consistent: the picture is gone either way.
+            return Err(TimelineError::NoPendingPicture);
+        };
+        Ok((pts, self.minus_reorder_delay(nth)))
+    }
+
+    /// `at` minus the reorder delay, in the time base of `at`, rounded to
+    /// the nearest tick.
+    fn minus_reorder_delay(&self, at: Timestamp) -> Timestamp {
+        if self.reorder_frames == 0 || !self.frame_rate.is_valid() {
+            return at;
+        }
+        let numerator = i128::from(self.reorder_frames)
+            * i128::from(self.frame_rate.den)
+            * i128::from(at.time_base_hz);
+        let denominator = i128::from(self.frame_rate.num);
+        let delay = (numerator + denominator / 2) / denominator;
+        let ticks = i128::from(at.ticks) - delay;
+        Timestamp::new(i64::try_from(ticks).unwrap_or(i64::MIN), at.time_base_hz)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Decode order of an IPBB GOP with two B-frames, as display indices:
+    /// each P picture comes out before the B pictures that precede it.
+    const DECODE_ORDER: [u64; 10] = [0, 3, 1, 2, 6, 4, 5, 9, 7, 8];
+
+    #[test]
+    fn without_b_frames_dts_equals_pts() {
+        let rate = FrameRate::FPS_30;
+        let mut timeline = Timeline::new(rate, 0);
+        for index in 0..5 {
+            assert_eq!(
+                timeline.submit(rate.pts(index)),
+                u64::try_from(index).unwrap()
+            );
+        }
+        assert_eq!(timeline.in_flight(), 5);
+        for index in 0..5 {
+            let (pts, dts) = timeline.packet(u64::try_from(index).unwrap()).unwrap();
+            assert_eq!(pts, rate.pts(index));
+            assert_eq!(dts, pts);
+        }
+        assert_eq!(timeline.in_flight(), 0);
+    }
+
+    #[test]
+    fn with_two_b_frames_dts_increases_and_never_passes_pts() {
+        let rate = FrameRate::FPS_30;
+        let mut timeline = Timeline::new(rate, 2);
+        for index in 0..10 {
+            timeline.submit(rate.pts(index));
+        }
+        let mut last_dts = None;
+        let mut seen = Vec::new();
+        for picture in DECODE_ORDER {
+            let (pts, dts) = timeline.packet(picture).unwrap();
+            assert_eq!(pts, rate.pts(i64::try_from(picture).unwrap()));
+            assert!(dts.ticks <= pts.ticks, "dts {dts} after pts {pts}");
+            if let Some(last) = last_dts {
+                assert!(dts.ticks > last, "dts {dts} does not increase");
+            }
+            last_dts = Some(dts.ticks);
+            seen.push(dts.ticks);
+        }
+        // pts of the i-th submitted frame minus two frames (one tick each).
+        assert_eq!(seen, (-2..8).collect::<Vec<i64>>());
+    }
+
+    #[test]
+    fn the_delay_is_expressed_in_the_frames_own_time_base() {
+        let rate = FrameRate::FILM;
+        let mut timeline = Timeline::new(rate, 1);
+        // 24000/1001 fps in nanoseconds: one frame is 41 708 333.3 ns.
+        timeline.submit(Timestamp::from_nanos(1_000_000_000));
+        let (pts, dts) = timeline.packet(0).unwrap();
+        assert_eq!(pts, Timestamp::from_nanos(1_000_000_000));
+        assert_eq!(dts, Timestamp::from_nanos(1_000_000_000 - 41_708_333));
+        // In the rate's own time base the delay is exactly den ticks.
+        timeline.submit(rate.pts(10));
+        let (_, dts) = timeline.packet(1).unwrap();
+        assert_eq!(dts, rate.pts(9));
+    }
+
+    #[test]
+    fn unknown_packets_are_reported_and_refused_pictures_forgotten() {
+        let rate = FrameRate::FPS_60;
+        let mut timeline = Timeline::new(rate, 0);
+        assert_eq!(timeline.packet(0), Err(TimelineError::UnknownPicture(0)));
+        let first = timeline.submit(rate.pts(0));
+        let second = timeline.submit(rate.pts(1));
+        timeline.cancel(first); // not the last one: kept
+        assert_eq!(timeline.in_flight(), 2);
+        timeline.cancel(second);
+        assert_eq!(timeline.in_flight(), 1);
+        assert_eq!(timeline.submit(rate.pts(1)), second, "the index is reused");
+        assert!(timeline.packet(first).is_ok());
+        assert!(timeline.packet(first).is_err());
+    }
+}

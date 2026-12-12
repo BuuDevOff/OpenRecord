@@ -3672,6 +3672,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "openrecord-nvenc"
+version = "0.0.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures",
+ "openrecord-application",
+ "openrecord-gpu",
+ "openrecord-media-core",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "openrecord-platform"
 version = "0.0.0"
 dependencies = [
