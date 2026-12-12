@@ -191,9 +191,12 @@ everything it reads from shared memory is untrusted.
   - The attribute is set by whoever creates the camera, and inside Frame
     Server the source runs in Session 0, where services create their
     objects in the global namespace by default. So a `Local\` name would
-    not stay private there. The source therefore creates a test ring only
-    when it does not run as SYSTEM, LOCAL SERVICE or NETWORK SERVICE (or
-    cannot read its account); otherwise it shows the placeholder only.
+    not stay private there. The source therefore refuses the test ring
+    when it runs as SYSTEM, LOCAL SERVICE or NETWORK SERVICE, or when it
+    cannot read its account, and then shows the placeholder only.
+  - A consequence: the in-process test needs the test ring, so it prints
+    `SKIPPED` when the test runner itself runs as one of these accounts
+    (a self-hosted CI runner installed as a service, for example).
 
 ### Shared-memory security
 

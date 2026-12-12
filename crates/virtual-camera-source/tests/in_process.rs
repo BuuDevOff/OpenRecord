@@ -7,7 +7,9 @@
 //!
 //! Media Foundation is resolved at run time: this test binary has no
 //! load-time import of `mfplat.dll`, so on a system without Media
-//! Foundation it prints `SKIPPED` instead of failing to start.
+//! Foundation it prints `SKIPPED` instead of failing to start. It also
+//! prints `SKIPPED` under a service account, where the source refuses
+//! test rings.
 
 #![cfg(windows)]
 #![allow(
@@ -327,6 +329,13 @@ fn request(stream: &IMFMediaStream2) -> IMFSample {
 
 #[test]
 fn the_media_source_runs_in_process() {
+    // The source refuses test rings under a service account (as inside
+    // Frame Server), and this test needs one.
+    let account = current_user_sid();
+    if matches!(account.as_str(), "S-1-5-18" | "S-1-5-19" | "S-1-5-20") {
+        println!("SKIPPED: running as the service account {account}");
+        return;
+    }
     let Some(harness) = Harness::load() else {
         return;
     };
