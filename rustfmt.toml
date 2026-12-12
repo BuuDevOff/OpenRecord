@@ -1,0 +1,20 @@
+# rustfmt configuration for Open Record.
+#
+# Only stable options live here so `cargo fmt` runs clean on the stable
+# toolchain used by CI. The options below were considered and intentionally
+# left disabled because they require `cargo +nightly fmt`:
+#
+# - format_code_in_doc_comments = true
+# - format_macro_matchers = true
+# - imports_granularity = "Module"
+# - group_imports = "StdExternalCrate"
+#
+# Re-evaluate once rust-toolchain pins a toolchain that stabilizes them.
+
+edition = "2021"
+newline_style = "Unix"
+max_width = 100
+reorder_imports = true
+reorder_modules = true
+use_field_init_shorthand = true
+use_try_shorthand = true

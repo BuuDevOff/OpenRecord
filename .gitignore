@@ -1,0 +1,139 @@
+# Rust
+/target
+**/target
+Cargo.lock.bak
+*.rs.bk
+*.pdb
+*.rlib
+*.rmeta
+
+# IDE and editors
+/.vscode
+/.idea
+/.vs
+*.iml
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+.rustc_info.json
+.cargo/
+
+# AI assistants and coding agents (local-only configuration, caches, sessions)
+/.claude
+/.claude/
+.claude.json
+.claude.local.json
+CLAUDE.local.md
+/.cursor
+/.cursor/
+.cursorignore
+.cursorrules
+.cursor.local.json
+/.aider
+.aider*
+/.windsurf
+/.continue
+/.codeium
+/.copilot
+/.github-copilot
+/.ai
+AGENTS.local.md
+GEMINI.local.md
+
+# OS
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+
+# Build and packaging artifacts
+/dist
+/build
+/out
+/pkg
+*.msi
+*.msix
+*.exe
+*.app
+*.dmg
+*.pkg
+*.appimage
+*.AppImage
+*.flatpak
+*.deb
+*.rpm
+*.tar.gz
+*.tar.xz
+*.zip
+# Keep release note signatures inside repo under docs/
+!docs/**/*.zip
+
+# Local configuration and secrets
+/.env
+/.env.*
+!/.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+secrets/
+*.secret
+credentials.json
+tokens.json
+
+# Recordings, media captures, user outputs
+/recordings
+/captures
+/replays
+/screenshots
+/user-media
+*.mp4
+*.mkv
+*.mov
+*.webm
+*.flv
+*.ts
+*.m4a
+*.aac
+*.wav
+*.flac
+*.ogg
+*.opus
+# Allow test fixtures
+!tests/**/fixtures/**/*.mp4
+!tests/**/fixtures/**/*.mkv
+!tests/**/fixtures/**/*.wav
+
+# Logs, crash dumps and tracing
+*.log
+*.ndjson
+logs/
+crash-dumps/
+*.dmp
+*.minidump
+trace/
+flamegraph.svg
+perf.data*
+
+# Benchmark artifacts
+/target/criterion
+/bench-results
+benchmarks/results/
+*.benchmark.json
+
+# WIP
+/tmp
+/scratch
+WIP.md
+NOTES.local.md
+
+# Python virtualenvs (used by auxiliary tooling)
+__pycache__/
+*.pyc
+.venv/
+venv/
