@@ -88,7 +88,8 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement capability detection and graceful fallback for unsupported GPU, OS version, capture or transparency features.
 - [ ] Implement native file dialogs, clipboard, notifications, shortcuts, DPI scaling, multi-monitor, accessibility and window lifecycle.
 - [ ] Implement versioned settings, atomic writes, migrations, backup and reset; use OS credential stores for secrets.
-  - [ ] 3.4a Versioned (v1), atomically written destination list in the per-user local config directory, with corrupt-file set-aside, newer-version refusal and one open per path (ADR-0014). Unit-tested on Windows; the Unix paths are not compiled locally.
+  - [x] 3.4a Versioned (v1), atomically written destination list in the per-user local config directory, with corrupt-file set-aside, newer-version refusal and one open per path (ADR-0014). Unit-tested on Windows locally; the 31 storage tests also pass on Ubuntu and macOS in CI (run 48997684050 on `0d5c77a`).
+  - [x] 3.4b Versioned (v1), atomically written preferences file (`preferences.json`, the Display tab's appearance) with the same corrupt-file set-aside and newer-version refusal; read before the window opens, saved on a background thread 400 ms after the last change and at quit when a save is pending; in memory while a debug UI variable is set. Unit-tested; loading, corrupt and newer files checked in the running app on Windows. The delayed save from a live change and the save at quit were not exercised on screen.
 - [ ] Implement localization infrastructure (English/French initially), keyboard navigation, screen-reader support where backend permits, reduced motion and high contrast.
 
 ## 4. Capture and GPU pipeline
@@ -249,7 +250,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 11.7b Settings rail with the twelve categories (keyboard: Up/Down/Home/End), `select()`/`leave()` for the shell, and pages that state what this build does for categories without settings, with no pretend controls.
   - [x] 11.7c Destinations page: list with platform badge, protocol and server, an on/off switch, edit, and removal confirmed inline; a two-step add flow (searchable, category-filtered platform picker over the real catalog; form with protocol, server choice, validated address and masked key); writes through the destination repository (`destinations.json`) and the credential store with rollback. Seen on screen with the real catalog (picker and Twitch form); live keyboard activation, IME and a real OS-store write not verified.
   - [x] 11.7d Accounts page listing the platforms that offer sign-in, with Connect disabled and the reason shown; "Use a stream key" opens the Destinations form.
-  - [ ] 11.7e Shell integration: done for `select(Destinations)` from Production, `leave()` when the Settings tab is hidden, and a debug start hook (`OPENRECORD_UI_START`); persisting the appearance settings and routing writes through `DestinationService` (9.1b) and off the UI thread remain.
+  - [ ] 11.7e Shell integration: done for `select(Destinations)` from Production, `leave()` when the Settings tab is hidden, and a debug start hook (`OPENRECORD_UI_START`); the appearance settings are persisted (3.4b); routing writes through `DestinationService` (9.1b) and off the UI thread remains.
 - [ ] Implement Display settings for themes, layout, preview quality, UI scaling and animation preferences.
   - [x] 11.8a Display tab: theme, window opacity, background blur, glow intensity and opaque mode, applied live to the running window.
 - [ ] Implement Marketplace browsing, search, categories, installed plugins, permissions, updates and uninstall.

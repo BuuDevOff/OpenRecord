@@ -49,6 +49,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   percentage and this process's dedicated video memory, shown in the
   Production readout and Performance panel. Verified on Windows; Linux
   and macOS run on CI only.
+- Display settings (theme, opacity, blur, material, light, glow, opaque
+  mode) are saved in `preferences.json` and restored at the next start;
+  a corrupt file is set aside and a newer one is never overwritten.
 - Settings tab with twelve category pages: add, edit, switch on or off
   and remove streaming destinations through a searchable platform picker
   and a validated form whose stream key field stays masked and never

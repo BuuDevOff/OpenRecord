@@ -30,6 +30,49 @@ channels; it does not drive the recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Display settings kept between launches
+
+- Task / milestone: `TASK.md` 3.4b checked; 3.4a checked on CI
+  evidence; 11.7e updated (only the `DestinationService` routing
+  remains).
+- Implementation:
+  - `application`: a typed `PreferencesStore` port
+    (`ports/preferences.rs`, `AppearancePreferences` as plain data) and
+    `InMemoryPreferencesStore`.
+  - `storage`: `JsonPreferencesStore` over `preferences.json` in the
+    config directory: format `openrecord.preferences` v1, atomic writes,
+    memory updated after the disk, a corrupt file moved aside, a newer
+    file refused and left untouched, percentages above 100 refused.
+  - `ui`: the saved appearance is read before the window opens (its
+    backdrop is fixed at creation); each change is saved 400 ms after
+    the last one on a background thread, and at quit if a save is
+    pending; a read or save error is shown in the Display tab. The
+    Display tab and the General settings page say whether the settings
+    are saved, following `UiServices::preferences_persistence`.
+  - `apps/desktop`: wires the file; keeps preferences in memory while a
+    debug UI variable (`OPENRECORD_UI_DEMO`, `_START`, `_THEME`,
+    `_FOCUS`) is set. An empty variable now counts as unset (PowerShell
+    7.7 keeps a variable assigned `''`, which made my capture script
+    switch the demo mode on with an empty value).
+- Tests and actual results: fmt, clippy `-D warnings`, `cargo test
+  --workspace` (540 passed, 0 failed; 7 new store tests, the port's
+  range test, the theme round trip, the General/Privacy notes test),
+  architecture check (20 crates) and `cargo deny check` clean. CI run
+  48997684050 on `0d5c77a`: the 31 storage tests pass on Ubuntu, macOS
+  and Windows (counted in the job logs), which is the evidence for 3.4a.
+- Platforms verified / not verified: Windows 11, my own instance with a
+  scratch config directory and the app log: a Light Glass
+  `preferences.json` is applied at start (captured) and not rewritten;
+  a corrupt file is moved aside to `preferences.json.corrupt-<seconds>`
+  with a warning; a version 2 file is refused, left byte-identical, and
+  the session keeps its settings in memory. Not verified: the delayed
+  save after a live change and the save at quit (I sent no input to the
+  window), Linux and macOS beyond CI.
+- Known limitations / blockers: two processes over one preferences file
+  are not coordinated (last writer wins); the window's size and position
+  are not saved yet.
+- Commit / PR: this entry's commits.
+
 ### 2026-12-12 — Telegram brand mark
 
 - Task / milestone: `TASK.md` 9.1a (now 16 brand marks); download
