@@ -23,6 +23,72 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — GPUI 0.3.0 pinned; first native window on Windows
+
+- Task / milestone: `TASK.md` §2 (ADR), §3 (GPUI application shell) and
+  §11 (design system scaffold). Discharges ADR-0004.
+- Implementation:
+  - Pinned `gpui = "0.3.0"` and `gpui_platform = "0.3.0"` from crates.io
+    in `crates/ui/Cargo.toml`, with per-target feature selection: Windows
+    gets `font-kit, windows-manifest`; Linux gets `font-kit, wayland, x11`;
+    macOS gets `font-kit`.
+  - Moved the GPUI event loop into `crates/ui::run()` (own file
+    `crates/ui/src/window.rs`) with a minimal `MainView: Render`. The
+    composition root `apps/desktop/src/main.rs` calls `openrecord_ui::run()`
+    after initializing tracing. UI depends only on application ports;
+    adapter wiring is deferred to later ADRs.
+  - Updated `NOTICE` with the Apache-2.0 attribution for GPUI and the list
+    of sibling crates `gpui_platform_*`, `gpui_renderer_*`, `gpui_macros`,
+    `http_client`, `refineable`, `sum_tree` pulled in through the graph.
+  - Pinned `rust-toolchain.toml` to `1.100.1` because GPUI 0.3.0 uses
+    `trim_prefix_suffix` (stable only in 1.100+); `workspace.package`
+    minimum bumped to `1.100`. Documented the revisit condition in the
+    toolchain file.
+  - Composition root now declares every adapter crate as a dependency so
+    the released dependency graph is audited in one place. Removed unused
+    workspace deps (`anyhow`, `bytes`, `parking_lot`, `crossbeam-channel`,
+    `tokio`) — they will be re-declared when their ADR lands.
+  - Allowed `clippy::unreadable_literal` only inside `window.rs`, since
+    CSS-style `#RRGGBB` hex values do not benefit from the pedantic
+    four-nibble grouping.
+- Tests and actual results:
+  - `cargo check --workspace` — clean, no warnings.
+  - `cargo fmt --all -- --check` — clean.
+  - `cargo clippy --workspace --all-targets -- -D warnings` — clean.
+  - `cargo test --workspace --no-fail-fast` — 34 test groups, 1 passed,
+    0 failed (same smoke test as the previous entry).
+  - `cargo build -p openrecord-desktop` — 1 m 07 s fresh.
+  - `./target/debug/openrecord.exe` ran for five seconds before SIGTERM
+    from `timeout 5`. The log sequence was:
+    - `openrecord desktop starting version="0.0.0"`
+    - `gpui_platform_windows::direct_write: Use Segoe UI as UI font.`
+    - informational note `0x887A002D` about an absent DXGI debug
+      component (handled, no panic);
+    - `gpui_renderer_d3d11::directx_devices: Using GPU: NVIDIA GeForce
+       RTX 3090 Ti`;
+    - `Created device with Direct3D 11.1 feature level.`
+    - a native window was visible for the duration of the run.
+- Platforms verified / not verified:
+  - Verified: Windows 11 Pro 10.0.26300, x86_64-pc-windows-msvc, rustc
+    1.100.1, NVIDIA RTX 3090 Ti, WDDM driver, D3D 11.1 feature level.
+  - Not verified: Linux (wayland/x11), macOS. Features are gated in the
+    manifest but the actual platform back-ends are not yet exercised.
+- Benchmark evidence: not applicable at scaffolding stage.
+- Known limitations / blockers:
+  - The 0x887A002D informational error on Windows corresponds to a
+    missing DXGI debug SDK component. Harmless at runtime, but if we
+    ever want D3D11 validation layer output on CI we must install the
+    Windows Graphics Tools optional feature on the runner.
+  - GPUI is pre-1.0; breaking API changes may arrive between minor
+    versions (0.3.0 already rewrote `Context<Self>` to `Context<'_, Self>`
+    and `open_window` returns a `Task<Result<_>>` instead of `Result<_>`).
+    Every version bump requires an ADR revision.
+  - The workspace is pinned to Rust 1.100.1 because 0.3.0 uses
+    `trim_prefix_suffix`. Revisit when GPUI drops that dependency so we
+    can return to `channel = "stable"`.
+- Commit / PR: see `main` for the `docs(adr): ADR-0004` and
+  `feat(ui): integrate GPUI 0.3.0 and open first window` commits.
+
 ### 2026-12-12 — Repository bootstrap and workspace skeleton
 
 - Task / milestone: `TASK.md` §0 (execution contract), §1 (repository and

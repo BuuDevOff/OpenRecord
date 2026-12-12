@@ -17,11 +17,24 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
 - Cargo workspace layout with crate skeletons under `apps/` and `crates/`.
-- Initial Architecture Decision Records (ADR) index and first three ADRs:
-  GPUI as the UI framework, hexagonal architecture, Cargo workspace layout.
+- Initial Architecture Decision Records (ADR) index and ADRs 0001–0004.
+- ADR-0004 pins `gpui = "0.3.0"` and `gpui_platform = "0.3.0"` from
+  crates.io, with per-target feature selection, and opens a minimal
+  native window (Windows verified, RTX 3090 Ti, D3D 11.1).
 - Progress tracking file `docs/progress.md` and benchmarks scaffold
   `docs/benchmarks.md`.
 - GitHub pull request and issue templates under `.github/`.
+
+### Changed
+
+- `rust-toolchain.toml` pinned to `1.100.1` to satisfy GPUI 0.3.0's use
+  of `trim_prefix_suffix` (unstable in Rust 1.99).
+- Workspace minimum Rust bumped to `1.100`.
+- `apps/desktop` now depends on every adapter crate so the released
+  dependency graph is audited in one place.
+- Removed unused workspace dependencies (`anyhow`, `bytes`,
+  `parking_lot`, `crossbeam-channel`, `tokio`) until an ADR brings them
+  back for real use.
 
 ### Changed
 
