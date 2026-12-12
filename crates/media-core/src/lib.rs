@@ -117,6 +117,19 @@ impl ChannelLayout {
             Self::SevenPointOne => 8,
         }
     }
+
+    /// Standard layout for `channels`, or `None` when no standard layout
+    /// has that many channels.
+    #[must_use]
+    pub const fn from_channel_count(channels: u8) -> Option<Self> {
+        match channels {
+            1 => Some(Self::Mono),
+            2 => Some(Self::Stereo),
+            6 => Some(Self::FivePointOne),
+            8 => Some(Self::SevenPointOne),
+            _ => None,
+        }
+    }
 }
 
 /// Color primaries following ITU-T H.273 / ISO/IEC 23091-2.
@@ -324,6 +337,23 @@ mod tests {
         assert_eq!(ChannelLayout::Stereo.channel_count(), 2);
         assert_eq!(ChannelLayout::FivePointOne.channel_count(), 6);
         assert_eq!(ChannelLayout::SevenPointOne.channel_count(), 8);
+    }
+
+    #[test]
+    fn channel_layout_round_trips_through_channel_count() {
+        for layout in [
+            ChannelLayout::Mono,
+            ChannelLayout::Stereo,
+            ChannelLayout::FivePointOne,
+            ChannelLayout::SevenPointOne,
+        ] {
+            assert_eq!(
+                ChannelLayout::from_channel_count(layout.channel_count()),
+                Some(layout)
+            );
+        }
+        assert_eq!(ChannelLayout::from_channel_count(0), None);
+        assert_eq!(ChannelLayout::from_channel_count(3), None);
     }
 
     #[test]
