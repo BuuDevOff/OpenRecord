@@ -76,6 +76,52 @@ destination. Encoded packets bound for a recording are never dropped.
 - Never waits on a pipeline thread. It reads snapshots (metrics,
   events) and sends commands.
 
+## Resource ownership
+
+These rules answer "who frees this, and when" for every resource that
+crosses a thread boundary (`TASK.md` 2.7b.3).
+
+- **Threads.** Every pipeline thread has exactly one owner, which holds
+  its `JoinHandle` and joins it. No pipeline thread is detached. A
+  capture session owns its producer thread and joins it when stopped or
+  dropped; whoever spawns an encode loop owns its handle.
+- **Encoder and capture sessions.** Owned by exactly one thread at a
+  time (`Send`, not `Sync`). A session is moved into the thread that
+  drives it and is dropped there.
+- **Frame payloads.** CPU frames carry `Arc<[u8]>`: shared, immutable,
+  freed when the last consumer drops its frame. Nothing mutates a frame
+  after it leaves its producer.
+- **GPU textures.** A `GpuTextureHandle` has one consumer at a time. The
+  backend that created the texture owns its pool and recycles it once
+  the handle is dropped (planned with the first GPU capture backend).
+- **Channels.** The producer owns the sender. Closing a stage means
+  dropping its senders (graceful); the consumer then drains what is
+  queued and sees the disconnection.
+- **Cancellation.** The orchestrator owns each `Canceller`; threads hold
+  clones of the token. Dropping a canceller cancels, so a forgotten one
+  cannot leave threads running.
+- **Encoded packets.** `bytes::Bytes` payloads are reference-counted, so
+  fanning a packet out to several outputs never copies it.
+
+## Lifecycle state machines
+
+The domain defines the lifecycles as complete transition tables; any
+transition not listed is rejected with
+`DomainError::InvalidStateTransition`.
+
+- **Recording** (`openrecord_domain::recording`): Idle → Starting →
+  Recording ⇄ Paused → Stopping → Stopped, plus Failed from any
+  non-terminal state. The recorded duration excludes paused spans and is
+  measured on the media clock.
+- **Streaming destination** (`openrecord_domain::stream`): Idle →
+  Connecting → Live → Reconnecting(n) → Live, with bounded exponential
+  backoff (`ReconnectPolicy`, 1 s doubling to 30 s, 10 attempts by
+  default) and Failed once the attempts run out; Stopping → Stopped on
+  request.
+- **Capture session** (ADR-0006): start is idempotent, stop is
+  idempotent and final (`CaptureError::SourceClosed` on a later start),
+  and both emit a single lifecycle event.
+
 ## Time
 
 - Every timestamp derives from the single `MediaClock`

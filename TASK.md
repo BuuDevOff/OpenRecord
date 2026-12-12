@@ -58,12 +58,12 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 2.6a Domain entities (identifiers, canvas, scene, source, audio track, recording session, destination), independent of GPUI and platform APIs; composition root in `apps/desktop`.
   - [x] 2.6b Outbound ports for capture (ADR-0006) and encoding (ADR-0005), each with a Null adapter.
   - [ ] 2.6c Use cases (scene, recording and streaming services are placeholders) and the remaining ports: compositor, audio, muxing, streaming, recovery, storage, platform, plugins.
-- [ ] Define typed errors, cancellation, lifecycle state machines, resource ownership, bounded queues, backpressure and structured tracing.
+- [x] Define typed errors, cancellation, lifecycle state machines, resource ownership, bounded queues, backpressure and structured tracing.
   - [x] 2.7a Typed errors (`DomainError`, `ApplicationError`, `EncoderError`, `CaptureError`), bounded queues with an explicit backpressure policy (ADR-0006), structured tracing with `tracing`.
-  - [ ] 2.7b Cancellation, lifecycle state machines and resource-ownership rules.
+  - [x] 2.7b Cancellation, lifecycle state machines and resource-ownership rules.
     - [x] 2.7b.1 Cancellation tokens that wake blocked threads (ADR-0007).
-    - [ ] 2.7b.2 Lifecycle state machines (recording, streaming, sessions).
-    - [ ] 2.7b.3 Resource-ownership rules.
+    - [x] 2.7b.2 Lifecycle state machines: recording (with pause-aware duration) and streaming destination (with bounded exponential backoff) in the domain; capture session lifecycle per ADR-0006.
+    - [x] 2.7b.3 Resource-ownership rules (`docs/architecture/threading.md`).
 - [x] Define media clock, timestamps, frame ownership, pixel/audio formats, GPU handles and capability negotiation.
   - [x] 2.8a Timestamps, frame ownership (`VideoFrame`, `AudioFrame`), pixel and sample formats, color spaces and opaque GPU texture handles in `media-core`.
   - [x] 2.8b Capability negotiation: encoder backend matrix (ADR-0005), capture open-time validation (ADR-0006).
