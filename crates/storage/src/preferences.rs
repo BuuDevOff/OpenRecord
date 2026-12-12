@@ -419,12 +419,28 @@ mod tests {
     #[test]
     fn a_failed_write_changes_nothing_in_memory() {
         let dir = TempDir::new("prefs-unwritable");
-        // The parent "directory" is a file, so the write must fail.
-        let blocker = dir.path().join("blocker");
-        fs::write(&blocker, b"").unwrap();
-        let store = open(&blocker.join(PREFERENCES_FILE));
-        let error = store.save_appearance(sample()).unwrap_err();
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        store.save_appearance(sample()).unwrap();
+
+        // A directory in place of the file makes the rename over it fail on
+        // every platform. (A file in place of the parent directory does
+        // not: Unix reports it when the store is opened, not when written.)
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let changed = AppearancePreferences {
+            theme: AppearanceTheme::Dark,
+            ..sample()
+        };
+        let error = store.save_appearance(changed).unwrap_err();
         assert!(error.to_string().contains("cannot access"), "{error}");
-        assert_eq!(store.appearance().unwrap(), None);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+
+        fs::remove_dir(&path).unwrap();
+        let names: Vec<_> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(names.is_empty(), "a temporary file was left: {names:?}");
     }
 }
