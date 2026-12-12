@@ -84,10 +84,11 @@ impl<T> Lazy<T> {
         self.value.as_mut()
     }
 
-    /// Drop the object; the next sample creates it again.
-    fn reset(&mut self) {
+    /// Drop the object. The next sample creates it again, or, with
+    /// `back_off`, the first sample after [`SETUP_RETRY`].
+    fn reset(&mut self, now: Instant, back_off: bool) {
         self.value = None;
-        self.retry_at = None;
+        self.retry_at = back_off.then(|| now + SETUP_RETRY);
     }
 }
 
@@ -104,6 +105,8 @@ pub(in crate::resources) struct Backend {
     /// Read once: installed memory does not change while we run.
     installed_memory: OnceCell<Option<u64>>,
     gpu_query: Lazy<PdhQuery>,
+    /// Whether the previous PDH collection failed too.
+    gpu_collect_failed: bool,
     gpu_aggregator: GpuAggregator,
     vram: Lazy<DxgiVram>,
 }
@@ -116,6 +119,7 @@ impl Backend {
             system_cpu: Previous::default(),
             installed_memory: OnceCell::new(),
             gpu_query: Lazy::new("PDH GPU engine query"),
+            gpu_collect_failed: false,
             gpu_aggregator: GpuAggregator::new(std::process::id()),
             vram: Lazy::new("DXGI factory"),
         }
@@ -202,14 +206,17 @@ impl Backend {
             return GpuBusy::default();
         };
         if let Err(status) = query.collect() {
-            // For example after a GPU reset: rebuild on the next sample.
+            // For example after a GPU reset: rebuild on the next sample, or
+            // after SETUP_RETRY if a rebuilt query failed as well.
             debug!(
                 status = format_args!("0x{status:08X}"),
                 "resource monitor: PDH collection failed; rebuilding the query"
             );
-            self.gpu_query.reset();
+            self.gpu_query.reset(now, self.gpu_collect_failed);
+            self.gpu_collect_failed = true;
             return GpuBusy::default();
         }
+        self.gpu_collect_failed = false;
         let aggregator = &mut self.gpu_aggregator;
         // Formatting may fail after the first collection (a rate counter
         // needs two); that is not a reason to rebuild.
@@ -242,9 +249,15 @@ mod tests {
         assert_eq!(attempts.get(), 2);
         let created = lazy.get_or_create(start + SETUP_RETRY * 3, || Ok(7));
         assert_eq!(created.copied(), Some(7));
-        lazy.reset();
+        lazy.reset(start, false);
         assert!(lazy.value.is_none());
         assert_eq!(lazy.get_or_create(start, || Ok(8)).copied(), Some(8));
+        lazy.reset(start, true);
+        assert!(lazy.get_or_create(start, || Ok(9)).is_none());
+        assert_eq!(
+            lazy.get_or_create(start + SETUP_RETRY, || Ok(9)).copied(),
+            Some(9)
+        );
     }
 
     #[test]
