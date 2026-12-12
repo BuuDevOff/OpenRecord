@@ -3643,6 +3643,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "openrecord-gpu"
+version = "0.0.0"
+dependencies = [
+ "openrecord-media-core",
+ "thiserror 1.0.69",
+ "tracing",
+ "windows 0.101.0",
+]
+
+[[package]]
 name = "openrecord-media-core"
 version = "0.0.0"
 dependencies = [

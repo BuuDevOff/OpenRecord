@@ -5,6 +5,7 @@ members = [
     "crates/domain",
     "crates/application",
     "crates/media-core",
+    "crates/gpu",
     "crates/capture",
     "crates/compositor",
     "crates/audio",
@@ -37,6 +38,7 @@ publish = false
 openrecord-domain = { path = "crates/domain" }
 openrecord-application = { path = "crates/application" }
 openrecord-media-core = { path = "crates/media-core" }
+openrecord-gpu = { path = "crates/gpu" }
 openrecord-capture = { path = "crates/capture" }
 openrecord-compositor = { path = "crates/compositor" }
 openrecord-audio = { path = "crates/audio" }
@@ -65,6 +67,10 @@ bytes = "1"
 # Bounded MPMC channels for the capture producer / compositor consumer
 # boundary and for lifecycle events (see ADR-0006).
 crossbeam-channel = "0.5"
+# Official Microsoft bindings (MIT OR Apache-2.0). One version for every
+# crate that shares Direct3D 11 objects (ADR-0017); default features off,
+# so each crate lists `std` and the API features it uses.
+windows = { version = "0.101", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

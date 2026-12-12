@@ -18,6 +18,8 @@ pub enum Layer {
     Domain,
     /// Shared media primitives used by every media crate.
     MediaCore,
+    /// GPU device and texture types shared by adapters (ADR-0017).
+    GpuInterop,
     /// Use cases and ports.
     Application,
     /// Infrastructure implementing the ports.
@@ -35,6 +37,7 @@ pub enum Layer {
 const CRATE_LAYERS: &[(&str, Layer)] = &[
     ("openrecord-domain", Layer::Domain),
     ("openrecord-media-core", Layer::MediaCore),
+    ("openrecord-gpu", Layer::GpuInterop),
     ("openrecord-application", Layer::Application),
     ("openrecord-audio", Layer::Adapter),
     ("openrecord-capture", Layer::Adapter),
@@ -67,9 +70,15 @@ impl Layer {
         match self {
             Layer::MediaCore | Layer::Tooling => false,
             // media-core holds pure value types (ADR-0007).
-            Layer::Domain => other == Layer::MediaCore,
+            // GPU interop is shared by adapters, so it may not see any of
+            // them (ADR-0017).
+            Layer::Domain | Layer::GpuInterop => other == Layer::MediaCore,
             Layer::Application => matches!(other, Layer::Domain | Layer::MediaCore),
-            Layer::Adapter | Layer::Ui => {
+            Layer::Adapter => matches!(
+                other,
+                Layer::Domain | Layer::MediaCore | Layer::Application | Layer::GpuInterop
+            ),
+            Layer::Ui => {
                 matches!(other, Layer::Domain | Layer::MediaCore | Layer::Application)
             }
             Layer::CompositionRoot | Layer::IntegrationTests => !matches!(
@@ -85,6 +94,7 @@ impl Layer {
         match self {
             Layer::Domain => Some(&["serde", "thiserror"]),
             Layer::MediaCore => Some(&["thiserror"]),
+            Layer::GpuInterop => Some(&["thiserror", "tracing", "windows"]),
             Layer::Application => Some(&[
                 "async-trait",
                 "bytes",
@@ -241,8 +251,20 @@ mod tests {
             ),
             package("openrecord-tests", vec![dep("openrecord-capture")]),
             package("xtask", vec![dep("serde_json")]),
+            package(
+                "openrecord-gpu",
+                vec![
+                    dep("openrecord-media-core"),
+                    dep("thiserror"),
+                    dep("tracing"),
+                    dep("windows"),
+                ],
+            ),
         ]
     }
+
+    /// Index of `openrecord-gpu` in [`valid_workspace`].
+    const GPU: usize = 9;
 
     fn reasons(packages: &[Package]) -> Vec<String> {
         check(packages).iter().map(ToString::to_string).collect()
@@ -358,6 +380,7 @@ mod tests {
         for layer in [
             Layer::Domain,
             Layer::MediaCore,
+            Layer::GpuInterop,
             Layer::Application,
             Layer::Adapter,
             Layer::Ui,
@@ -365,6 +388,58 @@ mod tests {
             assert!(Layer::CompositionRoot.may_depend_on(layer));
         }
         assert!(!Layer::CompositionRoot.may_depend_on(Layer::Tooling));
+    }
+
+    #[test]
+    fn adapters_and_the_composition_root_may_use_gpu_interop() {
+        let mut workspace = valid_workspace();
+        workspace[3].dependencies.push(dep("openrecord-gpu"));
+        workspace[4].dependencies.push(dep("openrecord-gpu"));
+        workspace[6].dependencies.push(dep("openrecord-gpu"));
+        workspace[7].dependencies.push(dep("openrecord-gpu"));
+        assert_eq!(check(&workspace), Vec::<Violation>::new());
+    }
+
+    #[test]
+    fn inner_layers_and_the_ui_must_not_depend_on_gpu_interop() {
+        let mut workspace = valid_workspace();
+        for index in [0, 1, 2, 5] {
+            workspace[index].dependencies.push(dep("openrecord-gpu"));
+        }
+        assert_eq!(
+            reasons(&workspace),
+            vec![
+                "openrecord-application -> openrecord-gpu: Application must not depend on GpuInterop (ADR-0002)",
+                "openrecord-domain -> openrecord-gpu: Domain must not depend on GpuInterop (ADR-0002)",
+                "openrecord-media-core -> openrecord-gpu: MediaCore must not depend on GpuInterop (ADR-0002)",
+                "openrecord-ui -> openrecord-gpu: Ui must not depend on GpuInterop (ADR-0002)",
+            ]
+        );
+    }
+
+    #[test]
+    fn gpu_interop_may_only_depend_on_media_core() {
+        let mut workspace = valid_workspace();
+        workspace[GPU]
+            .dependencies
+            .push(dep("openrecord-application"));
+        workspace[GPU].dependencies.push(dep("openrecord-capture"));
+        assert_eq!(
+            reasons(&workspace),
+            vec![
+                "openrecord-gpu -> openrecord-application: GpuInterop must not depend on Application (ADR-0002)",
+                "openrecord-gpu -> openrecord-capture: GpuInterop must not depend on Adapter (ADR-0002)",
+            ]
+        );
+    }
+
+    #[test]
+    fn gpu_interop_third_party_dependencies_are_allow_listed() {
+        let mut workspace = valid_workspace();
+        workspace[GPU].dependencies.push(dep("wgpu"));
+        let found = reasons(&workspace);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].starts_with("openrecord-gpu -> wgpu: GpuInterop may only use"));
     }
 
     #[test]

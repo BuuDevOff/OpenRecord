@@ -1,0 +1,33 @@
+[package]
+name = "openrecord-gpu"
+description = "GPU interop shared by adapters: the Direct3D 11 device, context guard and texture pools (ADR-0017)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+openrecord-media-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Direct3D 11 and DXGI for the shared device, plus the WinRT Direct3D
+# device that Windows.Graphics.Capture frame pools are created from.
+windows = { workspace = true, features = [
+    "std",
+    "Foundation",
+    "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_WinRT_Direct3D11",
+] }
+
+[lints]
+workspace = true
