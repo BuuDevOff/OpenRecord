@@ -16,25 +16,31 @@ pub const VIOLET_200: u32 = 0x00DD_D6FE;
 
 /// Near-black violet, sampled from the logo background.
 pub const INK_950: u32 = 0x000B_0614;
-/// Slightly lifted near-black for dark surfaces.
-pub const INK_900: u32 = 0x0014_0C24;
-/// Dark violet-grey for raised dark surfaces.
-pub const INK_800: u32 = 0x0022_1A36;
 /// Muted text on dark glass.
 pub const INK_300: u32 = 0x00B9_B2CC;
-/// Faint text on dark glass.
-pub const INK_400: u32 = 0x008A_829E;
+/// Faint text on dark glass: 5:1 on a graphite panel, for captions.
+pub const INK_400: u32 = 0x00A9_A6B8;
 
-/// Frosted white base of the light theme.
-pub const SNOW_50: u32 = 0x00FA_F8FF;
+/// Graphite: the grey base of the dark glass, with a hint of violet.
+pub const GRAPHITE_900: u32 = 0x0024_2329;
+/// Lifted graphite for dark glass panels.
+pub const GRAPHITE_800: u32 = 0x002E_2D35;
+/// Raised graphite for dense dark surfaces and secondary buttons.
+pub const GRAPHITE_700: u32 = 0x003A_3842;
+/// Frost veil of the dark glass: a light grey that milks the backdrop.
+pub const FROST_DARK: u32 = 0x009C_9AA8;
+
+/// Light grey base of the light glass.
+pub const MIST_100: u32 = 0x00E7_E6ED;
+
 /// Slightly tinted white for raised light surfaces.
 pub const SNOW_100: u32 = 0x00F1_ECFB;
 /// Primary text on light glass.
 pub const SLATE_900: u32 = 0x0017_1224;
 /// Muted text on light glass.
 pub const SLATE_600: u32 = 0x004E_4762;
-/// Faint text on light glass.
-pub const SLATE_400: u32 = 0x0080_7996;
+/// Faint text on light glass: 5:1 on a white panel, for captions.
+pub const SLATE_400: u32 = 0x006E_6884;
 
 /// Plain white, for borders and text on the accent.
 pub const WHITE: u32 = 0x00FF_FFFF;

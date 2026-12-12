@@ -6,14 +6,14 @@
 //! window. Settings live in memory for now: persisting them belongs to the
 //! storage adapter, which does not exist yet.
 
-use gpui::{Hsla, Pixels, WindowBackgroundAppearance};
+use gpui::{Hsla, Pixels, Rgba, WindowBackgroundAppearance};
 
 use crate::tokens::{self, with_alpha};
 
 /// The two Glass themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ThemeKind {
-    /// Smoked black glass ("Darker").
+    /// Graphite glass ("Darker"): grey with a hint of violet.
     DarkGlass,
     /// Frosted white glass.
     LightGlass,
@@ -40,28 +40,25 @@ impl ThemeKind {
     }
 }
 
-/// How the desktop behind the window is treated. The OS draws the blur and
-/// fixes its radius, so this is a set of steps, not a continuous value.
+/// The material the OS blurs the backdrop with. The OS draws the blur at a
+/// radius it fixes; [`ThemeSettings::blur`] adds frosting on top.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BlurLevel {
-    /// Crisp see-through window.
-    None,
-    /// See-through with the content behind blurred (acrylic on Windows).
-    Frosted,
+pub enum BlurMaterial {
+    /// The content behind the window, blurred (acrylic on Windows).
+    Acrylic,
     /// Windows 11 Mica: tinted by the wallpaper only, not by the windows
-    /// behind. Falls back to [`BlurLevel::Frosted`] on other platforms.
+    /// behind. Falls back to [`BlurMaterial::Acrylic`] on other platforms.
     Mica,
 }
 
-impl BlurLevel {
-    /// Every level, from none to the strongest.
-    pub const ALL: [Self; 3] = [Self::None, Self::Frosted, Self::Mica];
+impl BlurMaterial {
+    /// Every material, in display order.
+    pub const ALL: [Self; 2] = [Self::Acrylic, Self::Mica];
 
     /// User-facing name.
     pub fn label(self) -> &'static str {
         match self {
-            Self::None => "None",
-            Self::Frosted => "Frosted",
+            Self::Acrylic => "Acrylic",
             Self::Mica => "Mica",
         }
     }
@@ -106,8 +103,12 @@ pub struct ThemeSettings {
     pub theme: ThemeKind,
     /// Opacity of the window background tint.
     pub window_opacity: Percent,
-    /// Backdrop treatment.
-    pub blur: BlurLevel,
+    /// Background blur intensity. 0 is a crisp see-through window; above
+    /// it the OS blurs the backdrop and a frost veil, denser as the value
+    /// grows, diffuses it further.
+    pub blur: Percent,
+    /// What the OS blurs the backdrop with.
+    pub material: BlurMaterial,
     /// Strength of the violet glow on active elements and the window edge.
     pub glow: Percent,
     /// Draw opaque surfaces instead of glass. Detecting the system
@@ -121,7 +122,8 @@ impl Default for ThemeSettings {
         Self {
             theme: ThemeKind::DarkGlass,
             window_opacity: Percent::new(70),
-            blur: BlurLevel::Frosted,
+            blur: Percent::new(60),
+            material: BlurMaterial::Acrylic,
             glow: Percent::new(45),
             opaque: false,
         }
@@ -131,6 +133,34 @@ impl Default for ThemeSettings {
 /// Panels that hold text never get thinner than this, whatever the window
 /// opacity, so text keeps its contrast (visual direction, Accessibility).
 pub const MIN_TEXT_PANEL_ALPHA: f32 = 0.45;
+
+/// Density of the frost veil at full blur intensity.
+pub const MAX_FROST_ALPHA: f32 = 0.45;
+
+/// `top` (alpha `top_alpha`) composited over `bottom` (alpha
+/// `bottom_alpha`), both 0xRRGGBB: the single color that looks the same
+/// over any backdrop.
+fn over(top: u32, top_alpha: f32, bottom: u32, bottom_alpha: f32) -> Hsla {
+    let channel =
+        |hex: u32, shift: u32| f32::from(u8::try_from((hex >> shift) & 0xFF).unwrap_or(0)) / 255.0;
+    let alpha = top_alpha + bottom_alpha * (1.0 - top_alpha);
+    let mix = |shift| {
+        if alpha <= f32::EPSILON {
+            0.0
+        } else {
+            (channel(top, shift) * top_alpha
+                + channel(bottom, shift) * bottom_alpha * (1.0 - top_alpha))
+                / alpha
+        }
+    };
+    Rgba {
+        r: mix(16),
+        g: mix(8),
+        b: mix(0),
+        a: alpha.clamp(0.0, 1.0),
+    }
+    .into()
+}
 
 impl ThemeSettings {
     /// Effective opacity of the window tint: 1 in opaque mode.
@@ -142,21 +172,33 @@ impl ThemeSettings {
         }
     }
 
+    /// Density of the frost veil: 0 without blur and in opaque mode.
+    pub fn frost_alpha(&self) -> f32 {
+        if self.opaque {
+            0.0
+        } else {
+            MAX_FROST_ALPHA * self.blur.fraction()
+        }
+    }
+
     /// The backdrop the window asks the OS for.
     pub fn background_appearance(&self) -> WindowBackgroundAppearance {
         if self.opaque {
             return WindowBackgroundAppearance::Opaque;
         }
-        match self.blur {
-            BlurLevel::None => WindowBackgroundAppearance::Transparent,
-            BlurLevel::Frosted => WindowBackgroundAppearance::Blurred,
-            BlurLevel::Mica => mica_appearance(),
+        if self.blur.get() == 0 {
+            return WindowBackgroundAppearance::Transparent;
+        }
+        match self.material {
+            BlurMaterial::Acrylic => WindowBackgroundAppearance::Blurred,
+            BlurMaterial::Mica => mica_appearance(),
         }
     }
 
     /// Colors resolved for the current settings.
     pub fn palette(&self) -> Palette {
         let opacity = self.effective_opacity();
+        let frost = self.frost_alpha();
         let panel = (opacity + 0.12).clamp(MIN_TEXT_PANEL_ALPHA, 1.0);
         let panel_strong = (panel + 0.15).min(1.0);
         let glow = self.glow.fraction();
@@ -173,9 +215,9 @@ impl ThemeSettings {
         };
         match self.theme {
             ThemeKind::DarkGlass => Palette {
-                window: with_alpha(tokens::INK_950, opacity),
-                panel: with_alpha(tokens::INK_900, panel),
-                panel_strong: with_alpha(tokens::INK_800, panel_strong),
+                window: over(tokens::FROST_DARK, frost, tokens::GRAPHITE_900, opacity),
+                panel: with_alpha(tokens::GRAPHITE_800, panel),
+                panel_strong: with_alpha(tokens::GRAPHITE_700, panel_strong),
                 border: with_alpha(tokens::WHITE, 0.10),
                 text: with_alpha(tokens::WHITE, 0.95),
                 text_muted: with_alpha(tokens::INK_300, 1.0),
@@ -185,7 +227,7 @@ impl ThemeSettings {
                 shared,
             },
             ThemeKind::LightGlass => Palette {
-                window: with_alpha(tokens::SNOW_50, opacity),
+                window: over(tokens::WHITE, frost, tokens::MIST_100, opacity),
                 panel: with_alpha(tokens::WHITE, panel),
                 panel_strong: with_alpha(tokens::SNOW_100, panel_strong),
                 border: with_alpha(tokens::WHITE, 0.70),
@@ -284,20 +326,25 @@ mod tests {
     }
 
     #[test]
-    fn blur_levels_map_to_window_backdrops() {
-        let with_blur = |blur| ThemeSettings {
-            blur,
+    fn blur_intensity_and_material_map_to_window_backdrops() {
+        let with = |blur, material| ThemeSettings {
+            blur: Percent::new(blur),
+            material,
             ..ThemeSettings::default()
         };
         assert_eq!(
-            with_blur(BlurLevel::None).background_appearance(),
+            with(0, BlurMaterial::Acrylic).background_appearance(),
             WindowBackgroundAppearance::Transparent
         );
         assert_eq!(
-            with_blur(BlurLevel::Frosted).background_appearance(),
+            with(0, BlurMaterial::Mica).background_appearance(),
+            WindowBackgroundAppearance::Transparent
+        );
+        assert_eq!(
+            with(5, BlurMaterial::Acrylic).background_appearance(),
             WindowBackgroundAppearance::Blurred
         );
-        let mica = with_blur(BlurLevel::Mica).background_appearance();
+        let mica = with(100, BlurMaterial::Mica).background_appearance();
         if cfg!(target_os = "windows") {
             assert_eq!(mica, WindowBackgroundAppearance::MicaBackdrop);
         } else {
@@ -306,11 +353,40 @@ mod tests {
     }
 
     #[test]
+    fn blur_intensity_thickens_the_frost_veil() {
+        let at = |blur| ThemeSettings {
+            blur: Percent::new(blur),
+            window_opacity: Percent::new(30),
+            ..ThemeSettings::default()
+        };
+        assert!(at(0).frost_alpha().abs() < f32::EPSILON);
+        assert!((at(100).frost_alpha() - MAX_FROST_ALPHA).abs() < 1e-6);
+        let mut last = 0.0;
+        for blur in [0, 25, 50, 75, 100] {
+            let window = at(blur).palette().window;
+            assert!(window.a >= last, "the veil only adds density");
+            last = window.a;
+        }
+        // 30 % tint under a 45 % veil: 1 - 0.7 × 0.55.
+        assert!((last - 0.615).abs() < 1e-4);
+        // The veil greys the dark glass: lighter, less saturated.
+        let (clear, frosted) = (at(0).palette().window, at(100).palette().window);
+        assert!(frosted.l > clear.l);
+        assert!(frosted.s <= clear.s);
+        let opaque = ThemeSettings {
+            opaque: true,
+            ..at(100)
+        };
+        assert!(opaque.frost_alpha().abs() < f32::EPSILON);
+    }
+
+    #[test]
     fn window_opacity_drives_the_window_tint() {
         for theme in ThemeKind::ALL {
             let settings = ThemeSettings {
                 theme,
                 window_opacity: Percent::new(30),
+                blur: Percent::new(0),
                 ..ThemeSettings::default()
             };
             assert!((settings.palette().window.a - 0.30).abs() < 1e-6);
@@ -318,9 +394,23 @@ mod tests {
     }
 
     #[test]
+    fn dark_glass_is_graphite_grey() {
+        let window = ThemeSettings {
+            blur: Percent::new(0),
+            ..ThemeSettings::default()
+        }
+        .palette()
+        .window;
+        // A grey with a hint of violet, not near-black.
+        assert!(window.l > 0.12 && window.l < 0.25, "lightness {}", window.l);
+        assert!(window.s < 0.15, "saturation {}", window.s);
+    }
+
+    #[test]
     fn text_panels_keep_a_minimum_density() {
         let clear = ThemeSettings {
             window_opacity: Percent::new(0),
+            blur: Percent::new(0),
             ..ThemeSettings::default()
         };
         let palette = clear.palette();

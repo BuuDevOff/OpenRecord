@@ -10,7 +10,9 @@ it must follow it or record why it cannot.
   through. Panels are slightly denser glass layers with thin light
   borders and rounded corners.
 - **Two themes**, each with an opaque fallback:
-  - **Dark Glass** (the "Darker" theme): smoked black glass.
+  - **Dark Glass** (the "Darker" theme): graphite glass, a grey with a
+    hint of violet (`#242329` base), not near-black; the owner asked for
+    a greyer background on 2026-12-12.
   - **Light Glass**: frosted white glass with dark text.
 - **Palette: black and violet**, from the logo. The brand accent is
   violet (`#7C3AED` to `#A78BFA`), used for the active tab, primary
@@ -24,7 +26,8 @@ it must follow it or record why it cannot.
 |---|---|---|
 | Theme | Dark Glass, Light Glass | the whole UI |
 | Window opacity | 0–100 % | alpha of the window background tint |
-| Background blur | levels, see below | the backdrop behind the window |
+| Background blur | 0–100 % | 0: crisp see-through; above 0: the system blur plus a frost veil that thickens with the value |
+| Blur material | Acrylic, Mica | what the system blurs: the windows behind (Acrylic) or the wallpaper only (Mica, Windows 11) |
 | Glow intensity | 0–100 % | the violet glow on active elements and the window edge |
 | Opaque fallback | on / off | used when transparency is unavailable or disabled |
 
@@ -36,10 +39,14 @@ GPUI 0.3 exposes the window backdrop as `WindowBackgroundAppearance`
 cannot set its radius.
 
 - **Windows 11.** `Transparent` gives a crisp see-through window;
-  `Blurred` gives the acrylic blur. Opacity is continuous through the
-  background tint. **Blur strength is fixed by Windows**, so the blur
-  setting is a set of steps mapped to the available materials
-  (none → `Transparent`, blurred → `Blurred`), not a continuous radius.
+  `Blurred` gives the acrylic blur; `MicaBackdrop` gives Mica. Opacity is
+  continuous through the background tint. **The blur radius is fixed by
+  Windows.** The blur setting is still continuous: 0 asks for
+  `Transparent`, anything above asks for the chosen material, and Open
+  Record composites a light grey frost veil (up to 45 % alpha) into the
+  window tint, so a higher value diffuses the backdrop further and makes
+  the glass greyer. The veil lowers the contrast of what shows through;
+  it does not change the system blur radius.
 - **macOS.** Translucent materials with a few system-defined blur
   strengths; steps map to those materials.
 - **Linux.** Depends on the compositor. Some (KDE Plasma, Hyprland) blur

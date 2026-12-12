@@ -20,5 +20,7 @@ mod tokens;
 mod views;
 
 pub use app::run;
-pub use theme::{BlurLevel, Palette, Percent, ThemeKind, ThemeSettings, MIN_TEXT_PANEL_ALPHA};
+pub use theme::{
+    BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings, MAX_FROST_ALPHA, MIN_TEXT_PANEL_ALPHA,
+};
 pub use views::{Shell, Tab};

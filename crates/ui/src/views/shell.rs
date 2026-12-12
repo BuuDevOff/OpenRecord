@@ -55,6 +55,7 @@ pub struct Shell {
     tab: Tab,
     pub(super) opacity_focus: FocusHandle,
     pub(super) glow_focus: FocusHandle,
+    pub(super) blur_focus: FocusHandle,
     logo: Arc<Image>,
 }
 
@@ -75,6 +76,7 @@ impl Shell {
             tab: Tab::Production,
             opacity_focus: cx.focus_handle(),
             glow_focus: cx.focus_handle(),
+            blur_focus: cx.focus_handle(),
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
         }
     }

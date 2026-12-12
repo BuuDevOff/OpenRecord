@@ -7,28 +7,12 @@ use gpui::{
 
 use super::shell::Shell;
 use crate::components::{glass_panel, section_header, segmented, slider, toggle, OnChange};
-use crate::theme::{BlurLevel, Palette, ThemeKind, ThemeSettings};
+use crate::theme::{BlurMaterial, Palette, ThemeKind, ThemeSettings};
 use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
 
 /// Render the Display tab.
 pub fn render(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) -> AnyElement {
     let settings = *shell.settings();
-
-    let on_opacity = Shell::settings_callback(cx, |settings, value| {
-        settings.window_opacity = value;
-    });
-    let on_glow = Shell::settings_callback(cx, |settings, value| settings.glow = value);
-    let on_blur: OnChange<usize> = Shell::settings_callback(cx, |settings, index: usize| {
-        settings.blur = BlurLevel::ALL[index];
-    });
-    let blur_labels: Vec<SharedString> = BlurLevel::ALL
-        .iter()
-        .map(|level| level.label().into())
-        .collect();
-    let blur_index = BlurLevel::ALL
-        .iter()
-        .position(|level| *level == settings.blur)
-        .unwrap_or_default();
 
     let mut cards = div().flex().gap(px(spacing::M));
     for kind in ThemeKind::ALL {
@@ -38,50 +22,6 @@ pub fn render(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) -> 
             },
         )));
     }
-
-    let glass = glass_panel(palette)
-        .child(section_header("GLASS", None, palette))
-        .child(setting_row(
-            "Window opacity",
-            "How much of the desktop shows through the window background.",
-            slider(
-                "opacity",
-                settings.window_opacity,
-                &shell.opacity_focus,
-                palette,
-                &on_opacity,
-            ),
-            palette,
-        ))
-        .child(setting_row(
-            "Background blur",
-            "Windows draws the blur and fixes its strength: None = crisp \
-             transparency, Frosted = acrylic blur of what is behind, Mica = \
-             wallpaper tint (Windows 11; Frosted elsewhere).",
-            segmented("blur", &blur_labels, blur_index, palette, &on_blur).into_any_element(),
-            palette,
-        ))
-        .child(setting_row(
-            "Glow intensity",
-            "Violet glow on active elements and the window edge.",
-            slider("glow", settings.glow, &shell.glow_focus, palette, &on_glow),
-            palette,
-        ))
-        .child(setting_row(
-            "Opaque mode",
-            "Solid surfaces instead of glass. Automatic detection of the system \
-             transparency setting is not wired yet.",
-            toggle("opaque", settings.opaque, palette)
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.update_settings(
-                        |settings| settings.opaque = !settings.opaque,
-                        window,
-                        cx,
-                    );
-                }))
-                .into_any_element(),
-            palette,
-        ));
 
     div()
         .size_full()
@@ -109,8 +49,87 @@ pub fn render(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) -> 
                 .child(section_header("THEME", None, palette))
                 .child(cards),
         )
-        .child(glass)
+        .child(glass_section(shell, palette, cx))
         .into_any_element()
+}
+
+/// The glass settings: opacity, blur, glow and the opaque fallback.
+fn glass_section(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) -> Div {
+    let settings = *shell.settings();
+    let on_opacity = Shell::settings_callback(cx, |settings, value| {
+        settings.window_opacity = value;
+    });
+    let on_glow = Shell::settings_callback(cx, |settings, value| settings.glow = value);
+    let on_blur = Shell::settings_callback(cx, |settings, value| settings.blur = value);
+    let on_material: OnChange<usize> = Shell::settings_callback(cx, |settings, index: usize| {
+        settings.material = BlurMaterial::ALL[index];
+    });
+    let material_labels: Vec<SharedString> = BlurMaterial::ALL
+        .iter()
+        .map(|material| material.label().into())
+        .collect();
+    let material_index = BlurMaterial::ALL
+        .iter()
+        .position(|material| *material == settings.material)
+        .unwrap_or_default();
+
+    glass_panel(palette)
+        .child(section_header("GLASS", None, palette))
+        .child(setting_row(
+            "Window opacity",
+            "How much of the desktop shows through the window background.",
+            slider(
+                "opacity",
+                settings.window_opacity,
+                &shell.opacity_focus,
+                palette,
+                &on_opacity,
+            ),
+            palette,
+        ))
+        .child(setting_row(
+            "Background blur",
+            "0 = crisp transparency. Above 0, the system blurs what is behind \
+             at a radius it fixes, and a frost veil that thickens with the \
+             value diffuses it further.",
+            slider("blur", settings.blur, &shell.blur_focus, palette, &on_blur),
+            palette,
+        ))
+        .child(setting_row(
+            "Blur material",
+            "Acrylic blurs the windows behind; Mica takes its tint from the \
+             wallpaper only (Windows 11; Acrylic elsewhere).",
+            segmented(
+                "material",
+                &material_labels,
+                material_index,
+                palette,
+                &on_material,
+            )
+            .into_any_element(),
+            palette,
+        ))
+        .child(setting_row(
+            "Glow intensity",
+            "Violet glow on active elements and the window edge.",
+            slider("glow", settings.glow, &shell.glow_focus, palette, &on_glow),
+            palette,
+        ))
+        .child(setting_row(
+            "Opaque mode",
+            "Solid surfaces instead of glass. Automatic detection of the system \
+             transparency setting is not wired yet.",
+            toggle("opaque", settings.opaque, palette)
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.update_settings(
+                        |settings| settings.opaque = !settings.opaque,
+                        window,
+                        cx,
+                    );
+                }))
+                .into_any_element(),
+            palette,
+        ))
 }
 
 fn setting_row(title: &str, description: &str, control: AnyElement, palette: &Palette) -> Div {
