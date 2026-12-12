@@ -114,27 +114,41 @@ impl<'a> Source<'a> {
         if width == 0 || height == 0 {
             return invalid("empty");
         }
-        let needed = match format {
-            PixelFormat::Bgra8 | PixelFormat::Rgba8 => {
-                if stride < width * 4 {
-                    return invalid("stride shorter than a row");
-                }
-                stride * (height - 1) + width * 4
-            }
-            PixelFormat::Nv12 => {
-                if stride < width.max(half(width) * 2) {
-                    return invalid("stride shorter than a row");
-                }
-                stride * height + stride * (half(height) - 1) + half(width) * 2
-            }
+        // Sizes are checked: absurd metadata must be refused, not overflow
+        // (a panic in debug builds, a wrapped and too small bound otherwise).
+        let (rows_fit, needed) = match format {
+            PixelFormat::Bgra8 | PixelFormat::Rgba8 => (
+                width.checked_mul(4).is_some_and(|row| stride >= row),
+                stride
+                    .checked_mul(height - 1)
+                    .and_then(|rows| rows.checked_add(width.checked_mul(4)?)),
+            ),
+            PixelFormat::Nv12 => (
+                stride >= width.max(half(width) * 2),
+                stride
+                    .checked_mul(height)
+                    .and_then(|luma| luma.checked_add(stride.checked_mul(half(height) - 1)?))
+                    .and_then(|rows| rows.checked_add(half(width) * 2)),
+            ),
             PixelFormat::I420 => {
                 let chroma_stride = half(stride);
-                if stride < width || chroma_stride < half(width) {
-                    return invalid("stride shorter than a row");
-                }
-                stride * height + chroma_stride * half(height) * 2 - chroma_stride + half(width)
+                (
+                    stride >= width && chroma_stride >= half(width),
+                    chroma_stride
+                        .checked_mul(half(height))
+                        .and_then(|plane| plane.checked_mul(2))
+                        .and_then(|chroma| chroma.checked_add(stride.checked_mul(height)?))
+                        .and_then(|all| all.checked_sub(chroma_stride))
+                        .and_then(|rows| rows.checked_add(half(width))),
+                )
             }
             other => return Err(ConvertError::Unsupported(*other)),
+        };
+        if !rows_fit {
+            return invalid("stride shorter than a row");
+        }
+        let Some(needed) = needed else {
+            return invalid("size out of range");
         };
         if data.len() < needed {
             return invalid("buffer too short");
@@ -747,6 +761,14 @@ mod tests {
             Source::new(&empty),
             Err(ConvertError::InvalidFrame(_))
         ));
+        // Metadata whose size overflows is refused, not computed.
+        for format in [PixelFormat::Nv12, PixelFormat::I420] {
+            let huge = cpu(format, 2, u32::MAX, u32::MAX, vec![0; 64]);
+            assert!(matches!(
+                Source::new(&huge),
+                Err(ConvertError::InvalidFrame(why)) if why.contains("out of range")
+            ));
+        }
         let p010 = cpu(PixelFormat::P010, 4, 4, 8, vec![0; 96]);
         assert_eq!(
             Source::new(&p010).unwrap_err(),
