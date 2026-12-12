@@ -55,10 +55,44 @@ pub fn platform_virtual_camera() -> Arc<dyn VirtualCameraPort> {
     }
     #[cfg(target_os = "macos")]
     {
-        Arc::new(openrecord_application::in_memory::UnavailableVirtualCamera::new(MACOS_REASON))
+        unsupported_virtual_camera(MACOS_REASON)
     }
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     {
-        Arc::new(openrecord_application::in_memory::UnavailableVirtualCamera::new(OTHER_OS_REASON))
+        unsupported_virtual_camera(OTHER_OS_REASON)
+    }
+}
+
+/// A camera that always reports `Unsupported` with `reason` (macOS and
+/// other systems). Compiled everywhere so that every platform checks it.
+#[must_use]
+pub fn unsupported_virtual_camera(reason: &str) -> Arc<dyn VirtualCameraPort> {
+    Arc::new(openrecord_application::in_memory::UnavailableVirtualCamera::new(reason))
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
+
+    use super::*;
+
+    #[test]
+    fn macos_and_other_systems_report_unsupported_and_refuse_to_start() {
+        for reason in [MACOS_REASON, OTHER_OS_REASON] {
+            let camera = unsupported_virtual_camera(reason);
+            assert_eq!(
+                camera.status(),
+                VirtualCameraStatus::Unsupported {
+                    reason: reason.into()
+                }
+            );
+            assert!(camera.start().is_err());
+            assert_eq!(
+                camera.status(),
+                VirtualCameraStatus::Unsupported {
+                    reason: reason.into()
+                }
+            );
+        }
     }
 }
