@@ -131,7 +131,8 @@ fn trun_samples(trun: &[u8]) -> Result<(u64, Option<u64>), ScanError> {
         .count();
     let mut duration = 0;
     for _ in 0..count {
-        duration += u64::from(u32_at(trun, at).ok_or_else(malformed)?);
+        duration =
+            u64::saturating_add(duration, u64::from(u32_at(trun, at).ok_or_else(malformed)?));
         at += per_sample;
     }
     Ok((u64::from(count), Some(duration)))
@@ -147,19 +148,24 @@ fn moof_contents(moof: &[u8]) -> Result<(u64, Option<u64>), ScanError> {
             0 => u32_at(tfdt.payload, 4).map(u64::from),
             _ => u64_at(tfdt.payload, 4),
         });
-        let mut duration = Some(0);
+        let mut duration = Some(0_u64);
         for trun in children(traf.payload).filter(|child| &child.kind == b"trun") {
             let (count, run) = trun_samples(trun.payload)?;
-            samples += count;
-            duration = duration.zip(run).map(|(total, run)| total + run);
+            samples = u64::saturating_add(samples, count);
+            duration = duration
+                .zip(run)
+                .map(|(total, run)| total.saturating_add(run));
         }
-        end = end.or(base.zip(duration).map(|(base, duration)| base + duration));
+        end = end.or(base
+            .zip(duration)
+            .map(|(base, duration)| base.saturating_add(duration)));
     }
     Ok((samples, end))
 }
 
 /// Find the readable prefix of a fragmented MP4 that may have been cut at
-/// any byte.
+/// any byte. Never panics, whatever the input; counts saturate on
+/// corrupt sizes.
 pub fn scan_fragmented_mp4(data: &[u8]) -> Result<FragmentScan, ScanError> {
     let ftyp = box_at(data, 0).filter(|b| &b.kind == b"ftyp");
     let moov = ftyp
@@ -180,7 +186,7 @@ pub fn scan_fragmented_mp4(data: &[u8]) -> Result<FragmentScan, ScanError> {
             break;
         };
         let (samples, end) = moof_contents(moof.payload)?;
-        scan.samples += samples;
+        scan.samples = scan.samples.saturating_add(samples);
         scan.fragments += 1;
         scan.readable_len = mdat.end as u64;
         scan.duration = timescale.zip(end).map(|(timescale, end)| {
