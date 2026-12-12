@@ -15,9 +15,10 @@
 //! - CPU submit: wall time of `convert` or `compose` on the calling thread
 //!   (views, constants, draws, flush), before any wait.
 //!
-//! A sustained run then submits 300 frames back to back without waiting
-//! and reports wall time per frame. The CPU compositors run a few frames
-//! of the same work for comparison.
+//! A sustained run then submits 300 frames back to back without waiting,
+//! reads the last one back (which waits until the GPU has run every frame)
+//! and reports wall time per frame, readback included. The CPU compositors
+//! run a few frames of the same work for comparison.
 
 #![cfg(windows)]
 
@@ -29,7 +30,8 @@ use openrecord_compositor::{
     CpuConverter, CpuSceneCompositor, Crop, D3d11Compositor, GpuPassTimes, Layer, Rect, Scene,
 };
 use openrecord_gpu::d3d11::{
-    compile_compositor_shaders, upload_image, AdapterPreference, D3d11Device,
+    compile_compositor_shaders, read_texture, upload_image, AdapterPreference, D3d11Device,
+    PooledTexture,
 };
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
@@ -207,15 +209,28 @@ fn measure(
     println!("{label}: GPU convert   {}", Summary::of(convert));
     println!("{label}: CPU submit    {}", Summary::of(submit));
 
+    let device = Arc::clone(compositor.device());
     let started = Instant::now();
+    let mut last = None;
     for _ in 0..FRAMES {
-        drop(render(compositor));
+        last = Some(render(compositor));
     }
-    drop(compositor.gpu_times(true).expect("drain"));
+    // The timing queries may have skipped the last frames (every slot
+    // busy), so waiting on them proves nothing. Mapping a copy of the last
+    // frame waits until the GPU has run every command before it.
+    let Some(VideoFrame::Gpu { handle, .. }) = &last else {
+        panic!("GPU frame expected");
+    };
+    let texture = PooledTexture::from_handle(handle, &device).expect("texture of device");
+    let read_started = Instant::now();
+    drop(read_texture(&device.lock_context(), texture.texture()).expect("readback"));
+    let readback = read_started.elapsed();
     let elapsed = started.elapsed();
+    drop(last);
+    drop(compositor.gpu_times(true).expect("drain"));
     println!(
-        "{label}: sustained {FRAMES} frames back to back in {elapsed:?}, {:?} per frame \
-         (output pool {:?})",
+        "{label}: sustained {FRAMES} frames back to back in {elapsed:?}, {:?} per frame, \
+         final readback {readback:?} included (output pool {:?})",
         elapsed / u32::try_from(FRAMES).unwrap_or(1),
         compositor.output_stats()
     );
