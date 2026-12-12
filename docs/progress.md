@@ -128,9 +128,10 @@ recording pipeline yet.
   - Not checked at 720p, 1440p, 4K or other DPI scales.
 - Commit / PR: `8e6f5d9`, `c4fb6ba`, `19d278f`, `2a63dfc`, merged into
   `main` after review (no attribution in the commits; every screenshot
-  checked to show only the app and the test backdrop). From the merge
-  on, CI builds and tests the UI on Linux and macOS too; that proves
-  compilation, not rendering.
+  checked to show only the app and the test backdrop). CI on the merge
+  commit `3d1b517` is green on Windows, Linux and macOS and cargo-deny:
+  the UI builds and its tests pass there, which proves compilation, not
+  rendering.
 
 ### 2026-12-12 — ADR-0011 CPU frame converter and the recording use case
 
@@ -160,7 +161,9 @@ recording pipeline yet.
 - Platforms verified / not verified: Windows locally; ffprobe is not
   installed locally, so the decode check runs on the Linux CI runner
   only. CI on `a3f896e`: green on all three OS and cargo-deny, the
-  pipeline file decoded under the ffprobe requirement.
+  pipeline file decoded under the ffprobe requirement. CI on `3d1b517`
+  (which contains the fixes): green, including the BT.709 / limited-range
+  assertions on ffprobe's report for both test files.
 - Known limitations / blockers: one source, video only; CPU conversion on
   the encode thread; variable frame rate with WGC (no canvas clock yet);
   pause/resume is in the domain but not yet in the pipeline.

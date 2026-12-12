@@ -113,8 +113,9 @@ capture backend ──frames (bounded, drop newest)──▶ encode thread
   and 2 s. A second test records no frame: `Stopped`, an empty file.
 - CI run on commit `a3f896e`: green on Windows, Linux and macOS; on
   Ubuntu, with ffprobe required, the assertions on its report pass (all
-  60 frames decoded, 160×90, 2 s). The BT.709 / limited-range assertions
-  run from the next commit on.
+  60 frames decoded, 160×90, 2 s). From commit `3d1b517` on, the same
+  job also asserts that ffprobe reads BT.709 primaries, transfer and
+  matrix and limited range; it passes.
 - A capture fixture test checks that `stop` ends the frame stream after
   the queued frames even while the producer side is still alive.
 
