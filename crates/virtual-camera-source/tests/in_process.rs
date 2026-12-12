@@ -86,7 +86,8 @@ type ShutdownFn = unsafe extern "system" fn() -> HRESULT;
 /// changed over releases (`target/<profile>/deps` before, a per-unit
 /// `out` directory now), so every known place under this profile is
 /// searched and the newest copy wins: Cargo rebuilds the library before
-/// running its tests. `OPENRECORD_CAMERA_SOURCE_DLL` overrides the search.
+/// running its tests. `OPENRECORD_CAMERA_SOURCE_DLL`, an absolute path,
+/// overrides the search (tests run from the crate directory).
 fn dll_path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("OPENRECORD_CAMERA_SOURCE_DLL") {
         return Some(PathBuf::from(path));
@@ -637,6 +638,23 @@ fn the_media_source_runs_in_process() {
             "{format:?}"
         );
         assert!(sample_bytes(&sample) == frame, "{format:?}");
+        drop(sample);
+
+        // Pacing at this format's rate: 8 queued requests are answered
+        // one frame interval apart on average.
+        for _ in 0..8 {
+            unsafe { stream.RequestSample(None) }.unwrap();
+        }
+        let times: Vec<i64> = (0..8)
+            .map(|_| unsafe { next_sample(&stream_events).GetSampleTime() }.unwrap())
+            .collect();
+        let spacing = (times[7] - times[0]) / 7;
+        let interval = format.frame_interval().unwrap() as i64;
+        println!("{format:?}: average spacing {spacing} x 100 ns (interval {interval})");
+        assert!(
+            (spacing - interval).abs() <= interval / 4,
+            "{format:?}: spacing {spacing}, interval {interval}"
+        );
     }
     println!(
         "all {} formats delivered the published frame",
