@@ -25,6 +25,7 @@
 //!
 //! Every error and every cancellation removes the files of steps 4 and 5.
 
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -35,7 +36,9 @@ use openrecord_application::ports::recovery::{
 };
 
 use crate::journal::sync_parent;
-use crate::naming::{output_name, output_of, partial_name, partial_of, MAX_OUTPUTS};
+use crate::naming::{
+    media_of_journal, output_name, output_of, partial_name, partial_of, MAX_OUTPUTS,
+};
 use crate::space::SpaceProbe;
 use crate::walk::{walk, Keep, Stop, WalkLimits, WalkOutcome};
 
@@ -271,23 +274,31 @@ pub(crate) fn holds_exactly(
 
 /// Remove the unfinished files an interrupted repair of `media_name` left
 /// in `directory`: every `.orpartial` of one of its copies, and every copy
-/// that is empty. The directory is listed again: the scan's list may be
-/// stale, and an empty copy then may hold data now.
+/// that is empty. A file with a journal of its own is a recording, named
+/// like a copy or not, and is never removed. The directory is listed
+/// again: the scan's list may be stale, and an empty copy then may hold
+/// data now.
 fn remove_leftovers(directory: &Path, media_name: &str) -> Result<Vec<PathBuf>, RecoveryError> {
     let entries = fs::read_dir(directory).map_err(|error| RecoveryError::io(directory, &error))?;
-    let mut names: Vec<String> = entries
+    let names: BTreeSet<String> = entries
         .filter_map(Result::ok)
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| entry.file_name().into_string().ok())
         .collect();
-    names.sort();
+    let journaled: BTreeSet<&str> = names
+        .iter()
+        .filter_map(|name| media_of_journal(name))
+        .collect();
     let of_media = |name: &str| output_of(name).is_some_and(|(source, _)| source == media_name);
     let mut removed = Vec::new();
-    for name in names {
-        let path = directory.join(&name);
-        let len = if partial_of(&name).is_some_and(of_media) {
+    for name in &names {
+        if journaled.contains(name.as_str()) {
+            continue;
+        }
+        let path = directory.join(name);
+        let len = if partial_of(name).is_some_and(of_media) {
             None
-        } else if of_media(&name) {
+        } else if of_media(name) {
             Some(0)
         } else {
             continue;
@@ -461,6 +472,31 @@ mod tests {
                 "other.recovered.mp4.orpartial"
             ]
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_empty_file_with_its_own_journal_is_a_recording_and_is_kept() {
+        let dir = dir("journaled");
+        // A recording named like a copy that crashed before its first
+        // write, and an unfinished copy that somehow has a journal.
+        let files: [(&str, &[u8]); 5] = [
+            ("clip.mp4", b"recording"),
+            ("clip.recovered.mp4", b""),
+            ("clip.recovered.mp4.orjournal", b"journal"),
+            ("clip.recovered-2.mp4.orpartial", b"unfinished"),
+            ("clip.recovered-2.mp4.orpartial.orjournal", b"journal"),
+        ];
+        for (name, data) in files {
+            fs::write(dir.join(name), data).unwrap();
+        }
+        assert_eq!(
+            remove_leftovers(&dir, "clip.mp4").unwrap(),
+            Vec::<PathBuf>::new()
+        );
+        for (name, data) in files {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), data, "{name}");
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 
