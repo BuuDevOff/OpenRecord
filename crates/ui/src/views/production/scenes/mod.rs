@@ -369,8 +369,14 @@ impl ScenesRail {
 
     fn select_scene(&mut self, scene: SceneId, cx: &mut Context<'_, Self>) {
         self.pane = Pane::Scenes;
+        // Choosing a scene changes no scene. A notice about the scenes
+        // stays: the click that picks a scene is often the one that
+        // closed a refused rename, and its reason must still be read.
+        let kept = self.notice.take().filter(|(pane, _)| *pane == Pane::Scenes);
         let result = self.service().set_active(scene);
-        self.apply(result, cx);
+        if self.apply(result, cx).is_some() {
+            self.notice = kept;
+        }
     }
 
     fn add_scene(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
