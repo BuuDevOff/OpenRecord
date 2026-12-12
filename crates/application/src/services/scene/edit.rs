@@ -1,0 +1,307 @@
+//! Primitive edits with exact inverses (ADR-0026).
+//!
+//! Every change to a scene collection is one [`Edit`]. Applying an edit
+//! returns its inverse, which holds the values the edit replaced, never a
+//! difference, so undoing restores the collection exactly and the inverse
+//! of an inverse redoes the edit with the same identifiers. Intents
+//! (remove a scene, group items, import a file) compose primitives in a
+//! [`Edit::Batch`].
+
+use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
+use openrecord_domain::scene::{Scene, SceneCollection, SceneError, SceneItem, Transform};
+use openrecord_domain::source::{Source, SourceKind};
+
+/// One change to a scene collection.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    /// Insert a scene at a position of the scene list.
+    InsertScene {
+        /// Position, counted before the insertion.
+        index: usize,
+        /// The scene, with its items.
+        scene: Scene,
+    },
+    /// Remove a scene that no item places.
+    RemoveScene {
+        /// The scene.
+        scene: SceneId,
+    },
+    /// Move a scene in the scene list.
+    MoveScene {
+        /// The scene.
+        scene: SceneId,
+        /// New position, counted after the scene was taken out.
+        to: usize,
+    },
+    /// Rename a scene.
+    RenameScene {
+        /// The scene.
+        scene: SceneId,
+        /// The new name; trimmed when applied.
+        name: String,
+    },
+    /// Insert a source at a position of the source list.
+    InsertSource {
+        /// Position, counted before the insertion.
+        index: usize,
+        /// The source.
+        source: Source,
+    },
+    /// Remove a source that no item places.
+    RemoveSource {
+        /// The source.
+        source: SourceId,
+    },
+    /// Rename a source.
+    RenameSource {
+        /// The source.
+        source: SourceId,
+        /// The new name; trimmed when applied.
+        name: String,
+    },
+    /// Replace the settings of a source, keeping its kind.
+    SetSourceKind {
+        /// The source.
+        source: SourceId,
+        /// The new settings.
+        kind: SourceKind,
+    },
+    /// Replace every item of a scene.
+    ReplaceItems {
+        /// The scene.
+        scene: SceneId,
+        /// The new items, back to front.
+        items: Vec<SceneItem>,
+    },
+    /// Name an item, or clear its name.
+    SetItemName {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// The new name; trimmed when applied.
+        name: Option<String>,
+    },
+    /// Show or hide an item.
+    SetItemVisible {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// Whether it is drawn.
+        visible: bool,
+    },
+    /// Lock or unlock an item.
+    SetItemLocked {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// Whether it is locked.
+        locked: bool,
+    },
+    /// Replace the transform of an item. Applies to locked items too: the
+    /// lock is enforced on user intents, never on inverses.
+    SetItemTransform {
+        /// The scene holding the item.
+        scene: SceneId,
+        /// The item.
+        item: SceneItemId,
+        /// The new transform.
+        transform: Transform,
+    },
+    /// Several edits applied in order, all or none.
+    Batch(Vec<Edit>),
+}
+
+impl Edit {
+    /// Apply the edit to `collection` and return its inverse. On error the
+    /// collection is unchanged, batches included.
+    pub fn apply(self, collection: &mut SceneCollection) -> Result<Self, SceneError> {
+        Ok(match self {
+            Self::InsertScene { index, scene } => {
+                let id = scene.id;
+                collection.insert_scene(index, scene)?;
+                Self::RemoveScene { scene: id }
+            }
+            Self::RemoveScene { scene } => {
+                let (index, scene) = collection.remove_scene(scene)?;
+                Self::InsertScene { index, scene }
+            }
+            Self::MoveScene { scene, to } => {
+                let from = collection.move_scene(scene, to)?;
+                Self::MoveScene { scene, to: from }
+            }
+            Self::RenameScene { scene, name } => {
+                let name = collection.rename_scene(scene, &name)?;
+                Self::RenameScene { scene, name }
+            }
+            Self::InsertSource { index, source } => {
+                let id = source.id;
+                collection.insert_source(index, source)?;
+                Self::RemoveSource { source: id }
+            }
+            Self::RemoveSource { source } => {
+                let (index, source) = collection.remove_source(source)?;
+                Self::InsertSource { index, source }
+            }
+            Self::RenameSource { source, name } => {
+                let name = collection.rename_source(source, &name)?;
+                Self::RenameSource { source, name }
+            }
+            Self::SetSourceKind { source, kind } => {
+                let kind = collection.set_source_kind(source, kind)?;
+                Self::SetSourceKind { source, kind }
+            }
+            Self::ReplaceItems { scene, items } => {
+                let items = collection.replace_items(scene, items)?;
+                Self::ReplaceItems { scene, items }
+            }
+            Self::SetItemName { scene, item, name } => {
+                let name = collection.set_item_name(scene, item, name.as_deref())?;
+                Self::SetItemName { scene, item, name }
+            }
+            Self::SetItemVisible {
+                scene,
+                item,
+                visible,
+            } => {
+                let visible = collection.set_item_visible(scene, item, visible)?;
+                Self::SetItemVisible {
+                    scene,
+                    item,
+                    visible,
+                }
+            }
+            Self::SetItemLocked {
+                scene,
+                item,
+                locked,
+            } => {
+                let locked = collection.set_item_locked(scene, item, locked)?;
+                Self::SetItemLocked {
+                    scene,
+                    item,
+                    locked,
+                }
+            }
+            Self::SetItemTransform {
+                scene,
+                item,
+                transform,
+            } => {
+                let transform = collection.set_item_transform(scene, item, transform)?;
+                Self::SetItemTransform {
+                    scene,
+                    item,
+                    transform,
+                }
+            }
+            Self::Batch(edits) => {
+                let mut work = collection.clone();
+                let mut inverses = Vec::with_capacity(edits.len());
+                for edit in edits {
+                    inverses.push(edit.apply(&mut work)?);
+                }
+                inverses.reverse();
+                *collection = work;
+                Self::Batch(inverses)
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::scene::{ItemContent, Vec2};
+    use openrecord_domain::source::SourceKindTag;
+
+    use super::*;
+
+    fn collection() -> SceneCollection {
+        let mut locked = SceneItem::new(
+            SceneItemId::from_raw(3),
+            ItemContent::Source(SourceId::from_raw(1)),
+        );
+        locked.locked = true;
+        SceneCollection::from_parts(
+            "Show".into(),
+            vec![Source::new(
+                SourceId::from_raw(1),
+                "Color",
+                SourceKindTag::Color.default_kind(),
+            )],
+            vec![Scene {
+                id: SceneId::from_raw(2),
+                name: "Main".into(),
+                items: vec![locked],
+            }],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_transform_edit_applies_to_a_locked_item() {
+        let mut collection = collection();
+        let original = collection.clone();
+        let edit = Edit::SetItemTransform {
+            scene: SceneId::from_raw(2),
+            item: SceneItemId::from_raw(3),
+            transform: Transform {
+                position: Vec2::new(4.0, 5.0),
+                ..Transform::IDENTITY
+            },
+        };
+        let inverse = edit.clone().apply(&mut collection).unwrap();
+        assert_ne!(collection, original);
+        let redo = inverse.apply(&mut collection).unwrap();
+        assert_eq!(collection, original);
+        assert_eq!(redo, edit);
+    }
+
+    #[test]
+    fn a_failing_batch_changes_nothing() {
+        let mut collection = collection();
+        let original = collection.clone();
+        let batch = Edit::Batch(vec![
+            Edit::RenameScene {
+                scene: SceneId::from_raw(2),
+                name: "Renamed".into(),
+            },
+            Edit::RemoveSource {
+                source: SourceId::from_raw(1),
+            },
+        ]);
+        assert_eq!(batch.apply(&mut collection), Err(SceneError::SourceInUse));
+        assert_eq!(collection, original);
+    }
+
+    #[test]
+    fn a_batch_inverse_runs_backwards() {
+        let mut collection = collection();
+        let original = collection.clone();
+        let batch = Edit::Batch(vec![
+            Edit::ReplaceItems {
+                scene: SceneId::from_raw(2),
+                items: Vec::new(),
+            },
+            Edit::RemoveSource {
+                source: SourceId::from_raw(1),
+            },
+            Edit::RenameScene {
+                scene: SceneId::from_raw(2),
+                name: " Empty ".into(),
+            },
+        ]);
+        let inverse = batch.apply(&mut collection).unwrap();
+        assert_eq!(collection.sources(), Vec::<Source>::new());
+        assert_eq!(collection.scenes()[0].name, "Empty");
+        let Edit::Batch(steps) = &inverse else {
+            panic!("the inverse of a batch is a batch");
+        };
+        assert!(matches!(steps[0], Edit::RenameScene { .. }));
+        assert!(matches!(steps[2], Edit::ReplaceItems { .. }));
+        inverse.apply(&mut collection).unwrap();
+        assert_eq!(collection, original);
+    }
+}
