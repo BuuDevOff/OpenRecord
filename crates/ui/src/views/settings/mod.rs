@@ -10,8 +10,13 @@
 //! views open a category with [`SettingsView::select`].
 
 mod category;
+// The page that uses it comes in the next commit.
+#[allow(dead_code)]
+mod destinations;
 mod page;
 mod rail;
+#[cfg(test)]
+mod test_catalog;
 
 use std::rc::Rc;
 
