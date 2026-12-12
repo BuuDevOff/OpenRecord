@@ -97,20 +97,34 @@ sliders, switches and buttons.
 
 ## Settings
 
-Added on 2026-12-12 with the Settings pages (`TASK.md` 11.7). These
-sizes come from the code; they have not been checked on screen yet.
+Added on 2026-12-12 with the Settings pages (`TASK.md` 11.7), then
+checked on screen the same day: PrintWindow captures of a debug build on
+Windows 11 at 100 % scale, in a 1440 × 900 window, measured pixel by
+pixel. Translucent glass was captured over black, so colours over glass
+are the opaque fallback's or close to it. Other scales, macOS and Linux
+are not checked.
 
-- **Rail and page.** A 208 px glass rail of 32 px category rows on the
-  left; the selected row is raised and carries a 2 px vertical violet
-  streak, the active tab's underline turned upright. The page column is
-  at most 720 px wide, scrolls on its own, and starts with a 20 px
-  semibold title and a one-line summary in muted text.
+- **Rail and page.** A 208 px glass rail of 32 px category rows, 2 px
+  apart, on the left, 16 px from the page; the selected row is filled
+  with `Palette::selected` and carries a 2 px vertical violet streak, the
+  active tab's underline turned upright. The page column is at most
+  720 px wide, scrolls on its own, and starts with a 20 px semibold title
+  and a one-line summary in muted text. The scroller reaches 3 px past
+  the column on every side and pads it back, so a focus ring at its edge
+  is never cut; while scrolling, its clip edge sits 3 px above the
+  rail's top.
+- **Selection.** `Palette::selected` is violet 600 at 22 % in both
+  themes, as in Production's scene list: raised white glass vanished on
+  the white Light Glass panel (#FEFDFF on #FFFFFF). Text on it is `text`
+  or `text_muted`: faint text drops to 3.8:1 on it in Light Glass, so a
+  selected row's caption turns muted (6.3:1 light, 5.7:1 dark, measured).
 - **Fields.** A caption label (11 px, medium, muted), the control, then
   one line of help in faint text, which an error replaces in the error
   colour so the field keeps its height. Text fields are sunken wells as
-  high as a button (34 px) with a steady 2 px violet caret and the violet
-  focus ring and glow of the other controls; an invalid field gets an
-  error-coloured border.
+  high as a button (34 px) with a steady 2 px violet caret; focused, the
+  border takes `Palette::focus_ring` and the glow, 5.3:1 or more against
+  the panel in both themes (it was 2.3:1 with the translucent accent
+  edge). An invalid field gets an error-coloured border.
 - **Error colour.** `Palette::error_text`: `#F87171` on Dark Glass
   (5.4:1 on the graphite panel) and `#B91C1C` on Light Glass (6.5:1 on
   white), because the meter red reaches only 2.8:1 on white. Red stays a
@@ -123,9 +137,11 @@ sizes come from the code; they have not been checked on screen yet.
 - **Destinations.** 56 px rows with a 32 px platform badge, the channel,
   one caption line (platform, protocol, server, cut with an ellipsis), an
   on/off switch, Edit and Remove. Removing asks inline, under the row,
-  with Keep first. Adding is two steps: a grid of 224 × 72 px platform
-  tiles (40 px badge, 8 px gaps, three across the widest page) with a
-  search field and a category filter, then a form at most 560 px wide.
+  with Keep first, on the selection fill. Adding is two steps: a grid of
+  226 × 72 px platform tiles (40 px badge, 8 px gaps, three filling the
+  widest page's panel edge to edge) with a search field and a category
+  filter, then a form at most 560 px wide, whose header is as wide as the
+  form so "Back to platforms" lines up with the panel's right edge.
   Platforms that only offer sign-in are dimmed; the custom server is
   always the last tile.
 - **No pretend controls.** Accounts lists the platforms that offer
@@ -134,8 +150,18 @@ sizes come from the code; they have not been checked on screen yet.
   settings yet say what is true of this build and what will come, with
   no control that would do nothing.
 - **Keyboard.** Tab and Shift+Tab move between the controls of the tab;
-  focused buttons, tiles and rows show a violet border and take Enter
-  and Space; Escape leaves the picker, the form or a removal question.
+  Escape leaves the picker, the form or a removal question. Buttons,
+  switches, tiles and rows take Enter and Space. The protocol choice and
+  the category filter are one Tab stop each, moved with the arrow keys
+  like a radio group; the rail moves with Up and Down.
+- **Focus ring.** When the keyboard moved focus, the control gets a 2 px
+  ring in `Palette::focus_ring`, 1 px outside its border and concentric
+  with its corners: violet 400 on Dark Glass (6.0:1 on the window),
+  violet 600 on Light Glass (4.5:1 on the window, 5.7:1 on white). A
+  violet border alone was not enough: on the primary button the focused
+  border moved from #936AF1 to #A78BFA, 1.4:1. The ring is an element
+  drawn over the control, not a spread shadow, which showed through the
+  translucent rail. Mouse focus draws no ring, as with `:focus-visible`.
 
 ## Accessibility
 
