@@ -13,6 +13,33 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- GPU recording path on Windows (ADR-0017, ADR-0018), verified on an
+  NVIDIA RTX 3090 Ti only:
+  - `openrecord-gpu`, a new GpuInterop layer: one shared Direct3D 11
+    device per pipeline, a context guard that holds a mutex and
+    `ID3D11Multithread`, texture pools, readback, GPU timers.
+  - Windows.Graphics.Capture can deliver frames as pooled Direct3D 11
+    textures instead of copying them to the CPU.
+  - A Direct3D 11 compositor (`D3d11Compositor`) that fits sources onto
+    an NV12 canvas, and a layer scene model with a CPU reference
+    compositor. GPU and CPU output match within the stated tolerance.
+  - `openrecord-nvenc`: H.264 and HEVC through NVENC, loading
+    `nvEncodeAPI64.dll` from System32 at run time (driver 570 or newer),
+    reading the compositor's textures. The NVENC 13.0 structures are
+    transcribed from the MIT crate `nvenc` 0.1.0 and checked against
+    `nvidia-video-codec-sdk` 0.4.0. A live smoke test guards them with
+    canary bytes.
+  - Fragmented MP4 gains H.264 (`avc1`/`avcC`) and HEVC (`hvc1`/`hvcC`)
+    tracks, with an edit list when B-frames delay presentation.
+  - Live 1080p60 screen recordings: both NVENC codecs keep 60 fps with
+    no dropped frame, under 10 ms encode latency at p95 and 1 to 4 % of
+    one CPU core; rav1e at that size encodes under 4 fps
+    (`docs/benchmarks.md`). The desktop app does not use the GPU path
+    yet.
+  - Media Foundation decodes NVENC files with and without B-frames,
+    every picture in place. Committed 10-frame H.264 and HEVC clips are
+    for ffprobe on the Linux CI runner (first CI run pending).
+
 - Native GPUI application shell with the black and violet Glass UI: Dark
   Glass and Light Glass themes with opaque fallbacks; live window
   opacity, background blur (None, Frosted, Mica) and glow settings;
@@ -136,6 +163,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- `FrameConverter` and `VideoEncoder` declare the frame storage they
+  produce and accept, and `Recording::start` refuses a plan whose
+  converter and encoder disagree.
 - rav1e in `ZeroLatency` mode uses a one-frame lookahead: 4 frames of
   encoder delay instead of 13.
 - Muxing port: sinks must support `sync_data`, writers report checkpoints;

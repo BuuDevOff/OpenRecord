@@ -48,6 +48,8 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 2.1e Encoder integration (concrete hardware and software backends).
     - [x] 2.1e.1 Software AV1 backend with rav1e (ADR-0009).
     - [ ] 2.1e.2 Hardware backends (Media Foundation, NVENC, AMF, Quick Sync, VA-API, VideoToolbox).
+      - [x] 2.1e.2a NVENC H.264 and HEVC on Windows, reading the compositor's Direct3D 11 textures (ADR-0018). Live smoke gate with canary bytes, Media Foundation decode of 1080p clips with and without B-frames, 1080p60 screen recordings at 60 fps with 0 drops (`docs/benchmarks.md`). RTX 3090 Ti only.
+      - [ ] 2.1e.2b Media Foundation, AMF, Quick Sync, VA-API and VideoToolbox backends.
   - [ ] 2.1f Audio backend.
   - [ ] 2.1g Storage.
   - [ ] 2.1h Plugin ABI.
@@ -108,6 +110,8 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement shared GPU textures and native interop (D3D, DMA-BUF, IOSurface/Metal as applicable); measure copies and use bounded CPU fallback.
   - [x] 4.6a Windows bounded CPU fallback with measured copy cost: 5.5 ms mean per 3440×1440 frame in release (ADR-0008).
   - [ ] 4.6b Zero-copy GPU texture interop (D3D11 shared textures, DMA-BUF, IOSurface/Metal).
+    - [x] 4.6b.1 Windows: one shared Direct3D 11 device with a context guard, texture pools, GPU capture delivery, the Direct3D 11 compositor and NVENC reading the same textures; no frame is copied to the CPU (ADR-0017, ADR-0018). 1080p60 recordings measured (`docs/benchmarks.md`).
+    - [ ] 4.6b.2 Linux DMA-BUF and macOS IOSurface/Metal.
 - [ ] Implement GPU compositor: transforms, crop, scale, rotation, opacity, blend, masks, chroma key, color correction and filtering.
 - [ ] Implement SDR/HDR negotiation, color spaces, transfer functions, tone mapping and pixel format conversion (NV12/P010 etc.).
   - [x] 4.8a CPU BGRA/RGBA to I420/NV12 conversion, BT.709/BT.601 limited range, aspect-fit area-average scaling (ADR-0011).
@@ -169,12 +173,17 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 7.1a Encoder abstraction and capability negotiation (ADR-0005).
   - [x] 7.1b Software AV1 fallback (rav1e, ADR-0009), tested on every CI platform.
   - [ ] 7.1c H.264, HEVC, VP8/VP9 backends.
+    - [x] 7.1c.1 H.264 and HEVC through NVENC on Windows (ADR-0018).
+    - [ ] 7.1c.2 VP8/VP9, and H.264/HEVC on other GPUs and platforms.
 - [ ] Integrate NVENC, AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox where supported; document hardware/driver constraints.
+  - [x] 7.2a NVENC on Windows: loaded at run time from System32, NVIDIA driver 570 or newer (API 13.0); per-codec caps, presets and limits read from the driver; constraints in ADR-0018.
+  - [ ] 7.2b AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox.
 - [ ] Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes, B-frames and encoder latency controls.
 - [ ] Implement audio codecs AAC, Opus, FLAC and PCM where container permits.
 - [ ] Implement MP4/fMP4, MKV, WebM and MOV muxing with explicit codec/container compatibility matrix; reject invalid combinations.
   - [x] 7.5a Fragmented MP4 with one AV1 video track, written in-house (ADR-0010).
-  - [ ] 7.5b Classic MP4, MKV, WebM and MOV; H.264/HEVC sample entries; audio tracks; codec/container compatibility matrix.
+  - [ ] 7.5b Classic MP4, MKV, WebM and MOV; audio tracks; codec/container compatibility matrix.
+  - [x] 7.5c H.264 and HEVC in fragmented MP4: `avc1`/`avcC` and `hvc1`/`hvcC` sample entries, length-prefixed samples, in-band parameter sets checked against the record, an edit list for B-frames (ADR-0018). Media Foundation decodes NVENC files on Windows; ffprobe on the Linux CI runner checks the committed clips (`hw_codec_fixtures`, first CI run pending).
 - [ ] Implement independent recording/stream encoder profiles, shared encoded packets only for compatible destinations, bounded packet fan-out and timestamp validation.
 - [ ] Implement output lifecycle, flush, cancellation, reconnect and error propagation without blocking unrelated outputs.
 - [ ] Verify files with ffprobe and playback/decode tests, including seeking, duration, A/V sync and metadata.

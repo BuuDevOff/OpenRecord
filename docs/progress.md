@@ -30,6 +30,68 @@ channels; it does not drive the recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — GPU recording path: shared textures, GPU compositor, NVENC (ADR-0017, ADR-0018)
+
+- Task / milestone: `TASK.md` 4.6b.1, 2.1e.2a, 7.1c.1, 7.2a and 7.5c
+  checked. Each parent item was split so that the parts still open
+  (other platforms, other GPUs, other containers) stay unchecked.
+- Implementation (branch `track/gpu-encode`):
+  - `openrecord-gpu` (new GpuInterop layer): shared Direct3D 11 device,
+    `ContextGuard` (mutex plus `ID3D11Multithread`), texture pools,
+    readback and GPU timers. Timers are tied to their device, and a
+    failed span is abandoned. A standalone texture of another device is
+    refused.
+  - Capture: Windows.Graphics.Capture delivers pooled textures
+    (`WindowsCapturePort::with_gpu`).
+  - Compositor: `D3d11Compositor` (fit and NV12 conversion passes, layer
+    scenes), with a CPU reference compositor. It clears the whole
+    context state after its passes. It refuses empty frames, fit
+    rectangles that would overflow, and downscales steeper than
+    `MAX_TEXELS_PER_PIXEL` (2^20 source texels per pixel).
+  - `openrecord-nvenc`:
+    - `sys.rs` holds the NVENC 13.0 ABI, transcribed from `nvenc` 0.1.0
+      (MIT) and checked against `nvidia-video-codec-sdk` 0.4.0 (MIT).
+      The owner approved reading both on docs.rs (D11); nothing was
+      downloaded.
+    - The session runs in synchronous mode on the shared device. The
+      encoder and the `EncodingPort` backend build avcC/hvcC from
+      `nvEncGetSequenceParams`.
+    - The timeline refuses decoding times beyond `i64`.
+    - The library loader accepts only bare file names and retries after
+      a failed load.
+  - Muxing: H.264 and HEVC sample entries in fragmented MP4, and
+    timestamp distances checked without overflow.
+- Tests and actual results (RTX 3090 Ti, driver 621.40, NVENC API 13.1):
+  - `nvenc_live::smoke` passes. It reads caps, presets and the SPS VUI
+    (BT.709 limited range), shows B-frames reordering packets, and finds
+    every canary byte intact.
+  - `nvenc_clips_live`: Media Foundation decodes H.264 and HEVC at
+    256×144 and 1920×1080, with and without B-frames, with every bar
+    edge in place. `cbr_spends_the_configured_bitrate_on_noise`: CBR
+    lands within +0.7 % to +2.8 % of its target, inside the ±4.7 % the
+    250 ms buffer allows. The first version of this check used a 1 s
+    buffer over 3 s with a ±15 % band that ignored the buffer; it
+    failed at +17 %. It was replaced by the buffer-derived bound and
+    passed on its next run.
+  - `gpu_recording_live`, 3 runs per path at 1080p60: NVENC H.264 and
+    HEVC encode 59.1 to 60.0 fps with 0 dropped, p95 latency under
+    10 ms, 1 to 4 % of one core. rav1e encodes under 4 fps. Full table
+    and load conditions in `docs/benchmarks.md`.
+  - Gate: fmt, clippy `-D warnings`, architecture (22 crates) and
+    `cargo deny check` pass. `cargo test --workspace`: 629 passed, 1
+    failed. The failure is the virtual camera's sample-spacing check
+    (`the_media_source_runs_in_process`, ±25 % of the frame interval),
+    in crates this branch does not touch. It passed 3 times out of 3 on
+    its own: a known load-sensitive flake, not fixed here.
+- Not verified:
+  - ffprobe on the committed clips (`hw_codec_fixtures`) runs only on
+    the Linux CI runner, and has not run yet.
+  - Other NVIDIA generations, AV1 on NVENC (Ada and later), multi-GPU
+    and hybrid laptops.
+  - Continuous full-screen motion.
+  - The desktop app does not select the GPU path yet.
+- No OBS comparison was run.
+
 ### 2026-12-12 — Display settings kept between launches
 
 - Task / milestone: `TASK.md` 3.4b checked; 3.4a checked on CI

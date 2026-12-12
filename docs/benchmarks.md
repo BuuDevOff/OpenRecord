@@ -1,9 +1,11 @@
 # Open Record — benchmarks
 
-**Status:** No benchmarks have been run yet. The purpose of this document
-is to make the methodology explicit before any numbers are published, so
-that comparisons against OBS or any other reference application are
-reproducible and honest.
+**Status:** component measurements and one whole-pipeline measurement
+(1080p60 screen recording) exist. No scenario below (S-00 to S-08) and
+no comparison with OBS or any other application has been run. The
+purpose of this document is to make the methodology explicit before
+such numbers are published, so that comparisons are reproducible and
+honest.
 
 ## Non-negotiables
 
@@ -57,11 +59,90 @@ Single-component measurements, not scenario results. Windows 11 Pro
 | Live recording with the 30 fps canvas (ADR-0012) | same, `LowLatency`, repeats after 50 ms | 99 frames captured, 0 dropped; 99 presented + 46 repeats = 145 encoded (29.0 fps), 4 slots skipped, 0 late; 4.97 s in the file, 23,510 bytes, 3 fragments; drain on stop 0.79 s | same |
 | Durable checkpoints (ADR-0013) | live recording as above, sync and journal record at every checkpoint; NTFS on an NVMe SSD (CT2000T700) | 3 runs: sync mean 1.8–2.4 ms, max 4.7 ms; journal record mean 1.3–2.0 ms, max 4.9 ms; 4–5 checkpoints per 5 s; 0 dropped | same as the live recording |
 | Idle source to file (ADR-0012) | 30 frames over 1 s then silence, `ZeroLatency`, GOP 15, 500 ms fragments | all 30 frames in complete fragments 1.24–1.26 s after the start (3 runs), while still recording; with repeats off, 15 of 30 after 10 s | `cargo test --release -p openrecord-tests --test recording_pipeline an_idle_source -- --nocapture` |
+| NVENC rate control (ADR-0018) | 640×360 noise at 30 fps for 6 s, CBR, 250 ms buffer; the bound allowed by the buffer is ±4.7 % | H.264: 1007 kb/s for 1000, 4072 for 4000; HEVC: 1028 for 1000, 4081 for 4000 | `cargo test --release -p openrecord-tests --test nvenc_clips_live cbr_spends -- --nocapture` |
 
 The converter's cost grows with the output size because of per-pixel
 overhead in the area filter; a separable two-pass filter is the obvious
 next step. Throughput under continuous full-screen motion is not
 measured yet.
+
+## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
+
+Whole-pipeline measurement, not a scenario result: it records whatever
+the screen shows, so the content differs from run to run.
+
+- **Machine.** Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16
+  logical processors), 64 GiB, NVIDIA RTX 3090 Ti with driver 621.40
+  (NVENC API 13.1). Source: the primary display, 3440×1440. Release
+  build, 2026-12-12.
+- **Load.** No build running. Ordinary desktop applications open (a game
+  client, voice chat, an audio mixer, a browser). The whole-system CPU
+  column shows the load during each run.
+- **Settings.** Canvas 1920×1080 at 60 fps, BT.709 limited range,
+  keyframe every 120 frames, no B-frames, `LowLatency`, fragmented MP4
+  with a recovery journal synced at every checkpoint, 15 s per run, 3
+  runs per path.
+  - GPU path: Windows.Graphics.Capture textures, the Direct3D 11
+    compositor (NV12), NVENC with CBR 12,000 kb/s (1 s buffer), preset
+    `Balanced`. No frame is copied to the CPU.
+  - CPU path: the capture copied to the CPU (the ADR-0008 readback), the
+    CPU converter (I420), rav1e AV1 at `UltraFast` with VBR 12,000 kb/s
+    average.
+- **Columns.**
+  - "Captured" is frames Windows.Graphics.Capture delivered. It delivers
+    one only when the screen changes, and the canvas repeats the last
+    frame to keep 60 fps.
+  - "Latency" runs from handing a frame to the encoder to receiving its
+    packet.
+  - "Process CPU" is the test process's CPU time over the run, in % of
+    one core.
+  - "GPU 3D / enc" is `nvidia-smi dmon` for the whole GPU and every
+    process, so it is not Open Record's alone.
+  - Every file was decoded in full by Media Foundation, picture count
+    checked, and then deleted.
+
+| Path | Run | Captured fps | Encoded fps | Dropped at source | Latency mean / p95 (ms) | Process CPU | System CPU | GPU 3D / enc (mean %) | Achieved kb/s | Stop drain |
+|------|-----|--------------|-------------|-------------------|-------------------------|-------------|------------|-----------------------|---------------|------------|
+| NVENC H.264 | 1 | 38.3 | 60.0 | 0 | 6.07 / 8.63 | 3 % | 21.6 % | 28 / 31 | 3,443 | 22 ms |
+| NVENC H.264 | 2 | 42.1 | 59.7 | 0 | 4.62 / 6.51 | 4 % | 44.2 % | 24 / 21 | 8,373 | 12 ms |
+| NVENC H.264 | 3 | 1.9 | 59.7 | 0 | 6.06 / 9.63 | 1 % | 20.7 % | 24 / 43 | 4,167 | 19 ms |
+| NVENC HEVC | 1 | 1.5 | 59.6 | 0 | 7.89 / 9.66 | 1 % | 17.7 % | 23 / 42 | 2,684 | 56 ms |
+| NVENC HEVC | 2 | 1.8 | 59.5 | 0 | 7.23 / 9.54 | 1 % | 13.9 % | 21 / 44 | 2,712 | 16 ms |
+| NVENC HEVC | 3 | 2.3 | 59.1 | 0 | 7.42 / 9.41 | 1 % | 17.6 % | 19 / 40 | 2,760 | 13 ms |
+| rav1e AV1 | 1 | 3.5 | 3.9 | 527 | 5,950 / 8,555 | 124 % | 23.4 % | 26 / 0 | 557 | 10.2 s |
+| rav1e AV1 | 2 | 3.5 | 3.8 | 506 | 6,074 / 8,921 | 124 % | 22.6 % | 28 / 0 | 565 | 10.3 s |
+| rav1e AV1 | 3 | 3.5 | 3.8 | 536 | 6,210 / 9,104 | 124 % | 30.4 % | 30 / 0 | 550 | 10.9 s |
+
+What the runs show:
+
+- **NVENC keeps 60 fps.** Both NVENC paths encoded 59.1 to 60.0 fps with
+  no frame dropped at the source and none late. The files hold 14.92 to
+  15.00 s of the 15 s recorded: the canvas starts at the first captured
+  frame, and it skipped 0 slots in the H.264 runs and 2 to 8 in the
+  HEVC runs.
+  Encode latency stayed under 10 ms at p95, and the test process used 1
+  to 4 % of one core.
+- **Achieved bitrate is below the 12,000 kb/s target.** NVENC's CBR does
+  not pad with filler data, so a mostly static screen costs less than
+  the target. On noise it spends the target, within 3 %
+  (`cbr_spends_the_configured_bitrate_on_noise` above).
+- **Screen activity varied.** The screen changed 38 to 42 times a second
+  in H.264 runs 1 and 2, and 1.5 to 2.3 times a second in the others.
+  This is not a full-motion benchmark: continuous full-screen motion
+  (scenario S-02 with a synthetic source) is still to be measured.
+- **The CPU path cannot keep up at 1080p60.** rav1e at `UltraFast`
+  encoded under 4 fps. Its bounded queues dropped over 500 captured
+  frames per run, latency reached 6 s on average, and draining on stop
+  took 10 s. The software AV1 fallback suits lower resolutions, as the
+  640×360 recording above shows. Media Foundation still decoded every
+  picture it wrote.
+
+Reproduce (the recordings are written to the Cargo target temporary
+directory and deleted after each run):
+
+```text
+OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test gpu_recording_live -- --ignored --nocapture --test-threads=1
+```
 
 ## Metrics
 
