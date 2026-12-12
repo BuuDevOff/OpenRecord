@@ -124,6 +124,30 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Test simultaneous canvases and single-canvas mode without unnecessary rendering or encoding of inactive outputs.
 
 ## 6. Professional audio engine
+- [ ] Advanced audio track mapping (owner specification, 2026-12-12).
+  - [ ] 6.1a Native GPUI routing matrix: audio sources as rows, output tracks as columns.
+  - [ ] 6.1b Six independent audio tracks by default; track count configurable within container and encoder limits.
+  - [ ] 6.1c One source assignable to several tracks at once.
+  - [ ] 6.1d Track names, order, colours and metadata.
+  - [ ] 6.1e Configurable Master Mix and default playback track.
+  - [ ] 6.1f Mono, stereo and multichannel configuration per track.
+  - [ ] 6.1g Gain, mute, effects and routing per output bus.
+  - [ ] 6.1h Pre-fader and post-fader routing.
+  - [ ] 6.1i Separate monitoring, recording, live streaming and VOD routing.
+  - [ ] 6.1j An independent mix per streaming destination.
+  - [ ] 6.1k Multitrack audio in one MP4, fragmented MP4, MKV, MOV or WebM file, within codec compatibility.
+  - [ ] 6.1l Encoder settings per audio track.
+  - [ ] 6.1m Encoded audio packets shared between compatible outputs.
+  - [ ] 6.1n Sample-accurate synchronization across all audio tracks.
+  - [ ] 6.1o Routing presets with import and export.
+  - [ ] 6.1p Routing persisted with stable source and track identifiers.
+  - [ ] 6.1q Track isolation, solo monitoring and real-time stereo meters.
+  - [ ] 6.1r Every audio track covered by Smart Recovery.
+  - [ ] 6.1s Six-track MP4 recording checked with ffprobe, each track decoded on its own.
+  - [ ] 6.1t Compatibility checked with DaVinci Resolve, Adobe Premiere Pro, VLC and other supported applications.
+  - [ ] 6.1u Tests for routing changes, device disconnection, clipping, drift and crash recovery.
+  - [ ] 6.1v Benchmarks of CPU, memory, encoding overhead and latency with 1, 2, 6, 8 and 16 tracks.
+  - [ ] 6.1w Architecture, container limits, supported codecs and benchmark results documented.
 - [ ] Enumerate and capture microphones, system audio, application audio and external devices via WASAPI, PipeWire/PulseAudio and CoreAudio as supported.
 - [ ] Implement real-time audio thread with no blocking I/O, allocation or locks on callback path; use bounded buffers.
 - [ ] Implement sample-rate conversion, mono/stereo/multichannel layouts, channel mapping, clock drift correction and A/V sync.
