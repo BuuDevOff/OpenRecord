@@ -11,7 +11,7 @@
 //!   --alloc-mib N      allocate and touch N MiB first (default 0)
 //!   --gpu-load         keep the GPU busy meanwhile (Windows only)
 //!   --bench N          time N samples instead; print first-sample cost,
-//!                      median and worst
+//!                      median, p95, p99, worst and every sample over 5 ms
 //! ```
 //!
 //! The process id is printed first, then a CSV header and the rows on
@@ -226,29 +226,49 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Samples slower than this are listed one by one in the benchmark.
+const SLOW_SAMPLE: Duration = Duration::from_millis(5);
+
 /// Time the first sample (which sets up PDH and DXGI) and then `count`
-/// more at `interval`.
+/// more at `interval`. Samples slower than [`SLOW_SAMPLE`] are listed
+/// with their index and time, so they can be matched with the debug log.
 fn bench(monitor: &SystemResourceMonitor, count: usize, interval: Duration) {
     let (_, first) = timed_sample(monitor);
     let mut durations = Vec::with_capacity(count);
     let mut next = Instant::now();
-    for _ in 0..count {
+    for index in 0..count {
         next += interval;
         std::thread::sleep(next.saturating_duration_since(Instant::now()));
         let (_, took) = timed_sample(monitor);
+        if took > SLOW_SAMPLE {
+            let unix_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or_default(|since| since.as_millis());
+            println!(
+                "slow_sample index={index} unix_ms={unix_ms} us={}",
+                took.as_micros()
+            );
+        }
         durations.push(took);
     }
     durations.sort_unstable();
-    let median = durations
-        .get(durations.len() / 2)
-        .copied()
-        .unwrap_or_default();
+    let percentile = |percent: usize| {
+        let index = (durations.len() * percent / 100).min(durations.len().saturating_sub(1));
+        durations
+            .get(index)
+            .copied()
+            .unwrap_or_default()
+            .as_micros()
+    };
     let worst = durations.last().copied().unwrap_or_default();
+    let slow = durations.iter().filter(|&&took| took > SLOW_SAMPLE).count();
     println!(
-        "first_sample_us={} samples={} median_us={} worst_us={}",
+        "first_sample_us={} samples={} median_us={} p95_us={} p99_us={} worst_us={} over_5ms={slow}",
         first.as_micros(),
         durations.len(),
-        median.as_micros(),
+        percentile(50),
+        percentile(95),
+        percentile(99),
         worst.as_micros()
     );
 }
