@@ -450,14 +450,6 @@ pub trait EncodingPort: Send + Sync {
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError>;
 }
 
-// ---------------------------------------------------------------------------
-// Compatibility re-exports
-// ---------------------------------------------------------------------------
-
-/// Legacy alias kept for the first integration tests; new code should
-/// use [`EncodingPort::describe_backends`] instead.
-pub type SupportedCodecs = Vec<VideoCodec>;
-
 #[cfg(test)]
 mod tests {
     use super::*;
