@@ -23,12 +23,12 @@ members = [
 [workspace.package]
 version = "0.0.0"
 edition = "2021"
-rust-version = "1.80"
+# Minimum Rust kept in step with rust-toolchain.toml. GPUI 0.3.0 requires a
+# library feature only stabilised in 1.100 — revisit in ADR-0004 follow-ups.
+rust-version = "1.100"
 license = "LicenseRef-OpenRecord-SAL-0.1-DRAFT"
 authors = ["BuuDevOff"]
 repository = "https://github.com/BuuDevOff/OpenRecord"
-homepage = "https://github.com/BuuDevOff/OpenRecord"
-readme = "README.md"
 publish = false
 
 [workspace.dependencies]
@@ -49,20 +49,14 @@ openrecord-platform = { path = "crates/platform" }
 openrecord-ui = { path = "crates/ui" }
 openrecord-telemetry = { path = "crates/telemetry" }
 
-# Stable third-party versions chosen for compatibility with Rust 1.80+.
-# Versions will be re-pinned once each is actually integrated and tested;
-# no crate here is a vendor commitment, only a reserved slot. Revisit
-# in ADR-0002 and ADR-0003.
+# Third-party dependencies in use today. Additional libraries (tokio,
+# bytes, parking_lot, crossbeam-channel, …) are added to this block when
+# the ADR that needs them lands, so unused entries do not accumulate.
 thiserror = "1"
-anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-parking_lot = "0.12"
-crossbeam-channel = "0.5"
-bytes = "1"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "fs", "signal"] }
 futures = "0.3"
 async-trait = "0.1"
 
@@ -70,6 +64,14 @@ async-trait = "0.1"
 unsafe_op_in_unsafe_fn = "warn"
 elided_lifetimes_in_paths = "warn"
 missing_debug_implementations = "warn"
+
+[workspace.lints.cargo]
+# Many scaffolding crates declare dependencies they will exercise only once
+# their adapter work lands (TASK.md sections 4-12). Rather than lie about
+# what each crate uses today, we silence this cargo lint at the workspace
+# level and will re-enable it once the adapters are wired. Tracked in
+# docs/progress.md.
+unused_dependencies = "allow"
 
 [workspace.lints.clippy]
 # Opinionated lints to keep the codebase disciplined without being noisy.

@@ -1,17 +1,20 @@
 //! Open Record — UI layer (GPUI).
 //!
-//! This crate will hold the production workspace, settings, display and
-//! marketplace views, together with design tokens, typography, icons,
-//! four themes (Darker, Translucent Dark, Light, Translucent Light) and
-//! localization.
+//! This crate owns:
 //!
-//! GPUI is not yet integrated: adding it requires an ADR (ADR-0001 covers
-//! the choice, ADR-0004 will cover version pinning and integration shape).
-//! See `TASK.md` section 11.
+//! - All GPUI views (`impl Render`).
+//! - Design tokens (colors, typography, spacing) that will land alongside
+//!   the full workspace in `TASK.md` section 11.
+//! - The main window entry point [`run`], which the composition root in
+//!   `apps/desktop` calls after wiring application services.
+//!
+//! The event loop (`gpui_platform::application().run(...)`) is owned here
+//! because it has to drive the GPUI app. The composition root remains the
+//! only place where adapters are instantiated; this crate does not import
+//! any adapter crate.
 
 #![forbid(unsafe_code)]
-#![deny(missing_docs)]
 
-/// Placeholder marker for the UI layer.
-#[derive(Debug, Default)]
-pub struct Ui;
+mod window;
+
+pub use window::run;

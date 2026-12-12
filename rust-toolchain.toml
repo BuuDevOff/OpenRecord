@@ -1,4 +1,14 @@
+# Pinned to 1.100.1 for GPUI 0.3.0 compatibility.
+#
+# GPUI 0.3.0 (crates.io, released 2026-12-09) depends on the str::trim_prefix /
+# trim_suffix pair, gated behind the `trim_prefix_suffix` library feature, which
+# is still unstable in current stable Rust (1.99.1, 2026-10-13). 1.100.1 is the
+# earliest toolchain released with the API stabilized. See ADR-0004.
+#
+# Revisit when GPUI drops the dependency on that feature, so we can go back
+# to `channel = "stable"`.
+
 [toolchain]
-channel = "stable"
+channel = "1.100.1"
 components = ["rustfmt", "clippy"]
 profile = "default"

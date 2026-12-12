@@ -14,12 +14,24 @@ name = "openrecord"
 path = "src/main.rs"
 
 [dependencies]
+# The composition root links every crate it may instantiate as an adapter
+# so that the dependency graph for the released binary is pinned here and
+# audited in one place. Crates that have no runtime code yet are already
+# declared so that adding wiring in later ADRs needs no manifest edit.
 openrecord-application.workspace = true
+openrecord-audio.workspace = true
+openrecord-capture.workspace = true
+openrecord-compositor.workspace = true
 openrecord-domain.workspace = true
+openrecord-encoding.workspace = true
+openrecord-muxing.workspace = true
 openrecord-platform.workspace = true
+openrecord-plugins.workspace = true
+openrecord-recovery.workspace = true
+openrecord-storage.workspace = true
+openrecord-streaming.workspace = true
 openrecord-telemetry.workspace = true
 openrecord-ui.workspace = true
-anyhow.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

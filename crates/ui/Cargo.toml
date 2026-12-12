@@ -10,9 +10,40 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-openrecord-application.workspace = true
-openrecord-domain.workspace = true
-tracing.workspace = true
+# Internal crate dependencies will be added as views bind to application
+# ports (TASK.md sections 5+). Right now the UI only owns the GPUI shell.
+
+# GPUI 0.3.0 crates.io pin (see ADR-0004).
+# Default features disabled so platform-specific features are selected
+# below per target. Keep in step with ADR-0004 whenever bumping.
+[target.'cfg(windows)'.dependencies]
+gpui = { version = "0.3.0", default-features = false, features = [
+    "font-kit",
+    "windows-manifest",
+] }
+gpui_platform = { version = "0.3.0", default-features = false, features = [
+    "font-kit",
+] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui = { version = "0.3.0", default-features = false, features = [
+    "font-kit",
+    "wayland",
+    "x11",
+] }
+gpui_platform = { version = "0.3.0", default-features = false, features = [
+    "font-kit",
+    "wayland",
+    "x11",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui = { version = "0.3.0", default-features = false, features = [
+    "font-kit",
+] }
+gpui_platform = { version = "0.3.0", default-features = false, features = [
+    "font-kit",
+] }
 
 [lints]
 workspace = true
