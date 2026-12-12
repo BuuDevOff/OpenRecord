@@ -34,6 +34,7 @@ pub use category::SettingsCategory;
 
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
+use super::display;
 use crate::components::OnChange;
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
@@ -132,7 +133,10 @@ impl Render for SettingsView {
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             category => info_pages::render(
                 category,
-                destinations::current_persistence_note(cx),
+                info_pages::StorageNotes {
+                    destinations: destinations::current_persistence_note(cx),
+                    appearance: display::saving_note(display::preferences_persistence(cx)),
+                },
                 &palette,
             )
             .into_any_element(),

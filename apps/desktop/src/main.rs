@@ -4,7 +4,7 @@
 //!
 //! - Initialize telemetry (tracing subscribers, structured logs).
 //! - Wire the persistent destination list and the operating system's
-//!   credential store (ADR-0014).
+//!   credential store (ADR-0014), and the preferences file.
 //! - Wire the operating system's resource counters (ADR-0015).
 //! - Wire the platform's virtual camera backend (ADR-0016).
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
@@ -18,8 +18,8 @@
 use std::sync::Arc;
 
 use openrecord_platform::SystemResourceMonitor;
-use openrecord_storage::paths::DESTINATIONS_FILE;
-use openrecord_storage::{JsonDestinationRepository, OsCredentialStore};
+use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE};
+use openrecord_storage::{JsonDestinationRepository, JsonPreferencesStore, OsCredentialStore};
 use openrecord_ui::{Persistence, UiServices};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -31,7 +31,8 @@ fn main() {
         "openrecord desktop starting"
     );
     // Adapters replace the remaining in-memory services as they are wired.
-    let mut services = with_persistent_destinations(UiServices::in_memory());
+    let services = with_persistent_destinations(UiServices::in_memory());
+    let mut services = with_persistent_preferences(services);
     services.resources = Arc::new(SystemResourceMonitor::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     openrecord_ui::run(services);
@@ -59,7 +60,7 @@ fn init_tracing() {
 fn with_persistent_destinations(services: UiServices) -> UiServices {
     // The debug-only Production demo switch seeds sample channels through
     // the wired repository; it must never write into the user's list.
-    if cfg!(debug_assertions) && std::env::var_os("OPENRECORD_UI_DEMO").is_some() {
+    if cfg!(debug_assertions) && debug_variable_set("OPENRECORD_UI_DEMO") {
         warn!("OPENRECORD_UI_DEMO is set: destinations are kept in memory for this session");
         return services;
     }
@@ -87,6 +88,63 @@ fn with_persistent_destinations(services: UiServices) -> UiServices {
         }
         Err(error) => {
             warn!(%error, "destinations and stream keys are kept in memory for this session");
+            services
+        }
+    }
+}
+
+/// Whether the environment variable `name` is set to a non-empty value. An
+/// empty value counts as unset: some shells (PowerShell 7) keep a variable
+/// assigned an empty string instead of removing it.
+fn debug_variable_set(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| !value.is_empty())
+}
+
+/// Debug-only variables that drive the UI for captures and layout checks
+/// (`OPENRECORD_UI_THEME` changes the appearance through the Display
+/// settings, which would then be saved).
+const DEBUG_UI_VARIABLES: [&str; 4] = [
+    "OPENRECORD_UI_DEMO",
+    "OPENRECORD_UI_START",
+    "OPENRECORD_UI_THEME",
+    "OPENRECORD_UI_FOCUS",
+];
+
+/// Replace the in-memory preferences of `services` with `preferences.json`
+/// in the per-user config directory (see [`with_persistent_destinations`]
+/// for the directory). When the file cannot be used, a warning is logged
+/// and this session keeps the preferences in memory; a newer or
+/// unreadable file is never overwritten.
+fn with_persistent_preferences(services: UiServices) -> UiServices {
+    if cfg!(debug_assertions)
+        && DEBUG_UI_VARIABLES
+            .iter()
+            .any(|name| debug_variable_set(name))
+    {
+        warn!("a debug UI variable is set: preferences are kept in memory for this session");
+        return services;
+    }
+    let Some(dir) = openrecord_storage::config_dir() else {
+        warn!("no per-user config directory: preferences are kept in memory for this session");
+        return services;
+    };
+    match JsonPreferencesStore::open(dir.join(PREFERENCES_FILE)) {
+        Ok(opened) => {
+            if let Some(aside) = &opened.set_aside {
+                warn!(
+                    moved_to = %aside.display(),
+                    "the preferences file was unreadable and was moved aside; using the defaults"
+                );
+            }
+            info!(path = %opened.store.path().display(), "preferences");
+            UiServices {
+                preferences: Arc::new(opened.store),
+                preferences_persistence: Persistence::Saved,
+                ..services
+            }
+        }
+        Err(error) => {
+            warn!(%error, "preferences are kept in memory for this session");
             services
         }
     }

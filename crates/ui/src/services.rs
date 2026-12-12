@@ -8,22 +8,22 @@ use std::sync::Arc;
 
 use gpui::Global;
 use openrecord_application::in_memory::{
-    InMemoryCredentialStore, InMemoryDestinationRepository, UnavailableResourceMonitor,
-    UnavailableVirtualCamera,
+    InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
+    UnavailableResourceMonitor, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
+use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 
-/// Where [`UiServices::destinations`] and [`UiServices::credentials`]
-/// keep what they are given, as the composition root wired them. The
-/// pages say it to the user, so it must match the adapters.
+/// Where a port keeps what it is given, as the composition root wired it.
+/// The pages say it to the user, so it must match the adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Persistence {
     /// Kept in memory, and lost when Open Record closes.
     Memory,
-    /// The list is saved in the per-user settings folder, and the keys in
-    /// the operating system's credential store.
+    /// Saved on this computer: in the per-user settings folder, and for
+    /// secrets in the operating system's credential store.
     Saved,
 }
 
@@ -36,6 +36,10 @@ pub struct UiServices {
     pub credentials: Arc<dyn CredentialStore>,
     /// Where the two ports above keep their data.
     pub persistence: Persistence,
+    /// The user's preferences, such as the window's appearance.
+    pub preferences: Arc<dyn PreferencesStore>,
+    /// Where [`UiServices::preferences`] keeps its data.
+    pub preferences_persistence: Persistence,
     /// CPU, memory and GPU measurements.
     pub resources: Arc<dyn ResourceMonitor>,
     /// The virtual camera.
@@ -51,6 +55,8 @@ impl UiServices {
             destinations: Arc::new(InMemoryDestinationRepository::default()),
             credentials: Arc::new(InMemoryCredentialStore::default()),
             persistence: Persistence::Memory,
+            preferences: Arc::new(InMemoryPreferencesStore::default()),
+            preferences_persistence: Persistence::Memory,
             resources: Arc::new(UnavailableResourceMonitor),
             virtual_camera: Arc::new(UnavailableVirtualCamera::new(
                 "The virtual camera is not available in this build yet.",

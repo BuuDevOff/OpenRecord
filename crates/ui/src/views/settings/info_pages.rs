@@ -39,7 +39,6 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
             now: &[
                 "Open Record is available in English only for now.",
                 "Theme, window opacity, blur, ambient light and glow are in the Display tab.",
-                "Display settings return to their defaults when Open Record closes.",
             ],
             later: &["Language and startup behaviour."],
         },
@@ -128,24 +127,31 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
     Some(page)
 }
 
-/// What is true now on the page of `category`: its fixed facts, and on
-/// the Privacy page where destinations are kept (`persistence_note`, from
-/// the services the composition root wired).
-fn facts_now(category: SettingsCategory, persistence_note: &'static str) -> Vec<&'static str> {
+/// What the pages say about where data is kept, following the adapters
+/// the composition root wired.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StorageNotes {
+    /// Where destinations and stream keys are kept (Privacy page).
+    pub destinations: &'static str,
+    /// What happens to the display settings (General page).
+    pub appearance: &'static str,
+}
+
+/// What is true now on the page of `category`: its fixed facts, plus
+/// where data is kept on the General and Privacy pages.
+fn facts_now(category: SettingsCategory, notes: StorageNotes) -> Vec<&'static str> {
     let mut now = info(category).map_or_else(Vec::new, |page| page.now.to_vec());
-    if category == SettingsCategory::Privacy {
-        now.insert(1, persistence_note);
+    match category {
+        SettingsCategory::General => now.push(notes.appearance),
+        SettingsCategory::Privacy => now.insert(1, notes.destinations),
+        _ => {}
     }
     now
 }
 
 /// The page of `category`: its title, then what is true now and what
 /// will come. Empty for the pages that have their own view.
-pub(super) fn render(
-    category: SettingsCategory,
-    persistence_note: &'static str,
-    palette: &Palette,
-) -> Div {
+pub(super) fn render(category: SettingsCategory, notes: StorageNotes, palette: &Palette) -> Div {
     let Some(page) = info(category) else {
         return div();
     };
@@ -153,7 +159,7 @@ pub(super) fn render(
         .child(page_header(category.label(), category.summary(), palette))
         .child(fact_list(
             "In this build",
-            &facts_now(category, persistence_note),
+            &facts_now(category, notes),
             palette,
         ))
         .child(fact_list("Coming later", page.later, palette))
@@ -185,18 +191,36 @@ mod tests {
     }
 
     #[test]
-    fn the_privacy_page_says_where_destinations_are_kept() {
+    fn the_general_and_privacy_pages_say_where_data_is_kept() {
         use crate::services::Persistence;
+        use crate::views::display::saving_note;
         use crate::views::settings::destinations::persistence_note;
 
         for persistence in [Persistence::Memory, Persistence::Saved] {
-            let note = persistence_note(persistence);
-            let privacy = facts_now(SettingsCategory::Privacy, note);
-            assert_eq!(privacy.iter().filter(|fact| **fact == note).count(), 1);
-            assert!(!facts_now(SettingsCategory::General, note).contains(&note));
+            let notes = StorageNotes {
+                destinations: persistence_note(persistence),
+                appearance: saving_note(persistence),
+            };
+            let privacy = facts_now(SettingsCategory::Privacy, notes);
+            let general = facts_now(SettingsCategory::General, notes);
+            assert_eq!(
+                privacy.iter().filter(|f| **f == notes.destinations).count(),
+                1
+            );
+            assert!(!privacy.contains(&notes.appearance));
+            assert_eq!(
+                general.iter().filter(|f| **f == notes.appearance).count(),
+                1
+            );
+            assert!(!general.contains(&notes.destinations));
+            for fact in privacy.iter().chain(&general) {
+                assert!(fact.ends_with('.') && fact.starts_with(char::is_uppercase));
+            }
         }
         assert!(persistence_note(Persistence::Memory).contains("lost when Open Record closes"));
         assert!(!persistence_note(Persistence::Saved).contains("lost"));
+        assert!(saving_note(Persistence::Memory).contains("return to their defaults"));
+        assert!(saving_note(Persistence::Saved).contains("saved"));
     }
 
     #[test]

@@ -3,10 +3,13 @@
 //!
 //! [`ThemeSettings`] is what the Display tab edits. It resolves into a
 //! [`Palette`] for the views and a [`WindowBackgroundAppearance`] for the
-//! window. Settings live in memory for now: persisting them belongs to the
-//! storage adapter, which does not exist yet.
+//! window, and is kept through the preferences port as
+//! [`AppearancePreferences`].
 
 use gpui::{Global, Hsla, Pixels, Rgba, WindowBackgroundAppearance};
+use openrecord_application::ports::preferences::{
+    AppearancePreferences, AppearanceTheme, BackdropMaterial,
+};
 
 use crate::tokens::{self, with_alpha};
 
@@ -130,6 +133,48 @@ impl Default for ThemeSettings {
             glow: Percent::new(20),
             light: Percent::new(50),
             opaque: false,
+        }
+    }
+}
+
+impl ThemeSettings {
+    /// The settings `saved` describes. Percentages above 100 are clamped.
+    #[must_use]
+    pub fn from_preferences(saved: AppearancePreferences) -> Self {
+        Self {
+            theme: match saved.theme {
+                AppearanceTheme::Dark => ThemeKind::DarkGlass,
+                AppearanceTheme::Light => ThemeKind::LightGlass,
+            },
+            window_opacity: Percent::new(saved.window_opacity),
+            blur: Percent::new(saved.blur),
+            material: match saved.material {
+                BackdropMaterial::Acrylic => BlurMaterial::Acrylic,
+                BackdropMaterial::Mica => BlurMaterial::Mica,
+            },
+            glow: Percent::new(saved.glow),
+            light: Percent::new(saved.light),
+            opaque: saved.opaque,
+        }
+    }
+
+    /// The settings as the preferences port keeps them.
+    #[must_use]
+    pub fn to_preferences(self) -> AppearancePreferences {
+        AppearancePreferences {
+            theme: match self.theme {
+                ThemeKind::DarkGlass => AppearanceTheme::Dark,
+                ThemeKind::LightGlass => AppearanceTheme::Light,
+            },
+            window_opacity: self.window_opacity.get(),
+            blur: self.blur.get(),
+            material: match self.material {
+                BlurMaterial::Acrylic => BackdropMaterial::Acrylic,
+                BlurMaterial::Mica => BackdropMaterial::Mica,
+            },
+            glow: self.glow.get(),
+            light: self.light.get(),
+            opaque: self.opaque,
         }
     }
 }
@@ -414,6 +459,32 @@ mod tests {
         assert_eq!(Percent::new(3).stepped(-1).get(), 0);
         assert_eq!(Percent::new(98).stepped(2).get(), 100);
         assert!((Percent::new(25).fraction() - 0.25).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn settings_survive_the_preferences_round_trip() {
+        let settings = ThemeSettings {
+            theme: ThemeKind::LightGlass,
+            window_opacity: Percent::new(85),
+            blur: Percent::new(0),
+            material: BlurMaterial::Mica,
+            glow: Percent::new(35),
+            light: Percent::new(100),
+            opaque: true,
+        };
+        for each in [settings, ThemeSettings::default()] {
+            let saved = each.to_preferences();
+            assert!(saved.is_valid());
+            assert_eq!(ThemeSettings::from_preferences(saved), each);
+        }
+        let out_of_range = AppearancePreferences {
+            glow: 200,
+            ..settings.to_preferences()
+        };
+        assert_eq!(
+            ThemeSettings::from_preferences(out_of_range).glow,
+            Percent::new(100)
+        );
     }
 
     #[test]
