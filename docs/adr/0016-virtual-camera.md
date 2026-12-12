@@ -67,6 +67,8 @@ Constraints:
   - `NotInstalled` when the CLSID is not registered under HKLM, the DLL
     is missing, or this account is not in the allow-list.
   - `Ready` or `Running` otherwise.
+  - `status` never waits for a `start` or `stop` that is inside Media
+    Foundation: while `start` runs it still reports the stopped status.
 - `start` refuses to go further unless the status is `Ready`.
 - The application converts every frame to the format the consumer
   negotiated, fitting the aspect ratio on black, in BT.709 limited range.
@@ -143,9 +145,13 @@ adapter in the layer table):
     - then a placeholder, a dark frame with a dim bar in the middle,
       generated in code.
 - **Stop and Shutdown.** `Stop` and `Shutdown` join the pacing thread
-  before returning, and `Shutdown` releases the ring. The pacing thread
-  holds no COM reference, so the object counters reach zero only after
-  it has exited.
+  before returning, and `Shutdown` releases the ring. `Shutdown` shuts
+  the stream down under the source's state lock, and `Start` and `Stop`
+  check the shutdown flag again under that lock, so a `Start` racing a
+  `Shutdown` cannot leave a pacing thread behind. The pacing thread holds
+  no COM reference to the source or the stream (it only releases the
+  pipeline's request tokens), so the object counters reach zero only
+  after it has exited.
 - **No conversion in the service.** The source only copies bytes. It
   copies rows into the buffer's pitch, with NV12 chroma at
   `pitch * height`. The in-process test checks this layout byte for
@@ -182,6 +188,12 @@ everything it reads from shared memory is untrusted.
 - **Tests.** A test ring name, `Local\OpenRecord.VirtualCamera.test.*`,
   can be passed as an activation attribute. Any other name is refused
   with `E_INVALIDARG`. The test ring has default security.
+  - The attribute is set by whoever creates the camera, and inside Frame
+    Server the source runs in Session 0, where services create their
+    objects in the global namespace by default. So a `Local\` name would
+    not stay private there. The source therefore creates a test ring only
+    when it does not run as SYSTEM, LOCAL SERVICE or NETWORK SERVICE (or
+    cannot read its account); otherwise it shows the placeholder only.
 
 ### Shared-memory security
 
@@ -395,6 +407,10 @@ Other checks:
 - `dumpbin /exports` on the release DLL shows exactly the two exports.
   `dumpbin /dependents` shows no `VCRUNTIME140.dll`.
 - `status.ps1` ran in PowerShell 7 and 5.1 and reported "not registered".
+- `cargo run -p openrecord-virtual-camera --example status` (read-only)
+  printed `not installed: The Open Record camera component is not
+  installed: run tools\virtual-camera\install.ps1 as administrator.`, so
+  `start` stops before Media Foundation on this machine.
 - `install.ps1` and `uninstall.ps1` were only parsed (PowerShell 7.7 and
   5.1). Their read-only DLL checks (PE machine, exports, C runtime) were
   run by hand on the release DLL.
@@ -428,6 +444,16 @@ Other checks:
   - `SetD3DManager` with a real manager.
   - Behaviour after Frame Server restarts, sleep and resume, or fast
     user switching with two Open Record instances.
+  - The refusal of a test ring under a service account: only the
+    branch for a normal user account ran (the in-process test).
+  - A `Start` racing a `Shutdown`: the locking was reviewed, not
+    exercised by a test.
+- **Threading inside the service.** The pacing thread calls Media
+  Foundation and releases the pipeline's request tokens without calling
+  `CoInitializeEx`, so it relies on the host process having a
+  multithreaded apartment it joins implicitly. In the in-process test
+  the test thread had entered the MTA; in Frame Server this is not
+  verified.
 - **Other platforms and configurations.**
   - The new crate on Linux and macOS (it is Windows-only; elsewhere it
     builds as an empty library). CI covers these builds; they were not
