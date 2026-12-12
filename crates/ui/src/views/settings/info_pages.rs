@@ -80,7 +80,8 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
                      and End go to 0 and 100 %.",
                     "Settings categories, once the list has focus: Up and Down move between \
                      categories; Home and End go to the first and the last.",
-                    "Tab and Shift+Tab move between the controls of the Settings tab.",
+                    "Once a control of the Settings tab has focus, Tab and Shift+Tab move \
+                     between its controls.",
                 ]
             } else {
                 &[
@@ -91,7 +92,8 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
                      and End go to 0 and 100 %.",
                     "Settings categories, once the list has focus: Up and Down move between \
                      categories; Home and End go to the first and the last.",
-                    "Tab and Shift+Tab move between the controls of the Settings tab.",
+                    "Once a control of the Settings tab has focus, Tab and Shift+Tab move \
+                     between its controls.",
                 ]
             },
             later: &["Global hotkeys, and changing any shortcut."],

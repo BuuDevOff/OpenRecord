@@ -7,10 +7,12 @@
 //!
 //! A rail of [`SettingsCategory`] entries runs down the left; the page of
 //! the selected category fills the rest and scrolls on its own. Other
-//! views open a category with [`SettingsView::select`], and the shell
-//! calls [`SettingsView::leave`] when it hides the tab, which closes an
-//! open form and wipes the key typed into it. Tab and Shift+Tab move
-//! between the controls of the tab.
+//! views open a category with [`SettingsView::select`].
+//! [`SettingsView::leave`] closes an open form and wipes the key typed
+//! into it; the shell is meant to call it when it hides the tab, but does
+//! not yet, so until then a form stays open (its key kept in its field)
+//! while another tab is shown. Tab and Shift+Tab move between the
+//! controls of the tab once focus is inside it.
 
 mod accounts;
 mod category;
