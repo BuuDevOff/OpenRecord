@@ -35,11 +35,13 @@ pub(crate) struct StatCpu {
 ///
 /// `guest` and `guest_nice` are left out of the total because they are
 /// already in it: `account_guest_time` in the kernel's
-/// `kernel/sched/cputime.c` adds guest time to `user` (or `nice`) as well
-/// as to `guest` (or `guest_nice`), just as proc_pid_stat(5) documents
-/// that a task's `utime` includes its guest time. Fields missing on old
-/// kernels count as zero; at least `user nice system idle` must be
-/// present.
+/// `kernel/sched/cputime.c`
+/// (<https://github.com/torvalds/linux/blob/master/kernel/sched/cputime.c>)
+/// adds guest time to `CPUTIME_USER` (or `CPUTIME_NICE` for a niced task)
+/// as well as to `CPUTIME_GUEST` (or `CPUTIME_GUEST_NICE`), just as
+/// proc_pid_stat(5) documents that a task's `utime` includes its guest
+/// time. Fields missing on old kernels count as zero; at least
+/// `user nice system idle` must be present.
 pub(crate) fn stat_cpu(stat: &str) -> Option<StatCpu> {
     let line = stat
         .lines()
