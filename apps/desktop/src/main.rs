@@ -12,7 +12,8 @@
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
 //! The remaining adapter wiring (media-core, capture, compositor, audio,
-//! encoding, muxing, streaming, recovery, plugins) lands in later ADRs.
+//! encoding, muxing, the stream controls and status, recovery, plugins)
+//! lands in later ADRs.
 //! See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
