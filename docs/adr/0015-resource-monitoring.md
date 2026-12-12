@@ -113,9 +113,14 @@ waits for the next sample, and results are clamped to 0–100.
   is `None`; if one of this process's instances has none, the process
   figure is `None` as well. Leaving such instances out instead made the
   first sample under the live test's load read 0 % for the process and
-  4.9 % for the system while the load ran at about 17 %. On this
-  machine, 1 of 90 idle samples (one per second) had unrated instances
-  (14 at once, as a process started).
+  4.9 % for the system while the load ran at about 17 %. How often
+  the figures are `None` on this machine:
+  - idle, 90 samples at 1 s (a temporary debug print, not committed):
+    one sample had 14 unrated instances of 868, the other 89 had none;
+  - a 60 s probe while a short Direct3D 11 process started 5 times,
+    about every 10 s: the system figure was `None` in 6 of 60 samples,
+    one about 1 s after each start and one more. The observer's own
+    process figure was never `None`.
 - **Re-expansion is measured, not documented.** The
   `PdhAddEnglishCounterW` remarks say wildcards are not expanded when
   the counter is added, and they describe an expand-then-add procedure
@@ -360,8 +365,9 @@ How to read the table:
   whole numbers (cause not investigated); the monitor's are
   fractional.
 - These runs predate the rule that unrated instances make the GPU
-  figures `None`. The rule changes only samples in which an instance
-  is new; the accuracy runs were not repeated after it.
+  figures `None`. The rule changes only samples in which PDH gives an
+  instance no valid value; the accuracy runs were not repeated after
+  it.
 
 Every metric passed. Three results are checked against ground truth
 rather than another counter:
@@ -411,9 +417,9 @@ PDH listed a `GPU Process Memory` instance for the probe on
 `cargo test -p openrecord-platform` (44 unit tests and 2 integration
 tests) and the ignored live test, run on this machine:
 
-- **`cpu_load`:** 2 busy threads read 12.46 %. The floor is 6.25 % and
-  the ideal is 12.5 %.
-- **`private_memory`:** 9 → 266 MiB for 256 MiB.
+- **`cpu_load`:** 2 busy threads read 12.46 %, and 12.16 % in a later
+  run. The floor is 6.25 % and the ideal is 12.5 %.
+- **`private_memory`:** 9 → 266 MiB for 256 MiB (same in both runs).
 - **`windows_gpu_live` (`--ignored`):** under the clear loop both GPU
   figures were `None` on the first collection (the new instances had
   no value), then the process figure read 17.5–19.9 % and the system
@@ -431,9 +437,10 @@ tests) and the ignored live test, run on this machine:
   0.35–0.5 s, and one unexplained 99.6 ms sample was seen. Callers
   must sample on a background executor. The UI consumer does not
   exist yet.
-- The GPU figures are `None` for a sample in which any engine instance
-  is new (process figure: one of ours), so the UI shows a dash for
-  about a second when a process starts using the GPU.
+- The GPU figures are `None` for a sample in which PDH gives any engine
+  instance no valid value (process figure: one of ours), so the UI
+  shows a dash for about a second when a process starts using the GPU
+  (6 of 60 samples with a GPU process started every 10 s).
 - VRAM depends on PDH (alias filter): it is `None` on the first sample
   and without PDH.
 - **"Process memory" differs per OS:**
