@@ -77,8 +77,11 @@ channels; it does not drive the recording pipeline yet.
   Linux Secret Service and macOS Keychain backends were not compiled
   locally (CI will); the real Windows Credential Manager was not
   exercised; Unix permissions and directory sync are untested; no live
-  ingest was tried; the badges with marks were not captured on screen
-  yet.
+  ingest was tried. The badges were captured on screen at `f926ed4`
+  (debug build, Windows 11, 100 % scale, PrintWindow of the app's own
+  window with the demo switch): Twitch white on violet, YouTube white on
+  red, Kick black on green, the custom server's monogram; the other 12
+  marks were not shown on screen.
 - Benchmark evidence (if applicable): n/a.
 - Known limitations / blockers: the Settings editor does not call the
   service yet; every port call blocks (fsync, OS unlock prompts), so
