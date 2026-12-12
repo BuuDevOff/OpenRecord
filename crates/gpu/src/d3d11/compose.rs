@@ -716,16 +716,13 @@ impl ComposeEngine {
         }
     }
 
-    /// Leave no view of ours bound to the shared context.
+    /// Leave nothing of ours bound to the shared context: no view, and no
+    /// shader, state or buffer that would keep the engine's objects alive
+    /// after it is dropped.
     fn unbind(guard: &ContextGuard<'_>) {
-        let context = guard.context();
-        // SAFETY: unbinding has no preconditions; the guard gives this
+        // SAFETY: ClearState only resets bindings; the guard gives this
         // thread the context.
-        unsafe {
-            context.OMSetRenderTargets(None, None);
-            context.PSSetShaderResources(0, Some(&[None]));
-            context.OMSetBlendState(None, None, u32::MAX);
-        }
+        unsafe { guard.context().ClearState() };
     }
 
     /// Replace the content of the constant buffer with `value`.
