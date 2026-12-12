@@ -24,7 +24,7 @@ device, context guard, texture pools).
 | UI (GPUI main thread) | `openrecord-ui` | 1 | implemented (Glass UI shell, not wired to the pipeline) |
 | Capture producer | capture adapter, inside each session (WGC: its frame-pool callback) | 1 per capture session | implemented on Windows (WGC) and in fixtures; other backends planned |
 | Recording canvas | `services::canvas_loop` | 1 per recording | implemented |
-| Compositor | compositor adapter | 1, ticking all canvases | planned |
+| Compositor | compositor adapter (`CpuConverter`, or `D3d11Compositor` on Windows), called by the recording canvas as its `FrameConverter` | none of its own: runs on each canvas thread; a thread ticking all canvases is planned | implemented for fit conversion; scenes (`compose`) are not wired into the canvas yet |
 | Encoder | `services::encode_loop` | 1 per encoder session | implemented |
 | Output fan-out | application service | 1 per encoded stream | planned |
 | Muxer / recorder | `services::mux_loop` driving a muxing adapter; also syncs checkpoints and writes the recovery journal | 1 per recording output | implemented |
@@ -39,6 +39,7 @@ device, context guard, texture pools).
 |---|---|---|---|---|
 | Capture → canvas (or encoder for audio) | bounded `crossbeam_channel` per session | 3 video / 8 audio by default | producer drops the **new** frame and reports it on the next accepted frame | implemented |
 | WGC GPU delivery → its texture pool | `TexturePool` per session | `frame_queue_capacity + 3` textures, growing to twice that | the **new** frame is dropped before it is copied and counted like a full queue (`DropNewestProducer::record_drop`) | implemented (Windows) |
+| Direct3D 11 compositor → its NV12 output pool | `TexturePool` per compositor | 9 textures kept, at most 16 alive | rendering fails with `CompositorError::Unsupported` and the recording stops; the canvas never waits on the pool | implemented (Windows) |
 | Canvas → encoder | bounded | 4 | new frames: the canvas **blocks**, waking on cancellation; repeats: `try_send`, skipped and counted | implemented |
 | Capture → orchestration (events) | bounded per session | 8 | event discarded (best effort) | implemented |
 | Encoder → fan-out | bounded | set by the caller | encoder **blocks**, waking on cancellation; packets are never dropped | implemented |
@@ -93,6 +94,11 @@ report counts each case.
 - WGC and the NVENC driver use the same device from their own threads;
   `ID3D11Multithread` protection, which the device turns on at creation,
   serializes their work with ours.
+- The Direct3D 11 compositor runs on the canvas thread. Per frame it
+  takes an output texture from its pool first, then holds one guard for
+  uploads of CPU sources, `ClearState`, its passes, unbinding and
+  `Flush`. It never waits on the GPU; its timestamp queries are polled,
+  and only measurements wait for them.
 
 **Encoder threads**
 
@@ -133,7 +139,8 @@ crosses a thread boundary (`TASK.md` 2.7b.3).
   `DeviceId`; consumers refuse textures of another backend or device. The
   pool that made the texture reuses it only once the last clone drops; a
   texture that outlives its pool, or whose pool moved to a new frame
-  size, is released instead (implemented for WGC capture, ADR-0017).
+  size, is released instead (implemented for WGC capture and for the
+  compositor's NV12 output, ADR-0017).
 - **The shared Direct3D 11 device.** Owned by the composition root (or a
   test harness) and shared as `Arc`; each stage keeps a clone for as long
   as it holds textures of that device.
@@ -175,7 +182,9 @@ transition not listed is rejected with
 - The recording canvas maps captured frames onto a grid at the canvas
   frame rate and stamps them from the slot index; it checks for idle
   slots every `FrameRate::frame_duration()` on the media clock
-  (implemented, ADR-0012). The GPU compositor will plug into it.
+  (implemented, ADR-0012). With `D3d11Compositor` as its converter, the
+  canvas hands NV12 textures of the shared device to the encoder
+  (ADR-0017).
 
 ## Shutdown
 
