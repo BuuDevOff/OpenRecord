@@ -20,6 +20,9 @@
 // Used by the scanner, wired in a later commit of this series.
 #[allow(dead_code)]
 mod bmff;
+// Used by the scanner, wired in a later commit of this series.
+#[allow(dead_code)]
+mod classify;
 mod journal;
 // Used by the scanner, wired in a later commit of this series.
 #[allow(dead_code)]
