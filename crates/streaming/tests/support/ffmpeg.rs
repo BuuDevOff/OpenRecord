@@ -100,18 +100,22 @@ impl Receiver {
         }
     }
 
-    /// Wait for ffmpeg to exit and return its status and stderr; fail
-    /// after `timeout`.
+    /// Wait for ffmpeg to exit and return its status and stderr; after
+    /// `timeout`, kill it and fail with what it printed.
     pub fn wait(mut self, timeout: Duration) -> (ExitStatus, String) {
         let deadline = Instant::now() + timeout;
         loop {
             if let Some(status) = self.child.try_wait().expect("ffmpeg status") {
                 return (status, self.collect_stderr());
             }
-            assert!(
-                Instant::now() < deadline,
-                "ffmpeg did not exit within {timeout:?}"
-            );
+            if Instant::now() >= deadline {
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                panic!(
+                    "ffmpeg did not exit within {timeout:?}:\n{}",
+                    self.collect_stderr()
+                );
+            }
             std::thread::sleep(Duration::from_millis(20));
         }
     }
