@@ -319,8 +319,10 @@ impl IMFMediaSource_Impl for MediaSource_Impl {
                 self.descriptor.DeselectStream(0)?;
             }
         }
-        // The fallible work (ring, stream thread) comes first, so that a
-        // failed start queues no source event.
+        // The fallible work (ring, pacing thread) comes first, so that a
+        // failed start queues no event. The events then follow the Frame
+        // Server sample: MESourceStarted, MENewStream or MEUpdatedStream on
+        // the source, then MEStreamStarted on the stream.
         let new_stream = if let Some(format) = format {
             let ring = self.ring(&mut state);
             if let Some(ring) = &ring {
@@ -328,7 +330,7 @@ impl IMFMediaSource_Impl for MediaSource_Impl {
                 reader.request(&format, std::process::id());
                 reader.set_streaming(true, now_100ns());
             }
-            self.stream.start(format, ring, &start_time)?;
+            self.stream.start(format, ring)?;
             Some(if state.stream_was_selected {
                 MEUpdatedStream
             } else {
@@ -348,6 +350,7 @@ impl IMFMediaSource_Impl for MediaSource_Impl {
                 self.queue
                     .QueueEventParamUnk(event_type(event), &GUID::zeroed(), S_OK, &stream)
             }?;
+            self.stream.announce_start(&start_time)?;
         }
         Ok(())
     }

@@ -257,13 +257,13 @@ impl MediaStream {
         Ok(())
     }
 
-    /// Start (or restart) streaming `format`, reading `ring`, and queue
-    /// `MEStreamStarted` with `start_time`.
+    /// Start (or restart) streaming `format`, reading `ring`: the pacing
+    /// thread runs and requests are accepted. [`Self::announce_start`]
+    /// then tells Frame Server.
     pub(crate) fn start(
         &self,
         format: MediaFormat,
         ring: Option<SharedRing>,
-        start_time: &PROPVARIANT,
     ) -> windows_core::Result<()> {
         if self.shut_down.load(Ordering::SeqCst) {
             return Err(MF_E_SHUTDOWN.into());
@@ -284,6 +284,12 @@ impl MediaStream {
             return Err(E_OUTOFMEMORY.into());
         };
         *self.pacing.lock().map_err(|_| unexpected())? = Some(Pacing { stop, thread });
+        Ok(())
+    }
+
+    /// Queue `MEStreamStarted` with `start_time`, once the source has
+    /// queued its own events (the order of the Frame Server sample).
+    pub(crate) fn announce_start(&self, start_time: &PROPVARIANT) -> windows_core::Result<()> {
         // SAFETY: the value is a valid PROPVARIANT the queue copies.
         unsafe {
             self.queue.QueueEventParamVar(
