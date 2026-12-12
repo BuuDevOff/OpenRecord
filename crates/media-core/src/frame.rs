@@ -124,5 +124,20 @@ mod tests {
         assert_eq!(cpu.size(), (1920, 1080));
         assert_eq!(cpu.format(), PixelFormat::Nv12);
         assert_eq!(cpu.pts(), Timestamp::new(0, 60));
+
+        let gpu = VideoFrame::Gpu {
+            format: PixelFormat::Bgra8,
+            width: 3840,
+            height: 2160,
+            handle: GpuTextureHandle {
+                backend: "test",
+                resource: Arc::new(()),
+            },
+            color_space: ColorSpace::BT709_SDR,
+            pts: Timestamp::new(7, 60),
+        };
+        assert_eq!(gpu.size(), (3840, 2160));
+        assert_eq!(gpu.format(), PixelFormat::Bgra8);
+        assert_eq!(gpu.pts(), Timestamp::new(7, 60));
     }
 }
