@@ -37,6 +37,35 @@ jobs:
         with:
           components: rustfmt, clippy
 
+      # GPUI's Linux back-end links against fontconfig, Wayland, XCB and
+      # xkbcommon. Mirrors zed-industries/gpui .github/actions/linux-deps,
+      # minus the runtime Vulkan driver: this job builds and tests, it does
+      # not open windows.
+      - name: Install Linux system dependencies
+        if: runner.os == 'Linux'
+        run: |
+          for attempt in 1 2 3; do
+            if sudo apt-get update; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "apt-get update failed after $attempt attempts" >&2
+              exit 1
+            fi
+            echo "apt-get update failed (attempt $attempt), retrying in 30s..."
+            sleep 30
+          done
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            libfontconfig-dev \
+            libwayland-dev \
+            libx11-xcb-dev \
+            libxcb-randr0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev \
+            pkg-config
+
       - name: Cache cargo registry
         uses: actions/cache@v4
         with:
