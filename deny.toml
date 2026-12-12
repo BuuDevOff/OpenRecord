@@ -4,6 +4,17 @@
 [graph]
 all-features = false
 no-default-features = false
+# Only the targets Open Record ships for. Without this, cargo-deny also
+# checks dependencies declared for other platforms (iOS, wasm) and for
+# custom cfgs such as `cfg(fuzzing)`, which never end up in a build.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
 
 [output]
 feature-depth = 1
@@ -24,6 +35,9 @@ ignore = [
     { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
+    # Unmaintained, not vulnerable. A proc-macro used by rav1e at compile
+    # time; none of its code ships in the binary. No upgrade exists.
+    { id = "RUSTSEC-2024-0436", reason = "paste unmaintained, compile-time proc-macro of rav1e (ADR-0009), no code shipped, no upgrade available; tracked at https://github.com/dtolnay/paste" },
 ]
 
 [bans]
