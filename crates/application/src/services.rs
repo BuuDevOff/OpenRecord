@@ -2,6 +2,7 @@
 //! domain rules. Each submodule owns one use-case family.
 
 pub mod canvas_loop;
+pub mod destinations;
 pub mod encode_loop;
 pub mod mux_loop;
 pub mod recording;

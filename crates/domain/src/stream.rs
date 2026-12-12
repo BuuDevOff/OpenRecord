@@ -20,6 +20,24 @@ pub enum Protocol {
     Whip,
 }
 
+impl Protocol {
+    /// Every protocol, in the order the UI lists them.
+    pub const ALL: [Self; 4] = [Self::Rtmp, Self::Rtmps, Self::Srt, Self::Whip];
+
+    /// URL scheme of the protocol's server URLs, lower case: `rtmp`,
+    /// `rtmps`, `srt`, or `https` for WHIP (RFC 9725, section 5: "HTTPS
+    /// SHALL be used"; <https://www.rfc-editor.org/rfc/rfc9725.html>).
+    #[must_use]
+    pub const fn scheme(self) -> &'static str {
+        match self {
+            Self::Rtmp => "rtmp",
+            Self::Rtmps => "rtmps",
+            Self::Srt => "srt",
+            Self::Whip => "https",
+        }
+    }
+}
+
 /// A channel the user configured to stream to. Credentials (stream keys,
 /// tokens) are **not** part of it: they live in the credential store, keyed
 /// by the destination's identifier.
@@ -168,6 +186,25 @@ mod tests {
     use super::*;
     use DestinationCommand as C;
     use DestinationState as S;
+
+    #[test]
+    fn protocol_schemes_are_lower_case_and_whip_is_https() {
+        let mut seen = std::collections::HashSet::new();
+        for protocol in Protocol::ALL {
+            let scheme = protocol.scheme();
+            assert!(seen.insert(protocol), "{protocol:?} listed twice");
+            assert_ne!(scheme, "");
+            assert!(
+                scheme.chars().all(|c| c.is_ascii_lowercase()),
+                "{protocol:?} has scheme {scheme}"
+            );
+        }
+        assert_eq!(seen.len(), 4);
+        assert_eq!(Protocol::Rtmp.scheme(), "rtmp");
+        assert_eq!(Protocol::Rtmps.scheme(), "rtmps");
+        assert_eq!(Protocol::Srt.scheme(), "srt");
+        assert_eq!(Protocol::Whip.scheme(), "https");
+    }
 
     #[test]
     fn backoff_doubles_up_to_the_cap_and_stops_after_max_attempts() {

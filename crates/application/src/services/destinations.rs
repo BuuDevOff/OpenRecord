@@ -1,0 +1,1691 @@
+//! Destination management (TASK.md section 9, ADR-0014).
+//!
+//! [`DestinationService`] is the one place that adds, edits and removes the
+//! user's streaming destinations. It checks every destination against the
+//! platform catalog ([`openrecord_domain::platform`]), keeps the stream key
+//! in the [`CredentialStore`] and never in the [`DestinationRepository`],
+//! and orders the two writes so that our own failures never leave a secret
+//! behind without its destination.
+//!
+//! # Threading
+//!
+//! Every method calls the ports synchronously, and the ports may block: a
+//! settings file is synced to disk, and the operating system's credential
+//! store may show an unlock prompt. Call the service from a background
+//! executor, never from the UI thread (`docs/architecture/threading.md`).
+//!
+//! # Secrets
+//!
+//! Stream keys enter as [`Secret`] and leave only in a [`PublishTarget`],
+//! resolved when a stream starts. Error messages never repeat a channel
+//! name, a URL or a key, so they can be logged and shown as they are.
+//!
+//! # Identifiers
+//!
+//! A new destination gets the largest identifier in use plus one. Removing
+//! the destination with the largest identifier and adding another one
+//! therefore reuses that identifier: state keyed by [`DestinationId`]
+//! elsewhere must be dropped when its destination is removed.
+
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use openrecord_domain::ids::DestinationId;
+use openrecord_domain::platform::{self, AuthMethod, PlatformId, PlatformInfo};
+use openrecord_domain::stream::{Destination, Protocol};
+use openrecord_domain::DomainError;
+use thiserror::Error;
+use tracing::warn;
+
+use crate::errors::ApplicationError;
+use crate::ports::destinations::{
+    CredentialKey, CredentialKind, CredentialStore, DestinationRepository, Secret,
+};
+
+/// Longest accepted channel name, in characters.
+pub const MAX_CHANNEL_CHARS: usize = 100;
+
+/// Longest accepted server URL, in bytes.
+pub const MAX_INGEST_URL_BYTES: usize = 2048;
+
+/// Longest accepted stream key, in bytes. Windows Credential Manager stores
+/// a secret as UTF-16 in at most 2560 bytes (`CRED_MAX_CREDENTIAL_BLOB_SIZE`),
+/// and 1024 UTF-8 bytes never take more than 2048 bytes as UTF-16.
+pub const MAX_STREAM_KEY_BYTES: usize = 1024;
+
+/// What the user entered for a destination, before it is checked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DestinationDraft {
+    /// Catalog entry of the platform.
+    pub platform: PlatformId,
+    /// Channel name or handle, shown in Production.
+    pub channel: String,
+    /// Transport protocol.
+    pub protocol: Protocol,
+    /// Server URL without the stream key. `None`, or only whitespace, uses
+    /// the platform's documented server for `protocol`.
+    pub ingest_url: Option<String>,
+    /// Whether the destination goes live with the next stream.
+    pub enabled: bool,
+}
+
+/// What [`DestinationService::update`] does with the stored stream key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StreamKeyChange {
+    /// Leave the stored key as it is.
+    Keep,
+    /// Store this key instead.
+    Replace(Secret),
+    /// Delete the stored key.
+    Remove,
+}
+
+/// Everything a streaming adapter needs to publish to one destination.
+///
+/// The server URL and the stream key stay separate: the adapter composes
+/// them as its protocol requires (an RTMP path segment, an SRT `streamid`,
+/// a WHIP bearer token). The URL was checked to carry no user name,
+/// password, SRT passphrase or SRT stream ID, but a key the user pasted
+/// into the URL path cannot be told apart from the path (ADR-0014), so do
+/// not log the URL either. The `Debug` output redacts the key, and shows
+/// only the scheme and the host of the URL.
+pub struct PublishTarget {
+    /// The destination.
+    pub destination: DestinationId,
+    /// Its platform.
+    pub platform: PlatformId,
+    /// Transport protocol.
+    pub protocol: Protocol,
+    /// Server URL, without the stream key.
+    pub server_url: String,
+    /// The stream key. `None` only for a custom server that needs none.
+    pub stream_key: Option<Secret>,
+}
+
+impl fmt::Debug for PublishTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PublishTarget")
+            .field("destination", &self.destination)
+            .field("platform", &self.platform)
+            .field("protocol", &self.protocol)
+            .field("server_url", &ServerOrigin(&self.server_url))
+            .field("stream_key", &self.stream_key)
+            .finish()
+    }
+}
+
+/// Prints `scheme://host[:port]` of a server URL, and `/<redacted>` in
+/// place of a path or query, which may hold a pasted key.
+struct ServerOrigin<'a>(&'a str);
+
+impl fmt::Debug for ServerOrigin<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some((scheme, rest)) = self.0.split_once("://") else {
+            return f.write_str("<redacted>");
+        };
+        match rest.find(['/', '?']) {
+            Some(end) => write!(f, "{scheme}://{}/<redacted>", &rest[..end]),
+            None => write!(f, "{scheme}://{rest}"),
+        }
+    }
+}
+
+/// One destination resolved by [`DestinationService::resolve_enabled`].
+pub type ResolvedTarget = (DestinationId, Result<PublishTarget, DestinationError>);
+
+/// Why a channel name was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelProblem {
+    /// Empty, or only whitespace.
+    Empty,
+    /// Longer than [`MAX_CHANNEL_CHARS`].
+    TooLong,
+    /// Contains a control character.
+    ControlCharacter,
+}
+
+impl fmt::Display for ChannelProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "the channel name is empty",
+            Self::TooLong => "the channel name is longer than 100 characters",
+            Self::ControlCharacter => "the channel name contains a control character",
+        })
+    }
+}
+
+/// Why a server URL was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UrlProblem {
+    /// Longer than [`MAX_INGEST_URL_BYTES`].
+    TooLong,
+    /// Contains a character outside ASCII.
+    NotAscii,
+    /// Contains whitespace.
+    Whitespace,
+    /// Contains a control character.
+    ControlCharacter,
+    /// Does not start with `scheme://`.
+    MissingScheme,
+    /// The scheme does not match the protocol.
+    WrongScheme {
+        /// The scheme the protocol uses.
+        expected: &'static str,
+    },
+    /// A WHIP URL uses `http` to a host other than this computer.
+    InsecureWhip,
+    /// No host after the scheme.
+    MissingHost,
+    /// The host contains characters a host name or IP address cannot.
+    InvalidHost,
+    /// The port is not a number from 1 to 65535.
+    InvalidPort,
+    /// The URL carries a user name or password (`user:password@host`).
+    UserInfo,
+    /// The URL has a `#` fragment.
+    Fragment,
+    /// An SRT URL carries a `passphrase` or `streamid` parameter.
+    SrtSecretInQuery,
+}
+
+impl fmt::Display for UrlProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLong => f.write_str("the URL is longer than 2048 bytes"),
+            Self::NotAscii => f.write_str("the URL contains non-ASCII characters"),
+            Self::Whitespace => f.write_str("the URL contains whitespace"),
+            Self::ControlCharacter => f.write_str("the URL contains a control character"),
+            Self::MissingScheme => {
+                f.write_str("the URL does not start with a scheme such as rtmps://")
+            }
+            Self::WrongScheme { expected } => {
+                write!(f, "the URL must start with {expected}:// for this protocol")
+            }
+            Self::InsecureWhip => {
+                f.write_str("a WHIP URL must use https, or http only to this computer")
+            }
+            Self::MissingHost => f.write_str("the URL has no host"),
+            Self::InvalidHost => f.write_str("the URL host is not a valid name or address"),
+            Self::InvalidPort => f.write_str("the URL port is not a number from 1 to 65535"),
+            Self::UserInfo => f.write_str(
+                "the URL contains a user name or password; put credentials in the stream key field",
+            ),
+            Self::Fragment => f.write_str("the URL contains a # fragment"),
+            Self::SrtSecretInQuery => f.write_str(
+                "the SRT URL contains a passphrase or streamid; put it in the stream key field",
+            ),
+        }
+    }
+}
+
+/// Why a stream key was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyProblem {
+    /// Empty, or only whitespace.
+    Empty,
+    /// Longer than [`MAX_STREAM_KEY_BYTES`].
+    TooLong,
+    /// Contains whitespace between other characters.
+    Whitespace,
+    /// Contains a control character.
+    ControlCharacter,
+}
+
+impl fmt::Display for KeyProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "the stream key is empty",
+            Self::TooLong => "the stream key is longer than 1024 bytes",
+            Self::Whitespace => "the stream key contains whitespace",
+            Self::ControlCharacter => "the stream key contains a control character",
+        })
+    }
+}
+
+/// Errors of [`DestinationService`]. No message contains a channel name, a
+/// URL or a stream key.
+#[derive(Debug, Error)]
+pub enum DestinationError {
+    /// No destination has this identifier.
+    #[error("destination {} does not exist", .0.get())]
+    NotFound(DestinationId),
+    /// The platform is not in the catalog.
+    #[error("the platform is not in the catalog")]
+    UnknownPlatform(PlatformId),
+    /// The channel name was rejected.
+    #[error("invalid channel name: {0}")]
+    InvalidChannel(ChannelProblem),
+    /// The platform documents no ingest over this protocol.
+    #[error("{platform} does not document ingest over {}", protocol_name(*.protocol))]
+    UnsupportedProtocol {
+        /// The platform.
+        platform: PlatformId,
+        /// The rejected protocol.
+        protocol: Protocol,
+    },
+    /// The server URL was rejected.
+    #[error("invalid server URL: {0}")]
+    InvalidIngestUrl(UrlProblem),
+    /// The platform documents no fixed server for the protocol, so the user
+    /// must paste the one it issued.
+    #[error("this platform issues the server URL per account, stream or event: paste it from the platform")]
+    IngestUrlRequired,
+    /// The stream key was rejected.
+    #[error("invalid stream key: {0}")]
+    InvalidStreamKey(KeyProblem),
+    /// The platform only accepts an OAuth sign-in, which is not available
+    /// yet.
+    #[error("this platform needs an account sign-in, which is not available yet")]
+    OAuthRequired,
+    /// The destination needs a stream key and none is stored.
+    #[error("no stream key is stored for destination {}", .0.get())]
+    MissingStreamKey(DestinationId),
+    /// The repository or the credential store failed.
+    #[error("storage failed: {0}")]
+    Storage(#[source] ApplicationError),
+}
+
+impl From<DestinationError> for ApplicationError {
+    fn from(error: DestinationError) -> Self {
+        match error {
+            DestinationError::NotFound(id) => {
+                Self::Domain(DomainError::NotFound(format!("destination {}", id.get())))
+            }
+            DestinationError::Storage(error) => error,
+            other => Self::Domain(DomainError::InvariantViolated(other.to_string())),
+        }
+    }
+}
+
+/// Display name of a protocol.
+fn protocol_name(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Rtmp => "RTMP",
+        Protocol::Rtmps => "RTMPS",
+        Protocol::Srt => "SRT",
+        Protocol::Whip => "WHIP",
+    }
+}
+
+/// The fields of a destination after they passed validation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedDestination {
+    /// Catalog entry of the platform.
+    pub platform: PlatformId,
+    /// Channel name, trimmed.
+    pub channel: String,
+    /// Transport protocol.
+    pub protocol: Protocol,
+    /// Server URL, trimmed; `None` when the platform's documented server
+    /// for the protocol is used.
+    pub ingest_url: Option<String>,
+    /// Whether the destination goes live with the next stream.
+    pub enabled: bool,
+}
+
+impl CheckedDestination {
+    fn into_destination(self, id: DestinationId) -> Destination {
+        Destination {
+            id,
+            platform: self.platform,
+            channel: self.channel,
+            protocol: self.protocol,
+            ingest_url: self.ingest_url,
+            enabled: self.enabled,
+        }
+    }
+}
+
+/// Check `draft` against the catalog entry of its platform.
+pub fn validate_draft(draft: &DestinationDraft) -> Result<CheckedDestination, DestinationError> {
+    let info = platform::find(&draft.platform)
+        .ok_or_else(|| DestinationError::UnknownPlatform(draft.platform.clone()))?;
+    validate_draft_for(info, draft)
+}
+
+/// Check `draft` against `info`, which must be the catalog entry of
+/// `draft.platform`.
+///
+/// The rules, in order:
+///
+/// - a platform that only accepts an OAuth sign-in is refused;
+/// - the channel name is trimmed, and must be 1 to 100 characters without
+///   control characters;
+/// - a platform that documents endpoints accepts only their protocols; the
+///   custom server and platforms that document none accept any protocol;
+/// - without a URL, the platform must document a fixed server for the
+///   protocol; a URL must pass [`validate_ingest_url`].
+pub fn validate_draft_for(
+    info: &PlatformInfo,
+    draft: &DestinationDraft,
+) -> Result<CheckedDestination, DestinationError> {
+    if info.auth == AuthMethod::OAuth {
+        return Err(DestinationError::OAuthRequired);
+    }
+    let channel = validate_channel(&draft.channel).map_err(DestinationError::InvalidChannel)?;
+    if !info.is_custom() && !info.ingest.is_empty() && !info.supports(draft.protocol) {
+        return Err(DestinationError::UnsupportedProtocol {
+            platform: info.platform_id(),
+            protocol: draft.protocol,
+        });
+    }
+    let ingest_url = match draft.ingest_url.as_deref().map(str::trim) {
+        Some(url) if !url.is_empty() => {
+            validate_ingest_url(url, draft.protocol).map_err(DestinationError::InvalidIngestUrl)?;
+            Some(url.to_owned())
+        }
+        _ => {
+            if info.default_url(draft.protocol).is_none() {
+                return Err(DestinationError::IngestUrlRequired);
+            }
+            None
+        }
+    };
+    Ok(CheckedDestination {
+        platform: info.platform_id(),
+        channel,
+        protocol: draft.protocol,
+        ingest_url,
+        enabled: draft.enabled,
+    })
+}
+
+/// Check a channel name and return it trimmed.
+pub fn validate_channel(channel: &str) -> Result<String, ChannelProblem> {
+    let channel = channel.trim();
+    if channel.is_empty() {
+        return Err(ChannelProblem::Empty);
+    }
+    if channel.chars().count() > MAX_CHANNEL_CHARS {
+        return Err(ChannelProblem::TooLong);
+    }
+    if channel.chars().any(char::is_control) {
+        return Err(ChannelProblem::ControlCharacter);
+    }
+    Ok(channel.to_owned())
+}
+
+/// Check a stream key and return it with surrounding whitespace removed.
+///
+/// The key must be 1 to [`MAX_STREAM_KEY_BYTES`] bytes, without whitespace
+/// or control characters. Query-like keys (`abc?s_bl=1&x=2`) are accepted.
+pub fn validate_stream_key(key: Secret) -> Result<Secret, KeyProblem> {
+    let trimmed = key.expose().trim();
+    if trimmed.is_empty() {
+        return Err(KeyProblem::Empty);
+    }
+    if trimmed.len() > MAX_STREAM_KEY_BYTES {
+        return Err(KeyProblem::TooLong);
+    }
+    if trimmed.chars().any(char::is_whitespace) {
+        return Err(KeyProblem::Whitespace);
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(KeyProblem::ControlCharacter);
+    }
+    if trimmed.len() == key.expose().len() {
+        Ok(key)
+    } else {
+        Ok(Secret::new(trimmed))
+    }
+}
+
+/// Check a server URL for `protocol`.
+///
+/// The URL must be ASCII, at most [`MAX_INGEST_URL_BYTES`] bytes, without
+/// whitespace or control characters, and start with the protocol's scheme
+/// ([`Protocol::scheme`]); WHIP also accepts `http` to this computer
+/// (`localhost`, `127.0.0.0/8`, `[::1]`). It needs a host, an optional port
+/// from 1 to 65535, no `user:password@` part and no `#` fragment. An SRT
+/// URL must not carry `passphrase` or `streamid`: those are secrets and
+/// belong in the credential store.
+pub fn validate_ingest_url(url: &str, protocol: Protocol) -> Result<(), UrlProblem> {
+    if url.len() > MAX_INGEST_URL_BYTES {
+        return Err(UrlProblem::TooLong);
+    }
+    if !url.is_ascii() {
+        return Err(UrlProblem::NotAscii);
+    }
+    if url.chars().any(|c| c.is_ascii_whitespace()) {
+        return Err(UrlProblem::Whitespace);
+    }
+    if url.chars().any(|c| c.is_ascii_control()) {
+        return Err(UrlProblem::ControlCharacter);
+    }
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return Err(UrlProblem::MissingScheme);
+    };
+    if scheme.is_empty()
+        || !scheme
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'))
+    {
+        return Err(UrlProblem::MissingScheme);
+    }
+    if rest.contains('#') {
+        return Err(UrlProblem::Fragment);
+    }
+    let authority_end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, path_and_query) = rest.split_at(authority_end);
+    if authority.contains('@') {
+        return Err(UrlProblem::UserInfo);
+    }
+    let host = parse_authority(authority)?;
+
+    let scheme = scheme.to_ascii_lowercase();
+    match protocol {
+        Protocol::Whip if scheme == "http" => {
+            if !is_loopback(host) {
+                return Err(UrlProblem::InsecureWhip);
+            }
+        }
+        _ if scheme == protocol.scheme() => {}
+        _ => {
+            return Err(UrlProblem::WrongScheme {
+                expected: protocol.scheme(),
+            })
+        }
+    }
+
+    if protocol == Protocol::Srt {
+        if let Some((_, query)) = path_and_query.split_once('?') {
+            let carries_secret = query.split('&').any(|pair| {
+                let name = pair.split_once('=').map_or(pair, |(name, _)| name);
+                name.eq_ignore_ascii_case("passphrase") || name.eq_ignore_ascii_case("streamid")
+            });
+            if carries_secret {
+                return Err(UrlProblem::SrtSecretInQuery);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Split `host[:port]` or `[v6]:port`, check both, and return the host
+/// (brackets included for IPv6).
+fn parse_authority(authority: &str) -> Result<&str, UrlProblem> {
+    let (host, port) = if authority.starts_with('[') {
+        let Some(close) = authority.find(']') else {
+            return Err(UrlProblem::InvalidHost);
+        };
+        let (host, after) = authority.split_at(close + 1);
+        let inner = &host[1..host.len() - 1];
+        if inner.is_empty()
+            || !inner
+                .chars()
+                .all(|c| c.is_ascii_hexdigit() || c == ':' || c == '.')
+        {
+            return Err(UrlProblem::InvalidHost);
+        }
+        let port = match after.strip_prefix(':') {
+            Some(port) => Some(port),
+            None if after.is_empty() => None,
+            None => return Err(UrlProblem::InvalidHost),
+        };
+        (host, port)
+    } else {
+        match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
+    };
+    if host.is_empty() {
+        return Err(UrlProblem::MissingHost);
+    }
+    if !host.starts_with('[')
+        && !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'))
+    {
+        return Err(UrlProblem::InvalidHost);
+    }
+    if let Some(port) = port {
+        let valid = !port.is_empty()
+            && port.chars().all(|c| c.is_ascii_digit())
+            && port.parse::<u32>().is_ok_and(|p| (1..=65_535).contains(&p));
+        if !valid {
+            return Err(UrlProblem::InvalidPort);
+        }
+    }
+    Ok(host)
+}
+
+/// Whether `host` names this computer: `localhost`, an address in
+/// `127.0.0.0/8`, or `[::1]`.
+fn is_loopback(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") || host == "[::1]" {
+        return true;
+    }
+    let octets: Vec<&str> = host.split('.').collect();
+    octets.len() == 4
+        && octets[0] == "127"
+        && octets.iter().all(|octet| octet.parse::<u8>().is_ok())
+}
+
+fn credential(destination: DestinationId, kind: CredentialKind) -> CredentialKey {
+    CredentialKey { destination, kind }
+}
+
+/// Every kind of secret a destination can own.
+const SECRET_KINDS: [CredentialKind; 2] =
+    [CredentialKind::StreamKey, CredentialKind::OAuthRefreshToken];
+
+/// Adds, edits, removes and resolves the user's streaming destinations.
+pub struct DestinationService {
+    repository: Arc<dyn DestinationRepository>,
+    credentials: Arc<dyn CredentialStore>,
+    /// Serialises every read-modify-write of the two ports, and every
+    /// read that pairs a destination with its key.
+    write: Mutex<()>,
+}
+
+impl fmt::Debug for DestinationService {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DestinationService").finish_non_exhaustive()
+    }
+}
+
+impl DestinationService {
+    /// A service over `repository` and `credentials`. Pair a persistent
+    /// repository with a persistent credential store, never with an
+    /// in-memory one (ADR-0014).
+    #[must_use]
+    pub fn new(
+        repository: Arc<dyn DestinationRepository>,
+        credentials: Arc<dyn CredentialStore>,
+    ) -> Self {
+        Self {
+            repository,
+            credentials,
+            write: Mutex::new(()),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, ()> {
+        // The guarded value is `()`: a panic while it was held broke no
+        // invariant of the lock itself.
+        self.write.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Every destination, in the user's order.
+    pub fn list(&self) -> Result<Vec<Destination>, DestinationError> {
+        self.repository.list().map_err(DestinationError::Storage)
+    }
+
+    fn find(&self, id: DestinationId) -> Result<Destination, DestinationError> {
+        self.list()?
+            .into_iter()
+            .find(|destination| destination.id == id)
+            .ok_or(DestinationError::NotFound(id))
+    }
+
+    /// Delete every secret `id` may own. Stops at the first failure.
+    fn delete_secrets(&self, id: DestinationId) -> Result<(), DestinationError> {
+        for kind in SECRET_KINDS {
+            self.credentials
+                .delete(credential(id, kind))
+                .map_err(DestinationError::Storage)?;
+        }
+        Ok(())
+    }
+
+    /// Add a destination and, if given, its stream key.
+    ///
+    /// Secrets left under the new identifier by an earlier crash are
+    /// deleted first, so the new destination never inherits one; when the
+    /// credential store is unavailable the destination is therefore not
+    /// added. The key is stored before the destination; if the destination
+    /// then fails to save, the key is deleted again.
+    pub fn add(
+        &self,
+        draft: &DestinationDraft,
+        stream_key: Option<Secret>,
+    ) -> Result<DestinationId, DestinationError> {
+        let checked = validate_draft(draft)?;
+        let stream_key = stream_key
+            .map(validate_stream_key)
+            .transpose()
+            .map_err(DestinationError::InvalidStreamKey)?;
+
+        let _guard = self.lock();
+        let id = next_id(&self.list()?)?;
+        self.delete_secrets(id)?;
+        if let Some(key) = &stream_key {
+            self.credentials
+                .store(credential(id, CredentialKind::StreamKey), key)
+                .map_err(DestinationError::Storage)?;
+        }
+        if let Err(error) = self.repository.upsert(checked.into_destination(id)) {
+            if stream_key.is_some()
+                && self
+                    .credentials
+                    .delete(credential(id, CredentialKind::StreamKey))
+                    .is_err()
+            {
+                warn!(
+                    destination = id.get(),
+                    "a destination failed to save and its stream key could not be deleted"
+                );
+            }
+            return Err(DestinationError::Storage(error));
+        }
+        Ok(id)
+    }
+
+    /// Replace destination `id` with `draft` and apply `stream_key`.
+    ///
+    /// The key change is applied first. If saving the destination then
+    /// fails, the new key stays stored under the unchanged destination.
+    pub fn update(
+        &self,
+        id: DestinationId,
+        draft: &DestinationDraft,
+        stream_key: StreamKeyChange,
+    ) -> Result<(), DestinationError> {
+        let checked = validate_draft(draft)?;
+        let stream_key = match stream_key {
+            StreamKeyChange::Replace(key) => StreamKeyChange::Replace(
+                validate_stream_key(key).map_err(DestinationError::InvalidStreamKey)?,
+            ),
+            other => other,
+        };
+
+        let _guard = self.lock();
+        self.find(id)?;
+        let key = credential(id, CredentialKind::StreamKey);
+        match &stream_key {
+            StreamKeyChange::Keep => Ok(()),
+            StreamKeyChange::Replace(secret) => self.credentials.store(key, secret),
+            StreamKeyChange::Remove => self.credentials.delete(key),
+        }
+        .map_err(DestinationError::Storage)?;
+        self.repository
+            .upsert(checked.into_destination(id))
+            .map_err(DestinationError::Storage)
+    }
+
+    /// Remove destination `id` and its secrets.
+    ///
+    /// The secrets are deleted first: if that fails, the destination stays
+    /// and the error is returned, so no secret is left without its
+    /// destination.
+    pub fn remove(&self, id: DestinationId) -> Result<(), DestinationError> {
+        let _guard = self.lock();
+        self.find(id)?;
+        self.delete_secrets(id)?;
+        self.repository
+            .remove(id)
+            .map_err(DestinationError::Storage)
+    }
+
+    /// Turn destination `id` on or off for the next stream.
+    pub fn set_enabled(&self, id: DestinationId, enabled: bool) -> Result<(), DestinationError> {
+        let _guard = self.lock();
+        let mut destination = self.find(id)?;
+        if destination.enabled == enabled {
+            return Ok(());
+        }
+        destination.enabled = enabled;
+        self.repository
+            .upsert(destination)
+            .map_err(DestinationError::Storage)
+    }
+
+    /// Whether a stream key is stored for destination `id`. Reads the
+    /// credential store, which may prompt the user on some systems.
+    ///
+    /// Like the resolving methods, it holds the service lock from the
+    /// lookup to the key read: otherwise a concurrent `remove` and `add`
+    /// could reuse `id` in between and pair one destination with another
+    /// destination's key.
+    pub fn has_stream_key(&self, id: DestinationId) -> Result<bool, DestinationError> {
+        let _guard = self.lock();
+        self.find(id)?;
+        Ok(self
+            .credentials
+            .load(credential(id, CredentialKind::StreamKey))
+            .map_err(DestinationError::Storage)?
+            .is_some())
+    }
+
+    /// Server URL and stream key of destination `id`, for a stream that is
+    /// starting. The stored destination is checked again first, so a hand
+    /// edited settings file cannot slip an unchecked URL through.
+    ///
+    /// The service lock is held from the lookup to the key read, so the
+    /// URL and the key always belong to the same destination even when
+    /// another thread removes it and adds one that reuses its identifier.
+    pub fn resolve_publish_target(
+        &self,
+        id: DestinationId,
+    ) -> Result<PublishTarget, DestinationError> {
+        let _guard = self.lock();
+        let destination = self.find(id)?;
+        self.resolve(&destination)
+    }
+
+    /// [`Self::resolve_publish_target`] for every enabled destination, in
+    /// the user's order. One destination failing does not stop the others.
+    /// The service lock is held for the whole call, for the same reason.
+    pub fn resolve_enabled(&self) -> Result<Vec<ResolvedTarget>, DestinationError> {
+        let _guard = self.lock();
+        Ok(self
+            .list()?
+            .iter()
+            .filter(|destination| destination.enabled)
+            .map(|destination| (destination.id, self.resolve(destination)))
+            .collect())
+    }
+
+    fn resolve(&self, destination: &Destination) -> Result<PublishTarget, DestinationError> {
+        let info = platform::find(&destination.platform)
+            .ok_or_else(|| DestinationError::UnknownPlatform(destination.platform.clone()))?;
+        let checked = validate_draft_for(
+            info,
+            &DestinationDraft {
+                platform: destination.platform.clone(),
+                channel: destination.channel.clone(),
+                protocol: destination.protocol,
+                ingest_url: destination.ingest_url.clone(),
+                enabled: destination.enabled,
+            },
+        )?;
+        let server_url = match checked.ingest_url {
+            Some(url) => url,
+            None => info
+                .default_url(destination.protocol)
+                .ok_or(DestinationError::IngestUrlRequired)?
+                .to_owned(),
+        };
+        let stream_key = self
+            .credentials
+            .load(credential(destination.id, CredentialKind::StreamKey))
+            .map_err(DestinationError::Storage)?;
+        if stream_key.is_none() && !info.is_custom() {
+            return Err(DestinationError::MissingStreamKey(destination.id));
+        }
+        Ok(PublishTarget {
+            destination: destination.id,
+            platform: checked.platform,
+            protocol: destination.protocol,
+            server_url,
+            stream_key,
+        })
+    }
+}
+
+/// The identifier after the largest one in use, or 1.
+fn next_id(destinations: &[Destination]) -> Result<DestinationId, DestinationError> {
+    let next = match destinations.iter().map(|d| d.id.get()).max() {
+        None => Some(1),
+        Some(largest) => largest.checked_add(1),
+    };
+    next.map(DestinationId::from_raw).ok_or_else(|| {
+        DestinationError::Storage(ApplicationError::Domain(DomainError::InvariantViolated(
+            "destination identifiers are exhausted".into(),
+        )))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::platform::{
+        IngestEndpoint, Orientation, PlatformCategory, UNBRANDED_RGB,
+    };
+
+    use super::*;
+    use crate::in_memory::{InMemoryCredentialStore, InMemoryDestinationRepository};
+
+    const KEY: &str = "live_123456_secretvalue";
+
+    struct Fixture {
+        service: DestinationService,
+        repository: Arc<InMemoryDestinationRepository>,
+        credentials: Arc<InMemoryCredentialStore>,
+    }
+
+    fn fixture_with(destinations: Vec<Destination>) -> Fixture {
+        let repository = Arc::new(InMemoryDestinationRepository::with(destinations));
+        let credentials = Arc::new(InMemoryCredentialStore::default());
+        Fixture {
+            service: DestinationService::new(repository.clone(), credentials.clone()),
+            repository,
+            credentials,
+        }
+    }
+
+    fn fixture() -> Fixture {
+        fixture_with(Vec::new())
+    }
+
+    fn draft(platform: &str, protocol: Protocol, url: Option<&str>) -> DestinationDraft {
+        DestinationDraft {
+            platform: PlatformId::new(platform),
+            channel: "nova_plays".into(),
+            protocol,
+            ingest_url: url.map(str::to_owned),
+            enabled: true,
+        }
+    }
+
+    fn twitch() -> DestinationDraft {
+        draft("twitch", Protocol::Rtmps, None)
+    }
+
+    fn stored(id: u64, platform: &str, url: Option<&str>) -> Destination {
+        Destination {
+            id: DestinationId::from_raw(id),
+            platform: PlatformId::new(platform),
+            channel: "stored".into(),
+            protocol: Protocol::Rtmps,
+            ingest_url: url.map(str::to_owned),
+            enabled: true,
+        }
+    }
+
+    fn stream_key(id: DestinationId) -> CredentialKey {
+        credential(id, CredentialKind::StreamKey)
+    }
+
+    fn token(id: DestinationId) -> CredentialKey {
+        credential(id, CredentialKind::OAuthRefreshToken)
+    }
+
+    const SYNTHETIC: PlatformInfo = PlatformInfo {
+        id: "synthetic",
+        name: "Synthetic",
+        brand_rgb: UNBRANDED_RGB,
+        category: PlatformCategory::Video,
+        auth: AuthMethod::StreamKey,
+        ingest: &[IngestEndpoint {
+            protocol: Protocol::Rtmp,
+            url: "rtmp://ingest.example.com/live",
+            region: "Default",
+        }],
+        limits: None,
+        orientation: Orientation::Landscape,
+        restrictions: "",
+        docs_url: "https://example.com/docs",
+    };
+
+    fn synthetic_draft(protocol: Protocol, url: Option<&str>) -> DestinationDraft {
+        draft("synthetic", protocol, url)
+    }
+
+    // ----- add and list ---------------------------------------------------
+
+    #[test]
+    fn add_assigns_the_largest_id_plus_one_and_lists_in_order() {
+        let f = fixture();
+        let first = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        assert_eq!(first, DestinationId::from_raw(1));
+
+        let f = fixture_with(vec![stored(7, "twitch", None), stored(3, "twitch", None)]);
+        let id = f.service.add(&twitch(), None).unwrap();
+        assert_eq!(id, DestinationId::from_raw(8));
+        let ids: Vec<u64> = f
+            .service
+            .list()
+            .unwrap()
+            .iter()
+            .map(|d| d.id.get())
+            .collect();
+        assert_eq!(ids, [7, 3, 8]);
+    }
+
+    #[test]
+    fn add_trims_the_channel_and_the_key_and_keeps_the_key_out_of_the_destination() {
+        let f = fixture();
+        let mut input = twitch();
+        input.channel = "  nova_plays  ".into();
+        let id = f
+            .service
+            .add(&input, Some(Secret::new(format!("  {KEY}\n"))))
+            .unwrap();
+        let destination = &f.service.list().unwrap()[0];
+        assert_eq!(destination.channel, "nova_plays");
+        assert!(!format!("{destination:?}").contains(KEY));
+        let key = f.credentials.load(stream_key(id)).unwrap().unwrap();
+        assert_eq!(key.expose(), KEY);
+    }
+
+    #[test]
+    fn a_new_destination_never_inherits_a_stale_secret() {
+        let f = fixture();
+        let stale = DestinationId::from_raw(1);
+        f.credentials
+            .store(stream_key(stale), &Secret::new("stale-key"))
+            .unwrap();
+        f.credentials
+            .store(token(stale), &Secret::new("stale-token"))
+            .unwrap();
+
+        let id = f.service.add(&twitch(), None).unwrap();
+        assert_eq!(id, stale);
+        assert!(!f.service.has_stream_key(id).unwrap());
+        assert!(f.credentials.load(token(id)).unwrap().is_none());
+    }
+
+    #[test]
+    fn removing_the_largest_id_lets_the_next_add_reuse_it() {
+        let f = fixture();
+        let first = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        let second = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        f.service.remove(second).unwrap();
+        let third = f.service.add(&twitch(), None).unwrap();
+        assert_eq!(third, second);
+        assert_ne!(third, first);
+        assert!(!f.service.has_stream_key(third).unwrap());
+    }
+
+    // ----- validation -----------------------------------------------------
+
+    fn rejected(f: &Fixture, input: &DestinationDraft, key: Option<&str>) -> DestinationError {
+        let error = f
+            .service
+            .add(input, key.map(Secret::new))
+            .expect_err("the draft must be rejected");
+        assert!(f.repository.list().unwrap().is_empty(), "nothing is saved");
+        error
+    }
+
+    #[test]
+    fn channel_names_are_checked_without_echoing_them() {
+        let f = fixture();
+        for (channel, problem) in [
+            ("   ", ChannelProblem::Empty),
+            (&"c".repeat(101) as &str, ChannelProblem::TooLong),
+            ("nova\u{7}plays", ChannelProblem::ControlCharacter),
+        ] {
+            let mut input = twitch();
+            input.channel = channel.into();
+            let error = rejected(&f, &input, None);
+            assert!(
+                matches!(error, DestinationError::InvalidChannel(p) if p == problem),
+                "{error:?}"
+            );
+            if !channel.trim().is_empty() {
+                assert!(!error.to_string().contains(channel.trim()));
+            }
+        }
+        let mut input = twitch();
+        input.channel = "é".repeat(100);
+        assert!(f.service.add(&input, None).is_ok(), "100 characters fit");
+    }
+
+    #[test]
+    fn unknown_platforms_are_refused_without_echoing_the_id() {
+        let f = fixture();
+        let error = rejected(
+            &f,
+            &draft("not-a-real-platform", Protocol::Rtmps, None),
+            None,
+        );
+        assert!(matches!(error, DestinationError::UnknownPlatform(_)));
+        assert!(!error.to_string().contains("not-a-real-platform"));
+    }
+
+    #[test]
+    fn protocols_must_be_documented_by_the_platform() {
+        let f = fixture();
+        let error = rejected(&f, &draft("twitch", Protocol::Srt, Some("srt://h:1")), None);
+        assert!(matches!(
+            error,
+            DestinationError::UnsupportedProtocol {
+                protocol: Protocol::Srt,
+                ..
+            }
+        ));
+        assert_eq!(
+            error.to_string(),
+            "twitch does not document ingest over SRT"
+        );
+
+        // A platform with endpoints accepts only their protocols.
+        assert!(validate_draft_for(&SYNTHETIC, &synthetic_draft(Protocol::Rtmp, None)).is_ok());
+        assert!(matches!(
+            validate_draft_for(
+                &SYNTHETIC,
+                &synthetic_draft(Protocol::Whip, Some("https://h/whip"))
+            ),
+            Err(DestinationError::UnsupportedProtocol { .. })
+        ));
+    }
+
+    #[test]
+    fn platforms_without_endpoints_and_custom_servers_accept_any_protocol_with_a_url() {
+        let f = fixture();
+        for platform in ["tiktok", "custom"] {
+            for protocol in Protocol::ALL {
+                let url = format!("{}://ingest.example.com:4000/app", protocol.scheme());
+                assert!(
+                    f.service
+                        .add(
+                            &draft(platform, protocol, Some(&url)),
+                            Some(Secret::new(KEY))
+                        )
+                        .is_ok(),
+                    "{platform} over {protocol:?}"
+                );
+                let error = rejected_without_saving(&f, &draft(platform, protocol, None));
+                assert!(matches!(error, DestinationError::IngestUrlRequired));
+            }
+        }
+    }
+
+    fn rejected_without_saving(f: &Fixture, input: &DestinationDraft) -> DestinationError {
+        let before = f.repository.list().unwrap().len();
+        let error = f.service.add(input, None).unwrap_err();
+        assert_eq!(f.repository.list().unwrap().len(), before);
+        error
+    }
+
+    #[test]
+    fn issued_servers_need_a_url_and_fixed_servers_do_not() {
+        let f = fixture();
+        let error = rejected(&f, &draft("youtube", Protocol::Rtmps, None), None);
+        assert!(matches!(error, DestinationError::IngestUrlRequired));
+        let error = rejected(&f, &draft("youtube", Protocol::Rtmps, Some("  ")), None);
+        assert!(matches!(error, DestinationError::IngestUrlRequired));
+        assert!(f
+            .service
+            .add(
+                &draft(
+                    "youtube",
+                    Protocol::Rtmps,
+                    Some("rtmps://a.rtmps.example:443/live2")
+                ),
+                None
+            )
+            .is_ok());
+        assert!(f.service.add(&twitch(), None).is_ok());
+    }
+
+    #[test]
+    fn oauth_only_platforms_are_refused() {
+        let oauth_only = PlatformInfo {
+            auth: AuthMethod::OAuth,
+            ..SYNTHETIC
+        };
+        assert!(matches!(
+            validate_draft_for(&oauth_only, &synthetic_draft(Protocol::Rtmp, None)),
+            Err(DestinationError::OAuthRequired)
+        ));
+    }
+
+    #[test]
+    fn server_urls_are_checked_without_echoing_them() {
+        use UrlProblem as U;
+        let long = format!("rtmp://h/{}", "a".repeat(MAX_INGEST_URL_BYTES));
+        let cases: &[(&str, Protocol, UrlProblem)] = &[
+            (&long, Protocol::Rtmp, U::TooLong),
+            ("rtmp://hôst/app", Protocol::Rtmp, U::NotAscii),
+            ("rtmp://xq7node/my app", Protocol::Rtmp, U::Whitespace),
+            (
+                "rtmp://xq7node/app\u{1}",
+                Protocol::Rtmp,
+                U::ControlCharacter,
+            ),
+            ("host.example.com/app", Protocol::Rtmp, U::MissingScheme),
+            ("://xq7node/app", Protocol::Rtmp, U::MissingScheme),
+            (
+                "rtmp://xq7node/app",
+                Protocol::Rtmps,
+                U::WrongScheme { expected: "rtmps" },
+            ),
+            (
+                "rtmps://xq7node/app",
+                Protocol::Srt,
+                U::WrongScheme { expected: "srt" },
+            ),
+            (
+                "rtmp://xq7node/whip",
+                Protocol::Whip,
+                U::WrongScheme { expected: "https" },
+            ),
+            (
+                "http://whip.example.com/whip",
+                Protocol::Whip,
+                U::InsecureWhip,
+            ),
+            (
+                "http://127.0.0.1.example.com/w",
+                Protocol::Whip,
+                U::InsecureWhip,
+            ),
+            ("rtmp:///app", Protocol::Rtmp, U::MissingHost),
+            ("rtmp://:1935/app", Protocol::Rtmp, U::MissingHost),
+            ("rtmp://xq7%node/app", Protocol::Rtmp, U::InvalidHost),
+            ("rtmp://[::1/app", Protocol::Rtmp, U::InvalidHost),
+            ("rtmp://[zz::1]/app", Protocol::Rtmp, U::InvalidHost),
+            ("rtmp://[::1]x/app", Protocol::Rtmp, U::InvalidHost),
+            ("rtmp://a:b:c/app", Protocol::Rtmp, U::InvalidPort),
+            ("rtmp://xq7node:0/app", Protocol::Rtmp, U::InvalidPort),
+            ("rtmp://xq7node:65536/app", Protocol::Rtmp, U::InvalidPort),
+            ("rtmp://xq7node:/app", Protocol::Rtmp, U::InvalidPort),
+            ("rtmp://xq7node:+80/app", Protocol::Rtmp, U::InvalidPort),
+            ("rtmp://user:hunter2@host/app", Protocol::Rtmp, U::UserInfo),
+            ("rtmp://xq7node/app#frag", Protocol::Rtmp, U::Fragment),
+            (
+                "srt://xq7node:9000?passphrase=hunter2hunter2",
+                Protocol::Srt,
+                U::SrtSecretInQuery,
+            ),
+            (
+                "srt://xq7node:9000?latency=200&StreamID=hunter2",
+                Protocol::Srt,
+                U::SrtSecretInQuery,
+            ),
+        ];
+        let f = fixture();
+        for (url, protocol, problem) in cases {
+            assert_eq!(
+                validate_ingest_url(url, *protocol),
+                Err(*problem),
+                "{url} over {protocol:?}"
+            );
+            let error = rejected(&f, &draft("custom", *protocol, Some(url)), None);
+            assert!(
+                matches!(error, DestinationError::InvalidIngestUrl(p) if p == *problem),
+                "{error:?}"
+            );
+            let message = error.to_string();
+            assert!(!message.contains("hunter2"), "{message}");
+            assert!(!message.contains("xq7"), "{message}");
+        }
+    }
+
+    #[test]
+    fn valid_server_urls_pass() {
+        for (url, protocol) in [
+            ("rtmp://live.restream.io/live", Protocol::Rtmp),
+            ("RTMPS://Ingest.Example.com:443/app/", Protocol::Rtmps),
+            ("rtmps://[2001:db8::1]:443/app", Protocol::Rtmps),
+            ("srt://live.restream.io:2010", Protocol::Srt),
+            ("srt://host:9000?latency=200&mode=caller", Protocol::Srt),
+            ("https://global.whip.live-video.net", Protocol::Whip),
+            ("https://[::1]:8443/whip", Protocol::Whip),
+            ("http://[::1]:8080/whip", Protocol::Whip),
+            ("http://localhost:8080/whip", Protocol::Whip),
+            ("http://127.0.0.1:8080/whip?room=1", Protocol::Whip),
+            ("rtmp://host/app/user@example", Protocol::Rtmp),
+        ] {
+            assert_eq!(validate_ingest_url(url, protocol), Ok(()), "{url}");
+        }
+    }
+
+    #[test]
+    fn stream_keys_are_checked_without_echoing_them() {
+        let f = fixture();
+        for (key, problem) in [
+            ("   ", KeyProblem::Empty),
+            (
+                &"k".repeat(MAX_STREAM_KEY_BYTES + 1) as &str,
+                KeyProblem::TooLong,
+            ),
+            ("live_1234 5678", KeyProblem::Whitespace),
+            ("live_1234\u{7f}5678", KeyProblem::ControlCharacter),
+        ] {
+            let error = rejected(&f, &twitch(), Some(key));
+            assert!(
+                matches!(error, DestinationError::InvalidStreamKey(p) if p == problem),
+                "{error:?}"
+            );
+            for text in [error.to_string(), format!("{error:?}")] {
+                assert!(!text.contains("live_1234"), "{text}");
+                assert!(!text.contains("kkkk"), "{text}");
+            }
+        }
+        assert!(validate_stream_key(Secret::new("k".repeat(MAX_STREAM_KEY_BYTES))).is_ok());
+        let facebook_style = "FB-123456789?s_bl=1&s_ps=1&a=Abc";
+        assert_eq!(
+            validate_stream_key(Secret::new(facebook_style))
+                .unwrap()
+                .expose(),
+            facebook_style
+        );
+    }
+
+    // ----- update, remove, enable -----------------------------------------
+
+    #[test]
+    fn update_keeps_replaces_or_removes_the_key() {
+        let f = fixture();
+        let id = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+
+        let mut renamed = twitch();
+        renamed.channel = "renamed".into();
+        f.service
+            .update(id, &renamed, StreamKeyChange::Keep)
+            .unwrap();
+        assert_eq!(f.service.list().unwrap()[0].channel, "renamed");
+        assert_eq!(
+            f.credentials
+                .load(stream_key(id))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            KEY
+        );
+
+        f.service
+            .update(
+                id,
+                &renamed,
+                StreamKeyChange::Replace(Secret::new(" new-key ")),
+            )
+            .unwrap();
+        assert_eq!(
+            f.credentials
+                .load(stream_key(id))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "new-key"
+        );
+
+        f.service
+            .update(id, &renamed, StreamKeyChange::Remove)
+            .unwrap();
+        assert!(!f.service.has_stream_key(id).unwrap());
+
+        let error = f
+            .service
+            .update(id, &renamed, StreamKeyChange::Replace(Secret::new("")))
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            DestinationError::InvalidStreamKey(KeyProblem::Empty)
+        ));
+        assert!(matches!(
+            f.service
+                .update(DestinationId::from_raw(99), &renamed, StreamKeyChange::Keep),
+            Err(DestinationError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn remove_deletes_both_secrets_then_the_destination() {
+        let f = fixture();
+        let id = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        f.credentials
+            .store(token(id), &Secret::new("refresh"))
+            .unwrap();
+        f.service.remove(id).unwrap();
+        assert_eq!(f.service.list().unwrap(), Vec::<Destination>::new());
+        assert!(f.credentials.load(stream_key(id)).unwrap().is_none());
+        assert!(f.credentials.load(token(id)).unwrap().is_none());
+        assert!(matches!(
+            f.service.remove(id),
+            Err(DestinationError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn set_enabled_toggles_one_destination() {
+        let f = fixture();
+        let a = f.service.add(&twitch(), None).unwrap();
+        let b = f.service.add(&twitch(), None).unwrap();
+        f.service.set_enabled(a, false).unwrap();
+        f.service.set_enabled(a, false).unwrap();
+        let enabled: Vec<bool> = f
+            .service
+            .list()
+            .unwrap()
+            .iter()
+            .map(|d| d.enabled)
+            .collect();
+        assert_eq!(enabled, [false, true]);
+        assert!(f.service.set_enabled(b, true).is_ok());
+        assert!(matches!(
+            f.service.set_enabled(DestinationId::from_raw(42), true),
+            Err(DestinationError::NotFound(_))
+        ));
+    }
+
+    // ----- resolve ----------------------------------------------------------
+
+    #[test]
+    fn resolve_uses_the_catalog_server_or_the_user_url_and_loads_the_key() {
+        let f = fixture();
+        let catalog = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        let target = f.service.resolve_publish_target(catalog).unwrap();
+        assert_eq!(
+            target.server_url,
+            "rtmps://ingest.global-contribute.live-video.net/app/"
+        );
+        assert_eq!(target.stream_key.as_ref().unwrap().expose(), KEY);
+        assert_eq!(target.platform.as_str(), "twitch");
+        assert_eq!(target.protocol, Protocol::Rtmps);
+
+        let regional = f
+            .service
+            .add(
+                &draft("twitch", Protocol::Rtmp, Some("rtmp://fra.example.net/app")),
+                Some(Secret::new(KEY)),
+            )
+            .unwrap();
+        let target = f.service.resolve_publish_target(regional).unwrap();
+        assert_eq!(target.server_url, "rtmp://fra.example.net/app");
+
+        let keyless = f.service.add(&twitch(), None).unwrap();
+        assert!(matches!(
+            f.service.resolve_publish_target(keyless),
+            Err(DestinationError::MissingStreamKey(id)) if id == keyless
+        ));
+
+        let local = f
+            .service
+            .add(
+                &draft("custom", Protocol::Whip, Some("http://localhost:8080/whip")),
+                None,
+            )
+            .unwrap();
+        let target = f.service.resolve_publish_target(local).unwrap();
+        assert!(
+            target.stream_key.is_none(),
+            "a custom server may need no key"
+        );
+
+        assert!(matches!(
+            f.service
+                .resolve_publish_target(DestinationId::from_raw(99)),
+            Err(DestinationError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn resolve_checks_a_hand_edited_destination_again() {
+        let f = fixture_with(vec![stored(
+            1,
+            "custom",
+            Some("rtmps://user:hunter2@host/app"),
+        )]);
+        f.credentials
+            .store(stream_key(DestinationId::from_raw(1)), &Secret::new(KEY))
+            .unwrap();
+        let error = f
+            .service
+            .resolve_publish_target(DestinationId::from_raw(1))
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            DestinationError::InvalidIngestUrl(UrlProblem::UserInfo)
+        ));
+
+        let f = fixture_with(vec![stored(1, "gone-platform", None)]);
+        assert!(matches!(
+            f.service.resolve_publish_target(DestinationId::from_raw(1)),
+            Err(DestinationError::UnknownPlatform(_))
+        ));
+    }
+
+    #[test]
+    fn resolve_enabled_isolates_a_broken_destination() {
+        let f = fixture();
+        let healthy = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        let keyless = f.service.add(&twitch(), None).unwrap();
+        let disabled = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        f.service.set_enabled(disabled, false).unwrap();
+
+        let resolved = f.service.resolve_enabled().unwrap();
+        let ids: Vec<DestinationId> = resolved.iter().map(|(id, _)| *id).collect();
+        assert_eq!(ids, [healthy, keyless]);
+        assert!(resolved[0].1.is_ok());
+        assert!(matches!(
+            resolved[1].1,
+            Err(DestinationError::MissingStreamKey(_))
+        ));
+    }
+
+    // ----- failures and ordering --------------------------------------------
+
+    /// A repository whose writes always fail.
+    #[derive(Debug, Default)]
+    struct ReadOnlyRepository {
+        inner: InMemoryDestinationRepository,
+    }
+
+    impl DestinationRepository for ReadOnlyRepository {
+        fn list(&self) -> Result<Vec<Destination>, ApplicationError> {
+            self.inner.list()
+        }
+
+        fn upsert(&self, _: Destination) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter("disk full".into()))
+        }
+
+        fn remove(&self, _: DestinationId) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter("disk full".into()))
+        }
+    }
+
+    /// A credential store whose deletes always fail.
+    #[derive(Debug, Default)]
+    struct UndeletableCredentials {
+        inner: InMemoryCredentialStore,
+    }
+
+    impl CredentialStore for UndeletableCredentials {
+        fn store(&self, key: CredentialKey, secret: &Secret) -> Result<(), ApplicationError> {
+            self.inner.store(key, secret)
+        }
+
+        fn load(&self, key: CredentialKey) -> Result<Option<Secret>, ApplicationError> {
+            self.inner.load(key)
+        }
+
+        fn delete(&self, _: CredentialKey) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter("credential store locked".into()))
+        }
+    }
+
+    #[test]
+    fn a_failed_save_deletes_the_key_it_just_stored() {
+        let credentials = Arc::new(InMemoryCredentialStore::default());
+        let service =
+            DestinationService::new(Arc::new(ReadOnlyRepository::default()), credentials.clone());
+        let error = service.add(&twitch(), Some(Secret::new(KEY))).unwrap_err();
+        assert!(matches!(error, DestinationError::Storage(_)));
+        assert!(credentials
+            .load(stream_key(DestinationId::from_raw(1)))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn a_failed_secret_deletion_keeps_the_destination() {
+        let repository = Arc::new(InMemoryDestinationRepository::with(vec![stored(
+            4, "twitch", None,
+        )]));
+        let credentials = Arc::new(UndeletableCredentials::default());
+        let id = DestinationId::from_raw(4);
+        credentials
+            .store(stream_key(id), &Secret::new(KEY))
+            .unwrap();
+        let service = DestinationService::new(repository.clone(), credentials.clone());
+
+        assert!(matches!(
+            service.remove(id),
+            Err(DestinationError::Storage(_))
+        ));
+        assert_eq!(repository.list().unwrap().len(), 1);
+        assert!(credentials.load(stream_key(id)).unwrap().is_some());
+        // The purge of stale secrets fails too, so nothing is added.
+        assert!(matches!(
+            service.add(&twitch(), None),
+            Err(DestinationError::Storage(_))
+        ));
+        assert_eq!(repository.list().unwrap().len(), 1);
+    }
+
+    // ----- redaction and mapping --------------------------------------------
+
+    #[test]
+    fn debug_output_never_contains_a_secret() {
+        let f = fixture();
+        let id = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        let target = f.service.resolve_publish_target(id).unwrap();
+        let change = StreamKeyChange::Replace(Secret::new(KEY));
+        for text in [
+            format!("{target:?}"),
+            format!("{change:?}"),
+            format!("{:?}", f.service),
+            format!(
+                "{:?}",
+                DestinationError::Storage(ApplicationError::Adapter("x".into()))
+            ),
+        ] {
+            assert!(!text.contains(KEY), "{text}");
+        }
+        assert!(format!("{target:?}")
+            .contains("rtmps://ingest.global-contribute.live-video.net/<redacted>"));
+    }
+
+    #[test]
+    fn publish_target_debug_hides_a_key_pasted_into_the_url() {
+        let f = fixture();
+        for (url, origin) in [
+            (
+                "rtmp://relay.example.com:1935/app/pasted_key_123",
+                "rtmp://relay.example.com:1935/<redacted>",
+            ),
+            (
+                "srt://relay.example.com:9000?latency=pasted_key_123",
+                "srt://relay.example.com:9000/<redacted>",
+            ),
+            ("rtmp://relay.example.com", "rtmp://relay.example.com"),
+        ] {
+            let protocol = if url.starts_with("srt") {
+                Protocol::Srt
+            } else {
+                Protocol::Rtmp
+            };
+            let id = f
+                .service
+                .add(&draft("custom", protocol, Some(url)), None)
+                .unwrap();
+            let target = f.service.resolve_publish_target(id).unwrap();
+            assert_eq!(target.server_url, url, "the adapter gets the whole URL");
+            let text = format!("{target:?}");
+            assert!(!text.contains("pasted_key_123"), "{text}");
+            assert!(text.contains(origin), "{text}");
+        }
+    }
+
+    #[test]
+    fn errors_map_onto_application_errors() {
+        let id = DestinationId::from_raw(3);
+        assert!(matches!(
+            ApplicationError::from(DestinationError::NotFound(id)),
+            ApplicationError::Domain(DomainError::NotFound(_))
+        ));
+        assert!(matches!(
+            ApplicationError::from(DestinationError::Storage(ApplicationError::Cancelled)),
+            ApplicationError::Cancelled
+        ));
+        assert!(matches!(
+            ApplicationError::from(DestinationError::IngestUrlRequired),
+            ApplicationError::Domain(DomainError::InvariantViolated(_))
+        ));
+        assert_eq!(
+            DestinationError::NotFound(id).to_string(),
+            "destination 3 does not exist"
+        );
+    }
+
+    #[test]
+    fn concurrent_adds_get_distinct_ids_and_keep_their_keys() {
+        let f = fixture();
+        let service = Arc::new(f.service);
+        let handles: Vec<_> = (0..8)
+            .map(|thread| {
+                let service = Arc::clone(&service);
+                std::thread::spawn(move || {
+                    (0..10)
+                        .map(|i| {
+                            let id = service
+                                .add(&twitch(), Some(Secret::new(format!("key-{thread}-{i}"))))
+                                .unwrap();
+                            (id, format!("key-{thread}-{i}"))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let added: Vec<(DestinationId, String)> = handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap())
+            .collect();
+        let mut ids: Vec<u64> = added.iter().map(|(id, _)| id.get()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=80).collect::<Vec<u64>>());
+        for (id, key) in &added {
+            assert_eq!(
+                f.credentials
+                    .load(stream_key(*id))
+                    .unwrap()
+                    .unwrap()
+                    .expose(),
+                key
+            );
+        }
+        assert_eq!(f.repository.list().unwrap().len(), 80);
+    }
+
+    /// A credential store that counts the key reads made while the
+    /// service lock was free.
+    #[derive(Debug, Default)]
+    struct LockProbe {
+        inner: InMemoryCredentialStore,
+        service: std::sync::OnceLock<std::sync::Weak<DestinationService>>,
+        unlocked_reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CredentialStore for LockProbe {
+        fn store(&self, key: CredentialKey, secret: &Secret) -> Result<(), ApplicationError> {
+            self.inner.store(key, secret)
+        }
+
+        fn load(&self, key: CredentialKey) -> Result<Option<Secret>, ApplicationError> {
+            let service = self.service.get().and_then(std::sync::Weak::upgrade);
+            if service.is_some_and(|service| service.write.try_lock().is_ok()) {
+                self.unlocked_reads
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.inner.load(key)
+        }
+
+        fn delete(&self, key: CredentialKey) -> Result<(), ApplicationError> {
+            self.inner.delete(key)
+        }
+    }
+
+    #[test]
+    fn keys_are_read_under_the_service_lock() {
+        let probe = Arc::new(LockProbe::default());
+        let service = Arc::new(DestinationService::new(
+            Arc::new(InMemoryDestinationRepository::default()),
+            probe.clone(),
+        ));
+        probe.service.set(Arc::downgrade(&service)).unwrap();
+
+        let id = service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        assert!(service.has_stream_key(id).unwrap());
+        assert!(service.resolve_publish_target(id).is_ok());
+        assert_eq!(service.resolve_enabled().unwrap().len(), 1);
+        assert_eq!(
+            probe
+                .unlocked_reads
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a key was read while another thread could remove its destination"
+        );
+    }
+
+    #[test]
+    fn identifiers_never_overflow() {
+        let full = vec![stored(u64::MAX, "twitch", None)];
+        assert!(matches!(next_id(&full), Err(DestinationError::Storage(_))));
+    }
+}

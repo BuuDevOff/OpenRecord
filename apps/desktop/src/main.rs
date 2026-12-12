@@ -3,15 +3,22 @@
 //! Responsibilities:
 //!
 //! - Initialize telemetry (tracing subscribers, structured logs).
+//! - Wire the persistent destination list and the operating system's
+//!   credential store (ADR-0014).
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
-//! Adapter wiring (storage, platform, media-core, capture, compositor,
+//! The remaining adapter wiring (platform, media-core, capture, compositor,
 //! audio, encoding, muxing, streaming, recovery, plugins) lands in later
 //! ADRs. See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
 
-use tracing::info;
+use std::sync::Arc;
+
+use openrecord_storage::paths::DESTINATIONS_FILE;
+use openrecord_storage::{JsonDestinationRepository, OsCredentialStore};
+use openrecord_ui::UiServices;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 fn main() {
@@ -20,8 +27,8 @@ fn main() {
         version = env!("CARGO_PKG_VERSION"),
         "openrecord desktop starting"
     );
-    // Adapters replace these in-memory services as they are wired.
-    openrecord_ui::run(openrecord_ui::UiServices::in_memory());
+    // Adapters replace the remaining in-memory services as they are wired.
+    openrecord_ui::run(with_persistent_destinations(UiServices::in_memory()));
     info!("openrecord desktop exiting");
 }
 
@@ -29,4 +36,45 @@ fn init_tracing() {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,openrecord=debug"));
     tracing_subscriber::fmt().with_env_filter(filter).init();
+}
+
+/// Replace the in-memory destination and credential ports of `services`
+/// with `destinations.json` in the per-user config directory and the
+/// operating system's credential store (ADR-0014). The directory is
+/// `%LOCALAPPDATA%\OpenRecord` on Windows, `~/Library/Application
+/// Support/OpenRecord` on macOS and `$XDG_CONFIG_HOME/openrecord` (or
+/// `~/.config/openrecord`) on Linux, unless `OPENRECORD_CONFIG_DIR` is set.
+///
+/// The two ports are replaced together or not at all: keys are never
+/// written to the operating system for a list that is not saved, and a
+/// saved list never refers to keys kept only in memory. When the list
+/// cannot be used, a warning is logged and this session keeps both in
+/// memory. Nothing is read from or written to the credential store here.
+fn with_persistent_destinations(services: UiServices) -> UiServices {
+    let Some(dir) = openrecord_storage::config_dir() else {
+        warn!("no per-user config directory: destinations and stream keys are kept in memory for this session");
+        return services;
+    };
+    match JsonDestinationRepository::open(dir.join(DESTINATIONS_FILE)) {
+        Ok(opened) => {
+            if let Some(aside) = &opened.set_aside {
+                warn!(
+                    moved_to = %aside.display(),
+                    "the destination list was unreadable and was moved aside; starting with an empty list"
+                );
+            }
+            let repository = opened.repository;
+            info!(path = %repository.path().display(), "destination list");
+            let credentials = OsCredentialStore::new(repository.profile_id());
+            UiServices {
+                destinations: Arc::new(repository),
+                credentials: Arc::new(credentials),
+                ..services
+            }
+        }
+        Err(error) => {
+            warn!(%error, "destinations and stream keys are kept in memory for this session");
+            services
+        }
+    }
 }
