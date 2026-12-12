@@ -161,6 +161,7 @@ impl Recording {
             frame_rate: plan.encoder.frame_rate,
             timescale: RECORDING_TIMESCALE,
             codec_config: encoder.codec_config(),
+            color_space: plan.encoder.color_space,
         };
         let writer = muxing_port.open(plan.container, vec![TrackConfig::Video(track)], sink)?;
         let VideoCaptureOpenResult {

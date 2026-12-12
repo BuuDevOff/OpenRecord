@@ -9,7 +9,7 @@ use std::io::Write;
 use std::time::Duration;
 
 use bytes::Bytes;
-use openrecord_media_core::FrameRate;
+use openrecord_media_core::{ColorSpace, FrameRate};
 use thiserror::Error;
 
 use crate::ports::encoding::{EncodedPacket, VideoCodec};
@@ -46,6 +46,9 @@ pub struct VideoTrackConfig {
     /// Codec configuration record from the encoder
     /// (`VideoEncoder::codec_config`).
     pub codec_config: Option<Bytes>,
+    /// Color description of the coded pictures, signalled by the
+    /// container as well as by the bitstream.
+    pub color_space: ColorSpace,
 }
 
 /// One track of a container.

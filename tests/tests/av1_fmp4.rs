@@ -105,6 +105,7 @@ fn rav1e_output_muxed_as_fragmented_mp4_decodes_in_ffprobe() {
                 frame_rate: FrameRate::FPS_30,
                 timescale: FrameRate::FPS_30.num,
                 codec_config: Some(av1c),
+                color_space: ColorSpace::BT709_SDR,
             })],
             Box::new(file),
         )
@@ -126,5 +127,6 @@ fn rav1e_output_muxed_as_fragmented_mp4_decodes_in_ffprobe() {
 
     if let Some(report) = common::probe_video(&path) {
         common::assert_decoded(&report, (WIDTH, HEIGHT), 60, 2.0);
+        common::assert_bt709_limited(&report);
     }
 }

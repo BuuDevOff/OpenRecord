@@ -21,7 +21,8 @@ pub fn probe_video(path: &Path) -> Option<serde_json::Value> {
             "-select_streams",
             "v:0",
             "-show_entries",
-            "stream=codec_name,width,height,nb_read_frames,r_frame_rate:format=duration",
+            "stream=codec_name,width,height,nb_read_frames,r_frame_rate,\
+             color_space,color_primaries,color_transfer,color_range:format=duration",
             "-of",
             "json",
         ])
@@ -73,4 +74,13 @@ pub fn assert_decoded(
         (duration - duration_seconds).abs() < 0.05,
         "duration {duration}"
     );
+}
+
+/// Check that the stream is signalled as BT.709, limited range.
+pub fn assert_bt709_limited(report: &serde_json::Value) {
+    let stream = &report["streams"][0];
+    assert_eq!(stream["color_space"], "bt709");
+    assert_eq!(stream["color_primaries"], "bt709");
+    assert_eq!(stream["color_transfer"], "bt709");
+    assert_eq!(stream["color_range"], "tv");
 }

@@ -15,7 +15,7 @@ use openrecord_application::ports::encoding::{EncodedPacket, VideoCodec};
 use openrecord_application::ports::muxing::{
     ContainerWriter, MuxError, MuxSummary, TrackIndex, VideoTrackConfig,
 };
-use openrecord_media_core::{Timestamp, NANOSECOND_TIME_BASE};
+use openrecord_media_core::{ColorRange, Timestamp, NANOSECOND_TIME_BASE};
 
 use crate::av1;
 use crate::boxes::{mdat_header, put_unity_matrix, write_box, write_full_box, Put};
@@ -423,12 +423,25 @@ fn write_av01_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, av1c: &[u8]) {
         out.put_u16(0x0018); // depth
         out.put_u16(0xFFFF); // pre_defined = -1
         write_box(out, *b"av1C", |out| out.extend_from_slice(av1c));
+        // ISO/IEC 14496-12 ColourInformationBox, `nclx` form.
+        let color = track.color_space;
+        write_box(out, *b"colr", |out| {
+            out.extend_from_slice(b"nclx");
+            out.put_u16(u16::from(color.primaries.h273_code()));
+            out.put_u16(u16::from(color.transfer.h273_code()));
+            out.put_u16(u16::from(color.matrix.h273_code()));
+            out.push(if color.range == ColorRange::Full {
+                0x80
+            } else {
+                0
+            });
+        });
     });
 }
 
 #[cfg(test)]
 mod tests {
-    use openrecord_media_core::FrameRate;
+    use openrecord_media_core::{ColorSpace, FrameRate};
 
     use super::*;
     use crate::av1::tests::{obu, TD};
@@ -443,6 +456,7 @@ mod tests {
             frame_rate: FrameRate::FPS_30,
             timescale: 30,
             codec_config: Some(Bytes::from_static(&AV1C)),
+            color_space: ColorSpace::BT709_SDR,
         }
     }
 
@@ -583,6 +597,9 @@ mod tests {
         let mut expected = AV1C.to_vec();
         expected.extend(obu(1, &[0xAA, 0xBB, 0xCC]));
         assert_eq!(config_record, expected.as_slice());
+        // BT.709 primaries, transfer and matrix (1, 1, 1), limited range.
+        let colr = child(av01, *b"colr", 78);
+        assert_eq!(colr, b"nclx\x00\x01\x00\x01\x00\x01\x00");
     }
 
     #[test]
