@@ -18,7 +18,7 @@ use openrecord_application::ports::encoding::{
 use openrecord_application::ports::muxing::{Container, MuxingPort, TrackConfig, VideoTrackConfig};
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, VideoFrame};
-use openrecord_muxing::Muxer;
+use openrecord_muxing::{scan_fragmented_mp4, Muxer};
 
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 90;
@@ -128,5 +128,22 @@ fn rav1e_output_muxed_as_fragmented_mp4_decodes_in_ffprobe() {
     if let Some(report) = common::probe_video(&path) {
         common::assert_decoded(&report, (WIDTH, HEIGHT), 60, 2.0);
         common::assert_bt709_limited(&report);
+    }
+
+    // A crash in the middle of the second fragment: the scanner keeps the
+    // init segment and the first fragment, and that prefix, copied to a
+    // new file, decodes on its own (ADR-0012).
+    let data = std::fs::read(&path).expect("read output");
+    let cut = &data[..data.len() - 10];
+    let scan = scan_fragmented_mp4(cut).expect("recoverable");
+    assert_eq!((scan.fragments, scan.samples), (1, 30));
+    let recovered = path.with_file_name("av1_fmp4_recovered.mp4");
+    std::fs::write(
+        &recovered,
+        &cut[..usize::try_from(scan.readable_len).unwrap()],
+    )
+    .unwrap();
+    if let Some(report) = common::probe_video(&recovered) {
+        common::assert_decoded(&report, (WIDTH, HEIGHT), 30, 1.0);
     }
 }

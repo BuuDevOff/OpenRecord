@@ -10,6 +10,7 @@
 mod av1;
 mod boxes;
 mod fmp4;
+mod scan;
 
 use std::time::Duration;
 
@@ -18,6 +19,7 @@ use openrecord_application::ports::muxing::{
 };
 
 pub use fmp4::Fmp4Writer;
+pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 
 /// [`MuxingPort`] for the containers this crate writes.
 #[derive(Debug, Clone, Copy)]

@@ -440,7 +440,7 @@ fn write_av01_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, av1c: &[u8]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use openrecord_media_core::{ColorSpace, FrameRate};
 
     use super::*;
@@ -460,7 +460,7 @@ mod tests {
         }
     }
 
-    fn packet(index: i64, keyframe: bool) -> EncodedPacket {
+    pub(crate) fn packet(index: i64, keyframe: bool) -> EncodedPacket {
         let mut data = TD.to_vec();
         if keyframe {
             data.extend(obu(1, &[0xAA, 0xBB, 0xCC]));
@@ -528,7 +528,10 @@ mod tests {
         }
     }
 
-    fn write(packets: &[EncodedPacket], max_fragment: Duration) -> (Vec<u8>, MuxSummary) {
+    pub(crate) fn write(
+        packets: &[EncodedPacket],
+        max_fragment: Duration,
+    ) -> (Vec<u8>, MuxSummary) {
         let mut out = Vec::new();
         let mut writer = Fmp4Writer::new(&mut out, track(), max_fragment).unwrap();
         for packet in packets {
