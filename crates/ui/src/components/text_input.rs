@@ -221,6 +221,14 @@ impl TextInput {
         self
     }
 
+    /// This field with its whole text selected, so typing replaces it: for
+    /// a rename, where the old name is usually typed over.
+    #[must_use]
+    pub fn with_all_selected(mut self) -> Self {
+        self.buffer.select_all();
+        self
+    }
+
     /// Change the placeholder and the accessible name, when what the
     /// field asks for changes (a stream key becoming a bearer token).
     pub fn set_labels(

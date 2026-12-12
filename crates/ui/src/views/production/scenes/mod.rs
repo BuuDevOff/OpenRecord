@@ -583,8 +583,11 @@ impl ScenesRail {
             RenameTarget::Scene(_) => "Scene name",
             RenameTarget::Item(..) => "Source name",
         };
-        let input =
-            cx.new(|cx| TextInput::plain("Name", aria, NAME_FIELD_BYTES, cx).with_text(&current));
+        let input = cx.new(|cx| {
+            TextInput::plain("Name", aria, NAME_FIELD_BYTES, cx)
+                .with_text(&current)
+                .with_all_selected()
+        });
         let events = cx.subscribe_in(
             &input,
             window,
