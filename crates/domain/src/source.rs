@@ -1,59 +1,289 @@
-//! Source types that scenes compose.
+//! Sources that scenes place (ADR-0026).
 //!
-//! A [`Source`] is a composable layer in a scene. Sources are abstract in the
-//! domain: the actual backend (display capture, window capture, camera,
-//! media file, etc.) is implemented as a platform adapter.
+//! A [`Source`] is a shared definition: what to show, never where. Scenes
+//! place sources through items ([`crate::scene::SceneItem`]), which carry
+//! the position, visibility and lock flag, so one source can appear in
+//! several scenes and be edited once.
+//!
+//! The kinds are data. Version 1 has six of them, each with a render path
+//! planned for the first compositor; other kinds (game, browser, chat,
+//! alerts, slideshow, media playlist, video file, network, plugin, audio
+//! file) are added with their render path and a schema version bump.
+//! Kinds that capture something only name their target: the domain never
+//! opens a display, window, device or file.
 
+use crate::canvas::Size;
 use crate::ids::SourceId;
 
-/// Kinds of sources supported by Open Record.
+/// What a capture source points at: an opaque key chosen by the capture
+/// adapter that enumerated it, and a label to show the user.
+///
+/// The label can be a window title, so it is user content: never log it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct CaptureTarget {
+    /// Opaque key the capture adapter understands, 1 to
+    /// [`MAX_CAPTURE_KEY_BYTES`](crate::scene::limits::MAX_CAPTURE_KEY_BYTES)
+    /// bytes.
+    pub key: String,
+    /// Label shown to the user, at most
+    /// [`MAX_CAPTURE_LABEL_BYTES`](crate::scene::limits::MAX_CAPTURE_LABEL_BYTES)
+    /// bytes.
+    pub label: String,
+}
+
+/// Kind of a source, with its settings.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SourceKind {
     /// A whole display.
-    Display,
-    /// A specific window.
-    Window,
-    /// A specific game process.
-    Game,
-    /// A camera (built-in or USB).
-    Camera,
-    /// An external capture card.
-    CaptureCard,
-    /// A still image.
-    Image,
-    /// A video file.
-    Video,
-    /// An audio file.
-    AudioFile,
-    /// A rendered text layer.
-    Text,
-    /// A solid-color fill.
-    Color,
-    /// An optional, sandboxed browser-driven media layer.
-    Browser,
-    /// The on-stream chat widget.
-    Chat,
-    /// An alert widget.
-    Alert,
-    /// A media playlist source.
-    MediaPlaylist,
-    /// A network source (NDI or similar).
-    Network,
-    /// A source contributed by a plugin.
-    Plugin,
+    Display {
+        /// The display, or `None` until one is chosen.
+        target: Option<CaptureTarget>,
+        /// Whether the mouse cursor is drawn.
+        cursor: bool,
+    },
+    /// One window.
+    Window {
+        /// The window, or `None` until one is chosen.
+        target: Option<CaptureTarget>,
+        /// Whether the mouse cursor is drawn.
+        cursor: bool,
+    },
+    /// A video input device: a webcam or a capture card. Both are the same
+    /// device class on Media Foundation, V4L2 and AVFoundation.
+    VideoDevice {
+        /// The device, or `None` until one is chosen.
+        device: Option<CaptureTarget>,
+    },
+    /// A still image file.
+    Image {
+        /// UTF-8 path of the file, or `None` until one is chosen. The
+        /// domain never opens it.
+        file: Option<String>,
+    },
+    /// A solid colour.
+    Color {
+        /// Colour as `0xRRGGBBAA`.
+        rgba: u32,
+        /// Size in pixels.
+        size: Size,
+    },
+    /// A line or block of text.
+    Text {
+        /// The text; may contain line breaks (`\n`).
+        text: String,
+        /// Font size in pixels.
+        size_px: u32,
+        /// Colour as `0xRRGGBBAA`.
+        rgba: u32,
+    },
 }
 
-/// A domain-level source descriptor.
-#[derive(Debug, Clone)]
+/// A source kind without its settings, for menus and labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SourceKindTag {
+    /// [`SourceKind::Display`].
+    Display,
+    /// [`SourceKind::Window`].
+    Window,
+    /// [`SourceKind::VideoDevice`].
+    VideoDevice,
+    /// [`SourceKind::Image`].
+    Image,
+    /// [`SourceKind::Color`].
+    Color,
+    /// [`SourceKind::Text`].
+    Text,
+}
+
+/// Default size of a new colour source.
+pub const DEFAULT_COLOR_SIZE: Size = Size::new(1920, 1080);
+
+/// Default colour of a new colour source: the violet of the logo, opaque.
+pub const DEFAULT_COLOR_RGBA: u32 = 0x7C_3A_ED_FF;
+
+/// Default text of a new text source.
+pub const DEFAULT_TEXT: &str = "Text";
+
+/// Default font size of a new text source, in pixels.
+pub const DEFAULT_TEXT_SIZE_PX: u32 = 64;
+
+/// Default colour of a new text source: opaque white.
+pub const DEFAULT_TEXT_RGBA: u32 = 0xFF_FF_FF_FF;
+
+impl SourceKindTag {
+    /// Every kind of version 1, in the order menus list them.
+    pub const ALL: [Self; 6] = [
+        Self::Display,
+        Self::Window,
+        Self::VideoDevice,
+        Self::Image,
+        Self::Color,
+        Self::Text,
+    ];
+
+    /// Name of the kind for the user, also the default name of a new
+    /// source.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Display => "Display",
+            Self::Window => "Window",
+            Self::VideoDevice => "Video device",
+            Self::Image => "Image",
+            Self::Color => "Color",
+            Self::Text => "Text",
+        }
+    }
+
+    /// Whether the kind captures something the user must choose (a
+    /// display, a window or a device).
+    #[must_use]
+    pub const fn captures(self) -> bool {
+        matches!(self, Self::Display | Self::Window | Self::VideoDevice)
+    }
+
+    /// A new source of this kind with default settings. Capture kinds are
+    /// created with no target, and an image with no file.
+    #[must_use]
+    pub fn default_kind(self) -> SourceKind {
+        match self {
+            Self::Display => SourceKind::Display {
+                target: None,
+                cursor: true,
+            },
+            Self::Window => SourceKind::Window {
+                target: None,
+                cursor: true,
+            },
+            Self::VideoDevice => SourceKind::VideoDevice { device: None },
+            Self::Image => SourceKind::Image { file: None },
+            Self::Color => SourceKind::Color {
+                rgba: DEFAULT_COLOR_RGBA,
+                size: DEFAULT_COLOR_SIZE,
+            },
+            Self::Text => SourceKind::Text {
+                text: DEFAULT_TEXT.to_owned(),
+                size_px: DEFAULT_TEXT_SIZE_PX,
+                rgba: DEFAULT_TEXT_RGBA,
+            },
+        }
+    }
+}
+
+impl SourceKind {
+    /// The kind without its settings.
+    #[must_use]
+    pub const fn tag(&self) -> SourceKindTag {
+        match self {
+            Self::Display { .. } => SourceKindTag::Display,
+            Self::Window { .. } => SourceKindTag::Window,
+            Self::VideoDevice { .. } => SourceKindTag::VideoDevice,
+            Self::Image { .. } => SourceKindTag::Image,
+            Self::Color { .. } => SourceKindTag::Color,
+            Self::Text { .. } => SourceKindTag::Text,
+        }
+    }
+
+    /// The capture target, for the kinds that capture something.
+    #[must_use]
+    pub const fn capture_target(&self) -> Option<&CaptureTarget> {
+        match self {
+            Self::Display { target, .. } | Self::Window { target, .. } => target.as_ref(),
+            Self::VideoDevice { device } => device.as_ref(),
+            Self::Image { .. } | Self::Color { .. } | Self::Text { .. } => None,
+        }
+    }
+
+    /// Size the source has without asking an adapter: only a colour source
+    /// knows its own size. Captures, images and text are sized by the
+    /// adapter that produces their pixels.
+    #[must_use]
+    pub const fn intrinsic_size(&self) -> Option<Size> {
+        match self {
+            Self::Color { size, .. } => Some(*size),
+            _ => None,
+        }
+    }
+}
+
+/// A source definition shared by every item that places it.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
-    /// Identifier.
+    /// Identifier, unique among the sources, scenes and items of a
+    /// collection.
     pub id: SourceId,
-    /// User-visible name.
+    /// Name shown to the user: trimmed, 1 to 100 characters, no control
+    /// characters. Several sources may share a name.
     pub name: String,
-    /// What kind of source this is.
+    /// Kind and settings.
     pub kind: SourceKind,
-    /// Whether the source is currently visible.
-    pub visible: bool,
-    /// Whether the source is locked against edits.
-    pub locked: bool,
+}
+
+impl Source {
+    /// A source of `kind` named `name`. The name is checked when the
+    /// source enters a collection.
+    #[must_use]
+    pub fn new(id: SourceId, name: impl Into<String>, kind: SourceKind) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            kind,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tag_round_trips_through_its_default_kind() {
+        let labels: Vec<&str> = SourceKindTag::ALL.iter().map(|tag| tag.label()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Display",
+                "Window",
+                "Video device",
+                "Image",
+                "Color",
+                "Text"
+            ]
+        );
+        for tag in SourceKindTag::ALL {
+            assert_eq!(tag.default_kind().tag(), tag);
+        }
+    }
+
+    #[test]
+    fn capture_kinds_start_with_no_target() {
+        for tag in SourceKindTag::ALL {
+            let kind = tag.default_kind();
+            assert!(kind.capture_target().is_none());
+            assert_eq!(
+                tag.captures(),
+                matches!(
+                    tag,
+                    SourceKindTag::Display | SourceKindTag::Window | SourceKindTag::VideoDevice
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_colour_knows_its_size() {
+        assert_eq!(
+            SourceKindTag::Color.default_kind().intrinsic_size(),
+            Some(DEFAULT_COLOR_SIZE)
+        );
+        for tag in [
+            SourceKindTag::Display,
+            SourceKindTag::Window,
+            SourceKindTag::VideoDevice,
+            SourceKindTag::Image,
+            SourceKindTag::Text,
+        ] {
+            assert_eq!(tag.default_kind().intrinsic_size(), None);
+        }
+    }
 }
