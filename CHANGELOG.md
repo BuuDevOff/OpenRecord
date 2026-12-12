@@ -68,7 +68,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
-- N/A.
+- CI: Windows `cargo fmt` (CRLF checkouts, fixed with `.gitattributes`),
+  Ubuntu build (GPUI's Linux system libraries now installed) and
+  cargo-deny (private crates and workspace path dependencies). CI is
+  green on Windows, Linux and macOS.
 
 ### Security
 

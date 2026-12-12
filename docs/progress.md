@@ -23,6 +23,53 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — CI green on Windows, Linux and macOS; cargo-deny green
+
+- Task / milestone: `TASK.md` §14 (14.1a, 14.2a). CI had failed on every
+  push since the repository was created.
+- Implementation:
+  - Windows `cargo fmt` failed with "Incorrect newline style": the runner
+    checks files out with CRLF (`core.autocrlf=true`) while `rustfmt.toml`
+    requires LF. Added `.gitattributes` (`* text=auto eol=lf`, CRLF only
+    for `.bat`/`.cmd`/`.ps1`, binary assets marked). The index already
+    stored LF, so no content changed.
+  - Ubuntu `cargo check` failed because `yeslogic-fontconfig-sys` could
+    not find fontconfig. `ci.yml` now installs the packages from GPUI's
+    own `linux-deps` action (fontconfig, Wayland, XCB, xkbcommon,
+    pkg-config, build-essential) on Linux runners, without the runtime
+    Vulkan driver.
+  - cargo-deny failed on our own draft license (17 crates) and on
+    workspace path dependencies counted as wildcards. Added
+    `[licenses.private] ignore = true` and `allow-wildcard-paths = true`;
+    both rely on every workspace crate being `publish = false`.
+  - Running cargo-deny 0.20.2 locally also reported four unmaintained
+    (not vulnerable) crates with no safe upgrade, all transitive through
+    GPUI: RUSTSEC-2026-0192 `ttf-parser` (text stack) and
+    RUSTSEC-2026-0370/0371/0372 `zvariant`, `zbus_names`,
+    `zvariant_derive` (`ashpd`/`zbus`, the Linux portal client). Each is
+    ignored by ID with its reason and upstream tracking link. Removed the
+    unused `Unicode-DFS-2016` allowance.
+- Tests and actual results:
+  - Local: `cargo deny check` reports advisories, bans, licenses and
+    sources ok (warnings only for duplicate crate versions);
+    `cargo fmt --all -- --check` clean.
+  - GitHub Actions on commit `8394920`: `ci` succeeded on
+    `windows-latest` (6 min), `ubuntu-latest` (3 min) and `macos-latest`
+    (1 min) for fmt, check, clippy `-D warnings` and test; `cargo-deny`
+    succeeded (1 min).
+- Platforms verified / not verified:
+  - Compiles, passes clippy and passes the unit tests on Windows, Linux
+    and macOS CI runners.
+  - A GPUI window has only been opened on Windows (see the ADR-0004
+    entry). Linux and macOS windows are not verified.
+- Known limitations / blockers:
+  - Third-party actions are referenced by tag, not by reviewed SHA
+    (`TASK.md` 14.2b).
+  - The four ignored advisories must be re-checked on every GPUI
+    upgrade. The same `ashpd`/`zbus` stack is a candidate for the future
+    Linux portal capture backend.
+- Commit / PR: `9e17817`, `c177d59`, `8394920` on `main`.
+
 ### 2026-12-12 — ADR-0006 capture abstraction; Null video and audio fixtures
 
 - Task / milestone: `TASK.md` §2 (ADR) and the design slot for §4
