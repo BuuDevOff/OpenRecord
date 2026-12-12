@@ -21,3 +21,6 @@ pub use edit::Edit;
 pub use history::{CoalesceKey, CoalesceTarget, EditLabel, GestureId, HISTORY_CAPACITY};
 pub use notify::{SceneEvent, SceneSubscription};
 pub use service::{SaveState, SceneService};
+
+#[cfg(test)]
+mod tests;
