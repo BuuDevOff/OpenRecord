@@ -149,8 +149,12 @@ and returns actions, so hours of hotplug are tested in microseconds:
   a frame for a full channel: it holds it and stops reading the ring.
   Blocks lost to a ring overflow are replaced by silence and reported
   in `dropped_since_last`, so the timeline stays continuous. Until the
-  routing graph (ADR-0021), track 1 is the master mix.
-- **Meters.** Per source and master, per channel: peak (atomic
+  routing graph (ADR-0021), track 1 is the master mix. *Amended by
+  ADR-0021:* a tap may read any bus, track or destination node of the
+  graph, in that node's channel layout; track 1 is whatever the graph
+  routes to it (the Master bus by default).
+- **Meters.** Per source and master (every input, bus, track and
+  destination node since ADR-0021), per channel: peak (atomic
   `fetch_max` on the bits of a non-negative `f32`), RMS from monotonic
   fixed-point energy counters, clipped samples. Each reader keeps its
   own baseline, so readers never reset each other and the mixer never
@@ -282,8 +286,10 @@ and returns actions, so hours of hotplug are tested in microseconds:
   - no drift correction in this ADR: a source whose clock differs from
     the media clock slowly accumulates offset until a gap or re-anchor;
     ADR-0020 adds the correction;
-  - the graph is fixed (every source to the master; track 1 = master)
-    until ADR-0021;
+  - the graph was fixed (every source to the master; track 1 = master)
+    until ADR-0021, which replaces it with a compiled routing graph
+    swapped at block boundaries; a plan without a graph still mixes
+    this way;
   - microphones are supported by the backend and the engine but never
     opened by tests;
   - only Windows has a backend; elsewhere `UnsupportedBackend` lists no

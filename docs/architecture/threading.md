@@ -15,7 +15,9 @@ clock, encode loop, cancellation),
 [ADR-0013](../adr/0013-durable-checkpoints-and-recovery-journal.md)
 (syncs and the recovery journal),
 [ADR-0019](../adr/0019-real-time-audio-engine-and-threading.md)
-(audio engine and its real-time threads).
+(audio engine and its real-time threads),
+[ADR-0021](../adr/0021-audio-routing-model-and-graph-engine.md)
+(routing graph compiled off the mixer thread).
 
 ## Threads
 
@@ -32,7 +34,7 @@ clock, encode loop, cancellation),
 | Audio device thread | `openrecord-audio-devices` (WASAPI: `openrecord-wasapi-loopback` / `-capture`, MMCSS "Pro Audio"), owning the stream's COM objects | 1 per open stream | implemented on Windows; CoreAudio and PipeWire planned |
 | Audio device notifications | `openrecord-audio-devices` (`openrecord-audio-notify`, owns the registered `IMMNotificationClient`) | 1 per subscription | implemented on Windows |
 | Audio mixer | `openrecord-audio` (`openrecord-audio-mixer`, MMCSS "Pro Audio"), one 480-frame block per 10 ms deadline | 1 per engine | implemented |
-| Audio control | `openrecord-audio` (`openrecord-audio-control`): device events, (re)opening streams, plans, retired objects, logs | 1 per engine | implemented |
+| Audio control | `openrecord-audio` (`openrecord-audio-control`): device events, (re)opening streams, plans, routing graph compilation, retired objects, logs | 1 per engine | implemented |
 | Audio tap pump | `openrecord-audio` (`openrecord-audio-taps`): tap rings → `CapturedAudioFrame` channels | 1 per engine | implemented |
 | Background I/O | storage and recovery adapters | small pool | planned |
 
@@ -47,7 +49,8 @@ clock, encode loop, cancellation),
 | Fan-out → destination | bounded per destination | per destination | drop until the next keyframe for that destination only | planned |
 | Fan-out → recorder | bounded | sized for the disk | block, then fail the recording with an explicit error | planned |
 | Audio device thread → mixer | `rtrb` sample ring + mark ring per source | the larger of 1 s and four device buffers; one mark per 32 frames + 16 | the whole packet is dropped and counted as an overrun; never blocks | implemented |
-| Control → mixer (commands) | `rtrb` ring | 256, at most 16 applied per block | control retries on its next tick | implemented |
+| Control → mixer (commands) | `rtrb` ring | 256, at most 16 applied per block, at most one graph swap per block | control retries on its next tick | implemented |
+| Control → mixer (gain targets) | `ParamBank`: one atomic `f32` per fader, connection gain and balance (27,648 slots, preallocated) | fixed | cannot fill; a slot is reused only after the mixer applied the graph that released it | implemented |
 | Mixer → control (retired objects) | `rtrb` ring | 256, then a 64-slot preallocated store | leaked and counted; the mixer never frees | implemented |
 | Mixer → tap pump | `rtrb` ring per tap | 200 blocks (2 s) | block replaced by silence downstream and reported in `dropped_since_last` | implemented |
 | Tap pump → consumer | bounded `crossbeam_channel` | `TapConfig::queue_blocks` (50 by default) | the pump holds the frame and stops reading the ring; never drops | implemented |
@@ -96,8 +99,12 @@ report counts each case.
   single-consumer rings (`rtrb`) and relaxed atomics (counters, meters).
 - Everything the mixer uses is built by the control thread and handed
   over as a command; whatever it replaces goes back to the control
-  thread to be dropped.
-- Code under `crates/audio/src/rt/` follows these rules;
+  thread to be dropped. The routing graph is validated and compiled on
+  the control thread (ADR-0021); an invalid plan is refused there and
+  never reaches the mixer, which swaps a compiled graph in at a block
+  boundary and ramps gains over one block.
+- Code under `crates/audio/src/rt/` and the render path of
+  `crates/audio/src/graph/compiled.rs` follow these rules;
   `crates/audio/tests/no_alloc.rs` and the live loopback test fail if
   the real-time threads allocate or free after warm-up.
 - Timestamps come from the device (QPC capture time mapped to the media
