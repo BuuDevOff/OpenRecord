@@ -13,8 +13,11 @@ use std::thread::JoinHandle;
 use crossbeam_channel::{select, Receiver, Sender};
 use tracing::{debug, warn};
 
+use openrecord_media_core::VideoFrame;
+
 use crate::cancellation::CancellationToken;
 use crate::ports::capture::{CapturedAudioFrame, CapturedVideoFrame};
+use crate::ports::compositor::FrameConverter;
 use crate::ports::encoding::{AudioEncoder, EncodedPacket, EncoderError, VideoEncoder};
 
 /// Uniform view of the video and audio encoder sessions, so one loop
@@ -46,6 +49,57 @@ impl EncodeSession for Box<dyn VideoEncoder + Send> {
 
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
         (**self).flush(out)
+    }
+}
+
+/// Converts each captured frame onto the canvas, then encodes it, on the
+/// encoder thread. When the encoder is busy, the converted frame is kept
+/// so the retry does not convert again.
+#[derive(Debug)]
+pub struct ConvertingVideoSession {
+    converter: Box<dyn FrameConverter>,
+    encoder: Box<dyn VideoEncoder + Send>,
+    retry: Option<VideoFrame>,
+}
+
+impl ConvertingVideoSession {
+    /// Pair `converter` with `encoder`.
+    #[must_use]
+    pub fn new(converter: Box<dyn FrameConverter>, encoder: Box<dyn VideoEncoder + Send>) -> Self {
+        Self {
+            converter,
+            encoder,
+            retry: None,
+        }
+    }
+}
+
+impl EncodeSession for ConvertingVideoSession {
+    type Input = CapturedVideoFrame;
+
+    fn feed(&mut self, input: &CapturedVideoFrame) -> Result<(), EncoderError> {
+        let frame = match self.retry.take() {
+            Some(converted) if converted.pts() == input.frame.pts() => converted,
+            _ => self
+                .converter
+                .convert(&input.frame)
+                .map_err(|error| EncoderError::InvalidFrame(error.to_string()))?,
+        };
+        match (*self.encoder).feed(&frame) {
+            Err(EncoderError::EncoderBusy) => {
+                self.retry = Some(frame);
+                Err(EncoderError::EncoderBusy)
+            }
+            other => other,
+        }
+    }
+
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        (*self.encoder).drain(out)
+    }
+
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        (*self.encoder).flush(out)
     }
 }
 
