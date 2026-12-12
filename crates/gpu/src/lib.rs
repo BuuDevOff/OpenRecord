@@ -8,12 +8,19 @@
 //! behind [`openrecord_media_core::GpuTextureHandle`] for the `"d3d11"`
 //! backend.
 //!
-//! Only the `d3d11` module (Windows) may use `unsafe`, for COM and Direct3D 11
-//! calls; every block states why it is sound. On Linux and macOS the crate
-//! is empty.
+//! Only the `d3d11` module (Windows) may use `unsafe`, for COM and
+//! Direct3D 11 calls; every block states why it is sound. On Linux and
+//! macOS only the error types compile.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
+mod error;
+
 #[cfg(windows)]
 pub mod d3d11;
+
+pub use error::{
+    is_device_lost_code, GpuError, DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED,
+    DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
+};
