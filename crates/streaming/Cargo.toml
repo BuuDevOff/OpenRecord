@@ -13,8 +13,21 @@ publish.workspace = true
 openrecord-application.workspace = true
 openrecord-media-core.workspace = true
 openrecord-domain.workspace = true
-async-trait.workspace = true
+bytes.workspace = true
 tracing.workspace = true
+# RTMPS (ADR-0023). The ring provider builds with a C compiler alone on
+# every CI system; aws-lc-rs would need NASM on Windows. Default features
+# are off so aws-lc-rs and the `log` bridge are not pulled in.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+# The operating system's trust store and revocation checks (ADR-0023).
+rustls-platform-verifier = "0.7"
+
+[dev-dependencies]
+# Test certificate authorities for the RTMPS tests.
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
+tracing-subscriber.workspace = true
+# Small receive buffers for the stalled-server test.
+socket2 = "0.6"
 
 [lints]
 workspace = true
