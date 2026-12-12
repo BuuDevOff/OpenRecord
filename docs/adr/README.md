@@ -1,0 +1,30 @@
+# Architecture Decision Records
+
+This directory contains the architectural decisions that shape Open Record.
+Each ADR is numbered, dated and immutable once accepted. A later ADR can
+supersede an earlier one; we never edit history.
+
+## Index
+
+| ID       | Title                                                 | Status   |
+|----------|-------------------------------------------------------|----------|
+| [0001](0001-gpui-as-ui-framework.md) | GPUI as the UI framework                 | accepted |
+| [0002](0002-hexagonal-architecture.md) | Hexagonal architecture                 | accepted |
+| [0003](0003-cargo-workspace-layout.md) | Cargo workspace layout                 | accepted |
+
+## Writing a new ADR
+
+1. Copy [`0000-adr-template.md`](0000-adr-template.md) to the next
+   available number (`NNNN-short-title.md`).
+2. Fill in context, decision, options considered and consequences.
+3. Open a pull request referencing the TASK.md section the decision
+   impacts.
+4. Add the ADR to the index table above in the same pull request.
+
+ADRs are mandatory for any decision that:
+
+- adds or replaces a direct runtime dependency;
+- introduces a platform-specific API;
+- changes the public shape of a port in `openrecord-application`;
+- alters the plugin manifest, ABI or distribution model;
+- changes the licensing posture of the project.
