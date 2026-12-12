@@ -106,10 +106,14 @@ opt-level = 0
 debug = true
 incremental = true
 
-# Codecs are unusably slow without optimization, which would make every
-# debug test that encodes a few frames take minutes. Our own crates stay
-# at opt-level 0 for fast rebuilds and full debug info.
+# Codecs and the resampler are unusably slow without optimization, which
+# would make every debug test that encodes a few frames or resamples a few
+# minutes of audio take minutes. Our own crates stay at opt-level 0 for
+# fast rebuilds and full debug info.
 [profile.dev.package.rav1e]
+opt-level = 3
+
+[profile.dev.package.rubato]
 opt-level = 3
 
 [profile.release]
