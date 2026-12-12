@@ -22,5 +22,14 @@ pub use history::{CoalesceKey, CoalesceTarget, EditLabel, GestureId, HISTORY_CAP
 pub use notify::{SceneEvent, SceneSubscription};
 pub use service::{SaveState, SceneService};
 
+// The UI thread edits while a background executor flushes, and a
+// subscription is awaited on another task than the one that made it.
+const _: () = {
+    const fn shared_across_threads<T: Send + Sync>() {}
+    const fn sent_across_threads<T: Send>() {}
+    shared_across_threads::<SceneService>();
+    sent_across_threads::<SceneSubscription>();
+};
+
 #[cfg(test)]
 mod tests;
