@@ -1,7 +1,10 @@
-//! The page side of the Settings tab: the header every page starts with,
-//! and the page of each category.
+//! Building blocks of the Settings pages: the page column, its header,
+//! notes, and keyboard focus for their controls; and the page of each
+//! category that has no settings yet.
 
-use gpui::{div, prelude::*, Div, FontWeight, SharedString};
+use std::collections::HashMap;
+
+use gpui::{div, prelude::*, App, Div, FocusHandle, FontWeight, Role, SharedString, Stateful};
 
 use super::category::SettingsCategory;
 use crate::components::{glass_panel, section_header};
@@ -9,7 +12,17 @@ use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
 /// Widest a page grows, so lines stay readable on wide windows.
-const MAX_WIDTH: f32 = 720.0;
+pub(super) const MAX_WIDTH: f32 = 720.0;
+
+/// The column a page is laid out in.
+pub(super) fn column() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(spacing::L))
+        .w_full()
+        .max_w(px(MAX_WIDTH))
+}
 
 /// The title of a page and the line that says what it covers.
 pub(super) fn page_header(
@@ -35,15 +48,76 @@ pub(super) fn page_header(
         )
 }
 
-/// The page of `category`. No category has settings yet: each page says
-/// so instead of showing controls that do nothing.
-pub(super) fn render(category: SettingsCategory, palette: &Palette) -> Div {
+/// A page header with the page's main action on its right.
+pub(super) fn header_with_action(header: Div, action: impl IntoElement) -> Div {
     div()
         .flex()
-        .flex_col()
+        .items_start()
+        .justify_between()
         .gap(px(spacing::L))
-        .w_full()
-        .max_w(px(MAX_WIDTH))
+        .child(header.flex_1().min_w_0())
+        .child(action)
+}
+
+/// A caption in faint text.
+pub(super) fn note(text: impl Into<SharedString>, palette: &Palette) -> Div {
+    div()
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_faint)
+        .child(text.into())
+}
+
+/// A message saying something failed, announced to screen readers.
+pub(super) fn error_note(
+    id: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    palette: &Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .role(Role::Alert)
+        .text_size(px(font_size::BODY))
+        .text_color(palette.error_text)
+        .child(text.into())
+}
+
+/// Focus handles of the controls of the Settings pages, kept between
+/// frames so focus stays where it is. A handle is named by a kind and a
+/// number (a destination identifier, a catalog index).
+#[derive(Debug, Default)]
+pub(super) struct FocusPool {
+    handles: HashMap<(&'static str, u64), FocusHandle>,
+}
+
+impl FocusPool {
+    /// The handle named `kind` and `index`, a tab stop, created on first
+    /// use.
+    pub(super) fn get(&mut self, kind: &'static str, index: u64, cx: &mut App) -> FocusHandle {
+        self.handles
+            .entry((kind, index))
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+}
+
+/// `element` reachable with Tab, with a focus ring when focused from the
+/// keyboard. GPUI turns Enter and Space on a focused element into a
+/// click, so its click handler serves the keyboard too.
+pub(super) fn focusable(
+    element: Stateful<Div>,
+    focus: &FocusHandle,
+    palette: &Palette,
+) -> Stateful<Div> {
+    let ring = palette.shared.accent_hover;
+    element
+        .track_focus(focus)
+        .focus_visible(move |style| style.border_color(ring))
+}
+
+/// The page of `category`. These categories have no settings yet: each
+/// page says so instead of showing controls that do nothing.
+pub(super) fn render(category: SettingsCategory, palette: &Palette) -> Div {
+    column()
         .child(page_header(category.label(), category.summary(), palette))
         .child(
             glass_panel(palette)

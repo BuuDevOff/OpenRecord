@@ -1,0 +1,279 @@
+//! Step 1 of adding a destination: a searchable grid of platforms,
+//! filtered by category. Platforms that only offer sign-in are shown
+//! dimmed and cannot be picked; the custom server always comes last.
+
+use std::rc::Rc;
+
+use gpui::{div, prelude::*, Context, Div, FontWeight, KeyDownEvent, Role, SharedString, Stateful};
+use openrecord_domain::platform::{AuthMethod, PlatformCategory, PlatformInfo};
+
+use super::catalog::{
+    auth_label, category_counts, category_label, is_custom, is_selectable, platform_count, visible,
+};
+use super::Flow;
+use crate::components::{button, glass_panel, platform_badge, segmented, ButtonKind, OnChange};
+use crate::theme::Palette;
+use crate::tokens::{font_size, px, radius, spacing};
+use crate::views::settings::page::{column, focusable, header_with_action, note, page_header};
+use crate::views::settings::SettingsView;
+
+/// Size of a platform tile: three fit across the widest page.
+const TILE_WIDTH: f32 = 224.0;
+/// Height of a platform tile.
+const TILE_HEIGHT: f32 = 72.0;
+/// Side of the platform badge on a tile.
+const BADGE: f32 = 40.0;
+/// Gap between tiles.
+const TILE_GAP: f32 = 8.0;
+/// Opacity of a platform that cannot be picked, as for disabled buttons.
+const DISABLED_OPACITY: f32 = 0.45;
+
+impl SettingsView {
+    pub(super) fn render_picker(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let Flow::Picker(picker) = &self.destinations.flow else {
+            return div();
+        };
+        let search = picker.search.clone();
+        let category = picker.category;
+        let query = search.read(cx).text().trim().to_owned();
+        let catalog = self.catalog;
+        let shown = visible(catalog, &query, category);
+        let counts = category_counts(catalog);
+
+        let cancel_focus = self.focus.get("cancel-picker", 0, cx);
+        let cancel = focusable(
+            button(
+                "cancel-picker",
+                "Cancel",
+                ButtonKind::Secondary,
+                false,
+                palette,
+            ),
+            &cancel_focus,
+            palette,
+        )
+        .on_click(cx.listener(|view, _, _, cx| view.close_destination_flow(cx)));
+
+        let mut panel = glass_panel(palette)
+            .id("platform-picker")
+            .gap(px(spacing::M))
+            .on_key_down(cx.listener(|view, event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    cx.stop_propagation();
+                    view.close_destination_flow(cx);
+                }
+            }))
+            .child(search);
+        if !counts.is_empty() {
+            panel = panel.child(category_filter(&counts, catalog, category, palette, cx));
+        }
+        if let Some(caption) = result_caption(&query, &shown, catalog, category) {
+            panel = panel.child(note(caption, palette));
+        }
+        if shown.iter().any(|platform| !is_selectable(platform)) {
+            panel = panel.child(note(
+                "Dimmed platforms only offer sign-in, which is not available yet.",
+                palette,
+            ));
+        }
+        let mut grid = div()
+            .id("platform-grid")
+            .role(Role::List)
+            .aria_label("Platforms")
+            .flex()
+            .flex_wrap()
+            .gap(px(TILE_GAP));
+        for platform in shown {
+            let index = catalog
+                .iter()
+                .position(|entry| entry.id == platform.id)
+                .unwrap_or(usize::MAX);
+            grid = grid.child(self.tile(index, platform, palette, cx));
+        }
+        column()
+            .child(header_with_action(
+                page_header(
+                    "Add a destination",
+                    "Choose the platform you stream to.",
+                    palette,
+                ),
+                cancel,
+            ))
+            .child(panel.child(grid))
+    }
+
+    /// The tile of `platform`, the `index`-th entry of the catalog.
+    fn tile(
+        &mut self,
+        index: usize,
+        platform: &PlatformInfo,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let selectable = is_selectable(platform);
+        let (category, detail) = if is_custom(platform) {
+            (category_label(platform.category), "RTMP, RTMPS, SRT, WHIP")
+        } else if platform.auth == AuthMethod::OAuth {
+            (category_label(platform.category), "Sign-in only")
+        } else {
+            (category_label(platform.category), auth_label(platform.auth))
+        };
+        let tile = div()
+            .id(("platform-tile", index))
+            .role(Role::ListItem)
+            .aria_label(platform.name)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(spacing::M))
+            .w(px(TILE_WIDTH))
+            .h(px(TILE_HEIGHT))
+            .px(px(spacing::M))
+            .rounded(px(radius::MD))
+            .border_1()
+            .border_color(palette.border)
+            .bg(palette.raised)
+            .child(platform_badge(platform, BADGE))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .truncate()
+                            .child(platform.name),
+                    )
+                    .child(caption(category, palette))
+                    .child(caption(detail, palette)),
+            );
+        if !selectable {
+            return tile
+                .aria_description("Only offers sign-in, which is not available yet.")
+                .opacity(DISABLED_OPACITY);
+        }
+        let focus = self.focus.get(
+            "platform-tile",
+            u64::try_from(index).unwrap_or(u64::MAX),
+            cx,
+        );
+        let hover = palette.raised_hover;
+        let platform = *platform;
+        focusable(tile, &focus, palette)
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .on_click(cx.listener(move |view, _, _, cx| view.open_add(&platform, cx)))
+    }
+}
+
+/// A one-line caption on a tile.
+fn caption(text: &'static str, palette: &Palette) -> Div {
+    div()
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_faint)
+        .truncate()
+        .child(text)
+}
+
+/// The segmented control over "All" and the categories present, with
+/// their counts.
+fn category_filter(
+    counts: &[(PlatformCategory, usize)],
+    catalog: &[PlatformInfo],
+    selected: Option<PlatformCategory>,
+    palette: &Palette,
+    cx: &mut Context<'_, SettingsView>,
+) -> Div {
+    let mut labels: Vec<SharedString> = vec![format!("All {}", platform_count(catalog)).into()];
+    labels.extend(
+        counts
+            .iter()
+            .map(|(category, count)| format!("{} {count}", category_label(*category)).into()),
+    );
+    let categories: Vec<PlatformCategory> = counts.iter().map(|(category, _)| *category).collect();
+    let index = selected
+        .and_then(|selected| categories.iter().position(|c| *c == selected))
+        .map_or(0, |position| position + 1);
+    let this = cx.entity().downgrade();
+    let on_select: OnChange<usize> = Rc::new(move |index, _window, cx| {
+        let category = index
+            .checked_sub(1)
+            .and_then(|position| categories.get(position).copied());
+        // The view only goes away with its window; nothing to do then.
+        let _ = this.update(cx, |view, cx| view.set_picker_category(category, cx));
+    });
+    segmented("platform-category", &labels, index, palette, &on_select)
+}
+
+/// The line saying how many platforms match the search, or that none
+/// does, or that the catalog is empty.
+fn result_caption(
+    query: &str,
+    shown: &[&PlatformInfo],
+    catalog: &[PlatformInfo],
+    category: Option<PlatformCategory>,
+) -> Option<String> {
+    let in_scope = catalog
+        .iter()
+        .filter(|platform| !is_custom(platform))
+        .filter(|platform| category.is_none_or(|category| platform.category == category))
+        .count();
+    if platform_count(catalog) == 0 {
+        return Some(
+            "The platform catalog is not filled in yet. Add a custom server with the address \
+             and key your platform gives you."
+                .to_owned(),
+        );
+    }
+    if query.is_empty() {
+        return None;
+    }
+    // The custom server is always shown and never counted.
+    let matched = shown.iter().filter(|platform| !is_custom(platform)).count();
+    Some(if matched == 0 {
+        format!("No platform matches “{query}”. Check the spelling, or use a custom server.")
+    } else {
+        format!("{matched} of {in_scope} platforms match “{query}”.")
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::platform::PLATFORMS;
+
+    use super::*;
+    use crate::views::settings::test_catalog::CATALOG;
+
+    #[test]
+    fn the_caption_counts_matches_within_the_filter() {
+        let shown = visible(CATALOG, "test platform 2", None);
+        assert_eq!(
+            result_caption("test platform 2", &shown, CATALOG, None).as_deref(),
+            Some("10 of 30 platforms match “test platform 2”.")
+        );
+        let gaming = Some(PlatformCategory::Gaming);
+        let shown = visible(CATALOG, "live", gaming);
+        assert_eq!(
+            result_caption("live", &shown, CATALOG, gaming).as_deref(),
+            Some("3 of 8 platforms match “live”.")
+        );
+        let shown = visible(CATALOG, "zzz", None);
+        assert_eq!(
+            result_caption("zzz", &shown, CATALOG, None).as_deref(),
+            Some("No platform matches “zzz”. Check the spelling, or use a custom server.")
+        );
+        assert_eq!(
+            result_caption("", &visible(CATALOG, "", None), CATALOG, None),
+            None
+        );
+    }
+
+    #[test]
+    fn an_empty_catalog_says_so() {
+        let only_custom = &PLATFORMS[PLATFORMS.len() - 1..];
+        assert!(result_caption("", &visible(only_custom, "", None), only_custom, None)
+            .is_some_and(|caption| caption.starts_with("The platform catalog is not filled in")));
+    }
+}
