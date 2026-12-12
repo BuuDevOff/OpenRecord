@@ -168,7 +168,40 @@ fn check_stream(codec: VideoCodec, b_frames: u8, count: i64, packets: &[EncodedP
     let in_order = presented.windows(2).all(|pair| pair[0] < pair[1]);
     if b_frames == 0 {
         assert!(in_order, "without B-frames packets come in display order");
+    } else {
+        assert!(
+            !in_order,
+            "with {b_frames} B-frames some packets come out of display order: {presented:?}"
+        );
     }
+    let sps_type = match codec {
+        VideoCodec::Hevc => hevc_nal::SPS,
+        _ => h264_nal::SPS,
+    };
+    let sps = bitstream::split_annex_b(&packets[0].data)
+        .unwrap()
+        .into_iter()
+        .find(|unit| match codec {
+            VideoCodec::Hevc => bitstream::hevc_nal_type(unit) == sps_type,
+            _ => bitstream::h264_nal_type(unit) == sps_type,
+        })
+        .expect("an SPS in the first packet");
+    let colour = match codec {
+        VideoCodec::Hevc => vui::hevc_colour(sps),
+        _ => vui::h264_colour(sps),
+    }
+    .unwrap_or_else(|error| panic!("{codec:?} SPS: {error}"));
+    println!("{codec:?} SPS colour signalling: {colour:?}");
+    assert_eq!(
+        colour,
+        vui::Colour {
+            full_range: false,
+            primaries: 1,
+            transfer: 1,
+            matrix: 1,
+        },
+        "BT.709 limited range, as apply_vui writes it"
+    );
     presented.sort_unstable();
     let expected: Vec<i64> = (0..count)
         .map(|index| FrameRate::FPS_30.pts(index).ticks)
@@ -232,4 +265,262 @@ fn smoke() {
     assert_eq!(record[0], 1, "hvcC version");
     assert_eq!(record[1] & 0x1F, 1, "Main profile");
     println!("H.264 and HEVC ({hevc_b_frames} B-frames) encoded through canary-guarded structures");
+}
+
+/// The colour fields of the VUI of an SPS (H.264 7.3.2.1.1 and E.1.1,
+/// H.265 7.3.2.2 and E.2.1), read to check what the encoder signals. Only
+/// the syntax up to `matrix_coefficients` is parsed.
+mod vui {
+    use openrecord_nvenc::bitstream::remove_emulation_prevention;
+
+    /// `video_full_range_flag`, `colour_primaries`,
+    /// `transfer_characteristics` and `matrix_coefficients`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Colour {
+        pub full_range: bool,
+        pub primaries: u32,
+        pub transfer: u32,
+        pub matrix: u32,
+    }
+
+    struct Bits {
+        data: Vec<u8>,
+        at: usize,
+    }
+
+    impl Bits {
+        fn bit(&mut self) -> Result<u32, String> {
+            let byte = self.data.get(self.at / 8).ok_or("SPS ends early")?;
+            let bit = (byte >> (7 - self.at % 8)) & 1;
+            self.at += 1;
+            Ok(u32::from(bit))
+        }
+
+        fn bits(&mut self, count: u32) -> Result<u32, String> {
+            (0..count).try_fold(0, |value, _| Ok((value << 1) | self.bit()?))
+        }
+
+        fn flag(&mut self) -> Result<bool, String> {
+            Ok(self.bit()? == 1)
+        }
+
+        fn skip(&mut self, count: usize) {
+            self.at += count;
+        }
+
+        fn ue(&mut self) -> Result<u32, String> {
+            let mut zeros = 0;
+            while self.bit()? == 0 {
+                zeros += 1;
+                if zeros > 31 {
+                    return Err("Exp-Golomb code too long".into());
+                }
+            }
+            Ok((1_u32 << zeros) - 1 + self.bits(zeros)?)
+        }
+
+        fn se(&mut self) -> Result<i64, String> {
+            let code = i64::from(self.ue()?);
+            Ok(if code % 2 == 1 {
+                (code + 1) / 2
+            } else {
+                -(code / 2)
+            })
+        }
+    }
+
+    /// The VUI colour fields, from `vui_parameters_present_flag` on (the
+    /// start is the same in both codecs).
+    fn colour(bits: &mut Bits) -> Result<Colour, String> {
+        if !bits.flag()? {
+            return Err("no VUI".into());
+        }
+        if bits.flag()? {
+            // aspect_ratio_idc, and the SAR when it is Extended_SAR.
+            if bits.bits(8)? == 255 {
+                bits.skip(32);
+            }
+        }
+        if bits.flag()? {
+            bits.skip(1); // overscan_appropriate_flag
+        }
+        if !bits.flag()? {
+            return Err("no video_signal_type".into());
+        }
+        bits.skip(3); // video_format
+        let full_range = bits.flag()?;
+        if !bits.flag()? {
+            return Err("no colour_description".into());
+        }
+        Ok(Colour {
+            full_range,
+            primaries: bits.bits(8)?,
+            transfer: bits.bits(8)?,
+            matrix: bits.bits(8)?,
+        })
+    }
+
+    fn skip_scaling_list(bits: &mut Bits, size: usize) -> Result<(), String> {
+        let (mut last, mut next) = (8_i64, 8_i64);
+        for _ in 0..size {
+            if next != 0 {
+                next = (last + bits.se()? + 256) % 256;
+            }
+            if next != 0 {
+                last = next;
+            }
+        }
+        Ok(())
+    }
+
+    /// Colour fields of an H.264 SPS NAL unit (header included).
+    pub fn h264_colour(unit: &[u8]) -> Result<Colour, String> {
+        let mut bits = Bits {
+            data: remove_emulation_prevention(&unit[1..]),
+            at: 0,
+        };
+        let profile = bits.bits(8)?;
+        bits.skip(16); // constraint flags, level_idc
+        bits.ue()?; // seq_parameter_set_id
+        if [100, 110, 122, 244, 44, 83, 86, 118, 128, 138, 139, 134, 135].contains(&profile) {
+            let chroma_format = bits.ue()?;
+            if chroma_format == 3 {
+                bits.skip(1);
+            }
+            bits.ue()?;
+            bits.ue()?;
+            bits.skip(1); // qpprime_y_zero_transform_bypass_flag
+            if bits.flag()? {
+                for list in 0..if chroma_format == 3 { 12 } else { 8 } {
+                    if bits.flag()? {
+                        skip_scaling_list(&mut bits, if list < 6 { 16 } else { 64 })?;
+                    }
+                }
+            }
+        }
+        bits.ue()?; // log2_max_frame_num_minus4
+        match bits.ue()? {
+            0 => {
+                bits.ue()?;
+            }
+            1 => {
+                bits.skip(1);
+                bits.se()?;
+                bits.se()?;
+                for _ in 0..bits.ue()? {
+                    bits.se()?;
+                }
+            }
+            _ => {}
+        }
+        bits.ue()?; // max_num_ref_frames
+        bits.skip(1); // gaps_in_frame_num_value_allowed_flag
+        bits.ue()?;
+        bits.ue()?;
+        if !bits.flag()? {
+            bits.skip(1); // mb_adaptive_frame_field_flag
+        }
+        bits.skip(1); // direct_8x8_inference_flag
+        if bits.flag()? {
+            for _ in 0..4 {
+                bits.ue()?;
+            }
+        }
+        colour(&mut bits)
+    }
+
+    /// Colour fields of an HEVC SPS NAL unit (header included).
+    pub fn hevc_colour(unit: &[u8]) -> Result<Colour, String> {
+        let mut bits = Bits {
+            data: remove_emulation_prevention(&unit[2..]),
+            at: 0,
+        };
+        bits.skip(4); // sps_video_parameter_set_id
+        let sub_layers = bits.bits(3)?;
+        bits.skip(1); // sps_temporal_id_nesting_flag
+                      // profile_tier_level: 88 bits of general profile, the level, then
+                      // the sub-layer flags and their profiles and levels.
+        bits.skip(88 + 8);
+        let mut present = Vec::new();
+        for _ in 0..sub_layers {
+            present.push((bits.flag()?, bits.flag()?));
+        }
+        if sub_layers > 0 {
+            bits.skip(2 * (8 - sub_layers as usize));
+        }
+        for (profile, level) in present {
+            if profile {
+                bits.skip(88);
+            }
+            if level {
+                bits.skip(8);
+            }
+        }
+        bits.ue()?; // sps_seq_parameter_set_id
+        if bits.ue()? == 3 {
+            bits.skip(1);
+        }
+        bits.ue()?;
+        bits.ue()?;
+        if bits.flag()? {
+            for _ in 0..4 {
+                bits.ue()?;
+            }
+        }
+        bits.ue()?;
+        bits.ue()?;
+        let log2_max_poc_lsb = bits.ue()? + 4;
+        let all_sub_layers = bits.flag()?;
+        for _ in if all_sub_layers { 0 } else { sub_layers }..=sub_layers {
+            for _ in 0..3 {
+                bits.ue()?;
+            }
+        }
+        for _ in 0..6 {
+            bits.ue()?; // coding and transform block sizes and depths
+        }
+        if bits.flag()? && bits.flag()? {
+            return Err("sps_scaling_list_data is not parsed here".into());
+        }
+        bits.skip(2); // amp_enabled_flag, sample_adaptive_offset_enabled_flag
+        if bits.flag()? {
+            bits.skip(8);
+            bits.ue()?;
+            bits.ue()?;
+            bits.skip(1);
+        }
+        // st_ref_pic_set(i) for every set, tracking NumDeltaPocs.
+        let sets = bits.ue()?;
+        let mut delta_pocs: Vec<u32> = Vec::new();
+        for index in 0..sets {
+            let predicted = index > 0 && bits.flag()?;
+            if predicted {
+                bits.skip(1); // delta_rps_sign
+                bits.ue()?; // abs_delta_rps_minus1
+                let reference = delta_pocs[index as usize - 1];
+                let mut count = 0;
+                for _ in 0..=reference {
+                    let used = bits.flag()?;
+                    let use_delta = used || bits.flag()?;
+                    count += u32::from(use_delta);
+                }
+                delta_pocs.push(count);
+            } else {
+                let negative = bits.ue()?;
+                let positive = bits.ue()?;
+                for _ in 0..negative + positive {
+                    bits.ue()?;
+                    bits.skip(1);
+                }
+                delta_pocs.push(negative + positive);
+            }
+        }
+        if bits.flag()? {
+            for _ in 0..bits.ue()? {
+                bits.skip(log2_max_poc_lsb as usize + 1);
+            }
+        }
+        bits.skip(2); // sps_temporal_mvp_enabled_flag, strong_intra_smoothing
+        colour(&mut bits)
+    }
 }

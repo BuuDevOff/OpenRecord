@@ -188,6 +188,14 @@ fn record(
     drop(previous);
     encoder.flush(&mut packets).expect("flush");
     assert_eq!(packets.len(), usize::try_from(count).unwrap());
+    let in_display_order = packets
+        .windows(2)
+        .all(|pair| pair[0].pts.ticks < pair[1].pts.ticks);
+    assert_eq!(
+        in_display_order,
+        b_frames == 0,
+        "packets leave display order exactly when B-frames are on"
+    );
 
     let track = VideoTrackConfig {
         codec,
