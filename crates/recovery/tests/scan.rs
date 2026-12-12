@@ -146,6 +146,13 @@ fn cut_offsets(recording: &Recording) -> BTreeSet<usize> {
     let mut offsets: BTreeSet<usize> = (0..=len).step_by(37).collect();
     // Inside `ftyp`, inside `moov`, at the end of the init segment.
     offsets.extend([10, 28 + 20, init - 1, init, len - 1, len]);
+    // Every fragment boundary.
+    offsets.extend(
+        recording
+            .checkpoints
+            .iter()
+            .map(|checkpoint| usize::try_from(checkpoint.bytes_written).unwrap()),
+    );
     for fragment in [1, 2, 8, 15] {
         let (start, size) = recording.moof(fragment);
         let moof_end = start + size;
@@ -277,6 +284,10 @@ fn blank_space_and_a_flipped_sample_size_stop_the_walk() {
     )
     .unwrap();
 
+    // Cut, with no journal at all.
+    let lone_cut = usize::try_from(recording.checkpoints[6].bytes_written).unwrap() + 100;
+    fs::write(dir.join("lone.mp4"), &recording.media[..lone_cut]).unwrap();
+
     let found = scan(&dir);
     let last = *recording.checkpoints.last().unwrap();
     let blank = session(&found, "blank.mp4");
@@ -296,6 +307,21 @@ fn blank_space_and_a_flipped_sample_size_stop_the_walk() {
             basis: LostBasis::Unknown,
         })
     );
+
+    let lone = session(&found, "lone.mp4");
+    assert_eq!(lone.status, SessionStatus::Recoverable);
+    assert_eq!(lone.journal_finding, JournalFinding::Missing);
+    assert_eq!((&lone.journal, &lone.confirmed), (&None, &None));
+    assert_content(
+        lone.recoverable.as_ref().unwrap(),
+        &recording.checkpoints[6],
+    );
+    assert_eq!(lone.stop, Some(StopReason::Cut));
+    assert_eq!(
+        lone.problems,
+        vec![RecoveryProblem::Truncated { bytes: 100 }]
+    );
+    assert_eq!(lone.fingerprints.journal, None);
 
     let flipped = session(&found, "flipped.mp4");
     let prefix = flipped_recording.checkpoints[2];
