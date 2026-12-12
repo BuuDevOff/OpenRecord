@@ -1,0 +1,60 @@
+//! Audio routing model (ADR-0021).
+//!
+//! A [`RoutingDocument`] describes how audio flows from inputs (desktop
+//! audio, devices, later applications and media files) through buses and
+//! processing nodes to output tracks, and which tracks are recorded,
+//! streamed, kept for VOD or monitored. It is plain data: no I/O, no
+//! serde, no engine types. The audio engine never sees it directly; the
+//! application layer validates it ([`validate`]) and turns the validated
+//! document into the engine's mix plan.
+//!
+//! - [`ids`]: identifiers, allocated from the document's counter and
+//!   never reused;
+//! - [`model`]: inputs, tracks, buses, processors, connections and the
+//!   editor layout;
+//! - [`routes`]: recording, streaming, VOD, monitoring and destination
+//!   mixes;
+//! - [`validate()`](validate::validate): the checks that make a document
+//!   safe to run (unique ids, existing references, an acyclic graph,
+//!   channel bounds, limits);
+//! - [`commands`]: edits that return their inverse, for undo and redo;
+//! - [`matrix`]: the inputs × tracks view of Simple mode;
+//! - [`preset`]: named snapshots;
+//! - [`defaults`]: the document a new profile starts with.
+//!
+//! # Signal semantics
+//!
+//! Every mixing node (input, bus, track) has a *pre-fader* signal, the
+//! sum of what reaches it, and a *post-fader* signal: the pre-fader
+//! signal times its gain, or silence when it is muted. A connection reads
+//! either one, applies its own gain (or silence when it is muted) and an
+//! optional channel map, and adds into its destination. Mute therefore
+//! affects post-fader sends only. Solo never changes what is recorded or
+//! streamed: while anything is soloed, monitoring buses hear the soloed
+//! nodes only.
+
+pub mod commands;
+pub mod defaults;
+pub mod ids;
+pub mod limits;
+pub mod matrix;
+pub mod model;
+pub mod preset;
+pub mod routes;
+pub mod validate;
+
+pub use commands::{CommandError, RoutingCommand};
+pub use ids::{BusId, ConnectionId, GroupId, InputId, PresetId, ProcessorId};
+pub use matrix::{MatrixCell, RoutingMatrix};
+pub use model::{
+    Bus, BusKind, ChannelMap, ChannelRoute, Connection, DeviceRef, EditorLayout, Input, InputKind,
+    Language, NodeGroup, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument, Strip,
+    TapPoint, Track, Viewport,
+};
+pub use openrecord_media_core::ChannelLayout;
+pub use preset::{AudioRoutingState, RoutingPreset};
+pub use routes::{
+    AudioCodecChoice, CustomMixEntry, DestinationMix, MixRef, Monitoring, RecordingTrack, Routes,
+    TrackEncoding,
+};
+pub use validate::{validate, RoutingIssue, ValidatedRouting};

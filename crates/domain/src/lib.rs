@@ -15,6 +15,7 @@
 #![deny(missing_docs)]
 
 pub mod audio;
+pub mod audio_routing;
 pub mod canvas;
 pub mod errors;
 pub mod ids;
