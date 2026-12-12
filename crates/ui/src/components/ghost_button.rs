@@ -11,6 +11,16 @@ use crate::tokens::{font_size, px, radius, spacing};
 /// Height of a quiet button, in logical pixels.
 pub const GHOST_HEIGHT: f32 = 28.0;
 
+/// Line box of a quiet button's label, and of text set on the same row.
+///
+/// GPUI rounds the default line box (font size times the golden ratio) to
+/// whole pixels: 19 px for the 12 px label. Centred in the 28 px button it
+/// starts on a half pixel, layout rounding moves it to the pixel above,
+/// and its baseline lands 1 px above the 11 px captions beside it
+/// (measured on Windows at 100 %). An even line box centres on a whole
+/// pixel, so both baselines meet.
+pub const GHOST_LINE_HEIGHT: f32 = 20.0;
+
 /// A quiet button. It has no label argument: the caller adds children.
 ///
 /// - `selected` marks the surface it opens as open: accent text on raised
@@ -41,6 +51,7 @@ pub fn ghost_button(
         .rounded(px(radius::SM))
         .border_1()
         .text_size(px(font_size::CAPTION + 1.0))
+        .line_height(px(GHOST_LINE_HEIGHT))
         // One weight in every state, so selecting never shifts the layout.
         .font_weight(FontWeight::MEDIUM);
 

@@ -16,7 +16,7 @@ mod toggle;
 
 pub use button::{button, ButtonKind};
 pub use empty_state::empty_state;
-pub use ghost_button::{ghost_button, GHOST_HEIGHT};
+pub use ghost_button::{ghost_button, GHOST_HEIGHT, GHOST_LINE_HEIGHT};
 pub use panel::{glass_panel, rim, section_header, sheen};
 pub use platform_badge::platform_badge;
 pub use segmented::segmented;

@@ -10,7 +10,7 @@ use gpui::{div, prelude::*, Context, Div, FontWeight, SharedString};
 
 use super::surfaces::Drawer;
 use super::{channels, drawers, library, mixer, stage, transport, ProductionView};
-use crate::components::GHOST_HEIGHT;
+use crate::components::{GHOST_HEIGHT, GHOST_LINE_HEIGHT};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
@@ -74,7 +74,9 @@ fn right_rail(
 }
 
 /// The header row of a Production panel: its title, then whatever the
-/// caller appends (metadata, quiet buttons), on one 28 px line.
+/// caller appends (metadata, quiet buttons), on one 28 px line. Every run
+/// on it shares the quiet buttons' even line box, so the 12 px title, the
+/// 11 px metadata and the button labels sit on one baseline.
 pub(super) fn panel_header(title: &'static str, palette: &Palette) -> Div {
     div()
         .flex()
@@ -82,6 +84,7 @@ pub(super) fn panel_header(title: &'static str, palette: &Palette) -> Div {
         .items_center()
         .gap(px(spacing::S))
         .h(px(GHOST_HEIGHT))
+        .line_height(px(GHOST_LINE_HEIGHT))
         .child(
             div()
                 .flex_1()
