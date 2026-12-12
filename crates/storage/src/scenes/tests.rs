@@ -403,3 +403,31 @@ fn the_service_repairs_a_loaded_file_and_saves_it_on_the_next_flush() {
     assert_eq!(reopened.document().collection.scenes().len(), 2);
     assert_eq!(reopened.save_state(), SaveState::Saved);
 }
+
+#[test]
+fn identifiers_at_the_top_of_the_range_load_and_new_ones_are_refused() {
+    use openrecord_domain::scene::SceneError;
+
+    let dir = TempDir::new("scenes-top-id");
+    let path = dir.path().join(SCENES_FILE);
+    fs::write(
+        &path,
+        small_file(|v| {
+            v["collection"]["scenes"][0]["items"][0]["id"] = json!(u64::MAX);
+            v["next_id"] = json!(u64::MAX);
+        }),
+    )
+    .unwrap();
+
+    let service = SceneService::new(Arc::new(open(&path))).unwrap();
+    assert_eq!(service.document().next_id, u64::MAX);
+    let revision = service.revision();
+    // The allocator saturates: the next identifier would repeat one in
+    // use, so the collection refuses it and nothing changes.
+    assert_eq!(
+        service.add_scene(Some("Another")),
+        Err(SceneError::DuplicateId(u64::MAX))
+    );
+    assert_eq!(service.revision(), revision);
+    assert_eq!(service.document().collection.scenes().len(), 1);
+}

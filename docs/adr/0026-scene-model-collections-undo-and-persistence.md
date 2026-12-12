@@ -355,7 +355,10 @@ that ADR's destination list:
   every invariant; any failure means the file is corrupt. A low
   `next_id` and a missing or dangling active scene are not corruption:
   they are read as written and repaired by the service, which saves the
-  repaired document on its next flush.
+  repaired document on its next flush. Unique scene names are a rule of
+  the service's intents, not an invariant, so a hand-edited file with
+  two scenes of the same name loads as written; the rail must not
+  assume uniqueness for loaded files.
 - A missing file means nothing is stored, and opening creates nothing.
   Writes are atomic; memory changes only after the disk did.
 - **Size.** Reads stop at 16 MiB + 1 byte. A collection at the domain
@@ -596,8 +599,8 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
   the same for `openrecord-application`: clean. `cargo check
   --workspace` passes, so no other crate's library or binary used the
   old types; their test targets were not built.
-- `cargo test -p openrecord-storage`: 74 tests (37 before this step, all
-  unchanged after the `claim` move), 37 of them new.
+- `cargo test -p openrecord-storage`: 75 tests (37 before this step, all
+  unchanged after the `claim` move), 38 of them new.
   - Schema (14): a rich document (every kind, captures with and without
     a target, a nested scene, a group, every fit mode, crop, rotation,
     negative scale, `-0.0`, user text with quotes, backslashes, a line
@@ -614,7 +617,7 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     unknown fields ignored; bookkeeping left for repair; the read cap;
     the write cap; the migration hook through a test-only step, and a
     failing, useless or misplaced step.
-  - Repository (14): a missing file creates nothing until the first
+  - Repository (15): a missing file creates nothing until the first
     save, which creates the directory; round trip with the active scene
     and `next_id`; the on-disk fields; four kinds of corrupt file set
     aside byte for byte and never overwritten; a newer version refused
@@ -628,7 +631,9 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     copy failing the save with `scenes.json` unchanged until a name is
     free; `Debug` without user content; through `SceneService`, a
     dangling active scene and a low `next_id` repaired and saved on the
-    next flush, then an edit saved and reloaded.
+    next flush, then an edit saved and reloaded; a file whose
+    identifiers reach `u64::MAX` loads, and a new scene is refused as a
+    duplicate identifier (the allocator saturates) with nothing changed.
   - Files (8): export then import; six refused files (garbage, another
     format, newer, a cycle, a malformed field, too large) with their
     exact messages, the bytes and the directory listing unchanged; a
