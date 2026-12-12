@@ -63,7 +63,61 @@ Use the template from the bottom of `TASK.md` for each entry.
     considered in force. Section 3.5 (commercial use of recordings) and
     section 8.1 (governing law) are open questions for the owner.
   - No CI runs executed yet; the workflow file is a scaffold.
-- Commit / PR: see the initial commit series on `main`.
+  - The repository uses the default SHA-1 object format.
+- Commit / PR: see the initial seven-commit scaffolding series on `main`
+  at <https://github.com/BuuDevOff/OpenRecord/commits/main>.
+
+## Checkpoint for the next session
+
+Pick up here. `cargo check --workspace`, `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets -- -D warnings` and
+`cargo test --workspace` pass on Windows. Nothing is verified on Linux
+or macOS yet.
+
+### Decision items awaiting the owner
+
+Blocking final `LICENSE`:
+
+- License section 3.5 — commercial use of recordings: permitted or
+  restricted?
+- License section 8.1 — governing law and jurisdiction.
+- Whether to require a CLA/DCO before the first alpha release
+  (CONTRIBUTING.md defers to a later decision).
+- Whether to add a time-delayed OSS conversion clause (BSL-style) or a
+  non-compete clause.
+- Trademark policy for the name "Open Record" and its logo.
+
+### Immediate next tasks (in dependency order)
+
+Follow TASK.md section 2 ("Research and architecture") first; do not
+start section 3 or later until these ADRs land.
+
+1. **ADR-0004 — GPUI version pin.** Audit the Zed/GPUI repository,
+   choose a revision, record licensing obligations in `NOTICE`, add
+   `gpui = { git = "…", rev = "…" }` to `crates/ui/Cargo.toml` and open
+   a minimal window in `apps/desktop`. Acceptance: `cargo run -p
+   openrecord-desktop` opens an empty native window on Windows.
+2. **ADR-0005 — Encoder abstraction.** Define the encoder trait in
+   `crates/encoding` with hardware/software negotiation, bitrate control
+   modes and keyframe policy. No concrete backend yet.
+3. **ADR-0006 — Capture abstraction.** Define the capture producer
+   trait, frame ownership model (GPU texture handle + CPU fallback),
+   bounded queue, device-loss contract. No concrete backend yet.
+4. **Enforce hexagonal boundaries in CI.** Add a small `xtask` or
+   `cargo-deny` rule that fails CI if `openrecord-domain` or
+   `openrecord-application` ever gain a dependency on any adapter crate.
+5. **Run CI once on GitHub Actions.** Verify the three OS matrix and
+   `cargo-deny` succeed before scheduling any implementation work; pin
+   `dtolnay/rust-toolchain` and `actions/{checkout,cache}` to reviewed
+   SHAs in the same PR.
+
+### Known blockers to resume safely
+
+- Many TASK.md features require signing credentials, authorized provider
+  accounts, GPU/audio hardware and platform-licensed codec SDKs that are
+  not available in this execution environment. Flag each one as a
+  release blocker in its own `docs/progress.md` entry when it becomes
+  relevant.
 
 ---
 
