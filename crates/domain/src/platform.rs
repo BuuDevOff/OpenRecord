@@ -13,11 +13,12 @@
 //! - **Ingest.** An [`IngestEndpoint`] with a URL is a fixed server printed
 //!   on an official page, stream key removed (a `{stream_key}` template is
 //!   cut off, the rest is kept as printed). An endpoint with an empty URL
-//!   means the protocol is documented but the platform issues the server
-//!   per account, stream, event or channel: the user pastes it, and
-//!   `restrictions` says where it comes from. A platform with no endpoint
-//!   at all documents no protocol on the pages read; it still needs a
-//!   pasted server URL.
+//!   means the protocol and its URL scheme are documented but the platform
+//!   issues the server per account, stream, event or channel: the user
+//!   pastes it, and `restrictions` says where it comes from. A platform
+//!   with no endpoint at all documents no URL scheme on the pages read
+//!   (some say "RTMP" without telling plain RTMP from RTMPS); the user
+//!   pastes the server URL and its scheme decides the protocol.
 //! - **Authentication.** [`AuthMethod::OAuthOrStreamKey`] only when an
 //!   official page documents both a stream key to paste and an API that
 //!   needs an OAuth or user access token.
@@ -27,8 +28,10 @@
 //! - **Limits.** [`PlatformInfo::limits`] is `Some` only when the width,
 //!   height, frame rate and bitrate are all documented. The bitrate is the
 //!   highest documented H.264 figure at the highest documented resolution.
-//!   A height written as "1080p" or "720p" is read as a 16:9 landscape
-//!   frame (1920x1080, 1280x720). Partial figures go into `restrictions`.
+//!   The frame is kept as the page prints it, so a portrait-first platform
+//!   has a width smaller than its height (Instagram: 720x1280). A height
+//!   written as "1080p" or "720p" is read as a 16:9 landscape frame
+//!   (1920x1080, 1280x720). Partial figures go into `restrictions`.
 //! - **Orientation.** [`Orientation::Portrait`] or [`Orientation::Both`]
 //!   only when vertical ingest is documented; otherwise
 //!   [`Orientation::Landscape`], and `restrictions` says vertical video is
@@ -49,8 +52,9 @@
 //!   <https://help.twitch.tv/articles/en_US/Knowledge/broadcasting-guidelines>
 //!   (1080p60 at 6000 kbps), and
 //!   <https://help.twitch.tv/articles/en_US/Knowledge/dual-format-vertical-video>
-//!   (vertical through Dual Format). <https://brand.twitch.com/> prints no
-//!   colour value.
+//!   (vertical only as a second stream beside the horizontal one, through
+//!   Enhanced Broadcasting, so the entry stays landscape).
+//!   <https://brand.twitch.com/> prints no colour value.
 //! - YouTube: <https://support.google.com/youtube/answer/2853702> (RTMP and
 //!   RTMPS, 3840x2160 up to 60 fps, 50 Mbps H.264 at 2160p60),
 //!   <https://support.google.com/youtube/answer/2907883> (server URL and
@@ -66,8 +70,9 @@
 //!   (server URL and stream key from TikTok, age 18 or majority,
 //!   region-dependent followers). The TikTok support pages did not render.
 //! - Instagram: <https://about.instagram.com/blog/tips-and-tricks/instagram-live-producer>
-//!   (Custom RTMP, per-broadcast key, 720x1280, up to 60 fps,
-//!   2250-6000 kbps, 9:16 recommended but not required).
+//!   ("Custom RTMP" with no URL scheme printed, a key refreshed for every
+//!   broadcast, 720x1280, up to 60 fps, 2250-6000 kbps, 9:16 recommended
+//!   but not required).
 //!   <https://help.instagram.com/292478487812558> did not render.
 //! - Kick: <https://help.kick.com/en/articles/7066931-how-to-stream-on-kick-com>
 //!   (per-channel server and key, 1920x1080, 60 fps, 8000 kbps, H.264).
@@ -88,7 +93,8 @@
 //!   <https://www.linkedin.com/help/linkedin/answer/a567498> (1080p
 //!   maximum, 30 fps, 6 Mbps maximum).
 //! - Steam: <https://partner.steamgames.com/doc/store/broadcast/setting_up>
-//!   (RTMP token, 16:9, 30 or 60 fps, 7000 kbps CBR, no resolution).
+//!   (RTMP upload server per token with no URL scheme printed, 16:9, 30 or
+//!   60 fps, 7000 kbps CBR, no resolution).
 //!   <https://partner.steamgames.com/doc/marketing/branding> prints no
 //!   colour value.
 //! - Vimeo: <https://help.vimeo.com/hc/en-us/articles/35052933757073-About-streaming-protocols-supported-by-Vimeo>,
@@ -102,11 +108,13 @@
 //!   (Mixcloud's own blog: server URL, stream key, Mixcloud Pro).
 //!   help.mixcloud.com answered 403.
 //! - Telegram: <https://core.telegram.org/api/group-calls>
-//!   (phone.getGroupCallStreamRtmpUrl returns the RTMP URL and key).
-//! - Huya: <https://help.huya.com/355> (remote streaming, server
-//!   `rtmp://al.direct.huya.com/huyalive/`).
-//! - Douyu: <https://www.douyu.com/cms/detail/10020.shtml> (RTMP, fixed
-//!   stream code).
+//!   (phone.getGroupCallStreamRtmpUrl returns "the RTMP server URL and
+//!   stream key" per chat; no URL scheme printed).
+//! - Huya: <https://help.huya.com/355> (remote streaming; the user's push
+//!   address, obtained when going live, is split into an `rtmp://` server
+//!   and a key, so no fixed server is listed).
+//! - Douyu: <https://www.douyu.com/cms/detail/10020.shtml> (any RTMP tool,
+//!   fixed stream code; no server URL or scheme printed).
 //! - Weibo: <https://open.weibo.com/wiki/Live/PC> (verified media and
 //!   government accounts, 1280x720, 60 fps, 2500 kbps maximum).
 //! - niconico: <https://blog.nicovideo.jp/niconews/235926.html> and
@@ -385,7 +393,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
             max_fps: 60,
             max_video_kbps: 6000,
         }),
-        orientation: Orientation::Both,
+        orientation: Orientation::Landscape,
         restrictions: "Regional servers come from the Get Ingest Server API, and vertical video needs Dual Format streaming with Enhanced Broadcasting.",
         docs_url: "https://dev.twitch.tv/docs/video-broadcast/",
     },
@@ -427,7 +435,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         brand_rgb: UNBRANDED_RGB,
         category: PlatformCategory::Social,
         auth: AuthMethod::StreamKey,
-        ingest: &[issued(Protocol::Rtmp, "Per broadcast")],
+        ingest: &[],
         limits: Some(VideoLimits {
             max_width: 720,
             max_height: 1280,
@@ -435,7 +443,7 @@ pub static PLATFORMS: &[PlatformInfo] = &[
             max_video_kbps: 6000,
         }),
         orientation: Orientation::Both,
-        restrictions: "Live Producer has limited access on instagram.com, and the server URL and stream key change for every broadcast.",
+        restrictions: "Live Producer has limited access on instagram.com, the stream key changes for every broadcast, and the page does not say whether the RTMP URL is plain or TLS.",
         docs_url: "https://about.instagram.com/blog/tips-and-tricks/instagram-live-producer",
     },
     PlatformInfo {
@@ -508,10 +516,10 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         brand_rgb: UNBRANDED_RGB,
         category: PlatformCategory::Gaming,
         auth: AuthMethod::StreamKey,
-        ingest: &[issued(Protocol::Rtmp, "Per RTMP token")],
+        ingest: &[],
         limits: None,
         orientation: Orientation::Landscape,
-        restrictions: "Requires a non-limited Steam account that owns the game and the Broadcast Live permission, and accepts 16:9 H.264 at 30 or 60 fps up to 7000 kbps CBR.",
+        restrictions: "Requires a non-limited account that owns the game and the Broadcast Live permission, gives an RTMP upload server with each token without saying plain or TLS, and accepts 16:9 H.264 at 30 or 60 fps up to 7000 kbps CBR.",
         docs_url: "https://partner.steamgames.com/doc/store/broadcast/setting_up",
     },
     PlatformInfo {
@@ -567,10 +575,10 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         brand_rgb: UNBRANDED_RGB,
         category: PlatformCategory::Social,
         auth: AuthMethod::StreamKey,
-        ingest: &[issued(Protocol::Rtmp, "Per chat")],
+        ingest: &[],
         limits: None,
         orientation: Orientation::Landscape,
-        restrictions: "The server URL and stream key are issued per channel or group to an admin who can manage calls, and vertical video is not documented.",
+        restrictions: "The RTMP server URL and stream key are issued per chat, and neither plain versus TLS RTMP nor vertical video is documented.",
         docs_url: "https://core.telegram.org/api/group-calls",
     },
     PlatformInfo {
@@ -579,14 +587,10 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         brand_rgb: UNBRANDED_RGB,
         category: PlatformCategory::Regional,
         auth: AuthMethod::StreamKey,
-        ingest: &[fixed(
-            Protocol::Rtmp,
-            "rtmp://al.direct.huya.com/huyalive/",
-            "Default",
-        )],
+        ingest: &[issued(Protocol::Rtmp, "Push address")],
         limits: None,
         orientation: Orientation::Landscape,
-        restrictions: "Remote streaming must first be enabled in the streamer settings, and vertical video is not documented.",
+        restrictions: "Remote streaming must first be enabled in the streamer settings, the push address is obtained when going live, and vertical video is not documented.",
         docs_url: "https://help.huya.com/355",
     },
     PlatformInfo {
@@ -595,10 +599,10 @@ pub static PLATFORMS: &[PlatformInfo] = &[
         brand_rgb: UNBRANDED_RGB,
         category: PlatformCategory::Regional,
         auth: AuthMethod::StreamKey,
-        ingest: &[issued(Protocol::Rtmp, "Per streamer")],
+        ingest: &[],
         limits: None,
         orientation: Orientation::Landscape,
-        restrictions: "The server address and the fixed stream code come from Douyu's streamer tools, and vertical video is not documented.",
+        restrictions: "Accepts any RTMP tool with a stream code fixed per streamer, but neither the server URL nor vertical video is documented.",
         docs_url: "https://www.douyu.com/cms/detail/10020.shtml",
     },
     PlatformInfo {
