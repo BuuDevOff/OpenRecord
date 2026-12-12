@@ -65,13 +65,23 @@ pub(super) struct EditBuffer {
 }
 
 /// What a field draws, and how its offsets map to the content's.
-#[derive(Debug)]
 pub(super) struct Display<'a> {
     text: Cow<'a, str>,
     /// For a hidden secret, the content offset of each grapheme cluster
     /// boundary: boundary `i` is drawn at display offset
     /// `i * BULLET.len_utf8()`. `None` when the content is drawn as is.
     boundaries: Option<Vec<usize>>,
+}
+
+/// Prints the length only: a revealed secret is displayed as itself, and
+/// `Display` does not know whether it holds one.
+impl fmt::Debug for Display<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Display")
+            .field("len", &self.text.len())
+            .field("masked", &self.boundaries.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Display<'_> {
@@ -888,6 +898,9 @@ mod tests {
         let debug = format!("{buffer:?}");
         assert!(!debug.contains("live_123"), "{debug}");
         assert!(debug.contains("<redacted>"));
+        // Nor the display of a revealed secret, which draws the value.
+        let revealed = format!("{:?}", buffer.display(true));
+        assert!(!revealed.contains("live_123"), "{revealed}");
         // A plain field shows its text to all of them.
         let mut buffer = plain("channel");
         buffer.select_all();
