@@ -457,6 +457,21 @@ fn loopback_drift_against_qpc() {
     let errors: Vec<f64> = steady.iter().map(|s| s.phase_error_us).collect();
     let corrections: Vec<f64> = steady.iter().map(|s| s.correction_ppm).collect();
     let last_estimate = samples.iter().rev().find_map(|s| s.drift_ppm);
+    // Once the engine's 32 s window is full.
+    let estimates: Vec<f64> = samples
+        .iter()
+        .filter(|s| s.at_s >= 32.0)
+        .filter_map(|s| s.drift_ppm)
+        .collect();
+    let (low, high) = estimates
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(*v), hi.max(*v))
+        });
+    println!(
+        "engine estimate from 32 s: {} min {low:+.3} max {high:+.3} ppm",
+        describe(&estimates)
+    );
     println!(
         "engine estimate at the end: {} ppm; applied correction (from 10 s): {}; \
          controller phase error in us (from 10 s): {}; fit residual {} us",
