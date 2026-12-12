@@ -6,11 +6,11 @@ use gpui::{div, prelude::*, AnyElement, Context, FontWeight, Role};
 use openrecord_domain::platform::{AuthMethod, PlatformInfo};
 
 use super::destinations::catalog::{auth_label, category_label, is_custom};
-use super::page::{column, focusable, note, page_header};
+use super::page::{column, note, page_header};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{button, glass_panel, platform_badge, section_header, ButtonKind};
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
+use crate::tokens::{font_size, px, radius, spacing};
 
 /// Height of a platform row.
 const ROW_HEIGHT: f32 = 56.0;
@@ -98,7 +98,7 @@ impl SettingsView {
             );
             let platform = *platform;
             actions = actions.child(
-                focusable(
+                self.focusable(
                     button(
                         ("use-stream-key", index),
                         "Use a stream key",
@@ -107,6 +107,7 @@ impl SettingsView {
                         palette,
                     ),
                     &focus,
+                    radius::MD,
                     palette,
                 )
                 .aria_label(format!("Add {} with a stream key", platform.name))

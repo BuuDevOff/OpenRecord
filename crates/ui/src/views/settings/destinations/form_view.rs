@@ -18,9 +18,7 @@ use crate::components::{
 };
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::settings::page::{
-    column, error_note, focusable, header_with_action, note, page_header,
-};
+use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
 use crate::views::settings::SettingsView;
 
 /// Widest the form grows.
@@ -113,18 +111,20 @@ impl SettingsView {
         );
         let header = if adding {
             let back_focus = self.focus.get("back-to-platforms", 0, cx);
-            let back = focusable(
-                button(
-                    "back-to-platforms",
-                    "Back to platforms",
-                    ButtonKind::Secondary,
-                    false,
+            let back = self
+                .focusable(
+                    button(
+                        "back-to-platforms",
+                        "Back to platforms",
+                        ButtonKind::Secondary,
+                        false,
+                        palette,
+                    ),
+                    &back_focus,
+                    radius::MD,
                     palette,
-                ),
-                &back_focus,
-                palette,
-            )
-            .on_click(cx.listener(|view, _, _, cx| view.open_picker(cx)));
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.open_picker(cx)));
             header_with_action(header, back)
         } else {
             header
@@ -160,7 +160,7 @@ impl SettingsView {
             ))
             .child(field(
                 "Protocol",
-                protocol_control(&model, palette, cx),
+                self.protocol_control(&model, palette, cx),
                 FieldMessage::None,
                 palette,
             ));
@@ -187,7 +187,8 @@ impl SettingsView {
             panel = panel.child(error_note("destination-save-error", error.clone(), palette));
         }
         panel = panel.child(self.form_buttons(adding, palette, cx));
-        column().child(header).child(panel)
+        // As wide as the form, so the header's action lines up with it.
+        column().max_w(px(FORM_WIDTH)).child(header).child(panel)
     }
 
     /// The server choice and, when needed, the address field.
@@ -294,17 +295,22 @@ impl SettingsView {
                     .flex_1()
                     .min_w_0()
                     .text_size(px(font_size::CAPTION))
-                    .text_color(palette.text_faint)
+                    // Faint text is too light on the selected fill.
+                    .text_color(if selected {
+                        palette.text_muted
+                    } else {
+                        palette.text_faint
+                    })
                     .truncate()
                     .child(address),
             );
         let row = if selected {
-            row.bg(palette.raised)
+            row.bg(palette.selected)
         } else {
             let hover = palette.raised;
             row.cursor_pointer().hover(move |style| style.bg(hover))
         };
-        focusable(row, &focus, palette)
+        self.focusable(row, &focus, radius::MD, palette)
             .on_click(cx.listener(move |view, _, _, cx| view.set_form_endpoint(choice, cx)))
     }
 
@@ -328,7 +334,7 @@ impl SettingsView {
             let focus = self.focus.get("platform-guide", 0, cx);
             notes = notes.child(
                 div().flex().child(
-                    focusable(
+                    self.focusable(
                         button(
                             "platform-guide",
                             "Open the platform guide",
@@ -337,6 +343,7 @@ impl SettingsView {
                             palette,
                         ),
                         &focus,
+                        radius::MD,
                         palette,
                     )
                     .aria_description(format!("Opens {url} in your browser"))
@@ -351,34 +358,38 @@ impl SettingsView {
     fn form_buttons(&mut self, adding: bool, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let cancel_focus = self.focus.get("cancel-destination-form", 0, cx);
         let save_focus = self.focus.get("save-destination-form", 0, cx);
-        let cancel = focusable(
-            button(
-                "cancel-destination-form",
-                "Cancel",
-                ButtonKind::Secondary,
-                false,
+        let cancel = self
+            .focusable(
+                button(
+                    "cancel-destination-form",
+                    "Cancel",
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &cancel_focus,
+                radius::MD,
                 palette,
-            ),
-            &cancel_focus,
-            palette,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.close_destination_flow(cx)));
-        let save = focusable(
-            button(
-                "save-destination-form",
-                if adding {
-                    "Add destination"
-                } else {
-                    "Save changes"
-                },
-                ButtonKind::Primary,
-                false,
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.close_destination_flow(cx)));
+        let save = self
+            .focusable(
+                button(
+                    "save-destination-form",
+                    if adding {
+                        "Add destination"
+                    } else {
+                        "Save changes"
+                    },
+                    ButtonKind::Primary,
+                    false,
+                    palette,
+                ),
+                &save_focus,
+                radius::MD,
                 palette,
-            ),
-            &save_focus,
-            palette,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.save_form(cx)));
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.save_form(cx)));
         div()
             .flex()
             .justify_end()
@@ -427,33 +438,45 @@ fn identity(model: &FormModel, palette: &Palette) -> Div {
         )
 }
 
-/// The protocol choice.
-fn protocol_control(
-    model: &FormModel,
-    palette: &Palette,
-    cx: &mut Context<'_, SettingsView>,
-) -> Div {
-    let protocols = model.protocol_options();
-    let labels: Vec<SharedString> = protocols
-        .iter()
-        .map(|protocol| protocol_label(*protocol).into())
-        .collect();
-    let selected = protocols
-        .iter()
-        .position(|protocol| *protocol == model.protocol)
-        .unwrap_or_default();
-    let this = cx.entity().downgrade();
-    let on_select: OnChange<usize> = Rc::new(move |index, _window, cx| {
-        if let Some(protocol) = protocols.get(index).copied() {
-            // The view only goes away with its window; nothing to do then.
-            let _ = this.update(cx, |view, cx| view.set_form_protocol(protocol, cx));
-        }
-    });
-    segmented(
-        "destination-protocol",
-        &labels,
-        selected,
-        palette,
-        &on_select,
-    )
+impl SettingsView {
+    /// The protocol choice, one Tab stop that arrow keys move through.
+    fn protocol_control(
+        &mut self,
+        model: &FormModel,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let protocols = model.protocol_options();
+        let labels: Vec<SharedString> = protocols
+            .iter()
+            .map(|protocol| protocol_label(*protocol).into())
+            .collect();
+        let selected = protocols
+            .iter()
+            .position(|protocol| *protocol == model.protocol)
+            .unwrap_or_default();
+        let this = cx.entity().downgrade();
+        let on_select: OnChange<usize> = Rc::new(move |index, _window, cx| {
+            if let Some(protocol) = protocols.get(index).copied() {
+                // The view only goes away with its window; nothing to do then.
+                let _ = this.update(cx, |view, cx| view.set_form_protocol(protocol, cx));
+            }
+        });
+        let choices = segmented(
+            "destination-protocol",
+            &labels,
+            selected,
+            palette,
+            &on_select,
+        );
+        let focus = self.focus.get("destination-protocol", 0, cx);
+        self.choice_group(
+            "destination-protocol-group",
+            choices,
+            (selected, labels.len()),
+            &focus,
+            palette,
+            on_select,
+        )
+    }
 }

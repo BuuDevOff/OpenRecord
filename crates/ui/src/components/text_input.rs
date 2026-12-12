@@ -420,8 +420,7 @@ impl TextInput {
     fn reveal_button(&self, palette: &Palette, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let label = if self.is_revealed() { "Hide" } else { "Show" };
         let name = lowercase_first(&self.aria_label);
-        let shared = palette.shared;
-        let ring = shared.accent_edge;
+        let ring = palette.focus_ring;
         let hover = palette.raised_hover;
         let transparent = Hsla { a: 0.0, ..ring };
         let button = div()
@@ -724,7 +723,7 @@ impl Render for TextInput {
         if !self.is_enabled() {
             return field.opacity(DISABLED_OPACITY);
         }
-        let ring = shared.accent_edge;
+        let ring = palette.focus_ring;
         let glow = BoxShadow::new(px(0.0), px(0.0), shared.glow).blur_radius(shared.glow_radius);
         field
             .track_focus(&self.focus)

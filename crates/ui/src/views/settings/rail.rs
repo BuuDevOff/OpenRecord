@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use super::category::SettingsCategory;
+use super::page::{focus_ring, CONTROL_BORDER};
 use crate::components::{glass_panel, OnChange};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -34,16 +35,16 @@ pub(super) fn category_for_key(current: SettingsCategory, key: &str) -> Option<S
     }
 }
 
-/// The rail, with `selected` highlighted. Picking a category, by click or
-/// key, calls `on_select`.
+/// The rail, with `selected` highlighted, ringed if `ringed`. Picking a
+/// category, by click or key, calls `on_select`.
 pub(super) fn rail(
     selected: SettingsCategory,
     focus: &FocusHandle,
+    ringed: bool,
     palette: &Palette,
     on_select: &OnChange<SettingsCategory>,
 ) -> impl IntoElement {
     let on_key = on_select.clone();
-    let ring = palette.shared.accent_edge;
     let mut rail = glass_panel(palette)
         .id("settings-rail")
         .role(Role::TabList)
@@ -53,7 +54,6 @@ pub(super) fn rail(
         .w(px(WIDTH))
         .gap(px(ROW_GAP))
         .p(px(spacing::S))
-        .focus_visible(move |style| style.border_color(ring))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             if event.keystroke.modifiers.modified() {
                 return;
@@ -67,6 +67,9 @@ pub(super) fn rail(
         });
     for category in SettingsCategory::ALL {
         rail = rail.child(row(category, category == selected, palette, on_select));
+    }
+    if ringed {
+        rail = rail.child(focus_ring(radius::LG, CONTROL_BORDER, palette));
     }
     rail
 }
@@ -96,7 +99,7 @@ fn row(
         .on_click(move |_, window, cx| on_select(category, window, cx))
         .child(category.label());
     if is_selected {
-        row.bg(palette.raised)
+        row.bg(palette.selected)
             .text_color(palette.text)
             .child(streak(palette))
     } else {

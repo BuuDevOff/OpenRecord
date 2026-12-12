@@ -151,6 +151,10 @@ pub const MIN_TEXT_PANEL_ALPHA: f32 = 0.45;
 /// Density of the frost veil at full blur intensity.
 pub const MAX_FROST_ALPHA: f32 = 0.35;
 
+/// Opacity of the violet fill of a selected row, as in the scene list of
+/// Production.
+const SELECTED_ALPHA: f32 = 0.22;
+
 /// `top` (alpha `top_alpha`) composited over `bottom` (alpha
 /// `bottom_alpha`), both 0xRRGGBB: the single color that looks the same
 /// over any backdrop.
@@ -246,6 +250,8 @@ impl ThemeSettings {
                 text_faint: with_alpha(tokens::INK_400, 1.0),
                 error_text: with_alpha(tokens::METER_CLIP, 1.0),
                 accent_text: with_alpha(tokens::VIOLET_200, 1.0),
+                focus_ring: with_alpha(tokens::VIOLET_400, 1.0),
+                selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
                 track: with_alpha(tokens::WHITE, 0.12),
                 well: with_alpha(tokens::BLACK, 0.30),
                 well_shade: with_alpha(tokens::BLACK, 0.55),
@@ -272,6 +278,10 @@ impl ThemeSettings {
                 text_faint: with_alpha(tokens::SLATE_400, 1.0),
                 error_text: with_alpha(tokens::RED_700, 1.0),
                 accent_text: accent,
+                // The dark theme's lighter violet reaches only 2.6:1 on
+                // white.
+                focus_ring: accent,
+                selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
                 track: with_alpha(tokens::SLATE_900, 0.12),
                 well: with_alpha(tokens::SLATE_900, 0.07),
                 well_shade: with_alpha(tokens::SLATE_900, 0.18),
@@ -359,6 +369,15 @@ pub struct Palette {
     pub error_text: Hsla,
     /// Accent-colored text.
     pub accent_text: Hsla,
+    /// Keyboard focus ring. Keeps 3:1 contrast against the window and
+    /// panels of its theme, so a focused control stands out (WCAG 2.x
+    /// non-text contrast).
+    pub focus_ring: Hsla,
+    /// Fill of a selected row in a list, a menu or a rail: a violet tint
+    /// that shows on dark and light glass alike. Text on it uses `text`
+    /// or `text_muted`; `text_faint` falls under 4.5:1 on it in Light
+    /// Glass.
+    pub selected: Hsla,
     /// Meter tracks.
     pub track: Hsla,
     /// Sunken wells: slider rails, switch tracks, segmented controls.
@@ -602,6 +621,51 @@ mod tests {
         // The meter red alone would fail on light glass, hence RED_700.
         let meter_red = tokens::with_alpha(tokens::METER_CLIP, 1.0);
         assert!(contrast(meter_red, tokens::with_alpha(tokens::WHITE, 1.0)) < 3.0);
+    }
+
+    #[test]
+    fn focus_ring_stands_out_in_both_themes() {
+        for theme in ThemeKind::ALL {
+            let palette = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            for base in opaque_bases(theme) {
+                let ratio = contrast(palette.focus_ring, base);
+                assert!(ratio >= 3.0, "{theme:?}: focus ring at {ratio:.2}:1");
+            }
+        }
+    }
+
+    /// `top`, translucent, seen over the opaque `base`.
+    fn flatten(top: Hsla, base: Hsla) -> Hsla {
+        let (top, base) = (Rgba::from(top), Rgba::from(base));
+        let mix = |t: f32, b: f32| t * top.a + b * (1.0 - top.a);
+        Hsla::from(Rgba {
+            r: mix(top.r, base.r),
+            g: mix(top.g, base.g),
+            b: mix(top.b, base.b),
+            a: 1.0,
+        })
+    }
+
+    #[test]
+    fn selected_rows_show_and_keep_their_text_readable() {
+        for theme in ThemeKind::ALL {
+            let palette = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            }
+            .palette();
+            for base in opaque_bases(theme) {
+                let fill = flatten(palette.selected, base);
+                let text = contrast(palette.text_muted, fill);
+                assert!(text >= 4.5, "{theme:?}: muted text at {text:.2}:1");
+                let tint = contrast(fill, base);
+                assert!(tint > 1.1, "{theme:?}: selection at {tint:.2}:1");
+            }
+        }
     }
 
     #[test]

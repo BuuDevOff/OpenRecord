@@ -53,6 +53,9 @@ pub struct SettingsView {
     /// Where to move keyboard focus once the frame is drawn: state changes
     /// that open a field often happen where no window is at hand.
     pending_focus: Option<FocusHandle>,
+    /// The control the keyboard moved focus to, which shows a ring, as
+    /// with `:focus-visible` in CSS. Updated on every draw.
+    visible_focus: Option<FocusHandle>,
     /// The start state of a debug build (`debug_start.rs`).
     #[cfg(debug_assertions)]
     debug: debug_start::DebugStart,
@@ -71,6 +74,7 @@ impl SettingsView {
             destinations: DestinationsPage::default(),
             focus: FocusPool::default(),
             pending_focus: None,
+            visible_focus: None,
             #[cfg(debug_assertions)]
             debug: debug_start::DebugStart::default(),
         };
@@ -113,6 +117,10 @@ impl Render for SettingsView {
         }
         #[cfg(debug_assertions)]
         debug_start::finish(self, window, cx);
+        self.visible_focus = window
+            .last_input_was_keyboard()
+            .then(|| window.focused(cx))
+            .flatten();
         let palette = cx.global::<Appearance>().settings.palette();
         let this = cx.entity().downgrade();
         let on_select: OnChange<SettingsCategory> = Rc::new(move |category, _window, cx| {
@@ -124,11 +132,15 @@ impl Render for SettingsView {
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             category => info_pages::render(category, &palette).into_any_element(),
         };
+        // The scroller clips, so it reaches out by the room a focus ring
+        // takes and pads its content back into place: a control at its
+        // edge keeps a whole ring. Its height comes from stretching.
         let scroller = div()
             .id("settings-page")
             .flex_1()
             .min_w_0()
-            .h_full()
+            .m(px(-page::RING_ROOM))
+            .p(px(page::RING_ROOM))
             .overflow_y_scroll();
         #[cfg(debug_assertions)]
         let scroller = scroller.children(debug_start::banner(&self.debug, &palette));
@@ -156,6 +168,7 @@ impl Render for SettingsView {
             .child(rail::rail(
                 self.category,
                 &self.rail_focus,
+                self.visible_focus.as_ref() == Some(&self.rail_focus),
                 &palette,
                 &on_select,
             ))

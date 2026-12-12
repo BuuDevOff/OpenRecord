@@ -14,17 +14,18 @@ use super::Flow;
 use crate::components::{button, glass_panel, platform_badge, segmented, ButtonKind, OnChange};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::settings::page::{column, focusable, header_with_action, note, page_header};
+use crate::views::settings::page::{column, header_with_action, note, page_header, MAX_WIDTH};
 use crate::views::settings::SettingsView;
 
-/// Size of a platform tile: three fit across the widest page.
-const TILE_WIDTH: f32 = 224.0;
+/// Gap between tiles.
+const TILE_GAP: f32 = 8.0;
+/// Width of a platform tile: three fill the panel of the widest page,
+/// inside its 1 px border and its padding, 226 px.
+const TILE_WIDTH: f32 = (MAX_WIDTH - 2.0 * (1.0 + spacing::M) - 2.0 * TILE_GAP) / 3.0;
 /// Height of a platform tile.
 const TILE_HEIGHT: f32 = 72.0;
 /// Side of the platform badge on a tile.
 const BADGE: f32 = 40.0;
-/// Gap between tiles.
-const TILE_GAP: f32 = 8.0;
 /// Opacity of a platform that cannot be picked, as for disabled buttons.
 const DISABLED_OPACITY: f32 = 0.45;
 
@@ -41,18 +42,20 @@ impl SettingsView {
         let counts = category_counts(catalog);
 
         let cancel_focus = self.focus.get("cancel-picker", 0, cx);
-        let cancel = focusable(
-            button(
-                "cancel-picker",
-                "Cancel",
-                ButtonKind::Secondary,
-                false,
+        let cancel = self
+            .focusable(
+                button(
+                    "cancel-picker",
+                    "Cancel",
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &cancel_focus,
+                radius::MD,
                 palette,
-            ),
-            &cancel_focus,
-            palette,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.close_destination_flow(cx)));
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.close_destination_flow(cx)));
 
         let mut panel = glass_panel(palette)
             .id("platform-picker")
@@ -65,7 +68,7 @@ impl SettingsView {
             }))
             .child(search);
         if !counts.is_empty() {
-            panel = panel.child(category_filter(&counts, catalog, category, palette, cx));
+            panel = panel.child(self.category_filter(&counts, category, palette, cx));
         }
         if let Some(caption) = result_caption(&query, &shown, catalog, category) {
             panel = panel.child(note(caption, palette));
@@ -161,7 +164,7 @@ impl SettingsView {
         );
         let hover = palette.raised_hover;
         let platform = *platform;
-        focusable(tile, &focus, palette)
+        self.focusable(tile, &focus, radius::MD, palette)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .on_click(cx.listener(move |view, _, _, cx| view.open_add(&platform, cx)))
@@ -177,34 +180,47 @@ fn caption(text: &'static str, palette: &Palette) -> Div {
         .child(text)
 }
 
-/// The segmented control over "All" and the categories present, with
-/// their counts.
-fn category_filter(
-    counts: &[(PlatformCategory, usize)],
-    catalog: &[PlatformInfo],
-    selected: Option<PlatformCategory>,
-    palette: &Palette,
-    cx: &mut Context<'_, SettingsView>,
-) -> Div {
-    let mut labels: Vec<SharedString> = vec![format!("All {}", platform_count(catalog)).into()];
-    labels.extend(
-        counts
-            .iter()
-            .map(|(category, count)| format!("{} {count}", category_label(*category)).into()),
-    );
-    let categories: Vec<PlatformCategory> = counts.iter().map(|(category, _)| *category).collect();
-    let index = selected
-        .and_then(|selected| categories.iter().position(|c| *c == selected))
-        .map_or(0, |position| position + 1);
-    let this = cx.entity().downgrade();
-    let on_select: OnChange<usize> = Rc::new(move |index, _window, cx| {
-        let category = index
-            .checked_sub(1)
-            .and_then(|position| categories.get(position).copied());
-        // The view only goes away with its window; nothing to do then.
-        let _ = this.update(cx, |view, cx| view.set_picker_category(category, cx));
-    });
-    segmented("platform-category", &labels, index, palette, &on_select)
+impl SettingsView {
+    /// The segmented control over "All" and the categories present, with
+    /// their counts: one Tab stop that arrow keys move through.
+    fn category_filter(
+        &mut self,
+        counts: &[(PlatformCategory, usize)],
+        selected: Option<PlatformCategory>,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let mut labels: Vec<SharedString> =
+            vec![format!("All {}", platform_count(self.catalog)).into()];
+        labels.extend(
+            counts
+                .iter()
+                .map(|(category, count)| format!("{} {count}", category_label(*category)).into()),
+        );
+        let categories: Vec<PlatformCategory> =
+            counts.iter().map(|(category, _)| *category).collect();
+        let index = selected
+            .and_then(|selected| categories.iter().position(|c| *c == selected))
+            .map_or(0, |position| position + 1);
+        let this = cx.entity().downgrade();
+        let on_select: OnChange<usize> = Rc::new(move |index, _window, cx| {
+            let category = index
+                .checked_sub(1)
+                .and_then(|position| categories.get(position).copied());
+            // The view only goes away with its window; nothing to do then.
+            let _ = this.update(cx, |view, cx| view.set_picker_category(category, cx));
+        });
+        let choices = segmented("platform-category", &labels, index, palette, &on_select);
+        let focus = self.focus.get("platform-category", 0, cx);
+        self.choice_group(
+            "platform-category-group",
+            choices,
+            (index, labels.len()),
+            &focus,
+            palette,
+            on_select,
+        )
+    }
 }
 
 /// The line saying how many platforms match the search, or that none

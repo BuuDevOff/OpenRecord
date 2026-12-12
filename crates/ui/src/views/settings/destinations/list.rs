@@ -15,15 +15,15 @@ use super::{services, Flow, NO_STORAGE, PERSISTENCE_NOTE};
 use crate::components::{button, glass_panel, platform_badge, section_header, toggle, ButtonKind};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
-use crate::views::settings::page::{
-    column, error_note, focusable, header_with_action, note, page_header,
-};
+use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
 use crate::views::settings::{SettingsCategory, SettingsView};
 
 /// Height of a destination row.
 const ROW_HEIGHT: f32 = 56.0;
 /// Side of the platform badge in a row.
 const BADGE: f32 = 32.0;
+/// Corner radius of the on/off switch: it is 22 px high and fully round.
+const SWITCH_RADIUS: f32 = 11.0;
 
 /// The server a destination streams to, as the list shows it.
 fn server_text(platform: &PlatformInfo, destination: &Destination) -> String {
@@ -53,7 +53,7 @@ impl SettingsView {
     /// The Add destination button, the page's main action.
     fn add_button(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
         let focus = self.focus.get("add-destination", 0, cx);
-        focusable(
+        self.focusable(
             button(
                 "add-destination",
                 "Add destination",
@@ -62,6 +62,7 @@ impl SettingsView {
                 palette,
             ),
             &focus,
+            radius::MD,
             palette,
         )
         .on_click(cx.listener(|view, _, _, cx| view.open_picker(cx)))
@@ -150,48 +151,40 @@ impl SettingsView {
             protocol_label(destination.protocol),
             server_text(&platform, destination)
         );
-        let switch_focus = self.focus.get("destination-switch", raw, cx);
         let edit_focus = self.focus.get("edit-destination", raw, cx);
         let remove_focus = self.focus.get("remove-destination", raw, cx);
-        let switch = focusable(
-            toggle(("destination-switch", raw), destination.enabled, palette)
-                .role(Role::Switch)
-                .aria_label(format!("Stream to {channel}"))
-                .aria_toggled(if destination.enabled {
-                    Toggled::True
-                } else {
-                    Toggled::False
-                }),
-            &switch_focus,
-            palette,
-        )
-        .on_click(cx.listener(move |view, _, _, cx| view.toggle_destination(id, cx)));
-        let edit = focusable(
-            button(
-                ("edit-destination", raw),
-                "Edit",
-                ButtonKind::Secondary,
-                false,
+        let confirming = self.destinations.confirm_remove == Some(id);
+        let switch = self.destination_switch(destination, &channel, palette, cx);
+        let edit = self
+            .focusable(
+                button(
+                    ("edit-destination", raw),
+                    "Edit",
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &edit_focus,
+                radius::MD,
                 palette,
-            ),
-            &edit_focus,
-            palette,
-        )
-        .aria_label(format!("Edit {channel}"))
-        .on_click(cx.listener(move |view, _, _, cx| view.open_edit(id, cx)));
-        let remove = focusable(
-            button(
-                ("remove-destination", raw),
-                "Remove",
-                ButtonKind::Secondary,
-                false,
+            )
+            .aria_label(format!("Edit {channel}"))
+            .on_click(cx.listener(move |view, _, _, cx| view.open_edit(id, cx)));
+        let remove = self
+            .focusable(
+                button(
+                    ("remove-destination", raw),
+                    "Remove",
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &remove_focus,
+                radius::MD,
                 palette,
-            ),
-            &remove_focus,
-            palette,
-        )
-        .aria_label(format!("Remove {channel}"))
-        .on_click(cx.listener(move |view, _, _, cx| view.ask_remove(id, cx)));
+            )
+            .aria_label(format!("Remove {channel}"))
+            .on_click(cx.listener(move |view, _, _, cx| view.ask_remove(id, cx)));
         let main = div()
             .flex()
             .items_center()
@@ -215,7 +208,12 @@ impl SettingsView {
                     .child(
                         div()
                             .text_size(px(font_size::CAPTION))
-                            .text_color(palette.text_faint)
+                            // Faint text is too light on the selected fill.
+                            .text_color(if confirming {
+                                palette.text_muted
+                            } else {
+                                palette.text_faint
+                            })
                             .truncate()
                             .child(detail),
                     ),
@@ -231,13 +229,40 @@ impl SettingsView {
             .flex_col()
             .rounded(px(radius::MD))
             .child(main);
-        if self.destinations.confirm_remove == Some(id) {
+        if confirming {
             let confirmation = self.remove_confirmation(destination, &platform, palette, cx);
-            row.bg(palette.raised).child(confirmation)
+            row.bg(palette.selected).child(confirmation)
         } else {
             let hover = palette.raised;
             row.hover(move |style| style.bg(hover))
         }
+    }
+
+    /// The switch turning the destination on or off.
+    fn destination_switch(
+        &mut self,
+        destination: &Destination,
+        channel: &str,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let id = destination.id;
+        let raw = id.get();
+        let focus = self.focus.get("destination-switch", raw, cx);
+        self.focusable(
+            toggle(("destination-switch", raw), destination.enabled, palette)
+                .role(Role::Switch)
+                .aria_label(format!("Stream to {channel}"))
+                .aria_toggled(if destination.enabled {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                }),
+            &focus,
+            SWITCH_RADIUS,
+            palette,
+        )
+        .on_click(cx.listener(move |view, _, _, cx| view.toggle_destination(id, cx)))
     }
 
     /// The strip under a row asking to confirm its removal. Keep comes
@@ -253,30 +278,34 @@ impl SettingsView {
         let raw = id.get();
         let keep_focus = self.focus.get("keep-destination", raw, cx);
         let confirm_focus = self.focus.get("confirm-remove-destination", raw, cx);
-        let keep = focusable(
-            button(
-                ("keep-destination", raw),
-                "Keep",
-                ButtonKind::Secondary,
-                false,
+        let keep = self
+            .focusable(
+                button(
+                    ("keep-destination", raw),
+                    "Keep",
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &keep_focus,
+                radius::MD,
                 palette,
-            ),
-            &keep_focus,
-            palette,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.keep_destination(cx)));
-        let confirm = focusable(
-            button(
-                ("confirm-remove-destination", raw),
-                "Remove",
-                ButtonKind::Secondary,
-                false,
+            )
+            .on_click(cx.listener(|view, _, _, cx| view.keep_destination(cx)));
+        let confirm = self
+            .focusable(
+                button(
+                    ("confirm-remove-destination", raw),
+                    "Remove",
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &confirm_focus,
+                radius::MD,
                 palette,
-            ),
-            &confirm_focus,
-            palette,
-        )
-        .on_click(cx.listener(move |view, _, _, cx| view.remove_destination(id, cx)));
+            )
+            .on_click(cx.listener(move |view, _, _, cx| view.remove_destination(id, cx)));
         div()
             .id(("remove-confirmation", raw))
             .flex()
