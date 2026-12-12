@@ -259,15 +259,24 @@ n = 100, p99 equals the worst sample, so it is not listed.
 | release 3 | 379.3 ms | 1.40 ms | 1.90 ms | 2.28 ms | 0 | |
 | release 4 | 346.3 ms | 1.39 ms | 1.97 ms | 2.07 ms | 0 | Unrelated builds started near the end (20 compiler processes, CPU 100 %). |
 | release, instance churn | 360.9 ms | 1.44 ms | 1.98 ms | 2.39 ms | 0 | 8 short-lived processes using Direct3D 11 started and exited during the run. |
-| release, during the accuracy runs | 364–483 ms | 1.47 ms | 1.92 ms | 4.83 ms | 0 | 4 × 45 samples, minus the first of each, while Get-Counter read the same counters every second. |
+| release, accuracy run idle | 483.3 ms | 1.37 ms | n/a | 2.26 ms | 0 | 45 samples, while Get-Counter read the same counters every second. |
+| release, accuracy run 4 threads | 396.4 ms | **1.54 ms** | n/a | 2.18 ms | 0 | Same, with 4 of the probe's own threads busy. |
+| release, accuracy run 512 MiB | 364.3 ms | 1.42 ms | n/a | 4.83 ms | 0 | Same. |
+| release, accuracy run GPU load | 375.1 ms | 1.49 ms | n/a | 1.94 ms | 0 | Same, with the Direct3D 11 load running. |
 | debug, single run | 341.1 ms | 3.85 ms | 6.93 ms | 18.4 ms | 10 | Unrelated builds started during the run. |
 
 The budget set when the monitor was designed was a release median
 ≤ 1.5 ms and worst ≤ 5 ms.
 
-- **Median:** met in every run, with little margin at 854 instances.
-  The cost grows with the number of GPU Engine instances, i.e.
-  processes × engines × adapters.
+- **Median:** met in all five `--bench` runs (1.31–1.44 ms), with
+  little margin at 854 instances. The cost grows with the number of
+  GPU Engine instances, i.e. processes × engines × adapters.
+- **Median under load:** the accuracy runs, whose p95 was not computed,
+  ran with Get-Counter reading the same counters every second. One of
+  them, with 4 of the probe's own threads busy, had a median of
+  1.54 ms, just over budget. A busy process is the application's real
+  operating condition, so the median budget is met only with a thin
+  margin.
 - **Worst:** missed once, in release run 1. Nothing ties that 99.6 ms
   sample to the PDH wildcard collection: that run kept no per-sample
   data, and deliberate instance churn did not reproduce it.
@@ -327,8 +336,8 @@ How to read the table:
 - † The process had no GPU Engine instance, so the reference is 0 by
   rule and the check is vacuous. Only the GPU-load scenario validates
   the process GPU figure.
-- Get-Counter returned whole-number values for every GPU Engine
-  instance (cause not investigated); the monitor's values are
+- The GPU reference figures computed from Get-Counter were always
+  whole numbers (cause not investigated); the monitor's are
   fractional.
 
 Every metric passed. Three results are checked against ground truth
@@ -390,9 +399,10 @@ tests) and the ignored live test, run on this machine:
 
 - Real CPU, memory, GPU and VRAM figures on Windows, with no new crate
   in `Cargo.lock`. `cargo deny check` stays clean.
-- `sample()` costs about 1.3–1.5 ms in release at 854 GPU Engine
-  instances. The first call costs about 0.35–0.5 s, and one
-  unexplained 99.6 ms sample was seen. Callers must sample on a
+- At 854 GPU Engine instances, `sample()` has a release median of
+  1.31–1.44 ms in the benchmark runs and 1.37–1.54 ms while another
+  reader and the probe's own load ran. The first call costs about
+  0.35–0.5 s, and one unexplained 99.6 ms sample was seen. Callers must sample on a
   background executor. The UI consumer does not exist yet.
 - VRAM depends on PDH (alias filter): it is `None` on the first sample
   and without PDH.
@@ -439,6 +449,10 @@ tests) and the ignored live test, run on this machine:
 - `libc` 0.2 (MIT OR Apache-2.0) and `mach2` 0.6 (BSD-2-Clause OR MIT
   OR Apache-2.0) are macOS-only dependencies. Both were already in
   `Cargo.lock` through GPUI.
+- `tracing-subscriber` (a workspace dependency) is a dev-dependency of
+  `openrecord-platform`, for the live test's and the probe's debug log.
+  The Windows-only dev-dependency on `windows` adds the Direct3D 11
+  features used by the GPU load.
 - No new package entered `Cargo.lock`, and every license is on the
   `deny.toml` allow-list. `NOTICE` should mention the new use of
   `windows`.
