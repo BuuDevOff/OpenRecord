@@ -327,10 +327,12 @@ Tolerance, stated before measuring:
   Inside the band |Δ| ≤ 8 is allowed. Samples with |Δ| > 1 are at most
   0.5 % of all samples, and the mean |Δ| over all samples is at most
   0.25.
-- Scenes are not required to be bit-exact because a GPU may fuse a
-  multiply and an add, and the area division need not round like the
-  CPU's. Coverage of a pixel center that lies exactly on a rotated edge
-  can also differ.
+- Scenes are not required to be bit-exact. The Direct3D 11
+  floating-point rules let add and multiply truncate instead of rounding
+  to nearest (within 0.5 ULP), let a fused multiply-add be off by 1 ULP
+  per step, and only require a division to be as accurate as a
+  reciprocal followed by a multiply. Coverage of a pixel center that lies
+  exactly on a rotated edge can also differ.
 
 `crates/compositor/tests/d3d11_parity.rs` checks both, with synthetic
 inputs only, on WARP and on the default hardware adapter. It is not
@@ -456,56 +458,77 @@ Parity (`cargo test --release -p openrecord-compositor --test
 d3d11_parity -- --nocapture`, also run in debug), on WARP ("Microsoft
 Basic Render Driver", feature level 11_1) and on the RTX 3090 Ti:
 
-- Fit, bit-exact on both adapters in every case: 3440×1440 onto
-  640×360, 1280×720 and 1920×1080; 1920×1080 onto the same three;
-  1280×720 upscaled onto 1920×1080; a 1080×1920 portrait pillarboxed onto
-  1280×720; 1001×777 onto 640×360; and a CPU 1920×1080 frame through
-  the upload path. A full-canvas 1:1 scene layer is bit-exact with
-  `CpuConverter` too.
-- Scenes on a 1280×720 canvas: (a) opaque 1:1 with a crop, (b) half
-  opacity and 4× downscaling over a colored background, (c) a 30°
-  rotation with opacity 0.8 over an alpha ramp, (d) four overlapping
-  layers (area downscale, bilinear upscale from a CPU frame, a −15°
-  translucent checkerboard, a cropped layer at a fractional position with
-  opacity 0.6).
-  - WARP: |Δ| = 0 on every Y, Cb and Cr sample of all four scenes.
+- Fit, bit-exact on both adapters in every case:
+  - BT.709 canvases: 3440×1440 onto 640×360, 1280×720 and 1920×1080;
+    1920×1080 onto the same three; 1280×720 upscaled onto 1920×1080; a
+    1080×1920 portrait pillarboxed onto 1280×720; 1001×777 onto 640×360;
+    a CPU 1920×1080 frame through the upload path;
+  - BT.601 and RGBA8: a BGRA source onto a BT.601 1280×720 canvas, and an
+    RGBA8 source onto BT.709 1280×720 and BT.601 640×360 canvases;
+  - a full-canvas 1:1 scene layer against `CpuConverter`.
+- Scenes on a 1280×720 canvas:
+  - (a) opaque 1:1 with a crop;
+  - (b) half opacity and 4× downscaling over a colored background;
+  - (c) a 30° rotation with opacity 0.8 over an alpha ramp;
+  - (d) four overlapping layers: area downscale, bilinear upscale from a
+    CPU frame, a −15° translucent checkerboard, and a cropped layer at a
+    fractional position with opacity 0.6;
+  - (e) a BT.601 canvas with RGBA8 sources, one layer turned 90° at
+    opacity 0.7 and one turned 12.5° over an alpha ramp.
+- Results:
+  - WARP: |Δ| = 0 on every Y, Cb and Cr sample of all five scenes.
   - RTX 3090 Ti: |Δ| = 0 everywhere except one luma sample with |Δ| = 1
     in scene (d), outside the edge band.
-- Negative controls, run once and not committed: offsetting the bilinear
-  sample position by half a texel gave |Δ| = 72; widening the area
-  footprint by 0.1 px gave |Δ| = 13; rounding the fit average up by one
-  broke bit-exactness. All three failed the test as they should.
+- Negative controls, run once and not committed:
+  - shifting the bilinear sample position by half a texel gave |Δ| = 72;
+  - moving the left edge of the area footprint inward by 0.1 output px
+    gave |Δ| = 13;
+  - rounding the fit average up by one broke bit-exactness.
+  All three failed the test. A shift of the bilinear position by 0.001
+  texel stayed within the tolerance, as a perturbation that small should.
 
 Time (`cargo test --release -p openrecord-compositor --test
-d3d11_measure -- --ignored --nocapture`) on the RTX 3090 Ti. The source is
-a 3440×1440 BGRA texture (a camera-sized 1280×720 layer and a 640×360
-overlay join it in the scene). The scene is the four-layer case of the
-parity test scaled to the canvas. Each case renders 30 warm-up frames,
-then 300 timed frames, one at a time. GPU times come from timestamp
-queries; on this adapter they advance in steps of 1.024 µs. "CPU submit"
-is the wall time of `convert` or `compose` on the calling thread, before
-any wait. "Back to back" submits 300 frames without waiting and divides
-the wall time.
+d3d11_measure -- --ignored --nocapture`) on the RTX 3090 Ti:
+
+- The fit source is a 3440×1440 BGRA texture. The scene has four
+  layers: that texture over the whole canvas; a 1280×720 texture in a
+  corner at 35 % of the canvas size; a 640×360 overlay with an alpha
+  ramp, turned −15° at opacity 0.8; and a 400×200 crop of the first
+  texture at 1:1, opacity 0.6, at a fractional position.
+- Each case renders 30 warm-up frames, then 300 timed frames one at a
+  time. GPU times come from timestamp queries; every sample on this
+  adapter was a multiple of 32 ns.
+- "CPU submit" is the wall time of `convert` or `compose` on the calling
+  thread, before any wait.
+- "Back to back" submits 300 frames without waiting, then reads the last
+  one back. That waits until the GPU has run every frame, so the figure
+  is GPU-bound throughput, readback included.
 
 | Canvas | Case | GPU composite mean / p95 / max | GPU NV12 convert mean / p95 / max | CPU submit mean / p95 | Back to back per frame | CPU compositor per frame |
 |---|---|---|---|---|---|---|
-| 1920×1080 | fit | 37.0 / 37.9 / 40.7 µs | 19.4 / 19.5 / 21.5 µs | 45 / 71 µs | 64 µs | 13.0 ms (`CpuConverter`) |
-| 1920×1080 | 4 layers | 202 / 206 / 233 µs | 86.3 / 88.1 / 93.2 µs | 58 / 84 µs | 253 µs | 101 ms (`CpuSceneCompositor`) |
-| 3440×1440 | fit | 61.6 / 62.5 / 64.4 µs | 53.0 / 53.2 / 61.4 µs | 45 / 66 µs | 106 µs | 34.0 ms (`CpuConverter`) |
-| 3440×1440 | 4 layers | 443 / 446 / 512 µs | 195 / 197 / 202 µs | 59 / 78 µs | 591 µs | 152 ms (`CpuSceneCompositor`) |
+| 1920×1080 | fit | 37.2 / 37.9 / 39.9 µs | 19.4 / 19.5 / 27.6 µs | 49 / 83 µs | 85 µs | 14.0 ms (`CpuConverter`) |
+| 1920×1080 | 4 layers | 201 / 206 / 225 µs | 86.3 / 88.1 / 91.1 µs | 70 / 102 µs | 331 µs | 105 ms (`CpuSceneCompositor`) |
+| 3440×1440 | fit | 61.5 / 62.5 / 65.3 µs | 53.3 / 54.3 / 58.4 µs | 40 / 63 µs | 148 µs | 36.6 ms (`CpuConverter`) |
+| 3440×1440 | 4 layers | 446 / 448 / 694 µs | 195 / 198 / 200 µs | 61 / 87 µs | 779 µs | 151 ms (`CpuSceneCompositor`) |
 
-- Two more runs gave GPU means within 1.1 % of these. CPU submit means
-  ranged from 32 to 69 µs, back to back per frame from 57 to 64, 231 to
-  253, 97 to 106 and 585 to 591 µs, and the CPU compositors from 13.0 to
-  13.5, 101 to 108, 34 to 45 and 150 to 178 ms.
-- The four-layer scene at 3440×1440 costs about 0.64 ms of GPU time per
-  frame, under 4 % of a 60 fps frame, against 150 ms or more for the CPU
-  reference.
+- Two more runs gave GPU means within 1 % of these. CPU submit means
+  ranged from 42 to 65 µs. Back to back per frame ranged from 82 to 96,
+  331 to 351, 148 to 163 and 739 to 797 µs. The CPU compositors took
+  12.7 to 14.0, 102 to 111, 36.6 to 39.9 and 151 to 160 ms.
+- The four-layer scene at 3440×1440 costs about 0.64 ms of GPU pass time
+  per frame, under 4 % of a 60 fps frame, against 150 ms or more for the
+  CPU reference.
+- Back to back is above the sum of the two pass times. The timestamps
+  cover only the passes, not the canvas clear, state changes or gaps
+  between submissions, and the figure includes the final readback.
+- The final readback took 50 to 53 ms in the 3440×1440 scene case. The
+  GPU was therefore that far behind the CPU when the loop ended: the
+  loop is GPU-bound.
 - The scene's NV12 conversion costs more than the fit's (86 against
   19 µs at 1920×1080) because it reads the 16-byte float canvas rather
   than the 4-byte integer one.
-- Shader compilation took 31 to 40 ms on first use in each process, and
-  creating a compositor 0.5 to 0.7 ms.
+- Shader compilation took 31 to 40 ms on first use in each process.
+  Creating a compositor took 0.5 to 1.1 ms.
 - Not measured: the AMD integrated GPU, WARP timing, P010 output.
 
 ## Compliance and license notes
