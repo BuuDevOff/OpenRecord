@@ -570,26 +570,37 @@ fn the_media_source_runs_in_process() {
     }
 
     // No writer yet: placeholder samples, paced at 30 fps. At most 8
-    // requests wait; one carries a token, which the sample returns.
+    // requests wait, then requests are refused. The pacing thread may
+    // answer one while they are made (its first tick is due as soon as it
+    // starts), so requests are made until one is refused, and at least 8
+    // must have been accepted. The first carries a token, which its sample
+    // returns.
     let token: windows::core::IUnknown = activate.cast().unwrap();
     // SAFETY: `stream` and `token` are live interfaces owned by this test.
-    unsafe {
-        stream.RequestSample(&token).unwrap();
-        for _ in 1..8 {
-            stream.RequestSample(None).unwrap();
+    unsafe { stream.RequestSample(&token) }.unwrap();
+    let mut accepted = 1usize;
+    loop {
+        // SAFETY: `stream` is a live interface owned by this test for the whole call.
+        match unsafe { stream.RequestSample(None) } {
+            Ok(()) => accepted += 1,
+            Err(error) => {
+                assert_eq!(error.code(), MF_E_NOTACCEPTING);
+                break;
+            }
         }
-        assert_eq!(
-            stream.RequestSample(None).unwrap_err().code(),
-            MF_E_NOTACCEPTING
-        );
+        assert!(accepted <= 64, "requests are never refused");
     }
-    let samples: Vec<IMFSample> = (0..8).map(|_| next_sample(&stream_events)).collect();
+    assert!(
+        accepted >= 8,
+        "the queue was full after {accepted} requests"
+    );
+    let samples: Vec<IMFSample> = (0..accepted).map(|_| next_sample(&stream_events)).collect();
     let times: Vec<i64> = samples
         .iter()
         // SAFETY: each sample is a live interface owned by this test for the whole call.
         .map(|sample| unsafe { sample.GetSampleTime() }.unwrap())
         .collect();
-    let spacing = (times[7] - times[0]) / 7;
+    let spacing = (times[accepted - 1] - times[0]) / (accepted as i64 - 1);
     println!("placeholder samples: average spacing {spacing} x 100 ns (30 fps = 333333)");
     assert!(
         (250_000..=450_000).contains(&spacing),
@@ -617,8 +628,10 @@ fn the_media_source_runs_in_process() {
     let writer = RingWriter::attach(mapping, Layout::V1).unwrap();
     assert_eq!(writer.requested_format(&MEDIA_FORMATS), Some(nv12));
     assert!(writer.reader_streaming(now_100ns()));
-    writer.set_running(true, std::process::id(), now_100ns());
+    // Frames are built before the writer beats: the source shows only the
+    // frames of a writer that beat within 1 s.
     let frame = pattern(&nv12, 1);
+    writer.set_running(true, std::process::id(), now_100ns());
     writer.publish(&nv12, &frame, now_100ns()).unwrap();
     assert!(
         sample_bytes(&request(&stream)) == frame,
@@ -664,8 +677,8 @@ fn the_media_source_runs_in_process() {
     drop(updated);
     expect_event(&stream_events, MEStreamStarted.0);
     assert_eq!(writer.requested_format(&MEDIA_FORMATS), Some(yuy2));
-    writer.set_running(true, std::process::id(), now_100ns());
     let frame = pattern(&yuy2, 2);
+    writer.set_running(true, std::process::id(), now_100ns());
     writer.publish(&yuy2, &frame, now_100ns()).unwrap();
     let sample = request(&stream);
     // SAFETY: `sample` is a live interface owned by this test for the whole call.
@@ -691,8 +704,8 @@ fn the_media_source_runs_in_process() {
         )));
         expect_event(&stream_events, MEStreamStarted.0);
         assert_eq!(writer.requested_format(&MEDIA_FORMATS), Some(*format));
-        writer.heartbeat(now_100ns());
         let frame = pattern(format, index as u8 + 3);
+        writer.heartbeat(now_100ns());
         writer.publish(format, &frame, now_100ns()).unwrap();
         let sample = request(&stream);
         assert_eq!(
