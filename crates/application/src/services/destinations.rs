@@ -546,7 +546,8 @@ const SECRET_KINDS: [CredentialKind; 2] =
 pub struct DestinationService {
     repository: Arc<dyn DestinationRepository>,
     credentials: Arc<dyn CredentialStore>,
-    /// Serialises every read-modify-write of the two ports.
+    /// Serialises every read-modify-write of the two ports, and every
+    /// read that pairs a destination with its key.
     write: Mutex<()>,
 }
 
@@ -704,7 +705,13 @@ impl DestinationService {
 
     /// Whether a stream key is stored for destination `id`. Reads the
     /// credential store, which may prompt the user on some systems.
+    ///
+    /// Like the resolving methods, it holds the service lock from the
+    /// lookup to the key read: otherwise a concurrent `remove` and `add`
+    /// could reuse `id` in between and pair one destination with another
+    /// destination's key.
     pub fn has_stream_key(&self, id: DestinationId) -> Result<bool, DestinationError> {
+        let _guard = self.lock();
         self.find(id)?;
         Ok(self
             .credentials
@@ -716,17 +723,24 @@ impl DestinationService {
     /// Server URL and stream key of destination `id`, for a stream that is
     /// starting. The stored destination is checked again first, so a hand
     /// edited settings file cannot slip an unchecked URL through.
+    ///
+    /// The service lock is held from the lookup to the key read, so the
+    /// URL and the key always belong to the same destination even when
+    /// another thread removes it and adds one that reuses its identifier.
     pub fn resolve_publish_target(
         &self,
         id: DestinationId,
     ) -> Result<PublishTarget, DestinationError> {
+        let _guard = self.lock();
         let destination = self.find(id)?;
         self.resolve(&destination)
     }
 
     /// [`Self::resolve_publish_target`] for every enabled destination, in
     /// the user's order. One destination failing does not stop the others.
+    /// The service lock is held for the whole call, for the same reason.
     pub fn resolve_enabled(&self) -> Result<Vec<ResolvedTarget>, DestinationError> {
+        let _guard = self.lock();
         Ok(self
             .list()?
             .iter()
@@ -1556,6 +1570,56 @@ mod tests {
             );
         }
         assert_eq!(f.repository.list().unwrap().len(), 80);
+    }
+
+    /// A credential store that counts the key reads made while the
+    /// service lock was free.
+    #[derive(Debug, Default)]
+    struct LockProbe {
+        inner: InMemoryCredentialStore,
+        service: std::sync::OnceLock<std::sync::Weak<DestinationService>>,
+        unlocked_reads: std::sync::atomic::AtomicUsize,
+    }
+
+    impl CredentialStore for LockProbe {
+        fn store(&self, key: CredentialKey, secret: &Secret) -> Result<(), ApplicationError> {
+            self.inner.store(key, secret)
+        }
+
+        fn load(&self, key: CredentialKey) -> Result<Option<Secret>, ApplicationError> {
+            let service = self.service.get().and_then(std::sync::Weak::upgrade);
+            if service.is_some_and(|service| service.write.try_lock().is_ok()) {
+                self.unlocked_reads
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            self.inner.load(key)
+        }
+
+        fn delete(&self, key: CredentialKey) -> Result<(), ApplicationError> {
+            self.inner.delete(key)
+        }
+    }
+
+    #[test]
+    fn keys_are_read_under_the_service_lock() {
+        let probe = Arc::new(LockProbe::default());
+        let service = Arc::new(DestinationService::new(
+            Arc::new(InMemoryDestinationRepository::default()),
+            probe.clone(),
+        ));
+        probe.service.set(Arc::downgrade(&service)).unwrap();
+
+        let id = service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        assert!(service.has_stream_key(id).unwrap());
+        assert!(service.resolve_publish_target(id).is_ok());
+        assert_eq!(service.resolve_enabled().unwrap().len(), 1);
+        assert_eq!(
+            probe
+                .unlocked_reads
+                .load(std::sync::atomic::Ordering::SeqCst),
+            0,
+            "a key was read while another thread could remove its destination"
+        );
     }
 
     #[test]
