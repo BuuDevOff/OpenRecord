@@ -330,11 +330,12 @@ fn backend_error(error: &windows::core::Error) -> CaptureError {
     }
 }
 
-/// Map a GPU interop error into the port's error type: device loss is
-/// recoverable by reopening on a new device.
+/// Map a GPU interop error into the port's error type. A lost shared
+/// device is not recoverable by reopening this port, which would reuse it:
+/// the composition root has to build a new device (ADR-0017).
 fn gpu_error(error: &GpuError) -> CaptureError {
     if error.is_device_lost() {
-        CaptureError::DeviceLost { recoverable: true }
+        CaptureError::DeviceLost { recoverable: false }
     } else {
         CaptureError::InitializationFailed(error.to_string())
     }
@@ -352,4 +353,25 @@ fn qpc_nanos() -> i64 {
     }
     let nanos = i128::from(counter) * 1_000_000_000 / i128::from(frequency.max(1));
     i64::try_from(nanos).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lost_shared_device_is_not_worth_reopening_the_port() {
+        let lost = GpuError::DeviceRemoved {
+            call: "CreateTexture2D",
+            hresult: openrecord_gpu::DXGI_ERROR_DEVICE_REMOVED,
+        };
+        assert!(matches!(
+            gpu_error(&lost),
+            CaptureError::DeviceLost { recoverable: false }
+        ));
+        assert!(matches!(
+            gpu_error(&GpuError::Invalid("zero-sized texture".into())),
+            CaptureError::InitializationFailed(_)
+        ));
+    }
 }
