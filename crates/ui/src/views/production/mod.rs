@@ -105,8 +105,7 @@ impl ProductionView {
         actions::bind_keys(cx);
         let appearance =
             cx.observe_global::<Appearance>(|view: &mut Self, cx| view.request_redraw(cx));
-        #[allow(unused_mut)] // Mutated by the debug-only demo switch.
-        let mut view = Self {
+        Self {
             focus: cx.focus_handle(),
             surfaces: Surfaces::default(),
             channels: ChannelList::default(),
@@ -119,14 +118,14 @@ impl ProductionView {
             subscriptions: vec![appearance],
             #[cfg(debug_assertions)]
             seed_demo_channels: false,
-        };
-        #[cfg(debug_assertions)]
-        view.apply_demo(demo::from_env());
-        view
+        }
+        .with_demo()
     }
 
+    /// Debug builds: apply the `OPENRECORD_UI_DEMO` switch (see [`demo`]).
     #[cfg(debug_assertions)]
-    fn apply_demo(&mut self, flags: demo::DemoFlags) {
+    fn with_demo(mut self) -> Self {
+        let flags = demo::from_env();
         self.seed_demo_channels = flags.seed_channels;
         if let Some(drawer) = flags.drawer {
             self.surfaces.toggle(drawer);
@@ -134,6 +133,13 @@ impl ProductionView {
         if flags.mixer_collapsed {
             self.surfaces.toggle_mixer();
         }
+        self
+    }
+
+    /// Release builds have no demo switch.
+    #[cfg(not(debug_assertions))]
+    fn with_demo(self) -> Self {
+        self
     }
 
     /// Every redraw request goes through here, so the sampler can tell
