@@ -1,0 +1,45 @@
+name: Feature request
+description: Propose a new feature or change to Open Record.
+labels: ["type: feature", "status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Open Record has a fixed, dependency-ordered roadmap in `TASK.md`.
+        Before filing a feature request, check whether it is already a
+        planned task and reference it below.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement
+      description: What user problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What should Open Record do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other approaches you weighed and why you rejected them.
+  - type: input
+    id: taskref
+    attributes:
+      label: Related TASK.md section
+      placeholder: "e.g. §6 Professional audio engine"
+  - type: dropdown
+    id: scope
+    attributes:
+      label: Scope
+      options:
+        - Core (recording / streaming / capture / audio / UI)
+        - Plugin (fits the plugin marketplace model)
+        - Documentation / governance
+        - Other
+    validations:
+      required: true

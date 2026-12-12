@@ -1,0 +1,84 @@
+name: Bug report
+description: Report a defect in Open Record.
+labels: ["type: bug", "status: triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Open Record is in pre-alpha; please
+        note that most features are not yet implemented. For security
+        issues, use the private process in `SECURITY.md` instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: One-sentence summary of the defect.
+      placeholder: "Recording freezes after device reconnect on Windows 11."
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Reproduction steps
+      description: |
+        Precise steps to reproduce. Include commands, settings, and any
+        relevant configuration. Attach logs if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Open Record version / commit
+      placeholder: "git describe or commit SHA"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      multiple: false
+      options:
+        - Windows
+        - Linux
+        - macOS
+        - Other (specify)
+    validations:
+      required: true
+  - type: input
+    id: osversion
+    attributes:
+      label: OS version and architecture
+      placeholder: "Windows 11 Pro 23H2 x86_64 / Ubuntu 24.04 Wayland / macOS 15.0 arm64"
+    validations:
+      required: true
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      placeholder: "CPU / GPU / RAM / audio interface"
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and attachments
+      description: Paste or attach relevant logs. Redact personal data.
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Acknowledgement
+      options:
+        - label: "I have read `CONTRIBUTING.md` and `SECURITY.md`."
+          required: true
+        - label: "This is not a security vulnerability; if it is, I will use the private process in `SECURITY.md` instead."
+          required: true
