@@ -375,9 +375,10 @@ drives the objects as Frame Server would. It checks:
 - the interfaces and their fixed answers;
 - the copied attributes, the stream attributes and the 12 media types;
 - the event order on each queue;
-- 8 queued placeholder samples, at an average spacing of about 334,000
-  × 100 ns (expected 333,333), with the token returned on the right
-  sample and the 9th request refused;
+- placeholder samples for requests made until one is refused (at least
+  8 accepted: the pacing thread may answer one meanwhile), at an average
+  spacing of about 334,000 × 100 ns (expected 333,333), with the token
+  returned on the right sample;
 - the application's `RingMapping` and `RingWriter` opening the source's
   ring and seeing the requested format;
 - a published frame delivered byte for byte;
@@ -394,6 +395,12 @@ drives the objects as Frame Server would. It checks:
 
 It passed against the debug DLL and against the static-CRT release DLL
 built as the README describes.
+
+The pacing checks are timing tests. With 16 copies of the test binary
+running at once on this 16-thread machine, 48 runs passed. With 64
+copies at once, 6 of 128 runs failed the 60 fps spacing check (the
+pacer resynchronises when it is late instead of bursting), as expected
+when the CPU is oversubscribed four times.
 
 The same test binary also checks the security descriptor. Windows
 accepts the production SDDL, mandatory label included. The current user,
