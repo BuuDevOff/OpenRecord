@@ -3595,6 +3595,7 @@ dependencies = [
  "async-trait",
  "openrecord-application",
  "openrecord-domain",
+ "openrecord-gpu",
  "openrecord-media-core",
  "tracing",
 ]

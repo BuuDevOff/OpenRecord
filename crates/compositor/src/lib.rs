@@ -7,8 +7,11 @@
 //! - [`Scene`] and [`CpuSceneCompositor`]: layers with transform, crop,
 //!   scale, rotation, opacity and Normal blending, rendered on the CPU. It
 //!   is the reference the GPU compositor is tested against.
+//! - `D3d11Compositor` (Windows, ADR-0017): the same fit conversion and
+//!   scenes on the shared Direct3D 11 device, producing NV12 textures for
+//!   the hardware encoder without leaving the GPU.
 //!
-//! GPU compositing, masks, chroma key and color
+//! GPU compositing on Linux and macOS, masks, chroma key and color
 //! correction are later work (`TASK.md` section 4).
 
 #![forbid(unsafe_code)]
@@ -16,8 +19,14 @@
 
 mod cpu;
 mod cpu_scene;
+#[cfg(windows)]
+mod d3d11;
 mod scene;
 
 pub use cpu::CpuConverter;
 pub use cpu_scene::CpuSceneCompositor;
+#[cfg(windows)]
+pub use d3d11::{D3d11Compositor, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES};
+#[cfg(windows)]
+pub use openrecord_gpu::d3d11::GpuPassTimes;
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};

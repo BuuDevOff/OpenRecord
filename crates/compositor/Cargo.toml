@@ -1,6 +1,6 @@
 [package]
 name = "openrecord-compositor"
-description = "GPU scene compositor (wgpu-based, platform-native interop)."
+description = "CPU and Direct3D 11 compositors: fit conversion and layer scenes onto the canvas."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,6 +15,11 @@ openrecord-media-core.workspace = true
 openrecord-domain.workspace = true
 async-trait.workspace = true
 tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# The shared Direct3D 11 device, texture pools and compositor passes
+# (ADR-0017).
+openrecord-gpu.workspace = true
 
 [lints]
 workspace = true

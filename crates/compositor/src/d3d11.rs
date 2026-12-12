@@ -1,0 +1,368 @@
+//! Direct3D 11 compositor (ADR-0017): renders captured textures, or
+//! uploaded CPU frames, into NV12 textures of the shared device for the
+//! hardware encoder, without leaving the GPU.
+//!
+//! The passes themselves are in `openrecord_gpu::d3d11::ComposeEngine`;
+//! this module chooses the geometry (with the same functions as the CPU
+//! compositors), manages the NV12 output pool and maps errors to the
+//! compositor port.
+
+use std::sync::Arc;
+
+use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
+use openrecord_application::services::recording::CANVAS_QUEUE_CAPACITY;
+use openrecord_gpu::d3d11::{
+    ComposeEngine, D3d11Device, FitPlacement, GpuPassTimes, LayerDraw, LayerFilter, LayerParams,
+    PoolStats, PooledTexture, TexturePool, TexturePoolConfig, UploadSlot, YuvMatrix, BACKEND,
+};
+use openrecord_gpu::GpuError;
+use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
+
+use crate::cpu::{canvas_coefficients, place};
+use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
+use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
+
+/// NV12 output textures kept for reuse: the canvas-to-encoder queue, the
+/// canvas's last frame (repeated while the source is idle), two frames
+/// inside the encoder, one being rendered and one spare (ADR-0017).
+pub const DEFAULT_OUTPUT_TEXTURES: usize = CANVAS_QUEUE_CAPACITY + 1 + 2 + 1 + 1;
+
+/// Most NV12 output textures alive at once. When every one is still held
+/// downstream, rendering fails: the recording stops rather than wait.
+pub const MAX_OUTPUT_TEXTURES: usize = 16;
+
+/// Timestamp-query sets in flight when GPU timing is on.
+const TIMING_DEPTH: usize = 16;
+
+const _: () = assert!(ALPHA_SCALE.to_bits() == openrecord_gpu::d3d11::ALPHA_SCALE.to_bits());
+
+/// [`FrameConverter`] and scene compositor on a shared Direct3D 11 device.
+///
+/// - Input: `"d3d11"` GPU frames of the same device (BGRA8 or RGBA8, as
+///   capture delivers them), or CPU BGRA8/RGBA8 frames, which are uploaded.
+/// - Output: `VideoFrame::Gpu` NV12 textures of the canvas size, from a
+///   pool, in the canvas color space (limited range, BT.709 or BT.601).
+/// - [`convert`](FrameConverter::convert) is bit-exact with
+///   [`CpuConverter`](crate::CpuConverter);
+///   [`compose`](Self::compose) matches
+///   [`CpuSceneCompositor`](crate::CpuSceneCompositor) within the
+///   tolerance stated in ADR-0017.
+#[derive(Debug)]
+pub struct D3d11Compositor {
+    canvas: CanvasFormat,
+    engine: ComposeEngine,
+    output: TexturePool,
+    /// Upload textures for CPU sources, one per source index.
+    uploads: Vec<UploadSlot>,
+}
+
+impl D3d11Compositor {
+    /// A compositor rendering `canvas` (NV12, even size, limited range,
+    /// BT.709 or BT.601) on `device`, with the default output pool.
+    pub fn new(device: Arc<D3d11Device>, canvas: CanvasFormat) -> Result<Self, CompositorError> {
+        Self::with_output_textures(device, canvas, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES)
+    }
+
+    /// As [`new`](Self::new), keeping `capacity` output textures for reuse
+    /// and allowing at most `max` alive.
+    pub fn with_output_textures(
+        device: Arc<D3d11Device>,
+        canvas: CanvasFormat,
+        capacity: usize,
+        max: usize,
+    ) -> Result<Self, CompositorError> {
+        let coefficients = canvas_coefficients(&canvas, "the Direct3D 11 compositor")?;
+        if canvas.pixel_format != PixelFormat::Nv12 {
+            return Err(CompositorError::Unsupported(format!(
+                "the Direct3D 11 compositor renders NV12, not {:?}",
+                canvas.pixel_format
+            )));
+        }
+        let matrix = YuvMatrix {
+            luma: coefficients.y,
+            cb: coefficients.cb,
+            cr: coefficients.cr,
+        };
+        let output = TexturePool::new(
+            Arc::clone(&device),
+            TexturePoolConfig::nv12_render_target(capacity, max),
+        )
+        .map_err(gpu_error)?;
+        let engine =
+            ComposeEngine::new(device, canvas.width, canvas.height, matrix).map_err(gpu_error)?;
+        Ok(Self {
+            canvas,
+            engine,
+            output,
+            uploads: Vec::new(),
+        })
+    }
+
+    /// The device the compositor renders with.
+    #[must_use]
+    pub fn device(&self) -> &Arc<D3d11Device> {
+        self.engine.device()
+    }
+
+    /// Counters of the NV12 output pool.
+    #[must_use]
+    pub fn output_stats(&self) -> PoolStats {
+        self.output.stats()
+    }
+
+    /// Time the composite and NV12 conversion halves of every following
+    /// frame on the GPU (timestamp queries, read without waiting).
+    pub fn enable_gpu_timing(&mut self) -> Result<(), CompositorError> {
+        self.engine.enable_timing(TIMING_DEPTH).map_err(gpu_error)
+    }
+
+    /// GPU times of frames that finished. With `wait`, blocks until every
+    /// submitted frame has finished: for measurements only.
+    pub fn gpu_times(&mut self, wait: bool) -> Result<GpuPassTimes, CompositorError> {
+        let device = Arc::clone(self.engine.device());
+        let guard = device.lock_context();
+        if wait {
+            self.engine.wait_timing(&guard)
+        } else {
+            self.engine.poll_timing(&guard)
+        }
+        .map_err(gpu_error)
+    }
+
+    /// Render `scene`, whose layers name `sources` by index, into an NV12
+    /// texture stamped `pts`. Sources are `"d3d11"` GPU frames of this
+    /// device or CPU frames, in BGRA8 or RGBA8.
+    pub fn compose(
+        &mut self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let canvas_size = (self.canvas.width, self.canvas.height);
+        let mut geometries: Vec<(usize, LayerGeometry)> = Vec::with_capacity(scene.layers.len());
+        for (index, layer) in scene.layers.iter().enumerate() {
+            let source = sources.get(layer.source).ok_or_else(|| {
+                CompositorError::Unsupported(format!(
+                    "layer {index}: source {} of {}",
+                    layer.source,
+                    sources.len()
+                ))
+            })?;
+            check_source_format(source)?;
+            let geometry = layer_geometry(index, layer, source.size(), canvas_size)?;
+            if !geometry.is_empty() {
+                geometries.push((layer.source, geometry));
+            }
+        }
+        let output = self.acquire_output()?;
+        let device = Arc::clone(self.engine.device());
+        let guard = device.lock_context();
+        // Upload the CPU sources that a visible layer uses, once each.
+        if self.uploads.len() < sources.len() {
+            self.uploads.resize_with(sources.len(), UploadSlot::new);
+        }
+        for (index, source) in sources.iter().enumerate() {
+            if matches!(source, VideoFrame::Cpu { .. })
+                && geometries.iter().any(|(used, _)| *used == index)
+            {
+                upload(&mut self.uploads[index], &guard, source)?;
+            }
+        }
+        let mut draws = Vec::with_capacity(geometries.len());
+        for (source, geometry) in &geometries {
+            let texture = match &sources[*source] {
+                VideoFrame::Gpu { .. } => gpu_source(&sources[*source], &device)?,
+                VideoFrame::Cpu { .. } => self.uploads[*source].texture().ok_or_else(|| {
+                    CompositorError::Unsupported("a CPU source was not uploaded".into())
+                })?,
+            };
+            draws.push(LayerDraw {
+                source: texture,
+                params: layer_params(geometry),
+            });
+        }
+        self.engine
+            .compose(&guard, scene.background, &draws, &output)
+            .map_err(gpu_error)?;
+        drop(guard);
+        Ok(self.publish(output, pts))
+    }
+
+    fn acquire_output(&self) -> Result<PooledTexture, CompositorError> {
+        self.output
+            .acquire(self.canvas.width, self.canvas.height)
+            .map_err(gpu_error)
+    }
+
+    fn publish(&self, output: PooledTexture, pts: Timestamp) -> VideoFrame {
+        VideoFrame::Gpu {
+            format: PixelFormat::Nv12,
+            width: self.canvas.width,
+            height: self.canvas.height,
+            handle: output.into_handle(),
+            color_space: self.canvas.color_space,
+            pts,
+        }
+    }
+}
+
+impl FrameConverter for D3d11Compositor {
+    fn canvas(&self) -> CanvasFormat {
+        self.canvas
+    }
+
+    fn convert(&mut self, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
+        check_source_format(frame)?;
+        let (width, height) = frame.size();
+        let fit = place(
+            width as usize,
+            height as usize,
+            self.canvas.width as usize,
+            self.canvas.height as usize,
+        );
+        let placement = FitPlacement {
+            x: to_u32(fit.x),
+            y: to_u32(fit.y),
+            width: to_u32(fit.width),
+            height: to_u32(fit.height),
+        };
+        let output = self.acquire_output()?;
+        let device = Arc::clone(self.engine.device());
+        let guard = device.lock_context();
+        let source = match frame {
+            VideoFrame::Gpu { .. } => gpu_source(frame, &device)?,
+            VideoFrame::Cpu { .. } => {
+                if self.uploads.is_empty() {
+                    self.uploads.push(UploadSlot::new());
+                }
+                upload(&mut self.uploads[0], &guard, frame)?
+            }
+        };
+        self.engine
+            .fit(&guard, source, placement, &output)
+            .map_err(gpu_error)?;
+        drop(guard);
+        Ok(self.publish(output, frame.pts()))
+    }
+
+    fn output_storage(&self) -> FrameStorage {
+        FrameStorage::Gpu { backend: BACKEND }
+    }
+}
+
+/// Sources are BGRA8 or RGBA8, on the CPU or the GPU.
+fn check_source_format(frame: &VideoFrame) -> Result<(), CompositorError> {
+    match frame.format() {
+        PixelFormat::Bgra8 | PixelFormat::Rgba8 => Ok(()),
+        other => Err(CompositorError::Unsupported(format!(
+            "the Direct3D 11 compositor reads BGRA or RGBA, not {other:?}"
+        ))),
+    }
+}
+
+/// The texture of a `"d3d11"` GPU frame of `device`, checked against what
+/// the frame says it holds.
+fn gpu_source<'a>(
+    frame: &'a VideoFrame,
+    device: &D3d11Device,
+) -> Result<&'a PooledTexture, CompositorError> {
+    let VideoFrame::Gpu {
+        handle,
+        format,
+        width,
+        height,
+        ..
+    } = frame
+    else {
+        return Err(CompositorError::Unsupported(
+            "a GPU frame is needed here".into(),
+        ));
+    };
+    let texture = PooledTexture::from_handle(handle, device).map_err(gpu_error)?;
+    if texture.size() != (*width, *height) || texture.pixel_format() != Some(*format) {
+        return Err(CompositorError::InvalidFrame(format!(
+            "a {width}x{height} {format:?} frame holds a {:?} texture of format {:?}",
+            texture.size(),
+            texture.pixel_format()
+        )));
+    }
+    Ok(texture)
+}
+
+/// Upload a CPU BGRA8/RGBA8 frame into `slot`.
+fn upload<'a>(
+    slot: &'a mut UploadSlot,
+    guard: &openrecord_gpu::d3d11::ContextGuard<'_>,
+    frame: &VideoFrame,
+) -> Result<&'a PooledTexture, CompositorError> {
+    let image = RgbaImage::of(frame)?;
+    slot.upload(
+        guard,
+        image.width,
+        image.height,
+        image.format,
+        image.data,
+        image.stride,
+    )
+    .map_err(gpu_error)
+}
+
+fn layer_params(g: &LayerGeometry) -> LayerParams {
+    LayerParams {
+        center: g.center,
+        rotation: g.rotation,
+        half_size: g.half_size,
+        size: g.size,
+        to_source: g.to_source,
+        crop_origin: g.crop_origin,
+        crop: g.crop,
+        opacity: g.opacity,
+        filter: match g.filter {
+            Filter::Area => LayerFilter::Area,
+            Filter::Bilinear => LayerFilter::Bilinear,
+        },
+        bounds: g.bounds,
+    }
+}
+
+/// GPU errors as compositor errors: a texture of another device or backend
+/// is an invalid frame; everything else, device loss included ("GPU device
+/// removed …"), is reported as unsupported, which ends the recording.
+fn gpu_error(error: GpuError) -> CompositorError {
+    match error {
+        GpuError::WrongDevice(message) => CompositorError::InvalidFrame(message),
+        other => CompositorError::Unsupported(other.to_string()),
+    }
+}
+
+fn to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_loss_and_foreign_textures_map_to_compositor_errors() {
+        let lost = gpu_error(GpuError::DeviceRemoved {
+            call: "Draw",
+            hresult: openrecord_gpu::DXGI_ERROR_DEVICE_REMOVED,
+        });
+        assert!(
+            matches!(&lost, CompositorError::Unsupported(message) if message.contains("GPU device removed")),
+            "{lost:?}"
+        );
+        assert!(matches!(
+            gpu_error(GpuError::WrongDevice("other device".into())),
+            CompositorError::InvalidFrame(_)
+        ));
+        assert!(matches!(
+            gpu_error(GpuError::PoolExhausted {
+                in_use: 16,
+                max: 16
+            }),
+            CompositorError::Unsupported(_)
+        ));
+    }
+}
