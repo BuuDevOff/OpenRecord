@@ -1,0 +1,1122 @@
+//! Audio tracks of a recording (ADR-0022).
+//!
+//! Each recorded track reads an engine tap ([`TapId::Track`]), is trimmed
+//! to the video's timeline by the *gate* thread and encoded through the
+//! [`AudioEncodeHub`](crate::services::audio_encode_hub::AudioEncodeHub).
+//!
+//! Sample-accurate start and end: the video encode loop runs behind an
+//! [`OriginProbe`], which reports the time of the first frame it feeds
+//! (`T0`, the file's presentation origin) and, when it flushes, the end
+//! of the last frame (`E`). The gate holds tap blocks until `T0` is
+//! known, drops what lies before it, cuts the block that contains it at
+//! the exact sample, forwards everything up to `E`, cuts there too and
+//! closes the track. Tap blocks are stamped on the same media clock as
+//! the video (ADR-0007, ADR-0019), so the first audio sample of every
+//! track is presented with the first video frame and every track ends
+//! with the last one.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, Select, Sender};
+use openrecord_domain::audio_routing::{AudioCodecChoice, ValidatedRouting};
+use openrecord_media_core::{AudioFrame, FrameRate, SampleFormat, Timestamp};
+use tracing::{debug, warn};
+
+use crate::cancellation::CancellationToken;
+use crate::ports::audio_engine::{AudioEnginePort, TapConfig, TapId, ENGINE_SAMPLE_RATE};
+use crate::ports::capture::{CapturedAudioFrame, CapturedVideoFrame};
+use crate::ports::encoding::{
+    AudioCodec, AudioEncoderConfig, BackendId, EncodedPacket, EncoderError,
+};
+use crate::ports::muxing::AudioTrackConfig;
+use crate::services::audio_encode_hub::AudioEncodeHub;
+use crate::services::encode_loop::{EncodeLoopReport, EncodeSession};
+
+/// Samples per channel of an AAC-LC packet.
+pub const AAC_FRAME_SAMPLES: u32 = 1024;
+
+/// Most audio tracks in a recording (ADR-0022): the routing limit.
+pub const MAX_RECORDED_AUDIO_TRACKS: usize = 32;
+
+/// One recorded audio track.
+#[derive(Debug, Clone)]
+pub struct AudioTrackPlan {
+    /// The engine tap the track reads.
+    pub tap: TapId,
+    /// Track name written to the container.
+    pub name: String,
+    /// ISO 639-2/T language code.
+    pub language: [u8; 3],
+    /// Whether players select this track by default.
+    pub default: bool,
+    /// Encoder settings.
+    pub encoder: AudioEncoderConfig,
+    /// Samples per channel in one encoded packet.
+    pub frame_samples: u32,
+}
+
+/// The audio side of a recording.
+#[derive(Debug, Clone)]
+pub struct AudioRecordingPlan {
+    /// Audio encoder backend.
+    pub backend: BackendId,
+    /// Tracks, in file order (after the video track).
+    pub tracks: Vec<AudioTrackPlan>,
+    /// Tap settings.
+    pub tap: TapConfig,
+    /// Engine blocks the gate may queue for each encoder.
+    pub encoder_queue_blocks: usize,
+    /// Packets each audio track may queue for the muxer.
+    pub packet_queue_capacity: usize,
+    /// Engine blocks held per track while waiting for the first video
+    /// frame; older blocks are dropped (counted).
+    pub hold_blocks: usize,
+    /// After the video ended, how long the gate waits for the audio that
+    /// reaches the video's end before it closes the tracks anyway.
+    pub end_grace: Duration,
+}
+
+impl AudioRecordingPlan {
+    /// Default queue sizes and timings for `tracks` encoded by `backend`.
+    #[must_use]
+    pub fn new(backend: BackendId, tracks: Vec<AudioTrackPlan>) -> Self {
+        Self {
+            backend,
+            tracks,
+            tap: TapConfig::default(),
+            encoder_queue_blocks: 50,
+            packet_queue_capacity: 64,
+            hold_blocks: 500,
+            end_grace: Duration::from_secs(2),
+        }
+    }
+
+    /// The recorded tracks of a validated routing document, in their
+    /// route order, encoded by `backend` at the engine rate with each
+    /// track's layout and bitrate. The default playback track is the
+    /// default; without one, the first. Fails on a codec this layer does
+    /// not know.
+    pub fn from_routing(routing: &ValidatedRouting, backend: BackendId) -> Result<Self, String> {
+        let document = routing.document();
+        let routes = &document.routes;
+        let default = routes
+            .default_playback
+            .or_else(|| routes.recording.first().map(|route| route.track));
+        let mut tracks = Vec::with_capacity(routes.recording.len());
+        for route in &routes.recording {
+            let Some(track) = document.track(route.track) else {
+                continue;
+            };
+            let codec = match route.encoding.codec {
+                AudioCodecChoice::AacLc => AudioCodec::Aac,
+                other => return Err(format!("no audio encoder for {other:?}")),
+            };
+            let mut language = *b"und";
+            if let Some(code) = track.language.as_str().as_bytes().get(..3) {
+                language.copy_from_slice(code);
+            }
+            tracks.push(AudioTrackPlan {
+                tap: TapId::Track(track.id),
+                name: track.name.clone(),
+                language,
+                default: Some(track.id) == default,
+                encoder: AudioEncoderConfig {
+                    codec,
+                    sample_rate: ENGINE_SAMPLE_RATE,
+                    channels: track.layout.channel_count(),
+                    bitrate_kbps: route.encoding.bitrate_kbps,
+                },
+                frame_samples: AAC_FRAME_SAMPLES,
+            });
+        }
+        Ok(Self::new(backend, tracks))
+    }
+
+    /// Check the plan's own consistency; encoder settings are checked by
+    /// the encoder when it opens.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.tracks.is_empty() || self.tracks.len() > MAX_RECORDED_AUDIO_TRACKS {
+            return Err(format!(
+                "a recording holds 1 to {MAX_RECORDED_AUDIO_TRACKS} audio tracks, not {}",
+                self.tracks.len()
+            ));
+        }
+        if self.tracks.iter().filter(|track| track.default).count() > 1 {
+            return Err("at most one audio track is the default".into());
+        }
+        for track in &self.tracks {
+            if track.encoder.sample_rate != ENGINE_SAMPLE_RATE {
+                return Err(format!(
+                    "track {} must be encoded at the engine rate {ENGINE_SAMPLE_RATE} Hz",
+                    track.name
+                ));
+            }
+            if track.frame_samples == 0 {
+                return Err(format!("track {} has no packet size", track.name));
+            }
+        }
+        if self.encoder_queue_blocks == 0 || self.packet_queue_capacity == 0 {
+            return Err("audio queues need room for at least one item".into());
+        }
+        Ok(())
+    }
+
+    /// Container settings of track `index`, from its encoder's
+    /// configuration record and delay.
+    #[must_use]
+    pub fn container_track(
+        &self,
+        index: usize,
+        codec_config: Option<bytes::Bytes>,
+        delay_samples: u32,
+    ) -> AudioTrackConfig {
+        let track = &self.tracks[index];
+        let bitrate = track.encoder.bitrate_kbps.saturating_mul(1000);
+        AudioTrackConfig {
+            codec: track.encoder.codec,
+            sample_rate: track.encoder.sample_rate,
+            channels: track.encoder.channels,
+            timescale: track.encoder.sample_rate,
+            codec_config,
+            priming_samples: delay_samples,
+            frame_samples: track.frame_samples,
+            name: track.name.clone(),
+            language: track.language,
+            default: track.default,
+            avg_bitrate: bitrate,
+            max_bitrate: bitrate,
+        }
+    }
+}
+
+/// What a recording needs for its audio tracks.
+pub struct RecordingAudio {
+    /// The tracks and their settings.
+    pub plan: AudioRecordingPlan,
+    /// The running engine whose taps the tracks read. It must stamp its
+    /// blocks on the recording's media clock.
+    pub engine: Arc<dyn AudioEnginePort>,
+    /// The shared audio encoders.
+    pub hub: Arc<AudioEncodeHub>,
+}
+
+impl std::fmt::Debug for RecordingAudio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordingAudio")
+            .field("plan", &self.plan)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What one recorded audio track did.
+#[derive(Debug, Clone)]
+pub struct AudioTrackReport {
+    /// Track name.
+    pub name: String,
+    /// What the gate forwarded and trimmed.
+    pub gate: AudioGateTrackReport,
+    /// Packets the track's encoder produced.
+    pub packets: u64,
+    /// What its encode loop did, once stopped.
+    pub encode: Option<EncodeLoopReport>,
+}
+
+/// What the audio side of a recording did.
+#[derive(Debug, Clone)]
+pub struct AudioRecordingReport {
+    /// The gate's report.
+    pub gate: AudioGateReport,
+    /// Per track, in file order.
+    pub tracks: Vec<AudioTrackReport>,
+}
+
+// ---------------------------------------------------------------------------
+// Video timeline probe
+// ---------------------------------------------------------------------------
+
+/// What the video side tells the gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimelineEvent {
+    /// Time of the first video frame fed to the encoder: the file's
+    /// presentation origin.
+    Origin(Timestamp),
+    /// End of the video fed so far (the newest frame's time plus one
+    /// frame): audio is not forwarded past it, so it can still be cut
+    /// where the video ends.
+    Progress(Timestamp),
+    /// End of the last video frame (its time plus one frame).
+    End(Timestamp),
+}
+
+/// Wraps the video encode session and reports the video's timeline.
+/// Dropping it without a flush (a cancelled or failed encode loop)
+/// closes the event stream without an end.
+pub struct OriginProbe<S> {
+    inner: S,
+    rate: FrameRate,
+    events: Option<Sender<TimelineEvent>>,
+    last: Option<Timestamp>,
+}
+
+impl<S> std::fmt::Debug for OriginProbe<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OriginProbe")
+            .field("last", &self.last)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S> OriginProbe<S> {
+    /// Probe `inner`, whose frames are on a grid of `rate`.
+    pub fn new(inner: S, rate: FrameRate, events: Sender<TimelineEvent>) -> Self {
+        Self {
+            inner,
+            rate,
+            events: Some(events),
+            last: None,
+        }
+    }
+}
+
+impl<S: EncodeSession<Input = CapturedVideoFrame>> EncodeSession for OriginProbe<S> {
+    type Input = CapturedVideoFrame;
+
+    fn feed(&mut self, input: &CapturedVideoFrame) -> Result<(), EncoderError> {
+        self.inner.feed(input)?;
+        let pts = input.frame.pts();
+        if let Some(events) = &self.events {
+            if self.last.is_none() {
+                let _ = events.send(TimelineEvent::Origin(pts));
+            }
+            if let Some(end) = self.frame_end(pts) {
+                let _ = events.send(TimelineEvent::Progress(end));
+            }
+        }
+        self.last = Some(pts);
+        Ok(())
+    }
+
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        self.inner.drain(out)
+    }
+
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        let result = self.inner.flush(out);
+        if let (Some(last), Some(events)) = (self.last, self.events.take()) {
+            if let Some(end) = self.frame_end(last) {
+                let _ = events.send(TimelineEvent::End(end));
+            }
+        }
+        self.events = None;
+        result
+    }
+}
+
+impl<S> OriginProbe<S> {
+    /// One frame of the grid after `pts`.
+    fn frame_end(&self, pts: Timestamp) -> Option<Timestamp> {
+        pts.rescale(self.rate.num)
+            .ok()
+            .map(|at| Timestamp::new(at.ticks + i64::from(self.rate.den), self.rate.num))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gate
+// ---------------------------------------------------------------------------
+
+/// Why the gate stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioGateExit {
+    /// Every track was cut at the video's end and closed.
+    Ended,
+    /// The video ended without a frame: nothing was forwarded.
+    NoVideo,
+    /// The video stopped without reporting its end (cancelled or failed
+    /// encoder): the tracks were closed where they were.
+    VideoStopped,
+    /// Cancelled.
+    Cancelled,
+}
+
+/// What the gate did with one track.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AudioGateTrackReport {
+    /// Blocks (or parts of blocks) sent to the encoder.
+    pub frames_forwarded: u64,
+    /// Samples per channel sent to the encoder.
+    pub samples_forwarded: u64,
+    /// Samples dropped because they precede the first video frame.
+    pub samples_before_origin: u64,
+    /// Samples dropped because they follow the end of the video.
+    pub samples_after_end: u64,
+    /// Blocks dropped because more than the hold limit waited for the
+    /// video (before its first frame, or while it lagged that far
+    /// behind).
+    pub blocks_dropped_waiting: u64,
+    /// Whether the track reached the video's end before it was closed.
+    pub reached_end: bool,
+    /// Whether the encoder went away before the track was complete.
+    pub encoder_closed: bool,
+}
+
+/// What the gate did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioGateReport {
+    /// Why it stopped.
+    pub exit: AudioGateExit,
+    /// The presentation origin, in samples of the engine rate.
+    pub origin: Option<i64>,
+    /// The video's end, in samples of the engine rate.
+    pub end: Option<i64>,
+    /// Per track, in plan order.
+    pub tracks: Vec<AudioGateTrackReport>,
+}
+
+/// Inputs and outputs of a gate thread.
+pub struct AudioGate {
+    /// Tap frames of each track.
+    pub taps: Vec<Receiver<CapturedAudioFrame>>,
+    /// Encoder input of each track.
+    pub outputs: Vec<Sender<CapturedAudioFrame>>,
+    /// Timeline events from the [`OriginProbe`].
+    pub events: Receiver<TimelineEvent>,
+    /// Blocks held per track before the origin is known.
+    pub hold_blocks: usize,
+    /// Wait for audio up to the video's end at most this long.
+    pub end_grace: Duration,
+    /// Cancellation.
+    pub cancel: CancellationToken,
+}
+
+impl std::fmt::Debug for AudioGate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioGate")
+            .field("tracks", &self.taps.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// The sample range `[skip, skip + take)` of `frame`, restamped.
+fn slice(frame: &CapturedAudioFrame, start: i64, skip: usize, take: usize) -> CapturedAudioFrame {
+    let audio = &frame.frame;
+    let channels = usize::from(audio.layout.channel_count());
+    let total = audio.samples_per_channel as usize;
+    let width = match audio.format {
+        SampleFormat::I16Interleaved => 2,
+        SampleFormat::F32Interleaved | SampleFormat::F32Planar => 4,
+    };
+    let data: Vec<u8> = if audio.format == SampleFormat::F32Planar {
+        (0..channels)
+            .flat_map(|channel| {
+                let plane = channel * total * width;
+                audio.data[plane + skip * width..plane + (skip + take) * width].iter()
+            })
+            .copied()
+            .collect()
+    } else {
+        let block = channels * width;
+        audio.data[skip * block..(skip + take) * block].to_vec()
+    };
+    let at = Timestamp::new(
+        start + i64::try_from(skip).unwrap_or(i64::MAX),
+        ENGINE_SAMPLE_RATE,
+    );
+    CapturedAudioFrame {
+        frame: AudioFrame {
+            format: audio.format,
+            layout: audio.layout,
+            sample_rate: audio.sample_rate,
+            samples_per_channel: u32::try_from(take).unwrap_or(u32::MAX),
+            data: Arc::from(data),
+            pts: at,
+        },
+        source: frame.source.clone(),
+        capture_pts: frame.capture_pts,
+        dropped_since_last: frame.dropped_since_last,
+    }
+}
+
+struct Track {
+    tap: Option<Receiver<CapturedAudioFrame>>,
+    output: Option<Sender<CapturedAudioFrame>>,
+    held: VecDeque<CapturedAudioFrame>,
+    /// End of the audio forwarded so far, in engine samples.
+    forwarded_until: Option<i64>,
+    report: AudioGateTrackReport,
+}
+
+impl Track {
+    fn close(&mut self) {
+        self.tap = None;
+        self.output = None;
+        self.held.clear();
+    }
+
+    fn open(&self) -> bool {
+        self.output.is_some()
+    }
+}
+
+enum Sent {
+    Ok,
+    Cancelled,
+}
+
+struct GateRun {
+    tracks: Vec<Track>,
+    origin: Option<i64>,
+    progress: Option<i64>,
+    end: Option<i64>,
+    cancel: CancellationToken,
+}
+
+impl GateRun {
+    /// Send `frame` to track `index`'s encoder, blocking but waking up on
+    /// cancellation.
+    fn send(&mut self, index: usize, frame: CapturedAudioFrame) -> Sent {
+        let track = &mut self.tracks[index];
+        let Some(output) = &track.output else {
+            return Sent::Ok;
+        };
+        let samples = u64::from(frame.frame.samples_per_channel);
+        crossbeam_channel::select! {
+            send(output, frame) -> sent => {
+                if sent.is_ok() {
+                    track.report.frames_forwarded += 1;
+                    track.report.samples_forwarded += samples;
+                } else {
+                    track.report.encoder_closed = true;
+                    track.close();
+                }
+                Sent::Ok
+            }
+            recv(self.cancel.receiver()) -> _ => Sent::Cancelled,
+        }
+    }
+
+    /// How far audio may go: the video's end once it has ended (all of
+    /// it was fed), its progress until then.
+    fn limit(&self) -> Option<i64> {
+        self.end.or(self.progress)
+    }
+
+    /// Forward the held audio of track `index` that lies in
+    /// `[origin, limit)`, cutting blocks at both edges; close the track
+    /// once it reaches the video's end.
+    fn pump(&mut self, index: usize) -> Sent {
+        let (Some(origin), Some(limit)) = (self.origin, self.limit()) else {
+            return Sent::Ok;
+        };
+        while let Some(frame) = self.tracks[index].held.pop_front() {
+            let Ok(start) = frame.frame.pts.rescale(ENGINE_SAMPLE_RATE) else {
+                continue;
+            };
+            let start = start.ticks;
+            let count = i64::from(frame.frame.samples_per_channel);
+            let stop = start + count;
+            let report = &mut self.tracks[index].report;
+            if stop <= origin {
+                report.samples_before_origin += u64::try_from(count).unwrap_or(0);
+                continue;
+            }
+            let skip = (origin - start).max(0);
+            report.samples_before_origin += u64::try_from(skip).unwrap_or(0);
+            if start + skip >= limit {
+                // Not yet: keep the block (minus what precedes the
+                // origin) for later.
+                let rest = if skip > 0 {
+                    slice(&frame, start, as_index(skip), as_index(count - skip))
+                } else {
+                    frame
+                };
+                self.tracks[index].held.push_front(rest);
+                break;
+            }
+            let take_until = stop.min(limit);
+            let take = take_until - (start + skip);
+            let piece = if skip == 0 && take == count {
+                frame.clone()
+            } else {
+                slice(&frame, start, as_index(skip), as_index(take))
+            };
+            if take_until < stop {
+                let rest_from = take_until - start;
+                let rest = slice(
+                    &frame,
+                    start,
+                    as_index(rest_from),
+                    as_index(stop - take_until),
+                );
+                self.tracks[index].held.push_front(rest);
+            }
+            if let Sent::Cancelled = self.send(index, piece) {
+                return Sent::Cancelled;
+            }
+            self.tracks[index].forwarded_until = Some(take_until);
+            if !self.tracks[index].open() {
+                return Sent::Ok;
+            }
+            if take_until < stop {
+                break;
+            }
+        }
+        self.close_if_complete(index);
+        Sent::Ok
+    }
+
+    /// Close track `index` once the video has ended and its audio reached
+    /// the end: drop what follows.
+    fn close_if_complete(&mut self, index: usize) {
+        let Some(end) = self.end else {
+            return;
+        };
+        let track = &mut self.tracks[index];
+        let reached = track.forwarded_until.is_some_and(|at| at >= end)
+            || track.held.front().is_some_and(|frame| {
+                frame
+                    .frame
+                    .pts
+                    .rescale(ENGINE_SAMPLE_RATE)
+                    .is_ok_and(|at| at.ticks >= end)
+            });
+        if reached {
+            let after: u64 = track
+                .held
+                .iter()
+                .map(|frame| u64::from(frame.frame.samples_per_channel))
+                .sum();
+            track.report.samples_after_end += after;
+            track.report.reached_end = true;
+            track.close();
+        }
+    }
+
+    fn pump_all(&mut self) -> Sent {
+        for index in 0..self.tracks.len() {
+            if let Sent::Cancelled = self.pump(index) {
+                return Sent::Cancelled;
+            }
+        }
+        Sent::Ok
+    }
+}
+
+impl GateRun {
+    fn new(
+        taps: Vec<Receiver<CapturedAudioFrame>>,
+        outputs: Vec<Sender<CapturedAudioFrame>>,
+        cancel: CancellationToken,
+    ) -> Self {
+        Self {
+            tracks: taps
+                .into_iter()
+                .zip(outputs)
+                .map(|(tap, output)| Track {
+                    tap: Some(tap),
+                    output: Some(output),
+                    held: VecDeque::new(),
+                    forwarded_until: None,
+                    report: AudioGateTrackReport::default(),
+                })
+                .collect(),
+            origin: None,
+            progress: None,
+            end: None,
+            cancel,
+        }
+    }
+
+    /// Handle a timeline event; `Some` stops the gate.
+    fn on_event(
+        &mut self,
+        event: Result<TimelineEvent, crossbeam_channel::RecvError>,
+        deadline: &mut Option<Instant>,
+        end_grace: Duration,
+    ) -> Option<AudioGateExit> {
+        let samples = |at: Timestamp| at.rescale(ENGINE_SAMPLE_RATE).ok().map(|at| at.ticks);
+        let pumped = match event {
+            Ok(TimelineEvent::Origin(at)) => {
+                self.origin = samples(at);
+                debug!(origin = ?self.origin, "recording audio origin");
+                return None;
+            }
+            Ok(TimelineEvent::Progress(at)) => {
+                self.progress = self.progress.max(samples(at));
+                self.pump_all()
+            }
+            Ok(TimelineEvent::End(at)) => {
+                self.end = samples(at);
+                debug!(end = ?self.end, "recording audio end");
+                *deadline = Some(Instant::now() + end_grace);
+                self.pump_all()
+            }
+            Err(_) => {
+                if self.end.is_some() {
+                    return None;
+                }
+                // No end will come: the video stopped without a frame or
+                // without a flush.
+                for track in &mut self.tracks {
+                    track.close();
+                }
+                return Some(if self.origin.is_none() {
+                    AudioGateExit::NoVideo
+                } else {
+                    AudioGateExit::VideoStopped
+                });
+            }
+        };
+        match pumped {
+            Sent::Cancelled => Some(AudioGateExit::Cancelled),
+            Sent::Ok => None,
+        }
+    }
+
+    /// Queue a tap block of track `index` and forward what the video
+    /// allows.
+    fn on_frame(&mut self, index: usize, frame: CapturedAudioFrame, hold_blocks: usize) -> Sent {
+        let track = &mut self.tracks[index];
+        track.held.push_back(frame);
+        if track.held.len() > hold_blocks {
+            track.held.pop_front();
+            track.report.blocks_dropped_waiting += 1;
+        }
+        self.pump(index)
+    }
+}
+
+fn as_index(value: i64) -> usize {
+    usize::try_from(value).unwrap_or(0)
+}
+
+impl AudioGate {
+    /// Run the gate on a new named thread.
+    pub fn spawn(
+        self,
+        thread_name: impl Into<String>,
+    ) -> std::io::Result<JoinHandle<AudioGateReport>> {
+        std::thread::Builder::new()
+            .name(thread_name.into())
+            .spawn(move || self.run())
+    }
+
+    /// Hold, trim and forward until every track is closed.
+    #[must_use]
+    pub fn run(self) -> AudioGateReport {
+        let AudioGate {
+            taps,
+            outputs,
+            events,
+            hold_blocks,
+            end_grace,
+            cancel,
+        } = self;
+        let mut run = GateRun::new(taps, outputs, cancel);
+        let mut events = Some(events);
+        let mut deadline: Option<Instant> = None;
+        let cancel = run.cancel.receiver().clone();
+        let exit = loop {
+            if !run.tracks.iter().any(Track::open) {
+                break if run.origin.is_none() {
+                    AudioGateExit::NoVideo
+                } else {
+                    AudioGateExit::Ended
+                };
+            }
+            // `Select` matches a receive with the very receiver it was
+            // registered with, so it works on these local handles while
+            // the tracks stay free to change.
+            let taps: Vec<(usize, Receiver<CapturedAudioFrame>)> = run
+                .tracks
+                .iter()
+                .enumerate()
+                .filter_map(|(index, track)| track.tap.clone().map(|tap| (index, tap)))
+                .collect();
+            let timeline = events.clone();
+            let mut select = Select::new();
+            for (_, tap) in &taps {
+                select.recv(tap);
+            }
+            let timeline_index = timeline.as_ref().map(|receiver| select.recv(receiver));
+            let cancelled = select.recv(&cancel);
+            let selected = match deadline {
+                Some(at) => select.select_deadline(at).ok(),
+                None => Some(select.select()),
+            };
+            let Some(operation) = selected else {
+                // The grace period is over: close what is left.
+                warn!("audio did not reach the end of the video in time");
+                for track in &mut run.tracks {
+                    track.close();
+                }
+                break AudioGateExit::Ended;
+            };
+            let index = operation.index();
+            if index == cancelled {
+                let _ = operation.recv(&cancel);
+                break AudioGateExit::Cancelled;
+            }
+            if Some(index) == timeline_index {
+                let Some(receiver) = timeline.as_ref() else {
+                    continue;
+                };
+                if let Some(exit) = run.on_event(operation.recv(receiver), &mut deadline, end_grace)
+                {
+                    break exit;
+                }
+                if run.end.is_some() {
+                    // The end is known: no more events matter.
+                    events = None;
+                }
+                continue;
+            }
+            let (track_index, tap) = &taps[index];
+            let track_index = *track_index;
+            if let Ok(frame) = operation.recv(tap) {
+                if let Sent::Cancelled = run.on_frame(track_index, frame, hold_blocks) {
+                    break AudioGateExit::Cancelled;
+                }
+            } else {
+                // The tap closed (engine stopped): the track ends here.
+                warn!(track = track_index, "audio tap closed during the recording");
+                run.tracks[track_index].close();
+            }
+        };
+        if exit == AudioGateExit::Cancelled {
+            for track in &mut run.tracks {
+                track.close();
+            }
+        }
+        let report = AudioGateReport {
+            exit,
+            origin: run.origin,
+            end: run.end,
+            tracks: run.tracks.iter().map(|track| track.report).collect(),
+        };
+        debug!(?report, "audio gate stopped");
+        report
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossbeam_channel::{bounded, unbounded};
+    use openrecord_domain::audio_routing::{default_document, validate};
+    use openrecord_media_core::ChannelLayout;
+
+    use super::*;
+    use crate::cancellation::cancellation_pair;
+    use crate::ports::capture::CaptureSourceId;
+
+    /// A mono block of 480 samples whose values are their own sample
+    /// times (as f32), so a test can see where a cut landed.
+    fn block(start: i64) -> CapturedAudioFrame {
+        #[allow(clippy::cast_precision_loss)]
+        let data: Vec<u8> = (start..start + 480)
+            .flat_map(|n| (n as f32).to_le_bytes())
+            .collect();
+        let pts = Timestamp::new(start, ENGINE_SAMPLE_RATE);
+        CapturedAudioFrame {
+            frame: AudioFrame {
+                format: SampleFormat::F32Interleaved,
+                layout: ChannelLayout::Mono,
+                sample_rate: ENGINE_SAMPLE_RATE,
+                samples_per_channel: 480,
+                data: Arc::from(data),
+                pts,
+            },
+            source: CaptureSourceId::new("tap"),
+            capture_pts: pts,
+            dropped_since_last: 0,
+        }
+    }
+
+    fn values(frame: &CapturedAudioFrame) -> Vec<f32> {
+        frame
+            .frame
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect()
+    }
+
+    struct Harness {
+        taps: Vec<Sender<CapturedAudioFrame>>,
+        outputs: Vec<Receiver<CapturedAudioFrame>>,
+        events: Sender<TimelineEvent>,
+        gate: JoinHandle<AudioGateReport>,
+        _canceller: crate::cancellation::Canceller,
+    }
+
+    fn harness(tracks: usize, hold_blocks: usize) -> Harness {
+        let mut taps = Vec::new();
+        let mut tap_rx = Vec::new();
+        let mut outputs = Vec::new();
+        let mut output_tx = Vec::new();
+        for _ in 0..tracks {
+            let (tx, rx) = unbounded();
+            taps.push(tx);
+            tap_rx.push(rx);
+            let (tx, rx) = unbounded();
+            output_tx.push(tx);
+            outputs.push(rx);
+        }
+        let (events, events_rx) = unbounded();
+        let (canceller, cancel) = cancellation_pair();
+        let gate = AudioGate {
+            taps: tap_rx,
+            outputs: output_tx,
+            events: events_rx,
+            hold_blocks,
+            end_grace: Duration::from_secs(5),
+            cancel,
+        }
+        .spawn("test-gate")
+        .unwrap();
+        Harness {
+            taps,
+            outputs,
+            events,
+            gate,
+            _canceller: canceller,
+        }
+    }
+
+    #[test]
+    fn tracks_start_and_end_with_the_video_to_the_sample() {
+        let h = harness(2, 100);
+        // Blocks from sample 0; the video starts at 1/30 s * 3 = 4800
+        // samples... at 1000 + 1/3 of a block, as a 30 fps grid often is.
+        for start in (0..4800).step_by(480) {
+            for tap in &h.taps {
+                tap.send(block(start)).unwrap();
+            }
+        }
+        // First video frame at 5/30 s = 8000 samples: not a block edge
+        // (8000 = 16 x 480 + 320).
+        std::thread::sleep(Duration::from_millis(20));
+        h.events
+            .send(TimelineEvent::Origin(Timestamp::new(5, 30)))
+            .unwrap();
+        for start in (4800..20_000).step_by(480) {
+            for tap in &h.taps {
+                tap.send(block(start)).unwrap();
+            }
+        }
+        // The video ends at 11/30 s = 17600 samples (36 x 480 + 320).
+        h.events
+            .send(TimelineEvent::End(Timestamp::new(11, 30)))
+            .unwrap();
+        let report = h.gate.join().unwrap();
+        assert_eq!(report.exit, AudioGateExit::Ended);
+        assert_eq!((report.origin, report.end), (Some(8000), Some(17_600)));
+        for (index, output) in h.outputs.iter().enumerate() {
+            let frames: Vec<_> = output.try_iter().collect();
+            let samples: Vec<f32> = frames.iter().flat_map(values).collect();
+            #[allow(clippy::cast_precision_loss)]
+            let expected: Vec<f32> = (8000..17_600).map(|n| n as f32).collect();
+            assert_eq!(samples, expected, "track {index}: exactly [T0, E)");
+            assert_eq!(
+                frames[0].frame.pts,
+                Timestamp::new(8000, ENGINE_SAMPLE_RATE)
+            );
+            assert_eq!(frames[0].frame.samples_per_channel, 160);
+            let track = report.tracks[index];
+            assert_eq!(track.samples_forwarded, 9600);
+            assert_eq!(track.samples_before_origin, 8000);
+            assert!(track.reached_end);
+            assert!(track.samples_after_end >= 160);
+        }
+    }
+
+    #[test]
+    fn blocks_beyond_the_hold_limit_are_dropped_while_waiting() {
+        let h = harness(1, 4);
+        for start in (0..4800).step_by(480) {
+            h.taps[0].send(block(start)).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));
+        h.events
+            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)))
+            .unwrap();
+        h.events
+            .send(TimelineEvent::End(Timestamp::new(4800, ENGINE_SAMPLE_RATE)))
+            .unwrap();
+        let report = h.gate.join().unwrap();
+        // Ten blocks arrived, four were held: the first six are gone, so
+        // the track starts late (the muxer leaves the gap at its start).
+        assert_eq!(report.tracks[0].blocks_dropped_waiting, 6);
+        let first = h.outputs[0].try_iter().next().unwrap();
+        assert_eq!(first.frame.pts.ticks, 2880);
+    }
+
+    #[test]
+    fn a_video_without_frames_or_without_an_end_closes_the_tracks() {
+        let h = harness(2, 10);
+        h.taps[0].send(block(0)).unwrap();
+        drop(h.events);
+        let report = h.gate.join().unwrap();
+        assert_eq!(report.exit, AudioGateExit::NoVideo);
+        assert_eq!(h.outputs[0].try_iter().count(), 0);
+
+        let h = harness(1, 10);
+        h.events
+            .send(TimelineEvent::Origin(Timestamp::new(0, 30)))
+            .unwrap();
+        h.taps[0].send(block(0)).unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        drop(h.events);
+        let report = h.gate.join().unwrap();
+        assert_eq!(report.exit, AudioGateExit::VideoStopped);
+        assert_eq!(
+            h.outputs[0].try_iter().count(),
+            0,
+            "nothing passes before the video has progressed"
+        );
+    }
+
+    #[test]
+    fn audio_never_runs_ahead_of_the_video() {
+        let h = harness(1, 100);
+        h.events
+            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)))
+            .unwrap();
+        for start in (0..9600).step_by(480) {
+            h.taps[0].send(block(start)).unwrap();
+        }
+        // The video has reached 0.1 s (4800 samples) only.
+        h.events
+            .send(TimelineEvent::Progress(Timestamp::new(3, 30)))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        let early: u32 = h.outputs[0]
+            .try_iter()
+            .map(|frame| frame.frame.samples_per_channel)
+            .sum();
+        assert_eq!(early, 4800);
+        // It ends at 0.15 s: 7200 samples in all, and the track closes.
+        h.events
+            .send(TimelineEvent::End(Timestamp::new(7200, ENGINE_SAMPLE_RATE)))
+            .unwrap();
+        let report = h.gate.join().unwrap();
+        assert_eq!(report.exit, AudioGateExit::Ended);
+        let late: u32 = h.outputs[0]
+            .try_iter()
+            .map(|frame| frame.frame.samples_per_channel)
+            .sum();
+        assert_eq!(early + late, 7200);
+        assert_eq!(report.tracks[0].samples_after_end, 2400);
+    }
+
+    #[test]
+    fn cancellation_stops_a_blocked_gate() {
+        let (tap, tap_rx) = unbounded();
+        let (output_tx, _output) = bounded(1);
+        let (events, events_rx) = unbounded();
+        let (canceller, cancel) = cancellation_pair();
+        let gate = AudioGate {
+            taps: vec![tap_rx],
+            outputs: vec![output_tx],
+            events: events_rx,
+            hold_blocks: 10,
+            end_grace: Duration::from_secs(5),
+            cancel,
+        }
+        .spawn("test-gate")
+        .unwrap();
+        events
+            .send(TimelineEvent::Origin(Timestamp::new(0, 30)))
+            .unwrap();
+        events
+            .send(TimelineEvent::Progress(Timestamp::new(3, 30)))
+            .unwrap();
+        for start in (0..4800).step_by(480) {
+            tap.send(block(start)).unwrap();
+        }
+        // The encoder queue holds one block: the gate blocks on the next.
+        std::thread::sleep(Duration::from_millis(50));
+        canceller.cancel();
+        assert_eq!(gate.join().unwrap().exit, AudioGateExit::Cancelled);
+    }
+
+    #[test]
+    fn the_probe_reports_the_first_frame_and_the_end_of_the_last() {
+        struct Nothing;
+        impl EncodeSession for Nothing {
+            type Input = CapturedVideoFrame;
+            fn feed(&mut self, _input: &CapturedVideoFrame) -> Result<(), EncoderError> {
+                Ok(())
+            }
+            fn drain(&mut self, _out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+                Ok(())
+            }
+            fn flush(&mut self, _out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+                Ok(())
+            }
+        }
+        let frame = |slot: i64| CapturedVideoFrame {
+            frame: openrecord_media_core::VideoFrame::Cpu {
+                format: openrecord_media_core::PixelFormat::I420,
+                width: 2,
+                height: 2,
+                stride: 2,
+                data: Arc::from(vec![0_u8; 6]),
+                color_space: openrecord_media_core::ColorSpace::BT709_SDR,
+                pts: Timestamp::new(slot, 30),
+            },
+            source: CaptureSourceId::new("video"),
+            capture_pts: Timestamp::new(slot, 30),
+            dropped_since_last: 0,
+        };
+        let (events, received) = unbounded();
+        let mut probe = OriginProbe::new(Nothing, FrameRate::FPS_30, events);
+        for slot in 7..10 {
+            probe.feed(&frame(slot)).unwrap();
+        }
+        probe.flush(&mut Vec::new()).unwrap();
+        drop(probe);
+        let events: Vec<_> = received.iter().collect();
+        assert_eq!(
+            events,
+            vec![
+                TimelineEvent::Origin(Timestamp::new(7, 30)),
+                TimelineEvent::Progress(Timestamp::new(8, 30)),
+                TimelineEvent::Progress(Timestamp::new(9, 30)),
+                TimelineEvent::Progress(Timestamp::new(10, 30)),
+                TimelineEvent::End(Timestamp::new(10, 30)),
+            ]
+        );
+    }
+
+    #[test]
+    fn plans_follow_the_routing_document() {
+        let document = default_document();
+        let routing = validate(&document).unwrap();
+        let plan =
+            AudioRecordingPlan::from_routing(&routing, BackendId::new("windows.mf.aac")).unwrap();
+        plan.validate().unwrap();
+        assert!(!plan.tracks.is_empty());
+        assert_eq!(plan.tracks.iter().filter(|t| t.default).count(), 1);
+        let first = &plan.tracks[0];
+        assert_eq!(first.encoder.codec, AudioCodec::Aac);
+        assert_eq!(first.encoder.sample_rate, ENGINE_SAMPLE_RATE);
+        assert_eq!(first.frame_samples, AAC_FRAME_SAMPLES);
+        let container = plan.container_track(0, None, 1024);
+        assert_eq!(container.priming_samples, 1024);
+        assert_eq!(container.timescale, ENGINE_SAMPLE_RATE);
+        assert_eq!(container.avg_bitrate, first.encoder.bitrate_kbps * 1000);
+
+        let mut empty = plan.clone();
+        empty.tracks.clear();
+        assert!(empty.validate().is_err());
+        let mut two_defaults = plan.clone();
+        two_defaults.tracks.push(two_defaults.tracks[0].clone());
+        assert!(two_defaults.validate().is_err());
+    }
+}

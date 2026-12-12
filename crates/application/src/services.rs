@@ -11,5 +11,6 @@ pub mod encode_loop;
 pub mod multitrack_mux;
 pub mod mux_loop;
 pub mod recording;
+pub mod recording_audio;
 pub mod scene;
 pub mod streaming;

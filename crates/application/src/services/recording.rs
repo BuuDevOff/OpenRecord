@@ -30,10 +30,16 @@ use crate::ports::muxing::{
     Container, MuxError, MuxSink, MuxingPort, TrackConfig, VideoTrackConfig,
 };
 use crate::ports::recovery::RecoveryJournal;
+use crate::services::audio_encode_hub::{AudioStreamHandle, AudioStreamKey, Delivery};
 use crate::services::canvas_loop::{CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig};
 use crate::services::encode_loop::{spawn_encode_loop, EncodeLoopExit, EncodeLoopReport};
+use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
 use crate::services::mux_loop::{
     spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
+};
+use crate::services::recording_audio::{
+    AudioGate, AudioGateExit, AudioGateReport, AudioRecordingReport, AudioTrackReport, OriginProbe,
+    RecordingAudio,
 };
 
 /// Timescale of recorded video tracks: the customary 90 kHz, which
@@ -157,6 +163,9 @@ pub enum RecordingError {
     /// A pipeline thread could not be started or panicked.
     #[error("pipeline thread: {0}")]
     Thread(String),
+    /// The audio side could not be set up (ADR-0022).
+    #[error("audio: {0}")]
+    Audio(String),
 }
 
 /// What a finished recording did.
@@ -177,6 +186,15 @@ pub struct RecordingReport {
     pub encode: EncodeLoopReport,
     /// What the mux loop did.
     pub mux: MuxLoopReport,
+    /// What the audio tracks did; `None` for a recording without audio.
+    pub audio: Option<AudioRecordingReport>,
+}
+
+/// The audio threads of a running recording.
+#[derive(Debug)]
+struct AudioRuntime {
+    gate: JoinHandle<AudioGateReport>,
+    tracks: Vec<(String, AudioStreamHandle)>,
 }
 
 /// A running recording.
@@ -189,6 +207,7 @@ pub struct Recording {
     canvas: JoinHandle<CanvasLoopReport>,
     encode: JoinHandle<EncodeLoopReport>,
     mux: JoinHandle<MuxLoopReport>,
+    audio: Option<AudioRuntime>,
     canceller: Canceller,
     drain_timeout: Duration,
 }
@@ -207,7 +226,39 @@ impl Recording {
         muxing_port: &dyn MuxingPort,
         output: RecordingOutput,
     ) -> Result<Self, RecordingError> {
+        Self::start_with_audio(
+            plan,
+            None,
+            clock,
+            capture_port,
+            encoding_port,
+            converter,
+            muxing_port,
+            output,
+        )
+        .await
+    }
+
+    /// [`Recording::start`] with audio tracks (ADR-0022): each track of
+    /// `audio` reads its engine tap, is trimmed to the video's first and
+    /// last frame by the gate thread, encoded through the shared encoder
+    /// hub and written next to the video track. The engine must stamp
+    /// its blocks on `clock`.
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    pub async fn start_with_audio(
+        plan: RecordingPlan,
+        audio: Option<RecordingAudio>,
+        clock: Arc<dyn MediaClock>,
+        capture_port: &dyn VideoCapturePort,
+        encoding_port: &dyn EncodingPort,
+        converter: Box<dyn FrameConverter>,
+        muxing_port: &dyn MuxingPort,
+        output: RecordingOutput,
+    ) -> Result<Self, RecordingError> {
         plan.validate(&converter.canvas())?;
+        if let Some(audio) = &audio {
+            audio.plan.validate().map_err(RecordingError::InvalidPlan)?;
+        }
 
         let mut session = RecordingSession::new(plan.id, plan.title.clone());
         session.apply(RecordingCommand::Start, clock.now())?;
@@ -224,8 +275,21 @@ impl Recording {
             codec_config: encoder.codec_config(),
             color_space: plan.encoder.color_space,
         };
+        let mut tracks = vec![TrackConfig::Video(track)];
+        let mut audio_side = None;
+        if let Some(audio) = &audio {
+            let opened = open_audio(&plan, audio).await?;
+            for (index, subscription) in opened.subscriptions.iter().enumerate() {
+                tracks.push(TrackConfig::Audio(audio.plan.container_track(
+                    index,
+                    subscription.codec_config.clone(),
+                    subscription.delay_samples,
+                )));
+            }
+            audio_side = Some(opened);
+        }
         let RecordingOutput { sink, journal } = output;
-        let writer = muxing_port.open(plan.container, vec![TrackConfig::Video(track)], sink)?;
+        let writer = muxing_port.open(plan.container, tracks, sink)?;
         let VideoCaptureOpenResult {
             session: mut capture,
             frames,
@@ -251,26 +315,67 @@ impl Recording {
         }
         .spawn("openrecord-canvas")
         .map_err(thread_error)?;
-        let encode = spawn_encode_loop(
-            "openrecord-encode",
-            encoder,
-            canvas_rx,
-            packets_tx,
-            token.clone(),
-        )
-        .map_err(thread_error)?;
         let durability = Durability {
             policy: plan.sync_policy,
             journal,
         };
-        let mux = spawn_mux_loop("openrecord-mux", writer, 0, packets_rx, durability, token)
+        let (encode, mux, audio_runtime) = if let Some(opened) = audio_side {
+            let (events_tx, events_rx) = crossbeam_channel::unbounded();
+            let probe = OriginProbe::new(encoder, plan.encoder.frame_rate, events_tx);
+            let encode = spawn_encode_loop(
+                "openrecord-encode",
+                probe,
+                canvas_rx,
+                packets_tx,
+                token.clone(),
+            )
             .map_err(thread_error)?;
+            let mut inputs = vec![(0, packets_rx)];
+            let mut handles = Vec::new();
+            for (index, subscription) in opened.subscriptions.into_iter().enumerate() {
+                inputs.push((index + 1, subscription.packets));
+                handles.push((opened.names[index].clone(), subscription.handle));
+            }
+            let gate = AudioGate {
+                taps: opened.taps,
+                outputs: opened.inputs,
+                events: events_rx,
+                hold_blocks: opened.hold_blocks,
+                end_grace: opened.end_grace,
+                cancel: token.clone(),
+            }
+            .spawn("openrecord-audio-gate")
+            .map_err(thread_error)?;
+            let mux =
+                spawn_multitrack_mux_loop("openrecord-mux", writer, inputs, durability, token)
+                    .map_err(thread_error)?;
+            let runtime = AudioRuntime {
+                gate,
+                tracks: handles,
+            };
+            (encode, mux, Some(runtime))
+        } else {
+            let encode = spawn_encode_loop(
+                "openrecord-encode",
+                encoder,
+                canvas_rx,
+                packets_tx,
+                token.clone(),
+            )
+            .map_err(thread_error)?;
+            let mux = spawn_mux_loop("openrecord-mux", writer, 0, packets_rx, durability, token)
+                .map_err(thread_error)?;
+            (encode, mux, None)
+        };
 
         if let Err(error) = capture.start() {
             canceller.cancel();
             let _ = canvas.join();
             let _ = encode.join();
             let _ = mux.join();
+            if let Some(audio) = audio_runtime {
+                let _ = audio.gate.join();
+            }
             return Err(error.into());
         }
         session.apply(RecordingCommand::Started, clock.now())?;
@@ -283,6 +388,7 @@ impl Recording {
             canvas,
             encode,
             mux,
+            audio: audio_runtime,
             canceller,
             drain_timeout: plan.drain_timeout,
         })
@@ -324,7 +430,13 @@ impl Recording {
         drop(self.capture);
 
         let deadline = Instant::now() + self.drain_timeout;
-        while !(self.canvas.is_finished() && self.encode.is_finished() && self.mux.is_finished()) {
+        let audio_finished =
+            |audio: &Option<AudioRuntime>| audio.as_ref().is_none_or(|a| a.gate.is_finished());
+        while !(self.canvas.is_finished()
+            && self.encode.is_finished()
+            && self.mux.is_finished()
+            && audio_finished(&self.audio))
+        {
             if Instant::now() >= deadline {
                 warn!("recording pipeline did not drain in time, cancelling");
                 self.canceller.cancel();
@@ -344,11 +456,44 @@ impl Recording {
             .mux
             .join()
             .map_err(|_| RecordingError::Thread("mux thread panicked".into()))?;
+        let audio = match self.audio {
+            Some(runtime) => {
+                let gate = runtime
+                    .gate
+                    .join()
+                    .map_err(|_| RecordingError::Thread("audio gate thread panicked".into()))?;
+                let tracks = runtime
+                    .tracks
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (name, handle))| AudioTrackReport {
+                        name,
+                        gate: gate.tracks.get(index).copied().unwrap_or_default(),
+                        packets: handle.stream_packets(),
+                        encode: handle.encode_report(),
+                    })
+                    .collect();
+                Some(AudioRecordingReport { gate, tracks })
+            }
+            None => None,
+        };
+        let audio_healthy = audio.as_ref().is_none_or(|audio| {
+            matches!(
+                audio.gate.exit,
+                AudioGateExit::Ended | AudioGateExit::NoVideo
+            ) && audio.tracks.iter().all(|track| {
+                track
+                    .encode
+                    .as_ref()
+                    .is_some_and(|report| matches!(report.exit, EncodeLoopExit::InputClosed))
+            })
+        });
 
         let healthy = stopped.is_ok()
             && matches!(canvas.exit, CanvasLoopExit::InputClosed)
             && matches!(encode.exit, EncodeLoopExit::InputClosed)
-            && matches!(mux.exit, MuxLoopExit::Finished(_));
+            && matches!(mux.exit, MuxLoopExit::Finished(_))
+            && audio_healthy;
         let command = if healthy {
             RecordingCommand::Finalized
         } else {
@@ -366,6 +511,75 @@ impl Recording {
             canvas,
             encode,
             mux,
+            audio,
         })
     }
+}
+
+/// The audio side of a recording, opened but not yet running.
+struct OpenedAudio {
+    taps: Vec<crossbeam_channel::Receiver<crate::ports::capture::CapturedAudioFrame>>,
+    inputs: Vec<crossbeam_channel::Sender<crate::ports::capture::CapturedAudioFrame>>,
+    subscriptions: Vec<crate::services::audio_encode_hub::AudioSubscription>,
+    names: Vec<String>,
+    hold_blocks: usize,
+    end_grace: Duration,
+}
+
+/// Open each track's tap and encoder. A failure releases what was
+/// opened: dropping the encoder inputs ends their streams.
+async fn open_audio(
+    plan: &RecordingPlan,
+    audio: &RecordingAudio,
+) -> Result<OpenedAudio, RecordingError> {
+    let mut opened = OpenedAudio {
+        taps: Vec::new(),
+        inputs: Vec::new(),
+        subscriptions: Vec::new(),
+        names: Vec::new(),
+        hold_blocks: audio.plan.hold_blocks,
+        end_grace: audio.plan.end_grace,
+    };
+    for (index, track) in audio.plan.tracks.iter().enumerate() {
+        let stream = audio
+            .engine
+            .open_tap(track.tap, audio.plan.tap)
+            .map_err(|error| RecordingError::Audio(format!("tap {}: {error}", track.tap)))?;
+        if stream.sample_rate != track.encoder.sample_rate
+            || stream.layout.channel_count() != track.encoder.channels
+        {
+            return Err(RecordingError::Audio(format!(
+                "tap {} delivers {} Hz {:?}, track {} is encoded at {} Hz with {} channels",
+                track.tap,
+                stream.sample_rate,
+                stream.layout,
+                track.name,
+                track.encoder.sample_rate,
+                track.encoder.channels
+            )));
+        }
+        let (input, frames) = bounded(audio.plan.encoder_queue_blocks);
+        // A recording's track is its own trimmed timeline: it shares an
+        // encoder only with outputs of this recording that have exactly
+        // the same track and settings.
+        let key = AudioStreamKey::new(
+            format!("recording-{}-track-{}", plan.id.get(), index + 1),
+            audio.plan.backend.clone(),
+            &track.encoder,
+        );
+        let subscription = audio
+            .hub
+            .subscribe(
+                key,
+                Delivery::Reliable,
+                audio.plan.packet_queue_capacity,
+                move || Ok(frames),
+            )
+            .await?;
+        opened.taps.push(stream.frames);
+        opened.inputs.push(input);
+        opened.subscriptions.push(subscription);
+        opened.names.push(track.name.clone());
+    }
+    Ok(opened)
 }
