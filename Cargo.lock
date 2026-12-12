@@ -3745,6 +3745,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "openrecord-virtual-camera-source"
+version = "0.0.0"
+dependencies = [
+ "openrecord-virtual-camera",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -18,6 +18,7 @@ members = [
     "crates/ui",
     "crates/telemetry",
     "crates/virtual-camera",
+    "crates/virtual-camera-source",
     "tests",
     "xtask",
 ]
