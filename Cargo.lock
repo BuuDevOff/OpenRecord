@@ -3621,8 +3621,12 @@ dependencies = [
 name = "openrecord-audio-devices"
 version = "0.0.0"
 dependencies = [
+ "crossbeam-channel",
  "openrecord-application",
  "openrecord-media-core",
+ "tracing",
+ "windows 0.101.0",
+ "windows-core 0.101.0",
 ]
 
 [[package]]

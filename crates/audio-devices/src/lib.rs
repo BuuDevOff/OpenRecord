@@ -5,7 +5,8 @@
 //! and loopback streams, device notifications and real-time thread
 //! promotion. Today the Windows backend (WASAPI) is the only real one;
 //! PipeWire (Linux) and Core Audio (macOS) will live in their own
-//! per-OS modules.
+//! per-OS modules. Elsewhere [`unsupported::UnsupportedBackend`] reports
+//! that audio devices are not available.
 //!
 //! Unsafe code is denied at the crate root and allowed only inside the
 //! per-OS FFI modules, where every `unsafe` block states why it is sound.
@@ -14,3 +15,42 @@
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
+
+use std::sync::Arc;
+
+use openrecord_application::ports::audio::{AudioDeviceBackend, RealtimeThreads};
+use openrecord_media_core::MediaClock;
+
+pub mod format;
+pub mod unsupported;
+#[cfg(windows)]
+pub mod wasapi;
+
+/// The device backend of this platform. `clock` is the media clock that
+/// packet capture times are expressed on (ADR-0007).
+#[must_use]
+pub fn default_backend(clock: Arc<dyn MediaClock>) -> Arc<dyn AudioDeviceBackend> {
+    #[cfg(windows)]
+    {
+        Arc::new(wasapi::WasapiBackend::new(clock, default_realtime()))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = clock;
+        Arc::new(unsupported::UnsupportedBackend)
+    }
+}
+
+/// The real-time thread service of this platform: MMCSS on Windows, none
+/// elsewhere yet.
+#[must_use]
+pub fn default_realtime() -> Arc<dyn RealtimeThreads> {
+    #[cfg(windows)]
+    {
+        Arc::new(wasapi::MmcssThreads)
+    }
+    #[cfg(not(windows))]
+    {
+        Arc::new(openrecord_application::ports::audio::NoRealtimeThreads)
+    }
+}
