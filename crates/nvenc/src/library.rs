@@ -10,7 +10,6 @@
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
-use std::ffi::c_void;
 use std::fmt;
 use std::sync::OnceLock;
 
@@ -71,9 +70,7 @@ impl fmt::Display for ApiVersion {
 /// `NvEncodeAPIGetMaxSupportedVersion(uint32_t*)`.
 type GetMaxSupportedVersionFn = unsafe extern "system" fn(version: *mut u32) -> i32;
 
-/// `NvEncodeAPICreateInstance(NV_ENCODE_API_FUNCTION_LIST*)`. The list is
-/// typed in the FFI module; here it is an opaque pointer.
-pub(crate) type CreateInstanceFn = unsafe extern "system" fn(function_list: *mut c_void) -> i32;
+use crate::sys::CreateInstanceFn;
 
 /// Why NVENC cannot be used on this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,7 +141,6 @@ impl Library {
     }
 
     /// `NvEncodeAPICreateInstance`.
-    #[expect(dead_code, reason = "the session that calls it comes with the FFI")]
     pub(crate) fn create_instance_fn(&self) -> CreateInstanceFn {
         self.create_instance
     }

@@ -1,10 +1,11 @@
 //! `NVENCSTATUS` codes and their mapping to the encoder port's errors
 //! (ADR-0018).
 //!
-//! The values and names follow the `NVENCSTATUS` enum of NVIDIA's public
-//! NVENC header as recalled. They have not yet been checked against the
-//! FFI source ADR-0018 adopts; only `NV_ENC_SUCCESS` has been observed from
-//! the driver so far.
+//! The values and names follow the `NVENCSTATUS` enum of NVIDIA's header,
+//! checked against the `bindgen` output of `nvidia-video-codec-sdk` 0.4.0
+//! (API 12.1; see `sys.rs` for the sources). `nvenc` 0.1.0 orders
+//! `INVALID_EVENT` and `INVALID_PARAM` differently in its two enums; the
+//! `bindgen` values (7 and 8) are used.
 
 use openrecord_application::ports::encoding::{BackendId, EncoderError};
 
