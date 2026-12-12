@@ -44,6 +44,7 @@ openrecord-capture = { path = "crates/capture" }
 openrecord-compositor = { path = "crates/compositor" }
 openrecord-audio = { path = "crates/audio" }
 openrecord-encoding = { path = "crates/encoding" }
+openrecord-nvenc = { path = "crates/nvenc" }
 openrecord-muxing = { path = "crates/muxing" }
 openrecord-streaming = { path = "crates/streaming" }
 openrecord-recovery = { path = "crates/recovery" }

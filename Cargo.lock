@@ -3774,6 +3774,7 @@ dependencies = [
  "openrecord-encoding",
  "openrecord-media-core",
  "openrecord-muxing",
+ "openrecord-nvenc",
  "openrecord-recovery",
  "serde_json",
 ]

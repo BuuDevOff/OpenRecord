@@ -22,6 +22,7 @@ openrecord-capture.workspace = true
 openrecord-compositor.workspace = true
 openrecord-encoding.workspace = true
 openrecord-muxing.workspace = true
+openrecord-nvenc.workspace = true
 openrecord-recovery.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
