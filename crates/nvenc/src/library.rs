@@ -146,18 +146,28 @@ impl Library {
     }
 }
 
-/// The NVENC library of this machine, loaded once per process.
+/// The NVENC library of this machine. A successful load is kept for the
+/// process; a failed one is retried on the next call, so a driver installed
+/// or updated meanwhile is found.
 pub fn library() -> Result<&'static Library, LoadError> {
-    static LIBRARY: OnceLock<Result<Library, LoadError>> = OnceLock::new();
-    LIBRARY
-        .get_or_init(|| load(LIBRARY_NAME))
-        .as_ref()
-        .map_err(Clone::clone)
+    static LIBRARY: OnceLock<Library> = OnceLock::new();
+    if let Some(library) = LIBRARY.get() {
+        return Ok(library);
+    }
+    let loaded = load(LIBRARY_NAME)?;
+    Ok(LIBRARY.get_or_init(|| loaded))
 }
 
-/// Load `name` from System32 and check its API version. [`library`] loads
-/// [`LIBRARY_NAME`]; other names are for tests.
-pub fn load(name: &str) -> Result<Library, LoadError> {
+/// Load `name`, a bare file name, from System32 and check its API version.
+/// [`library`] loads [`LIBRARY_NAME`]; other names are for tests. A path is
+/// refused: `LoadLibraryExW` ignores the System32 restriction for one.
+pub(crate) fn load(name: &str) -> Result<Library, LoadError> {
+    if name.is_empty() || name.contains(['\\', '/', ':']) || name == "." || name == ".." {
+        return Err(LoadError::NotFound {
+            name: name.to_owned(),
+            reason: "only a bare file name is looked up in System32".into(),
+        });
+    }
     let wide: Vec<u16> = name.encode_utf16().chain([0]).collect();
     // SAFETY: `wide` is a NUL-terminated UTF-16 string that outlives the
     // call; the search is restricted to System32. The module is never
@@ -264,6 +274,24 @@ mod tests {
                 println!("SKIPPED: {error}");
             }
             Err(error) => panic!("{error}"),
+        }
+    }
+
+    #[test]
+    fn only_bare_file_names_are_loaded() {
+        for name in [
+            "",
+            "..",
+            r"C:\Windows\System32\nvEncodeAPI64.dll",
+            r"..\nvEncodeAPI64.dll",
+            "sub/nvEncodeAPI64.dll",
+            r"\\server\share\nvEncodeAPI64.dll",
+        ] {
+            let error = load(name).unwrap_err();
+            assert!(
+                matches!(&error, LoadError::NotFound { reason, .. } if reason.contains("bare")),
+                "{name}: {error:?}"
+            );
         }
     }
 
