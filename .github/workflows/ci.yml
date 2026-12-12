@@ -68,6 +68,8 @@ jobs:
             libxkbcommon-dev \
             libxkbcommon-x11-dev \
             pkg-config
+          # ffprobe validates the files our muxers write (ADR-0010).
+          sudo apt-get install -y --no-install-recommends ffmpeg
 
       - name: Cache cargo registry
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -95,3 +97,8 @@ jobs:
 
       - name: cargo test
         run: cargo test --workspace --no-fail-fast
+        env:
+          # Container tests must decode their output with ffprobe on Linux,
+          # where ffmpeg is installed above; elsewhere they report the
+          # decode check as skipped.
+          OPENRECORD_REQUIRE_FFPROBE: ${{ runner.os == 'Linux' && '1' || '0' }}
