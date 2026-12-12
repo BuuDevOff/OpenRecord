@@ -1,0 +1,262 @@
+//! Resource figures as the user reads them (TASK.md 13.1, UI side).
+//!
+//! [`ResourceReadout`] holds the formatted strings, so the view compares
+//! what is displayed, not raw measurements: a change below the shown
+//! precision (3.2 % to 3.4 %) does not redraw anything. Both the compact
+//! readout in the transport bar and the Performance panel read the same
+//! value.
+//!
+//! Nothing here estimates: a value the monitor did not measure is a dash.
+
+use gpui::SharedString;
+use openrecord_application::ports::resources::ResourceSnapshot;
+
+/// What a figure shows when it was not measured.
+pub const DASH: &str = "—";
+
+const KIB: u64 = 1024;
+const MIB: u64 = 1024 * KIB;
+const GIB: u64 = 1024 * MIB;
+
+/// `value` as a whole percentage, such as `"42 %"`, clamped to 0..=100.
+/// A dash when it was not measured or is not a number.
+pub fn percent(value: Option<f32>) -> String {
+    match value {
+        Some(value) if value.is_finite() => format!("{:.0} %", value.clamp(0.0, 100.0)),
+        _ => DASH.to_owned(),
+    }
+}
+
+/// `value` bytes in binary units: `"< 1 MiB"`, whole MiB below 1 GiB, GiB
+/// with one decimal below 100 GiB, whole GiB above. A dash when it was not
+/// measured. Integer arithmetic only, rounding half up.
+pub fn bytes(value: Option<u64>) -> String {
+    let Some(value) = value else {
+        return DASH.to_owned();
+    };
+    if value < MIB {
+        return "< 1 MiB".to_owned();
+    }
+    let mib = rounded_div(u128::from(value), u128::from(MIB));
+    if mib < 1024 {
+        return format!("{mib} MiB");
+    }
+    let tenths = rounded_div(u128::from(value) * 10, u128::from(GIB));
+    if tenths < 1000 {
+        return format!("{}.{} GiB", tenths / 10, tenths % 10);
+    }
+    format!("{} GiB", rounded_div(u128::from(value), u128::from(GIB)))
+}
+
+/// `numerator / denominator`, rounded half up.
+fn rounded_div(numerator: u128, denominator: u128) -> u128 {
+    (numerator + denominator / 2) / denominator
+}
+
+/// Memory in use, as `"{used} of {total}"`, the used figure alone when the
+/// total is unknown, and a dash without a used figure.
+pub fn memory_of(used: Option<u64>, total: Option<u64>) -> String {
+    match (used, total) {
+        (None, _) => DASH.to_owned(),
+        (Some(used), None) => bytes(Some(used)),
+        (Some(used), Some(total)) => format!("{} of {}", bytes(Some(used)), bytes(Some(total))),
+    }
+}
+
+/// The resource figures, formatted for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResourceReadout {
+    /// CPU used by Open Record.
+    pub process_cpu: SharedString,
+    /// Busiest GPU engine used by Open Record.
+    pub process_gpu: SharedString,
+    /// Private memory committed by Open Record.
+    pub process_memory: SharedString,
+    /// Dedicated video memory used by Open Record.
+    pub process_vram: SharedString,
+    /// CPU used by the whole system.
+    pub system_cpu: SharedString,
+    /// Busiest GPU engine on the whole system.
+    pub system_gpu: SharedString,
+    /// Physical memory in use, of the installed total.
+    pub system_memory: SharedString,
+}
+
+impl Default for ResourceReadout {
+    /// Nothing measured yet: every figure is a dash.
+    fn default() -> Self {
+        let dash = SharedString::new_static(DASH);
+        Self {
+            process_cpu: dash.clone(),
+            process_gpu: dash.clone(),
+            process_memory: dash.clone(),
+            process_vram: dash.clone(),
+            system_cpu: dash.clone(),
+            system_gpu: dash.clone(),
+            system_memory: dash,
+        }
+    }
+}
+
+impl ResourceReadout {
+    /// The figures of `snapshot`. A `priming` sample is the first one after
+    /// sampling (re)starts: its percentages average over the time sampling
+    /// was paused, so they are shown as dashes and only the byte figures,
+    /// which are instantaneous, are kept.
+    pub fn from_snapshot(snapshot: &ResourceSnapshot, priming: bool) -> Self {
+        let rate = |value: Option<f32>| {
+            if priming {
+                SharedString::new_static(DASH)
+            } else {
+                percent(value).into()
+            }
+        };
+        Self {
+            process_cpu: rate(snapshot.process_cpu_percent),
+            process_gpu: rate(snapshot.process_gpu_percent),
+            process_memory: bytes(snapshot.process_memory_bytes).into(),
+            process_vram: bytes(snapshot.process_gpu_memory_bytes).into(),
+            system_cpu: rate(snapshot.system_cpu_percent),
+            system_gpu: rate(snapshot.system_gpu_percent),
+            system_memory: memory_of(
+                snapshot.system_memory_used_bytes,
+                snapshot.system_memory_total_bytes,
+            )
+            .into(),
+        }
+    }
+
+    /// These figures once sampling has stopped: the percentages described
+    /// an interval that has ended and become dashes; the byte figures stay
+    /// as last measured.
+    #[must_use]
+    pub fn without_rates(&self) -> Self {
+        let dash = SharedString::new_static(DASH);
+        Self {
+            process_cpu: dash.clone(),
+            process_gpu: dash.clone(),
+            system_cpu: dash.clone(),
+            system_gpu: dash,
+            ..self.clone()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percentages_are_whole_clamped_and_dashed_when_unknown() {
+        assert_eq!(percent(None), DASH);
+        assert_eq!(percent(Some(f32::NAN)), DASH);
+        assert_eq!(percent(Some(f32::INFINITY)), DASH);
+        assert_eq!(percent(Some(-3.0)), "0 %");
+        assert_eq!(percent(Some(0.4)), "0 %");
+        assert_eq!(percent(Some(42.0)), "42 %");
+        assert_eq!(percent(Some(99.6)), "100 %");
+        assert_eq!(percent(Some(150.0)), "100 %");
+    }
+
+    #[test]
+    fn bytes_use_binary_units_and_round_half_up() {
+        assert_eq!(bytes(None), DASH);
+        assert_eq!(bytes(Some(0)), "< 1 MiB");
+        assert_eq!(bytes(Some(512 * KIB)), "< 1 MiB");
+        assert_eq!(bytes(Some(MIB - 1)), "< 1 MiB");
+        assert_eq!(bytes(Some(MIB)), "1 MiB");
+        assert_eq!(bytes(Some(MIB + MIB / 2)), "2 MiB");
+        assert_eq!(bytes(Some(512 * MIB)), "512 MiB");
+        // 1023.6 MiB rounds to 1024 MiB, which reads as 1.0 GiB.
+        assert_eq!(bytes(Some(1023 * MIB + 6 * MIB / 10)), "1.0 GiB");
+        // 15.94 GiB.
+        assert_eq!(bytes(Some(15 * GIB + 94 * GIB / 100)), "15.9 GiB");
+        assert_eq!(bytes(Some(15 * GIB + 96 * GIB / 100)), "16.0 GiB");
+        // 99.96 GiB rounds to 100.0, shown as whole GiB.
+        assert_eq!(bytes(Some(99 * GIB + 96 * GIB / 100)), "100 GiB");
+        assert_eq!(bytes(Some(120 * GIB)), "120 GiB");
+        assert_eq!(bytes(Some(u64::MAX)), "17179869184 GiB");
+    }
+
+    #[test]
+    fn memory_reads_used_of_total() {
+        assert_eq!(
+            memory_of(Some(12 * GIB), Some(64 * GIB)),
+            "12.0 GiB of 64.0 GiB"
+        );
+        assert_eq!(memory_of(Some(300 * MIB), None), "300 MiB");
+        assert_eq!(memory_of(None, Some(64 * GIB)), DASH);
+        assert_eq!(memory_of(None, None), DASH);
+    }
+
+    fn measured() -> ResourceSnapshot {
+        ResourceSnapshot {
+            process_cpu_percent: Some(3.2),
+            system_cpu_percent: Some(17.0),
+            process_memory_bytes: Some(300 * MIB),
+            system_memory_used_bytes: Some(12 * GIB),
+            system_memory_total_bytes: Some(64 * GIB),
+            process_gpu_percent: Some(8.0),
+            system_gpu_percent: Some(21.0),
+            process_gpu_memory_bytes: Some(512 * MIB),
+        }
+    }
+
+    #[test]
+    fn a_snapshot_formats_every_figure() {
+        let readout = ResourceReadout::from_snapshot(&measured(), false);
+        assert_eq!(readout.process_cpu, "3 %");
+        assert_eq!(readout.process_gpu, "8 %");
+        assert_eq!(readout.process_memory, "300 MiB");
+        assert_eq!(readout.process_vram, "512 MiB");
+        assert_eq!(readout.system_cpu, "17 %");
+        assert_eq!(readout.system_gpu, "21 %");
+        assert_eq!(readout.system_memory, "12.0 GiB of 64.0 GiB");
+    }
+
+    #[test]
+    fn nothing_measured_reads_as_dashes() {
+        let readout = ResourceReadout::from_snapshot(&ResourceSnapshot::default(), false);
+        assert_eq!(readout, ResourceReadout::default());
+    }
+
+    #[test]
+    fn a_priming_sample_keeps_bytes_and_drops_rates() {
+        let readout = ResourceReadout::from_snapshot(&measured(), true);
+        assert_eq!(readout.process_cpu, DASH);
+        assert_eq!(readout.system_gpu, DASH);
+        assert_eq!(readout.process_memory, "300 MiB");
+        assert_eq!(readout.system_memory, "12.0 GiB of 64.0 GiB");
+    }
+
+    #[test]
+    fn stopping_keeps_bytes_and_drops_rates() {
+        let live = ResourceReadout::from_snapshot(&measured(), false);
+        let stopped = live.without_rates();
+        assert_eq!(stopped, ResourceReadout::from_snapshot(&measured(), true));
+        assert_eq!(stopped.process_vram, "512 MiB");
+        assert_eq!(stopped.process_cpu, DASH);
+    }
+
+    #[test]
+    fn changes_below_the_shown_precision_compare_equal() {
+        let before = ResourceReadout::from_snapshot(&measured(), false);
+        let after = ResourceReadout::from_snapshot(
+            &ResourceSnapshot {
+                process_cpu_percent: Some(3.4),
+                process_memory_bytes: Some(300 * MIB + 100 * KIB),
+                ..measured()
+            },
+            false,
+        );
+        assert_eq!(before, after);
+        let moved = ResourceReadout::from_snapshot(
+            &ResourceSnapshot {
+                process_cpu_percent: Some(3.6),
+                ..measured()
+            },
+            false,
+        );
+        assert_ne!(before, moved);
+    }
+}

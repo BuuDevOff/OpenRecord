@@ -4,7 +4,14 @@
 //! state (open drawers, sampled metrics) without touching the shell. It
 //! reads the appearance and the services from GPUI globals.
 
+mod actions;
+mod controls;
+#[cfg(debug_assertions)]
+mod demo;
 mod layout;
+mod readout;
+mod sampling;
+mod surfaces;
 
 use gpui::{prelude::*, Context, Render, Window};
 
