@@ -21,7 +21,9 @@ fn main() {
         "openrecord desktop starting"
     );
     // Adapters replace these in-memory services as they are wired.
-    openrecord_ui::run(openrecord_ui::UiServices::in_memory());
+    let mut services = openrecord_ui::UiServices::in_memory();
+    services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
+    openrecord_ui::run(services);
     info!("openrecord desktop exiting");
 }
 
