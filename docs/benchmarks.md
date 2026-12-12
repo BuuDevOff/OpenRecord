@@ -122,9 +122,9 @@ What the runs show:
   HEVC runs.
   Encode latency stayed under 10 ms at p95, and the test process used 1
   to 4 % of one core.
-- **Achieved bitrate is below the 12,000 kb/s target.** NVENC's CBR does
-  not pad with filler data, so a mostly static screen costs less than
-  the target. On noise it spends the target, within 3 %
+- **Achieved bitrate is below the 12,000 kb/s target.** Open Record sets
+  no NVENC option that pads the stream, and a mostly static screen cost
+  less than the target. On noise, CBR spends the target within 3 %
   (`cbr_spends_the_configured_bitrate_on_noise` above).
 - **Screen activity varied.** The screen changed 38 to 42 times a second
   in H.264 runs 1 and 2, and 1.5 to 2.3 times a second in the others.

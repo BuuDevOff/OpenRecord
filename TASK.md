@@ -48,7 +48,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 2.1e Encoder integration (concrete hardware and software backends).
     - [x] 2.1e.1 Software AV1 backend with rav1e (ADR-0009).
     - [ ] 2.1e.2 Hardware backends (Media Foundation, NVENC, AMF, Quick Sync, VA-API, VideoToolbox).
-      - [x] 2.1e.2a NVENC H.264 and HEVC on Windows, reading the compositor's Direct3D 11 textures (ADR-0018). Live smoke gate with canary bytes, Media Foundation decode of 1080p clips with and without B-frames, 1080p60 screen recordings at 60 fps with 0 drops (`docs/benchmarks.md`). RTX 3090 Ti only.
+      - [x] 2.1e.2a NVENC H.264 and HEVC on Windows, reading the compositor's Direct3D 11 textures (ADR-0018). Live smoke gate with canary bytes, Media Foundation decode of 1080p clips with and without B-frames, 1080p60 screen recordings at 60 fps with 0 drops (`docs/benchmarks.md`; the HEVC runs saw a near-static screen, so HEVC under motion is unmeasured). RTX 3090 Ti only.
       - [ ] 2.1e.2b Media Foundation, AMF, Quick Sync, VA-API and VideoToolbox backends.
   - [ ] 2.1f Audio backend.
   - [ ] 2.1g Storage.

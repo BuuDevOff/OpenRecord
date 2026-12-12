@@ -31,10 +31,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
     canary bytes.
   - Fragmented MP4 gains H.264 (`avc1`/`avcC`) and HEVC (`hvc1`/`hvcC`)
     tracks, with an edit list when B-frames delay presentation.
-  - Live 1080p60 screen recordings: both NVENC codecs keep 60 fps with
+  - Live 1080p60 screen recordings: both NVENC codecs kept 60 fps with
     no dropped frame, under 10 ms encode latency at p95 and 1 to 4 % of
     one CPU core; rav1e at that size encodes under 4 fps
-    (`docs/benchmarks.md`). The desktop app does not use the GPU path
+    (`docs/benchmarks.md`). The screen changed up to 42 times a second
+    in the H.264 runs but under 3 times a second in every HEVC run, so
+    HEVC under real motion is not measured yet. The desktop app does not use the GPU path
     yet.
   - Media Foundation decodes NVENC files with and without B-frames,
     every picture in place. Committed 10-frame H.264 and HEVC clips are

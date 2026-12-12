@@ -81,8 +81,11 @@ channels; it does not drive the recording pipeline yet.
     `cargo deny check` pass. `cargo test --workspace`: 629 passed, 1
     failed. The failure is the virtual camera's sample-spacing check
     (`the_media_source_runs_in_process`, ±25 % of the frame interval),
-    in crates this branch does not touch. It passed 3 times out of 3 on
-    its own: a known load-sensitive flake, not fixed here.
+    in crates this branch does not touch. It failed once in the full run
+    and passed 3 times out of 3 on its own. It is added to the next
+    tasks below, together with a second timing check in the same area
+    that has also failed under load (`virtual-camera` `worker.rs:231`,
+    idle ticks).
 - Not verified:
   - ffprobe on the committed clips (`hw_codec_fixtures`) runs only on
     the Linux CI runner, and has not run yet.
@@ -1167,12 +1170,17 @@ below refer to `TASK.md`.
    recording use case into a file, with measured throughput.
 2. **8.2 — Crash resistance**: truncation test of fragmented files and a
    durable recovery journal.
-3. **2.1e.2 — Media Foundation H.264** (hardware where the driver exposes
-   it), with an `avcC` sample entry in the muxer; needs an ADR.
+3. **2.1e.2b — Media Foundation H.264** for GPUs other than NVIDIA
+   (the `avcC` sample entry exists since ADR-0018); needs an ADR.
 4. **6.x — Audio capture (WASAPI) and the mixer core**, then an audio
    track in the muxer.
 5. **3.1b / 3.1c — Open the GPUI window on Linux and macOS** on real
    hardware or a desktop session; CI only proves they build and test.
+6. **Virtual camera timing checks under load**: `in_process.rs:733`
+   (sample spacing within 25 % of the frame interval) and
+   `worker.rs:231` (at least 2 idle ticks) have each failed in a full
+   `cargo test --workspace` and passed alone. Make them robust to a
+   loaded machine without weakening what they prove.
 
 ### Known blockers to resume safely
 
