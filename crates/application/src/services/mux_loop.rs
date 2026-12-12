@@ -67,9 +67,9 @@ pub struct DurabilityStats {
 
 /// Checkpoint bookkeeping of a running mux loop.
 #[derive(Debug)]
-struct Durable {
+pub(crate) struct Durable {
     durability: Durability,
-    stats: DurabilityStats,
+    pub(crate) stats: DurabilityStats,
     /// Bytes of the last checkpoint seen.
     checkpointed: u64,
     /// Bytes known to be on stable storage.
@@ -91,7 +91,7 @@ fn timed<T>(
 }
 
 impl Durable {
-    fn new(durability: Durability) -> Self {
+    pub(crate) fn new(durability: Durability) -> Self {
         Self {
             durability,
             stats: DurabilityStats::default(),
@@ -112,7 +112,11 @@ impl Durable {
     }
 
     /// Sync and journal the writer's checkpoint if it moved.
-    fn advance(&mut self, writer: &mut dyn ContainerWriter, last: bool) -> Result<(), MuxError> {
+    pub(crate) fn advance(
+        &mut self,
+        writer: &mut dyn ContainerWriter,
+        last: bool,
+    ) -> Result<(), MuxError> {
         let checkpoint = writer.checkpoint();
         let bytes = checkpoint.committed.bytes_written;
         if bytes <= self.checkpointed {
@@ -148,7 +152,7 @@ impl Durable {
 
     /// The container was finished cleanly: sync what is left (unless the
     /// policy never syncs) and write the final journal record.
-    fn finish(
+    pub(crate) fn finish(
         &mut self,
         writer: &mut dyn ContainerWriter,
         summary: &MuxSummary,

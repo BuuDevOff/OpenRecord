@@ -8,6 +8,7 @@ pub mod canvas_loop;
 pub mod destination_audio_sync;
 pub mod destinations;
 pub mod encode_loop;
+pub mod multitrack_mux;
 pub mod mux_loop;
 pub mod recording;
 pub mod scene;
