@@ -94,6 +94,24 @@ fn temp_name(name: &OsStr) -> OsString {
     temp
 }
 
+/// Write `bytes` to the new file `path` and sync it. Fails with
+/// [`io::ErrorKind::AlreadyExists`] when `path` exists, so nothing is ever
+/// replaced. On Unix the file is readable and writable by its owner only.
+/// On error the file this call created is removed.
+pub(crate) fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(path)?;
+    if let Err(error) = fill(file, bytes) {
+        let _ = fs::remove_file(path);
+        return Err(error);
+    }
+    sync_dir_best_effort(parent_dir(path));
+    Ok(())
+}
+
 /// Write `bytes` to `file`, sync them and close the file.
 fn fill(mut file: File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
@@ -215,6 +233,18 @@ mod tests {
             assert_eq!(fs::read(file).unwrap(), b"stale");
         }
         assert_eq!(entries(dir.path()).len(), 41);
+    }
+
+    #[test]
+    fn write_new_never_replaces_a_file() {
+        let dir = TempDir::new("atomic-write-new");
+        let path = dir.path().join("scenes.json.v0");
+        write_new(&path, b"first").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        let error = write_new(&path, b"second").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&path).unwrap(), b"first");
+        assert_eq!(entries(dir.path()), ["scenes.json.v0"]);
     }
 
     #[test]
