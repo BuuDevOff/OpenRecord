@@ -71,8 +71,12 @@ pub struct AudioRecordingPlan {
     pub encoder_queue_blocks: usize,
     /// Packets each audio track may queue for the muxer.
     pub packet_queue_capacity: usize,
-    /// Engine blocks held per track while waiting for the first video
-    /// frame; older blocks are dropped (counted).
+    /// Engine blocks held per track while the video catches up (audio is
+    /// forwarded only as far as the video has been fed, so it can be cut
+    /// at the video's last frame). Beyond it, before the first video
+    /// frame the oldest block is dropped; after it, the oldest block is
+    /// forwarded anyway and the end may no longer be cut to the sample.
+    /// Both are counted.
     pub hold_blocks: usize,
     /// After the video ended, how long the gate waits for the audio that
     /// reaches the video's end before it closes the tracks anyway.
@@ -89,7 +93,7 @@ impl AudioRecordingPlan {
             tap: TapConfig::default(),
             encoder_queue_blocks: 50,
             packet_queue_capacity: 64,
-            hold_blocks: 500,
+            hold_blocks: 1000,
             end_grace: Duration::from_secs(2),
         }
     }
@@ -354,9 +358,11 @@ pub struct AudioGateTrackReport {
     /// Samples dropped because they follow the end of the video.
     pub samples_after_end: u64,
     /// Blocks dropped because more than the hold limit waited for the
-    /// video (before its first frame, or while it lagged that far
-    /// behind).
+    /// first video frame.
     pub blocks_dropped_waiting: u64,
+    /// Blocks forwarded ahead of the video because more than the hold
+    /// limit waited for it: the track may run past the video's end.
+    pub blocks_forwarded_early: u64,
     /// Whether the track reached the video's end before it was closed.
     pub reached_end: bool,
     /// Whether the encoder went away before the track was complete.
@@ -508,7 +514,18 @@ impl GateRun {
     /// `[origin, limit)`, cutting blocks at both edges; close the track
     /// once it reaches the video's end.
     fn pump(&mut self, index: usize) -> Sent {
-        let (Some(origin), Some(limit)) = (self.origin, self.limit()) else {
+        self.pump_to(index, None)
+    }
+
+    /// [`Self::pump`], forwarding at least up to `at_least` even ahead of
+    /// the video (but never past its end).
+    fn pump_to(&mut self, index: usize, at_least: Option<i64>) -> Sent {
+        let limit = match (self.limit(), at_least, self.end) {
+            (_, Some(_), Some(end)) => Some(end),
+            (limit, at_least, None) => limit.max(at_least),
+            (limit, None, Some(_)) => limit,
+        };
+        let (Some(origin), Some(limit)) = (self.origin, limit) else {
             return Sent::Ok;
         };
         while let Some(frame) = self.tracks[index].held.pop_front() {
@@ -681,11 +698,22 @@ impl GateRun {
     fn on_frame(&mut self, index: usize, frame: CapturedAudioFrame, hold_blocks: usize) -> Sent {
         let track = &mut self.tracks[index];
         track.held.push_back(frame);
-        if track.held.len() > hold_blocks {
+        if track.held.len() <= hold_blocks {
+            return self.pump(index);
+        }
+        if self.origin.is_none() {
             track.held.pop_front();
             track.report.blocks_dropped_waiting += 1;
+            return Sent::Ok;
         }
-        self.pump(index)
+        // The video lags too far behind: let the oldest block through
+        // rather than lose it.
+        let oldest_end = track.held.front().and_then(|frame| {
+            let start = frame.frame.pts.rescale(ENGINE_SAMPLE_RATE).ok()?.ticks;
+            Some(start + i64::from(frame.frame.samples_per_channel))
+        });
+        track.report.blocks_forwarded_early += 1;
+        self.pump_to(index, oldest_end)
     }
 }
 
@@ -954,6 +982,38 @@ mod tests {
         assert_eq!(report.tracks[0].blocks_dropped_waiting, 6);
         let first = h.outputs[0].try_iter().next().unwrap();
         assert_eq!(first.frame.pts.ticks, 2880);
+    }
+
+    #[test]
+    fn audio_goes_ahead_of_a_video_that_lags_beyond_the_hold_limit() {
+        let h = harness(1, 4);
+        h.events
+            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)))
+            .unwrap();
+        h.events
+            .send(TimelineEvent::Progress(Timestamp::new(
+                960,
+                ENGINE_SAMPLE_RATE,
+            )))
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        for start in (0..4800).step_by(480) {
+            h.taps[0].send(block(start)).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        // Two blocks within the video's progress, then four held: the
+        // other four went ahead, none was lost.
+        let forwarded: Vec<_> = h.outputs[0].try_iter().collect();
+        assert_eq!(forwarded.len(), 6);
+        assert_eq!(forwarded[5].frame.pts.ticks, 2400);
+        h.events
+            .send(TimelineEvent::End(Timestamp::new(4800, ENGINE_SAMPLE_RATE)))
+            .unwrap();
+        let report = h.gate.join().unwrap();
+        assert_eq!(report.tracks[0].blocks_forwarded_early, 4);
+        assert_eq!(report.tracks[0].blocks_dropped_waiting, 0);
+        assert_eq!(report.tracks[0].samples_forwarded, 4800);
+        assert_eq!(h.outputs[0].try_iter().count(), 4);
     }
 
     #[test]
