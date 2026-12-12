@@ -3618,6 +3618,7 @@ dependencies = [
  "futures",
  "openrecord-application",
  "openrecord-media-core",
+ "rav1e",
  "tracing",
 ]
 

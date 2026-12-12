@@ -34,6 +34,10 @@ use openrecord_application::ApplicationError;
 use openrecord_media_core::{AudioFrame, PixelFormat, Timestamp, VideoFrame};
 use tracing::info;
 
+mod software_av1;
+
+pub use software_av1::{Rav1eBackend, Rav1eVideoEncoder, RAV1E_BACKEND_ID};
+
 /// Payload of a synthetic packet: the frame timestamp's ticks, little
 /// endian, so tests can check that packets map back to their frames.
 fn synthetic_payload(pts: Timestamp) -> Bytes {

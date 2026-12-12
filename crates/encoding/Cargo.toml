@@ -15,6 +15,10 @@ openrecord-media-core.workspace = true
 async-trait.workspace = true
 bytes.workspace = true
 tracing.workspace = true
+# Pure-Rust AV1 encoder (BSD-2-Clause), the cross-platform software
+# fallback (ADR-0009). Default features off: `asm` needs nasm at build
+# time and `binaries` pulls the command-line tool.
+rav1e = { version = "0.8.1", default-features = false, features = ["threading"] }
 
 [dev-dependencies]
 # Block-on executor for async fixture tests, see crates/encoding/src/lib.rs.
