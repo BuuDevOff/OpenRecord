@@ -11,6 +11,8 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::Arc;
+
 use tracing::info;
 use tracing_subscriber::EnvFilter;
 
@@ -21,7 +23,9 @@ fn main() {
         "openrecord desktop starting"
     );
     // Adapters replace these in-memory services as they are wired.
-    openrecord_ui::run(openrecord_ui::UiServices::in_memory());
+    let mut services = openrecord_ui::UiServices::in_memory();
+    services.resources = Arc::new(openrecord_platform::SystemResourceMonitor::new());
+    openrecord_ui::run(services);
     info!("openrecord desktop exiting");
 }
 
