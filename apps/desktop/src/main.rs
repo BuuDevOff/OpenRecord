@@ -51,6 +51,12 @@ fn init_tracing() {
 /// cannot be used, a warning is logged and this session keeps both in
 /// memory. Nothing is read from or written to the credential store here.
 fn with_persistent_destinations(services: UiServices) -> UiServices {
+    // The debug-only Production demo switch seeds sample channels through
+    // the wired repository; it must never write into the user's list.
+    if cfg!(debug_assertions) && std::env::var_os("OPENRECORD_UI_DEMO").is_some() {
+        warn!("OPENRECORD_UI_DEMO is set: destinations are kept in memory for this session");
+        return services;
+    }
     let Some(dir) = openrecord_storage::config_dir() else {
         warn!("no per-user config directory: destinations and stream keys are kept in memory for this session");
         return services;

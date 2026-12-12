@@ -10,8 +10,8 @@
 //!
 //! Unknown tokens are ignored. Release builds compile none of this: the
 //! module is behind `cfg(debug_assertions)`. The seed writes through the
-//! repository the composition root wired, so it must stay an in-memory
-//! one whenever this variable is set.
+//! repository the composition root wired, so the desktop app keeps an
+//! in-memory one whenever this variable is set (`apps/desktop`).
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::destinations::DestinationRepository;
@@ -55,26 +55,26 @@ pub fn from_env() -> DemoFlags {
     std::env::var(ENV).map_or_else(|_| DemoFlags::default(), |value| parse(&value))
 }
 
-/// The sample channels: the custom-server entry, the only one in the
-/// catalog on this branch, over each protocol. The last name is long to
-/// exercise truncation.
+/// The sample channels: three catalog platforms with a brand mark and the
+/// custom-server entry. The last name is long to exercise truncation.
 pub fn sample_channels() -> Vec<Destination> {
-    let channel = |id, channel: &str, protocol, enabled| Destination {
+    let channel = |id, platform: &str, channel: &str, protocol, enabled| Destination {
         id: DestinationId::from_raw(id),
-        platform: PlatformId::custom(),
+        platform: PlatformId::new(platform),
         channel: channel.to_owned(),
         protocol,
         ingest_url: None,
         enabled,
     };
     vec![
-        channel(1, "studio-main", Protocol::Rtmps, true),
-        channel(2, "backup-ingest", Protocol::Srt, false),
-        channel(3, "webrtc-preview", Protocol::Whip, true),
+        channel(1, "twitch", "studio-main", Protocol::Rtmps, true),
+        channel(2, "youtube", "backup-ingest", Protocol::Rtmps, false),
+        channel(3, "kick", "late-night", Protocol::Rtmps, true),
         channel(
             4,
+            "custom",
             "a-very-long-channel-name-that-has-to-truncate",
-            Protocol::Rtmp,
+            Protocol::Srt,
             false,
         ),
     ]
