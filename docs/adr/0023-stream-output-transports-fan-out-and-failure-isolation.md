@@ -3,8 +3,9 @@
 - **Status:** proposed
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
-- **Related:** `TASK.md` section 9 (9.2 RTMP/RTMPS, 9.5 multistream
-  fan-out and per-destination status, 9.6 congestion handling) and
+- **Related:** `TASK.md` section 9, by bullet position (9.2 RTMP/RTMPS
+  and reconnect, 9.4 start/stop and connection status, 9.6 local direct
+  fan-out, 9.7 isolation and congestion, 9.9 local receivers) and
   section 7 (encoded packets). Builds on
   [ADR-0002](0002-hexagonal-architecture.md) (layers),
   [ADR-0006](0006-capture-abstraction.md) and
