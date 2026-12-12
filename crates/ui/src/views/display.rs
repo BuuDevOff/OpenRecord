@@ -92,9 +92,9 @@ fn glass_section(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) 
         ))
         .child(setting_row(
             "Background blur",
-            "0 = crisp transparency. Above 0, the system blurs what is behind \
-             at a radius it fixes, and a frost veil that thickens with the \
-             value diffuses it further.",
+            "0 = crisp transparency. Above 0 the system blurs what is behind; \
+             Windows fixes that blur radius. Higher values add a frost veil \
+             that evens out the light and dark of the backdrop.",
             slider("blur", settings.blur, &shell.blur_focus, palette, &on_blur),
             palette,
         ))

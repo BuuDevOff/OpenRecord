@@ -27,7 +27,7 @@ it must follow it or record why it cannot.
 |---|---|---|
 | Theme | Dark Glass, Light Glass | the whole UI |
 | Window opacity | 0–100 % | alpha of the window background tint |
-| Background blur | 0–100 % | 0: crisp see-through; above 0: the system blur plus a frost veil that thickens with the value |
+| Background blur | 0–100 % | 0: crisp see-through; above 0: the system blur (fixed radius) plus a frost veil that thickens with the value |
 | Blur material | Acrylic, Mica | what the system blurs: the windows behind (Acrylic) or the wallpaper only (Mica, Windows 11) |
 | Ambient light | 0–100 %, default 50 % | two coloured lights behind the glass, and the specular rim and sheen on glass surfaces |
 | Glow intensity | 0–100 %, default 20 % | the violet halo around active controls; light and steady by default |
@@ -45,9 +45,10 @@ cannot set its radius.
   continuous through the background tint. **The blur radius is fixed by
   Windows.** The blur setting is still continuous: 0 asks for
   `Transparent`, anything above asks for the chosen material, and Open
-  Record composites a frost veil (up to 45 % alpha) into the window
-  tint, so a higher value diffuses the backdrop further. In Dark Glass
-  the veil is one step above the base, so the glass stays dark. The veil lowers the contrast of what shows through;
+  Record composites a frost veil (up to 35 % alpha) into the window
+  tint. In Dark Glass the veil (`#3A3A42`) is a little lighter than the
+  base, so a higher value evens out the backdrop: bright areas darken,
+  dark areas lift, and the glass stays dark. The veil lowers the contrast of what shows through;
   it does not change the system blur radius.
 - **macOS.** Translucent materials with a few system-defined blur
   strengths; steps map to those materials.

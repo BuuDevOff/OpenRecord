@@ -30,6 +30,38 @@ recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Glass UI refresh: graphite, blur intensity, lit controls
+
+- Task / milestone: `TASK.md` §11 (themes, Display settings), at the
+  owner's request. No §11 box is checked on this evidence.
+- Implementation: graphite Dark Glass (`#1E1E24` base) after the owner
+  found the first grey too light; Background blur as a 0–100 % slider
+  plus a Blur material choice; Ambient light setting; specular rim and
+  sheen on glass panels; two static lights behind the glass; redesigned
+  slider (continuous rail, step hit areas that tile it exactly),
+  switch, segmented control, buttons and tab underline; glow default
+  20 %; captions lifted to about 5:1; panel titles in sentence case.
+- Tests and actual results: 142 passed, 0 failed, 3 ignored in the
+  workspace; clippy, fmt and the architecture check clean. New unit
+  tests cover the blur-to-backdrop mapping, the frost veil, the light
+  and glow scaling, the near-black base and the slider hit areas.
+- Verified on screen (Windows 11, `PrintWindow` captures, 100 % scale):
+  Dark Glass Display and Production tabs; slider thumb centred on the
+  value at 0 % (18 px, centred on the rail start) and 70 %; focus ring;
+  the off switch knob 16 px with 2 px gaps inside the 1 px border on
+  every side; segmented control; tab underline. Acrylic blur over a
+  striped test backdrop at the first graphite (before the darker base).
+- Not verified: Light Glass since the redesign (its slate hairline
+  borders are reasoned, not seen); the switch when on; the slider at
+  100 %; hover states; the lights and sheen over a real backdrop (the
+  window captures flatten translucency onto black); how the darker
+  frost veil changes the look across blur values. Linux and macOS were
+  not run.
+- Known limitations: the lights and reflections are drawn, not computed
+  from what is behind the window (GPUI 0.3 has no custom shaders or
+  backdrop sampling); the system fixes the blur radius.
+- Commit / PR: `41d993f`, `f2bae4d`, `0c59e8c` and this entry's commit.
+
 ### 2026-12-12 — Durable checkpoints and the recovery journal (ADR-0013)
 
 - Task / milestone: `TASK.md` 8.2b.

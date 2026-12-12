@@ -139,7 +139,7 @@ impl Default for ThemeSettings {
 pub const MIN_TEXT_PANEL_ALPHA: f32 = 0.45;
 
 /// Density of the frost veil at full blur intensity.
-pub const MAX_FROST_ALPHA: f32 = 0.45;
+pub const MAX_FROST_ALPHA: f32 = 0.35;
 
 /// `top` (alpha `top_alpha`) composited over `bottom` (alpha
 /// `bottom_alpha`), both 0xRRGGBB: the single color that looks the same
@@ -254,7 +254,8 @@ impl ThemeSettings {
                 window: over(tokens::WHITE, frost, tokens::MIST_100, opacity),
                 panel: with_alpha(tokens::WHITE, panel),
                 panel_strong: with_alpha(tokens::SNOW_100, panel_strong),
-                border: with_alpha(tokens::WHITE, 0.70),
+                // A slate hairline: white edges vanish on white panels.
+                border: with_alpha(tokens::SLATE_900, 0.10),
                 text: with_alpha(tokens::SLATE_900, 1.0),
                 text_muted: with_alpha(tokens::SLATE_600, 1.0),
                 text_faint: with_alpha(tokens::SLATE_400, 1.0),
@@ -262,8 +263,8 @@ impl ThemeSettings {
                 track: with_alpha(tokens::SLATE_900, 0.12),
                 well: with_alpha(tokens::SLATE_900, 0.07),
                 well_shade: with_alpha(tokens::SLATE_900, 0.18),
-                raised: with_alpha(tokens::WHITE, 0.70),
-                raised_hover: with_alpha(tokens::WHITE, 0.95),
+                raised: with_alpha(tokens::WHITE, 0.85),
+                raised_hover: with_alpha(tokens::WHITE, 1.0),
                 specular: with_alpha(tokens::WHITE, 0.55 + 0.40 * light),
                 sheen: with_alpha(tokens::WHITE, 0.40 * light),
                 edge: with_alpha(tokens::WHITE, 0.60),
@@ -436,8 +437,8 @@ mod tests {
             assert!(window.a >= last, "the veil only adds density");
             last = window.a;
         }
-        // 30 % tint under a 45 % veil: 1 - 0.7 × 0.55.
-        assert!((last - 0.615).abs() < 1e-4);
+        // 30 % tint under a 35 % veil: 1 - 0.7 × 0.65.
+        assert!((last - 0.545).abs() < 1e-4);
         // The veil lifts the dark glass a little and never tints it.
         let (clear, frosted) = (at(0).palette().window, at(100).palette().window);
         assert!(frosted.l > clear.l);

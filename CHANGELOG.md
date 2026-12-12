@@ -20,6 +20,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   keyboard-accessible slider, tab bar); Production, Settings, Display and
   Marketplace tabs. Production is a placeholder layout, not wired to the
   pipeline. Verified on Windows 11 only.
+- Glass UI refresh: graphite near-black Dark Glass; a continuous
+  Background blur slider (0 = crisp, above 0 the system blur plus a frost
+  veil) with an Acrylic or Mica material; an Ambient light setting for
+  two static coloured lights behind the glass and the specular rim and
+  sheen on glass surfaces; redesigned sliders, switches, segmented
+  controls, buttons and tab underline; glow defaults to a light 20 %.
+  Nothing animates or tracks the pointer. Seen on Windows 11 in Dark
+  Glass only.
 - Initial repository scaffolding: `README.md`, `TASK.md`, draft `LICENSE`,
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.

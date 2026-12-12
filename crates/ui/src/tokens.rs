@@ -32,9 +32,10 @@ pub const GRAPHITE_900: u32 = 0x001E_1E24;
 pub const GRAPHITE_800: u32 = 0x0027_272E;
 /// Raised graphite for dense dark surfaces and secondary buttons.
 pub const GRAPHITE_700: u32 = 0x0031_3139;
-/// Frost veil of the dark glass: one step above the base, so a stronger
-/// blur hides more of the backdrop without turning the glass grey.
-pub const FROST_DARK: u32 = 0x002C_2C31;
+/// Frost veil of the dark glass: a little lighter than the base, so a
+/// stronger blur evens out the backdrop (bright areas darken, dark areas
+/// lift) without turning the glass grey.
+pub const FROST_DARK: u32 = 0x003A_3A42;
 
 /// Light grey base of the light glass.
 pub const MIST_100: u32 = 0x00E7_E6ED;
