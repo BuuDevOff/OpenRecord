@@ -1,13 +1,16 @@
 //! Native tab bar.
 
-use gpui::{div, prelude::*, BoxShadow, Div, ElementId, FontWeight, SharedString};
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, BoxShadow, Div, ElementId, FontWeight,
+    Hsla, SharedString,
+};
 
 use super::OnChange;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
-/// A row of tabs; the active one has a glowing violet underline. Picking a
-/// tab calls `on_select` with its index.
+/// A row of tabs. Under the active one runs a streak of violet light,
+/// brightest at its centre. Picking a tab calls `on_select` with its index.
 pub fn tab_bar(
     labels: &[SharedString],
     active: usize,
@@ -18,14 +21,10 @@ pub fn tab_bar(
     for (index, label) in labels.iter().enumerate() {
         let on_select = on_select.clone();
         let is_active = index == active;
-        let underline = div().h(px(2.0)).w_full().rounded_full();
         let underline = if is_active {
-            underline
-                .bg(palette.shared.accent)
-                .shadow(vec![BoxShadow::new(px(0.0), px(0.0), palette.shared.glow)
-                    .blur_radius(palette.shared.glow_radius)])
+            streak(palette)
         } else {
-            underline
+            div().h(px(2.0)).w_full()
         };
         let hover = palette.text;
         let tab = div()
@@ -37,16 +36,38 @@ pub fn tab_bar(
             .px(px(spacing::M))
             .cursor_pointer()
             .text_size(px(font_size::BODY))
+            // One weight for every state, so switching tabs never shifts them.
+            .font_weight(FontWeight::MEDIUM)
             .on_click(move |_, window, cx| on_select(index, window, cx))
             .child(div().child(label.clone()))
             .child(underline);
         row = row.child(if is_active {
             tab.text_color(palette.text)
-                .font_weight(FontWeight::SEMIBOLD)
         } else {
             tab.text_color(palette.text_muted)
                 .hover(move |style| style.text_color(hover))
         });
     }
     row
+}
+
+/// A 2 px streak of light that fades out towards both ends.
+fn streak(palette: &Palette) -> Div {
+    let core = palette.shared.accent_hover;
+    let faded = Hsla { a: 0.0, ..core };
+    let half = |from: Hsla, to: Hsla| {
+        div().flex_1().h_full().bg(linear_gradient(
+            90.0,
+            linear_color_stop(from, 0.0),
+            linear_color_stop(to, 1.0),
+        ))
+    };
+    div()
+        .flex()
+        .h(px(2.0))
+        .w_full()
+        .shadow(vec![BoxShadow::new(px(0.0), px(0.0), palette.shared.glow)
+            .blur_radius(palette.shared.glow_radius)])
+        .child(half(faded, core))
+        .child(half(core, faded))
 }

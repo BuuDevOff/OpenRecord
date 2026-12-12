@@ -109,8 +109,11 @@ pub struct ThemeSettings {
     pub blur: Percent,
     /// What the OS blurs the backdrop with.
     pub material: BlurMaterial,
-    /// Strength of the violet glow on active elements and the window edge.
+    /// Strength of the violet glow around active controls.
     pub glow: Percent,
+    /// Strength of the coloured lights behind the glass and of the
+    /// reflections on its edges.
+    pub light: Percent,
     /// Draw opaque surfaces instead of glass. Detecting the system
     /// "transparency off" setting automatically needs the platform adapter
     /// and is not wired yet; this switch is the manual fallback.
@@ -124,7 +127,8 @@ impl Default for ThemeSettings {
             window_opacity: Percent::new(70),
             blur: Percent::new(60),
             material: BlurMaterial::Acrylic,
-            glow: Percent::new(45),
+            glow: Percent::new(20),
+            light: Percent::new(50),
             opaque: false,
         }
     }
@@ -202,13 +206,21 @@ impl ThemeSettings {
         let panel = (opacity + 0.12).clamp(MIN_TEXT_PANEL_ALPHA, 1.0);
         let panel_strong = (panel + 0.15).min(1.0);
         let glow = self.glow.fraction();
+        let light = self.light.fraction();
         let accent = with_alpha(tokens::VIOLET_600, 1.0);
         let shared = Shared {
             accent,
             accent_hover: with_alpha(tokens::VIOLET_400, 1.0),
+            accent_top: with_alpha(tokens::VIOLET_500, 1.0),
+            accent_bottom: with_alpha(tokens::VIOLET_700, 1.0),
+            accent_edge: with_alpha(tokens::VIOLET_400, 0.55),
+            accent_rim: with_alpha(tokens::WHITE, 0.30),
             on_accent: with_alpha(tokens::WHITE, 1.0),
-            glow: with_alpha(tokens::VIOLET_600, 0.65 * glow),
-            glow_radius: tokens::px(6.0 + 22.0 * glow),
+            glow: with_alpha(tokens::VIOLET_600, 0.55 * glow),
+            glow_radius: tokens::px(4.0 + 14.0 * glow),
+            drop: with_alpha(tokens::BLACK, 0.40),
+            knob_top: with_alpha(tokens::WHITE, 1.0),
+            knob_bottom: with_alpha(tokens::PEARL_300, 1.0),
             meter_ok: with_alpha(tokens::METER_OK, 1.0),
             meter_warn: with_alpha(tokens::METER_WARN, 1.0),
             meter_clip: with_alpha(tokens::METER_CLIP, 1.0),
@@ -224,6 +236,18 @@ impl ThemeSettings {
                 text_faint: with_alpha(tokens::INK_400, 1.0),
                 accent_text: with_alpha(tokens::VIOLET_200, 1.0),
                 track: with_alpha(tokens::WHITE, 0.12),
+                well: with_alpha(tokens::BLACK, 0.30),
+                well_shade: with_alpha(tokens::BLACK, 0.55),
+                raised: with_alpha(tokens::WHITE, 0.06),
+                raised_hover: with_alpha(tokens::WHITE, 0.10),
+                specular: with_alpha(tokens::WHITE, 0.05 + 0.14 * light),
+                sheen: with_alpha(tokens::WHITE, 0.07 * light),
+                edge: with_alpha(tokens::WHITE, 0.08),
+                knob_off: with_alpha(tokens::PEARL_500, 1.0),
+                lights: [
+                    with_alpha(tokens::VIOLET_600, 0.55 * light),
+                    with_alpha(tokens::INDIGO_600, 0.40 * light),
+                ],
                 shared,
             },
             ThemeKind::LightGlass => Palette {
@@ -236,6 +260,18 @@ impl ThemeSettings {
                 text_faint: with_alpha(tokens::SLATE_400, 1.0),
                 accent_text: accent,
                 track: with_alpha(tokens::SLATE_900, 0.12),
+                well: with_alpha(tokens::SLATE_900, 0.07),
+                well_shade: with_alpha(tokens::SLATE_900, 0.18),
+                raised: with_alpha(tokens::WHITE, 0.70),
+                raised_hover: with_alpha(tokens::WHITE, 0.95),
+                specular: with_alpha(tokens::WHITE, 0.55 + 0.40 * light),
+                sheen: with_alpha(tokens::WHITE, 0.40 * light),
+                edge: with_alpha(tokens::WHITE, 0.60),
+                knob_off: with_alpha(tokens::WHITE, 1.0),
+                lights: [
+                    with_alpha(tokens::VIOLET_400, 0.45 * light),
+                    with_alpha(tokens::ORCHID_300, 0.40 * light),
+                ],
                 shared,
             },
         }
@@ -259,12 +295,26 @@ pub struct Shared {
     pub accent: Hsla,
     /// Accent under the pointer.
     pub accent_hover: Hsla,
+    /// Upper stop of accent gradients.
+    pub accent_top: Hsla,
+    /// Lower stop of accent gradients.
+    pub accent_bottom: Hsla,
+    /// 1 px edge around accent surfaces.
+    pub accent_edge: Hsla,
+    /// Specular line along the top edge of accent surfaces.
+    pub accent_rim: Hsla,
     /// Text and icons on the accent.
     pub on_accent: Hsla,
     /// Glow color, alpha scaled by the glow setting.
     pub glow: Hsla,
     /// Glow blur radius, scaled by the glow setting.
     pub glow_radius: Pixels,
+    /// Small drop shadows under knobs and raised controls.
+    pub drop: Hsla,
+    /// Upper stop of the pearl knob gradient.
+    pub knob_top: Hsla,
+    /// Lower stop of the pearl knob gradient.
+    pub knob_bottom: Hsla,
     /// Audio meter, normal level.
     pub meter_ok: Hsla,
     /// Audio meter, near full scale.
@@ -292,8 +342,27 @@ pub struct Palette {
     pub text_faint: Hsla,
     /// Accent-colored text.
     pub accent_text: Hsla,
-    /// Slider and meter tracks.
+    /// Meter tracks.
     pub track: Hsla,
+    /// Sunken wells: slider rails, switch tracks, segmented controls.
+    pub well: Hsla,
+    /// Inner shade along the top of a well.
+    pub well_shade: Hsla,
+    /// Raised glass: secondary buttons and chips.
+    pub raised: Hsla,
+    /// Raised glass under the pointer.
+    pub raised_hover: Hsla,
+    /// Specular line a glass surface catches along its top edge.
+    pub specular: Hsla,
+    /// Start of the diagonal sheen across glass panels.
+    pub sheen: Hsla,
+    /// The window's 1 px outline.
+    pub edge: Hsla,
+    /// Knob of a switch that is off.
+    pub knob_off: Hsla,
+    /// The two coloured lights behind the glass, alpha scaled by the
+    /// light setting.
+    pub lights: [Hsla; 2],
     /// Theme-independent colors.
     pub shared: Shared,
 }
@@ -432,8 +501,33 @@ mod tests {
         }
         .palette();
         assert!(off.shared.glow.a.abs() < f32::EPSILON);
-        assert!(full.shared.glow.a > 0.6);
+        assert!(full.shared.glow.a > 0.5);
         assert!(full.shared.glow_radius > off.shared.glow_radius);
+        // The default glow is fixed and light: a faint halo, not a bloom.
+        let default = ThemeSettings::default().palette().shared;
+        assert!(default.glow.a < 0.15, "glow alpha {}", default.glow.a);
+        assert!(default.glow_radius <= tokens::px(8.0));
+    }
+
+    #[test]
+    fn light_scales_the_lights_and_reflections() {
+        for theme in ThemeKind::ALL {
+            let at = |light| {
+                ThemeSettings {
+                    theme,
+                    light: Percent::new(light),
+                    ..ThemeSettings::default()
+                }
+                .palette()
+            };
+            let (off, full) = (at(0), at(100));
+            assert!(off.lights.iter().all(|light| light.a.abs() < f32::EPSILON));
+            assert!(off.sheen.a.abs() < f32::EPSILON);
+            assert!(full.lights.iter().all(|light| light.a > 0.3));
+            assert!(full.specular.a > off.specular.a);
+            // A surface always keeps a faint rim, even with the lights off.
+            assert!(off.specular.a > 0.0);
+        }
     }
 
     #[test]

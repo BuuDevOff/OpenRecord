@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    div, img, prelude::*, App, Context, FocusHandle, FontWeight, Image, ImageFormat, Render,
-    SharedString, Window, WindowBackgroundAppearance,
+    div, img, prelude::*, App, BoxShadow, Context, Div, FocusHandle, FontWeight, Hsla, Image,
+    ImageFormat, Render, SharedString, Window, WindowBackgroundAppearance,
 };
 
 use super::{display, marketplace, production, settings};
@@ -56,6 +56,7 @@ pub struct Shell {
     pub(super) opacity_focus: FocusHandle,
     pub(super) glow_focus: FocusHandle,
     pub(super) blur_focus: FocusHandle,
+    pub(super) light_focus: FocusHandle,
     logo: Arc<Image>,
 }
 
@@ -77,6 +78,7 @@ impl Shell {
             opacity_focus: cx.focus_handle(),
             glow_focus: cx.focus_handle(),
             blur_focus: cx.focus_handle(),
+            light_focus: cx.focus_handle(),
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
         }
     }
@@ -188,15 +190,30 @@ impl Render for Shell {
             .child(div().flex_1())
             .child(tab_bar(&labels, active, &palette, &on_tab));
 
+        let [violet, indigo] = palette.lights;
         div()
+            .relative()
+            .overflow_hidden()
             .size_full()
             .flex()
             .flex_col()
             .bg(palette.window)
             .border_1()
-            .border_color(palette.shared.glow)
+            .border_color(palette.edge)
             .text_color(palette.text)
             .text_size(px(font_size::BODY))
+            // Two coloured lights behind the glass, under every panel. They
+            // are static, so they cost nothing between frames.
+            .child(
+                light(violet, 640.0, 420.0, 200.0)
+                    .top(px(-180.0))
+                    .left(px(-160.0)),
+            )
+            .child(
+                light(indigo, 720.0, 440.0, 220.0)
+                    .bottom(px(-220.0))
+                    .right(px(-180.0)),
+            )
             .child(header)
             .child(
                 div()
@@ -208,4 +225,17 @@ impl Render for Shell {
                     .child(content),
             )
     }
+}
+
+/// A soft coloured light: the blurred shadow of an ellipse that draws
+/// nothing itself. The caller positions it.
+fn light(color: Hsla, width: f32, height: f32, blur: f32) -> Div {
+    div()
+        .absolute()
+        .w(px(width))
+        .h(px(height))
+        .rounded_full()
+        .shadow(vec![
+            BoxShadow::new(px(0.0), px(0.0), color).blur_radius(px(blur))
+        ])
 }

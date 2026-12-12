@@ -6,7 +6,9 @@ use gpui::{
 };
 
 use super::shell::Shell;
-use crate::components::{glass_panel, section_header, segmented, slider, toggle, OnChange};
+use crate::components::{
+    glass_panel, rim, section_header, segmented, sheen, slider, toggle, OnChange,
+};
 use crate::theme::{BlurMaterial, Palette, ThemeKind, ThemeSettings};
 use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
 
@@ -46,7 +48,7 @@ pub fn render(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) -> 
         )
         .child(
             glass_panel(palette)
-                .child(section_header("THEME", None, palette))
+                .child(section_header("Theme", None, palette))
                 .child(cards),
         )
         .child(glass_section(shell, palette, cx))
@@ -60,6 +62,7 @@ fn glass_section(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) 
         settings.window_opacity = value;
     });
     let on_glow = Shell::settings_callback(cx, |settings, value| settings.glow = value);
+    let on_light = Shell::settings_callback(cx, |settings, value| settings.light = value);
     let on_blur = Shell::settings_callback(cx, |settings, value| settings.blur = value);
     let on_material: OnChange<usize> = Shell::settings_callback(cx, |settings, index: usize| {
         settings.material = BlurMaterial::ALL[index];
@@ -74,7 +77,7 @@ fn glass_section(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) 
         .unwrap_or_default();
 
     glass_panel(palette)
-        .child(section_header("GLASS", None, palette))
+        .child(section_header("Glass", None, palette))
         .child(setting_row(
             "Window opacity",
             "How much of the desktop shows through the window background.",
@@ -110,8 +113,21 @@ fn glass_section(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) 
             palette,
         ))
         .child(setting_row(
+            "Ambient light",
+            "Coloured light behind the glass and the reflections along its \
+             edges. 0 turns both off; a faint rim stays.",
+            slider(
+                "light",
+                settings.light,
+                &shell.light_focus,
+                palette,
+                &on_light,
+            ),
+            palette,
+        ))
+        .child(setting_row(
             "Glow intensity",
-            "Violet glow on active elements and the window edge.",
+            "Violet halo around active controls. Light and steady by default.",
             slider("glow", settings.glow, &shell.glow_focus, palette, &on_glow),
             palette,
         ))
@@ -167,43 +183,47 @@ fn theme_card(kind: ThemeKind, current: ThemeSettings, palette: &Palette) -> gpu
     }
     .palette();
     let selected = current.theme == kind;
-    let swatch = div()
-        .w(px(220.0))
-        .h(px(110.0))
-        .p(px(spacing::S))
-        .rounded(px(radius::MD))
-        .bg(linear_gradient(
-            135.0,
-            linear_color_stop(with_alpha(0x0022_C1EE, 1.0), 0.0),
-            linear_color_stop(with_alpha(tokens::VIOLET_600, 1.0), 1.0),
-        ))
-        .child(
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .gap(px(spacing::XS))
-                .p(px(spacing::S))
-                .rounded(px(radius::SM))
-                .bg(preview.window)
-                .border_1()
-                .border_color(preview.border)
-                .child(div().h(px(8.0)).w(px(90.0)).rounded_full().bg(preview.text))
-                .child(
-                    div()
-                        .h(px(8.0))
-                        .w(px(130.0))
-                        .rounded_full()
-                        .bg(preview.text_muted),
-                )
-                .child(
-                    div()
-                        .h(px(14.0))
-                        .w(px(60.0))
-                        .rounded(px(radius::SM))
-                        .bg(preview.shared.accent),
-                ),
-        );
+    let swatch =
+        div()
+            .w(px(220.0))
+            .h(px(110.0))
+            .p(px(spacing::S))
+            .rounded(px(radius::MD))
+            .bg(linear_gradient(
+                135.0,
+                linear_color_stop(with_alpha(tokens::INDIGO_600, 1.0), 0.0),
+                linear_color_stop(with_alpha(tokens::VIOLET_400, 1.0), 1.0),
+            ))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .p(px(spacing::S))
+                    .rounded(px(radius::SM))
+                    .bg(preview.window)
+                    .border_1()
+                    .border_color(preview.border)
+                    .shadow(vec![rim(preview.specular)])
+                    .child(sheen(preview.sheen, radius::SM))
+                    .child(div().h(px(8.0)).w(px(90.0)).rounded_full().bg(preview.text))
+                    .child(
+                        div()
+                            .h(px(8.0))
+                            .w(px(130.0))
+                            .rounded_full()
+                            .bg(preview.text_muted),
+                    )
+                    .child(div().h(px(14.0)).w(px(60.0)).rounded(px(radius::SM)).bg(
+                        linear_gradient(
+                            180.0,
+                            linear_color_stop(preview.shared.accent_top, 0.0),
+                            linear_color_stop(preview.shared.accent_bottom, 1.0),
+                        ),
+                    )),
+            );
     let card = div()
         .id(ElementId::from(("theme", kind.index())))
         .flex()

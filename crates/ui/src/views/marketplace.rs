@@ -46,7 +46,7 @@ pub fn render(palette: &Palette) -> AnyElement {
         .child(
             glass_panel(palette)
                 .max_w(px(640.0))
-                .child(section_header("NOT IMPLEMENTED YET", None, palette))
+                .child(section_header("Not implemented yet", None, palette))
                 .child(div().text_color(palette.text_muted).child(
                     "Browsing, installing and updating plugins needs the plugin host, \
                      signed packages and a trusted registry (TASK.md section 12). \

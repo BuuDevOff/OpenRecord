@@ -10,7 +10,7 @@ mod tab_bar;
 mod toggle;
 
 pub use button::{button, ButtonKind};
-pub use panel::{glass_panel, section_header};
+pub use panel::{glass_panel, rim, section_header, sheen};
 pub use segmented::segmented;
 pub use slider::slider;
 pub use tab_bar::tab_bar;

@@ -62,12 +62,12 @@ fn left_sidebar(palette: &Palette) -> Div {
         "Music",
     ];
     let mut scene_panel =
-        glass_panel(palette).child(section_header("SCENES", Some(SAMPLE.into()), palette));
+        glass_panel(palette).child(section_header("Scenes", Some(SAMPLE.into()), palette));
     for (index, scene) in scenes.iter().enumerate() {
         scene_panel = scene_panel.child(list_row(scene, index == 0, palette));
     }
     let mut source_panel = glass_panel(palette).flex_1().child(section_header(
-        "SOURCES",
+        "Sources",
         Some(SAMPLE.into()),
         palette,
     ));
@@ -125,7 +125,7 @@ fn preview(palette: &Palette) -> Div {
     glass_panel(palette)
         .flex_1()
         .child(section_header(
-            "PREVIEW",
+            "Preview",
             Some("PC + Mobile canvases".into()),
             palette,
         ))
@@ -158,7 +158,7 @@ fn status_dot(color: gpui::Hsla) -> Div {
 
 fn right_sidebar(palette: &Palette) -> Div {
     let mut destinations =
-        glass_panel(palette).child(section_header("DESTINATIONS", Some(SAMPLE.into()), palette));
+        glass_panel(palette).child(section_header("Destinations", Some(SAMPLE.into()), palette));
     for (index, name) in ["Twitch", "YouTube", "Kick", "TikTok"].iter().enumerate() {
         destinations = destinations.child(
             div()
@@ -184,7 +184,7 @@ fn right_sidebar(palette: &Palette) -> Div {
         ("Kick", "ghost", "gg"),
     ];
     let mut chat = glass_panel(palette).flex_1().child(section_header(
-        "CHAT GLOBAL",
+        "Global chat",
         Some(SAMPLE.into()),
         palette,
     ));
@@ -310,7 +310,7 @@ fn mixer(palette: &Palette) -> Div {
     }
     glass_panel(palette)
         .child(section_header(
-            "AUDIO MIXER",
+            "Audio mixer",
             Some("Placeholder · no audio engine yet".into()),
             palette,
         ))

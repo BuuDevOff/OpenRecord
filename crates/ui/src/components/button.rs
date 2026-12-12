@@ -1,16 +1,23 @@
 //! Buttons.
 
-use gpui::{div, prelude::*, BoxShadow, Div, ElementId, FontWeight, SharedString, Stateful};
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, BoxShadow, Div, ElementId, FontWeight,
+    SharedString, Stateful,
+};
 
+use super::panel::rim;
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
+
+/// Button height, in logical pixels.
+const HEIGHT: f32 = 34.0;
 
 /// Visual weight of a button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonKind {
-    /// Violet, glowing: the main action of a view.
+    /// Lit violet glass: the main action of a view.
     Primary,
-    /// Dense glass.
+    /// Raised clear glass.
     Secondary,
 }
 
@@ -23,40 +30,55 @@ pub fn button(
     disabled: bool,
     palette: &Palette,
 ) -> Stateful<Div> {
+    let shared = palette.shared;
     let base = div()
         .id(id)
         .flex()
+        .flex_none()
         .items_center()
         .justify_center()
         .gap(px(spacing::XS))
-        .h(px(32.0))
+        .h(px(HEIGHT))
         .px(px(spacing::L))
         .rounded(px(radius::MD))
+        .border_1()
         .text_size(px(font_size::BODY))
         .font_weight(FontWeight::MEDIUM)
         .child(label.into());
 
     let styled = match kind {
         ButtonKind::Primary => {
-            let hover = palette.shared.accent_hover;
+            let lit = linear_gradient(
+                180.0,
+                linear_color_stop(shared.accent_hover, 0.0),
+                linear_color_stop(shared.accent, 1.0),
+            );
             let styled = base
-                .bg(palette.shared.accent)
-                .text_color(palette.shared.on_accent)
-                .shadow(vec![BoxShadow::new(px(0.0), px(0.0), palette.shared.glow)
-                    .blur_radius(palette.shared.glow_radius)]);
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(shared.accent_top, 0.0),
+                    linear_color_stop(shared.accent_bottom, 1.0),
+                ))
+                .border_color(shared.accent_edge)
+                .text_color(shared.on_accent)
+                .shadow(vec![
+                    BoxShadow::new(px(0.0), px(1.0), shared.accent_rim).inset(),
+                    BoxShadow::new(px(0.0), px(1.0), shared.drop).blur_radius(px(2.0)),
+                    BoxShadow::new(px(0.0), px(0.0), shared.glow).blur_radius(shared.glow_radius),
+                ]);
             if disabled {
                 styled
             } else {
-                styled.hover(move |style| style.bg(hover))
+                styled.hover(move |style| style.bg(lit))
             }
         }
         ButtonKind::Secondary => {
-            let hover = palette.panel;
+            let hover = palette.raised_hover;
             let styled = base
-                .bg(palette.panel_strong)
-                .border_1()
+                .bg(palette.raised)
                 .border_color(palette.border)
-                .text_color(palette.text);
+                .text_color(palette.text)
+                .shadow(vec![rim(palette.specular)]);
             if disabled {
                 styled
             } else {

@@ -9,6 +9,10 @@ use gpui::{Hsla, Pixels};
 
 /// Brand accent, from the logo.
 pub const VIOLET_600: u32 = 0x007C_3AED;
+/// Upper stop of accent gradients.
+pub const VIOLET_500: u32 = 0x008B_5CF6;
+/// Lower stop of accent gradients.
+pub const VIOLET_700: u32 = 0x006D_28D9;
 /// Lighter accent, used for hover and the end of accent gradients.
 pub const VIOLET_400: u32 = 0x00A7_8BFA;
 /// Pale accent for text on dark glass.
@@ -46,6 +50,16 @@ pub const SLATE_400: u32 = 0x006E_6884;
 
 /// Plain white, for borders and text on the accent.
 pub const WHITE: u32 = 0x00FF_FFFF;
+/// Plain black, for drop shadows and the shade inside sunken tracks.
+pub const BLACK: u32 = 0x0000_0000;
+/// Lower stop of the pearl knobs on sliders and switches.
+pub const PEARL_300: u32 = 0x00E2_DEEE;
+/// Knob of a switch that is off, on dark glass.
+pub const PEARL_500: u32 = 0x00A9_A6B8;
+/// Cool blue-violet of the second ambient light.
+pub const INDIGO_600: u32 = 0x004F_46E5;
+/// Soft pink-violet of the second ambient light on light glass.
+pub const ORCHID_300: u32 = 0x00E9_A8F5;
 /// Functional colors for audio meters. Red is a signal, not a brand
 /// color (`docs/design/visual-direction.md`).
 pub const METER_OK: u32 = 0x0034_D399;

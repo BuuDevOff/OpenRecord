@@ -29,7 +29,8 @@ it must follow it or record why it cannot.
 | Window opacity | 0–100 % | alpha of the window background tint |
 | Background blur | 0–100 % | 0: crisp see-through; above 0: the system blur plus a frost veil that thickens with the value |
 | Blur material | Acrylic, Mica | what the system blurs: the windows behind (Acrylic) or the wallpaper only (Mica, Windows 11) |
-| Glow intensity | 0–100 % | the violet glow on active elements and the window edge |
+| Ambient light | 0–100 %, default 50 % | two coloured lights behind the glass, and the specular rim and sheen on glass surfaces |
+| Glow intensity | 0–100 %, default 20 % | the violet halo around active controls; light and steady by default |
 | Opaque fallback | on / off | used when transparency is unavailable or disabled |
 
 ## What each platform allows
@@ -54,13 +55,44 @@ cannot set its radius.
   behind windows, many do not. Where blur is unavailable the setting is
   disabled and explained; transparency without blur still works where
   the compositor supports alpha.
-- **Glow** is drawn by Open Record itself, so its intensity is fully
-  adjustable everywhere.
+- **Glow and ambient light** are drawn by Open Record itself, so they are
+  fully adjustable everywhere.
 
 A continuous blur radius would require Open Record to capture and blur
 the desktop behind its own window, which costs GPU time and conflicts
 with the capture pipeline. It is out of scope unless the owner asks for
 it explicitly.
+
+## Glass surfaces and controls
+
+Added on 2026-12-12 after the owner asked for glassmorphism with small
+reflections and glows, lit by the light behind the glass, and for new
+sliders, switches and buttons.
+
+- **Light behind the glass.** Two soft coloured lights (violet at the top
+  left, indigo at the bottom right; violet and orchid in Light Glass) sit
+  under every panel and show through its translucency. Each is the
+  blurred shadow of an ellipse, one GPU quad. They are **static**: no
+  animation and no pointer tracking, so the window does not redraw
+  between interactions while a recording or a stream runs.
+- **Reflections.** Every glass surface catches a 1 px specular line along
+  its top edge (an inset shadow, so it follows the rounded corners) and a
+  faint diagonal sheen from the upper left. Both scale with Ambient
+  light; a faint rim stays at 0.
+- **What this is not.** GPUI 0.3 cannot run custom shaders or sample the
+  desktop behind the window, so the lights and reflections do not react
+  to what is actually behind the window. Only the system blur does. The
+  effect is drawn, not computed from the backdrop.
+- **Controls.** Sliders have one continuous sunken rail, a fill lit from
+  deep to light violet, a pearl thumb with a violet core, a fixed-width
+  readout and a visible focus ring. Switches have a sunken track and a
+  pearl knob 3 px from every edge; when on, the track fills with lit
+  violet glass. Segmented controls are a sunken well whose corners are
+  concentric with the raised selected option. Primary buttons are lit
+  violet glass with a specular top edge; secondary buttons are raised
+  clear glass. Labels keep one weight in every state, so selecting never
+  shifts the layout.
+- **Type.** Panel titles are in sentence case, not capitals.
 
 ## Accessibility
 

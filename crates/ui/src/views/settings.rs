@@ -28,7 +28,7 @@ const CATEGORIES: [(&str, &str); 12] = [
 /// Render the Settings tab.
 pub fn render(palette: &Palette) -> AnyElement {
     let mut list = glass_panel(palette).w(px(560.0)).child(section_header(
-        "CATEGORIES",
+        "Categories",
         Some("Not implemented yet".into()),
         palette,
     ));

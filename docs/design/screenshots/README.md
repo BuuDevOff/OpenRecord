@@ -9,6 +9,12 @@ Higgsfield mockups were only references for the visual direction.
 
 Nothing here shows Linux or macOS. Those platforms have not been run.
 
+**These images predate the graphite palette, the blur slider and the
+redesigned glass controls of 2026-12-12** (commits `41d993f`, `f2bae4d`
+and the controls commit after them). They show the earlier near-black
+violet palette and the previous blur levels and controls. New captures
+are pending.
+
 ## Window content only
 
 Captured with `PrintWindow` (`PW_RENDERFULLCONTENT`), which renders only
