@@ -111,7 +111,7 @@ At the default 1440×900 window, inside the shell's 16 px padding, with
 | Left rail | 232 px | Scenes (content height), Sources (the rest) |
 | Centre | flexible | Preview stage (all remaining height), mixer dock below it |
 | Right rail | 296 px | Channels, plus at most one drawer below them |
-| Transport bar | full width, 58 px | output controls, status line, resource readout, chat toggle |
+| Transport bar | full width, 60 px | output controls, status line, resource readout, chat toggle |
 
 Surfaces dock in the right rail instead of floating, so nothing ever
 covers the program preview. The PC 16:9 and Mobile 9:16 canvases sit side
@@ -120,13 +120,20 @@ comes from `container_query`); each is a sunken well labelled in its
 corner. They show no resolution or frame rate: no canvas configuration
 exists yet.
 
+Every panel header is a 28 px row: the title (12 px), optional metadata
+(11 px) and quiet buttons share a 20 px line box, so they sit on one
+baseline. GPUI's default line box for 12 px text is 19 px, which centres
+on a half pixel and put 12 px text 1 px above 11 px text on the same row.
+An empty panel shows its empty state directly under its header, the chat
+drawer included.
+
 ### Always visible and on demand
 
 | Always visible | On demand |
 |---|---|
 | Preview stage | Chat drawer |
 | Scenes and sources | Performance panel (detailed figures) |
-| Channels with a go-live switch and status per channel | Mixer body (the dock collapses to its 52 px header) |
+| Channels with a go-live switch and status per channel | Mixer body (the dock collapses to a 54 px bar holding its header) |
 | Mixer dock, expanded or collapsed | Live and recording timers, and a Dropped chip in the readout, while live or recording (designed, not built: no such state exists yet) |
 | Transport bar | Source properties in the right dock (designed, not built: there is no source selection yet) |
 
@@ -150,8 +157,10 @@ focus whenever it is shown without holding it.
 The panel lists the user's destinations in their order: platform badge
 (a neutral "?" tile for a platform missing from the catalog), channel
 name, a status line ("Offline · platform · protocol") and a go-live
-switch. A switch on means the channel goes live with the next stream; a
-channel switched on gets a faint accent rim. The status reads Offline
+switch. Rows are 44 px tall and 4 px apart, so two channels switched on
+keep their rims apart. A switch on means the channel goes live with the
+next stream; a channel switched on gets a faint accent rim. The status
+reads Offline
 until a streaming service reports connection states. Production never
 shows an ingest URL or anything from the credential store.
 
@@ -168,6 +177,8 @@ says "Live, recording, replay and screenshots are not wired yet." and,
 while the pointer is over a control, that control's own reason or
 shortcut. The same text is the control's accessible description. There
 is no tooltip component yet (`TASK.md` 11.3b); visible text comes first.
+Every fixed text of the status line fits it at 1280×720 (289 px there):
+58 characters at most, which a unit test checks.
 
 ### Status tones
 
@@ -188,8 +199,13 @@ Red stays a signal for failures, as everywhere else.
   "12.0 GiB of 64.0 GiB".
 - Anything not measured is a dash. Nothing is estimated.
 - The compact readout (CPU, GPU, RAM, VRAM of Open Record) gives each
-  value a fixed-width, right-aligned slot in tabular digits, so changing
-  digits never move the bar.
+  value a fixed-width slot in tabular digits, so changing digits never
+  move the bar: 36 px for a percentage and 56 px for memory (the widest
+  strings, "100 %" and "1023 MiB", measure 29 and 46 px in Segoe UI). The
+  value starts its slot, next to its own label; right-aligned, a dash sat
+  closer to the next label than to its own.
+- In the performance panel, the Output section carries a "Not wired yet"
+  pill until the stream and recording pipeline reports figures.
 
 The figures are sampled about once a second, only while the Production
 tab is shown and the window is not minimised. On Windows a window fully
