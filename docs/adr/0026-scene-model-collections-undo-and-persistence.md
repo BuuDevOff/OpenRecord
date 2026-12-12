@@ -691,9 +691,10 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     directory.
   - `write_new` never replaces a file.
 - `cargo test -p openrecord-ui`: 198 tests, one new for the in-memory
-  `SceneServices`. With the rail: 232 tests, and 233 after the review
+  `SceneServices`. With the rail: 232 tests, and 234 after the review
   added the save scheduling test (a change after a failed save, with a
-  failing repository behind a real service). The 30 rail tests cover the
+  failing repository behind a real service) and the sentence shown
+  when a file dialog does not open. The 30 rail tests cover the
   rows and captions, the selection, drops and Alt+arrow steps against
   the real service, group and ungroup rules, nest choices with cycles
   blocked, the removal questions (a group's members counted, the
@@ -790,7 +791,10 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
   heard with Narrator, VoiceOver or Orca.
 - Native file dialogs were not opened; import and export are covered by
   the storage and service tests, and the rail's import and export code
-  was not run.
+  was not run. A dialog that fails to open (GPUI returns an error, as it
+  may on Linux without a desktop portal) shows "Could not import scenes:
+  the system file dialog did not open." instead of nothing; that path
+  was not run either.
 - A failed debounced save shown in the rail (the failing repository is
   covered by the service tests).
 - Two processes writing the same file (the last writer wins, as for the

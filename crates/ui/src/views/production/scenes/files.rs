@@ -31,8 +31,15 @@ impl ScenesRail {
             prompt: Some("Import".into()),
         });
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = picked.await else {
-                return;
+            let paths = match picked.await {
+                Ok(Ok(Some(paths))) => paths,
+                // Cancelled, or the dialog went away with the window.
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(_)) => {
+                    this.update(cx, |rail, cx| rail.dialog_failed("import", cx))
+                        .ok();
+                    return;
+                }
             };
             let Some(path) = paths.into_iter().next() else {
                 return;
@@ -82,8 +89,14 @@ impl ScenesRail {
         let picked = cx.prompt_for_new_path(&directory, Some(EXPORT_NAME));
         let document = self.service().document();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(path))) = picked.await else {
-                return;
+            let path = match picked.await {
+                Ok(Ok(Some(path))) => path,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(_)) => {
+                    this.update(cx, |rail, cx| rail.dialog_failed("export", cx))
+                        .ok();
+                    return;
+                }
             };
             let written = cx
                 .background_executor()
@@ -106,6 +119,19 @@ impl ScenesRail {
         })
         .detach();
     }
+
+    /// The system file dialog could not be shown (on Linux, a missing
+    /// desktop portal, say). Its error is not repeated: it may hold a
+    /// path.
+    fn dialog_failed(&mut self, verb: &str, cx: &mut Context<'_, Self>) {
+        self.notice = Some((Pane::Scenes, dialog_failure(verb).into()));
+        cx.notify();
+    }
+}
+
+/// What the rail says when the file dialog for `verb` could not be shown.
+fn dialog_failure(verb: &str) -> String {
+    format!("Could not {verb} scenes: the system file dialog did not open.")
 }
 
 #[cfg(test)]
@@ -119,5 +145,13 @@ mod tests {
             "the file is not JSON"
         );
         assert_eq!(plain_error("operation cancelled"), "operation cancelled");
+    }
+
+    #[test]
+    fn a_dialog_that_did_not_open_is_said_plainly() {
+        assert_eq!(
+            dialog_failure("import"),
+            "Could not import scenes: the system file dialog did not open."
+        );
     }
 }
