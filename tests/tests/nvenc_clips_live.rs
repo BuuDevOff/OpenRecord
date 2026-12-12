@@ -11,7 +11,8 @@
 //! Runs only where an NVIDIA GPU with NVENC is present, and prints
 //! SKIPPED elsewhere. `write_fixtures` (ignored; run it by name) writes the
 //! committed 10-frame clips that `hw_codec_fixtures` checks on every
-//! platform.
+//! platform. `cbr_spends_the_configured_bitrate_on_noise` checks that the
+//! rate control reaches the driver: on noise, CBR spends what it is given.
 
 #![cfg(windows)]
 
@@ -305,6 +306,102 @@ fn clips_decode_to_the_pictures_that_went_in() {
         );
         assert!(keyframes >= 2, "a keyframe every 30 frames");
         check_decoded(&path, codec, size, FRAMES);
+    }
+}
+
+/// A BGRA frame of pseudo-random noise, different for every `index`:
+/// content no bit budget can describe fully, so a CBR encoder spends all
+/// of it.
+fn noise(width: u32, height: u32, index: i64) -> VideoFrame {
+    let mut state =
+        0x9E37_79B9_7F4A_7C15_u64 ^ index.unsigned_abs().wrapping_mul(0xD6E8_FEB8_6659_FD93);
+    let mut data = Vec::with_capacity(width as usize * height as usize * 4);
+    for _ in 0..width * height {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let [b, g, r, ..] = state.to_le_bytes();
+        data.extend_from_slice(&[b, g, r, 255]);
+    }
+    VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width,
+        height,
+        stride: width * 4,
+        data: Arc::from(data.into_boxed_slice()),
+        color_space: ColorSpace::SRGB,
+        pts: RATE.pts(index),
+    }
+}
+
+/// Frames and buffer of the CBR check: 6 s at 30 fps, a 250 ms buffer.
+const CBR_FRAMES: i64 = 180;
+const CBR_BUFFER_MS: u32 = 250;
+
+/// Bitrate NVENC achieves on noise with CBR at `kbps`, in kb/s.
+fn achieved_kbps(
+    device: &Arc<D3d11Device>,
+    backend: &NvencBackend,
+    codec: VideoCodec,
+    kbps: u32,
+) -> f64 {
+    const SIZE: (u32, u32) = (640, 360);
+    const COUNT: i64 = CBR_FRAMES;
+    let mut compositor = D3d11Compositor::new(
+        Arc::clone(device),
+        CanvasFormat {
+            width: SIZE.0,
+            height: SIZE.1,
+            pixel_format: PixelFormat::Nv12,
+            color_space: ColorSpace::BT709_SDR,
+        },
+    )
+    .unwrap();
+    let mut config = encoder_config(codec, SIZE, 0);
+    config.rate_control = RateControlMode::ConstantBitrate {
+        bitrate_kbps: kbps,
+        buffer_ms: CBR_BUFFER_MS,
+    };
+    let mut encoder =
+        block_on(backend.open_video_encoder(&BackendId::new(NVENC_BACKEND_ID), config)).unwrap();
+    let mut packets = Vec::new();
+    for index in 0..COUNT {
+        let frame = compositor.convert(&noise(SIZE.0, SIZE.1, index)).unwrap();
+        encoder.feed(&frame).unwrap();
+        encoder.drain(&mut packets).unwrap();
+    }
+    encoder.flush(&mut packets).unwrap();
+    let bits: usize = packets.iter().map(|packet| packet.data.len() * 8).sum();
+    let seconds = f64::from(u32::try_from(COUNT).unwrap()) / f64::from(RATE.num);
+    f64::from(u32::try_from(bits).unwrap()) / seconds / 1000.0
+}
+
+#[test]
+fn cbr_spends_the_configured_bitrate_on_noise() {
+    let Some((device, backend)) = nvenc() else {
+        return;
+    };
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        let low = achieved_kbps(&device, &backend, codec, 1_000);
+        let high = achieved_kbps(&device, &backend, codec, 4_000);
+        println!("{codec:?} CBR on noise: 1000 kb/s gives {low:.0}, 4000 kb/s gives {high:.0}");
+        // CBR keeps the bits sent within one buffer of target x duration
+        // (the HRD model), so over 6 s with a 250 ms buffer the average
+        // may differ from the target by 250/6000 of it, plus the last
+        // frame's bits, which the buffer has not yet drained.
+        let seconds = f64::from(u32::try_from(CBR_FRAMES).unwrap()) / f64::from(RATE.num);
+        let slack = (f64::from(CBR_BUFFER_MS) / 1000.0 + 1.0 / f64::from(RATE.num)) / seconds;
+        for (target, achieved) in [(1_000.0, low), (4_000.0, high)] {
+            assert!(
+                ((1.0 - slack) * target..=(1.0 + slack) * target).contains(&achieved),
+                "{codec:?}: {achieved:.0} kb/s for a {target} kb/s target (allowed {:.1} %)",
+                slack * 100.0
+            );
+        }
+        assert!(
+            high / low > 3.0,
+            "{codec:?}: the bitrate follows the setting"
+        );
     }
 }
 
