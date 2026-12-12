@@ -45,8 +45,10 @@ pub struct CredentialKey {
     pub kind: CredentialKind,
 }
 
-/// A secret value. Its `Debug` output is redacted and its memory is
-/// overwritten when it is dropped.
+/// A secret value. Its `Debug` output is redacted. When it is dropped its
+/// bytes are overwritten on a best-effort basis: the compiler may elide
+/// the writes, and copies made by `clone` or by the allocator when the
+/// string grew are not covered.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
