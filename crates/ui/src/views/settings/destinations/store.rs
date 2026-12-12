@@ -143,6 +143,11 @@ pub(in crate::views::settings) fn add(
 ///
 /// The destination is read again first, so what `change` leaves alone
 /// (whether it is enabled, changed meanwhile in Production) is kept.
+///
+/// The key is stored before the destination. If the destination then
+/// cannot be saved, the new key stays in place of the old one, which is
+/// not kept anywhere to restore: the destination keeps its old settings
+/// with the new key, and the error says the save failed.
 pub(in crate::views::settings) fn edit(
     ports: Ports<'_>,
     id: DestinationId,
@@ -500,6 +505,32 @@ mod tests {
         edit(recorder.ports(), id, |_| {}, Some(Secret::new(MARKER))).unwrap();
         let loaded = recorder.credentials.load(key(3, CredentialKind::StreamKey));
         assert_eq!(loaded.unwrap().unwrap().expose(), MARKER);
+    }
+
+    #[test]
+    fn an_edit_that_cannot_save_the_destination_keeps_the_new_key() {
+        let recorder = Recorder {
+            fail_upsert: true,
+            ..Recorder::default()
+        };
+        let id = DestinationId::from_raw(3);
+        recorder.destinations.upsert(sample(id, "old")).unwrap();
+        recorder
+            .credentials
+            .store(key(3, CredentialKind::StreamKey), &Secret::new("first"))
+            .unwrap();
+        let error = edit(
+            recorder.ports(),
+            id,
+            |destination| destination.channel = "new".to_owned(),
+            Some(Secret::new(MARKER)),
+        )
+        .unwrap_err();
+        assert!(matches!(error, StoreError::Port(_)));
+        assert_eq!(recorder.calls(), ["store 3 StreamKey", "upsert 3"]);
+        let loaded = recorder.credentials.load(key(3, CredentialKind::StreamKey));
+        assert_eq!(loaded.unwrap().unwrap().expose(), MARKER);
+        assert_eq!(recorder.destinations.list().unwrap()[0].channel, "old");
     }
 
     #[test]
