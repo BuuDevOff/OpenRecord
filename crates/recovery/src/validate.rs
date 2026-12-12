@@ -6,7 +6,9 @@
 //! the same fragments, samples and durations per track as the recording
 //! up to that boundary, and it equals the recording's first bytes byte for
 //! byte. A recording kept as it is ("in place") passes when it is whole
-//! and holds what its scan found.
+//! and holds what its scan found. Either is refused when the recording or
+//! its journal no longer has the length and modification time its scan
+//! saw.
 //!
 //! A passing validation is recorded in memory with the lengths and
 //! modification times of the recording, its journal and the checked file.
@@ -217,8 +219,10 @@ fn ends_with_a_fragment(walk: &Walk) -> bool {
 }
 
 /// Check `checked`, a repaired copy of `session` or the recording itself.
-/// A passing validation is recorded in `registry`; any other replaces an
-/// earlier one of the same recording.
+/// Refused when the recording or its journal changed since the scan of
+/// `session`. A passing validation is recorded in `registry`; any other,
+/// and a refusal for such a change, replaces an earlier one of the same
+/// recording.
 pub(crate) fn validate(
     limits: &WalkLimits,
     registry: &Registry,
@@ -253,7 +257,8 @@ pub(crate) fn validate(
         }
     }
     cancelled(cancel)?;
-    let journal = fingerprint_at(&journal_path_for(&session.media))?;
+    let journal_path = journal_path_for(&session.media);
+    let journal = fingerprint_at(&journal_path)?;
     // The copy first: the walk of the recording keeps the boundary at the
     // copy's length.
     let copy = if in_place {
@@ -264,6 +269,25 @@ pub(crate) fn validate(
     let copy_len = copy.as_ref().map(|(_, fingerprint, _)| fingerprint.len);
     let (mut original, media, original_walk) =
         open_and_walk(&session.media, limits, copy_len.as_slice())?;
+    // The recording and its journal must still be as the scan saw them:
+    // the session's status, and the journal version it was read with, come
+    // from them. A recording that grew since would otherwise validate an
+    // older, shorter copy, and a discard would then remove the longer
+    // recording; a journal replaced since (by a newer version's, say)
+    // would be removed unread.
+    let changed = if Some(media) != session.fingerprints.media {
+        Some(&session.media)
+    } else if journal != session.fingerprints.journal {
+        Some(&journal_path)
+    } else {
+        None
+    };
+    if let Some(path) = changed {
+        registry.with(|validated| validated.remove(&session.media));
+        return Err(RecoveryError::ChangedSinceScan {
+            name: display_name(path),
+        });
+    }
     let mut validation = Validation {
         media: session.media.clone(),
         output: checked.to_path_buf(),

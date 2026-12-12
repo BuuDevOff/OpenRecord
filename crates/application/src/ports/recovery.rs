@@ -834,10 +834,10 @@ pub enum RecoveryError {
         /// The recording's name.
         name: String,
     },
-    /// The recording no longer holds what the scan found.
+    /// The recording, or its journal, changed since the scan.
     #[error("\"{name}\" changed since it was checked; scan the folder again")]
     ChangedSinceScan {
-        /// The recording's name.
+        /// The name of the file that changed.
         name: String,
     },
     /// Not enough free space for the copy and the safety margin.
@@ -955,8 +955,11 @@ pub trait RecoveryPort: Send + Sync {
     /// where a fragment of the recording ends, hold the same fragments,
     /// samples and durations per track, and equal the recording's first
     /// bytes. Pass the recording itself as `output` to check that a whole
-    /// recording can be kept as it is. Only reads. A passing validation is
-    /// remembered by this instance, for [`RecoveryPort::discard`].
+    /// recording can be kept as it is. Refused with
+    /// [`RecoveryError::ChangedSinceScan`] when the recording or its journal
+    /// changed since the scan of `session`. Only reads. A passing
+    /// validation is remembered by this instance, for
+    /// [`RecoveryPort::discard`].
     fn validate(
         &self,
         session: &SessionScan,

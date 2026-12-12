@@ -696,6 +696,109 @@ fn discard_is_refused_when_a_file_changed_or_changed_recently() {
 }
 
 #[test]
+fn a_recording_or_journal_changed_since_the_scan_is_not_validated() {
+    let recovery = recovery();
+    let recording = clip("clip.mp4", End::Finalized);
+    let at = |checkpoint: usize| {
+        usize::try_from(recording.checkpoints[checkpoint].bytes_written).unwrap() + 20
+    };
+    let (_canceller, cancel) = token();
+
+    // Scanned and repaired cut in fragment 7; then written further, as a
+    // recording another process was still writing would be. Without the
+    // check, the copy of 6 fragments validated (as "partial") and a
+    // discard removed the recording of 12.
+    let dir = fresh_dir("validate_grown_since_scan");
+    write_cut(&dir, "clip.mp4", &recording, at(6));
+    let found = scan_with(&recovery, &dir);
+    let stale = session(&found, "clip.mp4").clone();
+    let output = recovery
+        .repair(&stale, RepairExtent::AllComplete, &cancel)
+        .unwrap();
+    write_cut(&dir, "clip.mp4", &recording, at(12));
+    let before = snapshot(&dir);
+    for checked in [&output.output, &stale.media] {
+        assert_eq!(
+            recovery.validate(&stale, checked, &cancel),
+            Err(RecoveryError::ChangedSinceScan {
+                name: "clip.mp4".into()
+            })
+        );
+    }
+    assert_same(&before, &snapshot(&dir));
+    // A fresh scan sees the longer recording: the old copy now checks as
+    // part of it only.
+    let found = scan_with(&recovery, &dir);
+    let fresh = session(&found, "clip.mp4");
+    let validation = recovery.validate(fresh, &output.output, &cancel).unwrap();
+    assert!(validation.passed && !validation.complete, "{validation}");
+
+    // The journal replaced after the scan by one of a newer version, or a
+    // journal that appeared after the scan of a recording without one.
+    for (test, journal_at_scan) in [
+        ("validate_newer_journal", true),
+        ("validate_new_journal", false),
+    ] {
+        let dir = fresh_dir(test);
+        if journal_at_scan {
+            write_cut(&dir, "clip.mp4", &recording, at(6));
+        } else {
+            fs::write(dir.join("clip.mp4"), &recording.media[..at(6)]).unwrap();
+        }
+        let found = scan_with(&recovery, &dir);
+        let session = session(&found, "clip.mp4").clone();
+        assert_eq!(session.status, SessionStatus::Recoverable, "{test}");
+        let output = recovery
+            .repair(&session, RepairExtent::AllComplete, &cancel)
+            .unwrap();
+        fs::write(dir.join("clip.mp4.orjournal"), raw_header(2, "clip.mp4")).unwrap();
+        let before = snapshot(&dir);
+        assert_eq!(
+            recovery.validate(&session, &output.output, &cancel),
+            Err(RecoveryError::ChangedSinceScan {
+                name: "clip.mp4.orjournal".into()
+            }),
+            "{test}"
+        );
+        assert_same(&before, &snapshot(&dir));
+        let found = scan_with(&recovery, &dir);
+        assert_eq!(
+            session_status(&found, "clip.mp4"),
+            SessionStatus::NewerVersion { version: 2 },
+            "{test}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_validation_withdraws_an_earlier_passing_one() {
+    let recovery = recovery();
+    let repaired = repair_cut("validate_withdrawn", &recovery);
+    let media = repaired.dir.join("clip.mp4");
+    // Same content, another modification time: the scan no longer holds.
+    touch(&media, 3_600);
+    let (_canceller, cancel) = token();
+    assert_eq!(
+        recovery.validate(&repaired.session, &repaired.validation.output, &cancel),
+        Err(RecoveryError::ChangedSinceScan {
+            name: "clip.mp4".into()
+        })
+    );
+    let before = snapshot(&repaired.dir);
+    assert_eq!(
+        recovery.discard(&repaired.session, &repaired.validation),
+        Err(RecoveryError::NotValidated {
+            name: "clip.mp4".into()
+        })
+    );
+    assert_same(&before, &snapshot(&repaired.dir));
+}
+
+fn session_status(scan: &RecoveryScan, name: &str) -> SessionStatus {
+    session(scan, name).status
+}
+
+#[test]
 fn a_discard_removes_the_journal_then_the_recording_and_keeps_the_copy() {
     let recovery = recovery();
     let repaired = repair_cut("discard_done", &recovery);
