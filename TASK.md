@@ -204,7 +204,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 9. Multistream and accounts
 - [ ] Implement destination registry for Twitch, YouTube, TikTok, Instagram, Kick and custom endpoints; add provider capability matrix and eligibility restrictions.
-  - [x] 9.1a Platform catalog: 23 platforms plus a custom server, every field taken from official pages read 2026-12-12, with ingest endpoints, auth method, limits, orientation and restrictions (ADR-0014). Evidence: catalog invariant tests, 21 entries re-read against their official pages in review. Brand marks from Simple Icons (CC0) for 15 of them in the UI badges.
+  - [x] 9.1a Platform catalog: 23 platforms plus a custom server, every field taken from official pages read 2026-12-12, with ingest endpoints, auth method, limits, orientation and restrictions (ADR-0014). Evidence: catalog invariant tests, 21 entries re-read against their official pages in review. Brand marks from Simple Icons (CC0) for 16 of them in the UI badges (Telegram added on the owner's approval).
   - [ ] 9.1b DestinationService: catalog-based validation, key ordering (store, then save with rollback; delete secrets before the destination), stream-start resolution, key reads under one lock (ADR-0014). 27 service tests pass; the Settings editor does not call it yet.
 - [ ] Implement RTMP/RTMPS, SRT and WHIP where applicable; validate TLS and reconnect with bounded exponential backoff.
 - [ ] Implement OAuth/PKCE where supported, manual stream keys, secure credential storage, token refresh/revocation and redacted logs.

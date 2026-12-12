@@ -112,5 +112,6 @@ mod tests {
         assert!(!mark_needs_dark_ink(0x0000_0000)); // black brands
         assert!(mark_needs_dark_ink(0x0053_FC19)); // Kick green
         assert!(mark_needs_dark_ink(0x00F3_8020)); // Cloudflare orange
+        assert!(mark_needs_dark_ink(0x0026_A5E4)); // Telegram blue, white 2.8:1
     }
 }
