@@ -30,6 +30,26 @@ channels; it does not drive the recording pipeline yet.
 
 ## Entries
 
+### 2026-12-12 — Telegram brand mark
+
+- Task / milestone: `TASK.md` 9.1a (now 16 brand marks); download
+  approved by the owner.
+- Implementation: `crates/ui/assets/platforms/telegram.svg`, taken
+  unmodified from `simple-icons@16.40.0` through jsDelivr (742 bytes, one
+  `<svg>` with a single path, no script, link or external reference; no
+  licence of its own in `data/simple-icons.json`, so the package's
+  CC0-1.0), compiled in as `mark!("telegram", 0x0026_A5E4)`.
+- Tests and actual results: openrecord-ui 197 passed, 0 failed (the
+  asset tests check that every mark is in the catalog, is a single SVG
+  without script or href, and is served by path; the ink test checks
+  that Telegram's blue takes black ink, white reaching only 2.8:1);
+  fmt and clippy `-D warnings` clean.
+- Platforms verified / not verified: Windows 11, captured in the
+  platform picker with my own instance and a scratch config directory:
+  black mark on `#26A5E4`, crisp at 100 % scale.
+- Known limitations / blockers: none.
+- Commit / PR: `56fb74f` and this entry's commit.
+
 ### 2026-12-12 — Settings pages, text field and destination editor
 
 - Task / milestone: `TASK.md` §11: 11.3c, 11.7b, 11.7c and 11.7d
