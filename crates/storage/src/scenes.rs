@@ -26,13 +26,20 @@
 //!   open fails. Two processes writing the same file are not coordinated;
 //!   the last writer wins.
 //!
+//! [`JsonSceneFiles`] implements the [`SceneCollectionFiles`] port, for
+//! import and export, in the same format: it reads a file the user picked
+//! as untrusted and never changes it.
+//!
 //! The collection holds image paths and capture labels such as window
 //! titles, so no error message of this module contains a path or anything
 //! read from a file; callers log the path of the file they opened.
 //!
-//! Saving syncs the disk, so call the port from a background executor,
+//! Saving syncs the disk, so call the ports from a background executor,
 //! never from the UI thread.
+//!
+//! [`SceneCollectionFiles`]: openrecord_application::ports::scenes::SceneCollectionFiles
 
+mod files;
 mod schema;
 
 use std::fmt;
@@ -49,6 +56,7 @@ use tracing::info;
 
 use crate::atomic::{create_private_dir_all, parent_dir, sibling, write_atomic, write_new};
 use crate::claim::{set_aside, unix_seconds, PathClaim};
+pub use files::JsonSceneFiles;
 use schema::{DecodeError, Decoded, EncodeError, MAX_FILE_BYTES};
 
 /// Parses a scene file: [`schema::decode`], or a test's own.

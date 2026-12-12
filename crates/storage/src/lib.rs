@@ -30,7 +30,7 @@ pub mod scenes;
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use paths::config_dir;
-pub use scenes::{JsonSceneRepository, OpenedScenes, SceneFileError};
+pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
 
 /// Placeholder for the storage facade.
 #[derive(Debug, Default)]
