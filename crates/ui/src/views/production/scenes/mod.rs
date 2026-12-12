@@ -599,7 +599,12 @@ impl ScenesRail {
         );
         let field_focus = input.read(cx).focus_handle(cx);
         let blur = cx.on_focus_out(&field_focus, window, |rail, _, window, cx| {
-            rail.commit_rename(false, window, cx);
+            // GPUI reports a focus-out when the window goes to the
+            // background. The field keeps its focus then, and stays open
+            // for when the user comes back.
+            if window.is_window_active() {
+                rail.commit_rename(false, window, cx);
+            }
         });
         self.rename = Some(Rename {
             target,
@@ -625,10 +630,12 @@ impl ScenesRail {
                 .snapshot
                 .scene(scene)
                 .is_some_and(|scene| scene.name == text),
+            // An item without a name of its own shows its source's name;
+            // keeping that text gives it no name of its own.
             RenameTarget::Item(scene, item) => self
                 .snapshot
                 .item(scene, item)
-                .is_some_and(|found| found.name.as_deref() == Some(text.as_str())),
+                .is_some_and(|found| model::item_name(&self.snapshot, found) == text),
         };
         let result = if unchanged {
             Ok(())
