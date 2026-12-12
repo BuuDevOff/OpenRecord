@@ -1,0 +1,1181 @@
+//! The destination form without its widgets: which protocols and servers
+//! a platform offers, what the key field asks for, and validation.
+//!
+//! The stream key never enters this module's state. [`FormModel`] holds
+//! everything but the key; [`FormModel::validate`] borrows the key as a
+//! `&str` for the duration of the call, and no error message quotes it.
+//!
+//! Sources for the address rules:
+//! - WHIP requires HTTPS and sends the bearer token in the
+//!   `Authorization` header: <https://www.rfc-editor.org/rfc/rfc9725.html>.
+//! - SRT addresses are `srt://host:port?options`, the port being mandatory
+//!   for a caller:
+//!   <https://github.com/Haivision/srt/blob/master/docs/apps/srt-live-transmit.md>.
+
+use openrecord_domain::ids::DestinationId;
+use openrecord_domain::platform::{AuthMethod, IngestEndpoint, PlatformId, PlatformInfo};
+use openrecord_domain::stream::{Destination, Protocol};
+
+/// Longest channel name, in characters.
+pub(in crate::views::settings) const CHANNEL_MAX_CHARS: usize = 100;
+/// Longest server address, in bytes.
+pub(in crate::views::settings) const URL_MAX_LEN: usize = 2048;
+/// Longest key, in bytes. The key field accepts no more.
+pub(in crate::views::settings) const KEY_MAX_LEN: usize = 1024;
+
+/// The message shown when a server address carries what looks like a
+/// secret: the address is stored and shown in clear.
+const SECRET_IN_URL: &str = "Put secrets in the key field, not in the server address.";
+
+/// Every protocol, in the order the custom server offers them.
+pub(in crate::views::settings) const ALL_PROTOCOLS: [Protocol; 4] = [
+    Protocol::Rtmp,
+    Protocol::Rtmps,
+    Protocol::Srt,
+    Protocol::Whip,
+];
+
+/// User-facing name of `protocol`.
+pub(in crate::views::settings) fn protocol_label(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Rtmp => "RTMP",
+        Protocol::Rtmps => "RTMPS",
+        Protocol::Srt => "SRT",
+        Protocol::Whip => "WHIP",
+    }
+}
+
+/// The URL scheme of `protocol`'s server addresses. WHIP runs over HTTPS.
+pub(in crate::views::settings) fn scheme(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Rtmp => "rtmp",
+        Protocol::Rtmps => "rtmps",
+        Protocol::Srt => "srt",
+        Protocol::Whip => "https",
+    }
+}
+
+/// The protocol whose addresses use the lower-case `scheme`.
+fn protocol_for_scheme(scheme: &str) -> Option<Protocol> {
+    ALL_PROTOCOLS
+        .into_iter()
+        .find(|protocol| self::scheme(*protocol) == scheme)
+}
+
+/// What the key field of `protocol` is called.
+pub(in crate::views::settings) fn key_label(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Rtmp | Protocol::Rtmps => "Stream key",
+        Protocol::Srt => "Stream ID or key",
+        // RFC 9725 section 4.4: a bearer token.
+        Protocol::Whip => "Bearer token",
+    }
+}
+
+/// An example server address for `protocol`, for messages.
+fn example_url(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Rtmp => "rtmp://ingest.example.com/live",
+        Protocol::Rtmps => "rtmps://ingest.example.com/live",
+        Protocol::Srt => "srt://ingest.example.com:9000",
+        Protocol::Whip => "https://ingest.example.com/whip",
+    }
+}
+
+/// The protocols `platform` documents, in order, each once; every
+/// protocol when it documents none (the custom server).
+pub(in crate::views::settings) fn protocol_options(platform: &PlatformInfo) -> Vec<Protocol> {
+    if platform.ingest.is_empty() {
+        return ALL_PROTOCOLS.to_vec();
+    }
+    let mut protocols = Vec::new();
+    for endpoint in platform.ingest {
+        if !protocols.contains(&endpoint.protocol) {
+            protocols.push(endpoint.protocol);
+        }
+    }
+    protocols
+}
+
+/// The documented endpoints of `platform` for `protocol`, with their index
+/// in `platform.ingest`.
+fn endpoints_for(
+    platform: &PlatformInfo,
+    protocol: Protocol,
+) -> impl Iterator<Item = (usize, &'static IngestEndpoint)> {
+    platform
+        .ingest
+        .iter()
+        .enumerate()
+        .filter(move |(_, endpoint)| endpoint.protocol == protocol)
+}
+
+/// The endpoint a destination with no address of its own uses: the first
+/// one documented for `protocol` (see `Destination::ingest_url`). `None`
+/// when there is none, or when the platform gives every account its own
+/// server (an empty address).
+pub(in crate::views::settings) fn automatic_endpoint(
+    platform: &PlatformInfo,
+    protocol: Protocol,
+) -> Option<&'static IngestEndpoint> {
+    endpoints_for(platform, protocol)
+        .next()
+        .map(|(_, endpoint)| endpoint)
+        .filter(|endpoint| !endpoint.url.is_empty())
+}
+
+/// Which server a destination uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::views::settings) enum EndpointChoice {
+    /// The first documented endpoint for the protocol, stored as no
+    /// address so it follows the catalog.
+    Automatic,
+    /// Another documented endpoint: an index in `PlatformInfo::ingest`.
+    Listed(usize),
+    /// An address the user types.
+    Custom,
+}
+
+/// The server choices for `protocol`, in the order the form lists them:
+/// automatic, the other documented endpoints, then an address of the
+/// user's own, which is always offered.
+pub(in crate::views::settings) fn endpoint_options(
+    platform: &PlatformInfo,
+    protocol: Protocol,
+) -> Vec<EndpointChoice> {
+    let automatic = automatic_endpoint(platform, protocol).is_some();
+    let mut options = Vec::new();
+    if automatic {
+        options.push(EndpointChoice::Automatic);
+    }
+    for (position, (index, endpoint)) in endpoints_for(platform, protocol).enumerate() {
+        if (automatic && position == 0) || endpoint.url.is_empty() {
+            continue;
+        }
+        options.push(EndpointChoice::Listed(index));
+    }
+    options.push(EndpointChoice::Custom);
+    options
+}
+
+/// The endpoint of `choice`, if it names a documented one.
+pub(in crate::views::settings) fn endpoint_of(
+    platform: &PlatformInfo,
+    protocol: Protocol,
+    choice: EndpointChoice,
+) -> Option<&'static IngestEndpoint> {
+    match choice {
+        EndpointChoice::Automatic => automatic_endpoint(platform, protocol),
+        EndpointChoice::Listed(index) => platform.ingest.get(index),
+        EndpointChoice::Custom => None,
+    }
+}
+
+/// The server choice and the text of the address field that show the
+/// stored `ingest_url`.
+pub(in crate::views::settings) fn choice_for(
+    platform: &PlatformInfo,
+    protocol: Protocol,
+    ingest_url: Option<&str>,
+) -> (EndpointChoice, String) {
+    let options = endpoint_options(platform, protocol);
+    match ingest_url {
+        None if options.contains(&EndpointChoice::Automatic) => {
+            (EndpointChoice::Automatic, String::new())
+        }
+        None => (EndpointChoice::Custom, String::new()),
+        Some(url) => options
+            .into_iter()
+            .find(|choice| {
+                matches!(choice, EndpointChoice::Listed(_))
+                    && endpoint_of(platform, protocol, *choice).map(|e| e.url) == Some(url)
+            })
+            .map_or_else(
+                || (EndpointChoice::Custom, url.to_owned()),
+                |choice| (choice, String::new()),
+            ),
+    }
+}
+
+/// The address stored for `choice`: none for the automatic endpoint (see
+/// `Destination::ingest_url`), the documented address, or the trimmed
+/// text the user typed.
+pub(in crate::views::settings) fn ingest_url(
+    platform: &PlatformInfo,
+    choice: EndpointChoice,
+    typed: &str,
+) -> Option<String> {
+    match choice {
+        EndpointChoice::Automatic => None,
+        EndpointChoice::Listed(index) => platform.ingest.get(index).map(|e| e.url.to_owned()),
+        EndpointChoice::Custom => Some(typed.trim().to_owned()),
+    }
+}
+
+/// What the key field asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::views::settings) enum KeyNeed {
+    /// A key must be entered.
+    Required,
+    /// A key may be entered; empty keeps the saved one, if any.
+    Optional,
+    /// The platform only offers sign-in: there is no key field.
+    NotUsed,
+}
+
+/// Whether the form adds a destination or edits one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::views::settings) enum FormMode {
+    /// A new destination.
+    Add,
+    /// The destination with this identifier.
+    Edit(DestinationId),
+}
+
+/// The validation message of each field, if any.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::views::settings) struct FieldErrors {
+    /// The channel name.
+    pub channel: Option<String>,
+    /// The server address.
+    pub url: Option<String>,
+    /// The key.
+    pub key: Option<String>,
+}
+
+impl FieldErrors {
+    /// Whether no field has an error.
+    pub fn is_empty(&self) -> bool {
+        self.channel.is_none() && self.url.is_none() && self.key.is_none()
+    }
+}
+
+/// What a valid form saves. The key is not part of it: the caller moves
+/// it out of its field only once validation passed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(in crate::views::settings) struct Valid {
+    /// The channel name, trimmed.
+    pub channel: String,
+    /// The protocol.
+    pub protocol: Protocol,
+    /// The server address, or `None` for the automatic endpoint.
+    pub ingest_url: Option<String>,
+    /// Whether the key field holds a key to save.
+    pub key_given: bool,
+}
+
+/// The state of the destination form, everything but its text fields.
+/// Holds no key.
+#[derive(Debug, Clone)]
+pub(in crate::views::settings) struct FormModel {
+    /// Adding or editing.
+    pub mode: FormMode,
+    /// The platform of the destination. When editing a destination whose
+    /// platform left the catalog, `platform` is a stand-in and this keeps
+    /// the stored identifier.
+    pub platform_id: PlatformId,
+    /// The catalog entry of the platform.
+    pub platform: PlatformInfo,
+    /// The protocol chosen.
+    pub protocol: Protocol,
+    /// The server chosen.
+    pub endpoint: EndpointChoice,
+    /// Whether the user tried to save. From then on every edit validates
+    /// again, so fixed errors clear as the user types.
+    pub attempted: bool,
+    /// The messages of the last validation.
+    pub errors: FieldErrors,
+    /// Why the last save failed, if it did.
+    pub save_error: Option<String>,
+    /// When editing: whether a key is saved for the destination.
+    pub key_saved: bool,
+    /// Whether a failed save cleared the key the user had entered, which
+    /// must then be entered again.
+    pub key_cleared: bool,
+}
+
+impl FormModel {
+    /// A form adding a destination on `platform`, with its first protocol
+    /// and server.
+    pub fn add(platform: &PlatformInfo) -> Self {
+        let protocol = protocol_options(platform)[0];
+        Self {
+            mode: FormMode::Add,
+            platform_id: platform.platform_id(),
+            platform: *platform,
+            protocol,
+            endpoint: endpoint_options(platform, protocol)[0],
+            attempted: false,
+            errors: FieldErrors::default(),
+            save_error: None,
+            key_saved: false,
+            key_cleared: false,
+        }
+    }
+
+    /// A form editing `destination`, whose platform is `platform`, and the
+    /// text the address field starts with.
+    pub fn edit(
+        destination: &Destination,
+        platform: &PlatformInfo,
+        key_saved: bool,
+    ) -> (Self, String) {
+        let (endpoint, url) = choice_for(
+            platform,
+            destination.protocol,
+            destination.ingest_url.as_deref(),
+        );
+        let model = Self {
+            mode: FormMode::Edit(destination.id),
+            platform_id: destination.platform.clone(),
+            platform: *platform,
+            protocol: destination.protocol,
+            endpoint,
+            attempted: false,
+            errors: FieldErrors::default(),
+            save_error: None,
+            key_saved,
+            key_cleared: false,
+        };
+        (model, url)
+    }
+
+    /// The protocols to choose from. When editing, the stored protocol is
+    /// offered even if the platform no longer documents it.
+    pub fn protocol_options(&self) -> Vec<Protocol> {
+        let mut options = protocol_options(&self.platform);
+        if !options.contains(&self.protocol) {
+            options.push(self.protocol);
+        }
+        options
+    }
+
+    /// Switch to `protocol`, back on its first server. Returns whether
+    /// anything changed.
+    pub fn set_protocol(&mut self, protocol: Protocol) -> bool {
+        if self.protocol == protocol {
+            return false;
+        }
+        self.protocol = protocol;
+        self.endpoint = self.endpoint_options()[0];
+        true
+    }
+
+    /// The servers to choose from for the current protocol.
+    pub fn endpoint_options(&self) -> Vec<EndpointChoice> {
+        endpoint_options(&self.platform, self.protocol)
+    }
+
+    /// Whether the address field is shown and required.
+    pub fn url_required(&self) -> bool {
+        self.endpoint == EndpointChoice::Custom
+    }
+
+    /// What the key field asks for.
+    pub fn key_need(&self) -> KeyNeed {
+        if self.platform.auth == AuthMethod::OAuth {
+            KeyNeed::NotUsed
+        } else if self.key_cleared {
+            KeyNeed::Required
+        } else if self.platform_id == PlatformId::custom() {
+            // A server of the user's own may take no key.
+            KeyNeed::Optional
+        } else if matches!(self.mode, FormMode::Edit(_)) && self.key_saved {
+            KeyNeed::Optional
+        } else {
+            KeyNeed::Required
+        }
+    }
+
+    /// The identifier of the destination being edited.
+    pub fn editing(&self) -> Option<DestinationId> {
+        match self.mode {
+            FormMode::Add => None,
+            FormMode::Edit(id) => Some(id),
+        }
+    }
+
+    /// Check the fields: `channel` and `url` as typed, `key` borrowed from
+    /// its field, against the `existing` destinations. Records the errors
+    /// and returns what to save when there are none.
+    pub fn validate(
+        &mut self,
+        channel: &str,
+        url: &str,
+        key: &str,
+        existing: &[Destination],
+    ) -> Result<Valid, FieldErrors> {
+        let errors = FieldErrors {
+            channel: channel_error(
+                channel,
+                &self.platform_id,
+                self.platform.name,
+                existing,
+                self.editing(),
+            ),
+            url: if self.url_required() {
+                url_error(url, self.protocol)
+            } else {
+                None
+            },
+            key: if self.key_cleared && key.is_empty() {
+                Some("Paste the key again: it was cleared when saving failed.".to_owned())
+            } else {
+                key_error(key, self.key_need(), self.protocol)
+            },
+        };
+        self.errors = errors.clone();
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        Ok(Valid {
+            channel: channel.trim().to_owned(),
+            protocol: self.protocol,
+            ingest_url: ingest_url(&self.platform, self.endpoint, url),
+            key_given: self.key_need() != KeyNeed::NotUsed && !key.is_empty(),
+        })
+    }
+}
+
+/// Whether `ch` is a bidirectional formatting character (the
+/// Bidi_Control property), which can make text read differently from
+/// what it holds.
+fn is_bidi_control(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// What is wrong with the channel name, if anything. `editing` is the
+/// destination being edited, which may keep its own name.
+pub(in crate::views::settings) fn channel_error(
+    channel: &str,
+    platform_id: &PlatformId,
+    platform_name: &str,
+    existing: &[Destination],
+    editing: Option<DestinationId>,
+) -> Option<String> {
+    let channel = channel.trim();
+    if channel.is_empty() {
+        return Some("Enter the channel name you want to see in Production.".to_owned());
+    }
+    if channel.chars().count() > CHANNEL_MAX_CHARS {
+        return Some(format!("Use at most {CHANNEL_MAX_CHARS} characters."));
+    }
+    if channel
+        .chars()
+        .any(|ch| ch.is_control() || is_bidi_control(ch))
+    {
+        return Some("Remove the control characters from the channel name.".to_owned());
+    }
+    let lower = channel.to_lowercase();
+    let taken = existing.iter().any(|destination| {
+        Some(destination.id) != editing
+            && destination.platform == *platform_id
+            && destination.channel.trim().to_lowercase() == lower
+    });
+    taken.then(|| format!("This channel is already set up for {platform_name}."))
+}
+
+/// What is wrong with the server address `url` for `protocol`, if
+/// anything.
+pub(in crate::views::settings) fn url_error(url: &str, protocol: Protocol) -> Option<String> {
+    let url = url.trim();
+    let expected = scheme(protocol);
+    if url.is_empty() {
+        return Some(format!(
+            "Enter the server address, for example {}.",
+            example_url(protocol)
+        ));
+    }
+    if url.len() > URL_MAX_LEN {
+        return Some(format!(
+            "This address is too long: use at most {URL_MAX_LEN} characters."
+        ));
+    }
+    if url.chars().any(char::is_whitespace) {
+        return Some("Remove the spaces from the server address.".to_owned());
+    }
+    if !url.chars().all(|ch| ch.is_ascii_graphic()) {
+        return Some(
+            "Use the plain ASCII form of the address; write international names in \
+             punycode (xn--)."
+                .to_owned(),
+        );
+    }
+    let Some((written, rest)) = url.split_once("://") else {
+        return Some(format!("Start the address with {expected}://."));
+    };
+    let written = written.to_ascii_lowercase();
+    if written != expected {
+        return Some(scheme_message(&written, protocol));
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    if authority.contains('@') {
+        return Some(SECRET_IN_URL.to_owned());
+    }
+    if let Some(message) = authority_error(authority, protocol) {
+        return Some(message);
+    }
+    if query_has_secret(tail) {
+        return Some(SECRET_IN_URL.to_owned());
+    }
+    None
+}
+
+/// Why an address starting with `written://` does not suit `protocol`.
+fn scheme_message(written: &str, protocol: Protocol) -> String {
+    let expected = scheme(protocol);
+    if protocol == Protocol::Whip && written == "http" {
+        // RFC 9725 section 4.1: "HTTPS SHALL be used".
+        return "WHIP needs a secure address: use https://.".to_owned();
+    }
+    match protocol_for_scheme(written) {
+        Some(other) => format!(
+            "This address starts with {written}://. Choose {}, or use an {expected}:// address.",
+            protocol_label(other)
+        ),
+        None => format!(
+            "{} addresses start with {expected}://.",
+            protocol_label(protocol)
+        ),
+    }
+}
+
+/// What is wrong with the `host[:port]` part of an address, if anything.
+fn authority_error(authority: &str, protocol: Protocol) -> Option<String> {
+    let port = if let Some(bracketed) = authority.strip_prefix('[') {
+        let Some((inside, after)) = bracketed.split_once(']') else {
+            return Some("Close the IPv6 address with ], for example [2001:db8::1].".to_owned());
+        };
+        let is_ipv6 = |ch: char| ch.is_ascii_hexdigit() || ch == ':' || ch == '.';
+        if inside.is_empty() || !inside.chars().all(is_ipv6) {
+            return Some(
+                "Write the IPv6 address in brackets, for example [2001:db8::1].".to_owned(),
+            );
+        }
+        match after.strip_prefix(':') {
+            Some(port) => Some(port),
+            None if after.is_empty() => None,
+            None => return Some("Use a port between 1 and 65535.".to_owned()),
+        }
+    } else {
+        let (host, port) = match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        };
+        if host.is_empty() {
+            return Some(format!(
+                "Add the server name after {}://.",
+                scheme(protocol)
+            ));
+        }
+        let is_host = |ch: char| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.';
+        if !host.chars().all(is_host) {
+            return Some(
+                "The server name can only contain letters, digits, dots and hyphens.".to_owned(),
+            );
+        }
+        port
+    };
+    match port {
+        Some(port) if !is_valid_port(port) => Some("Use a port between 1 and 65535.".to_owned()),
+        None if protocol == Protocol::Srt => Some(format!(
+            "SRT needs a port, for example {}.",
+            example_url(Protocol::Srt)
+        )),
+        _ => None,
+    }
+}
+
+/// Whether `port` is a decimal port number from 1 to 65535.
+fn is_valid_port(port: &str) -> bool {
+    !port.is_empty()
+        && port.chars().all(|ch| ch.is_ascii_digit())
+        && port
+            .parse::<u32>()
+            .is_ok_and(|port| (1..=65_535).contains(&port))
+}
+
+/// Whether the path, query and fragment `tail` of an address passes an
+/// SRT passphrase or stream ID, secrets that belong in the key field.
+fn query_has_secret(tail: &str) -> bool {
+    let Some((_, query)) = tail.split_once('?') else {
+        return false;
+    };
+    let query = query.split('#').next().unwrap_or_default();
+    query.split('&').any(|parameter| {
+        let name = parameter.split('=').next().unwrap_or_default();
+        name.eq_ignore_ascii_case("passphrase") || name.eq_ignore_ascii_case("streamid")
+    })
+}
+
+/// What is wrong with the key, if anything. The message never quotes it.
+pub(in crate::views::settings) fn key_error(
+    key: &str,
+    need: KeyNeed,
+    protocol: Protocol,
+) -> Option<String> {
+    if need == KeyNeed::NotUsed {
+        return None;
+    }
+    if key.is_empty() {
+        let message = match protocol {
+            Protocol::Rtmp | Protocol::Rtmps => "Paste your stream key.",
+            Protocol::Srt => "Paste your stream ID or key.",
+            Protocol::Whip => "Paste your bearer token.",
+        };
+        return (need == KeyNeed::Required).then(|| message.to_owned());
+    }
+    if key.len() > KEY_MAX_LEN {
+        return Some(format!(
+            "This key is too long: use at most {KEY_MAX_LEN} characters."
+        ));
+    }
+    if key.chars().any(char::is_whitespace) {
+        return Some(
+            match protocol {
+                Protocol::Rtmp | Protocol::Rtmps => {
+                    "Stream keys have no spaces. Check that you pasted only the key."
+                }
+                Protocol::Srt => {
+                    "Stream IDs and keys have no spaces. Check that you pasted only the key."
+                }
+                Protocol::Whip => {
+                    "Bearer tokens have no spaces. Check that you pasted only the token."
+                }
+            }
+            .to_owned(),
+        );
+    }
+    if key.chars().any(|ch| ch.is_control() || is_bidi_control(ch)) {
+        return Some("Remove the control characters from the key.".to_owned());
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::platform::CUSTOM;
+
+    use super::*;
+    use crate::views::settings::destinations::catalog::UNKNOWN_PLATFORM;
+    use crate::views::settings::test_catalog::entry;
+
+    /// A key only a leak would print.
+    const MARKER: &str = "live_9f3k_MARKER";
+
+    fn destination(id: u64, platform: &str, channel: &str) -> Destination {
+        Destination {
+            id: DestinationId::from_raw(id),
+            platform: PlatformId::new(platform),
+            channel: channel.to_owned(),
+            protocol: Protocol::Rtmps,
+            ingest_url: None,
+            enabled: true,
+        }
+    }
+
+    // ----- Channel -----
+
+    #[test]
+    fn a_channel_is_required_and_trimmed() {
+        let mut form = FormModel::add(entry("test-01"));
+        let errors = form.validate("   ", "", "key", &[]).unwrap_err();
+        assert_eq!(
+            errors.channel.as_deref(),
+            Some("Enter the channel name you want to see in Production.")
+        );
+        let valid = form.validate("  nova_plays  ", "", "key", &[]).unwrap();
+        assert_eq!(valid.channel, "nova_plays");
+    }
+
+    #[test]
+    fn a_channel_has_at_most_a_hundred_characters() {
+        let id = PlatformId::new("test-01");
+        let hundred = "é".repeat(100);
+        assert_eq!(channel_error(&hundred, &id, "P", &[], None), None);
+        let longer = "é".repeat(101);
+        assert_eq!(
+            channel_error(&longer, &id, "P", &[], None).as_deref(),
+            Some("Use at most 100 characters.")
+        );
+    }
+
+    #[test]
+    fn a_channel_has_no_control_or_bidi_characters_but_keeps_emoji() {
+        let id = PlatformId::new("test-01");
+        for bad in ["a\u{0007}b", "evil\u{202E}gpj", "x\u{2066}y", "tab\tbed"] {
+            assert_eq!(
+                channel_error(bad, &id, "P", &[], None).as_deref(),
+                Some("Remove the control characters from the channel name."),
+                "{bad:?}"
+            );
+        }
+        // The zero-width joiner of an emoji sequence stays.
+        assert_eq!(
+            channel_error("team 👨\u{200D}👩\u{200D}👧", &id, "P", &[], None),
+            None
+        );
+    }
+
+    #[test]
+    fn a_channel_is_unique_per_platform_ignoring_case() {
+        let existing = [
+            destination(1, "test-01", "Nova_Plays"),
+            destination(2, "test-02", "other"),
+        ];
+        let id = PlatformId::new("test-01");
+        assert_eq!(
+            channel_error(" nova_plays ", &id, "Test Platform 01", &existing, None).as_deref(),
+            Some("This channel is already set up for Test Platform 01.")
+        );
+        // Another platform may use the same name.
+        assert_eq!(
+            channel_error("other", &id, "Test Platform 01", &existing, None),
+            None
+        );
+        // A destination keeps its own name when edited.
+        assert_eq!(
+            channel_error(
+                "nova_plays",
+                &id,
+                "Test Platform 01",
+                &existing,
+                Some(DestinationId::from_raw(1))
+            ),
+            None
+        );
+    }
+
+    // ----- Server address -----
+
+    #[test]
+    fn each_protocol_accepts_its_own_scheme() {
+        let good = [
+            (Protocol::Rtmp, "rtmp://live.example.com/app"),
+            (Protocol::Rtmp, "RTMP://Live.Example.com:1935/app"),
+            (Protocol::Rtmps, "rtmps://live.example.com:443/app"),
+            (Protocol::Srt, "srt://srt.example.com:9000"),
+            (Protocol::Srt, "srt://[2001:db8::1]:9000?latency=200"),
+            (Protocol::Whip, "https://whip.example.com/endpoint"),
+            (Protocol::Rtmp, "rtmp://192.0.2.10/live"),
+        ];
+        for (protocol, url) in good {
+            assert_eq!(url_error(url, protocol), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn a_scheme_of_another_protocol_names_both_ways_out() {
+        assert_eq!(
+            url_error("rtmps://live.example.com/app", Protocol::Rtmp).as_deref(),
+            Some("This address starts with rtmps://. Choose RTMPS, or use an rtmp:// address.")
+        );
+        assert_eq!(
+            url_error("rtmp://live.example.com/app", Protocol::Rtmps).as_deref(),
+            Some("This address starts with rtmp://. Choose RTMP, or use an rtmps:// address.")
+        );
+        assert_eq!(
+            url_error("rtmp://live.example.com/app", Protocol::Srt).as_deref(),
+            Some("This address starts with rtmp://. Choose RTMP, or use an srt:// address.")
+        );
+        assert_eq!(
+            url_error("srt://srt.example.com:9000", Protocol::Rtmps).as_deref(),
+            Some("This address starts with srt://. Choose SRT, or use an rtmps:// address.")
+        );
+        assert_eq!(
+            url_error("https://whip.example.com/x", Protocol::Rtmp).as_deref(),
+            Some("This address starts with https://. Choose WHIP, or use an rtmp:// address.")
+        );
+        assert_eq!(
+            url_error("srt://srt.example.com:9000", Protocol::Whip).as_deref(),
+            Some("This address starts with srt://. Choose SRT, or use an https:// address.")
+        );
+    }
+
+    #[test]
+    fn whip_requires_https() {
+        assert_eq!(
+            url_error("http://whip.example.com/endpoint", Protocol::Whip).as_deref(),
+            Some("WHIP needs a secure address: use https://.")
+        );
+    }
+
+    #[test]
+    fn unknown_or_missing_schemes_say_what_to_start_with() {
+        assert_eq!(
+            url_error("ftp://live.example.com", Protocol::Rtmps).as_deref(),
+            Some("RTMPS addresses start with rtmps://.")
+        );
+        assert_eq!(
+            url_error("http://live.example.com/app", Protocol::Rtmp).as_deref(),
+            Some("RTMP addresses start with rtmp://.")
+        );
+        assert_eq!(
+            url_error("live.example.com/app", Protocol::Rtmp).as_deref(),
+            Some("Start the address with rtmp://.")
+        );
+    }
+
+    #[test]
+    fn an_address_is_required_when_typed_in() {
+        assert_eq!(
+            url_error("  ", Protocol::Srt).as_deref(),
+            Some("Enter the server address, for example srt://ingest.example.com:9000.")
+        );
+    }
+
+    #[test]
+    fn hosts_and_ports_are_checked() {
+        assert_eq!(
+            url_error("rtmp:///app", Protocol::Rtmp).as_deref(),
+            Some("Add the server name after rtmp://.")
+        );
+        assert_eq!(
+            url_error("rtmp://:1935/app", Protocol::Rtmp).as_deref(),
+            Some("Add the server name after rtmp://.")
+        );
+        assert_eq!(
+            url_error("rtmp://live_example!.com/app", Protocol::Rtmp).as_deref(),
+            Some("The server name can only contain letters, digits, dots and hyphens.")
+        );
+        for port in ["0", "65536", "", "12a", "99999999999"] {
+            assert_eq!(
+                url_error(
+                    &format!("rtmp://live.example.com:{port}/app"),
+                    Protocol::Rtmp
+                )
+                .as_deref(),
+                Some("Use a port between 1 and 65535."),
+                "{port}"
+            );
+        }
+        assert_eq!(
+            url_error("rtmp://live.example.com:1/app", Protocol::Rtmp),
+            None
+        );
+        assert_eq!(
+            url_error("rtmp://live.example.com:65535/app", Protocol::Rtmp),
+            None
+        );
+        assert!(url_error("srt://[2001:db8::1", Protocol::Srt).is_some());
+        assert!(url_error("srt://[zz]:9000", Protocol::Srt).is_some());
+    }
+
+    #[test]
+    fn srt_needs_a_port() {
+        assert_eq!(
+            url_error("srt://srt.example.com", Protocol::Srt).as_deref(),
+            Some("SRT needs a port, for example srt://ingest.example.com:9000.")
+        );
+        assert_eq!(
+            url_error("srt://[2001:db8::1]", Protocol::Srt).as_deref(),
+            Some("SRT needs a port, for example srt://ingest.example.com:9000.")
+        );
+    }
+
+    #[test]
+    fn secrets_are_kept_out_of_addresses() {
+        let expected = Some("Put secrets in the key field, not in the server address.");
+        for (protocol, url) in [
+            (Protocol::Rtmp, "rtmp://user:pass@live.example.com/app"),
+            (Protocol::Whip, "https://token@whip.example.com/x"),
+            (
+                Protocol::Srt,
+                "srt://srt.example.com:9000?passphrase=abcdefghij",
+            ),
+            (
+                Protocol::Srt,
+                "srt://srt.example.com:9000?latency=200&streamid=abc",
+            ),
+            (Protocol::Srt, "srt://srt.example.com:9000?StreamID=abc#x"),
+        ] {
+            assert_eq!(url_error(url, protocol).as_deref(), expected, "{url}");
+        }
+        // A parameter that merely contains the word is fine.
+        assert_eq!(
+            url_error("srt://srt.example.com:9000?latency=200", Protocol::Srt),
+            None
+        );
+    }
+
+    #[test]
+    fn addresses_are_plain_ascii_without_spaces_and_bounded() {
+        assert_eq!(
+            url_error("rtmp://live.example.com/my app", Protocol::Rtmp).as_deref(),
+            Some("Remove the spaces from the server address.")
+        );
+        assert_eq!(
+            url_error("rtmp://bücher.example/app", Protocol::Rtmp).as_deref(),
+            Some(
+                "Use the plain ASCII form of the address; write international names in \
+                 punycode (xn--)."
+            )
+        );
+        let long = format!("rtmp://live.example.com/{}", "a".repeat(URL_MAX_LEN));
+        assert_eq!(
+            url_error(&long, Protocol::Rtmp).as_deref(),
+            Some("This address is too long: use at most 2048 characters.")
+        );
+        // Surrounding spaces from a paste are trimmed, not refused.
+        assert_eq!(
+            url_error("  rtmp://live.example.com/app ", Protocol::Rtmp),
+            None
+        );
+    }
+
+    // ----- Key -----
+
+    #[test]
+    fn keys_are_required_on_catalog_platforms_when_adding() {
+        let form = FormModel::add(entry("test-01"));
+        assert_eq!(form.key_need(), KeyNeed::Required);
+        assert_eq!(
+            key_error("", KeyNeed::Required, Protocol::Rtmps).as_deref(),
+            Some("Paste your stream key.")
+        );
+        assert_eq!(
+            key_error("", KeyNeed::Required, Protocol::Srt).as_deref(),
+            Some("Paste your stream ID or key.")
+        );
+        assert_eq!(
+            key_error("", KeyNeed::Required, Protocol::Whip).as_deref(),
+            Some("Paste your bearer token.")
+        );
+    }
+
+    #[test]
+    fn keys_are_optional_on_custom_servers_and_when_one_is_saved() {
+        assert_eq!(FormModel::add(&CUSTOM).key_need(), KeyNeed::Optional);
+        let saved = destination(4, "test-01", "nova");
+        let (with_key, _) = FormModel::edit(&saved, entry("test-01"), true);
+        assert_eq!(with_key.key_need(), KeyNeed::Optional);
+        let (without_key, _) = FormModel::edit(&saved, entry("test-01"), false);
+        assert_eq!(without_key.key_need(), KeyNeed::Required);
+        assert_eq!(key_error("", KeyNeed::Optional, Protocol::Rtmps), None);
+    }
+
+    #[test]
+    fn sign_in_only_platforms_have_no_key() {
+        let saved = destination(4, "test-04", "nova");
+        let (form, _) = FormModel::edit(&saved, entry("test-04"), false);
+        assert_eq!(form.key_need(), KeyNeed::NotUsed);
+        assert_eq!(
+            key_error("anything at all", KeyNeed::NotUsed, Protocol::Rtmps),
+            None
+        );
+    }
+
+    #[test]
+    fn keys_have_no_spaces_and_a_bounded_length() {
+        assert_eq!(
+            key_error("live_123 abc", KeyNeed::Required, Protocol::Rtmps).as_deref(),
+            Some("Stream keys have no spaces. Check that you pasted only the key.")
+        );
+        assert_eq!(
+            key_error(" live", KeyNeed::Optional, Protocol::Whip).as_deref(),
+            Some("Bearer tokens have no spaces. Check that you pasted only the token.")
+        );
+        assert_eq!(
+            key_error("a\u{202E}b", KeyNeed::Optional, Protocol::Rtmp).as_deref(),
+            Some("Remove the control characters from the key.")
+        );
+        assert_eq!(
+            key_error(&"k".repeat(KEY_MAX_LEN), KeyNeed::Required, Protocol::Rtmp),
+            None
+        );
+        assert_eq!(
+            key_error(
+                &"k".repeat(KEY_MAX_LEN + 1),
+                KeyNeed::Required,
+                Protocol::Rtmp
+            )
+            .as_deref(),
+            Some("This key is too long: use at most 1024 characters.")
+        );
+    }
+
+    #[test]
+    fn a_key_cleared_by_a_failed_save_must_be_entered_again() {
+        let mut form = FormModel::add(&CUSTOM);
+        form.endpoint = EndpointChoice::Custom;
+        form.key_cleared = true;
+        assert_eq!(form.key_need(), KeyNeed::Required);
+        let errors = form
+            .validate("nova", "rtmp://live.example.com/app", "", &[])
+            .unwrap_err();
+        assert_eq!(
+            errors.key.as_deref(),
+            Some("Paste the key again: it was cleared when saving failed.")
+        );
+    }
+
+    // ----- Protocols and servers -----
+
+    #[test]
+    fn protocols_come_from_the_documented_endpoints() {
+        assert_eq!(
+            protocol_options(entry("test-01")),
+            [Protocol::Rtmps, Protocol::Rtmp]
+        );
+        assert_eq!(
+            protocol_options(entry("test-06")),
+            [Protocol::Srt, Protocol::Rtmps]
+        );
+        assert_eq!(protocol_options(&CUSTOM), ALL_PROTOCOLS);
+        assert_eq!(protocol_options(&UNKNOWN_PLATFORM), ALL_PROTOCOLS);
+    }
+
+    #[test]
+    fn servers_are_automatic_then_listed_then_custom() {
+        let platform = entry("test-01");
+        assert_eq!(
+            endpoint_options(platform, Protocol::Rtmps),
+            [
+                EndpointChoice::Automatic,
+                EndpointChoice::Listed(1),
+                EndpointChoice::Custom
+            ]
+        );
+        assert_eq!(
+            endpoint_options(platform, Protocol::Rtmp),
+            [EndpointChoice::Automatic, EndpointChoice::Custom]
+        );
+        assert_eq!(
+            automatic_endpoint(platform, Protocol::Rtmp).map(|e| e.url),
+            Some("rtmp://live.example.invalid/app")
+        );
+    }
+
+    #[test]
+    fn an_endpoint_without_an_address_forces_one() {
+        let per_account = entry("test-08");
+        assert_eq!(automatic_endpoint(per_account, Protocol::Rtmps), None);
+        assert_eq!(
+            endpoint_options(per_account, Protocol::Rtmps),
+            [EndpointChoice::Custom]
+        );
+        let form = FormModel::add(per_account);
+        assert!(form.url_required());
+        // So does the custom server.
+        assert!(FormModel::add(&CUSTOM).url_required());
+    }
+
+    #[test]
+    fn server_choices_map_to_the_stored_address() {
+        let platform = entry("test-01");
+        assert_eq!(
+            ingest_url(platform, EndpointChoice::Automatic, "ignored"),
+            None
+        );
+        assert_eq!(
+            ingest_url(platform, EndpointChoice::Listed(1), "ignored").as_deref(),
+            Some("rtmps://eu.live.example.invalid/app")
+        );
+        assert_eq!(
+            ingest_url(
+                platform,
+                EndpointChoice::Custom,
+                "  rtmps://mine.example/x "
+            )
+            .as_deref(),
+            Some("rtmps://mine.example/x")
+        );
+    }
+
+    #[test]
+    fn stored_addresses_map_back_to_their_choice() {
+        let platform = entry("test-01");
+        let rtmps = Protocol::Rtmps;
+        assert_eq!(
+            choice_for(platform, rtmps, None),
+            (EndpointChoice::Automatic, String::new())
+        );
+        assert_eq!(
+            choice_for(platform, rtmps, Some("rtmps://eu.live.example.invalid/app")),
+            (EndpointChoice::Listed(1), String::new())
+        );
+        // The automatic endpoint pinned by address stays exactly as stored.
+        assert_eq!(
+            choice_for(platform, rtmps, Some("rtmps://live.example.invalid/app")),
+            (
+                EndpointChoice::Custom,
+                "rtmps://live.example.invalid/app".to_owned()
+            )
+        );
+        assert_eq!(
+            choice_for(platform, rtmps, Some("rtmps://mine.example/x")),
+            (EndpointChoice::Custom, "rtmps://mine.example/x".to_owned())
+        );
+        assert_eq!(
+            choice_for(&CUSTOM, Protocol::Rtmp, None),
+            (EndpointChoice::Custom, String::new())
+        );
+    }
+
+    #[test]
+    fn switching_protocol_resets_the_server() {
+        let mut form = FormModel::add(entry("test-01"));
+        assert_eq!(form.protocol, Protocol::Rtmps);
+        form.endpoint = EndpointChoice::Listed(1);
+        assert!(form.set_protocol(Protocol::Rtmp));
+        assert_eq!(form.endpoint, EndpointChoice::Automatic);
+        assert!(!form.set_protocol(Protocol::Rtmp));
+    }
+
+    #[test]
+    fn editing_keeps_a_protocol_the_platform_dropped() {
+        let mut stored = destination(3, "test-13", "nova");
+        stored.protocol = Protocol::Srt;
+        let (form, _) = FormModel::edit(&stored, entry("test-13"), true);
+        assert_eq!(form.protocol_options(), [Protocol::Rtmp, Protocol::Srt]);
+        assert!(form.url_required());
+    }
+
+    #[test]
+    fn a_valid_form_returns_what_to_save() {
+        let mut form = FormModel::add(&CUSTOM);
+        form.set_protocol(Protocol::Srt);
+        let valid = form
+            .validate("my server", "srt://srt.example.com:9000", "", &[])
+            .unwrap();
+        assert_eq!(
+            valid,
+            Valid {
+                channel: "my server".to_owned(),
+                protocol: Protocol::Srt,
+                ingest_url: Some("srt://srt.example.com:9000".to_owned()),
+                key_given: false,
+            }
+        );
+        assert!(form.errors.is_empty());
+        let valid = form
+            .validate("my server", "srt://srt.example.com:9000", MARKER, &[])
+            .unwrap();
+        assert!(valid.key_given);
+    }
+
+    // ----- Secrets -----
+
+    #[test]
+    fn the_key_never_reaches_the_model_its_errors_or_their_debug_output() {
+        let mut form = FormModel::add(entry("test-01"));
+        let spaced = format!("{MARKER} {MARKER}");
+        let errors = form.validate("", "", &spaced, &[]).unwrap_err();
+        assert!(errors.key.is_some());
+        let valid = form.validate("nova", "", MARKER, &[]).unwrap();
+        for printed in [
+            format!("{form:?}"),
+            format!("{errors:?}"),
+            format!("{valid:?}"),
+            format!("{:?}", form.errors),
+            errors.key.clone().unwrap_or_default(),
+        ] {
+            assert!(!printed.contains(MARKER), "{printed}");
+            assert!(!printed.contains("9f3k"), "{printed}");
+        }
+    }
+}
