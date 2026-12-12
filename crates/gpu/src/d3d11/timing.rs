@@ -5,9 +5,13 @@
 //! changed frequency in between. Results arrive later than the commands, so
 //! the timer keeps a ring of query sets and is polled without waiting: a
 //! frame callback never blocks on the GPU to measure it.
+//!
+//! A timer belongs to one device and refuses the context guard of another;
+//! a span ends only on the timer that began it.
 
 use std::collections::VecDeque;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use windows::core::Interface;
@@ -19,8 +23,11 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 
 use super::context::ContextGuard;
-use super::device::D3d11Device;
+use super::device::{D3d11Device, DeviceId};
 use crate::GpuError;
+
+/// Source of [`GpuTimer`] identities, so a span names its timer.
+static NEXT_TIMER: AtomicU64 = AtomicU64::new(1);
 
 struct Slot {
     disjoint: ID3D11Query,
@@ -32,20 +39,32 @@ struct Slot {
 #[derive(Debug)]
 #[must_use = "end the span with GpuTimer::end"]
 pub struct TimerSpan {
+    timer: u64,
     slot: usize,
+}
+
+/// An interval whose queries were issued; `keep` is false for an abandoned
+/// one, read only to free its slot.
+#[derive(Debug, Clone, Copy)]
+struct Pending {
+    slot: usize,
+    keep: bool,
 }
 
 /// Measures the GPU time of command ranges without stalling the CPU.
 pub struct GpuTimer {
+    id: u64,
+    device: DeviceId,
     slots: Vec<Slot>,
     free: Vec<usize>,
-    pending: VecDeque<usize>,
+    pending: VecDeque<Pending>,
     skipped: u64,
 }
 
 impl fmt::Debug for GpuTimer {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GpuTimer")
+            .field("device", &self.device)
             .field("depth", &self.slots.len())
             .field("pending", &self.pending.len())
             .field("skipped", &self.skipped)
@@ -95,6 +114,8 @@ impl GpuTimer {
             })
             .collect::<Result<Vec<_>, GpuError>>()?;
         Ok(Self {
+            id: NEXT_TIMER.fetch_add(1, Ordering::Relaxed),
+            device: device.id(),
             free: (0..depth).rev().collect(),
             slots,
             pending: VecDeque::new(),
@@ -102,51 +123,103 @@ impl GpuTimer {
         })
     }
 
-    /// Start timing the commands that follow, or `None` (counted in
+    /// [`GpuError::WrongDevice`] unless `guard` is the context guard of the
+    /// timer's device: its queries are valid on no other.
+    fn check_guard(&self, guard: &ContextGuard<'_>) -> Result<(), GpuError> {
+        if guard.device().id() == self.device {
+            Ok(())
+        } else {
+            Err(GpuError::WrongDevice(format!(
+                "a GPU timer of {} used under the context guard of {}",
+                self.device,
+                guard.device().id()
+            )))
+        }
+    }
+
+    /// The slot of `span`, when this timer began it.
+    fn span_slot(&self, span: &TimerSpan) -> Result<usize, GpuError> {
+        if span.timer == self.id && span.slot < self.slots.len() {
+            Ok(span.slot)
+        } else {
+            Err(GpuError::Invalid(
+                "a GPU timer span ended on another timer".into(),
+            ))
+        }
+    }
+
+    /// Start timing the commands that follow. `Ok(None)` (counted in
     /// [`skipped`](Self::skipped)) when every slot still waits for results.
-    pub fn begin(&mut self, guard: &ContextGuard<'_>) -> Option<TimerSpan> {
+    pub fn begin(&mut self, guard: &ContextGuard<'_>) -> Result<Option<TimerSpan>, GpuError> {
+        self.check_guard(guard)?;
         let Some(slot) = self.free.pop() else {
             self.skipped += 1;
-            return None;
+            return Ok(None);
         };
         let queries = &self.slots[slot];
-        // SAFETY: the queries were created on the guard's device and are not
-        // in flight (the slot was free); the guard gives this thread the
-        // context.
+        // SAFETY: the queries were created on the guard's device (checked
+        // above) and are not in flight (the slot was free); the guard gives
+        // this thread the context.
         unsafe {
             guard.context().Begin(&queries.disjoint);
             guard.context().End(&queries.start);
         }
-        Some(TimerSpan { slot })
+        Ok(Some(TimerSpan {
+            timer: self.id,
+            slot,
+        }))
     }
 
     /// Stop timing `span`. Its result becomes available to
     /// [`poll`](Self::poll) once the GPU has run the commands.
     // Taking the span by value is the point: a span ends once.
     #[allow(clippy::needless_pass_by_value)]
-    pub fn end(&mut self, guard: &ContextGuard<'_>, span: TimerSpan) {
-        let TimerSpan { slot } = span;
+    pub fn end(&mut self, guard: &ContextGuard<'_>, span: TimerSpan) -> Result<(), GpuError> {
+        self.close(guard, &span, true)
+    }
+
+    /// Close `span` without measuring it, after the commands it timed
+    /// failed: its slot is freed once the GPU has passed it, and
+    /// [`poll`](Self::poll) reports nothing for it.
+    #[allow(clippy::needless_pass_by_value)]
+    pub fn abandon(&mut self, guard: &ContextGuard<'_>, span: TimerSpan) -> Result<(), GpuError> {
+        self.close(guard, &span, false)
+    }
+
+    fn close(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        span: &TimerSpan,
+        keep: bool,
+    ) -> Result<(), GpuError> {
+        self.check_guard(guard)?;
+        let slot = self.span_slot(span)?;
         let queries = &self.slots[slot];
-        // SAFETY: as in `begin`; `span` comes from `begin` on this timer, so
-        // its disjoint query is the one begun there.
+        // SAFETY: as in `begin`; `span` was begun on this timer (checked
+        // above), so its disjoint query is the one begun there, and spans
+        // are not Clone, so it is closed once.
         unsafe {
             guard.context().End(&queries.end);
             guard.context().End(&queries.disjoint);
         }
-        self.pending.push_back(slot);
+        self.pending.push_back(Pending { slot, keep });
+        Ok(())
     }
 
     /// The intervals that finished, oldest first, without waiting and
     /// without flushing. `None` marks an interval the GPU could not time
     /// (its clock changed frequency).
     pub fn poll(&mut self, guard: &ContextGuard<'_>) -> Result<Vec<Option<Duration>>, GpuError> {
+        self.check_guard(guard)?;
         let mut done = Vec::new();
-        while let Some(&slot) = self.pending.front() {
+        while let Some(&Pending { slot, keep }) = self.pending.front() {
             match self.read(guard, slot)? {
                 Reading::Done(result) => {
                     self.pending.pop_front();
                     self.free.push(slot);
-                    done.push(result);
+                    if keep {
+                        done.push(result);
+                    }
                 }
                 Reading::Running => break,
             }
@@ -160,6 +233,7 @@ impl GpuTimer {
         &mut self,
         guard: &ContextGuard<'_>,
     ) -> Result<Vec<Option<Duration>>, GpuError> {
+        self.check_guard(guard)?;
         guard.flush();
         let mut done = Vec::new();
         while !self.pending.is_empty() {

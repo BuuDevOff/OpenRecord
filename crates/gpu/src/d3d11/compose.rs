@@ -491,8 +491,9 @@ impl ComposeEngine {
 
         let context = guard.context();
         let mut timers = self.timers.take();
+        let mut open = None;
         let result = (|| {
-            let span = begin(&mut timers, guard, Pass::Composite);
+            open = begin(&mut timers, guard, Pass::Composite)?;
             self.bind_common(guard);
             self.write_constants(guard, &constants)?;
             // SAFETY: every view and shader was created on the guard's
@@ -508,8 +509,8 @@ impl ComposeEngine {
                 // The canvas is read next: it must not stay a target.
                 context.OMSetRenderTargets(None, None);
             }
-            end(&mut timers, guard, Pass::Composite, span);
-            let span = begin(&mut timers, guard, Pass::Convert);
+            end(&mut timers, guard, open.take())?;
+            open = begin(&mut timers, guard, Pass::Convert)?;
             self.convert(
                 guard,
                 &self.fit_canvas.srv,
@@ -517,9 +518,10 @@ impl ComposeEngine {
                 &luma_view,
                 &chroma_view,
             )?;
-            end(&mut timers, guard, Pass::Convert, span);
+            end(&mut timers, guard, open.take())?;
             Ok(())
         })();
+        abandon(&mut timers, guard, open);
         self.timers = timers;
         Self::unbind(guard);
         result?;
@@ -570,11 +572,12 @@ impl ComposeEngine {
 
         let context = guard.context();
         let mut timers = self.timers.take();
+        let mut open = None;
         let result = (|| {
             let Some(canvas) = &self.scene_canvas else {
                 unreachable!("created above");
             };
-            let span = begin(&mut timers, guard, Pass::Composite);
+            open = begin(&mut timers, guard, Pass::Composite)?;
             self.bind_common(guard);
             let clear = [
                 f32::from(background[0]),
@@ -605,8 +608,8 @@ impl ComposeEngine {
                 context.OMSetBlendState(None, None, u32::MAX);
                 context.OMSetRenderTargets(None, None);
             }
-            end(&mut timers, guard, Pass::Composite, span);
-            let span = begin(&mut timers, guard, Pass::Convert);
+            end(&mut timers, guard, open.take())?;
+            open = begin(&mut timers, guard, Pass::Convert)?;
             self.convert(
                 guard,
                 &canvas.srv,
@@ -614,9 +617,10 @@ impl ComposeEngine {
                 &luma_view,
                 &chroma_view,
             )?;
-            end(&mut timers, guard, Pass::Convert, span);
+            end(&mut timers, guard, open.take())?;
             Ok(())
         })();
+        abandon(&mut timers, guard, open);
         self.timers = timers;
         Self::unbind(guard);
         result?;
@@ -789,30 +793,45 @@ enum Pass {
     Convert,
 }
 
+/// A pass being timed.
+type OpenSpan = (Pass, TimerSpan);
+
+fn timer(timers: &mut PassTimers, pass: Pass) -> &mut GpuTimer {
+    match pass {
+        Pass::Composite => &mut timers.composite,
+        Pass::Convert => &mut timers.convert,
+    }
+}
+
+/// Start timing `pass`, when timing is on and a slot is free.
 fn begin(
     timers: &mut Option<PassTimers>,
     guard: &ContextGuard<'_>,
     pass: Pass,
-) -> Option<TimerSpan> {
-    let timers = timers.as_mut()?;
-    match pass {
-        Pass::Composite => timers.composite.begin(guard),
-        Pass::Convert => timers.convert.begin(guard),
-    }
+) -> Result<Option<OpenSpan>, GpuError> {
+    let Some(timers) = timers.as_mut() else {
+        return Ok(None);
+    };
+    Ok(timer(timers, pass).begin(guard)?.map(|span| (pass, span)))
 }
 
+/// Stop timing a pass that ran.
 fn end(
     timers: &mut Option<PassTimers>,
     guard: &ContextGuard<'_>,
-    pass: Pass,
-    span: Option<TimerSpan>,
-) {
-    let (Some(timers), Some(span)) = (timers.as_mut(), span) else {
-        return;
+    open: Option<OpenSpan>,
+) -> Result<(), GpuError> {
+    let (Some(timers), Some((pass, span))) = (timers.as_mut(), open) else {
+        return Ok(());
     };
-    match pass {
-        Pass::Composite => timers.composite.end(guard, span),
-        Pass::Convert => timers.convert.end(guard, span),
+    timer(timers, pass).end(guard, span)
+}
+
+/// Close the span of a pass that failed, so its slot is not lost. The
+/// guard was checked when the span began, so closing cannot fail.
+fn abandon(timers: &mut Option<PassTimers>, guard: &ContextGuard<'_>, open: Option<OpenSpan>) {
+    if let (Some(timers), Some((pass, span))) = (timers.as_mut(), open) {
+        let _ = timer(timers, pass).abandon(guard, span);
     }
 }
 

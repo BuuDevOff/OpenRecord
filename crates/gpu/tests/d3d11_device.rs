@@ -373,11 +373,11 @@ fn the_gpu_timer_measures_submitted_work() {
         let mut measured = None;
         for _ in 0..5 {
             let guard = device.lock_context();
-            let span = timer.begin(&guard).expect("a free slot");
+            let span = timer.begin(&guard).unwrap().expect("a free slot");
             for _ in 0..4 {
                 copy_texture(&guard, target.texture(), source.texture()).unwrap();
             }
-            timer.end(&guard, span);
+            timer.end(&guard, span).unwrap();
             let results = timer.wait_all(&guard).unwrap();
             assert_eq!(results.len(), 1);
             if let Some(duration) = results[0] {
@@ -395,12 +395,46 @@ fn the_gpu_timer_measures_submitted_work() {
 
         // Every slot busy: begin refuses instead of waiting.
         let guard = device.lock_context();
-        let first = timer.begin(&guard).unwrap();
-        let second = timer.begin(&guard).unwrap();
-        assert!(timer.begin(&guard).is_none());
+        let first = timer.begin(&guard).unwrap().unwrap();
+        let second = timer.begin(&guard).unwrap().unwrap();
+        assert!(timer.begin(&guard).unwrap().is_none());
         assert_eq!(timer.skipped(), 1);
-        timer.end(&guard, first);
-        timer.end(&guard, second);
+        timer.end(&guard, first).unwrap();
+        timer.end(&guard, second).unwrap();
         assert_eq!(timer.wait_all(&guard).unwrap().len(), 2);
     }
+}
+
+#[test]
+fn a_gpu_timer_refuses_other_devices_and_other_spans() {
+    let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
+    let other = D3d11Device::create(AdapterPreference::Warp).unwrap();
+    let mut timer = GpuTimer::new(&device, 1).unwrap();
+    let mut second = GpuTimer::new(&device, 1).unwrap();
+
+    let foreign = other.lock_context();
+    for error in [
+        timer.begin(&foreign).unwrap_err(),
+        timer.poll(&foreign).unwrap_err(),
+        timer.wait_all(&foreign).unwrap_err(),
+    ] {
+        assert!(matches!(error, GpuError::WrongDevice(_)), "{error:?}");
+    }
+    drop(foreign);
+
+    let guard = device.lock_context();
+    let span = timer.begin(&guard).unwrap().unwrap();
+    let error = second.end(&guard, span).unwrap_err();
+    assert!(matches!(error, GpuError::Invalid(_)), "{error:?}");
+    // That span is lost with its slot; a span abandoned on its own timer
+    // frees the slot without a result.
+    let span = second.begin(&guard).unwrap().unwrap();
+    second.abandon(&guard, span).unwrap();
+    assert_eq!(second.wait_all(&guard).unwrap(), Vec::new());
+    let span = second
+        .begin(&guard)
+        .unwrap()
+        .expect("the slot is free again");
+    second.end(&guard, span).unwrap();
+    assert_eq!(second.wait_all(&guard).unwrap().len(), 1);
 }

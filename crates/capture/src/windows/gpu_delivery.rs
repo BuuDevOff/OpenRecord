@@ -79,12 +79,13 @@ impl GpuDelivery {
         };
         let guard = self.device.lock_context();
         let mut timer = self.timer.lock().unwrap_or_else(PoisonError::into_inner);
-        let span = timer.begin(&guard);
+        // The timer and the pool belong to this device, whose guard is held.
+        let span = timer.begin(&guard)?;
         let copied = copy_region(&guard, texture.texture(), surface, width, height);
-        if let Some(span) = span {
-            timer.end(&guard, span);
-        } else {
-            stats.record_untimed_gpu_copy();
+        match (span, &copied) {
+            (Some(span), Ok(())) => timer.end(&guard, span)?,
+            (Some(span), Err(_)) => timer.abandon(&guard, span)?,
+            (None, _) => stats.record_untimed_gpu_copy(),
         }
         copied?;
         // Submit the copy before the surface is checked back in.
