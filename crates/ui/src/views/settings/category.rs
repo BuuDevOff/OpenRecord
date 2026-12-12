@@ -74,7 +74,7 @@ impl SettingsCategory {
     /// What the category covers, in one line under the page title.
     pub fn summary(self) -> &'static str {
         match self {
-            Self::General => "Language, startup and update channel.",
+            Self::General => "Language and startup.",
             Self::Accounts => "Platform accounts Open Record signs in to.",
             Self::Destinations => "Channels you stream to, with their servers and keys.",
             Self::Output => "Encoders, bitrate and keyframes.",
