@@ -10,7 +10,10 @@
 //!
 //! The source is created on the first `ActivateObject` and reused while it
 //! is not shut down. A private attribute may redirect it to a test ring
-//! (`Local\OpenRecord.VirtualCamera.test.*`, never a `Global\` name).
+//! (`Local\OpenRecord.VirtualCamera.test.*`; any other name is refused).
+//! The source never creates such a ring when it runs under a service
+//! account, as inside Frame Server (see `ring_reader`): it then shows the
+//! placeholder only.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]

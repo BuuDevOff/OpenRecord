@@ -27,7 +27,10 @@ pub const RING_NAME: &str = "Global\\OpenRecord.VirtualCamera.v1";
 pub const WRITER_MUTEX_NAME: &str = "Global\\OpenRecord.VirtualCamera.v1.Writer";
 
 /// Prefix of the ring names tests may use instead of [`RING_NAME`]. Such
-/// rings live in the caller's session namespace and use default security.
+/// rings live in the creating process's session namespace and use default
+/// security. The media source refuses them when it runs under a service
+/// account (inside Frame Server, in Session 0, where services create
+/// their objects in the global namespace by default).
 pub const TEST_RING_PREFIX: &str = "Local\\OpenRecord.VirtualCamera.test.";
 
 /// Private attribute of the media source's activation object that

@@ -10,7 +10,11 @@
 //! fails closed: no ring, and the camera shows the placeholder.
 //!
 //! Test rings (`Local\OpenRecord.VirtualCamera.test.*`) get the default
-//! security of the creating process.
+//! security of the creating process. They are refused when this process
+//! runs under a service account, as it does inside Frame Server: there the
+//! session namespace is Session 0's, where services create their objects
+//! in the global namespace by default, so a `Local\` name would not stay
+//! private to a test.
 //!
 //! The one `unsafe` step of the data path is turning the mapped view into
 //! `&[AtomicU64]`, in [`RingMemory::as_ref`].
@@ -22,13 +26,15 @@ use std::sync::atomic::AtomicU64;
 
 use windows::core::HSTRING;
 use windows::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE, HLOCAL,
-    INVALID_HANDLE_VALUE,
+    CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL, INVALID_HANDLE_VALUE,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
-use windows::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows::Win32::Security::{
+    GetTokenInformation, IsWellKnownSid, TokenUser, WinLocalServiceSid, WinLocalSystemSid,
+    WinNetworkServiceSid, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+};
 use windows::Win32::System::Memory::{
     CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, VirtualQuery, FILE_MAP_READ,
     FILE_MAP_WRITE, MEMORY_BASIC_INFORMATION, MEMORY_MAPPED_VIEW_ADDRESS, PAGE_READWRITE,
@@ -37,6 +43,7 @@ use windows::Win32::System::Memory::{
 use windows::Win32::System::Registry::{
     RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_MULTI_SZ, RRF_SUBKEY_WOW6464KEY,
 };
+use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 use windows_core::PCWSTR;
 
 use crate::shared::ids;
@@ -168,12 +175,13 @@ fn allowed_users() -> Option<Vec<String>> {
 }
 
 /// Create (or open, when it already exists) the ring section `name` and
-/// map it. `sddl` is the security descriptor for a new section.
+/// map it. `sddl` is the security descriptor for a new section; an
+/// existing section keeps its own.
 fn create_section(
     name: &str,
     sddl: Option<&str>,
     layout: &Layout,
-) -> Result<(RingMemory, bool), RingFailure> {
+) -> Result<RingMemory, RingFailure> {
     let os = |error: windows_core::Error| RingFailure::Os(error.code().0);
     let descriptor = match sddl {
         Some(sddl) => {
@@ -216,10 +224,7 @@ fn create_section(
         )
     }
     .map_err(os)?;
-    // Read right away: any other call could overwrite the last error.
-    // SAFETY: reads the calling thread's last-error value.
-    let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    map(handle, layout).map(|memory| (memory, existed))
+    map(handle, layout)
 }
 
 /// Map `layout`'s size of the section `handle`, taking ownership of it.
@@ -260,16 +265,70 @@ fn map(handle: HANDLE, layout: &Layout) -> Result<RingMemory, RingFailure> {
 /// survives (tested in `shared::ring`), and its size is checked.
 pub(crate) fn open(target: &RingTarget) -> Result<RingReader<RingMemory>, RingFailure> {
     let layout = Layout::V1;
-    let (memory, _existed) = match target {
+    let memory = match target {
         RingTarget::Production => {
             let allowed = allowed_users().ok_or(RingFailure::NoAllowList)?;
             let sddl = ring_sddl(&allowed).map_err(|_| RingFailure::NoAllowList)?;
             create_section(ids::RING_NAME, Some(&sddl), &layout)?
         }
-        RingTarget::Test(name) if ids::is_valid_test_ring_name(name) => {
+        RingTarget::Test(name)
+            if ids::is_valid_test_ring_name(name) && !runs_as_service_account() =>
+        {
             create_section(name, None, &layout)?
         }
         RingTarget::Test(_) => return Err(RingFailure::Invalid),
     };
     RingReader::create(memory, layout).map_err(|_| RingFailure::Invalid)
+}
+
+/// Whether this process runs as SYSTEM, LOCAL SERVICE or NETWORK SERVICE,
+/// as Frame Server (LOCAL SERVICE) and FrameServerMonitor (SYSTEM) do.
+/// `true` as well when the account cannot be read, so that the test ring
+/// override fails closed.
+pub(crate) fn runs_as_service_account() -> bool {
+    let mut token = HANDLE::default();
+    // SAFETY: GetCurrentProcess returns a pseudo handle that needs no
+    // closing; `token` is a valid out-parameter.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) }.is_err() {
+        return true;
+    }
+    let mut size = 0u32;
+    // SAFETY: a size query with no buffer; it fails with
+    // ERROR_INSUFFICIENT_BUFFER by design and writes the needed size.
+    let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &raw mut size) };
+    // A TOKEN_USER is a pointer and a SID of at most 68 bytes; 4 KiB is
+    // ample and bounds the allocation.
+    let words = usize::try_from(size)
+        .ok()
+        .filter(|&bytes| bytes > 0 && bytes <= 4096)
+        .map(|bytes| bytes.div_ceil(8));
+    let service = words.is_none_or(|words| {
+        // u64 words keep the buffer aligned for TOKEN_USER and its SID.
+        let mut buffer = vec![0u64; words];
+        // SAFETY: `buffer` is writable for at least `size` bytes, which
+        // the call is told.
+        let read = unsafe {
+            GetTokenInformation(
+                token,
+                TokenUser,
+                Some(buffer.as_mut_ptr().cast()),
+                size,
+                &raw mut size,
+            )
+        };
+        if read.is_err() {
+            return true;
+        }
+        // SAFETY: the call succeeded, so the 8-byte aligned buffer starts
+        // with a TOKEN_USER whose SID points inside the buffer, which
+        // outlives `user`.
+        let user = unsafe { &*buffer.as_ptr().cast::<TOKEN_USER>() };
+        [WinLocalSystemSid, WinLocalServiceSid, WinNetworkServiceSid]
+            .into_iter()
+            // SAFETY: `user.User.Sid` is a valid SID inside `buffer`.
+            .any(|kind| unsafe { IsWellKnownSid(user.User.Sid, kind) }.as_bool())
+    });
+    // SAFETY: the token was opened above and is closed once.
+    let _ = unsafe { CloseHandle(token) };
+    service
 }
