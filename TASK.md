@@ -1,0 +1,188 @@
+# Open Record — Master Development Checklist
+
+> Capture without compromise.
+
+Repository: https://github.com/BuuDevOff/OpenRecord
+
+Status: planned. All unchecked items are requirements, not implemented features. Targets are provisional until measured. Native Rust + GPUI; no web-based application shell. Windows, Linux and macOS are first-class targets, with documented platform-specific limitations.
+
+## 0. Execution contract
+- [ ] Read this entire file, inspect the repository and record current state before changing code.
+- [ ] Maintain dependency-ordered milestones; assign stable task IDs when splitting tasks.
+- [ ] For each task: design, implement, test, document, review diff, update checklist, commit and push.
+- [ ] Mark a task complete only with working implementation and evidence; record commit, tests, platform and known limitations in `docs/progress.md`.
+- [ ] Never fabricate tests, benchmark results, platform validation or completed work. Record blockers and continue independent tasks.
+- [ ] Keep all code, comments, identifiers, commits and technical documentation in English.
+- [ ] Use idiomatic Rust object-oriented principles: encapsulation, composition, traits, polymorphism and explicit interfaces; avoid inheritance emulation and unnecessary abstractions.
+- [ ] Enforce hexagonal architecture, dependency inversion, SOLID where applicable, reusable modules, no duplicated business logic.
+- [ ] Keep secrets, recordings, local configuration and build outputs out of Git.
+
+## 1. Repository and governance
+- [ ] Inspect existing Git history and remote; never overwrite existing work or force push.
+- [ ] Initialize repository if empty, create professional README.md with development status, goals, screenshots only if labeled mockups, installation roadmap and contribution instructions.
+- [ ] Configure origin https://github.com/BuuDevOff/OpenRecord.git and main branch; push initial documentation once authentication is available.
+- [ ] Add TASK.MD, CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, CHANGELOG.md, NOTICE, AUTHORS and `.gitignore`.
+- [ ] Draft custom Source Available license for owner approval: attribution, copyright notice preservation, permitted use/modification/redistribution, prohibition on selling software or modified copies, clarify commercial use of recordings and donations separately. Do not label it OSI open source.
+- [ ] Identify actual copyright holder; do not claim ownership of third-party code; evaluate CLA and dependency license compatibility before adopting restrictive terms.
+- [ ] Configure Conventional Commits (`feat(audio): add stereo routing`), scoped atomic commits, PR templates, issue templates, branch protections and required checks where permissions permit.
+- [ ] Use short-lived feature branches and PRs; push each completed task or coherent subtask; merge only after checks pass. Never bypass protections.
+- [ ] Establish SemVer, release tags, signed releases where possible, SBOM and third-party notices.
+
+## 2. Research and architecture
+- [ ] Write ADRs for GPUI, graphics backend, media pipeline, encoder integration, audio backend, storage and plugin ABI.
+- [ ] Audit upstream repositories and pin reviewed versions: https://github.com/zed-industries/zed (GPUI), https://github.com/obsproject/obs-studio (behavior reference; GPL constraints), https://github.com/FFmpeg/FFmpeg (license varies by build), https://github.com/gfx-rs/wgpu, https://github.com/RustAudio/cpal, https://github.com/cisco/openh264 (review licensing and binary distribution), https://github.com/xiph/rav1e, https://github.com/bytecodealliance/wasmtime, https://github.com/getsentry/sentry-rust (optional opt-in diagnostics).
+- [ ] Prefer official platform SDKs and upstream docs: Windows Graphics Capture/DXGI/WASAPI, Apple ScreenCaptureKit/Metal/VideoToolbox/CoreAudio, PipeWire/Wayland portals/VA-API, NVIDIA Video Codec SDK, AMD AMF, Intel oneVPL.
+- [ ] Build dependency/license matrix including transitive dependencies, codec patents, redistribution terms and GPL incompatibilities; reject incompatible dependencies or revise license with owner approval. Do not copy OBS code into incompatible licensing.
+- [ ] Establish Cargo workspace: `apps/desktop`, `crates/domain`, `crates/application`, `crates/media-core`, `crates/capture`, `crates/compositor`, `crates/audio`, `crates/encoding`, `crates/muxing`, `crates/streaming`, `crates/recovery`, `crates/storage`, `crates/plugins`, `crates/platform`, `crates/ui`, `crates/telemetry`, `tests`, `benches`, `docs` (adjust via ADR).
+- [ ] Define domain entities, use cases, inbound/outbound ports, adapters and composition root; keep domain independent of GPUI and platform APIs.
+- [ ] Define typed errors, cancellation, lifecycle state machines, resource ownership, bounded queues, backpressure and structured tracing.
+- [ ] Define media clock, timestamps, frame ownership, pixel/audio formats, GPU handles and capability negotiation.
+- [ ] Build headless integration harness and mock adapters; document threading and real-time constraints.
+
+## 3. Native platform foundation
+- [ ] Build GPUI application shell on Windows, Linux (Wayland/X11 where supported), macOS (Apple Silicon and Intel where supported).
+- [ ] Implement capability detection and graceful fallback for unsupported GPU, OS version, capture or transparency features.
+- [ ] Implement native file dialogs, clipboard, notifications, shortcuts, DPI scaling, multi-monitor, accessibility and window lifecycle.
+- [ ] Implement versioned settings, atomic writes, migrations, backup and reset; use OS credential stores for secrets.
+- [ ] Implement localization infrastructure (English/French initially), keyboard navigation, screen-reader support where backend permits, reduced motion and high contrast.
+
+## 4. Capture and GPU pipeline
+- [ ] Windows: monitor/window capture via WGC/DXGI; game capture adapter with explicit permissions and compatibility testing.
+- [ ] Linux: PipeWire + xdg-desktop-portal for Wayland; X11 capture fallback; document compositor restrictions.
+- [ ] macOS: ScreenCaptureKit, permission handling and supported audio capture; document OS minimum versions.
+- [ ] Implement camera/capture card enumeration, format negotiation, hotplug and reconnect (Media Foundation, V4L2, AVFoundation or reviewed alternatives).
+- [ ] Implement cursor capture, region cropping, multi-monitor capture, resize and source loss handling.
+- [ ] Implement shared GPU textures and native interop (D3D, DMA-BUF, IOSurface/Metal as applicable); measure copies and use bounded CPU fallback.
+- [ ] Implement GPU compositor: transforms, crop, scale, rotation, opacity, blend, masks, chroma key, color correction and filtering.
+- [ ] Implement SDR/HDR negotiation, color spaces, transfer functions, tone mapping and pixel format conversion (NV12/P010 etc.).
+- [ ] Implement frame pacing, dropped-frame accounting, GPU device loss recovery and preview throttling.
+- [ ] Verify protected content is handled according to platform restrictions; do not bypass DRM or capture permissions.
+
+## 5. Scenes, sources and multi-canvas
+- [ ] Implement scene collections, nested scenes, groups, ordering, visibility, lock, duplicate, rename, undo/redo and import/export.
+- [ ] Implement sources: display, window, game, camera, capture card, image, slideshow, video, audio file, text, color, browser/widget, chat, alerts, media playlist, network source and plugin source.
+- [ ] Browser source must be isolated optional media component, not a web UI shell; sandbox it, restrict permissions and provide disable switch.
+- [ ] Implement source inspector, filters, snapping, guides, safe areas, transform handles, context menus and keyboard shortcuts.
+- [ ] Implement independent PC-only, mobile-only, dual-canvas and custom canvas modes; 16:9, 9:16, 1:1, 4:5, ultrawide and custom resolutions.
+- [ ] Share capture resources across canvases; allow independent layout, crop, overlay, resolution, FPS, color and output routing.
+- [ ] Implement per-canvas preview enable/disable, fullscreen projector, preview/program studio mode and transitions (cut, fade, wipe, stinger).
+- [ ] Test simultaneous canvases and single-canvas mode without unnecessary rendering or encoding of inactive outputs.
+
+## 6. Professional audio engine
+- [ ] Enumerate and capture microphones, system audio, application audio and external devices via WASAPI, PipeWire/PulseAudio and CoreAudio as supported.
+- [ ] Implement real-time audio thread with no blocking I/O, allocation or locks on callback path; use bounded buffers.
+- [ ] Implement sample-rate conversion, mono/stereo/multichannel layouts, channel mapping, clock drift correction and A/V sync.
+- [ ] Implement mixer strips with gain, fader, mute, solo, pan, stereo meters, peak hold, clipping indicator and monitoring.
+- [ ] Implement input/output buses, master bus, per-source monitoring, sends, routing matrix and independent recording/stream tracks.
+- [ ] Implement separate mixes per destination, VOD track where supported, track labels and multitrack export.
+- [ ] Implement EQ, compressor, limiter, gate, noise suppression, expander, delay and reverb; effects bypass and presets.
+- [ ] Evaluate VST3 and CLAP hosting, licensing, plugin scanning, crash isolation and latency compensation.
+- [ ] Implement audio device hotplug, reconnect, buffer size configuration, monitoring latency and feedback prevention.
+- [ ] Test silence, clipping, channel isolation, drift, sample rate changes and long sessions.
+
+## 7. Encoding and media output
+- [ ] Implement encoder abstraction and capability negotiation for H.264, HEVC, AV1, VP8/VP9 and software fallbacks where available.
+- [ ] Integrate NVENC, AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox where supported; document hardware/driver constraints.
+- [ ] Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes, B-frames and encoder latency controls.
+- [ ] Implement audio codecs AAC, Opus, FLAC and PCM where container permits.
+- [ ] Implement MP4/fMP4, MKV, WebM and MOV muxing with explicit codec/container compatibility matrix; reject invalid combinations.
+- [ ] Implement independent recording/stream encoder profiles, shared encoded packets only for compatible destinations, bounded packet fan-out and timestamp validation.
+- [ ] Implement output lifecycle, flush, cancellation, reconnect and error propagation without blocking unrelated outputs.
+- [ ] Verify files with ffprobe and playback/decode tests, including seeking, duration, A/V sync and metadata.
+
+## 8. Recording and Smart Recovery
+- [ ] Implement recording start/pause/resume/stop, configurable naming, output directory, file splitting and independent canvas/track selection.
+- [ ] Implement crash-resistant segmented or fragmented recording with keyframe-aligned checkpoints and durable recovery journal.
+- [ ] Implement configurable 15-second encoded packet recovery/replay buffer with explicit memory cap; do not retain raw frames unnecessarily.
+- [ ] Implement disk space monitoring, configurable thresholds and preallocated emergency reserve where filesystem supports it.
+- [ ] On low space, stop safely and finalize using reserve; discard only uncommitted trailing segments if required. Never blindly truncate arbitrary MP4 bytes.
+- [ ] Implement startup recovery scanner, repair/remux to separate output, validation before deleting temporary files and user-facing recovery report.
+- [ ] Implement replay save, screenshot, recording library and optional automatic remux with free-space checks.
+- [ ] Fault-inject disk full, permission loss, abrupt process kill, unplugged disk, power-loss simulation, corrupted journal and failed finalization; document what cannot be guaranteed.
+
+## 9. Multistream and accounts
+- [ ] Implement destination registry for Twitch, YouTube, TikTok, Instagram, Kick and custom endpoints; add provider capability matrix and eligibility restrictions.
+- [ ] Implement RTMP/RTMPS, SRT and WHIP where applicable; validate TLS and reconnect with bounded exponential backoff.
+- [ ] Implement OAuth/PKCE where supported, manual stream keys, secure credential storage, token refresh/revocation and redacted logs.
+- [ ] Implement independent destination activation, canvas assignment, codec/bitrate/FPS/audio profile, start/stop and connection status.
+- [ ] Keep all advanced stream configuration and credentials in Settings; production view shows only linked channels, toggles and compact status.
+- [ ] Implement local direct fan-out and optional user-configured relay; estimate aggregate upload bandwidth and warn before starting.
+- [ ] Isolate slow or failed destinations, report congestion/dropped frames, preserve healthy outputs and recording.
+- [ ] Implement provider metadata/title/category where official APIs permit; respect platform terms and simultaneous-stream restrictions.
+- [ ] Test against local RTMP/SRT/WHIP receivers; real platform tests require authorized accounts and must be recorded separately.
+
+## 10. Global chat and widgets
+- [ ] Implement provider chat adapters using authorized APIs; document unavailable read/write features.
+- [ ] Implement unified Chat Global with per-message platform badge, timestamps, avatars, emotes, filtering and bounded history.
+- [ ] Rename chat to provider-specific title only when exactly that provider is selected; implement destination selector for outgoing messages.
+- [ ] Implement detachable, dockable, resizable chat dialog, pinning and optional hide; separate chat control UI from on-stream widget.
+- [ ] Implement native chat widget editor: fonts, colors, opacity, background, spacing, badges, animations, message lifetime, filters and per-canvas layout.
+- [ ] Implement alert widgets and preview/test events; sanitize untrusted content, rate limit and prevent secret leakage.
+
+## 11. GPUI design system and workspace
+- [ ] Implement native tab bar: Production, Settings, Display, Marketplace; no web shell.
+- [ ] Implement four themes: Darker, Translucent Dark, Light, Translucent Light; adjustable opacity, blur and background with opaque fallback.
+- [ ] Implement design tokens, reusable components, typography, compact spacing, icons, tooltips, focus and accessible contrast.
+- [ ] Make preview dominant; use compact scene/source tree, dockable audio mixer and compact destination list; no recording configuration card in Production.
+- [ ] Implement resizable split panes, detachable windows, saved layouts, hide/collapse panels and fullscreen preview.
+- [ ] Implement bottom transport controls: stream, record, replay, screenshot, timers and compact resource indicators.
+- [ ] Implement Settings categories: general, accounts, destinations, output, recording, recovery, video, audio, hotkeys, advanced, privacy and updates.
+- [ ] Implement Display settings for themes, layout, preview quality, UI scaling and animation preferences.
+- [ ] Implement Marketplace browsing, search, categories, installed plugins, permissions, updates and uninstall.
+- [ ] Validate UI at 720p/1080p/1440p/4K and multiple DPI settings; test keyboard-only workflows and layout persistence.
+
+## 12. Plugin architecture and marketplace
+- [ ] Define versioned plugin manifest, capability model, SDK and stable host interface; avoid unstable Rust ABI across binaries.
+- [ ] Evaluate WASM sandbox for control-plane extensions and isolated native processes for performance-critical media plugins.
+- [ ] Implement plugin lifecycle, permissions, resource quotas, crash containment and compatibility checks.
+- [ ] Implement signed package verification, hashes, trusted registry configuration, install/update/rollback/uninstall and offline behavior.
+- [ ] Implement example source, audio effect, widget and destination plugins; document SDK and publish sample templates.
+- [ ] Threat-model marketplace supply chain and prevent arbitrary silent code execution.
+
+## 13. Performance, reliability and security
+- [ ] Instrument process CPU, RAM, GPU engine utilization, VRAM, encode/render latency, frame drops, audio underruns and network throughput.
+- [ ] Implement bounded pools, texture reuse, zero-copy where supported, idle resource release and adaptive preview quality.
+- [ ] Implement opt-in adaptive resource policy; never silently degrade recording quality without configured policy.
+- [ ] Implement graceful shutdown, crash logs with redaction, optional consent-based telemetry (off by default), safe mode and configuration recovery.
+- [ ] Threat-model capture, credentials, browser sources, chat, plugins, updates and local IPC; minimize privileges.
+- [ ] Run dependency audit, license checks, fuzzing of parsers and IPC, malformed media tests and secret scanning.
+- [ ] Document privacy model, data retention and vulnerability reporting.
+
+## 14. Testing and CI/CD
+- [ ] Configure rustfmt, Clippy, cargo test, cargo-nextest where suitable, cargo-deny, cargo-audit and reproducible dependency lockfile.
+- [ ] Build GitHub Actions matrix for Windows, Linux and macOS; cache builds safely and pin third-party actions to reviewed SHAs.
+- [ ] Add domain unit tests, adapter contract tests, integration tests, property tests, UI smoke tests and media golden tests.
+- [ ] Add GPU/audio hardware test plan; distinguish mocked CI tests from real hardware tests.
+- [ ] Add long-duration soak tests, resource leak tests, multi-output failure isolation, recovery fault injection and upgrade/migration tests.
+- [ ] Configure release packaging: Windows installer, macOS app/DMG, Linux AppImage/Flatpak or distribution packages; validate permissions and dependencies.
+- [ ] Implement signing/notarization where credentials exist; record blockers rather than claiming unsigned builds are signed.
+- [ ] Generate release notes, checksums, SBOM and artifacts; test clean install, upgrade, uninstall and rollback.
+
+## 15. Benchmarks and acceptance
+- [ ] Define repeatable baseline against a specified OBS version with identical source, resolution, codec, bitrate/quality, hardware, driver and output settings.
+- [ ] Measure idle, preview-only, 1080p60, 1440p60, 4K60, mobile-only, dual canvas, multistream and simultaneous recording scenarios.
+- [ ] Record process RSS/working set, CPU, GPU engines, VRAM, frame time p50/p95/p99, dropped frames, audio underruns, encode latency and upload bandwidth.
+- [ ] Measure output quality using suitable objective metrics (VMAF/SSIM/PSNR) and visual review; compare at equal bitrate or equal quality explicitly.
+- [ ] Run repeated trials, record duration, variance, OS, hardware, driver, versions and raw results; distinguish process usage from system usage.
+- [ ] Proposed initial goals (not guarantees): stable 1080p60, no unbounded memory growth, no avoidable frame copies, no audio drift audible in long sessions, recovery of committed segments under tested faults. Set numerical budgets after baseline.
+- [ ] Publish `docs/benchmarks.md`, raw machine-readable results and reproduction commands; never invent numbers or claim superiority without evidence.
+- [ ] Verify all supported OS/backend combinations or explicitly mark untested combinations and release blockers.
+
+## 16. Documentation and release readiness
+- [ ] Complete professional README with actual capabilities, screenshots, architecture, build instructions, supported platforms, limitations, license and contribution guide.
+- [ ] Write user guide for scenes, sources, audio routing, multistream, recovery, themes and marketplace.
+- [ ] Write developer guide, ADR index, API/SDK docs, troubleshooting and security model.
+- [ ] Review all unchecked tasks, open issues, licensing and release criteria; do not silently drop scope.
+- [ ] Publish alpha, beta and stable only when their respective acceptance gates pass; tag releases and push documentation.
+
+## Task completion evidence template
+
+```text
+Task / milestone:
+Implementation:
+Tests and actual results:
+Platforms verified / not verified:
+Benchmark evidence (if applicable):
+Known limitations / blockers:
+Commit / PR:
+```
