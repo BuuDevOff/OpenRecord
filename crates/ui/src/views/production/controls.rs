@@ -28,7 +28,9 @@ pub const RECORD_UNWIRED: &str = "Recording from the app is not wired yet.";
 /// Why Replay is unavailable.
 pub const REPLAY_UNWIRED: &str = "Needs the replay buffer, not built yet.";
 /// Why Screenshot is unavailable.
-pub const SCREENSHOT_UNWIRED: &str = "Needs the program output from the compositor, not built yet.";
+pub const SCREENSHOT_UNWIRED: &str = "Needs the scene compositor, not built yet.";
+/// What starting the virtual camera does.
+const CAMERA_START: &str = "Start the virtual camera, a webcam other apps can use.";
 
 /// Whether a control can be used, and if not, why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -148,7 +150,7 @@ impl VirtualCameraControl {
         }
         match self.action {
             Some(CameraAction::Stop) => "Stop the virtual camera.".into(),
-            _ => "Start the virtual camera so other apps can use the program as a webcam.".into(),
+            _ => CAMERA_START.into(),
         }
     }
 }
@@ -224,6 +226,14 @@ fn reason_or(availability: &Availability, ready: &'static str) -> SharedString {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Longest fixed text the status line may show, in characters. At the
+    /// smallest supported window, 1280×720, the status line is 289 px
+    /// wide; the idle text, 58 characters, takes 274 px in Segoe UI at
+    /// 11 px (measured on Windows at 100 %). Longer texts were cut off
+    /// there, and the status line is the only place a disabled control's
+    /// reason is visible.
+    const STATUS_BUDGET: usize = 58;
 
     #[test]
     fn go_live_waits_for_the_pipeline_then_for_a_channel() {
@@ -343,5 +353,49 @@ mod tests {
             line(Some(Hint::Record), Some(&error)).text(),
             RECORD_UNWIRED
         );
+    }
+
+    #[test]
+    fn every_fixed_status_text_fits_the_smallest_window() {
+        let hints = [
+            None,
+            Some(Hint::GoLive),
+            Some(Hint::Record),
+            Some(Hint::VirtualCamera),
+            Some(Hint::Replay),
+            Some(Hint::Screenshot),
+            Some(Hint::Readout),
+            Some(Hint::Chat),
+        ];
+        let cameras = [
+            (None, None),
+            (Some(VirtualCameraStatus::Ready), None),
+            (Some(VirtualCameraStatus::Running), None),
+            (Some(VirtualCameraStatus::Ready), Some(CameraAction::Start)),
+            (Some(VirtualCameraStatus::Running), Some(CameraAction::Stop)),
+        ];
+        for wired in [false, true] {
+            for channels_on in [0, 2] {
+                let go_live = go_live(wired, channels_on);
+                let record = record(wired);
+                for (status, pending) in &cameras {
+                    let camera = VirtualCameraControl::from_status(status.as_ref(), *pending);
+                    for hovered in hints {
+                        let text = StatusLine {
+                            hovered,
+                            camera_error: None,
+                            go_live: &go_live,
+                            record: &record,
+                            camera: &camera,
+                        }
+                        .text();
+                        assert!(
+                            text.chars().count() <= STATUS_BUDGET,
+                            "{text:?} is longer than {STATUS_BUDGET} characters"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
