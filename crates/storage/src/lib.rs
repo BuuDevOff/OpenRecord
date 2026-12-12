@@ -18,6 +18,7 @@
 #![deny(missing_docs)]
 
 mod atomic;
+mod claim;
 pub mod credentials;
 pub mod destinations;
 pub mod paths;

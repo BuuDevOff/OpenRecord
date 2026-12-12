@@ -27,7 +27,6 @@
 
 mod schema;
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -41,9 +40,8 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::Destination;
 use thiserror::Error;
 
-use crate::atomic::{
-    create_private_dir_all, parent_dir, sibling, sync_dir_best_effort, write_atomic,
-};
+use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
+use crate::claim::{set_aside, unix_seconds, PathClaim};
 use schema::{Contents, DecodeError};
 
 /// Why a destination file could not be opened or written.
@@ -127,7 +125,8 @@ impl JsonDestinationRepository {
             path: path.to_path_buf(),
             source,
         })?;
-        let claim = PathClaim::acquire(&path)?;
+        let claim = PathClaim::acquire(&path)
+            .map_err(|_| DestinationFileError::AlreadyOpen { path: path.clone() })?;
         let (contents, set_aside) = match fs::read(&path) {
             Ok(bytes) => match schema::decode(&bytes) {
                 Ok(contents) => (contents, None),
@@ -246,71 +245,6 @@ fn new_profile_id() -> String {
             .map_or(0, |elapsed| elapsed.as_nanos()),
     );
     format!("{:016x}", hasher.finish())
-}
-
-fn unix_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
-}
-
-/// Move the corrupt file `path` to a free `.corrupt-<seconds>[-n]` name
-/// next to it and return that name.
-fn set_aside(path: &Path, seconds: u64) -> io::Result<PathBuf> {
-    let base = format!(".corrupt-{seconds}");
-    for attempt in 0..1000_u32 {
-        let suffix = if attempt == 0 {
-            base.clone()
-        } else {
-            format!("{base}-{attempt}")
-        };
-        let candidate = sibling(path, &suffix);
-        match fs::symlink_metadata(&candidate) {
-            // Taken: try the next suffix.
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                // `rename` replaces an existing file on Windows, hence the
-                // check above.
-                fs::rename(path, &candidate)?;
-                sync_dir_best_effort(parent_dir(path));
-                return Ok(candidate);
-            }
-            Err(error) => return Err(error),
-        }
-    }
-    Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        "no free name to set the corrupt file aside",
-    ))
-}
-
-/// Paths open in this process.
-static OPEN_PATHS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
-
-/// Holds a path in [`OPEN_PATHS`] until dropped. Paths are compared as
-/// spelled, after `std::path::absolute`.
-#[derive(Debug)]
-struct PathClaim(PathBuf);
-
-impl PathClaim {
-    fn acquire(path: &Path) -> Result<Self, DestinationFileError> {
-        let mut open = OPEN_PATHS.lock().unwrap_or_else(PoisonError::into_inner);
-        if !open.insert(path.to_path_buf()) {
-            return Err(DestinationFileError::AlreadyOpen {
-                path: path.to_path_buf(),
-            });
-        }
-        Ok(Self(path.to_path_buf()))
-    }
-}
-
-impl Drop for PathClaim {
-    fn drop(&mut self) {
-        OPEN_PATHS
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.0);
-    }
 }
 
 #[cfg(test)]
