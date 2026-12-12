@@ -231,9 +231,13 @@ separator, no `..`, not absolute) equal to it, or the journal is
 reported as naming another file and ignored.
 
 - A header version above `JOURNAL_VERSION` is `NewerVersion`: refused,
-  and the media is not even opened. This only works while a newer
-  header still parses as today's header record; a future format must
-  keep the header record readable by version 1 readers.
+  and the media is not even opened. When the first line is not today's
+  header record, its `version` is still read: any JSON object on a first
+  line whose checksum holds names its version, so a later version may
+  add, drop or rename every other header field, or retype the record.
+  What every version must keep is the line format (JSON, a space, the
+  CRC-32 in 8 hexadecimal digits, a newline) and an integer `version` in
+  the first line. A journal that breaks even that reads as corrupt.
 - No header, or version 0: the journal is corrupt; the file is checked by
   the walk alone, and that is reported.
 - A container other than `fmp4`: unrecoverable, unsupported container.
@@ -450,9 +454,12 @@ The journal a discard removes is therefore the one the scan read: the
 scan classified it (a newer version makes the session `NewerVersion`,
 which cannot be validated), the validation required its scanned length
 and modification time, and the discard requires the validated ones.
-That holds while a newer version's header record still parses as
-today's (see The journal); a journal this version cannot parse at all is
-corrupt, and a discard after a validated copy removes it like any other.
+That holds while a newer version keeps the first-line format (see The
+journal); a journal this version cannot read even that far is corrupt,
+and a discard after a validated copy removes it like any other. Before
+this review, a version 2 header without today's `session` and
+`container` fields read as corrupt, its recording as `Whole`, and an
+in-place validation then a discard would have removed it.
 
 ### Use case and report
 
@@ -688,8 +695,10 @@ Review fixes, same machine, toolchain and worktree:
   hold 320 MB of per-track totals; a recording scanned and repaired cut
   in fragment 7, then written up to fragment 12, validated its 6-fragment
   copy (`complete` false) and a discard removed the 12-fragment
-  recording.
-- `cargo test -p openrecord-recovery`: 67 unit tests, 18 repair tests
+  recording; a version 2 journal whose header drops `session` and
+  `container` scanned as `Whole` (the new scan test failed with
+  "left: Whole, right: NewerVersion { version: 2 }").
+- `cargo test -p openrecord-recovery`: 68 unit tests, 18 repair tests
   and 11 scan tests passed, none failed. New: more than 64 tracks or
   `trex` is header damage; 2 000 fragments keep 2 boundaries, or exactly
   the ones asked for, equal to a full walk's; the boundary the scanner
@@ -698,8 +707,12 @@ Review fixes, same machine, toolchain and worktree:
   recording or journal changed since the scan (grown, journal replaced by
   a version 2 header, journal appeared) is not validated, and that
   refusal withdraws an earlier passing validation so a discard is
-  refused; a version 2 journal with an unknown header field and an
-  unknown record type is `NewerVersion` and its recording is not opened.
+  refused; version 2 and 3 journals whose headers add, drop or rename
+  fields, or retype the header record, followed by a record of an
+  unknown type, are `NewerVersion` and their recordings are not opened;
+  only a first line whose checksum holds names another version, and no
+  flipped byte of a version 1 header line (masks `0x01`, `0x80`, `0xFF`)
+  reads as one.
 - Mutation checks, reverted afterwards: not keeping the journal's
   durable boundary made the scanner-boundary test fail; disabling the
   journal guard of the leftover removal made its test fail; disabling the
@@ -710,7 +723,8 @@ Review fixes, same machine, toolchain and worktree:
   "SKIPPED decode check: ffprobe is not installed (program not found)".
 
 Not verified: the generated, cut or repaired files in ffprobe or any
-other reader (the decode check runs on the Linux CI runner only); Linux
+other reader (the decode check is required on the Linux CI runner only,
+and no CI run of this track's commits has happened yet); Linux
 and macOS, including the directory sync after a rename and `statvfs`;
 the offset rules against the ISO text; FAT32, exFAT and ReFS, where the
 rename and the modification-time checks are weaker; a real power loss
