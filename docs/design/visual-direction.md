@@ -160,9 +160,9 @@ name, a status line ("Offline · platform · protocol") and a go-live
 switch. Rows are 44 px tall and 4 px apart, so two channels switched on
 keep their rims apart. A switch on means the channel goes live with the
 next stream; a channel switched on gets a faint accent rim. The status
-reads Offline
-until a streaming service reports connection states. Production never
-shows an ingest URL or anything from the credential store.
+reads Offline until a streaming service reports connection states.
+Production never shows an ingest URL or anything from the credential
+store.
 
 With no channel, the panel shows "No channels yet" and an **Add a
 channel** button; it and the header's **Manage** button open Settings.
@@ -208,11 +208,16 @@ Red stays a signal for failures, as everywhere else.
 - In the performance panel, the Output section carries a "Not wired yet"
   pill until the stream and recording pipeline reports figures.
 
-The figures are sampled about once a second, only while the Production
-tab is shown and the window is not minimised. On Windows a window fully
-covered by others still counts as visible. The first sample after a
-pause keeps memory figures but shows percentages as dashes, because they
-would average over the pause.
+The figures are sampled about once a second while the Production tab is
+shown and the window is not minimised. The view cannot ask the shell
+which tab is shown: it notices it was hidden when a redraw it asked for
+gets no render, and sampling stops at the second tick after that, so
+one more sample can follow a tab switch (seen on Windows: one sample
+0.3 s after the switch, stopped 1.3 s after it). Minimising stops it at
+the next tick. Showing the tab again, or restoring the window, restarts
+it. On Windows a window fully covered by others still counts as visible.
+The first sample after a pause keeps memory figures but shows
+percentages as dashes, because they would average over the pause.
 
 ### Redraws
 
