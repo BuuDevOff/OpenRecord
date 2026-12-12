@@ -95,9 +95,13 @@ resolves destinations, over `Arc<dyn DestinationRepository>` and
   stream key and the OAuth token first and keeps the destination if that
   fails, so our own failures never leave a secret without its destination.
   `update` applies the key change, then saves the destination.
-- **Resolution.** Keys are loaded only by `resolve_publish_target` and
-  `resolve_enabled`, when a stream starts. The stored destination is
-  validated again first, because the settings file can be edited by hand.
+- **Resolution.** A key leaves the service only in a `PublishTarget`,
+  returned by `resolve_publish_target` and `resolve_enabled` when a stream
+  starts. (`has_stream_key` also reads the key from the store, to answer
+  yes or no, and drops it at once; the UI should not call it for every row
+  on every render, because each read can prompt on macOS and Linux.) The
+  stored destination is validated again before it is resolved, because
+  the settings file can be edited by hand.
   `PublishTarget` keeps the server URL and the key separate; the
   streaming adapter composes them as its protocol requires. A missing key
   is an error except for the custom server. `resolve_enabled` returns one
@@ -234,8 +238,8 @@ track's follow-up.
 - Pros: works on headless systems without a credential store.
 - Cons: plaintext keys are readable by anything that reads the user's
   files; an encrypted file needs a key stored somewhere, which is the
-  original problem. Rejected: when no store is available, saving a key
-  fails with a clear message.
+  original problem. Rejected: when no store is available, the operations
+  that touch it fail with a clear message (see Consequences).
 
 ## Threat model
 
@@ -245,8 +249,11 @@ track's follow-up.
   runs.
 - **Covered.**
   - Secrets stay out of the settings file, logs, error messages and
-    `Debug` output; tests check `Debug` and `Display` of every type and
-    error that could hold one.
+    `Debug` output. Tests check the `Debug` output of `PublishTarget`,
+    `StreamKeyChange`, `DestinationService`, `OsCredentialStore` and a
+    destination; the `Display` of every rejected channel, URL and key
+    error; and the `Display` and `Debug` of every store error mapped from
+    an injected error that carries the secret.
   - The OS store protects secrets with its own per-user access control:
     Credential Manager, the login keychain, and the Secret Service
     collection, reached over a Diffie-Hellman encrypted session
@@ -291,6 +298,15 @@ track's follow-up.
   computers.
 - **In-memory fallback.** When the file cannot be used, changes are lost
   at exit and only a log line says so; the UI should show it.
+- **No credential store, no destination changes.** `add` deletes stale
+  secrets under the new identifier, `remove` deletes secrets before the
+  destination, and resolving loads the key. Without a working store (for
+  example Linux without a Secret Service), no destination can be added,
+  removed or resolved, not even a custom server without a key; listing,
+  `set_enabled` and `update` with `StreamKeyChange::Keep` still work. This
+  is the price of never inheriting or orphaning a secret.
+- **Temporary files.** A temporary file left by a crash stays on disk; a
+  later process with the same process id skips its name.
 - **Blocking ports.** The UI track must call the service off the UI
   thread.
 - **Merging.** `Cargo.lock` gains the new crates and will conflict with
@@ -305,18 +321,20 @@ Run on Windows 11 Pro 10.0.26300 (x86_64-pc-windows-msvc), rustc 1.100.1:
 
 - `cargo test -p openrecord-domain`: catalog invariants (identifiers,
   https sources, URL schemes, plausible limits) and `Protocol::scheme`.
-- `cargo test -p openrecord-application`: 24 service tests over the
+- `cargo test -p openrecord-application`: 25 service tests over the
   in-memory ports, covering validation, ordering, rollback, resolution,
-  isolation and redaction.
-- `cargo test -p openrecord-storage`: atomic writes (new file, replace,
-  failure before rename), config path, schema, repository (round trip,
+  isolation, redaction and concurrent adds.
+- `cargo test -p openrecord-storage`: 36 unit tests. They cover atomic
+  writes (new file, replace, failure before rename, stale temporary
+  names), the config path, the schema, the repository (round trip,
   missing file, corrupt file set aside, newer version refused, duplicate
-  identifiers, one open per path, failed write, 8 threads × 25 upserts
-  with nothing lost; that test passed 20 runs in a row), and the
-  credential adapter against keyring-core's mock store.
-- Clippy with `-D warnings` and rustfmt on the changed crates;
-  `cargo build` and clippy of `openrecord-desktop`; `cargo deny check`
-  (advisories, bans, licenses, sources ok);
+  identifiers, one open per path, failed write, and 8 threads × 25
+  upserts with nothing lost, which passed 20 runs in a row), and the
+  credential adapter against keyring-core's mock store. The 3 live tests
+  are ignored.
+- `cargo clippy --workspace --all-targets -- -D warnings` and
+  `cargo fmt --all -- --check`; `cargo build -p openrecord-desktop`;
+  `cargo deny check` (advisories, bans, licenses, sources ok);
   `cargo run -p xtask -- check-architecture`.
 - `cargo tree -p openrecord-storage --target x86_64-unknown-linux-gnu` and
   `--target aarch64-apple-darwin` resolve the Linux and macOS stores.
