@@ -1,6 +1,7 @@
 # ADR-0015: Resource monitoring with the operating system's own counters
 
-- **Status:** accepted
+- **Status:** proposed (the `unsafe` exception below awaits the
+  owner's approval; the ADR becomes accepted with it)
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 13 ("Instrument process CPU, RAM, GPU engine
@@ -80,8 +81,10 @@ kernel time includes idle time.
 **Linux** divides ticks by ticks, so USER_HZ cancels out. `/proc/stat`
 already sums every online CPU. `guest` and `guest_nice` are excluded
 from the total, so that guest time, which the kernel also counts as
-user time (proc_pid_stat(5) says so for `utime`), is not counted
-twice.
+user time, is not counted twice. proc_pid_stat(5) says so for `utime`,
+and `account_guest_time` in `kernel/sched/cputime.c` adds guest time
+to `CPUTIME_USER` (or `CPUTIME_NICE`) as well as to `CPUTIME_GUEST`
+(or `CPUTIME_GUEST_NICE`).
 
 **Shared rules.** The first sample returns `None` for every rate. A
 counter that goes backwards restarts the baseline, a zero denominator
@@ -104,6 +107,15 @@ waits for the next sample, and results are clamped to 0–100.
 
   Results are clamped to 100. The process figure is `Some(0.0)` when
   the counter has instances but none belong to this process.
+- **Unrated instances give `None`.** An instance that appeared since
+  the previous collection has no valid value yet, so its share of the
+  interval is unknown. If any instance has no value, the system figure
+  is `None`; if one of this process's instances has none, the process
+  figure is `None` as well. Leaving such instances out instead made the
+  first sample under the live test's load read 0 % for the process and
+  4.9 % for the system while the load ran at about 17 %. On this
+  machine, 1 of 90 idle samples (one per second) had unrated instances
+  (14 at once, as a process started).
 - **Re-expansion is measured, not documented.** The
   `PdhAddEnglishCounterW` remarks say wildcards are not expanded when
   the counter is added, and they describe an expand-then-add procedure
@@ -112,8 +124,8 @@ waits for the next sample, and results are clamped to 0–100.
   purpose. On this machine the system figure computed from that array
   matched Get-Counter's figure over all 854 instances (see
   Measurements). Instances created after the query was opened also
-  appeared: the live test's engine instances read 0 on their first
-  collection, then 14.5–19.3 %.
+  appeared: the live test's engine instances had no value on their
+  first collection, then read 14.5–20.1 % in three runs.
 - **Full wildcard, not pid-scoped.** The full wildcard serves both
   fields in one collection. The pid-scoped partial wildcard
   (`pid_<pid>_*`) works here but is not in the documented path
@@ -158,6 +170,9 @@ waits for the next sample, and results are clamped to 0–100.
   most every 30 s.
 - **Collection failures.** A failed PDH collection rebuilds the query
   on the next sample. A second consecutive failure backs off for 30 s.
+- **Formatting failures.** Formatting fails after a query's first
+  collection (a rate needs two); that is expected. Two failures in a
+  row are logged once at debug level.
 - **No secrets.** Logs carry no secrets: adapter names, LUIDs and PDH
   status codes only.
 
@@ -259,6 +274,8 @@ n = 100, p99 equals the worst sample, so it is not listed.
 | release 3 | 379.3 ms | 1.40 ms | 1.90 ms | 2.28 ms | 0 | |
 | release 4 | 346.3 ms | 1.39 ms | 1.97 ms | 2.07 ms | 0 | Unrelated builds started near the end (20 compiler processes, CPU 100 %). |
 | release, instance churn | 360.9 ms | 1.44 ms | 1.98 ms | 2.39 ms | 0 | 8 short-lived processes using Direct3D 11 started and exited during the run. |
+| release, review 1 | 369.4 ms | **1.53 ms** | 1.92 ms | 2.36 ms | 0 | After the unrated-instance rule. No Rust build running at start or end. |
+| release, review 2 | 365.8 ms | 1.36 ms | 1.93 ms | 2.01 ms | 0 | Same code; 854 GPU Engine instances before and after. |
 | release, accuracy run idle | 483.3 ms | 1.37 ms | n/a | 2.26 ms | 0 | 45 samples, while Get-Counter read the same counters every second. |
 | release, accuracy run 4 threads | 396.4 ms | **1.54 ms** | n/a | 2.18 ms | 0 | Same, with 4 of the probe's own threads busy. |
 | release, accuracy run 512 MiB | 364.3 ms | 1.42 ms | n/a | 4.83 ms | 0 | Same. |
@@ -268,9 +285,11 @@ n = 100, p99 equals the worst sample, so it is not listed.
 The budget set when the monitor was designed was a release median
 ≤ 1.5 ms and worst ≤ 5 ms.
 
-- **Median:** met in all five `--bench` runs (1.31–1.44 ms), with
-  little margin at 854 instances. The cost grows with the number of
-  GPU Engine instances, i.e. processes × engines × adapters.
+- **Median:** met in six of the seven `--bench` runs (1.31–1.44 ms)
+  and missed by 0.03 ms in the seventh (1.53 ms), at 854 instances.
+  The budget sits inside the run-to-run spread. The cost grows with
+  the number of GPU Engine instances, i.e. processes × engines ×
+  adapters.
 - **Median under load:** the accuracy runs, whose p95 was not computed,
   ran with Get-Counter reading the same counters every second. One of
   them, with 4 of the probe's own threads busy, had a median of
@@ -282,8 +301,9 @@ The budget set when the monitor was designed was a release median
   data, and deliberate instance churn did not reproduce it.
 - **Contingency not applied.** The planned contingency for a missed
   budget, the pid-scoped wildcard, was therefore deliberately not
-  applied. Its cost (no system GPU figure, a different alias filter)
-  needs evidence first, and the owner may overrule.
+  applied, also after the 0.03 ms median miss of review run 1. Its
+  cost (no system GPU figure, a different alias filter) needs evidence
+  first; the owner decides.
 - **Callers sample off the UI thread anyway**, because of the
   first-sample cost.
 
@@ -339,6 +359,9 @@ How to read the table:
 - The GPU reference figures computed from Get-Counter were always
   whole numbers (cause not investigated); the monitor's are
   fractional.
+- These runs predate the rule that unrated instances make the GPU
+  figures `None`. The rule changes only samples in which an instance
+  is new; the accuracy runs were not repeated after it.
 
 Every metric passed. Three results are checked against ground truth
 rather than another counter:
@@ -385,25 +408,32 @@ PDH listed a `GPU Process Memory` instance for the probe on
 
 ### Tests
 
-`cargo test -p openrecord-platform` (40 unit tests and 2 integration
+`cargo test -p openrecord-platform` (44 unit tests and 2 integration
 tests) and the ignored live test, run on this machine:
 
 - **`cpu_load`:** 2 busy threads read 12.46 %. The floor is 6.25 % and
   the ideal is 12.5 %.
 - **`private_memory`:** 9 → 266 MiB for 256 MiB.
-- **`windows_gpu_live` (`--ignored`):** under the clear loop the
-  process GPU figure read 0 on the first collection, then 14.5–19.3 %,
-  and VRAM rose from 0 to 264 MiB.
+- **`windows_gpu_live` (`--ignored`):** under the clear loop both GPU
+  figures were `None` on the first collection (the new instances had
+  no value), then the process figure read 17.5–19.9 % and the system
+  figure 18.7–21.2 %; VRAM rose from 0 to 264 MiB. Before the
+  unrated-instance rule, the same first collection read 0 % for the
+  process.
 
 ## Consequences
 
 - Real CPU, memory, GPU and VRAM figures on Windows, with no new crate
   in `Cargo.lock`. `cargo deny check` stays clean.
 - At 854 GPU Engine instances, `sample()` has a release median of
-  1.31–1.44 ms in the benchmark runs and 1.37–1.54 ms while another
+  1.31–1.53 ms in the benchmark runs and 1.37–1.54 ms while another
   reader and the probe's own load ran. The first call costs about
-  0.35–0.5 s, and one unexplained 99.6 ms sample was seen. Callers must sample on a
-  background executor. The UI consumer does not exist yet.
+  0.35–0.5 s, and one unexplained 99.6 ms sample was seen. Callers
+  must sample on a background executor. The UI consumer does not
+  exist yet.
+- The GPU figures are `None` for a sample in which any engine instance
+  is new (process figure: one of ours), so the UI shows a dash for
+  about a second when a process starts using the GPU.
 - VRAM depends on PDH (alias filter): it is `None` on the first sample
   and without PDH.
 - **"Process memory" differs per OS:**
@@ -479,5 +509,6 @@ tests) and the ignored live test, run on this machine:
   - proc(5) and its `proc_pid_stat`, `proc_stat`, `proc_pid_status`
     and `proc_meminfo` pages: <https://man7.org/linux/man-pages/man5/proc.5.html>
   - The /proc filesystem: <https://docs.kernel.org/filesystems/proc.html>
+  - `account_guest_time`: <https://github.com/torvalds/linux/blob/master/kernel/sched/cputime.c>
   - DRM client usage stats (deferred option): <https://docs.kernel.org/gpu/drm-usage-stats.html>
 - `windows` crate: <https://github.com/microsoft/windows-rs>
