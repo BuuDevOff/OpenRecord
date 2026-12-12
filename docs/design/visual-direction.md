@@ -95,6 +95,121 @@ sliders, switches and buttons.
   shifts the layout.
 - **Type.** Panel titles are in sentence case, not capitals.
 
+## Production workspace
+
+Decided on 2026-12-12 for the Production tab (`TASK.md` 11.4 to 11.6).
+The preview dominates; everything else is either always visible and
+compact, or opened on demand.
+
+### Anatomy
+
+At the default 1440×900 window, inside the shell's 16 px padding, with
+12 px gaps:
+
+| Region | Size | Holds |
+|---|---|---|
+| Left rail | 232 px | Scenes (content height), Sources (the rest) |
+| Centre | flexible | Preview stage (all remaining height), mixer dock below it |
+| Right rail | 296 px | Channels, plus at most one drawer below them |
+| Transport bar | full width, 58 px | output controls, status line, resource readout, chat toggle |
+
+Surfaces dock in the right rail instead of floating, so nothing ever
+covers the program preview. The PC 16:9 and Mobile 9:16 canvases sit side
+by side, 16 px apart, as large as the stage allows (its laid-out size
+comes from `container_query`); each is a sunken well labelled in its
+corner. They show no resolution or frame rate: no canvas configuration
+exists yet.
+
+### Always visible and on demand
+
+| Always visible | On demand |
+|---|---|
+| Preview stage | Chat drawer |
+| Scenes and sources | Performance panel (detailed figures) |
+| Channels with a go-live switch and status per channel | Mixer body (the dock collapses to its 52 px header) |
+| Mixer dock, expanded or collapsed | Live and recording timers, and a Dropped chip in the readout, while live or recording (designed, not built: no such state exists yet) |
+| Transport bar | Source properties in the right dock (designed, not built: there is no source selection yet) |
+
+One drawer is open at a time: opening the chat replaces the performance
+panel and the other way round. The mixer collapses independently.
+
+### Shortcuts
+
+They work while the Production tab is shown; the view takes keyboard
+focus whenever it is shown without holding it.
+
+| Action | Windows and Linux | macOS | Also |
+|---|---|---|---|
+| Open or close the chat | Ctrl+Shift+C | Cmd+Shift+C | the Chat toggle in the transport bar |
+| Open or close the performance panel | Ctrl+Shift+P | Cmd+Shift+P | clicking the resource readout |
+| Collapse or expand the mixer | Ctrl+Shift+M | Cmd+Shift+M | Hide / Show in the mixer header |
+| Close the open drawer | Esc | Esc | the × in the drawer header |
+
+### Channels
+
+The panel lists the user's destinations in their order: platform badge
+(a neutral "?" tile for a platform missing from the catalog), channel
+name, a status line ("Offline · platform · protocol") and a go-live
+switch. A switch on means the channel goes live with the next stream; a
+channel switched on gets a faint accent rim. The status reads Offline
+until a streaming service reports connection states. Production never
+shows an ingest URL or anything from the credential store.
+
+With no channel, the panel shows "No channels yet" and an **Add a
+channel** button; it and the header's **Manage** button open Settings.
+Opening the Destinations category directly needs a Settings API that
+does not exist yet.
+
+### Disabled controls say why
+
+A control without a pipeline behind it stays visible, dimmed, and names
+what is missing. The status line between the controls and the readout
+says "Live, recording, replay and screenshots are not wired yet." and,
+while the pointer is over a control, that control's own reason or
+shortcut. The same text is the control's accessible description. There
+is no tooltip component yet (`TASK.md` 11.3b); visible text comes first.
+
+### Status tones
+
+| Tone | Colour | States |
+|---|---|---|
+| Neutral | faint text | offline, idle, stopping |
+| Accent | violet, faint glow | live |
+| Warning | meter amber | connecting, reconnecting |
+| Danger | meter red | failed, errors |
+
+Red stays a signal for failures, as everywhere else.
+
+### Resource figures
+
+- Percentages are whole numbers, clamped to 0–100: "42 %".
+- Memory uses binary units: "< 1 MiB", whole MiB below 1 GiB, one
+  decimal of GiB below 100 GiB, whole GiB above. System memory reads
+  "12.0 GiB of 64.0 GiB".
+- Anything not measured is a dash. Nothing is estimated.
+- The compact readout (CPU, GPU, RAM, VRAM of Open Record) gives each
+  value a fixed-width, right-aligned slot in tabular digits, so changing
+  digits never move the bar.
+
+The figures are sampled about once a second, only while the Production
+tab is shown and the window is not minimised. On Windows a window fully
+covered by others still counts as visible. The first sample after a
+pause keeps memory figures but shows percentages as dashes, because they
+would average over the pause.
+
+### Redraws
+
+No animation and no continuous repaint. The view redraws only when what
+it shows changes: a formatted figure, the channel list, the virtual
+camera status, an open surface, or the control under the pointer.
+
+### Debug demo switch
+
+Debug builds read `OPENRECORD_UI_DEMO`, a comma list: `channels` (or
+`1`) seeds four sample channels into an empty repository, `chat` or
+`performance` opens that drawer, `mixer-collapsed` collapses the mixer.
+Release builds do not contain it.
+
 ## Accessibility
 
 - Text over glass must keep WCAG AA contrast. Panels that hold text keep
