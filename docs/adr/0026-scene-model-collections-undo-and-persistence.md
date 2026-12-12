@@ -271,8 +271,10 @@ that changes nothing records nothing and wakes no one.
   label merge into one entry that keeps the oldest inverse.
   `begin_gesture()` hands out a gesture; `end_gesture()`, undo, redo, an
   edit with another key and an edit with no key all end the merge.
-- Gestures serve repeated Alt+arrow moves of one scene or item now, and
-  drags, handles and typing in a text source later.
+- Gestures are for drags, transform handles and typing in a text
+  source, later. The scenes rail does not use them yet: it passes no
+  gesture, so each Alt+arrow move and each drop is its own undo entry.
+  The service tests and the seeded sequences exercise the merging.
 - Not in history: the active scene (saved, like OBS's current scene), the
   selection and group expansion (UI only).
 
