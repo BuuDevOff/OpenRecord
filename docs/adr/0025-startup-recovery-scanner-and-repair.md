@@ -595,8 +595,9 @@ toolchain and worktree:
     enough free space (a fake probe) nothing is created; a repair
     cancelled during the copy leaves nothing behind; the files of an
     interrupted repair are removed by the next one; a flipped sample
-    byte, a cut copy, a foreign file and a copy in another folder fail
-    their validation; a discard is refused for another instance, a
+    byte and a cut copy fail their validation, and a file not named as a
+    copy of the recording, or not in its folder, is refused
+    (`NotAnOutput`); a discard is refused for another instance, a
     forged or failed validation, a changed recording, journal or copy,
     and a recent change; a discard removes the journal, then the
     recording, and keeps the copy; a whole recording can be kept as it
@@ -633,7 +634,7 @@ toolchain and worktree:
   stopped cleanly (11 s in 9 fragments), wrote `crash.recovered.mp4` and
   printed that it matches byte for byte. SHA-256 before and after:
   `crash.mp4` `6f345341…985078c7` and `crash.mp4.orjournal`
-  `215a21dd…7ee7ea14`, unchanged; the copy has the recording's hash.
+  `215a21dd…0ee7ea14`, unchanged; the copy has the recording's hash.
 - `cargo clippy --workspace --all-targets -- -D warnings`: no warnings.
 - `cargo fmt --all -- --check`: clean. `cargo run -p xtask --
   check-architecture`: passed, 20 crates.
