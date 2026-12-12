@@ -246,10 +246,18 @@ impl TextInput {
 
     /// Show or hide the value of a secret field. No effect on a plain
     /// field.
+    ///
+    /// Hiding also drops the line painted last, which holds the value as
+    /// it was shown: a field that is no longer drawn (its tab hidden)
+    /// would otherwise keep it until it is painted again. Hit testing and
+    /// the platform get nothing until then.
     pub fn set_revealed(&mut self, revealed: bool, cx: &mut Context<'_, Self>) {
         if let InputKind::Secret { revealed: current } = &mut self.kind {
             if *current != revealed {
                 *current = revealed;
+                if !revealed {
+                    self.last_layout = None;
+                }
                 cx.notify();
             }
         }
@@ -412,6 +420,10 @@ impl TextInput {
         window.focus(&self.focus, cx);
     }
 
+    /// GPUI reports focus leaving when focus moves elsewhere, when the
+    /// window stops being active, and when the field is no longer drawn
+    /// (the focus path of the new frame lacks it; `Window::draw` in
+    /// gpui-0.3.0 `src/window.rs`).
     fn on_focus_out(&mut self, cx: &mut Context<'_, Self>) {
         self.selecting = false;
         self.set_revealed(false, cx);
