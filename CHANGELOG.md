@@ -39,8 +39,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
     HEVC under real motion is not measured yet. The desktop app does not use the GPU path
     yet.
   - Media Foundation decodes NVENC files with and without B-frames,
-    every picture in place. Committed 10-frame H.264 and HEVC clips are
-    for ffprobe on the Linux CI runner (first CI run pending).
+    every picture in place. ffprobe decodes the committed 10-frame H.264
+    and HEVC clips on the Linux CI runner.
 
 - Native GPUI application shell with the black and violet Glass UI: Dark
   Glass and Light Glass themes with opaque fallbacks; live window

@@ -77,6 +77,10 @@ channels; it does not drive the recording pipeline yet.
     HEVC encode 59.1 to 60.0 fps with 0 dropped, p95 latency under
     10 ms, 1 to 4 % of one core. rav1e encodes under 4 fps. Full table
     and load conditions in `docs/benchmarks.md`.
+  - CI on the track branch (GitHub Actions run 49011673119, commit 4cfdf61): Ubuntu, Windows
+    and macOS green. On Ubuntu, with ffprobe required, `hw_codec_fixtures`
+    decoded both committed clips (codec, 256×144, 10 frames, 0.333 s,
+    BT.709 limited range).
   - Gate: fmt, clippy `-D warnings`, architecture (22 crates) and
     `cargo deny check` pass. `cargo test --workspace`: 629 passed, 1
     failed. The failure is the virtual camera's sample-spacing check
@@ -87,8 +91,6 @@ channels; it does not drive the recording pipeline yet.
     that has also failed under load (`virtual-camera` `worker.rs:231`,
     idle ticks).
 - Not verified:
-  - ffprobe on the committed clips (`hw_codec_fixtures`) runs only on
-    the Linux CI runner, and has not run yet.
   - Other NVIDIA generations, AV1 on NVENC (Ada and later), multi-GPU
     and hybrid laptops.
   - Continuous full-screen motion.

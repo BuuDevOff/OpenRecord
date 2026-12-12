@@ -256,7 +256,9 @@ On an RTX 3090 Ti, driver 621.40 (NVENC API 13.1), 2026-12-12:
   frame 19's texture.
 - `hw_codec_fixtures` scans the committed 10-frame clips on every
   platform; ffprobe decodes them where `OPENRECORD_REQUIRE_FFPROBE=1`
-  (the Linux CI runner; first CI run pending).
+  (the Linux CI runner). First run: GitHub Actions run 49011673119, ubuntu-latest, both
+  clips decoded with codec, size, 10 frames, 0.333 s and BT.709 limited
+  range as expected.
 - Live 1080p60 recordings of the screen: `docs/benchmarks.md`.
 
 ## Options considered
@@ -345,5 +347,5 @@ On an RTX 3090 Ti, driver 621.40 (NVENC API 13.1), 2026-12-12:
 - ISO/IEC 14496-15 (`avcC` and `hvcC` records) was not available to
   read. The record layouts follow their widely implemented form and
   are verified empirically: Media Foundation decodes the files on this
-  machine (`nvenc_clips_live`), and ffprobe is to decode the committed
-  clips on the Linux CI runner (`hw_codec_fixtures`, first run pending).
+  machine (`nvenc_clips_live`), and ffprobe decodes the committed clips
+  on the Linux CI runner (`hw_codec_fixtures`).

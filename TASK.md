@@ -183,7 +183,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement MP4/fMP4, MKV, WebM and MOV muxing with explicit codec/container compatibility matrix; reject invalid combinations.
   - [x] 7.5a Fragmented MP4 with one AV1 video track, written in-house (ADR-0010).
   - [ ] 7.5b Classic MP4, MKV, WebM and MOV; audio tracks; codec/container compatibility matrix.
-  - [x] 7.5c H.264 and HEVC in fragmented MP4: `avc1`/`avcC` and `hvc1`/`hvcC` sample entries, length-prefixed samples, in-band parameter sets checked against the record, an edit list for B-frames (ADR-0018). Media Foundation decodes NVENC files on Windows; ffprobe on the Linux CI runner checks the committed clips (`hw_codec_fixtures`, first CI run pending).
+  - [x] 7.5c H.264 and HEVC in fragmented MP4: `avc1`/`avcC` and `hvc1`/`hvcC` sample entries, length-prefixed samples, in-band parameter sets checked against the record, an edit list for B-frames (ADR-0018). Media Foundation decodes NVENC files on Windows; ffprobe on the Linux CI runner decodes the committed clips (`hw_codec_fixtures`, first passed in GitHub Actions run 49011673119).
 - [ ] Implement independent recording/stream encoder profiles, shared encoded packets only for compatible destinations, bounded packet fan-out and timestamp validation.
 - [ ] Implement output lifecycle, flush, cancellation, reconnect and error propagation without blocking unrelated outputs.
 - [ ] Verify files with ffprobe and playback/decode tests, including seeking, duration, A/V sync and metadata.
