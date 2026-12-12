@@ -192,6 +192,12 @@ fn gpu_delivery_keeps_frames_on_the_gpu_and_costs_less_than_readback() {
         cpu.stats.mean_readback(),
         cpu.stats.max_readback()
     );
+    let gpu_callback = gpu.stats.callback_times().expect("GPU callback samples");
+    let cpu_callback = cpu.stats.callback_times().expect("CPU callback samples");
+    assert!(
+        gpu_callback.mean < cpu_callback.mean,
+        "GPU delivery should cost the callback less than readback"
+    );
     assert_eq!(device.removed_reason(), Ok(()));
 }
 
