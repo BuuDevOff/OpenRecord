@@ -34,6 +34,12 @@ their copyrights are acknowledged:
   file will be generated from the lockfile as part of `TASK.md`
   section 2.
 
+- windows and windows-core — Copyright (c) Microsoft Corporation,
+  licensed under MIT OR Apache-2.0. Upstream repository:
+  https://github.com/microsoft/windows-rs . Open Record uses
+  `windows = "0.101"` on Windows only, for Windows.Graphics.Capture and
+  Direct3D 11 (ADR-0008).
+
 - Zed — Copyright (c) Zed Industries, Inc. and contributors, licensed
   under GPL-3.0-or-later. See https://github.com/zed-industries/zed .
   Open Record references Zed only as behavioral inspiration; no

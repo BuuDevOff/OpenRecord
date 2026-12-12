@@ -15,7 +15,7 @@
 //! frames and lifecycle signals deterministically, without timers.
 //! See `docs/adr/0006-capture-abstraction.md`.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 mod fixture;
