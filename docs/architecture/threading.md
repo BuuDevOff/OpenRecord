@@ -9,18 +9,21 @@ explicitly revise.
 Decisions behind it: [ADR-0005](../adr/0005-encoder-abstraction.md)
 (encoder port), [ADR-0006](../adr/0006-capture-abstraction.md) (capture
 port), [ADR-0007](../adr/0007-media-clock-and-encode-loop.md) (media
-clock, encode loop, cancellation).
+clock, encode loop, cancellation),
+[ADR-0012](../adr/0012-constant-rate-canvas-and-truncation-recovery.md)
+(recording canvas).
 
 ## Threads
 
 | Thread | Owner | Count | Status |
 |---|---|---|---|
-| UI (GPUI main thread) | `openrecord-ui` | 1 | implemented (window only) |
-| Capture producer | capture adapter, inside each session | 1 per capture session | fixture only; real backends planned |
+| UI (GPUI main thread) | `openrecord-ui` | 1 | implemented (Glass UI shell, not wired to the pipeline) |
+| Capture producer | capture adapter, inside each session (WGC: its frame-pool callback) | 1 per capture session | implemented on Windows (WGC) and in fixtures; other backends planned |
+| Recording canvas | `services::canvas_loop` | 1 per recording | implemented |
 | Compositor | compositor adapter | 1, ticking all canvases | planned |
 | Encoder | `services::encode_loop` | 1 per encoder session | implemented |
 | Output fan-out | application service | 1 per encoded stream | planned |
-| Muxer / recorder | muxing adapter | 1 per recording output | planned |
+| Muxer / recorder | `services::mux_loop` driving a muxing adapter | 1 per recording output | implemented |
 | Network destination | streaming adapter | 1 per destination | planned |
 | Audio device callback | the OS (WASAPI, CoreAudio, PipeWire) | 1 per device | planned |
 | Audio mixer | audio adapter | 1 | planned |
@@ -30,7 +33,8 @@ clock, encode loop, cancellation).
 
 | From → to | Channel | Capacity | When full | Status |
 |---|---|---|---|---|
-| Capture → compositor or encoder | bounded `crossbeam_channel` per session | 3 video / 8 audio by default | producer drops the **new** frame and reports it on the next accepted frame | implemented |
+| Capture → canvas (or encoder for audio) | bounded `crossbeam_channel` per session | 3 video / 8 audio by default | producer drops the **new** frame and reports it on the next accepted frame | implemented |
+| Canvas → encoder | bounded | 4 | new frames: the canvas **blocks**, waking on cancellation; repeats: `try_send`, skipped and counted | implemented |
 | Capture → orchestration (events) | bounded per session | 8 | event discarded (best effort) | implemented |
 | Encoder → fan-out | bounded | set by the caller | encoder **blocks**, waking on cancellation; packets are never dropped | implemented |
 | Fan-out → destination | bounded per destination | per destination | drop until the next keyframe for that destination only | planned |
@@ -40,6 +44,10 @@ clock, encode loop, cancellation).
 Backpressure therefore always ends at a place where dropping is safe:
 raw frames at the capture queue, or whole GOPs for one slow network
 destination. Encoded packets bound for a recording are never dropped.
+The canvas also discards raw frames by policy, never because of a full
+queue: a frame superseded by a newer one in the same slot, a frame whose
+slot was already presented, and repeats it cannot place. The recording
+report counts each case.
 
 ## Rules per thread kind
 
@@ -129,18 +137,22 @@ transition not listed is rejected with
 - Streams keep their natural time base (`FrameRate::pts` for video,
   samples for audio). Conversion uses `Timestamp::rescale`, which is
   exact and rounds to the nearest tick.
-- The compositor will tick every `FrameRate::frame_duration()` on the
-  media clock (planned).
+- The recording canvas maps captured frames onto a grid at the canvas
+  frame rate and stamps them from the slot index; it checks for idle
+  slots every `FrameRate::frame_duration()` on the media clock
+  (implemented, ADR-0012). The GPU compositor will plug into it.
 
 ## Shutdown
 
 Graceful stop, in order:
 
 1. Stop capture sessions and drop them; their frame queues close.
-2. Encode loops drain the queue, flush the encoder, forward the tail and
+2. The canvas drains its queue, presents its pending frame (no trailing
+   repeats) and exits with `InputClosed`, closing the encoder's queue.
+3. Encode loops drain the queue, flush the encoder, forward the tail and
    exit with `InputClosed`.
-3. Fan-out and muxers flush and finalize their outputs (planned).
-4. Join every thread.
+4. Muxers finalize their outputs; fan-out (planned) will do the same.
+5. Join every thread.
 
 Abort: cancel every token, then join. Encoders are not flushed, so an
 aborted recording relies on the recovery journal (`TASK.md` §8).

@@ -30,8 +30,9 @@ pub struct Muxer {
 impl Muxer {
     /// Fragments last at most two seconds by default. A fragment is written
     /// when the next packet arrives, so with continuous frames a crash loses
-    /// about two seconds at most; a source that delivers frames only on
-    /// change can keep a fragment open longer (`TASK.md` 8.2a).
+    /// about two seconds plus the encoder delay. The recording canvas
+    /// repeats frames while the source is idle, which keeps frames
+    /// continuous for on-change sources too (ADR-0012).
     pub const DEFAULT_MAX_FRAGMENT: Duration = Duration::from_secs(2);
 
     /// A muxer whose fragments last at most `max_fragment_duration`.

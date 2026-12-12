@@ -20,11 +20,52 @@ Use the template from the bottom of `TASK.md` for each entry.
 ## Current status
 
 **Pre-alpha.** One captured source can be recorded into a fragmented MP4
-file (software AV1), headless. The desktop app shows the Glass UI shell
+file (software AV1), headless, at a constant frame rate; complete
+fragments keep reaching the file while the screen is idle, and the
+readable prefix of a cut file can be found (process crashes; no fsync
+yet). The desktop app shows the Glass UI shell
 (Windows verified) with placeholder content; it does not drive the
 recording pipeline yet.
 
 ## Entries
+
+### 2026-12-12 — Constant-rate canvas and truncation recovery (ADR-0012)
+
+- Task / milestone: `TASK.md` 8.2a.
+- Implementation: `crates/application/src/services/canvas_loop.rs` (pure
+  `CanvasPacer` and the canvas thread), wired into `Recording` between
+  capture and encoder; conversion moved there and
+  `ConvertingVideoSession` removed; `VideoFrame::with_pts`;
+  `crates/muxing/src/scan.rs` (`scan_fragmented_mp4`); rav1e
+  `ZeroLatency` uses a one-frame lookahead (4 frames of delay instead of
+  13).
+- Tests and actual results: 7 pacer unit tests and 3 scanner unit tests
+  (a file cut at every byte offset keeps exactly its last complete
+  fragment boundary); full local run 126 passed, 0 failed, 3 ignored;
+  clippy, fmt, architecture and cargo-deny clean. Idle-source test in
+  release, 3 runs: all 30 frames in complete fragments 1.24–1.26 s after
+  the start while still recording, 0 late frames; negative control with
+  repeats off: 15 of 30 frames readable after 10 s. Truncation test: a
+  60-frame rav1e file cut inside its second fragment keeps 1 fragment of
+  30 samples. Live WGC recording (release, 5 s, 640×360 at 30 fps): 99
+  frames captured, 99 presented, 46 repeats, 4 slots skipped, 0 late,
+  145 encoded (29.0 fps), 4.97 s and 23,510 bytes in 3 fragments, drain
+  0.79 s; the scanner reads the whole file and matches the muxer's
+  summary.
+- CI: run 48974891408 on commit `0521339` green on Windows, Linux and
+  macOS, and cargo-deny green. On Ubuntu, with ffprobe required
+  (`OPENRECORD_REQUIRE_FFPROBE=1`), the recovered prefix decodes: 30
+  frames, 160×90, 1.0 s.
+- Platforms verified / not verified: pacing and scanner tests on all
+  three CI platforms; live capture on Windows only. The recovered prefix
+  is decoded on Linux CI only (no ffprobe locally).
+- Known limitations / blockers: the loss bound holds only while the
+  encoder keeps up with the canvas rate (debug builds do not), and for
+  process crashes only: nothing calls `fsync` yet (8.2b). Repeats cost
+  encoding time and bytes. No startup recovery scanner or repair to a
+  separate file yet.
+- Commit / PR: `579e682`, `36fa8b8`, `b54b832`, `7dcd7df`, `8e9dad9`,
+  `0521339` and this entry's commit.
 
 ### 2026-12-12 — Live recording of a Windows display into fMP4
 

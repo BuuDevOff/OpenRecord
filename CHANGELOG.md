@@ -24,10 +24,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
 - Cargo workspace layout with crate skeletons under `apps/` and `crates/`.
-- Initial Architecture Decision Records (ADR) index and ADRs 0001–0011.
+- Initial Architecture Decision Records (ADR) index and ADRs 0001–0012.
 - Recording use case (ADR-0011): `Recording::start` / `stop` wires
   capture, frame conversion, encoding and muxing into a file on dedicated
-  encode and mux threads, driven by the domain recording lifecycle.
+  canvas, encode and mux threads, driven by the domain recording
+  lifecycle.
+- Constant-rate recording canvas (ADR-0012): captured frames are paced
+  onto a grid at the canvas frame rate and, while the source is idle, the
+  last frame is repeated, so on-change sources still reach the file in
+  complete fragments. Recordings are constant frame rate.
+- Fragmented MP4 scanner (ADR-0012): `scan_fragmented_mp4` finds the
+  readable prefix of a cut recording, with its fragments, samples and
+  duration.
 - CPU frame converter (ADR-0011): BGRA/RGBA to I420/NV12 with aspect-fit
   area-average scaling, BT.709 and BT.601 limited range. The
   `FrameConverter` port replaces the unused `CompositorPort` stub.
@@ -78,6 +86,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- rav1e in `ZeroLatency` mode uses a one-frame lookahead: 4 frames of
+  encoder delay instead of 13.
 - Draft license 0.2: commercial use of Open Record and of the content it
   produces is permitted; selling the software and using its code,
   components or core functionality to build a competing product are

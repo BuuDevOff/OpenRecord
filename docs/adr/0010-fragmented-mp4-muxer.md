@@ -94,3 +94,7 @@ synchronous `MuxingPort` / `ContainerWriter` port in
 
 - 2026-12-12: corrected the crash-loss bound (it holds for continuous
   frames only) and the wording of the CI evidence; added the `colr` box.
+- 2026-12-12: [ADR-0012](0012-constant-rate-canvas-and-truncation-recovery.md)
+  keeps frames continuous with a constant-rate canvas, which bounds the
+  loss for on-change sources too, and adds a scanner for the readable
+  prefix of a cut file.

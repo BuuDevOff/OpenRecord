@@ -123,3 +123,8 @@ capture backend ──frames (bounded, drop newest)──▶ encode thread
 
 - 2026-12-12: stop closes the frame stream by contract; events kept in
   the report; empty recordings; color signalling checked.
+- 2026-12-12: [ADR-0012](0012-constant-rate-canvas-and-truncation-recovery.md)
+  adds a canvas thread between capture and encoder. Conversion moves
+  there (once per captured frame), `ConvertingVideoSession` is removed,
+  and recordings are constant frame rate. The constant-rate clock lives
+  in the application layer, not in the compositor as anticipated above.
