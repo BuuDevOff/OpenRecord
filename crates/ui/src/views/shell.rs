@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use gpui::{
     div, img, prelude::*, App, Context, FocusHandle, FontWeight, Image, ImageFormat, Render,
-    SharedString, Window,
+    SharedString, Window, WindowBackgroundAppearance,
 };
 
 use super::{display, marketplace, production, settings};
@@ -101,6 +101,17 @@ impl Shell {
         change(&mut self.settings);
         let after = self.settings.background_appearance();
         if before != after {
+            // GPUI 0.3 on Windows applies Mica through the DWM system
+            // backdrop but leaves the accent policy that `Blurred` and
+            // `Transparent` install, which keeps the acrylic on top. `Opaque`
+            // clears that accent, so pass through it first.
+            if matches!(
+                after,
+                WindowBackgroundAppearance::MicaBackdrop
+                    | WindowBackgroundAppearance::MicaAltBackdrop
+            ) {
+                window.set_background_appearance(WindowBackgroundAppearance::Opaque);
+            }
             window.set_background_appearance(after);
         }
         cx.notify();
