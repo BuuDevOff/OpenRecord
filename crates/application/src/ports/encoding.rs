@@ -404,6 +404,14 @@ pub trait VideoEncoder: Send + std::fmt::Debug {
 
     /// Return the session's negotiated configuration.
     fn config(&self) -> &VideoEncoderConfig;
+
+    /// Codec configuration record that containers store next to the
+    /// stream: the `av1C` payload for AV1, `avcC` for H.264, `hvcC` for
+    /// HEVC. `None` when the codec needs none or the backend produces
+    /// synthetic packets.
+    fn codec_config(&self) -> Option<Bytes> {
+        None
+    }
 }
 
 /// A live audio-encoder session, driven by the encoder thread.
@@ -419,6 +427,12 @@ pub trait AudioEncoder: Send + std::fmt::Debug {
 
     /// Return the session's negotiated configuration.
     fn config(&self) -> &AudioEncoderConfig;
+
+    /// Codec configuration record for containers: `AudioSpecificConfig`
+    /// for AAC, the `OpusHead` payload for Opus. `None` when not needed.
+    fn codec_config(&self) -> Option<Bytes> {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
