@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::bounded;
+use crossbeam_channel::{bounded, Receiver};
 use openrecord_domain::ids::RecordingSessionId;
 use openrecord_domain::recording::{RecordingCommand, RecordingSession, RecordingState};
 use openrecord_domain::DomainError;
@@ -20,8 +20,8 @@ use tracing::{info, warn};
 
 use crate::cancellation::{cancellation_pair, Canceller};
 use crate::ports::capture::{
-    CaptureError, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
-    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
+    CaptureError, CaptureEvent, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
+    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
 use crate::ports::compositor::FrameConverter;
 use crate::ports::encoding::{BackendId, EncoderError, EncodingPort, VideoEncoderConfig};
@@ -94,6 +94,9 @@ pub struct RecordingReport {
     pub recorded: Duration,
     /// Capture counters (frames delivered and dropped at the source).
     pub capture: VideoCaptureMetricsSnapshot,
+    /// Capture lifecycle events not read through [`Recording::events`],
+    /// such as a lost source.
+    pub events: Vec<CaptureEvent>,
     /// What the encode loop did.
     pub encode: EncodeLoopReport,
     /// What the mux loop did.
@@ -106,6 +109,7 @@ pub struct Recording {
     session: RecordingSession,
     clock: Arc<dyn MediaClock>,
     capture: Box<dyn VideoCaptureSession>,
+    events: Receiver<CaptureEvent>,
     encode: JoinHandle<EncodeLoopReport>,
     mux: JoinHandle<MuxLoopReport>,
     canceller: Canceller,
@@ -167,7 +171,7 @@ impl Recording {
         let VideoCaptureOpenResult {
             session: mut capture,
             frames,
-            events: _events,
+            events,
         } = capture_port
             .open(&plan.source, plan.capture.clone())
             .await?;
@@ -197,6 +201,7 @@ impl Recording {
             session,
             clock,
             capture,
+            events,
             encode,
             mux,
             canceller,
@@ -210,6 +215,12 @@ impl Recording {
         self.session.state()
     }
 
+    /// Capture lifecycle events as they happen (bounded, best effort).
+    #[must_use]
+    pub fn events(&self) -> &Receiver<CaptureEvent> {
+        &self.events
+    }
+
     /// Time recorded so far, pauses excluded.
     pub fn recorded(&self) -> Result<Duration, DomainError> {
         self.session.recorded_duration(self.clock.now())
@@ -219,13 +230,17 @@ impl Recording {
     /// the container) and report. If the pipeline does not drain within
     /// the plan's drain timeout, it is cancelled; complete fragments stay
     /// readable.
+    ///
+    /// Blocks for up to the drain timeout: call it off the UI thread. A
+    /// recording that captured no frame finishes as `Stopped` with an empty
+    /// container (no bytes written).
     pub fn stop(mut self) -> Result<RecordingReport, RecordingError> {
         self.session
             .apply(RecordingCommand::Stop, self.clock.now())?;
+        // Stopping closes the frame stream (capture port contract): the
+        // encoder drains the queue, flushes, and the drain cascades down.
         let stopped = self.capture.stop();
         let capture = self.capture.metrics();
-        // Dropping the session releases its frame sender, which closes the
-        // encoder's input and starts the graceful drain.
         drop(self.capture);
 
         let deadline = Instant::now() + self.drain_timeout;
@@ -262,6 +277,7 @@ impl Recording {
             state: self.session.state(),
             recorded,
             capture,
+            events: self.events.try_iter().collect(),
             encode,
             mux,
         })

@@ -22,10 +22,10 @@ use openrecord_application::ports::encoding::{
     BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
 };
-use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::muxing::{Container, MuxSummary};
 use openrecord_application::services::encode_loop::EncodeLoopExit;
 use openrecord_application::services::mux_loop::MuxLoopExit;
-use openrecord_application::services::recording::{Recording, RecordingPlan};
+use openrecord_application::services::recording::{Recording, RecordingPlan, RecordingReport};
 use openrecord_application::ApplicationError;
 use openrecord_compositor::CpuConverter;
 use openrecord_domain::ids::RecordingSessionId;
@@ -36,15 +36,17 @@ use openrecord_muxing::Muxer;
 
 const SOURCE: (u32, u32) = (320, 180);
 const CANVAS: (u32, u32) = (160, 90);
-const FRAMES: i64 = 60;
 
-/// A synthetic source: on start, a producer thread sends `FRAMES` BGRA
+/// A synthetic source: on start, a producer thread sends `frames` BGRA
 /// frames of a moving pattern, then closes the stream.
-#[derive(Debug, Default)]
-struct PatternSource;
+#[derive(Debug)]
+struct PatternSource {
+    frames: i64,
+}
 
 #[derive(Debug)]
 struct PatternSession {
+    frames: i64,
     descriptor: VideoCaptureSourceDescriptor,
     sender: Option<Sender<CapturedVideoFrame>>,
     producer: Option<JoinHandle<u64>>,
@@ -79,9 +81,10 @@ impl VideoCaptureSession for PatternSession {
     fn start(&mut self) -> Result<(), CaptureError> {
         let sender = self.sender.take().ok_or(CaptureError::SourceClosed)?;
         let source = self.descriptor.id.clone();
+        let frames = self.frames;
         self.producer = Some(std::thread::spawn(move || {
             let mut sent = 0;
-            for index in 0..FRAMES {
+            for index in 0..frames {
                 let frame = pattern(index);
                 let captured = CapturedVideoFrame {
                     capture_pts: frame.pts(),
@@ -153,6 +156,7 @@ impl VideoCapturePort for PatternSource {
         let (_events_tx, events_rx) = bounded::<CaptureEvent>(1);
         Ok(VideoCaptureOpenResult {
             session: Box::new(PatternSession {
+                frames: self.frames,
                 descriptor: source.clone(),
                 sender: Some(frames_tx),
                 producer: None,
@@ -164,15 +168,17 @@ impl VideoCapturePort for PatternSource {
     }
 }
 
-#[test]
-fn a_recording_runs_capture_conversion_encoding_and_muxing_into_a_file() {
-    let canvas = CanvasFormat {
+fn canvas() -> CanvasFormat {
+    CanvasFormat {
         width: CANVAS.0,
         height: CANVAS.1,
         pixel_format: PixelFormat::I420,
         color_space: ColorSpace::BT709_SDR,
-    };
-    let plan = RecordingPlan {
+    }
+}
+
+fn plan() -> RecordingPlan {
+    RecordingPlan {
         id: RecordingSessionId::from_raw(1),
         title: "pipeline test".into(),
         source: descriptor(),
@@ -201,27 +207,34 @@ fn a_recording_runs_capture_conversion_encoding_and_muxing_into_a_file() {
         container: Container::FMp4,
         packet_queue_capacity: 16,
         drain_timeout: Duration::from_secs(60),
-    };
+    }
+}
 
-    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("recording_pipeline.mp4");
+/// Record `frames` pattern frames over two seconds of media clock.
+fn record(frames: i64, file_name: &str) -> (RecordingReport, std::path::PathBuf) {
+    let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(file_name);
     let file = std::fs::File::create(&path).expect("create output");
     let clock = Arc::new(ManualMediaClock::new());
     let recording = block_on(Recording::start(
-        plan,
+        plan(),
         clock.clone(),
-        &PatternSource,
+        &PatternSource { frames },
         &Rav1eBackend,
-        Box::new(CpuConverter::new(canvas).unwrap()),
+        Box::new(CpuConverter::new(canvas()).unwrap()),
         &Muxer::default(),
         Box::new(file),
     ))
     .expect("recording starts");
     assert_eq!(recording.state(), RecordingState::Recording);
-
     clock.advance(Duration::from_secs(2));
     let report = recording.stop().expect("recording stops");
     println!("{report:#?}");
+    (report, path)
+}
 
+#[test]
+fn a_recording_runs_capture_conversion_encoding_and_muxing_into_a_file() {
+    let (report, path) = record(60, "recording_pipeline.mp4");
     assert_eq!(report.state, RecordingState::Stopped);
     assert_eq!(report.recorded, Duration::from_secs(2));
     assert_eq!(report.capture.frames_delivered, 60);
@@ -241,5 +254,19 @@ fn a_recording_runs_capture_conversion_encoding_and_muxing_into_a_file() {
 
     if let Some(probe) = common::probe_video(&path) {
         common::assert_decoded(&probe, CANVAS, 60, 2.0);
+        common::assert_bt709_limited(&probe);
     }
+}
+
+#[test]
+fn a_recording_without_frames_stops_cleanly_and_writes_nothing() {
+    let (report, path) = record(0, "recording_pipeline_empty.mp4");
+    assert_eq!(report.state, RecordingState::Stopped);
+    assert!(matches!(report.encode.exit, EncodeLoopExit::InputClosed));
+    assert_eq!(report.mux.packets_written, 0);
+    assert!(matches!(
+        report.mux.exit,
+        MuxLoopExit::Finished(summary) if summary == MuxSummary::default()
+    ));
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
 }
