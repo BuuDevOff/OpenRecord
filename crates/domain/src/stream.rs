@@ -92,6 +92,31 @@ impl ReconnectPolicy {
             .unwrap_or(self.max_delay);
         Some(delay.min(self.max_delay))
     }
+
+    /// [`Self::delay_before`] with "equal jitter": half of the delay is
+    /// kept and the other half is scaled by `unit / u16::MAX`, so the
+    /// result lies in `[delay / 2, delay]`. It is never above
+    /// [`Self::max_delay`], keeps a meaningful minimum, and is `None`
+    /// exactly when [`Self::delay_before`] is. Spreading the delays keeps
+    /// destinations that failed together from reconnecting in lockstep
+    /// (capped backoff with jitter, as described in
+    /// <https://builder.aws.com/content/3EumjoZascWd1oZiEgL8ORlv3qE/timeouts-retries-and-backoff-with-jitter>).
+    ///
+    /// `unit` comes from the caller's random source; 0 gives the shortest
+    /// delay and `u16::MAX` the full one.
+    #[must_use]
+    pub fn jittered_delay_before(&self, attempt: u32, unit: u16) -> Option<Duration> {
+        const NANOS_PER_SEC: u128 = 1_000_000_000;
+        let delay = self.delay_before(attempt)?;
+        let total = delay.as_nanos();
+        let half = total / 2;
+        let jitter = (total - half) * u128::from(unit) / u128::from(u16::MAX);
+        let nanos = half + jitter;
+        // `nanos <= total`, so the seconds fit in a `u64` like `delay`'s.
+        let secs = u64::try_from(nanos / NANOS_PER_SEC).unwrap_or(u64::MAX);
+        let subsec = u32::try_from(nanos % NANOS_PER_SEC).unwrap_or(0);
+        Some(Duration::new(secs, subsec))
+    }
 }
 
 impl Default for ReconnectPolicy {
@@ -225,6 +250,88 @@ mod tests {
             max_attempts: u32::MAX,
         };
         assert_eq!(policy.delay_before(200), Some(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn jitter_keeps_between_half_and_the_full_delay() {
+        let policy = ReconnectPolicy::DEFAULT;
+        for attempt in 1..=10 {
+            let full = policy.delay_before(attempt).unwrap();
+            assert_eq!(policy.jittered_delay_before(attempt, 0), Some(full / 2));
+            assert_eq!(policy.jittered_delay_before(attempt, u16::MAX), Some(full));
+            for unit in [1, 1_000, 32_767, 32_768, 65_534] {
+                let delay = policy.jittered_delay_before(attempt, unit).unwrap();
+                assert!(delay >= full / 2 && delay <= full, "{attempt} {unit}");
+                assert!(delay <= policy.max_delay);
+            }
+        }
+        // Around the midpoint of the range, about 3/4 of the delay, rounded
+        // down to the nanosecond: 2 s + 2 s * 32768 / 65535 for the 4 s
+        // delay, and 15 s + 15 s * 32767 / 65535 for the capped 30 s one.
+        assert_eq!(
+            policy.jittered_delay_before(3, 32_768),
+            Some(Duration::from_nanos(3_000_015_259))
+        );
+        assert_eq!(
+            policy.jittered_delay_before(6, 32_767),
+            Some(Duration::from_nanos(22_499_885_557))
+        );
+    }
+
+    #[test]
+    fn jitter_follows_the_attempt_budget() {
+        let policy = ReconnectPolicy::DEFAULT;
+        assert_eq!(policy.jittered_delay_before(0, u16::MAX), None);
+        assert_eq!(policy.jittered_delay_before(11, 0), None);
+        for attempt in 0..=12 {
+            assert_eq!(
+                policy.jittered_delay_before(attempt, 9).is_some(),
+                policy.delay_before(attempt).is_some(),
+                "attempt {attempt}"
+            );
+        }
+        let millis = ReconnectPolicy {
+            initial_delay: Duration::from_millis(10),
+            max_delay: Duration::from_millis(40),
+            max_attempts: 3,
+        };
+        let jittered: Vec<Option<Duration>> = (1..=4)
+            .map(|attempt| millis.jittered_delay_before(attempt, 0))
+            .collect();
+        assert_eq!(
+            jittered,
+            [
+                Some(Duration::from_millis(5)),
+                Some(Duration::from_millis(10)),
+                Some(Duration::from_millis(20)),
+                None
+            ]
+        );
+    }
+
+    #[test]
+    fn jitter_never_overflows() {
+        let huge = ReconnectPolicy {
+            initial_delay: Duration::MAX,
+            max_delay: Duration::MAX,
+            max_attempts: u32::MAX,
+        };
+        for attempt in [1, 2, 64, u32::MAX] {
+            assert_eq!(
+                huge.jittered_delay_before(attempt, u16::MAX),
+                Some(Duration::MAX)
+            );
+            let shortest = huge.jittered_delay_before(attempt, 0).unwrap();
+            assert_eq!(shortest, Duration::MAX / 2);
+        }
+        let zero = ReconnectPolicy {
+            initial_delay: Duration::ZERO,
+            ..ReconnectPolicy::DEFAULT
+        };
+        assert_eq!(
+            zero.jittered_delay_before(1, u16::MAX),
+            Some(Duration::ZERO)
+        );
     }
 
     #[test]
