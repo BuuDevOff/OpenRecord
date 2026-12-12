@@ -227,12 +227,13 @@ fn reason_or(availability: &Availability, ready: &'static str) -> SharedString {
 mod tests {
     use super::*;
 
-    /// Longest fixed text the status line may show, in characters. At the
-    /// smallest supported window, 1280×720, the status line is 289 px
-    /// wide; the idle text, 58 characters, takes 274 px in Segoe UI at
-    /// 11 px (measured on Windows at 100 %). Longer texts were cut off
-    /// there, and the status line is the only place a disabled control's
-    /// reason is visible.
+    /// Longest fixed text the status line may show, in characters, a proxy
+    /// for its width. In the smallest window checked, 1280×720, the status
+    /// line is 288 px wide; the idle text, 58 characters, takes 274 px in
+    /// Segoe UI at 11 px (both measured on Windows at 100 %). Longer texts
+    /// were cut off there, and the status line is the only place a
+    /// disabled control's reason is visible. Reasons that come from a port
+    /// or an error are not covered.
     const STATUS_BUDGET: usize = 58;
 
     #[test]

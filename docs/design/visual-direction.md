@@ -177,8 +177,9 @@ says "Live, recording, replay and screenshots are not wired yet." and,
 while the pointer is over a control, that control's own reason or
 shortcut. The same text is the control's accessible description. There
 is no tooltip component yet (`TASK.md` 11.3b); visible text comes first.
-Every fixed text of the status line fits it at 1280×720 (289 px there):
-58 characters at most, which a unit test checks.
+Every fixed text of the status line fits it at 1280×720, where it is
+288 px wide: 58 characters at most, which a unit test checks. Reasons
+reported by a port, and errors, may still be cut off there.
 
 ### Status tones
 
