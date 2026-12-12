@@ -1520,6 +1520,45 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_adds_get_distinct_ids_and_keep_their_keys() {
+        let f = fixture();
+        let service = Arc::new(f.service);
+        let handles: Vec<_> = (0..8)
+            .map(|thread| {
+                let service = Arc::clone(&service);
+                std::thread::spawn(move || {
+                    (0..10)
+                        .map(|i| {
+                            let id = service
+                                .add(&twitch(), Some(Secret::new(format!("key-{thread}-{i}"))))
+                                .unwrap();
+                            (id, format!("key-{thread}-{i}"))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        let added: Vec<(DestinationId, String)> = handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap())
+            .collect();
+        let mut ids: Vec<u64> = added.iter().map(|(id, _)| id.get()).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (1..=80).collect::<Vec<u64>>());
+        for (id, key) in &added {
+            assert_eq!(
+                f.credentials
+                    .load(stream_key(*id))
+                    .unwrap()
+                    .unwrap()
+                    .expose(),
+                key
+            );
+        }
+        assert_eq!(f.repository.list().unwrap().len(), 80);
+    }
+
+    #[test]
     fn identifiers_never_overflow() {
         let full = vec![stored(u64::MAX, "twitch", None)];
         assert!(matches!(next_id(&full), Err(DestinationError::Storage(_))));
