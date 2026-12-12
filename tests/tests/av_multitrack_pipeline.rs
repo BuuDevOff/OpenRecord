@@ -792,13 +792,20 @@ fn clicks(samples: &[f32]) -> Vec<usize> {
     found
 }
 
+/// An engine on `clock` with `latency` between capture and mix: the
+/// synthetic tests use 100 ms so a busy machine (tests run in parallel)
+/// that wakes the feeder late does not starve the mixer.
 fn engine(
     backend: Arc<dyn openrecord_application::ports::audio::AudioDeviceBackend>,
     clock: &Arc<dyn MediaClock>,
+    latency: Duration,
 ) -> Arc<AudioEngine> {
     Arc::new(
         AudioEngine::start(
-            &AudioEngineConfig::default(),
+            &AudioEngineConfig {
+                latency,
+                ..AudioEngineConfig::default()
+            },
             backend,
             Arc::clone(clock),
             Arc::new(NoRealtimeThreads),
@@ -816,7 +823,11 @@ fn engine_tracks_are_recorded_next_to_the_video() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let backend = tone_backend(true);
     let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
-    let engine = engine(Arc::new(backend.clone()), &clock);
+    let engine = engine(
+        Arc::new(backend.clone()),
+        &clock,
+        Duration::from_millis(100),
+    );
     let routing = validate(&six_track_document()).unwrap();
     engine.apply(build_plan(&routing)).unwrap();
     std::thread::sleep(Duration::from_millis(300));
@@ -953,7 +964,11 @@ mod windows {
         let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
         let backend = tone_backend(true);
         let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
-        let engine = engine(Arc::new(backend.clone()), &clock);
+        let engine = engine(
+            Arc::new(backend.clone()),
+            &clock,
+            Duration::from_millis(100),
+        );
         let routing = validate(&six_track_document()).unwrap();
         engine.apply(build_plan(&routing)).unwrap();
         std::thread::sleep(Duration::from_millis(300));
@@ -1054,7 +1069,7 @@ mod windows {
             desktop: WasapiBackend::new(Arc::clone(&clock), Arc::new(MmcssThreads)),
             tones: tones.clone(),
         });
-        let engine = engine(backend, &clock);
+        let engine = engine(backend, &clock, AudioEngineConfig::default().latency);
         let routing = validate(&six_track_document()).unwrap();
         engine.apply(build_plan(&routing)).unwrap();
         std::thread::sleep(Duration::from_millis(500));
