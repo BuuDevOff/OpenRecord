@@ -1,0 +1,362 @@
+//! Dependency rules of the hexagonal architecture (ADR-0002, ADR-0004).
+//!
+//! Every workspace crate belongs to exactly one [`Layer`]. Normal and
+//! build dependencies must respect the layer rules below; dev-dependencies
+//! are exempt because they never reach a shipped binary. Adding a crate to
+//! the workspace requires classifying it here, which forces an explicit
+//! architectural decision.
+
+use std::collections::BTreeSet;
+use std::fmt;
+
+use crate::metadata::Package;
+
+/// Architectural layer of a workspace crate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layer {
+    /// Pure domain model.
+    Domain,
+    /// Shared media primitives used by every media crate.
+    MediaCore,
+    /// Use cases and ports.
+    Application,
+    /// Infrastructure implementing the ports.
+    Adapter,
+    /// GPUI views.
+    Ui,
+    /// The binary that instantiates adapters and wires them to ports.
+    CompositionRoot,
+    /// Workspace-level integration tests.
+    IntegrationTests,
+    /// Repository tooling such as this crate.
+    Tooling,
+}
+
+const CRATE_LAYERS: &[(&str, Layer)] = &[
+    ("openrecord-domain", Layer::Domain),
+    ("openrecord-media-core", Layer::MediaCore),
+    ("openrecord-application", Layer::Application),
+    ("openrecord-audio", Layer::Adapter),
+    ("openrecord-capture", Layer::Adapter),
+    ("openrecord-compositor", Layer::Adapter),
+    ("openrecord-encoding", Layer::Adapter),
+    ("openrecord-muxing", Layer::Adapter),
+    ("openrecord-platform", Layer::Adapter),
+    ("openrecord-plugins", Layer::Adapter),
+    ("openrecord-recovery", Layer::Adapter),
+    ("openrecord-storage", Layer::Adapter),
+    ("openrecord-streaming", Layer::Adapter),
+    ("openrecord-telemetry", Layer::Adapter),
+    ("openrecord-ui", Layer::Ui),
+    ("openrecord-desktop", Layer::CompositionRoot),
+    ("openrecord-tests", Layer::IntegrationTests),
+    ("xtask", Layer::Tooling),
+];
+
+/// Layer of the workspace crate `name`, if it is classified.
+pub fn layer_of(name: &str) -> Option<Layer> {
+    CRATE_LAYERS
+        .iter()
+        .find(|(crate_name, _)| *crate_name == name)
+        .map(|(_, layer)| *layer)
+}
+
+impl Layer {
+    /// Whether a crate in `self` may depend on a workspace crate in `other`.
+    pub fn may_depend_on(self, other: Layer) -> bool {
+        match self {
+            Layer::Domain | Layer::MediaCore | Layer::Tooling => false,
+            Layer::Application => matches!(other, Layer::Domain | Layer::MediaCore),
+            Layer::Adapter | Layer::Ui => {
+                matches!(other, Layer::Domain | Layer::MediaCore | Layer::Application)
+            }
+            Layer::CompositionRoot | Layer::IntegrationTests => !matches!(
+                other,
+                Layer::CompositionRoot | Layer::IntegrationTests | Layer::Tooling
+            ),
+        }
+    }
+
+    /// Third-party crates the inner layers may use. `None` means the layer
+    /// is not restricted by an allow-list.
+    pub fn third_party_allow_list(self) -> Option<&'static [&'static str]> {
+        match self {
+            Layer::Domain => Some(&["serde", "thiserror"]),
+            Layer::MediaCore => Some(&["thiserror"]),
+            Layer::Application => Some(&[
+                "async-trait",
+                "bytes",
+                "crossbeam-channel",
+                "futures",
+                "thiserror",
+                "tracing",
+            ]),
+            _ => None,
+        }
+    }
+}
+
+/// GPUI and its sibling crates may only be used by the UI layer (ADR-0004).
+fn is_gpui_crate(name: &str) -> bool {
+    name == "gpui" || name.starts_with("gpui_") || name.starts_with("gpui-")
+}
+
+/// One broken rule.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Violation {
+    /// Crate that declares the offending dependency.
+    pub krate: String,
+    /// Offending dependency, if the violation concerns one.
+    pub dependency: Option<String>,
+    /// Which rule is broken.
+    pub reason: String,
+}
+
+impl fmt::Display for Violation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.dependency {
+            Some(dependency) => write!(f, "{} -> {}: {}", self.krate, dependency, self.reason),
+            None => write!(f, "{}: {}", self.krate, self.reason),
+        }
+    }
+}
+
+/// Check every workspace member against the layer rules.
+///
+/// Violations are sorted and de-duplicated: a dependency declared for
+/// several targets is reported once.
+pub fn check(packages: &[Package]) -> Vec<Violation> {
+    let members: BTreeSet<&str> = packages.iter().map(|p| p.name.as_str()).collect();
+    let mut violations = BTreeSet::new();
+
+    for package in packages {
+        let Some(layer) = layer_of(&package.name) else {
+            violations.insert(Violation {
+                krate: package.name.clone(),
+                dependency: None,
+                reason: "workspace crate is not classified in xtask/src/architecture.rs".into(),
+            });
+            continue;
+        };
+
+        for dependency in package.dependencies.iter().filter(|d| !d.is_dev()) {
+            let name = dependency.name.as_str();
+            let mut violation = |reason: String| {
+                violations.insert(Violation {
+                    krate: package.name.clone(),
+                    dependency: Some(name.to_owned()),
+                    reason,
+                });
+            };
+
+            if members.contains(name) {
+                if let Some(target) = layer_of(name) {
+                    if !layer.may_depend_on(target) {
+                        violation(format!(
+                            "{layer:?} must not depend on {target:?} (ADR-0002)"
+                        ));
+                    }
+                }
+                continue;
+            }
+
+            if is_gpui_crate(name) && layer != Layer::Ui {
+                violation("only openrecord-ui may depend on GPUI (ADR-0004)".into());
+            }
+            if let Some(allowed) = layer.third_party_allow_list() {
+                if !allowed.contains(&name) {
+                    violation(format!(
+                        "{layer:?} may only use the third-party crates {allowed:?} (ADR-0002)"
+                    ));
+                }
+            }
+        }
+    }
+
+    violations.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::metadata::Dependency;
+
+    fn dep(name: &str) -> Dependency {
+        Dependency {
+            name: name.into(),
+            kind: None,
+        }
+    }
+
+    fn dev_dep(name: &str) -> Dependency {
+        Dependency {
+            name: name.into(),
+            kind: Some("dev".into()),
+        }
+    }
+
+    fn package(name: &str, dependencies: Vec<Dependency>) -> Package {
+        Package {
+            name: name.into(),
+            dependencies,
+        }
+    }
+
+    /// The layering of the current workspace, reduced to what matters.
+    fn valid_workspace() -> Vec<Package> {
+        vec![
+            package("openrecord-domain", vec![dep("thiserror"), dep("serde")]),
+            package("openrecord-media-core", vec![dep("thiserror")]),
+            package(
+                "openrecord-application",
+                vec![
+                    dep("openrecord-domain"),
+                    dep("openrecord-media-core"),
+                    dep("crossbeam-channel"),
+                ],
+            ),
+            package(
+                "openrecord-capture",
+                vec![
+                    dep("openrecord-application"),
+                    dep("openrecord-media-core"),
+                    dep("tracing"),
+                    dev_dep("futures"),
+                ],
+            ),
+            package("openrecord-encoding", vec![dep("openrecord-application")]),
+            package("openrecord-ui", vec![dep("gpui"), dep("gpui_platform")]),
+            package(
+                "openrecord-desktop",
+                vec![
+                    dep("openrecord-ui"),
+                    dep("openrecord-capture"),
+                    dep("openrecord-encoding"),
+                ],
+            ),
+            package("openrecord-tests", vec![dep("openrecord-capture")]),
+            package("xtask", vec![dep("serde_json")]),
+        ]
+    }
+
+    fn reasons(packages: &[Package]) -> Vec<String> {
+        check(packages).iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn valid_workspace_has_no_violations() {
+        assert_eq!(check(&valid_workspace()), Vec::<Violation>::new());
+    }
+
+    #[test]
+    fn domain_must_not_depend_on_application() {
+        let mut workspace = valid_workspace();
+        workspace[0]
+            .dependencies
+            .push(dep("openrecord-application"));
+        assert_eq!(
+            reasons(&workspace),
+            vec!["openrecord-domain -> openrecord-application: Domain must not depend on Application (ADR-0002)"]
+        );
+    }
+
+    #[test]
+    fn application_must_not_depend_on_an_adapter() {
+        let mut workspace = valid_workspace();
+        workspace[2].dependencies.push(dep("openrecord-capture"));
+        assert_eq!(check(&workspace).len(), 1);
+    }
+
+    #[test]
+    fn adapters_must_not_depend_on_each_other() {
+        let mut workspace = valid_workspace();
+        workspace[3].dependencies.push(dep("openrecord-encoding"));
+        assert_eq!(
+            reasons(&workspace),
+            vec!["openrecord-capture -> openrecord-encoding: Adapter must not depend on Adapter (ADR-0002)"]
+        );
+    }
+
+    #[test]
+    fn ui_must_not_depend_on_an_adapter() {
+        let mut workspace = valid_workspace();
+        workspace[5].dependencies.push(dep("openrecord-capture"));
+        assert_eq!(check(&workspace).len(), 1);
+    }
+
+    #[test]
+    fn gpui_is_reserved_for_the_ui_layer() {
+        let mut workspace = valid_workspace();
+        workspace[3].dependencies.push(dep("gpui"));
+        workspace[6].dependencies.push(dep("gpui-macros"));
+        assert_eq!(
+            reasons(&workspace),
+            vec![
+                "openrecord-capture -> gpui: only openrecord-ui may depend on GPUI (ADR-0004)",
+                "openrecord-desktop -> gpui-macros: only openrecord-ui may depend on GPUI (ADR-0004)",
+            ]
+        );
+    }
+
+    #[test]
+    fn domain_third_party_dependencies_are_allow_listed() {
+        let mut workspace = valid_workspace();
+        workspace[0].dependencies.push(dep("windows"));
+        let found = reasons(&workspace);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].starts_with("openrecord-domain -> windows: Domain may only use"));
+    }
+
+    #[test]
+    fn dev_dependencies_are_exempt() {
+        let mut workspace = valid_workspace();
+        workspace[0]
+            .dependencies
+            .push(dev_dep("openrecord-capture"));
+        workspace[3]
+            .dependencies
+            .push(dev_dep("openrecord-encoding"));
+        assert_eq!(check(&workspace), Vec::<Violation>::new());
+    }
+
+    #[test]
+    fn unclassified_crates_are_reported() {
+        let mut workspace = valid_workspace();
+        workspace.push(package("openrecord-new-thing", vec![]));
+        assert_eq!(
+            reasons(&workspace),
+            vec!["openrecord-new-thing: workspace crate is not classified in xtask/src/architecture.rs"]
+        );
+    }
+
+    #[test]
+    fn a_dependency_declared_for_several_targets_is_reported_once() {
+        let mut workspace = valid_workspace();
+        for _ in 0..3 {
+            workspace[3].dependencies.push(dep("gpui"));
+        }
+        assert_eq!(check(&workspace).len(), 1);
+    }
+
+    #[test]
+    fn composition_root_may_depend_on_every_product_layer() {
+        for layer in [
+            Layer::Domain,
+            Layer::MediaCore,
+            Layer::Application,
+            Layer::Adapter,
+            Layer::Ui,
+        ] {
+            assert!(Layer::CompositionRoot.may_depend_on(layer));
+        }
+        assert!(!Layer::CompositionRoot.may_depend_on(Layer::Tooling));
+    }
+
+    #[test]
+    fn the_real_workspace_satisfies_the_policy() {
+        let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+        let packages = crate::metadata::load_workspace(&manifest).expect("cargo metadata");
+        let violations = check(&packages);
+        assert!(violations.is_empty(), "violations: {violations:#?}");
+    }
+}

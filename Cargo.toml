@@ -18,6 +18,7 @@ members = [
     "crates/ui",
     "crates/telemetry",
     "tests",
+    "xtask",
 ]
 
 [workspace.package]
