@@ -5,8 +5,12 @@
 //! awareness, accessibility hooks and window lifecycle.
 //!
 //! See `TASK.md` section 3.
+//!
+//! `unsafe` is denied crate-wide. Only FFI modules may allow it, with
+//! `clippy::undocumented_unsafe_blocks` enabled, the policy ADR-0008 set
+//! for the capture crate (ADR-0015).
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 #[cfg(target_os = "windows")]
