@@ -1,0 +1,309 @@
+//! A continuous 16-bit PCM stream built from timestamped audio frames.
+//!
+//! An encoder that stamps its output from a sample count (as the AAC
+//! encoder does: one packet per 1024 samples) needs input without gaps
+//! or overlaps. [`PcmTimeline`] keeps that promise: it converts each
+//! frame to interleaved signed 16-bit samples, fills a gap before a frame
+//! with silence and drops the part of a frame that overlaps what was
+//! already taken, counting each.
+
+use std::fmt;
+
+use openrecord_media_core::{AudioFrame, SampleFormat};
+
+/// Longest gap filled with silence, in seconds. A longer jump means the
+/// clock or the source is broken, not that a few blocks were lost.
+const MAX_GAP_SECONDS: i64 = 10;
+
+/// A frame [`PcmTimeline`] cannot take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PcmError(String);
+
+impl fmt::Display for PcmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for PcmError {}
+
+/// Turns timestamped frames into one continuous interleaved `i16` stream.
+#[derive(Debug)]
+pub struct PcmTimeline {
+    sample_rate: u32,
+    channels: u8,
+    start: Option<i64>,
+    next: i64,
+    clipped: u64,
+    silence: u64,
+    dropped: u64,
+}
+
+/// Convert a float sample to 16 bits, saturating; `true` when it had to
+/// be clipped (outside [-1, 1], or not a number).
+fn to_i16(sample: f32) -> (i16, bool) {
+    if !sample.is_finite() {
+        return (0, true);
+    }
+    let clipped = !(-1.0..=1.0).contains(&sample);
+    // The value is clamped to [-32767, 32767] first, so the cast is exact.
+    #[allow(clippy::cast_possible_truncation)]
+    let value = (sample.clamp(-1.0, 1.0) * 32_767.0).round() as i16;
+    (value, clipped)
+}
+
+impl PcmTimeline {
+    /// A timeline for `channels` channels at `sample_rate` hertz.
+    #[must_use]
+    pub fn new(sample_rate: u32, channels: u8) -> Self {
+        Self {
+            sample_rate,
+            channels,
+            start: None,
+            next: 0,
+            clipped: 0,
+            silence: 0,
+            dropped: 0,
+        }
+    }
+
+    /// Time of the first sample taken, in `1/sample_rate` ticks.
+    #[must_use]
+    pub fn start(&self) -> Option<i64> {
+        self.start
+    }
+
+    /// Time of the sample the next frame should start at.
+    #[must_use]
+    pub fn next(&self) -> Option<i64> {
+        self.start.map(|_| self.next)
+    }
+
+    /// Samples (single values, every channel counted) that had to be
+    /// clipped to 16 bits.
+    #[must_use]
+    pub fn clipped_samples(&self) -> u64 {
+        self.clipped
+    }
+
+    /// Sample frames of silence inserted to fill gaps.
+    #[must_use]
+    pub fn silence_inserted(&self) -> u64 {
+        self.silence
+    }
+
+    /// Sample frames dropped because they overlapped earlier input.
+    #[must_use]
+    pub fn overlap_dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    /// Append `frame` to `out`, after any silence its gap needs. Returns
+    /// the number of sample frames appended.
+    pub fn push(&mut self, frame: &AudioFrame, out: &mut Vec<i16>) -> Result<u64, PcmError> {
+        if frame.sample_rate != self.sample_rate {
+            return Err(PcmError(format!(
+                "frame rate {} Hz, encoder {} Hz",
+                frame.sample_rate, self.sample_rate
+            )));
+        }
+        let channels = usize::from(self.channels);
+        if frame.layout.channel_count() != self.channels {
+            return Err(PcmError(format!(
+                "frame has {} channels, encoder {}",
+                frame.layout.channel_count(),
+                self.channels
+            )));
+        }
+        let count = frame.samples_per_channel as usize;
+        let bytes_per_sample = match frame.format {
+            SampleFormat::I16Interleaved => 2,
+            SampleFormat::F32Interleaved | SampleFormat::F32Planar => 4,
+        };
+        if frame.data.len() < count * channels * bytes_per_sample {
+            return Err(PcmError(format!(
+                "frame holds {} bytes, {count} samples need {}",
+                frame.data.len(),
+                count * channels * bytes_per_sample
+            )));
+        }
+        let at = frame
+            .pts
+            .rescale(self.sample_rate)
+            .map_err(|error| PcmError(format!("frame time {}: {error}", frame.pts)))?
+            .ticks;
+        if self.start.is_none() {
+            self.start = Some(at);
+            self.next = at;
+        }
+        let mut skip = 0_usize;
+        let mut appended = 0_u64;
+        if at > self.next {
+            let gap = at - self.next;
+            if gap > MAX_GAP_SECONDS * i64::from(self.sample_rate) {
+                return Err(PcmError(format!(
+                    "frame starts {gap} samples after the previous one ended"
+                )));
+            }
+            let gap_len = usize::try_from(gap).unwrap_or(0);
+            out.resize(out.len() + gap_len * channels, 0);
+            let gap = gap_len as u64;
+            self.silence += gap;
+            self.next = at;
+            appended += gap;
+        } else if at < self.next {
+            let overlap = usize::try_from(self.next - at).unwrap_or(usize::MAX);
+            skip = overlap.min(count);
+            self.dropped += skip as u64;
+        }
+        out.reserve((count - skip) * channels);
+        for index in skip..count {
+            for channel in 0..channels {
+                let value = match frame.format {
+                    SampleFormat::I16Interleaved => {
+                        let at = (index * channels + channel) * 2;
+                        i16::from_le_bytes([frame.data[at], frame.data[at + 1]])
+                    }
+                    SampleFormat::F32Interleaved | SampleFormat::F32Planar => {
+                        let at = if frame.format == SampleFormat::F32Planar {
+                            (channel * count + index) * 4
+                        } else {
+                            (index * channels + channel) * 4
+                        };
+                        let raw = [
+                            frame.data[at],
+                            frame.data[at + 1],
+                            frame.data[at + 2],
+                            frame.data[at + 3],
+                        ];
+                        let (value, clipped) = to_i16(f32::from_le_bytes(raw));
+                        self.clipped += u64::from(clipped);
+                        value
+                    }
+                };
+                out.push(value);
+            }
+        }
+        let taken = (count - skip) as u64;
+        self.next += i64::try_from(taken).unwrap_or(i64::MAX);
+        Ok(appended + taken)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use openrecord_media_core::{ChannelLayout, Timestamp};
+
+    use super::*;
+
+    fn frame(at: i64, samples: &[f32], layout: ChannelLayout) -> AudioFrame {
+        let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+        AudioFrame {
+            format: SampleFormat::F32Interleaved,
+            layout,
+            sample_rate: 48_000,
+            samples_per_channel: u32::try_from(samples.len() / usize::from(layout.channel_count()))
+                .unwrap(),
+            data: Arc::from(bytes),
+            pts: Timestamp::new(at, 48_000),
+        }
+    }
+
+    #[test]
+    fn floats_are_scaled_and_saturated() {
+        assert_eq!(to_i16(0.0), (0, false));
+        assert_eq!(to_i16(1.0), (32_767, false));
+        assert_eq!(to_i16(-1.0), (-32_767, false));
+        assert_eq!(to_i16(0.5), (16_384, false));
+        assert_eq!(to_i16(1.5), (32_767, true));
+        assert_eq!(to_i16(-7.0), (-32_767, true));
+        assert_eq!(to_i16(f32::NAN), (0, true));
+    }
+
+    #[test]
+    fn gaps_become_silence_and_overlaps_are_dropped() {
+        let mut timeline = PcmTimeline::new(48_000, 2);
+        let mut out = Vec::new();
+        assert_eq!(
+            timeline
+                .push(
+                    &frame(100, &[0.5, -0.5, 1.0, 2.0], ChannelLayout::Stereo),
+                    &mut out
+                )
+                .unwrap(),
+            2
+        );
+        assert_eq!(timeline.start(), Some(100));
+        assert_eq!(timeline.next(), Some(102));
+        assert_eq!(timeline.clipped_samples(), 1);
+        // Starts 3 samples late: 3 frames of silence first.
+        assert_eq!(
+            timeline
+                .push(&frame(105, &[0.25, 0.25], ChannelLayout::Stereo), &mut out)
+                .unwrap(),
+            4
+        );
+        assert_eq!(timeline.silence_inserted(), 3);
+        // Overlaps the last sample: that one is dropped.
+        assert_eq!(
+            timeline
+                .push(
+                    &frame(105, &[0.0, 0.0, 0.1, 0.1], ChannelLayout::Stereo),
+                    &mut out
+                )
+                .unwrap(),
+            1
+        );
+        assert_eq!(timeline.overlap_dropped(), 1);
+        assert_eq!(timeline.next(), Some(107));
+        assert_eq!(
+            out,
+            vec![16_384, -16_384, 32_767, 32_767, 0, 0, 0, 0, 0, 0, 8192, 8192, 3277, 3277]
+        );
+    }
+
+    #[test]
+    fn integer_and_planar_frames_are_read() {
+        let mut timeline = PcmTimeline::new(48_000, 2);
+        let mut out = Vec::new();
+        let ints = AudioFrame {
+            format: SampleFormat::I16Interleaved,
+            layout: ChannelLayout::Stereo,
+            sample_rate: 48_000,
+            samples_per_channel: 1,
+            data: Arc::from(vec![0x01, 0x00, 0xFF, 0xFF]),
+            pts: Timestamp::new(0, 48_000),
+        };
+        timeline.push(&ints, &mut out).unwrap();
+        let mut planar = frame(1, &[0.5, 0.25, -0.5, -0.25], ChannelLayout::Stereo);
+        planar.format = SampleFormat::F32Planar;
+        timeline.push(&planar, &mut out).unwrap();
+        assert_eq!(out, vec![1, -1, 16_384, -16_384, 8192, -8192]);
+    }
+
+    #[test]
+    fn mismatched_frames_are_rejected() {
+        let mut timeline = PcmTimeline::new(48_000, 2);
+        let mut out = Vec::new();
+        assert!(timeline
+            .push(&frame(0, &[0.0], ChannelLayout::Mono), &mut out)
+            .is_err());
+        let mut wrong_rate = frame(0, &[0.0, 0.0], ChannelLayout::Stereo);
+        wrong_rate.sample_rate = 44_100;
+        assert!(timeline.push(&wrong_rate, &mut out).is_err());
+        let mut short = frame(0, &[0.0, 0.0], ChannelLayout::Stereo);
+        short.samples_per_channel = 2;
+        assert!(timeline.push(&short, &mut out).is_err());
+        timeline
+            .push(&frame(0, &[0.0, 0.0], ChannelLayout::Stereo), &mut out)
+            .unwrap();
+        assert!(timeline
+            .push(
+                &frame(48_000 * 11, &[0.0, 0.0], ChannelLayout::Stereo),
+                &mut out
+            )
+            .is_err());
+    }
+}

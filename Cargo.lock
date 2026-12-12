@@ -3613,8 +3613,12 @@ dependencies = [
 name = "openrecord-audio-codecs"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "bytes",
  "openrecord-application",
  "openrecord-media-core",
+ "tracing",
+ "windows 0.101.0",
 ]
 
 [[package]]
