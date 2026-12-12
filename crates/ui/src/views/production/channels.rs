@@ -234,11 +234,20 @@ impl ChannelList {
         Some(destination.clone())
     }
 
-    /// The save of `id` completed with `result`. The caller reloads next,
-    /// which restores the repository's value if the save failed.
+    /// The save of `id` completed with `result`. The caller reloads next.
+    ///
+    /// Answers to reloads issued before now are dropped: they may have
+    /// read the repository before the save landed, and the caller's reload
+    /// reports the truth. A failed save puts the switch back as it was, so
+    /// it never shows a value that was not saved, even if that reload
+    /// fails too.
     pub fn finish_toggle(&mut self, id: DestinationId, result: Result<(), String>) {
         self.pending.retain(|pending| *pending != id);
+        self.applied = self.issued;
         if let Err(error) = result {
+            if let Some(destination) = self.destinations.iter_mut().find(|d| d.id == id) {
+                destination.enabled = !destination.enabled;
+            }
             self.save_error = Some(format!("Could not save the change: {error}").into());
         }
     }
@@ -610,15 +619,18 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_save_is_reported_and_the_reload_restores_the_truth() {
+    fn a_failed_save_is_reported_and_puts_the_switch_back() {
         let id = DestinationId::from_raw(1);
         let mut list = loaded(vec![destination(1, PlatformId::custom(), "a", false)]);
         list.begin_toggle(id);
         list.finish_toggle(id, Err("disk full".into()));
         let errors: Vec<_> = list.errors().cloned().collect();
         assert_eq!(errors, ["Could not save the change: disk full"]);
+        assert!(!list.rows()[0].enabled);
+        assert_eq!(list.enabled_count(), 0);
+        // The reload agrees, so nothing shown changes.
         let sequence = list.begin_reload();
-        assert!(list.apply_reload(
+        assert!(!list.apply_reload(
             sequence,
             Ok(vec![destination(1, PlatformId::custom(), "a", false)])
         ));
@@ -627,6 +639,41 @@ mod tests {
         assert_eq!(list.errors().count(), 1);
         list.begin_toggle(id);
         assert_eq!(list.errors().count(), 0);
+    }
+
+    #[test]
+    fn a_failed_save_then_a_failed_reload_never_shows_the_unsaved_value() {
+        let id = DestinationId::from_raw(1);
+        let mut list = loaded(vec![destination(1, PlatformId::custom(), "a", false)]);
+        list.begin_toggle(id);
+        list.finish_toggle(id, Err("disk full".into()));
+        let sequence = list.begin_reload();
+        assert!(list.apply_reload(sequence, Err("locked".into())));
+        assert!(!list.rows()[0].enabled);
+        assert_eq!(list.enabled_count(), 0);
+        assert_eq!(list.errors().count(), 2);
+    }
+
+    #[test]
+    fn a_reload_issued_before_a_save_landed_is_dropped() {
+        let id = DestinationId::from_raw(1);
+        let mut list = loaded(vec![destination(1, PlatformId::custom(), "a", false)]);
+        // Issued, say, when the tab was shown; it read the old value.
+        let stale = list.begin_reload();
+        list.begin_toggle(id);
+        list.finish_toggle(id, Ok(()));
+        assert!(!list.apply_reload(
+            stale,
+            Ok(vec![destination(1, PlatformId::custom(), "a", false)])
+        ));
+        assert!(list.rows()[0].enabled, "the saved value stays on screen");
+        // The reload issued after the save is applied.
+        let fresh = list.begin_reload();
+        list.apply_reload(
+            fresh,
+            Ok(vec![destination(1, PlatformId::custom(), "a", true)]),
+        );
+        assert!(list.rows()[0].enabled);
     }
 
     #[test]
