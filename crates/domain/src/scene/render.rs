@@ -1,0 +1,254 @@
+//! The flat render list of a scene (ADR-0026).
+//!
+//! [`render_list`] turns the tree of a scene (items, groups, nested
+//! scenes) into the ordered layers a compositor draws, back to front.
+//! It is pure: source sizes come from a resolver the caller passes in.
+//!
+//! - Each layer carries the path of items that led to it, so a scene
+//!   nested twice gives two distinct layers per source.
+//! - Its `transform` maps the cropped content rectangle to canvas pixels,
+//!   composed through every group and nested-scene ancestor.
+//! - Each nested-scene ancestor adds a [`Clip`]: its canvas rectangle,
+//!   minus its crop, in its own coordinates, with the map to the canvas.
+//!   A rotated nested scene is therefore clipped exactly without an
+//!   intermediate render target. Clips are listed outermost first.
+//! - Hidden items and everything below them are dropped, as are layers
+//!   whose cropped content is empty or whose transform is degenerate
+//!   (a zero scale).
+//! - Sources the resolver cannot size, and that have no size of their
+//!   own, are listed in `unsized_sources` once each and not drawn.
+//! - At most [`MAX_RENDER_LAYERS`] layers are produced and
+//!   [`MAX_RENDER_VISITS`] items visited; past either, or past the
+//!   nesting depth limit, the list is marked `truncated`.
+//!
+//! Layers are opaque: opacity and blending are not modelled yet.
+
+use crate::canvas::Size;
+use crate::ids::{SceneId, SceneItemId, SourceId};
+
+use super::check::SceneError;
+use super::collection::SceneCollection;
+use super::item::{ItemContent, Scene, SceneItem};
+use super::limits::{MAX_NESTING_DEPTH, MAX_RENDER_LAYERS, MAX_RENDER_VISITS};
+use super::transform::{Affine2, Crop, RectF};
+
+/// A clip rectangle in some coordinate space, and the map from that space
+/// to canvas pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Clip {
+    /// Map from the rectangle's space to canvas pixels.
+    pub to_canvas: Affine2,
+    /// The visible rectangle, in its own space.
+    pub rect: RectF,
+}
+
+/// One source to draw.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderLayer {
+    /// Items from the rendered scene down to this one: the key of this
+    /// instance of the source.
+    pub path: Vec<SceneItemId>,
+    /// The source.
+    pub source: SourceId,
+    /// Size of the source, before the crop.
+    pub source_size: Size,
+    /// Pixels cropped from each edge of the source.
+    pub crop: Crop,
+    /// Size of the source after the crop.
+    pub content_size: Size,
+    /// Map from the cropped content rectangle, `[0, width] × [0, height]`
+    /// of `content_size`, to canvas pixels.
+    pub transform: Affine2,
+    /// Clips to apply, outermost first; empty when no nested scene is
+    /// involved.
+    pub clips: Vec<Clip>,
+}
+
+/// What to draw for one scene, back to front.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderList {
+    /// Size of the canvas the list was made for.
+    pub canvas: Size,
+    /// Layers, back to front.
+    pub layers: Vec<RenderLayer>,
+    /// Sources that could not be sized, once each, in draw order.
+    pub unsized_sources: Vec<SourceId>,
+    /// Whether layers were dropped because a cap was reached.
+    pub truncated: bool,
+}
+
+/// The render list of the scene `scene` on a canvas of `canvas` pixels.
+///
+/// `size_of` returns the current size of a source's pixels, or `None`
+/// when it is unknown; a source with a size of its own (a colour) is then
+/// sized from its settings. Nested scenes are canvas-sized.
+pub fn render_list(
+    collection: &SceneCollection,
+    scene: SceneId,
+    canvas: Size,
+    size_of: &dyn Fn(SourceId) -> Option<Size>,
+) -> Result<RenderList, SceneError> {
+    let root = collection
+        .scene(scene)
+        .ok_or(SceneError::UnknownScene(scene))?;
+    let mut walker = Walker {
+        collection,
+        canvas,
+        size_of,
+        visits: 0,
+        list: RenderList {
+            canvas,
+            layers: Vec::new(),
+            unsized_sources: Vec::new(),
+            truncated: false,
+        },
+    };
+    let mut path = Vec::new();
+    let mut clips = Vec::new();
+    walker.scene(root, Affine2::IDENTITY, &mut path, &mut clips, 0);
+    Ok(walker.list)
+}
+
+struct Walker<'a> {
+    collection: &'a SceneCollection,
+    canvas: Size,
+    size_of: &'a dyn Fn(SourceId) -> Option<Size>,
+    visits: usize,
+    list: RenderList,
+}
+
+fn usable(matrix: Affine2) -> bool {
+    let det = matrix.determinant();
+    det != 0.0 && det.is_finite()
+}
+
+fn extent(size: Size) -> (f64, f64) {
+    (f64::from(size.width), f64::from(size.height))
+}
+
+impl Walker<'_> {
+    fn scene(
+        &mut self,
+        scene: &Scene,
+        parent: Affine2,
+        path: &mut Vec<SceneItemId>,
+        clips: &mut Vec<Clip>,
+        depth: usize,
+    ) {
+        self.items(&scene.items, parent, path, clips, depth);
+    }
+
+    fn items(
+        &mut self,
+        items: &[SceneItem],
+        parent: Affine2,
+        path: &mut Vec<SceneItemId>,
+        clips: &mut Vec<Clip>,
+        depth: usize,
+    ) {
+        for item in items {
+            if self.list.layers.len() >= MAX_RENDER_LAYERS || self.visits >= MAX_RENDER_VISITS {
+                self.list.truncated = true;
+                return;
+            }
+            self.visits += 1;
+            if !item.visible {
+                continue;
+            }
+            path.push(item.id);
+            match &item.content {
+                ItemContent::Source(source) => self.source(item, *source, parent, path, clips),
+                ItemContent::Scene(nested) => {
+                    self.nested(item, *nested, parent, path, clips, depth);
+                }
+                ItemContent::Group(members) => {
+                    let matrix = parent.compose(item.transform.group_matrix());
+                    if usable(matrix) {
+                        self.items(members, matrix, path, clips, depth);
+                    }
+                }
+            }
+            path.pop();
+        }
+    }
+
+    fn source(
+        &mut self,
+        item: &SceneItem,
+        source: SourceId,
+        parent: Affine2,
+        path: &[SceneItemId],
+        clips: &[Clip],
+    ) {
+        let size = (self.size_of)(source).or_else(|| {
+            self.collection
+                .source(source)
+                .and_then(|found| found.kind.intrinsic_size())
+        });
+        let Some(source_size) = size else {
+            if !self.list.unsized_sources.contains(&source) {
+                self.list.unsized_sources.push(source);
+            }
+            return;
+        };
+        let crop = item.transform.crop;
+        let Some(content_size) = crop.apply(source_size) else {
+            return;
+        };
+        let transform = parent.compose(item.transform.matrix(extent(content_size)));
+        if !usable(transform) {
+            return;
+        }
+        self.list.layers.push(RenderLayer {
+            path: path.to_vec(),
+            source,
+            source_size,
+            crop,
+            content_size,
+            transform,
+            clips: clips.to_vec(),
+        });
+    }
+
+    fn nested(
+        &mut self,
+        item: &SceneItem,
+        nested: SceneId,
+        parent: Affine2,
+        path: &mut Vec<SceneItemId>,
+        clips: &mut Vec<Clip>,
+        depth: usize,
+    ) {
+        if depth + 1 > MAX_NESTING_DEPTH {
+            self.list.truncated = true;
+            return;
+        }
+        let Some(scene) = self.collection.scene(nested) else {
+            return;
+        };
+        let crop = item.transform.crop;
+        let Some(content) = crop.apply(self.canvas) else {
+            return;
+        };
+        // Nested-scene pixel (x, y) is content pixel (x - left, y - top).
+        let matrix = parent
+            .compose(item.transform.matrix(extent(content)))
+            .compose(Affine2::translation(
+                -f64::from(crop.left),
+                -f64::from(crop.top),
+            ));
+        if !usable(matrix) {
+            return;
+        }
+        let (width, height) = extent(content);
+        clips.push(Clip {
+            to_canvas: matrix,
+            rect: RectF::new(f64::from(crop.left), f64::from(crop.top), width, height),
+        });
+        self.scene(scene, matrix, path, clips, depth + 1);
+        clips.pop();
+    }
+}
+
+#[cfg(test)]
+mod tests;
