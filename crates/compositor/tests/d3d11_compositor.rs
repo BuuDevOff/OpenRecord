@@ -179,6 +179,36 @@ fn frames_of_another_device_or_a_wrong_description_are_invalid() {
         "{error:?}"
     );
 
+    // An empty frame, CPU or GPU, is refused before it is placed.
+    let empty = VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width: 0,
+        height: 0,
+        stride: 0,
+        data: Arc::from(Vec::new().into_boxed_slice()),
+        color_space: ColorSpace::SRGB,
+        pts: Timestamp::new(0, 60),
+    };
+    let error = compositor.convert(&empty).unwrap_err();
+    assert!(
+        matches!(error, CompositorError::InvalidFrame(_)),
+        "{error:?}"
+    );
+    let error = compositor
+        .convert(&VideoFrame::Gpu {
+            format: PixelFormat::Bgra8,
+            width: 0,
+            height: 0,
+            handle: handle.clone(),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::new(0, 60),
+        })
+        .unwrap_err();
+    assert!(
+        matches!(error, CompositorError::InvalidFrame(_)),
+        "{error:?}"
+    );
+
     // NV12 input is not a source format.
     let error = compositor
         .convert(&VideoFrame::Gpu {

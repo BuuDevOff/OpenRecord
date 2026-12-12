@@ -214,6 +214,11 @@ impl FrameConverter for D3d11Compositor {
     fn convert(&mut self, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
         check_source_format(frame)?;
         let (width, height) = frame.size();
+        if width == 0 || height == 0 {
+            return Err(CompositorError::InvalidFrame(format!(
+                "a {width}x{height} frame has no pixels"
+            )));
+        }
         let fit = place(
             width as usize,
             height as usize,

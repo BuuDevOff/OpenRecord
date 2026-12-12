@@ -64,12 +64,15 @@ fn round_down_even(value: usize) -> usize {
 }
 
 /// Fit a `width`x`height` source into the canvas, keeping its aspect ratio.
+/// Callers refuse empty frames first; a zero side counts as one pixel here
+/// so the ratio never divides by zero.
 pub(crate) fn place(
     width: usize,
     height: usize,
     canvas_width: usize,
     canvas_height: usize,
 ) -> Placement {
+    let (width, height) = (width.max(1), height.max(1));
     // Compare width / height ratios without floating point.
     let (fit_width, fit_height) = if width * canvas_height >= height * canvas_width {
         (canvas_width, (height * canvas_width / width).max(2))
