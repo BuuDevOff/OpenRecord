@@ -32,7 +32,7 @@ use openrecord_compositor::{
 use openrecord_gpu::d3d11::{
     read_texture, upload_image, AdapterPreference, D3d11Device, PooledTexture,
 };
-use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
+use openrecord_media_core::{ColorSpace, MatrixCoefficients, PixelFormat, Timestamp, VideoFrame};
 
 /// WARP always; the default hardware adapter when it can be created.
 fn devices() -> Vec<Arc<D3d11Device>> {
@@ -75,6 +75,44 @@ fn image(width: u32, height: u32, pixel: impl Fn(u32, u32) -> [u8; 4]) -> VideoF
         data: Arc::from(data.into_boxed_slice()),
         color_space: ColorSpace::SRGB,
         pts: Timestamp::new(3, 60),
+    }
+}
+
+/// A BT.601 limited-range NV12 canvas.
+fn canvas_bt601(width: u32, height: u32) -> CanvasFormat {
+    let mut format = canvas(width, height);
+    format.color_space.matrix = MatrixCoefficients::Bt601;
+    format
+}
+
+/// The same picture as `image`, stored as RGBA8.
+fn rgba(frame: &VideoFrame) -> VideoFrame {
+    let VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width,
+        height,
+        stride,
+        data,
+        color_space,
+        pts,
+    } = frame
+    else {
+        panic!("CPU BGRA frame expected");
+    };
+    let data: Vec<u8> = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[blue, green, red, alpha]| [red, green, blue, alpha])
+        .collect();
+    VideoFrame::Cpu {
+        format: PixelFormat::Rgba8,
+        width: *width,
+        height: *height,
+        stride: *stride,
+        data: Arc::from(data.into_boxed_slice()),
+        color_space: *color_space,
+        pts: *pts,
     }
 }
 
@@ -611,6 +649,90 @@ fn a_full_canvas_scene_layer_is_bit_exact_with_the_cpu_converter() {
         println!(
             "{}: full-canvas 1:1 scene layer: bit-exact with CpuConverter",
             name(&device)
+        );
+    }
+}
+
+#[test]
+fn bt601_canvases_and_rgba_sources_match_too() {
+    let bgra = image(1920, 1080, hash);
+    let rgba_source = rgba(&bgra);
+    let overlay = rgba(&image(640, 360, |x, y| {
+        let [red, green, blue, _] = hash(x, y);
+        [red, green, blue, byte(y * 255 / 359)]
+    }));
+    let fits: [(&str, &VideoFrame, CanvasFormat); 3] = [
+        (
+            "BGRA 1920x1080 -> BT.601 1280x720",
+            &bgra,
+            canvas_bt601(1280, 720),
+        ),
+        (
+            "RGBA 1920x1080 -> BT.709 1280x720",
+            &rgba_source,
+            canvas(1280, 720),
+        ),
+        (
+            "RGBA 1920x1080 -> BT.601 640x360",
+            &rgba_source,
+            canvas_bt601(640, 360),
+        ),
+    ];
+    let scene = Scene {
+        background: [40, 120, 60],
+        layers: vec![
+            Layer::new(0, Rect::new(0.0, 0.0, 1280.0, 720.0)),
+            Layer {
+                rotation_degrees: 90.0,
+                opacity: 0.7,
+                ..Layer::new(1, Rect::new(400.0, 200.0, 480.0, 270.0))
+            },
+            Layer {
+                rotation_degrees: 12.5,
+                ..Layer::new(1, Rect::new(100.0, 380.0, 320.0, 180.0))
+            },
+        ],
+    };
+    let sources = [rgba_source.clone(), overlay];
+    let pts = Timestamp::new(5, 60);
+    let expected_scene = cpu_planes(
+        &CpuSceneCompositor::new(canvas_bt601(1280, 720))
+            .unwrap()
+            .compose(&scene, &sources, pts)
+            .unwrap(),
+    );
+
+    for device in devices() {
+        for (label, source, format) in &fits {
+            let cpu = cpu_planes(&CpuConverter::new(*format).unwrap().convert(source).unwrap());
+            let mut compositor =
+                D3d11Compositor::new(Arc::clone(&device), *format).expect("compositor");
+            let out = compositor
+                .convert(&on_gpu(&device, source))
+                .expect("GPU conversion");
+            assert_bit_exact(
+                &format!("{} {label}", name(&device)),
+                &planes(&device, &out),
+                &cpu,
+            );
+            println!("{}: fit {label}: bit-exact", name(&device));
+        }
+
+        let gpu_sources: Vec<VideoFrame> = sources.iter().map(|s| on_gpu(&device, s)).collect();
+        let mut compositor =
+            D3d11Compositor::new(Arc::clone(&device), canvas_bt601(1280, 720)).expect("compositor");
+        let out = compositor
+            .compose(&scene, &gpu_sources, pts)
+            .expect("GPU scene");
+        check_scene_tolerance(
+            &format!(
+                "{}: (e) BT.601 canvas, RGBA sources, 90 and 12.5 degrees",
+                name(&device)
+            ),
+            &edge_band(&scene, 1280, 720),
+            1280,
+            &planes(&device, &out),
+            &expected_scene,
         );
     }
 }
