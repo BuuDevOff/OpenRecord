@@ -823,10 +823,12 @@ fn a_graceful_stop_sends_what_is_queued_then_unpublishes() {
             ..Script::default()
         })],
     );
+    // An unbounded drain: stop waits for the worker however long it
+    // takes, and must not overflow computing a deadline.
     let service = service(
         &mock,
         StreamingConfig {
-            stop_drain: Duration::from_secs(5),
+            stop_drain: Duration::MAX,
             ..config()
         },
         0,

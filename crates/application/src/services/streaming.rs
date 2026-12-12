@@ -503,9 +503,17 @@ impl StreamSession {
                 }
             }
             if !abort_now {
-                let deadline = Instant::now() + self.stop_drain;
+                // No deadline when the drain time is too large to add.
+                let deadline = Instant::now().checked_add(self.stop_drain);
                 let mut running = self.workers.len();
-                while running > 0 && self.done.recv_deadline(deadline).is_ok() {
+                while running > 0 {
+                    let ended = match deadline {
+                        Some(deadline) => self.done.recv_deadline(deadline).is_ok(),
+                        None => self.done.recv().is_ok(),
+                    };
+                    if !ended {
+                        break;
+                    }
                     running -= 1;
                 }
                 for worker in &self.workers {
