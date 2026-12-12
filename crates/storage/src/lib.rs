@@ -12,16 +12,24 @@
 //! - [`destinations`]: the user's streaming destinations in a versioned
 //!   JSON file, written atomically;
 //! - [`credentials`]: stream keys and tokens in the operating system's
-//!   credential store.
+//!   credential store;
+//! - [`audio_routing`]: the audio routing document and its presets in a
+//!   versioned JSON file, and the preset export format (ADR-0021).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 mod atomic;
+pub mod audio_routing;
 pub mod credentials;
 pub mod destinations;
+mod file_claim;
 pub mod paths;
 
+pub use audio_routing::{
+    AudioRoutingFileError, JsonAudioPresetCodec, JsonAudioRoutingRepository, OpenedAudioRouting,
+    AUDIO_ROUTING_FILE,
+};
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use paths::config_dir;

@@ -1,0 +1,417 @@
+//! The audio routing in a JSON file (ADR-0021, TASK.md 6.1o and 6.1x).
+//!
+//! [`JsonAudioRoutingRepository`] implements the application's
+//! [`AudioRoutingRepository`] port over one file, normally
+//! [`AUDIO_ROUTING_FILE`] in [`crate::paths::config_dir`]: the routing
+//! document and the user's presets. [`JsonAudioPresetCodec`] implements
+//! [`AudioPresetCodec`]: one preset per file, for export and import.
+//!
+//! The rules are those of the destination list (ADR-0014):
+//!
+//! - **Writes** are atomic (temporary file, sync, rename) and happen
+//!   under one lock. The state in memory changes only after the file did.
+//!   A state that would not read back the same (an invalid routing, a
+//!   number that is not finite) is refused, never written.
+//! - **Opening** creates nothing: a missing file is the default state
+//!   (six tracks, Desktop Audio into the Master bus, the Master bus into
+//!   track 1), and the file and its directory are created by the first
+//!   write.
+//! - **A corrupt file**, including one whose routing does not validate,
+//!   is moved aside to `audio-routing.json.corrupt-<unix seconds>` (with
+//!   `-1`, `-2`... if that name is taken) and the default state is used;
+//!   the caller is told where the file went. If it cannot be moved,
+//!   opening fails, so it is never overwritten.
+//! - **A newer format** makes opening fail and leaves the file untouched:
+//!   this build neither reads nor writes it.
+//! - **One instance per file** in a process.
+//!
+//! The file holds no secret: device identifiers, names and gains only.
+//! Every write syncs the disk, so call the port from a background
+//! executor, never from the UI thread.
+
+mod schema;
+
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
+use openrecord_domain::audio_routing::{AudioRoutingState, RoutingPreset};
+use thiserror::Error;
+
+use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
+use crate::file_claim::{set_aside, unix_seconds, PathClaim};
+use schema::DecodeError;
+
+/// Name of the routing file in the configuration directory.
+pub const AUDIO_ROUTING_FILE: &str = "audio-routing.json";
+
+/// Extension suggested for exported presets.
+pub const PRESET_EXTENSION: &str = "orpreset.json";
+
+/// Why a routing file could not be opened or written.
+#[derive(Debug, Error)]
+pub enum AudioRoutingFileError {
+    /// The file or its directory could not be read or written.
+    #[error("cannot access {}: {source}", path.display())]
+    Io {
+        /// The path involved.
+        path: PathBuf,
+        /// The underlying error.
+        #[source]
+        source: io::Error,
+    },
+    /// The file was written by a newer version of Open Record.
+    #[error(
+        "{} was written by a newer Open Record (format version {found}; this build reads version {supported})",
+        path.display()
+    )]
+    NewerSchema {
+        /// The file.
+        path: PathBuf,
+        /// Format version found in the file.
+        found: u64,
+        /// Format version this build reads.
+        supported: u64,
+    },
+    /// The file is not a valid routing file and could not be moved aside.
+    #[error("{} is not a valid audio routing file and could not be moved aside: {source}", path.display())]
+    Corrupt {
+        /// The file.
+        path: PathBuf,
+        /// Why it could not be moved.
+        #[source]
+        source: io::Error,
+    },
+    /// The file is already open in this process.
+    #[error("{} is already open in this process", path.display())]
+    AlreadyOpen {
+        /// The file.
+        path: PathBuf,
+    },
+    /// The state cannot be stored in this format version.
+    #[error("the audio routing {0}")]
+    Unrepresentable(String),
+}
+
+/// Result of [`JsonAudioRoutingRepository::open`].
+#[derive(Debug)]
+pub struct OpenedAudioRouting {
+    /// The repository.
+    pub repository: JsonAudioRoutingRepository,
+    /// Where a corrupt file was moved, if the file was corrupt. The
+    /// default state is then used.
+    pub set_aside: Option<PathBuf>,
+}
+
+/// The audio routing state, kept in a JSON file.
+pub struct JsonAudioRoutingRepository {
+    path: PathBuf,
+    state: Mutex<AudioRoutingState>,
+    _claim: PathClaim,
+}
+
+impl fmt::Debug for JsonAudioRoutingRepository {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("JsonAudioRoutingRepository")
+            .field("path", &self.path)
+            .finish_non_exhaustive()
+    }
+}
+
+impl JsonAudioRoutingRepository {
+    /// Open the routing file at `path`. See the module documentation for
+    /// what happens to a missing, corrupt or newer file.
+    pub fn open(path: impl AsRef<Path>) -> Result<OpenedAudioRouting, AudioRoutingFileError> {
+        let path = path.as_ref();
+        let path = std::path::absolute(path).map_err(|source| AudioRoutingFileError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+        let claim = PathClaim::acquire(&path)
+            .ok_or_else(|| AudioRoutingFileError::AlreadyOpen { path: path.clone() })?;
+        let (state, set_aside_to) = match fs::read(&path) {
+            Ok(bytes) => match schema::decode(&bytes) {
+                Ok(state) => (state, None),
+                Err(DecodeError::Newer(found)) => {
+                    return Err(AudioRoutingFileError::NewerSchema {
+                        path,
+                        found,
+                        supported: schema::VERSION,
+                    })
+                }
+                Err(DecodeError::Corrupt) => match set_aside(&path, unix_seconds()) {
+                    Ok(aside) => (AudioRoutingState::default(), Some(aside)),
+                    Err(source) => return Err(AudioRoutingFileError::Corrupt { path, source }),
+                },
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                (AudioRoutingState::default(), None)
+            }
+            Err(source) => return Err(AudioRoutingFileError::Io { path, source }),
+        };
+        Ok(OpenedAudioRouting {
+            repository: Self {
+                path,
+                state: Mutex::new(state),
+                _claim: claim,
+            },
+            set_aside: set_aside_to,
+        })
+    }
+
+    /// The file, as an absolute path.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn lock(&self) -> MutexGuard<'_, AudioRoutingState> {
+        // Memory changes only after a successful write, so a panic while
+        // the lock was held left the state consistent with the file.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn persist(&self, state: &AudioRoutingState) -> Result<(), AudioRoutingFileError> {
+        let bytes = schema::encode(state)
+            .map_err(|error| AudioRoutingFileError::Unrepresentable(error.to_string()))?;
+        let io_error = |source| AudioRoutingFileError::Io {
+            path: self.path.clone(),
+            source,
+        };
+        create_private_dir_all(parent_dir(&self.path)).map_err(io_error)?;
+        write_atomic(&self.path, &bytes).map_err(io_error)
+    }
+}
+
+impl AudioRoutingRepository for JsonAudioRoutingRepository {
+    fn load(&self) -> Result<AudioRoutingState, ApplicationError> {
+        Ok(self.lock().clone())
+    }
+
+    fn save(&self, state: &AudioRoutingState) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        if *current == *state && self.path.exists() {
+            return Ok(());
+        }
+        self.persist(state)
+            .map_err(|error| ApplicationError::Adapter(error.to_string()))?;
+        *current = state.clone();
+        Ok(())
+    }
+}
+
+/// Exported presets as JSON files (`openrecord.audio-routing-preset`,
+/// version 1).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JsonAudioPresetCodec;
+
+impl AudioPresetCodec for JsonAudioPresetCodec {
+    fn encode(&self, preset: &RoutingPreset) -> Result<Vec<u8>, ApplicationError> {
+        schema::encode_preset(preset)
+            .map_err(|error| ApplicationError::Adapter(format!("the preset {error}")))
+    }
+
+    fn decode(&self, bytes: &[u8]) -> Result<RoutingPreset, ApplicationError> {
+        schema::decode_preset(bytes).map_err(|error| {
+            ApplicationError::Adapter(match error {
+                DecodeError::Corrupt => "not an Open Record audio routing preset".to_owned(),
+                DecodeError::Newer(found) => format!(
+                    "the preset was exported by a newer Open Record (format version {found}; \
+                     this build reads version {})",
+                    schema::VERSION
+                ),
+            })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use openrecord_application::services::audio_routing::{AudioRoutingService, EditOutcome};
+    use openrecord_domain::audio_routing::{
+        default_document, DeviceRef, InputKind, PresetId, RoutingCommand, Strip,
+    };
+
+    use super::*;
+    use crate::test_support::TempDir;
+
+    fn open(path: &Path) -> JsonAudioRoutingRepository {
+        let opened = JsonAudioRoutingRepository::open(path).unwrap();
+        assert_eq!(opened.set_aside, None);
+        opened.repository
+    }
+
+    fn file_names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn edited() -> AudioRoutingState {
+        let mut state = AudioRoutingState::default();
+        let add = state.document.add_input_command(
+            "Old headset",
+            InputKind::Capture(DeviceRef {
+                endpoint_id: "{0.0.1.00000000}.{not-on-this-machine}".into(),
+                name_hint: Some("Headset".into()),
+                stable_id: None,
+            }),
+        );
+        add.apply(&mut state.document).unwrap();
+        state.presets.push(RoutingPreset::capture(
+            PresetId::from_raw(1),
+            "Default",
+            &default_document(),
+        ));
+        state
+    }
+
+    #[test]
+    fn a_missing_file_is_the_default_state_and_nothing_is_created() {
+        let dir = TempDir::new("routing-missing");
+        let path = dir.path().join("config").join(AUDIO_ROUTING_FILE);
+        let repository = open(&path);
+        assert_eq!(repository.load().unwrap(), AudioRoutingState::default());
+        assert!(repository.path().is_absolute());
+        assert!(!dir.path().join("config").exists(), "open creates nothing");
+        repository.save(&edited()).unwrap();
+        assert!(path.is_file(), "the first write creates the directory");
+    }
+
+    #[test]
+    fn the_state_round_trips_with_an_absent_device_kept() {
+        let dir = TempDir::new("routing-round-trip");
+        let path = dir.path().join(AUDIO_ROUTING_FILE);
+        open(&path).save(&edited()).unwrap();
+        let reopened = open(&path);
+        let state = reopened.load().unwrap();
+        assert_eq!(state, edited());
+        assert!(matches!(
+            &state.document.inputs[1].kind,
+            InputKind::Capture(device) if device.endpoint_id.contains("not-on-this-machine")
+        ));
+        assert_eq!(file_names(dir.path()), [AUDIO_ROUTING_FILE]);
+    }
+
+    #[test]
+    fn a_failed_write_keeps_the_file_and_the_memory() {
+        let dir = TempDir::new("routing-unrepresentable");
+        let path = dir.path().join(AUDIO_ROUTING_FILE);
+        let repository = open(&path);
+        repository.save(&edited()).unwrap();
+        let before = fs::read(&path).unwrap();
+        let mut broken = edited();
+        broken.document.inputs[0].strip = Strip {
+            gain: f32::NAN,
+            ..Strip::default()
+        };
+        assert!(repository.save(&broken).is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(repository.load().unwrap(), edited());
+    }
+
+    #[test]
+    fn a_corrupt_file_is_set_aside_and_the_default_used() {
+        let dir = TempDir::new("routing-corrupt");
+        let path = dir.path().join(AUDIO_ROUTING_FILE);
+        let corrupt = b"{\"format\":\"openrecord.audio-routing\",\"version\":1}";
+        fs::write(&path, corrupt).unwrap();
+        let opened = JsonAudioRoutingRepository::open(&path).unwrap();
+        let aside = opened.set_aside.clone().unwrap();
+        assert!(aside
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("audio-routing.json.corrupt-"));
+        assert_eq!(
+            opened.repository.load().unwrap(),
+            AudioRoutingState::default()
+        );
+        assert!(!path.exists(), "nothing is written until a change");
+        assert_eq!(fs::read(aside).unwrap(), corrupt, "kept as it was");
+    }
+
+    #[test]
+    fn a_newer_file_is_neither_read_nor_written() {
+        let dir = TempDir::new("routing-newer");
+        let path = dir.path().join(AUDIO_ROUTING_FILE);
+        let newer = b"{\"format\":\"openrecord.audio-routing\",\"version\":2,\"document\":{}}";
+        fs::write(&path, newer).unwrap();
+        let error = JsonAudioRoutingRepository::open(&path).unwrap_err();
+        assert!(matches!(
+            error,
+            AudioRoutingFileError::NewerSchema {
+                found: 2,
+                supported: 1,
+                ..
+            }
+        ));
+        assert!(error.to_string().contains("newer Open Record"));
+        assert_eq!(fs::read(&path).unwrap(), newer);
+        assert_eq!(file_names(dir.path()), [AUDIO_ROUTING_FILE]);
+    }
+
+    #[test]
+    fn a_path_opens_once_per_process() {
+        let dir = TempDir::new("routing-claim");
+        let path = dir.path().join(AUDIO_ROUTING_FILE);
+        let first = open(&path);
+        assert!(matches!(
+            JsonAudioRoutingRepository::open(&path),
+            Err(AudioRoutingFileError::AlreadyOpen { .. })
+        ));
+        drop(first);
+        open(&path);
+    }
+
+    #[test]
+    fn presets_export_and_import_through_the_service_with_a_new_id() {
+        let dir = TempDir::new("routing-presets");
+        let path = dir.path().join(AUDIO_ROUTING_FILE);
+        let service =
+            AudioRoutingService::open(Arc::new(open(&path)), Arc::new(JsonAudioPresetCodec))
+                .unwrap();
+        let mixer = service.document().tracks[0].id;
+        let outcome = service
+            .edit(&RoutingCommand::SetStrip {
+                node: openrecord_domain::audio_routing::NodeRef::Track(mixer),
+                strip: Strip {
+                    gain: 0.5,
+                    ..Strip::default()
+                },
+            })
+            .unwrap();
+        assert_eq!(outcome, EditOutcome::Applied);
+        let saved = service.save_preset("Half track 1").unwrap();
+        let bytes = service.export_preset(saved).unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("openrecord.audio-routing-preset"));
+
+        // Importing the same file again: the identifier is taken, so the
+        // copy gets a new one and keeps its name.
+        let imported = service.import_preset(&bytes).unwrap();
+        assert_ne!(imported, saved);
+        let presets = service.presets();
+        assert_eq!(presets.len(), 2);
+        assert_eq!(presets[1].name, "Half track 1");
+        assert_eq!(presets[1].document, presets[0].document);
+
+        // Everything reached the file.
+        drop(service);
+        let state = open(&path).load().unwrap();
+        assert_eq!(state.presets.len(), 2);
+        assert!((state.document.tracks[0].strip.gain - 0.5).abs() < f32::EPSILON);
+
+        // Bytes that are not a preset are refused with a plain message.
+        let codec = JsonAudioPresetCodec;
+        let error = codec.decode(b"{}").unwrap_err();
+        assert!(error.to_string().contains("not an Open Record"), "{error}");
+    }
+}
