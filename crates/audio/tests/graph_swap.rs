@@ -390,3 +390,63 @@ fn an_invalid_plan_is_refused_before_it_reaches_the_mixer() {
     // The running graph keeps playing exactly as before.
     session.run(5);
 }
+
+#[test]
+fn two_graphs_sent_together_are_swapped_one_block_apart() {
+    let amplitude = 10_f64.powf(-6.0 / 20.0);
+    let mut rig = Rig::new(&[("a", 1000.0, amplitude)]);
+    let stereo = ChannelLayout::Stereo;
+    let graph = |to: u64| GraphPlan {
+        nodes: vec![
+            node(input(A), NodeKind::Input, stereo, 1.0),
+            node(track(1), NodeKind::Track, stereo, 1.0),
+            node(track(2), NodeKind::Track, stereo, 1.0),
+        ],
+        connections: vec![link(input(A), track(to), TapPoint::PostFader, 1.0)],
+    };
+    let sources = [source(1, "a")];
+    rig.apply(&sources, &graph(1));
+    rig.warm_up();
+    let before = rig.engine.metrics().graph;
+
+    // Two structural changes before the mixer runs: to track 2 and back.
+    rig.apply(&sources, &graph(2));
+    rig.apply(&sources, &graph(1));
+    let sent = rig.engine.metrics().graph.generation_sent;
+    assert_eq!(sent, before.generation_sent + 2);
+
+    let mut first = Vec::new();
+    let mut second = Vec::new();
+    rig.step();
+    first.extend_from_slice(&rig.output(track(1))[0]);
+    second.extend_from_slice(&rig.output(track(2))[0]);
+    let metrics = rig.engine.metrics().graph;
+    assert_eq!(metrics.swaps, before.swaps + 1, "one swap per block");
+    assert_eq!(metrics.generation_applied, sent - 1);
+
+    for _ in 0..3 {
+        rig.step();
+        first.extend_from_slice(&rig.output(track(1))[0]);
+        second.extend_from_slice(&rig.output(track(2))[0]);
+    }
+    let metrics = rig.engine.metrics().graph;
+    assert_eq!(metrics.swaps, before.swaps + 2);
+    assert_eq!(metrics.generation_applied, sent);
+
+    let largest_step = |samples: &[f32]| {
+        samples
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0_f32, f32::max)
+    };
+    println!(
+        "back-to-back swaps, largest step: track 1 {:.4}, track 2 {:.4}",
+        largest_step(&first),
+        largest_step(&second)
+    );
+    assert!(largest_step(&first) <= 0.07);
+    assert!(largest_step(&second) <= 0.07);
+    // Track 2 sounded only during the two ramp blocks.
+    assert!(second[..480].iter().any(|s| *s != 0.0));
+    assert!(second[2 * 480..].iter().all(|s| *s == 0.0));
+}
