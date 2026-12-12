@@ -1,0 +1,13 @@
+//! Trait boundaries (ports) that application services use to talk to
+//! adapters. Each submodule mirrors one adapter crate.
+
+pub mod audio;
+pub mod capture;
+pub mod compositor;
+pub mod encoding;
+pub mod muxing;
+pub mod platform;
+pub mod plugins;
+pub mod recovery;
+pub mod storage;
+pub mod streaming;

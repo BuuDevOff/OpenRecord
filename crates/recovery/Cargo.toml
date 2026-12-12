@@ -1,0 +1,19 @@
+[package]
+name = "openrecord-recovery"
+description = "Durable recovery journal and startup recovery scanner."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+openrecord-application.workspace = true
+openrecord-media-core.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

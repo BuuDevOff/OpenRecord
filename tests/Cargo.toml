@@ -1,0 +1,25 @@
+[package]
+name = "openrecord-tests"
+description = "Workspace-level integration and end-to-end tests."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+openrecord-domain.workspace = true
+openrecord-application.workspace = true
+openrecord-media-core.workspace = true
+
+[dev-dependencies]
+openrecord-domain.workspace = true
+openrecord-application.workspace = true
+
+[lints]
+workspace = true

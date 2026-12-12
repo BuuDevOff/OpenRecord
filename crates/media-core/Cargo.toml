@@ -1,0 +1,16 @@
+[package]
+name = "openrecord-media-core"
+description = "Shared media primitives: clock, timestamps, formats, frame ownership."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true

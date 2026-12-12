@@ -1,0 +1,20 @@
+[package]
+name = "openrecord-streaming"
+description = "Streaming adapters (RTMP/RTMPS, SRT, WHIP) and provider registry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+openrecord-application.workspace = true
+openrecord-media-core.workspace = true
+openrecord-domain.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

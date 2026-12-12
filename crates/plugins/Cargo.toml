@@ -1,0 +1,21 @@
+[package]
+name = "openrecord-plugins"
+description = "Plugin host, manifest, SDK surface and sandboxing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+openrecord-application.workspace = true
+openrecord-media-core.workspace = true
+async-trait.workspace = true
+tracing.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

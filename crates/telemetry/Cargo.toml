@@ -1,0 +1,17 @@
+[package]
+name = "openrecord-telemetry"
+description = "Structured tracing, metrics and crash-report plumbing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true
