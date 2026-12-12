@@ -474,8 +474,14 @@ impl ComposeEngine {
             .any(|value| !value.is_multiple_of(2))
             || placement.width == 0
             || placement.height == 0
-            || placement.x + placement.width > width
-            || placement.y + placement.height > height
+            || placement
+                .x
+                .checked_add(placement.width)
+                .is_none_or(|right| right > width)
+            || placement
+                .y
+                .checked_add(placement.height)
+                .is_none_or(|bottom| bottom > height)
         {
             return Err(GpuError::Invalid(format!(
                 "placement {placement:?} is not an even rectangle inside the {width}x{height} canvas"
