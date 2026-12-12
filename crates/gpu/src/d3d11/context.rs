@@ -94,6 +94,14 @@ impl<'a> ContextGuard<'a> {
     pub fn device(&self) -> &'a D3d11Device {
         self.device
     }
+
+    /// Submit the commands queued so far to the GPU without waiting for
+    /// them (`ID3D11DeviceContext::Flush`).
+    pub fn flush(&self) {
+        // SAFETY: Flush has no preconditions; the guard gives this thread
+        // the context.
+        unsafe { self.context().Flush() };
+    }
 }
 
 impl Drop for ContextGuard<'_> {

@@ -160,8 +160,7 @@ impl GpuTimer {
         &mut self,
         guard: &ContextGuard<'_>,
     ) -> Result<Vec<Option<Duration>>, GpuError> {
-        // SAFETY: the guard gives this thread the context.
-        unsafe { guard.context().Flush() };
+        guard.flush();
         let mut done = Vec::new();
         while !self.pending.is_empty() {
             let mut batch = self.poll(guard)?;
