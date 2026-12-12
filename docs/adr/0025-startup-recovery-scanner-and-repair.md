@@ -110,10 +110,21 @@ free-space query in tests.
 
 The walker reads box headers and seeks over `mdat` payloads. It reads
 into memory only `ftyp` and `moov` (16 MiB cap each), each `moof` body
-(16 MiB cap) and an `mfra` (16 MiB cap). The file length is taken once,
-when the file is opened, so a file that is still growing is walked as a
-consistent prefix. All arithmetic is checked `u64`; the walker never
-panics and never reads or decodes sample data.
+(16 MiB cap) and an `mfra` (16 MiB cap). Besides those it holds the
+running per-track totals and a few boundaries: the end of the init
+segment, the last one, and the offsets its caller names (the scanner
+names the journal's durable record, a repair its target, a validation
+the copy's length). What it holds therefore does not grow with the
+number of fragments. An init segment may declare at most 64 tracks (and
+64 `trex`); more is header damage. Without these two bounds, a walk kept
+every track's totals once per fragment: a 3.3 MB file of 10 000 tracks
+and 2 000 fragments of 56 bytes made it hold 320 MB (measured during
+review), and a `moov` under its cap can declare tens of thousands of
+tracks. The file length is taken once, when the file is opened, so a
+file that is still growing is walked as a consistent prefix. All
+arithmetic is checked `u64`; the walker never panics and never reads or
+decodes sample data. Every loop advances by at least one box header per
+iteration or is bounded by a box body already under its cap.
 
 Box headers: size 1 means a 64-bit `largesize` follows. Size 0 ("to the
 end of the file") is rejected: the ADR-0010 writer never writes it. A
@@ -141,8 +152,9 @@ ADR and the walker in the same change:
 5. `mfhd`, `tfhd`, `tfdt` and `trun` are exactly as long as their
    version and flags say.
 
-Init segment checks (codec- and track-count-agnostic): `ftyp` is at
-least 16 bytes; per `trak`, `tkhd` version 0 or 1, `mdhd` version 0 or 1
+Init segment checks (codec-agnostic, and track-count-agnostic up to 64
+tracks): `ftyp` is at least 16 bytes; per `trak`, `tkhd` version 0 or 1,
+`mdhd` version 0 or 1
 with a timescale above 0, the `hdlr` handler (`vide` video, `soun`
 audio, anything else other), the first `stsd` entry's 4CC as a codec
 label (never parsed); `stts`, `stsz`/`stz2` and `stco`/`co64` counts of
@@ -344,8 +356,10 @@ is an exact comparison. In order:
    its `<copy>.orpartial` files, and its copies that are empty. The
    directory is listed again for this, rather than trusting the scan's
    list, which may be stale (an empty copy then may hold data now); a
-   copy is removed only if it is still empty. Leftovers of other
-   recordings and orphan leftovers are never touched.
+   copy is removed only if it is still empty. A file with a journal of
+   its own is a recording, named like a copy or not, and is never
+   removed. Leftovers of other recordings and orphan leftovers are never
+   touched.
 3. Free space: `SpaceProbe::available` (`SystemSpace`, through `fs4`
    `available_space`, the bytes available to the calling user) must be
    at least the copy plus `free_space_margin` (256 MiB by default), or
@@ -373,7 +387,16 @@ were rejected for publishing: `CreateHardLinkW` works only on NTFS.
 `validate(session, output)` accepts `Whole` and `Recoverable` sessions
 only and only reads. A separate `output` must be a regular file in the
 recording's folder, named as one of its copies (`NotAnOutput`
-otherwise). It passes when:
+otherwise). The recording and its journal (or its absence) must still
+have the length and modification time the scan of `session` saw, or the
+validation is refused with `ChangedSinceScan`, naming the file that
+changed, and an earlier passing validation of the recording is
+withdrawn. The session's status and the journal version it was read
+with come from that state: without this check, a recording that grew
+after its scan made an older copy of 6 fragments validate (as partial)
+and a discard then removed the recording of 12 fragments (reproduced
+during review), and a journal replaced after the scan (by a newer
+version's, say) was removed unread. It passes when:
 
 - the copy ends right after a complete fragment, without an index;
 - its length is a fragment boundary of the recording (after at least one
@@ -423,6 +446,14 @@ recording without a journal next to its validated copy, which the next
 scan shows again. The other order would leave a journal whose recording
 is gone, which no validation could ever clear.
 
+The journal a discard removes is therefore the one the scan read: the
+scan classified it (a newer version makes the session `NewerVersion`,
+which cannot be validated), the validation required its scanned length
+and modification time, and the discard requires the validated ones.
+That holds while a newer version's header record still parses as
+today's (see The journal); a journal this version cannot parse at all is
+corrupt, and a discard after a validated copy removes it like any other.
+
 ### Use case and report
 
 `openrecord_application::services::recovery::RecoveryService` wraps
@@ -466,6 +497,14 @@ repairs and validates every repairable session. It never discards.
   recent window compensate.
 - Large recordings are read in full by a validation; there is
   cancellation, but no progress reporting yet.
+- A passing validation with `complete` false (a confirmed-only copy, or
+  an older copy checked against a fresh scan) still allows a discard,
+  which then removes the fragments the copy does not hold. That is the
+  point of `ConfirmedOnly`, but a UI must say so before it offers the
+  discard.
+- The fingerprint checks compare lengths and modification times only: a
+  file rewritten with the same length and the same modification time is
+  not noticed.
 
 ## Options considered
 
@@ -641,6 +680,34 @@ toolchain and worktree:
 - `cargo deny check` after adding `fs4`: "advisories ok, bans ok,
   licenses ok, sources ok", with the same 38 `duplicate` warnings;
   `Cargo.lock` gains the `fs4` package and one edge.
+
+Review fixes, same machine, toolchain and worktree:
+
+- Measured before the fix, with a temporary test not kept: a hand-built
+  3.3 MB file (10 000 tracks, 2 000 fragments of 56 bytes) made a walk
+  hold 320 MB of per-track totals; a recording scanned and repaired cut
+  in fragment 7, then written up to fragment 12, validated its 6-fragment
+  copy (`complete` false) and a discard removed the 12-fragment
+  recording.
+- `cargo test -p openrecord-recovery`: 67 unit tests, 18 repair tests
+  and 11 scan tests passed, none failed. New: more than 64 tracks or
+  `trex` is header damage; 2 000 fragments keep 2 boundaries, or exactly
+  the ones asked for, equal to a full walk's; the boundary the scanner
+  keeps classifies as a full walk does (six journal cases); an empty file
+  with a journal of its own survives a repair's leftover removal; a
+  recording or journal changed since the scan (grown, journal replaced by
+  a version 2 header, journal appeared) is not validated, and that
+  refusal withdraws an earlier passing validation so a discard is
+  refused; a version 2 journal with an unknown header field and an
+  unknown record type is `NewerVersion` and its recording is not opened.
+- Mutation checks, reverted afterwards: not keeping the journal's
+  durable boundary made the scanner-boundary test fail; disabling the
+  journal guard of the leftover removal made its test fail; disabling the
+  scan fingerprint check made both new validation tests fail.
+- `cargo test -p openrecord-application`: 67 passed.
+  `cargo test -p openrecord-tests --test recovery_repair`: 1 passed, the
+  three copies matching byte for byte; the decode check again printed
+  "SKIPPED decode check: ffprobe is not installed (program not found)".
 
 Not verified: the generated, cut or repaired files in ffprobe or any
 other reader (the decode check runs on the Linux CI runner only); Linux
