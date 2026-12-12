@@ -44,12 +44,15 @@ _The first item is a one-time action. The others are standing rules that apply t
     - [x] 2.1d.1 Media clock, encode loop and threading model (ADR-0007).
     - [ ] 2.1d.2 Compositor and output fan-out to muxers and destinations.
   - [ ] 2.1e Encoder integration (concrete hardware and software backends).
+    - [x] 2.1e.1 Software AV1 backend with rav1e (ADR-0009).
+    - [ ] 2.1e.2 Hardware backends (Media Foundation, NVENC, AMF, Quick Sync, VA-API, VideoToolbox).
   - [ ] 2.1f Audio backend.
   - [ ] 2.1g Storage.
   - [ ] 2.1h Plugin ABI.
 - [ ] Audit upstream repositories and pin reviewed versions: https://github.com/zed-industries/zed (GPUI), https://github.com/obsproject/obs-studio (behavior reference; GPL constraints), https://github.com/FFmpeg/FFmpeg (license varies by build), https://github.com/gfx-rs/wgpu, https://github.com/RustAudio/cpal, https://github.com/cisco/openh264 (review licensing and binary distribution), https://github.com/xiph/rav1e, https://github.com/bytecodealliance/wasmtime, https://github.com/getsentry/sentry-rust (optional opt-in diagnostics).
   - [x] 2.2a GPUI: `gpui` and `gpui_platform` 0.3.0 from crates.io, Apache-2.0, now developed in https://github.com/zed-industries/gpui (ADR-0004).
-  - [ ] 2.2b OBS Studio, FFmpeg, wgpu, CPAL, openh264, rav1e, wasmtime, sentry-rust.
+  - [ ] 2.2b OBS Studio, FFmpeg, wgpu, CPAL, openh264, wasmtime, sentry-rust.
+  - [x] 2.2c rav1e 0.8.1 from crates.io, BSD-2-Clause, default features off; cargo-deny findings resolved (ADR-0009).
 - [ ] Prefer official platform SDKs and upstream docs: Windows Graphics Capture/DXGI/WASAPI, Apple ScreenCaptureKit/Metal/VideoToolbox/CoreAudio, PipeWire/Wayland portals/VA-API, NVIDIA Video Codec SDK, AMD AMF, Intel oneVPL.
 - [ ] Build dependency/license matrix including transitive dependencies, codec patents, redistribution terms and GPL incompatibilities; reject incompatible dependencies or revise license with owner approval. Do not copy OBS code into incompatible licensing.
 - [x] Establish Cargo workspace: `apps/desktop`, `crates/domain`, `crates/application`, `crates/media-core`, `crates/capture`, `crates/compositor`, `crates/audio`, `crates/encoding`, `crates/muxing`, `crates/streaming`, `crates/recovery`, `crates/storage`, `crates/plugins`, `crates/platform`, `crates/ui`, `crates/telemetry`, `tests`, `benches`, `docs` (adjust via ADR).
@@ -128,6 +131,9 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 7. Encoding and media output
 - [ ] Implement encoder abstraction and capability negotiation for H.264, HEVC, AV1, VP8/VP9 and software fallbacks where available.
+  - [x] 7.1a Encoder abstraction and capability negotiation (ADR-0005).
+  - [x] 7.1b Software AV1 fallback (rav1e, ADR-0009), tested on every CI platform.
+  - [ ] 7.1c H.264, HEVC, VP8/VP9 backends.
 - [ ] Integrate NVENC, AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox where supported; document hardware/driver constraints.
 - [ ] Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes, B-frames and encoder latency controls.
 - [ ] Implement audio codecs AAC, Opus, FLAC and PCM where container permits.

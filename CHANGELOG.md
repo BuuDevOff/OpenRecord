@@ -17,7 +17,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `NOTICE`,
   `AUTHORS`, `.gitignore` and project assets.
 - Cargo workspace layout with crate skeletons under `apps/` and `crates/`.
-- Initial Architecture Decision Records (ADR) index and ADRs 0001–0008.
+- Initial Architecture Decision Records (ADR) index and ADRs 0001–0009.
+- Software AV1 encoder backed by rav1e (ADR-0009), the cross-platform
+  fallback; encoders expose their codec configuration record.
 - Windows display capture through Windows.Graphics.Capture (ADR-0008):
   display enumeration, CPU readback with measured cost, media-clock
   timestamps, resize and source-loss events. Verified live on three

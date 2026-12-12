@@ -23,6 +23,26 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — ADR-0009 software AV1 encoder (rav1e)
+
+- Task / milestone: `TASK.md` 2.1e.1, 2.2c, 7.1a, 7.1b.
+- Implementation: `Rav1eVideoEncoder` and `Rav1eBackend`
+  (`software.rav1e`) in `openrecord-encoding`; `codec_config()` on the
+  encoder port; rav1e built at opt-level 3 in the dev profile;
+  cargo-deny graph limited to the six shipped targets and
+  RUSTSEC-2024-0436 (`paste`) ignored with its reason.
+- Tests and actual results: 13 tests in `openrecord-encoding` pass in
+  3.5 s (debug): 24 frames at 128×72 in order with keyframes exactly at 0
+  and 12 for a 12-frame GOP, a forced keyframe at frame 5, NV12 input,
+  the 4-byte `av1C` header, refused configs and mismatched frames.
+  `cargo clippy -D warnings`, the architecture check and
+  `cargo deny check` are clean. CI result recorded with the next push.
+- Platforms verified / not verified: Windows locally; the same tests run
+  on the Linux and macOS CI runners.
+- Known limitations / blockers: software only and not real time at
+  high resolutions; no muxer yet, so no playable file.
+- Commit / PR: `6cd3831`, `a006f1e`, `a8ead41` and the docs commit.
+
 ### 2026-12-12 — ADR-0008 Windows display capture (WGC), verified live
 
 - Task / milestone: `TASK.md` 4.1a, 4.5a, 4.6a; also 14.2b (actions

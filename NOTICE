@@ -40,6 +40,12 @@ their copyrights are acknowledged:
   `windows = "0.101"` on Windows only, for Windows.Graphics.Capture and
   Direct3D 11 (ADR-0008).
 
+- rav1e — Copyright (c) the rav1e contributors, licensed under the
+  BSD 2-Clause License. Upstream repository: https://github.com/xiph/rav1e .
+  Open Record uses `rav1e = "0.8.1"` as its software AV1 encoder
+  (ADR-0009). rav1e also ships under the Alliance for Open Media patent
+  license, which grants royalty-free use of AV1.
+
 - Zed — Copyright (c) Zed Industries, Inc. and contributors, licensed
   under GPL-3.0-or-later. See https://github.com/zed-industries/zed .
   Open Record references Zed only as behavioral inspiration; no
@@ -58,7 +64,7 @@ their copyrights are acknowledged:
   https://github.com/FFmpeg/FFmpeg . Any integration must document which
   configuration is used and the resulting license obligations.
 
-- wgpu, CPAL, rav1e, openh264, wasmtime, sentry-rust — see each project's
+- wgpu, CPAL, openh264, wasmtime, sentry-rust — see each project's
   repository for copyright and license information. These are listed here
   as planned integration targets; obligations will be transcribed into
   this NOTICE and the SBOM when integration occurs.

@@ -16,6 +16,7 @@ supersede an earlier one; we never edit history.
 | [0006](0006-capture-abstraction.md)  | Capture abstraction                      | accepted |
 | [0007](0007-media-clock-and-encode-loop.md) | Media clock, encode loop and pipeline threading | accepted |
 | [0008](0008-windows-display-capture.md) | Windows display capture with Windows.Graphics.Capture | accepted |
+| [0009](0009-software-av1-encoder.md) | Software AV1 encoder (rav1e) as the cross-platform fallback | accepted |
 
 ## Writing a new ADR
 
