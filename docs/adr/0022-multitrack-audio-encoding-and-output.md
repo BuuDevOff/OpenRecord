@@ -96,10 +96,16 @@ does not take.
   holds a `CoIncrementMTAUsage` cookie and a Media Foundation start-up,
   and every call joins the calling thread to the MTA first. Unsafe code
   stays in the Windows module with a `// SAFETY:` comment per block.
-- `AudioCodecRegistry` implements `EncodingPort` for audio. Off Windows,
-  and on Windows editions without the Media Foundation AAC encoder (N
-  editions without the Media Feature Pack), it reports no backend and
-  opens fail with `UnsupportedConfig`.
+- `AudioCodecRegistry` implements `EncodingPort` for audio. Off
+  Windows, and on Windows when the AAC encoder MFT cannot be created, it
+  reports no backend and opens fail with `UnsupportedConfig`. But
+  `mfplat.dll` is a **load-time import** of every executable that links
+  this crate (`llvm-readobj --coff-imports` on the round-trip test
+  executable lists it next to `ole32.dll` and `combase.dll`, with no
+  delay-load imports): on a Windows edition without Media Foundation (N
+  editions without the Media Feature Pack) such a process would not
+  start at all. Loading Media Foundation lazily is needed before the
+  desktop application links this crate; not verified on an N edition.
 - **Opus is deferred**: no encoder ships with Windows, the reference
   library is C (a native build), and Opus in MP4 is not what editors
   import (not verified per editor).
@@ -218,8 +224,10 @@ unchanged and records video only. Stopping follows the ADR-0007 order;
 the gate closes the audio once the video has flushed. `RecordingReport`
 gains `audio`: the gate's origin, end and exit, and per track what was
 forwarded, trimmed, dropped or forwarded early, the packets produced
-and the encode loop's report. The recording is healthy only if the gate
-ended normally and every audio encode loop closed with its input.
+and the encode loop's report. The recording is healthy only if every
+track reached the video's end (a track closed by the grace period or by
+its tap is not), or there was no video at all, and every audio encode
+loop closed with its input.
 
 ### Recovery
 
@@ -234,7 +242,7 @@ with every track that had samples in it.
 | Item | Supported | Not supported |
 |---|---|---|
 | Container | fragmented MP4 (`Container::FMp4`) | MP4 with a single `moov`, MKV, MOV, WebM (6.1k remains open for them) |
-| Tracks | 1 video (AV1) + 1 to 32 audio | more than 32 audio tracks; audio-only recordings through `Recording` (the writer accepts them) |
+| Tracks | 1 video (AV1) + 1 to 32 audio (plan and writer); the engine opens at most `max_taps` taps, 16 by default, so a recording with more than 16 tracks fails to start unless the engine is configured for more | more than 32 audio tracks; audio-only recordings through `Recording` (the writer accepts them) |
 | Audio codec | AAC-LC through Media Foundation (Windows) | Opus; any AAC encoder on Linux or macOS |
 | Channels | 1, 2, 6 (5.1) | 7.1 and other counts: the encoder refuses them, so a routing track with 8 channels makes the recording fail to start |
 | Rates | 48 kHz (the engine rate); the encoder also takes 44.1 kHz | others |
@@ -252,7 +260,8 @@ with every track that had samples in it.
   enough to rely on; this was not evaluated in depth.
 - Media Foundation ships with Windows, needs no download, and its
   decoder lets the tests check the output. Its limits (bitrate list, no
-  7.1, absent on N editions) are documented above.
+  7.1, absent on N editions, where it currently stops the process from
+  starting) are documented above.
 
 ### Trim with edit lists only
 
@@ -353,19 +362,24 @@ command outputs are in the work report; the main results:
   device time), the default routing document plus five loopback inputs,
   45 frames of paced video, a PCM test encoder framed like AAC with
   1024 samples of priming. Every track spans the video exactly (72,000
-  samples), carries its own tone 61.5 to 61.6 dB above the others, and every
-  click is within 0.3 sample of its capture time on the video's
-  timeline (1.4 samples in a run with the default 30 ms engine
-  latency). The journal's final record equals the summary, the scan
+  samples), carries its own tone 61.5 to 61.6 dB above the others, and
+  every click is within 1.6 samples of its capture time on the video's
+  timeline (eleven runs, ten of them while another recording test ran
+  alongside; the test holds the ADR-0020 tolerance of 1 ms, 48 samples,
+  and judges clicks only when the engine reports no overrun, underrun,
+  gap or resync, printing a SKIPPED line otherwise). The pipeline drains
+  in about 10.5 s after stop in a debug build, which converts video
+  slower than real time. The journal's final record equals the summary, the scan
   reads the whole file, and a cut at two thirds keeps whole fragments
   with all seven tracks. The same through Media Foundation AAC, decoded
   back: 57.5 to 60.3 dB isolation.
-- The same file in a live run (ignored test, release build): the primary
-  display through Windows.Graphics.Capture, Desktop Audio through WASAPI
-  loopback of the default render endpoint, five tone tracks, 5 s:
-  147 video frames (6 captured, 141 repeats of a still screen), six
-  tracks of 232 packets spanning the video exactly, tone tracks 58.6 to
-  61.0 dB isolated, the pipeline drained 0.40 s after stop. Nothing was
+- The same file in a live run (ignored test, release build, at commit
+  5f470a2): the primary display through Windows.Graphics.Capture,
+  Desktop Audio through WASAPI loopback of the default render endpoint,
+  five tone tracks, 5 s: 147 video frames (6 captured, 141 repeats of a
+  still screen), six tracks of 232 packets spanning the video exactly,
+  tone tracks 59.3 to 61.3 dB isolated, 11 fragments of which a cut at
+  two thirds keeps 7, the pipeline drained 0.42 s after stop. Nothing was
   playing, so Desktop Audio recorded silence. No capture endpoint was
   opened and no audio setting changed; the file stayed in `target/`.
 - `tests/tests/six_track_mf_local.rs` writes the committed fixture

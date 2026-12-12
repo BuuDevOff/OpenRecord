@@ -1,8 +1,10 @@
 //! Media Foundation AAC: encode synthetic tones, decode them with the
 //! system decoder, and check timing, channel isolation and settings.
 //!
-//! Skipped (with a printed note) when the host has no AAC encoder, which
-//! Windows N editions may lack, unless `OPENRECORD_REQUIRE_MF=1`.
+//! Skipped (with a printed note) when the AAC encoder MFT cannot be
+//! created, unless `OPENRECORD_REQUIRE_MF=1`. (On a Windows edition
+//! without Media Foundation at all, the test executable does not start:
+//! `mfplat.dll` is a load-time import, ADR-0022.)
 
 #![cfg(windows)]
 

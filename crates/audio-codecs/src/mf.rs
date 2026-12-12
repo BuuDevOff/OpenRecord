@@ -612,7 +612,9 @@ fn available_output(mft: &IMFTransform, subtype: &GUID) -> windows::core::Result
     }
 }
 
-/// Whether the system has the AAC encoder (Windows N editions may not).
+/// Whether the AAC encoder MFT can be created. (Without Media Foundation
+/// at all, as on N editions without the Media Feature Pack, the process
+/// does not get this far: `mfplat.dll` is a load-time import.)
 pub(crate) fn encoder_available() -> bool {
     static AVAILABLE: OnceLock<bool> = OnceLock::new();
     *AVAILABLE.get_or_init(|| {
