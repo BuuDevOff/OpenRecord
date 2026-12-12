@@ -1,0 +1,26 @@
+# Check out text files with LF on every platform. rustfmt.toml sets
+# newline_style = "Unix", so CRLF checkouts (core.autocrlf=true, the
+# default on Windows and on GitHub's Windows runners) fail `cargo fmt --check`.
+* text=auto eol=lf
+
+# Windows-only scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets: never normalize or diff as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.webp binary
+*.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.wav binary
+*.flac binary
+*.mp4 binary
+*.mkv binary
