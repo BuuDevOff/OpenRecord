@@ -2,9 +2,12 @@
 //!
 //! The walker reads box headers and seeks over `mdat` payloads. It holds
 //! in memory only `ftyp`, `moov`, one `moof` body at a time and an `mfra`,
-//! each under a cap. It checks the structure the ADR-0010 writer produces
-//! (the writer invariants of ADR-0025) and stops at the first fragment
-//! that breaks them. It never decodes, reads or changes sample data.
+//! each under a cap, the per-track totals of at most [`MAX_TRACKS`]
+//! tracks, and the few boundaries its caller asks to keep ([`Keep`]): what
+//! it holds does not grow with the number of fragments. It checks the
+//! structure the ADR-0010 writer produces (the writer invariants of
+//! ADR-0025) and stops at the first fragment that breaks them. It never
+//! decodes, reads or changes sample data.
 //!
 //! The offset rules (base data offset, `default-base-is-moof`, the base
 //! of later track fragments, runs without a data offset) follow the W3C
@@ -20,6 +23,35 @@ use openrecord_application::ports::recovery::{Content, Defect, TrackContent, Tra
 use crate::bmff::{children, read_body, read_header, BoxHeader, Fields, HeaderRead};
 
 const MIB: u64 = 1 << 20;
+
+/// Most tracks an init segment may declare; more is header damage. Open
+/// Record writes one video track and a few audio tracks. Without this cap
+/// a `moov` under its 16 MiB cap could declare tens of thousands of
+/// tracks, and the walker's work per fragment and per kept boundary grows
+/// with them.
+pub(crate) const MAX_TRACKS: usize = 64;
+
+/// Which boundaries a walk keeps, besides the end of the init segment and
+/// the last one. Everything else is counted and dropped, so a file of many
+/// tiny fragments cannot make the walker hold memory in proportion.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Keep<'a> {
+    /// Those ending at these offsets.
+    At(&'a [u64]),
+    /// Every one.
+    #[cfg(test)]
+    All,
+}
+
+impl Keep<'_> {
+    fn keeps(self, end: u64) -> bool {
+        match self {
+            Self::At(ends) => ends.contains(&end),
+            #[cfg(test)]
+            Self::All => true,
+        }
+    }
+}
 
 /// Caps on what the walker reads into memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,7 +118,8 @@ pub(crate) enum HeaderFailure {
     Incomplete,
     /// The first box is not `ftyp`, or its header is impossible.
     NotIsoBmff,
-    /// `ftyp` or `moov` is malformed, or `moov` does not follow `ftyp`.
+    /// `ftyp` or `moov` is malformed, `moov` does not follow `ftyp`, or it
+    /// declares more than [`MAX_TRACKS`] tracks.
     Damaged,
     /// No `mvex`/`trex`, or samples in `moov`.
     NotFragmented,
@@ -127,7 +160,8 @@ pub(crate) struct Walk {
     /// Length of the file when it was opened.
     pub len: u64,
     pub init: Init,
-    /// The init boundary first, then one per validated fragment.
+    /// The init boundary first, then the kept ones, then the last one, in
+    /// increasing order.
     boundaries: Vec<Boundary>,
     pub stop: Stop,
     /// A valid `mfra` ends the file.
@@ -137,7 +171,7 @@ pub(crate) struct Walk {
 }
 
 impl Walk {
-    /// Every boundary, the end of the init segment first.
+    /// Every kept boundary, the end of the init segment first.
     #[cfg(test)]
     pub(crate) fn boundaries(&self) -> &[Boundary] {
         &self.boundaries
@@ -149,7 +183,9 @@ impl Walk {
         &self.boundaries[self.boundaries.len() - 1]
     }
 
-    /// The boundary ending at `bytes`, if there is one.
+    /// The boundary ending at `bytes`, if there is one and the walk kept
+    /// it: the end of the init segment, the last boundary, or one asked
+    /// for with [`Keep`].
     pub(crate) fn boundary_at(&self, bytes: u64) -> Option<&Boundary> {
         self.boundaries
             .binary_search_by_key(&bytes, |boundary| boundary.end)
@@ -225,18 +261,19 @@ pub(crate) fn fourcc_label(code: [u8; 4]) -> String {
         .collect()
 }
 
-/// Walk the `len` first bytes of `source`. Only I/O errors are errors;
-/// every malformed input is an outcome.
+/// Walk the `len` first bytes of `source`, keeping the boundaries `keep`
+/// names. Only I/O errors are errors; every malformed input is an outcome.
 pub(crate) fn walk<R: Read + Seek>(
     source: &mut R,
     len: u64,
     limits: &WalkLimits,
+    keep: Keep<'_>,
 ) -> io::Result<WalkOutcome> {
     let init = match read_init(source, len, limits)? {
         Ok(init) => init,
         Err(failure) => return Ok(WalkOutcome::Header(failure)),
     };
-    let mut state = State::new(&init);
+    let mut state = State::new(&init, keep);
     let mut at = init.end;
     let mut has_index = false;
     let stop = loop {
@@ -267,6 +304,7 @@ pub(crate) fn walk<R: Read + Seek>(
             _ => break damaged(next, Defect::UnexpectedBox),
         }
     };
+    state.keep_last();
     Ok(WalkOutcome::Walked(Walk {
         len,
         init,
@@ -283,30 +321,49 @@ fn damaged(fragment: u64, defect: Defect) -> Stop {
 }
 
 /// Running totals of a walk.
-struct State {
+struct State<'k> {
     fragments: u64,
+    /// End of the last validated fragment, or of the init segment.
+    end: u64,
     totals: Vec<TrackTotals>,
     /// Whether each track had a fragment yet.
     seen: Vec<bool>,
+    keep: Keep<'k>,
+    /// The init boundary, then the kept ones.
     boundaries: Vec<Boundary>,
     notes: Vec<TimelineNote>,
     more_notes: u64,
 }
 
-impl State {
-    fn new(init: &Init) -> Self {
-        let totals = vec![TrackTotals::default(); init.tracks.len()];
-        Self {
+impl<'k> State<'k> {
+    fn new(init: &Init, keep: Keep<'k>) -> Self {
+        let mut state = Self {
             fragments: 0,
+            end: init.end,
+            totals: vec![TrackTotals::default(); init.tracks.len()],
             seen: vec![false; init.tracks.len()],
-            boundaries: vec![Boundary {
-                end: init.end,
-                fragments: 0,
-                tracks: totals.clone(),
-            }],
-            totals,
+            keep,
+            boundaries: Vec::new(),
             notes: Vec::new(),
             more_notes: 0,
+        };
+        state.boundaries.push(state.boundary());
+        state
+    }
+
+    /// The boundary the walk stands at.
+    fn boundary(&self) -> Boundary {
+        Boundary {
+            end: self.end,
+            fragments: self.fragments,
+            tracks: self.totals.clone(),
+        }
+    }
+
+    /// Keep the boundary the walk stopped at, if it is not kept already.
+    fn keep_last(&mut self) {
+        if self.boundaries.last().map(|boundary| boundary.end) != Some(self.end) {
+            self.boundaries.push(self.boundary());
         }
     }
 
@@ -343,6 +400,7 @@ impl State {
             seen[traf.track] = true;
         }
         self.fragments = fragment;
+        self.end = end;
         self.totals = totals;
         self.seen = seen;
         for note in notes {
@@ -352,11 +410,9 @@ impl State {
                 self.more_notes += 1;
             }
         }
-        self.boundaries.push(Boundary {
-            end,
-            fragments: fragment,
-            tracks: self.totals.clone(),
-        });
+        if self.keep.keeps(end) {
+            self.boundaries.push(self.boundary());
+        }
         Ok(())
     }
 
@@ -372,7 +428,7 @@ fn read_fragment<R: Read + Seek>(
     len: u64,
     limits: &WalkLimits,
     init: &Init,
-    state: &mut State,
+    state: &mut State<'_>,
     moof: &BoxHeader,
 ) -> io::Result<Result<u64, Stop>> {
     let next = state.fragments + 1;
@@ -518,6 +574,9 @@ fn parse_moov(body: &[u8]) -> HeaderResult<Vec<Track>> {
         let child = child.map_err(|_| HeaderFailure::Damaged)?;
         match &child.kind {
             b"trak" => {
+                if tracks.len() == MAX_TRACKS {
+                    return Err(HeaderFailure::Damaged);
+                }
                 let track = parse_trak(child.body)?;
                 if tracks.iter().any(|known| known.id == track.id) {
                     return Err(HeaderFailure::Damaged);
@@ -559,6 +618,9 @@ fn parse_mvex(body: &[u8]) -> HeaderResult<Vec<Trex>> {
         let child = child.map_err(|_| HeaderFailure::Damaged)?;
         if child.kind != *b"trex" {
             continue;
+        }
+        if trex.len() == MAX_TRACKS {
+            return Err(HeaderFailure::Damaged);
         }
         let mut fields = Fields::new(child.body);
         let parsed = (|| {

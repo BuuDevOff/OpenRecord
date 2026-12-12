@@ -33,7 +33,7 @@ use crate::journal::{journal_path_for, sync_parent};
 use crate::naming::output_of;
 use crate::repair::{cancelled, split_media, CHUNK};
 use crate::scanner::is_recent;
-use crate::walk::{walk, Stop, Walk, WalkLimits, WalkOutcome};
+use crate::walk::{walk, Keep, Stop, Walk, WalkLimits, WalkOutcome};
 
 /// A passing validation, as recorded for a later discard.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,14 +197,15 @@ fn read_up_to(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
     Ok(filled)
 }
 
-/// Open `path` read only and walk it.
+/// Open `path` read only and walk it, keeping the boundaries at `keep`.
 fn open_and_walk(
     path: &Path,
     limits: &WalkLimits,
+    keep: &[u64],
 ) -> Result<(File, FileFingerprint, WalkOutcome), RecoveryError> {
     let mut file = File::open(path).map_err(|error| RecoveryError::io(path, &error))?;
     let fingerprint = fingerprint(&file).map_err(|error| RecoveryError::io(path, &error))?;
-    let outcome = walk(&mut file, fingerprint.len, limits)
+    let outcome = walk(&mut file, fingerprint.len, limits, Keep::At(keep))
         .map_err(|error| RecoveryError::io(path, &error))?;
     Ok((file, fingerprint, outcome))
 }
@@ -253,7 +254,16 @@ pub(crate) fn validate(
     }
     cancelled(cancel)?;
     let journal = fingerprint_at(&journal_path_for(&session.media))?;
-    let (mut original, media, original_walk) = open_and_walk(&session.media, limits)?;
+    // The copy first: the walk of the recording keeps the boundary at the
+    // copy's length.
+    let copy = if in_place {
+        None
+    } else {
+        Some(open_and_walk(checked, limits, &[])?)
+    };
+    let copy_len = copy.as_ref().map(|(_, fingerprint, _)| fingerprint.len);
+    let (mut original, media, original_walk) =
+        open_and_walk(&session.media, limits, copy_len.as_slice())?;
     let mut validation = Validation {
         media: session.media.clone(),
         output: checked.to_path_buf(),
@@ -264,11 +274,7 @@ pub(crate) fn validate(
         complete: false,
         mismatches: Vec::new(),
     };
-    let checked_fingerprint = if in_place {
-        validate_in_place(session, &original_walk, &mut validation);
-        media
-    } else {
-        let (mut copy, copy_fingerprint, copy_walk) = open_and_walk(checked, limits)?;
+    let checked_fingerprint = if let Some((mut copy, copy_fingerprint, copy_walk)) = copy {
         validate_copy(&original_walk, &copy_walk, &mut validation);
         if validation.mismatches.is_empty() {
             if let Some(offset) = first_difference(
@@ -283,6 +289,9 @@ pub(crate) fn validate(
             }
         }
         copy_fingerprint
+    } else {
+        validate_in_place(session, &original_walk, &mut validation);
+        media
     };
     validation.passed = validation.mismatches.is_empty()
         && validation.expected.is_some()
@@ -409,7 +418,7 @@ pub(crate) fn discard(
         }
     }
     // The kept file is still whole.
-    let (_, _, outcome) = open_and_walk(&record.output, limits)?;
+    let (_, _, outcome) = open_and_walk(&record.output, limits, &[])?;
     let whole = match &outcome {
         WalkOutcome::Walked(walk) if record.in_place => walk.stop == Stop::EndOfFile,
         WalkOutcome::Walked(walk) => ends_with_a_fragment(walk),

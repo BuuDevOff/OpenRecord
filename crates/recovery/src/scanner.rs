@@ -13,10 +13,12 @@ use openrecord_application::ports::recovery::{
     display_name, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan,
 };
 
-use crate::classify::{classify, interpret_journal, media_needed, Inputs, JournalRead, MediaRead};
+use crate::classify::{
+    classify, interpret_journal, journal_boundaries, media_needed, Inputs, JournalRead, MediaRead,
+};
 use crate::journal::JOURNAL_EXTENSION;
 use crate::naming::{is_mp4, media_of_journal, output_of, partial_of};
-use crate::walk::{walk, WalkLimits};
+use crate::walk::{walk, Keep, WalkLimits};
 
 /// What a scan may read.
 #[derive(Debug, Clone, Copy)]
@@ -226,8 +228,12 @@ fn read_journal_file(path: &Path, media: &str, max: u64) -> (JournalRead, Option
     (interpret_journal(&data, media), Some(fingerprint))
 }
 
-/// Open and walk a recording.
-fn read_media(path: &Path, limits: &WalkLimits) -> (MediaRead, Option<FileFingerprint>) {
+/// Open and walk a recording, keeping the boundaries at `keep`.
+fn read_media(
+    path: &Path,
+    limits: &WalkLimits,
+    keep: &[u64],
+) -> (MediaRead, Option<FileFingerprint>) {
     let mut file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -239,7 +245,7 @@ fn read_media(path: &Path, limits: &WalkLimits) -> (MediaRead, Option<FileFinger
         Ok(fingerprint) => fingerprint,
         Err(error) => return (MediaRead::Unreadable(error.kind()), None),
     };
-    match walk(&mut file, fingerprint.len, limits) {
+    match walk(&mut file, fingerprint.len, limits, Keep::At(keep)) {
         Ok(walk) => (
             MediaRead::Read {
                 len: fingerprint.len,
@@ -282,7 +288,8 @@ fn read_session(
         }
     };
     let media_read = if media_needed(in_progress, &journal) {
-        let (read, fingerprint) = read_media(&media_path, &limits.walk);
+        let keep = journal_boundaries(&journal);
+        let (read, fingerprint) = read_media(&media_path, &limits.walk, &keep);
         fingerprints.media = fingerprint;
         read
     } else {

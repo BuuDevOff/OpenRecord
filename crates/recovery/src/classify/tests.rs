@@ -10,7 +10,7 @@ use openrecord_application::ports::recovery::{Defect, RecoveryJournal};
 use super::*;
 use crate::journal::{crc32, JournalHeader, JournalWriter};
 use crate::testing::record;
-use crate::walk::{walk, WalkLimits};
+use crate::walk::{walk, Keep, WalkLimits};
 
 /// 12 frames, a keyframe every 4, fragments of at most 100 ms: an init
 /// segment and 6 fragments of 3, 1, 3, 1, 3 and 1 samples.
@@ -25,10 +25,15 @@ fn at(summary: &MuxSummary) -> usize {
 }
 
 fn media(data: &[u8]) -> MediaRead {
+    media_keeping(data, Keep::All)
+}
+
+fn media_keeping(data: &[u8], keep: Keep<'_>) -> MediaRead {
     let walk = walk(
         &mut Cursor::new(data),
         data.len() as u64,
         &WalkLimits::default(),
+        keep,
     )
     .unwrap();
     MediaRead::Read {
@@ -438,6 +443,39 @@ fn fragments_after_the_last_durable_checkpoint_are_not_confirmed() {
             basis: LostBasis::Unknown,
         })
     );
+}
+
+#[test]
+fn the_boundaries_the_scanner_keeps_classify_as_a_full_walk_does() {
+    let (data, checkpoints) = recording();
+    let mut records = durable(&checkpoints[..3]);
+    records.extend(checkpoints[3..6].iter().map(|&c| (c, false)));
+    let cut = &data[..at(&checkpoints[5]) + 3];
+    let off_boundary = MuxSummary {
+        bytes_written: checkpoints[2].bytes_written + 1,
+        ..checkpoints[2]
+    };
+    let cases = [
+        // Confirmed up to a durable checkpoint in the middle.
+        (journal(&records, None), cut),
+        // A durable final record.
+        (
+            journal(&durable(&checkpoints), Some((checkpoints[6], true))),
+            &data[..],
+        ),
+        // Ahead of the file, off a boundary, no durable record, no journal.
+        (journal(&durable(&checkpoints[..6]), None), &data[..40]),
+        (journal(&[(off_boundary, true)], None), &data[..]),
+        (journal(&[(checkpoints[4], false)], None), cut),
+        (JournalRead::Missing, cut),
+    ];
+    for (journal, file) in cases {
+        let keep = journal_boundaries(&journal);
+        assert!(keep.len() <= 1);
+        let full = run(journal.clone(), media(file));
+        let kept = run(journal, media_keeping(file, Keep::At(&keep)));
+        assert_eq!(kept, full);
+    }
 }
 
 #[test]

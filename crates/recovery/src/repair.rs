@@ -37,7 +37,7 @@ use openrecord_application::ports::recovery::{
 use crate::journal::sync_parent;
 use crate::naming::{output_name, output_of, partial_name, partial_of, MAX_OUTPUTS};
 use crate::space::SpaceProbe;
-use crate::walk::{walk, Stop, WalkLimits, WalkOutcome};
+use crate::walk::{walk, Keep, Stop, WalkLimits, WalkOutcome};
 
 /// Bytes copied or compared per read.
 pub(crate) const CHUNK: usize = 1 << 20;
@@ -239,7 +239,7 @@ pub(crate) fn repair(
 /// exactly `target`.
 fn holds(file: &mut File, target: &Content, limits: &WalkLimits) -> io::Result<bool> {
     let len = file.metadata()?.len();
-    Ok(match walk(file, len, limits)? {
+    Ok(match walk(file, len, limits, Keep::At(&[target.bytes]))? {
         WalkOutcome::Walked(found) => found
             .boundary_at(target.bytes)
             .is_some_and(|boundary| found.content(boundary) == *target),
@@ -258,7 +258,7 @@ pub(crate) fn holds_exactly(
     if len != target.bytes {
         return Ok(false);
     }
-    Ok(match walk(file, len, limits)? {
+    Ok(match walk(file, len, limits, Keep::At(&[]))? {
         WalkOutcome::Walked(found) => {
             found.stop == Stop::EndOfFile
                 && !found.has_index

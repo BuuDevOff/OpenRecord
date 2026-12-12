@@ -336,14 +336,31 @@ fn describe_walk(walk: &Walk, len: u64, scan: &mut SessionScan) {
     }
 }
 
+/// The journal's last record made after a sync of the recording: a durable
+/// final record, else the last durable checkpoint.
+fn durable_record(state: &JournalState) -> Option<JournalCheckpoint> {
+    state
+        .finalized
+        .filter(|finalized| finalized.durable)
+        .or(state.last_durable_checkpoint)
+}
+
+/// The offsets whose boundaries the walk of the recording must keep for
+/// [`classify`]: where the journal's durable record ends.
+pub(crate) fn journal_boundaries(journal: &JournalRead) -> Vec<u64> {
+    match journal {
+        JournalRead::Usable { state, .. } => durable_record(state)
+            .map(|record| record.committed.bytes_written)
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Confirm what the journal says was synced, without ever widening what
 /// the walk recovered.
 fn cross_check(walk: &Walk, recovered: &Content, state: &JournalState, scan: &mut SessionScan) {
-    let durable = state
-        .finalized
-        .filter(|finalized| finalized.durable)
-        .or(state.last_durable_checkpoint);
-    let Some(durable) = durable else {
+    let Some(durable) = durable_record(state) else {
         scan.problems.push(RecoveryProblem::NotConfirmed {
             duration: recovered.duration,
         });

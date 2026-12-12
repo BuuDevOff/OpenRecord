@@ -18,7 +18,7 @@ fn words(values: &[u32]) -> Vec<u8> {
 }
 
 fn walk_bytes_with(data: &[u8], limits: &WalkLimits) -> WalkOutcome {
-    walk(&mut Cursor::new(data), data.len() as u64, limits).unwrap()
+    walk(&mut Cursor::new(data), data.len() as u64, limits, Keep::All).unwrap()
 }
 
 fn walk_bytes(data: &[u8]) -> WalkOutcome {
@@ -829,6 +829,109 @@ fn a_cut_fragment_keeps_its_duration_when_its_header_is_whole() {
     let blank_mdat = [&data[..second + moof_len], &[0; 40][..]].concat();
     assert_eq!(walked(&blank_mdat).stop, Stop::Unwritten);
     assert_eq!(walked(&blank_mdat).last().fragments, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Bounded work and memory
+// ---------------------------------------------------------------------------
+
+fn walk_keeping(data: &[u8], keep: Keep<'_>) -> Walk {
+    match walk(
+        &mut Cursor::new(data),
+        data.len() as u64,
+        &WalkLimits::default(),
+        keep,
+    )
+    .unwrap()
+    {
+        WalkOutcome::Walked(walk) => walk,
+        WalkOutcome::Header(failure) => panic!("header failure {failure:?}"),
+    }
+}
+
+/// `count` tracks with the identifiers 1 to `count`.
+fn many_tracks(count: usize) -> Vec<Spec> {
+    (1..=u32::try_from(count).unwrap())
+        .map(|id| Spec { id, ..VIDEO })
+        .collect()
+}
+
+/// The smallest fragment the walker accepts: one empty `traf` of track 1
+/// and an empty `mdat`, 56 bytes.
+fn empty_fragment(sequence: u32) -> Vec<u8> {
+    let traf = Traf {
+        track: 1,
+        flags: 0x02_0000,
+        ..Traf::default()
+    };
+    [moof(sequence, &[traf]), mdat(0)].concat()
+}
+
+#[test]
+fn more_tracks_than_the_cap_is_header_damage() {
+    let at_cap = init(&many_tracks(MAX_TRACKS));
+    assert_eq!(walked(&at_cap).init.tracks.len(), MAX_TRACKS);
+    let over = init(&many_tracks(MAX_TRACKS + 1));
+    assert_eq!(
+        walk_bytes(&over),
+        WalkOutcome::Header(HeaderFailure::Damaged)
+    );
+    // One track, but more `trex` boxes than the cap.
+    let traks = [trak(&VIDEO)];
+    let trexes: Vec<_> = many_tracks(MAX_TRACKS + 1).iter().map(trex).collect();
+    let data = [ftyp(), moov(&traks, Some(&trexes))].concat();
+    assert_eq!(
+        walk_bytes(&data),
+        WalkOutcome::Header(HeaderFailure::Damaged)
+    );
+}
+
+#[test]
+fn many_tiny_fragments_keep_only_the_boundaries_asked_for() {
+    // Before the track cap and `Keep`, the walk of a 3.3 MB file of 10 000
+    // tracks and 2 000 such fragments held 320 MB of per-track totals, one
+    // copy per fragment (measured once, on the commit before them).
+    let specs = many_tracks(MAX_TRACKS);
+    let mut data = init(&specs);
+    let init_end = data.len() as u64;
+    let mut ends = Vec::new();
+    for sequence in 1..=2_000 {
+        data.extend(empty_fragment(sequence));
+        ends.push(data.len() as u64);
+    }
+    let all = walk_keeping(&data, Keep::All);
+    assert_eq!(all.stop, Stop::EndOfFile);
+    assert_eq!(all.boundaries().len(), 2_001);
+
+    let none = walk_keeping(&data, Keep::At(&[]));
+    assert_eq!(
+        (none.stop.clone(), none.last()),
+        (Stop::EndOfFile, all.last())
+    );
+    assert_eq!(none.boundaries().len(), 2);
+    assert_eq!(none.boundaries()[0].end, init_end);
+    assert!(none
+        .boundaries()
+        .iter()
+        .all(|boundary| boundary.tracks.len() == MAX_TRACKS));
+
+    // A boundary asked for is kept as a full walk sees it; an offset that
+    // is not a boundary is not.
+    let wanted = [ends[6], ends[6] + 1, ends[1_999]];
+    let some = walk_keeping(&data, Keep::At(&wanted));
+    assert_eq!(some.boundaries().len(), 3);
+    assert_eq!(some.boundary_at(ends[6]), all.boundary_at(ends[6]));
+    assert_eq!(some.boundary_at(ends[6]).unwrap().fragments, 7);
+    assert_eq!(some.boundary_at(ends[6] + 1), None);
+    assert_eq!(some.boundary_at(ends[5]), None);
+    assert_eq!(some.last(), all.last());
+
+    // A walk that stops early keeps where it stopped.
+    let cut = &data[..usize::try_from(ends[9]).unwrap() + 3];
+    let stopped = walk_keeping(cut, Keep::At(&[ends[3]]));
+    assert_eq!(stopped.stop, Stop::Cut { cut_fragment: None });
+    let kept: Vec<u64> = stopped.boundaries().iter().map(|b| b.end).collect();
+    assert_eq!(kept, [init_end, ends[3], ends[9]]);
 }
 
 // ---------------------------------------------------------------------------
