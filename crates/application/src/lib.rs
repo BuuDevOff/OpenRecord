@@ -2,7 +2,8 @@
 //!
 //! This crate contains **use cases** and **ports** (trait boundaries) that
 //! the composition root wires to concrete adapters. It depends on
-//! [`openrecord_domain`] only.
+//! [`openrecord_domain`] and the pure media types of
+//! [`openrecord_media_core`] only.
 //!
 //! Ports are organized into two directions:
 //!
@@ -20,6 +21,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+pub mod cancellation;
 pub mod errors;
 pub mod ports;
 pub mod services;
