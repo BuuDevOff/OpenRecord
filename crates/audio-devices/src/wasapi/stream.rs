@@ -289,11 +289,21 @@ fn device_thread(
     }
     // Wait for the sink; a dropped pending stream ends the thread.
     let mut sink = start.recv().ok()?;
+    let guard = context
+        .realtime
+        .promote_current_thread(RealtimeClass::ProAudio);
+    context
+        .shared
+        .realtime
+        .store(guard.is_some(), Ordering::Relaxed);
     let end = stream.run(sink.as_mut(), context);
     if end != StreamEnd::Stopped {
         context.shared.ended.store(true, Ordering::Release);
     }
+    // The sink hears of the end while the thread is still promoted;
+    // only then is anything released on this thread.
     sink.on_stream_end(end);
+    drop(guard);
     drop(stream);
     Some(sink)
 }
@@ -406,13 +416,6 @@ impl DeviceStream {
 
     /// Start the client and deliver packets until stopped or lost.
     fn run(&mut self, sink: &mut dyn AudioInputSink, context: &DeviceContext) -> StreamEnd {
-        let guard = context
-            .realtime
-            .promote_current_thread(RealtimeClass::ProAudio);
-        context
-            .shared
-            .realtime
-            .store(guard.is_some(), Ordering::Relaxed);
         let clock = ClockMap::measure(context.clock.as_ref());
         // SAFETY: initialised client with its event set.
         if let Err(error) = unsafe { self.client.Start() } {
@@ -437,7 +440,6 @@ impl DeviceStream {
         };
         // SAFETY: started client; stopping an invalidated one just fails.
         let _ = unsafe { self.client.Stop() };
-        drop(guard);
         end
     }
 
