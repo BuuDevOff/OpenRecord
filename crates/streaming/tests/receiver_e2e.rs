@@ -10,10 +10,12 @@
 //!   tags against a real demuxer.
 //!
 //! The ffmpeg tests need `ffmpeg` and `ffprobe`. They are mandatory when
-//! `OPENRECORD_REQUIRE_FFMPEG=1` (the Linux CI job) and otherwise print a
-//! SKIPPED line. The same streams are also published, everywhere, to the
-//! in-process fake server, which checks every byte the receiver gets: a
-//! failure on CI then tells the sender from the receiver.
+//! `OPENRECORD_REQUIRE_FFMPEG=1` (the Linux CI job), print a SKIPPED line
+//! when it is `0` (the other CI jobs), and otherwise run only where both
+//! tools are installed (`support/ffmpeg.rs`). The same streams are also
+//! published, everywhere, to the in-process fake server, which checks
+//! every byte the receiver gets: a failure on CI then tells the sender
+//! from the receiver.
 #![allow(clippy::cast_precision_loss)]
 
 mod support;

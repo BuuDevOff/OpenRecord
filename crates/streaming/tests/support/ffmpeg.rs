@@ -2,11 +2,18 @@
 //! wrote (ADR-0023).
 //!
 //! The receiver tests need the `ffmpeg` binary itself, not only ffprobe,
-//! so they have their own gate: with `OPENRECORD_REQUIRE_FFMPEG=1` (set
-//! on the Linux CI job, which installs ffmpeg) a missing tool fails the
-//! test; otherwise the test prints a SKIPPED line and passes. This file is
-//! independent of the workspace `tests/` crate's ffprobe helper, and is
-//! compiled only by `receiver_e2e.rs`.
+//! so they have their own gate, `OPENRECORD_REQUIRE_FFMPEG` ([`Gate`]):
+//!
+//! - `1` (the Linux CI job, which installs ffmpeg): a missing tool fails
+//!   the test.
+//! - `0` (the other CI jobs): the test prints a SKIPPED line and passes
+//!   without looking for the tools, so it runs on Linux CI only even when
+//!   a runner image happens to ship ffmpeg.
+//! - Unset or any other value (a developer machine): the test runs when
+//!   both tools are installed, and is skipped otherwise.
+//!
+//! This file is independent of the workspace `tests/` crate's ffprobe
+//! helper, and is compiled only by `receiver_e2e.rs`.
 
 use std::io::Read;
 use std::path::Path;
@@ -14,22 +21,39 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-/// The variable that makes the receiver tests mandatory.
+/// The variable that selects the [`Gate`].
 pub const REQUIRE_FFMPEG: &str = "OPENRECORD_REQUIRE_FFMPEG";
 
-/// Whether a value of [`REQUIRE_FFMPEG`] makes the tools mandatory.
-pub fn is_required(value: Option<&str>) -> bool {
-    value == Some("1")
+/// What the receiver tests do about ffmpeg and ffprobe.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    /// `1`: run, and fail when a tool cannot run.
+    Required,
+    /// `0`: skip without looking for the tools.
+    Disabled,
+    /// Unset or another value: run when both tools are installed.
+    IfInstalled,
 }
 
-fn required() -> bool {
-    is_required(std::env::var(REQUIRE_FFMPEG).ok().as_deref())
+/// The gate a value of [`REQUIRE_FFMPEG`] selects.
+pub fn gate(value: Option<&str>) -> Gate {
+    match value {
+        Some("1") => Gate::Required,
+        Some("0") => Gate::Disabled,
+        _ => Gate::IfInstalled,
+    }
 }
 
-/// Whether `ffmpeg` and `ffprobe` both run. When one does not, `test`
-/// fails if the tools are required, and is reported as skipped
-/// otherwise.
+/// Whether `ffmpeg` and `ffprobe` both run and the gate lets `test` use
+/// them. When the gate is [`Gate::Disabled`], or a tool does not run and
+/// the gate is not [`Gate::Required`], `test` is reported as skipped; a
+/// missing tool fails a required test.
 pub fn available(test: &str) -> bool {
+    let gate = gate(std::env::var(REQUIRE_FFMPEG).ok().as_deref());
+    if gate == Gate::Disabled {
+        println!("SKIPPED {test}: {REQUIRE_FFMPEG}=0");
+        return false;
+    }
     for tool in ["ffmpeg", "ffprobe"] {
         let run = Command::new(tool)
             .arg("-version")
@@ -43,7 +67,7 @@ pub fn available(test: &str) -> bool {
             Err(error) => format!("{tool} could not run ({error})"),
         };
         assert!(
-            !required(),
+            gate != Gate::Required,
             "ffmpeg is required ({REQUIRE_FFMPEG}=1) but {problem}"
         );
         println!("SKIPPED {test}: {problem}; set {REQUIRE_FFMPEG}=1 to require it");
@@ -194,10 +218,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_value_1_makes_ffmpeg_mandatory() {
-        assert!(is_required(Some("1")));
-        for value in [None, Some("0"), Some(""), Some("true"), Some("yes")] {
-            assert!(!is_required(value), "{value:?}");
+    fn one_requires_zero_disables_and_anything_else_runs_if_installed() {
+        assert_eq!(gate(Some("1")), Gate::Required);
+        assert_eq!(gate(Some("0")), Gate::Disabled);
+        for value in [None, Some(""), Some("true"), Some("yes"), Some("01")] {
+            assert_eq!(gate(value), Gate::IfInstalled, "{value:?}");
         }
     }
 
