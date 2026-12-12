@@ -9,6 +9,7 @@ use gpui::{
     Image, ImageFormat, Render, SharedString, Window, WindowBackgroundAppearance,
 };
 
+use super::production::ProductionEvent;
 use super::{display, marketplace, ProductionView, SettingsView};
 use crate::components::{tab_bar, OnChange};
 use crate::theme::{Appearance, ThemeSettings};
@@ -75,8 +76,15 @@ impl Shell {
     /// A shell showing the Production tab with `settings`.
     pub fn new(settings: ThemeSettings, cx: &mut Context<'_, Self>) -> Self {
         cx.set_global(Appearance { settings });
+        let production = cx.new(ProductionView::new);
+        // Selecting the Destinations category inside Settings needs an API
+        // from the Settings view; until then the event opens the tab.
+        cx.subscribe(&production, |shell, _, event, cx| match event {
+            ProductionEvent::OpenDestinationSettings => shell.select_tab(Tab::Settings, cx),
+        })
+        .detach();
         Self {
-            production: cx.new(ProductionView::new),
+            production,
             settings_view: cx.new(SettingsView::new),
             settings,
             tab: Tab::Production,
