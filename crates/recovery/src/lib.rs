@@ -17,6 +17,9 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+// Used by the scanner, wired in a later commit of this series.
+#[allow(dead_code)]
+mod bmff;
 mod journal;
 
 pub use journal::{
