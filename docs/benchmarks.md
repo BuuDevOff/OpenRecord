@@ -63,6 +63,55 @@ overhead in the area filter; a separable two-pass filter is the obvious
 next step. Throughput under continuous full-screen motion is not
 measured yet.
 
+### Audio mix cost per 10 ms block (ADR-0021)
+
+AMD Ryzen 7 7800X3D, Windows 11 Pro 10.0.26300, rustc 1.100.1, release
+build, 2026-12-12. Reproduce with
+`cargo test --release -p openrecord-audio --test bench_mix -- --ignored --nocapture`.
+
+Four loopback inputs on simulated devices (two at 48 kHz stereo, two at
+44.1 kHz stereo that need sample-rate conversion), drift correction on
+as in production, so every input goes through the resampler; a Master
+bus fed by every input; N stereo tracks, each fed by every input
+(4 + 4N connections, gain 0.5, faders 0.8); meters on every node. Each
+run times `run_block` alone (pull from the input rings, resample, render
+the graph, meter) over 60,000 blocks (10 minutes of audio) after 300
+blocks of warm-up. The benchmark thread runs at normal priority, not
+with the mixer thread's MMCSS "Pro Audio" class, so the maximum column
+includes preemptions by the operating system. "Allocations" counts the
+benchmark thread's allocations inside the timed calls; "preallocated
+bytes" is the engine's own count of what it allocates up front (mixer
+buffers, parameter bank, meter bank, rings); "graph bytes" is the size
+of the compiled graph; "heap after warm-up" is the whole test process's
+live heap.
+
+Output as printed:
+
+| tracks | run | min µs | median µs | p95 µs | max µs | mean µs | % of real time | allocations | preallocated bytes | graph bytes | heap after warm-up |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | 1 | 73.40 | 76.40 | 131.20 | 1153.4 | 89.95 | 0.899 % | 0 | 507904 | 46904 | 3732682 |
+| 1 | 2 | 72.60 | 75.00 | 128.30 | 1783.1 | 86.95 | 0.869 % | 0 | 507904 | 46904 | 3732682 |
+| 1 | 3 | 72.60 | 74.90 | 125.10 | 641.1 | 85.31 | 0.853 % | 0 | 507904 | 46904 | 3732682 |
+| 2 | 1 | 74.30 | 78.10 | 129.40 | 711.9 | 89.90 | 0.899 % | 0 | 507904 | 54840 | 3741354 |
+| 2 | 2 | 73.80 | 77.10 | 130.60 | 694.6 | 88.35 | 0.883 % | 0 | 507904 | 54840 | 3741354 |
+| 2 | 3 | 73.80 | 76.90 | 129.00 | 5581.7 | 88.84 | 0.888 % | 0 | 507904 | 54840 | 3741354 |
+| 6 | 1 | 79.20 | 84.40 | 139.90 | 693.9 | 96.13 | 0.961 % | 0 | 507904 | 86584 | 3777226 |
+| 6 | 2 | 79.60 | 84.80 | 137.50 | 686.3 | 95.44 | 0.954 % | 0 | 507904 | 86584 | 3777226 |
+| 6 | 3 | 80.30 | 85.60 | 138.60 | 3240.4 | 96.98 | 0.970 % | 0 | 507904 | 86584 | 3777226 |
+| 8 | 1 | 82.30 | 86.60 | 144.80 | 1156.7 | 99.90 | 0.999 % | 0 | 507904 | 102456 | 3797482 |
+| 8 | 2 | 83.10 | 87.40 | 143.40 | 3169.0 | 100.04 | 1.000 % | 0 | 507904 | 102456 | 3797482 |
+| 8 | 3 | 82.00 | 86.10 | 143.50 | 972.6 | 98.82 | 0.988 % | 0 | 507904 | 102456 | 3797482 |
+| 16 | 1 | 92.80 | 98.70 | 159.20 | 3273.2 | 111.91 | 1.119 % | 0 | 507904 | 165944 | 3872714 |
+| 16 | 2 | 93.40 | 97.60 | 161.00 | 3099.5 | 111.32 | 1.113 % | 0 | 507904 | 165944 | 3872714 |
+| 16 | 3 | 93.00 | 99.00 | 161.70 | 4133.3 | 113.18 | 1.132 % | 0 | 507904 | 165944 | 3872714 |
+
+Most of each block is the four resamplers: the median grows by about
+1.5 µs per track (four stereo connections and a meter each), from about
+76 µs with one track to about 98 µs with sixteen, about 1 % of the 10 ms
+budget. The spread between p95 and the maximum is scheduling, not work:
+it is not reproducible from run to run. Not measured: a real device
+backend, the mixer thread at its real priority, and taps.
+
 ## Metrics
 
 - Process CPU percent (per-core and total), RSS / working set, GPU
