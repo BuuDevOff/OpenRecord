@@ -412,8 +412,8 @@ Step 1 (the scanner), on Windows 11 x86_64 with rustc 1.100.1, from the
     recordings; cuts inside `ftyp`, `moov`, `moof` headers, `traf`,
     `trun` samples, `mdat` headers and payloads, at every boundary, one
     byte before the end and every 37 bytes across the file, each with
-    the journal a crash at that offset leaves; a blank tail; a flipped
-    sample size; a broken header checksum, a damaged checkpoint, a
+    the journal a crash at that offset leaves; a cut recording without a
+    journal; a blank tail; a flipped sample size; a broken header checksum, a damaged checkpoint, a
     version 2 header (the recording is not opened), a version 0 header,
     journals naming another file or `../`; empty, missing, foreign and
     unfragmented files; a recording in progress; the recent flag;
