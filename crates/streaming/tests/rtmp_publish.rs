@@ -428,6 +428,37 @@ fn release_stream_errors_are_ignored() {
     connection.finish().unwrap();
 }
 
+/// An `_error` answering `FCPublish` is ignored whenever it arrives, not
+/// only before the `createStream` result: here it comes after that
+/// result, while the client waits for `NetStream.Publish.Start`, and
+/// again once the stream is live.
+#[test]
+fn late_fc_publish_errors_are_ignored() {
+    let server = FakeRtmp::start(vec![Behavior {
+        late_fc_publish_error: true,
+        fc_publish_error_when_live: true,
+        ..Behavior::default()
+    }]);
+    let transport = transport();
+    let mut connection = connect(&transport, &server, "app").unwrap();
+    connection
+        .send(&video(0, 0, true, annex_b_frame(true, 1_000, 1)))
+        .unwrap();
+    // Let the error sent after Publish.Start arrive, then handle it.
+    std::thread::sleep(Duration::from_millis(50));
+    connection.service().unwrap();
+    connection
+        .send(&video(33, 33, false, annex_b_frame(false, 100, 2)))
+        .unwrap();
+    connection.finish().unwrap();
+    let sessions = server.wait_until(WAIT, ended);
+    let session = &sessions[0];
+    // Video and audio sequence headers, then both frames.
+    assert_eq!(session.media().len(), 2 + 2);
+    let names = session.command_names();
+    assert_eq!(names[names.len() - 2..], ["FCUnpublish", "deleteStream"]);
+}
+
 #[test]
 fn rejections_are_fatal() {
     let transport = transport();

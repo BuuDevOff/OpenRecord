@@ -34,6 +34,11 @@ pub struct Behavior {
     pub reject_publish: bool,
     /// Answer `releaseStream` with `_error`, as some servers do.
     pub error_on_release_stream: bool,
+    /// Answer `FCPublish` with `_error` (level "error") late: after the
+    /// `createStream` result.
+    pub late_fc_publish_error: bool,
+    /// Send that same `_error` again after `NetStream.Publish.Start`.
+    pub fc_publish_error_when_live: bool,
     /// Send Set Chunk Size before the `connect` result, and chunk every
     /// later message with it.
     pub server_chunk_size: Option<u32>,
@@ -64,6 +69,8 @@ impl Default for Behavior {
             reject_connect: false,
             reject_publish: false,
             error_on_release_stream: false,
+            late_fc_publish_error: false,
+            fc_publish_error_when_live: false,
             server_chunk_size: None,
             window_ack_size: 2_500_000,
             peer_bandwidth: 2_500_000,
@@ -455,6 +462,21 @@ impl Conn<'_> {
         self.send_message(csid, 20, stream_id, &payload)
     }
 
+    /// `_error` answering the client's `FCPublish`, at level "error".
+    fn send_fc_publish_error(&mut self, txn: Option<f64>) -> Result<(), End> {
+        let txn = txn.expect("the client sent FCPublish");
+        self.send_command(
+            3,
+            0,
+            &[
+                Amf::Str("_error".into()),
+                Amf::Num(txn),
+                Amf::Null,
+                status("error", "NetConnection.Call.Failed", "FCPublish failed"),
+            ],
+        )
+    }
+
     /// Read one complete message.
     fn read_message(&mut self) -> Result<Message, End> {
         loop {
@@ -668,6 +690,8 @@ fn run(conn: &mut Conn<'_>, behavior: &Behavior) -> Result<(), End> {
 
     let mut media = 0_usize;
     let mut publishing = false;
+    // Transaction id of the client's `FCPublish`, for a late `_error`.
+    let mut fc_publish_txn = None;
     loop {
         if publishing && behavior.stall_after_publish {
             while !conn.shared.release.load(Ordering::SeqCst) && !conn.shared.stopped() {
@@ -776,6 +800,10 @@ fn run(conn: &mut Conn<'_>, behavior: &Behavior) -> Result<(), End> {
                         conn.send_command(3, 0, &reply)?;
                     }
                     "FCPublish" => {
+                        fc_publish_txn = Some(txn);
+                        if behavior.late_fc_publish_error {
+                            continue;
+                        }
                         let stream = values.get(3).and_then(Amf::str).unwrap_or_default();
                         let description = if behavior.echo_name {
                             stream
@@ -804,6 +832,9 @@ fn run(conn: &mut Conn<'_>, behavior: &Behavior) -> Result<(), End> {
                                 Amf::Num(f64::from(behavior.stream_id)),
                             ],
                         )?;
+                        if behavior.late_fc_publish_error {
+                            conn.send_fc_publish_error(fc_publish_txn)?;
+                        }
                     }
                     "publish" => {
                         conn.shared.update(|s| s.publish_seen = true);
@@ -844,6 +875,9 @@ fn run(conn: &mut Conn<'_>, behavior: &Behavior) -> Result<(), End> {
                         )?;
                         if behavior.ping_after_publish {
                             conn.send_message(2, 4, 0, &[0, 6, 1, 2, 3, 4])?;
+                        }
+                        if behavior.fc_publish_error_when_live {
+                            conn.send_fc_publish_error(fc_publish_txn)?;
                         }
                         publishing = true;
                     }

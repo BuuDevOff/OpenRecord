@@ -216,6 +216,17 @@ fn is_transaction(value: f64, expected: f64) -> bool {
     (value - expected).abs() < 0.5
 }
 
+/// Whether `command` is an `_error` answering `releaseStream` or
+/// `FCPublish`. Those two commands are conventions outside RTMP 1.0 whose
+/// errors FFmpeg's client ignores (see `message`), so they are ignored
+/// whenever they arrive, matched by transaction id: a server may answer
+/// them after the `createStream` result or even once the stream is live.
+fn is_ignored_error(command: &message::Command) -> bool {
+    command.name == CommandName::Error
+        && (is_transaction(command.transaction, message::TXN_RELEASE_STREAM)
+            || is_transaction(command.transaction, message::TXN_FC_PUBLISH))
+}
+
 /// Milliseconds of `timestamp`, rounded to the nearest one.
 fn millis(timestamp: Timestamp) -> Result<i64, PublishError> {
     timestamp
@@ -408,6 +419,9 @@ impl RtmpConnection {
                     if let Some(status) = command.status {
                         trace!(level = ?status.level, code = ?status.code, "rtmp status");
                     }
+                    if is_ignored_error(command) {
+                        continue;
+                    }
                     if let Some(outcome) = decide(command) {
                         return outcome;
                     }
@@ -489,6 +503,9 @@ impl RtmpConnection {
                     .is_some_and(|status| status.level == StatusLevel::Error);
                 if let Some(status) = command.status {
                     trace!(level = ?status.level, code = ?status.code, "rtmp status");
+                }
+                if is_ignored_error(command) {
+                    continue;
                 }
                 if command.name == CommandName::Close || error_status {
                     return Err(PublishError::retryable(StreamFailure::ConnectionLost));
@@ -824,6 +841,35 @@ mod tests {
             panic!("not H.264");
         };
         assert_eq!(config[4], 0xFF);
+    }
+
+    #[test]
+    fn only_errors_to_release_stream_and_fc_publish_are_ignored() {
+        let command = |name, transaction| message::Command {
+            name,
+            transaction,
+            status: None,
+            number: None,
+        };
+        for transaction in [message::TXN_RELEASE_STREAM, message::TXN_FC_PUBLISH] {
+            assert!(is_ignored_error(&command(CommandName::Error, transaction)));
+            assert!(!is_ignored_error(&command(
+                CommandName::Result,
+                transaction
+            )));
+            assert!(!is_ignored_error(&command(
+                CommandName::OnStatus,
+                transaction
+            )));
+        }
+        for transaction in [
+            0.0,
+            message::TXN_CONNECT,
+            message::TXN_CREATE_STREAM,
+            message::TXN_FC_UNPUBLISH,
+        ] {
+            assert!(!is_ignored_error(&command(CommandName::Error, transaction)));
+        }
     }
 
     #[test]
