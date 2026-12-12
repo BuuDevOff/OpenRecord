@@ -187,11 +187,17 @@ private process described in [SECURITY.md](SECURITY.md).
 ## License
 
 Open Record is distributed under a **draft Source Available license**
-(see [LICENSE](LICENSE)). This is **not** OSI-approved open source. The draft
-reserves the right to require attribution, prohibits selling the software or
-modified copies, and leaves clarification of commercial use of recordings and
-donations to a separate owner decision. The draft is a proposal; the owner
-retains the final decision over license terms.
+(see [LICENSE](LICENSE)). This is **not** OSI-approved open source. In short:
+
+- You may use Open Record, including commercially, to record, stream and
+  sell the content you produce.
+- You may not sell Open Record or modified copies of it.
+- You may not use its code, components or core functionality to build a
+  competing capture, streaming, mixing or encoding product.
+- Redistribution keeps the license, the NOTICE file and attribution.
+
+The license is a draft pending legal review (governing law, CLA and
+trademark policy are still open) and is not yet in force.
 
 ## Attribution
 

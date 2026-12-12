@@ -26,7 +26,8 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [x] Configure origin https://github.com/BuuDevOff/OpenRecord.git and main branch; push initial documentation once authentication is available.
 - [x] Add TASK.MD, CONTRIBUTING.md, SECURITY.md, CODE_OF_CONDUCT.md, CHANGELOG.md, NOTICE, AUTHORS and `.gitignore`.
 - [x] Draft custom Source Available license for owner approval: attribution, copyright notice preservation, permitted use/modification/redistribution, prohibition on selling software or modified copies, clarify commercial use of recordings and donations separately. Do not label it OSI open source.
-  - [ ] 1.5a Owner and legal approval of the final license. Open questions in `LICENSE`: §3.5 commercial use of recordings, §8.1 governing law, CLA/DCO, time-delayed open-source clause, trademark policy.
+  - [x] 1.5b Owner decision on commercial use (2026-12-12): commercial use of the software and its output is permitted; selling the software and building a competing product from its code, components or core functionality are prohibited (`LICENSE` 0.2-DRAFT §3.3, §3.5, §3.6).
+  - [ ] 1.5a Owner and legal approval of the final license. Still open in `LICENSE`: §8.1 governing law, legal review of §3.6, CLA/DCO, time-delayed open-source clause, trademark policy.
 - [ ] Identify actual copyright holder; do not claim ownership of third-party code; evaluate CLA and dependency license compatibility before adopting restrictive terms.
 - [ ] Configure Conventional Commits (`feat(audio): add stereo routing`), scoped atomic commits, PR templates, issue templates, branch protections and required checks where permissions permit.
   - [x] 1.7a Conventional Commits with scoped, atomic commits; pull request and issue templates under `.github/`.

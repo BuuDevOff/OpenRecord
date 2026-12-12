@@ -27,7 +27,7 @@ edition = "2021"
 # Minimum Rust kept in step with rust-toolchain.toml. GPUI 0.3.0 requires a
 # library feature only stabilised in 1.100 — revisit in ADR-0004 follow-ups.
 rust-version = "1.100"
-license = "LicenseRef-OpenRecord-SAL-0.1-DRAFT"
+license = "LicenseRef-OpenRecord-SAL-0.2-DRAFT"
 authors = ["BuuDevOff"]
 repository = "https://github.com/BuuDevOff/OpenRecord"
 publish = false

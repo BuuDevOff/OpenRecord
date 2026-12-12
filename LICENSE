@@ -1,5 +1,5 @@
 Open Record Source Available License
-Version 0.1-DRAFT (2026-12-12)
+Version 0.2-DRAFT (2026-12-12)
 
 STATUS: THIS LICENSE IS A WORKING DRAFT PENDING OWNER AND LEGAL REVIEW.
 IT IS NOT YET IN FORCE. It is published to collect feedback and to make the
@@ -11,8 +11,9 @@ DRAFT, on a best-effort basis, and the owner reserves the right to modify,
 withdraw or replace it entirely at any time.
 
 This license is NOT OSI-approved open source. It is a Source Available
-license that preserves attribution and restricts commercial resale of the
-Software.
+license: You may use the Software, including commercially, to produce and
+distribute content, but You may not sell the Software or use its code,
+components or core functionality to build a competing product.
 
 Copyright (c) 2026 BuuDevOff. All rights reserved. The copyright holder of
 record will be confirmed and may be amended during owner review.
@@ -43,6 +44,13 @@ record will be confirmed and may be amended during owner review.
        subscription fee, a per-user fee, a per-installation fee, or any
        equivalent arrangement in which payment is directly conditioned on
        access to the Software or Modification.
+
+   1.7 "Competing Product" means any software, library, software
+       development kit, service or device whose purpose is screen, window,
+       game, camera or audio capture, scene composition, audio mixing,
+       video or audio encoding, recording or live streaming, or that
+       otherwise substitutes for the Software or for one of its core
+       components, whether offered free of charge or for a fee.
 
 2. Grant
 
@@ -91,30 +99,44 @@ record will be confirmed and may be amended during owner review.
        sponsorships that are not conditioned on access to the Software or a
        Modification is expressly permitted and is not a Commercial Sale.
 
-   3.5 Commercial use of recordings. [OPEN QUESTION — AWAITING OWNER
-       DECISION] The use of audiovisual recordings produced with the
-       Software for commercial purposes, including monetized streaming,
-       advertising, paid subscriptions and the sale of recorded content,
-       is tentatively considered permitted and outside the scope of
-       Section 3.3. The owner will confirm or restrict this clause before
-       the license is finalized.
+   3.5 Commercial use of the Software and its output. You may use the
+       Software for commercial purposes, including in a business or
+       professional setting, to capture, record, stream and distribute
+       content. Monetized streaming, advertising, sponsorships, paid
+       subscriptions, client work and the sale of recordings or other
+       content produced with the Software are permitted and are not a
+       Commercial Sale under Section 3.3. This License places no
+       restriction on the content You produce.
 
-   3.6 No endorsement. You may not use the name, logo, trademarks or any
+   3.6 No Competing Products. You may not, without the prior written
+       permission of the Licensor, use the Software, a Modification, or
+       any part of their source code, components, libraries, algorithms or
+       architecture to build, offer, Distribute or sell a Competing
+       Product. This Section does not restrict:
+
+       (a) Modifications made, and forks published, solely to contribute
+           them to the upstream project;
+       (b) private use of Modifications that are not Distributed;
+       (c) extensions built against an official Open Record plugin
+           software development kit, which will be governed by its own
+           terms once published.
+
+   3.7 No endorsement. You may not use the name, logo, trademarks or any
        other identifying marks of the Licensor or of Open Record to endorse
        or promote derived products or services without the prior written
        permission of the Licensor.
 
-   3.7 Trademark. This License does not grant any trademark rights. The
+   3.8 Trademark. This License does not grant any trademark rights. The
        name "Open Record" and any related logos are reserved. Fair
        descriptive use of the name to refer to the Software is permitted.
 
-   3.8 Preservation of third-party licenses. The Software incorporates or
+   3.9 Preservation of third-party licenses. The Software incorporates or
        may incorporate third-party components distributed under their own
        licenses. Those components remain governed by their respective
        licenses, which take precedence over this License for those
        components. The NOTICE file lists such components and their terms.
 
-   3.9 Prohibited uses. You may not use the Software in a manner that
+   3.10 Prohibited uses. You may not use the Software in a manner that
        violates applicable law, including laws governing privacy,
        surveillance, interception of communications, copyright and
        platform terms of service. You must not use the Software to bypass
@@ -184,11 +206,15 @@ END OF DRAFT.
 Review checklist for the owner and legal counsel (non-binding):
 
   * Confirm the copyright holder of record and any assignment arrangements.
-  * Decide Section 3.5 (commercial use of recordings).
+  * Decided by the owner on 2026-12-12: commercial use of the Software and
+    of its output is permitted (Section 3.5); selling the Software and
+    building a Competing Product from it are prohibited (Sections 3.3,
+    3.6, definition 1.7). Have counsel review the scope and enforceability
+    of Section 3.6 in the chosen jurisdiction.
   * Decide Section 8.1 (governing law and jurisdiction).
-  * Decide whether to add a non-compete clause or a time-delayed open source
-    conversion (e.g. BSL-style) and on what terms.
+  * Decide whether to add a time-delayed open source conversion (e.g.
+    BSL-style) and on what terms.
   * Decide whether to require a CLA/DCO (Section 4.2) and which.
   * Audit dependency licenses for compatibility with Sections 3.1-3.3
     before any dependency with restrictive terms (e.g. GPL) is adopted.
-  * Review trademark strategy (Sections 3.6-3.7).
+  * Review trademark strategy (Sections 3.7-3.8).

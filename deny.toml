@@ -62,7 +62,7 @@ confidence-threshold = 0.9
 
 [licenses.private]
 # Our own crates are `publish = false` and carry the draft Open Record
-# license (LicenseRef-OpenRecord-SAL-0.1-DRAFT), which is not an SPDX
+# license (LicenseRef-OpenRecord-SAL-0.2-DRAFT), which is not an SPDX
 # identifier. The allow-list above governs third-party code only.
 ignore = true
 

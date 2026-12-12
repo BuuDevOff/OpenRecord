@@ -353,9 +353,10 @@ Linux and macOS CI. Task IDs below refer to `TASK.md`.
 
 ### Decision items awaiting the owner
 
-- 1.5a Final `LICENSE`: §3.5 commercial use of recordings, §8.1
-  governing law, CLA/DCO before the first alpha, time-delayed open-source
-  clause, trademark policy.
+- 1.5a Final `LICENSE` (0.2-DRAFT): §8.1 governing law, legal review of
+  the §3.6 non-compete clause, CLA/DCO before the first alpha,
+  time-delayed open-source clause, trademark policy. Commercial use was
+  decided on 2026-12-12 (1.5b).
 - 1.7b Branch protection on `main` with `ci` and `cargo-deny` required.
   This changes repository settings and ends direct pushes to `main`:
   work then goes through short-lived branches and pull requests, as

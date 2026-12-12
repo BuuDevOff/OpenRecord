@@ -49,6 +49,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- Draft license 0.2: commercial use of Open Record and of the content it
+  produces is permitted; selling the software and using its code,
+  components or core functionality to build a competing product are
+  prohibited (`LICENSE` §3.5, §3.6, definition 1.7). Still a draft
+  pending legal review.
 - `rust-toolchain.toml` pinned to `1.100.1` to satisfy GPUI 0.3.0's use
   of `trim_prefix_suffix` (unstable in Rust 1.99).
 - Workspace minimum Rust bumped to `1.100`.
