@@ -17,11 +17,28 @@ this repository. The following upstream projects are explicitly referenced
 in `TASK.md` and `README.md` as inspiration or integration targets, and
 their copyrights are acknowledged:
 
-- Zed and GPUI — Copyright (c) Zed Industries, Inc. and contributors,
-  licensed under the GPL-3.0-or-later and Apache-2.0 licenses as declared
-  in their repository. See https://github.com/zed-industries/zed .
-  Open Record consumes GPUI through its upstream crate and does not copy
-  GPL-licensed source into this repository.
+- GPUI — Copyright (c) Zed Industries, Inc. and contributors, licensed
+  under the Apache License, Version 2.0 (SPDX: Apache-2.0). Upstream
+  repository: https://github.com/zed-industries/gpui . Open Record pins
+  the crates.io releases `gpui = "0.3.0"` and `gpui_platform = "0.3.0"`
+  (see ADR-0004 for the version-pin and license audit). The dependency
+  graph of those crates may pull in additional GPUI sibling crates
+  published at the same version — `gpui_macros`, `gpui_platform_apple`,
+  `gpui_platform_ios`, `gpui_platform_linux`, `gpui_platform_macos`,
+  `gpui_platform_web`, `gpui_platform_windows`, `gpui_renderer_d3d11`,
+  `gpui_renderer_wgpu`, `gpui_scheduler`, `gpui_shared_string`,
+  `gpui_util`, `gpui_bench_metrics`, `gpui_derive_refineable`, `http_client`,
+  `refineable`, `sum_tree` — all distributed under Apache-2.0 from the
+  same upstream. Per Apache-2.0 §4, redistributions must retain this
+  NOTICE and a copy of the Apache License. A full third-party notices
+  file will be generated from the lockfile as part of `TASK.md`
+  section 2.
+
+- Zed — Copyright (c) Zed Industries, Inc. and contributors, licensed
+  under GPL-3.0-or-later. See https://github.com/zed-industries/zed .
+  Open Record references Zed only as behavioral inspiration; no
+  GPL-licensed Zed source is copied, translated or adapted into this
+  repository, and the Zed editor is not a runtime dependency.
 
 - OBS Studio — Copyright (c) OBS Project contributors, licensed under
   GPL-2.0-or-later. See https://github.com/obsproject/obs-studio .

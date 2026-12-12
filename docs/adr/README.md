@@ -11,6 +11,7 @@ supersede an earlier one; we never edit history.
 | [0001](0001-gpui-as-ui-framework.md) | GPUI as the UI framework                 | accepted |
 | [0002](0002-hexagonal-architecture.md) | Hexagonal architecture                 | accepted |
 | [0003](0003-cargo-workspace-layout.md) | Cargo workspace layout                 | accepted |
+| [0004](0004-gpui-version-pin.md)     | GPUI version pin and first window        | accepted |
 
 ## Writing a new ADR
 
