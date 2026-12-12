@@ -135,7 +135,7 @@ drawer included.
 | Scenes and sources | Performance panel (detailed figures) |
 | Channels with a go-live switch and status per channel | Mixer body (the dock collapses to a 54 px bar holding its header) |
 | Mixer dock, expanded or collapsed | Live and recording timers, and a Dropped chip in the readout, while live or recording (designed, not built: no such state exists yet) |
-| Transport bar | Source properties in the right dock (designed, not built: there is no source selection yet) |
+| Transport bar | Source properties in the right dock (designed, not built: there is no source inspector yet) |
 
 One drawer is open at a time: opening the chat replaces the performance
 panel and the other way round. The mixer collapses independently.
@@ -168,6 +168,76 @@ With no channel, the panel shows "No channels yet" and an **Add a
 channel** button; it and the header's **Manage** button open Settings.
 Opening the Destinations category directly needs a Settings API that
 does not exist yet.
+
+### Scenes and sources
+
+The left rail edits the scene collection through `SceneService`
+([ADR-0026](../adr/0026-scene-model-collections-undo-and-persistence.md)).
+Every edit is one undoable step; the rail draws the service's snapshot
+and keeps no copy of its own.
+
+- **Scenes.** Rows are 32 px tall and 2 px apart, as in the Settings
+  rail. The active scene is the selected row: violet fill, streak and
+  medium weight. The header holds the count, **Add** (adds "Scene",
+  makes it active and opens its name for editing) and **…** (Import
+  scenes…, Export scenes…, and Undo and Redo named after the edit, such
+  as "Undo hide item").
+- **Renaming.** A double click, F2 (Return on macOS) or Rename opens a
+  field in place with the whole name selected. It is a button's height,
+  34 px, and reaches 1 px into the gaps, so no row moves. Enter or
+  moving the focus away keeps the name; Esc restores it. A refused name
+  keeps the field open with the reason under it after Enter; after a
+  blur the field closes and the panel says the name was not changed.
+- **Sources.** The tree of the active scene, front-most first, in 40 px
+  rows: the name over a caption giving the kind and what it is set to
+  ("Color · 1920×1080", "Display · not chosen", "Nested scene"). Members
+  sit under their group behind a chevron, with a 1 px guide down from
+  it. Each row has an eye and a lock, both switches with their own
+  accessible names. A hidden group dims its members, which keep their own
+  flag. Click selects, Ctrl+click (Cmd+click on macOS) toggles,
+  Shift+click and Shift+arrows extend; Right and Left expand, collapse or
+  move between a group and its members.
+- **Adding.** The Sources **Add** menu lists the six source kinds, then
+  the scenes that can be nested; a scene that would make a cycle or nest
+  too deep stays listed, disabled, with the reason. Its caption says
+  nothing is captured or drawn until the compositor is wired.
+- **Removing asks first.** Delete or Remove… puts a question under the
+  row (under a removed group's last member) naming what goes, the members
+  a group takes included. Keep comes first and has the focus; Esc keeps.
+- **Menus.** A right click opens the row's menu at the pointer; Shift+F10
+  or the Menu key opens it under the row. Menus are opaque, 248 px wide,
+  with 28 px entries; a disabled entry stays readable and says why under
+  its label ("Already first"). Opened from the keyboard, the first
+  available entry is highlighted; opened with the pointer, nothing is
+  until hovered. Arrows, Home and End move, Enter or Space runs, Esc or
+  Tab closes and gives the focus back.
+- **Drag and drop.** Scenes reorder by dragging. Items move by dragging
+  onto a row: onto a group or a member moves into the group, onto a root
+  row out of it. A group never lands in a group.
+- **Focus.** Tab goes through the Scenes buttons, the scene list, the
+  Sources Add button and the tree. The list and the tree are one stop
+  each, and the arrows move inside them. A 2 px ring 1 px outside shows
+  keyboard focus only, as in Settings.
+- **Saving.** A saved collection is written 500 ms after the last edit,
+  off the UI thread; a failed save shows its reason above the scene list.
+  When scenes are kept in memory (the demo switch, or a file that could
+  not be used), the Sources panel says "Scenes are kept in memory and
+  lost when Open Record closes."
+
+Shortcuts, while the rail has focus and no field, menu or question does:
+
+| Action | Windows | Linux | macOS |
+|---|---|---|---|
+| Undo | Ctrl+Z | Ctrl+Z | Cmd+Z |
+| Redo | Ctrl+Y, Ctrl+Shift+Z | Ctrl+Shift+Z, Ctrl+Y | Cmd+Shift+Z |
+| Rename | F2 | F2 | Return |
+| Remove (asks first) | Delete | Delete | Delete, Cmd+Delete, forward delete |
+| Duplicate | none | Ctrl+U | Cmd+D |
+| Context menu | Shift+F10, Menu | Shift+F10, Menu | Shift+F10 |
+| Move up or down | Alt+Up, Alt+Down | Alt+Up, Alt+Down | Alt+Up, Alt+Down |
+| Cancel (rename, menu, question) | Esc | Esc | Esc |
+
+Group and ungroup have no shortcut; the menus offer them.
 
 ### Disabled controls say why
 
@@ -230,8 +300,14 @@ camera status, an open surface, or the control under the pointer.
 Debug builds read `OPENRECORD_UI_DEMO`, a comma list: `channels` (or
 `1`) seeds four sample channels into an empty repository, `chat` or
 `performance` opens that drawer, `mixer-collapsed` collapses the mixer.
-Release builds do not contain it, and while it is set the desktop app
-keeps destinations in memory, so the user's list is never touched.
+`scenes` seeds four sample scenes into an empty in-memory collection
+(a group holding a locked item, a hidden item, a nested scene, a long
+name). `scene-rename`, `scene-remove`, `scene-menu` and `scene-more`
+open that state on the active scene; `source-add`, `source-menu`,
+`source-remove` and `source-rename` open it on the active scene's
+front-most item. Release builds do not contain it, and while it is set
+the desktop app keeps destinations and scenes in memory, so the user's
+files are never touched.
 
 ## Settings
 
