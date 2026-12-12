@@ -415,6 +415,15 @@ pub trait VideoEncoder: Send + std::fmt::Debug {
 }
 
 /// A live audio-encoder session, driven by the encoder thread.
+///
+/// Timing contract (ADR-0022): packets are stamped in the
+/// `1/sample_rate` time base, and decoded sample `n` of the stream
+/// (counted from the first sample of the first packet) stands for media
+/// time `first_packet.pts + n`. An encoder that delays its input by
+/// [`AudioEncoder::delay_samples`] priming samples therefore stamps its
+/// first packet `delay_samples()` before the first input sample, so the
+/// input keeps its own timestamps once decoded; an encoder without delay
+/// stamps packets with the time of their first input sample.
 pub trait AudioEncoder: Send + std::fmt::Debug {
     /// Submit one audio frame for encoding.
     fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError>;
@@ -432,6 +441,13 @@ pub trait AudioEncoder: Send + std::fmt::Debug {
     /// for AAC, the `OpusHead` payload for Opus. `None` when not needed.
     fn codec_config(&self) -> Option<Bytes> {
         None
+    }
+
+    /// Priming samples a decoder outputs before the first input sample
+    /// (the encoder delay). Containers hide them with an edit list. `0`
+    /// for encoders without delay.
+    fn delay_samples(&self) -> u32 {
+        0
     }
 }
 
@@ -538,6 +554,41 @@ mod tests {
         let mut config = sample_config();
         config.gop.max_b_frames = 2;
         assert!(!descriptor.accepts_video_config(&config));
+    }
+
+    /// An audio encoder written before `delay_samples` existed: it
+    /// implements only the required methods.
+    #[derive(Debug)]
+    struct LegacyAudioEncoder(AudioEncoderConfig);
+
+    impl AudioEncoder for LegacyAudioEncoder {
+        fn feed(&mut self, _frame: &AudioFrame) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn drain(&mut self, _out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn flush(&mut self, _out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+            Ok(())
+        }
+
+        fn config(&self) -> &AudioEncoderConfig {
+            &self.0
+        }
+    }
+
+    #[test]
+    fn audio_encoders_without_delay_report_none() {
+        let encoder = LegacyAudioEncoder(AudioEncoderConfig {
+            codec: AudioCodec::Aac,
+            sample_rate: 48_000,
+            channels: 2,
+            bitrate_kbps: 160,
+        });
+        assert_eq!(encoder.delay_samples(), 0);
+        assert_eq!(encoder.codec_config(), None);
     }
 
     #[test]
