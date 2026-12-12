@@ -24,12 +24,12 @@ use openrecord_application::ports::encoding::{
     BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
 };
-use openrecord_application::ports::muxing::{Container, MuxSummary};
+use openrecord_application::ports::muxing::{Container, MuxSummary, SyncWrite};
 use openrecord_application::services::canvas_loop::CanvasLoopExit;
 use openrecord_application::services::encode_loop::EncodeLoopExit;
-use openrecord_application::services::mux_loop::MuxLoopExit;
+use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
 use openrecord_application::services::recording::{
-    Recording, RecordingPlan, RecordingReport, DEFAULT_REPEAT_AFTER,
+    Recording, RecordingOutput, RecordingPlan, RecordingReport, DEFAULT_REPEAT_AFTER,
 };
 use openrecord_application::ApplicationError;
 use openrecord_compositor::CpuConverter;
@@ -41,6 +41,9 @@ use openrecord_media_core::{
     VideoFrame, NANOSECOND_TIME_BASE,
 };
 use openrecord_muxing::{scan_fragmented_mp4, Muxer};
+use openrecord_recovery::{
+    create_durable_file, create_journal_file, journal_path_for, read_journal, JournalHeader,
+};
 
 const SOURCE: (u32, u32) = (320, 180);
 const CANVAS: (u32, u32) = (160, 90);
@@ -240,6 +243,7 @@ fn plan() -> RecordingPlan {
             latency: LatencyMode::LowLatency,
         },
         repeat_after: None,
+        sync_policy: SyncPolicy::Never,
         container: Container::FMp4,
         packet_queue_capacity: 16,
         drain_timeout: Duration::from_secs(60),
@@ -261,6 +265,12 @@ impl Write for SharedSink {
     }
 }
 
+impl SyncWrite for SharedSink {
+    fn sync_data(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Record `frames` pattern frames over two seconds of media clock.
 fn record(frames: i64, file_name: &str) -> (RecordingReport, std::path::PathBuf) {
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(file_name);
@@ -276,7 +286,10 @@ fn record(frames: i64, file_name: &str) -> (RecordingReport, std::path::PathBuf)
         &Rav1eBackend,
         Box::new(CpuConverter::new(canvas()).unwrap()),
         &Muxer::default(),
-        Box::new(file),
+        RecordingOutput {
+            sink: Box::new(file),
+            journal: None,
+        },
     ))
     .expect("recording starts");
     assert_eq!(recording.state(), RecordingState::Recording);
@@ -351,7 +364,10 @@ fn an_idle_source_still_reaches_the_file_in_complete_fragments() {
         &Rav1eBackend,
         Box::new(CpuConverter::new(canvas()).unwrap()),
         &Muxer::new(Duration::from_millis(500)),
-        Box::new(sink),
+        RecordingOutput {
+            sink: Box::new(sink),
+            journal: None,
+        },
     ))
     .expect("recording starts");
 
@@ -379,4 +395,130 @@ fn an_idle_source_still_reaches_the_file_in_complete_fragments() {
     assert_eq!(report.state, RecordingState::Stopped);
     assert_eq!(report.canvas.pacing.frames_presented, 30);
     assert!(report.canvas.pacing.repeats > 0);
+}
+
+/// Set in the child process of the crash test: where to record.
+const CRASH_CHILD: &str = "OPENRECORD_CRASH_CHILD";
+const CRASH_TEST: &str = "a_recording_killed_mid_way_keeps_its_journaled_fragments";
+
+/// Record an idle-ish source with every fragment synced and journaled,
+/// then abort the process once two seconds of frames are journaled.
+fn record_then_abort(dir: &std::path::Path) -> ! {
+    let media = dir.join("crash.mp4");
+    let file = create_durable_file(&media).expect("create recording");
+    let journal = create_journal_file(
+        &media,
+        &JournalHeader {
+            session: 1,
+            media: "crash.mp4".into(),
+            container: "fmp4".into(),
+        },
+    )
+    .expect("create journal");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let mut plan = plan();
+    plan.repeat_after = Some(DEFAULT_REPEAT_AFTER);
+    plan.sync_policy = SyncPolicy::EveryCheckpoint;
+    plan.encoder.latency = LatencyMode::ZeroLatency;
+    plan.encoder.gop.keyframe_interval_frames = 15;
+    let recording = block_on(Recording::start(
+        plan,
+        Arc::clone(&clock),
+        &PatternSource {
+            frames: 30,
+            clock: Some(Arc::clone(&clock)),
+            hold_open: true,
+        },
+        &Rav1eBackend,
+        Box::new(CpuConverter::new(canvas()).unwrap()),
+        &Muxer::new(Duration::from_millis(500)),
+        RecordingOutput {
+            sink: Box::new(file),
+            journal: Some(Box::new(journal)),
+        },
+    ))
+    .expect("recording starts");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let journaled = std::fs::read(journal_path_for(&media))
+            .ok()
+            .and_then(|data| read_journal(&data).ok())
+            .and_then(|state| state.last_durable_checkpoint)
+            .map_or(0, |checkpoint| checkpoint.committed.samples);
+        if journaled >= 45 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "only {journaled} samples journaled"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // No stop, no destructors: the recording thread is mid-way.
+    let _ = &recording;
+    std::process::abort();
+}
+
+#[test]
+fn a_recording_killed_mid_way_keeps_its_journaled_fragments() {
+    if let Some(dir) = std::env::var_os(CRASH_CHILD) {
+        record_then_abort(std::path::Path::new(&dir));
+    }
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("crash_recovery");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", CRASH_TEST, "--nocapture", "--test-threads=1"])
+        .env(CRASH_CHILD, &dir)
+        .status()
+        .expect("run the child");
+    assert!(
+        !status.success(),
+        "the child must die mid-recording: {status}"
+    );
+
+    let media = dir.join("crash.mp4");
+    let journal = read_journal(&std::fs::read(journal_path_for(&media)).unwrap()).unwrap();
+    assert!(
+        journal.finalized.is_none(),
+        "the recording was never stopped"
+    );
+    let checkpoint = journal
+        .last_durable_checkpoint
+        .expect("durable checkpoints");
+    assert!(checkpoint.committed.samples >= 45);
+
+    // The file holds at least what the journal vouches for, in whole
+    // fragments; the readable prefix goes to a separate file and the
+    // original is left untouched.
+    let data = std::fs::read(&media).unwrap();
+    let scan = scan_fragmented_mp4(&data).unwrap();
+    assert!(scan.readable_len >= checkpoint.committed.bytes_written);
+    assert!(scan.samples >= checkpoint.committed.samples);
+    let recovered = dir.join("crash-recovered.mp4");
+    std::fs::write(
+        &recovered,
+        &data[..usize::try_from(scan.readable_len).unwrap()],
+    )
+    .unwrap();
+    println!(
+        "child exit {status}; journal: {} durable samples in {} bytes; file: {} bytes, \
+         readable {} bytes, {} fragments, {} samples, {:?}",
+        checkpoint.committed.samples,
+        checkpoint.committed.bytes_written,
+        data.len(),
+        scan.readable_len,
+        scan.fragments,
+        scan.samples,
+        scan.duration
+    );
+    if let Some(report) = common::probe_video(&recovered) {
+        let duration = scan.duration.unwrap().as_secs_f64();
+        common::assert_decoded(
+            &report,
+            CANVAS,
+            u32::try_from(scan.samples).unwrap(),
+            duration,
+        );
+    }
 }

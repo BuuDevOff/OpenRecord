@@ -7,13 +7,12 @@
 //! loses at most the fragment in progress.
 
 use std::fmt;
-use std::io::Write;
 use std::time::Duration;
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{EncodedPacket, VideoCodec};
 use openrecord_application::ports::muxing::{
-    ContainerWriter, MuxError, MuxSummary, TrackIndex, VideoTrackConfig,
+    Checkpoint, ContainerWriter, MuxError, MuxSummary, SyncWrite, TrackIndex, VideoTrackConfig,
 };
 use openrecord_media_core::{ColorRange, Timestamp, NANOSECOND_TIME_BASE};
 
@@ -37,7 +36,7 @@ struct Sample {
 }
 
 /// Writes one video track as fragmented MP4 into `W`.
-pub struct Fmp4Writer<W: Write + Send> {
+pub struct Fmp4Writer<W: SyncWrite> {
     sink: W,
     track: VideoTrackConfig,
     max_fragment_ticks: i64,
@@ -53,9 +52,11 @@ pub struct Fmp4Writer<W: Write + Send> {
     fragments: u64,
     samples: u64,
     track_end: i64,
+    /// Whether the data after the last complete unit starts on a keyframe.
+    keyframe_aligned: bool,
 }
 
-impl<W: Write + Send> fmt::Debug for Fmp4Writer<W> {
+impl<W: SyncWrite> fmt::Debug for Fmp4Writer<W> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Fmp4Writer")
             .field("codec", &self.track.codec)
@@ -65,7 +66,7 @@ impl<W: Write + Send> fmt::Debug for Fmp4Writer<W> {
     }
 }
 
-impl<W: Write + Send> Fmp4Writer<W> {
+impl<W: SyncWrite> Fmp4Writer<W> {
     /// Start a writer for `track`. Fragments last at most
     /// `max_fragment_duration`, even when the GOP is longer.
     pub fn new(
@@ -118,7 +119,21 @@ impl<W: Write + Send> Fmp4Writer<W> {
             fragments: 0,
             samples: 0,
             track_end: 0,
+            keyframe_aligned: true,
         })
+    }
+
+    /// What the written fragments hold. Samples are buffered until their
+    /// fragment is written, so this is always a fragment boundary.
+    fn summary(&self) -> MuxSummary {
+        let nanos = i128::from(self.track_end) * i128::from(NANOSECOND_TIME_BASE)
+            / i128::from(self.track.timescale);
+        MuxSummary {
+            bytes_written: self.bytes_written,
+            fragments: self.fragments,
+            samples: self.samples,
+            duration: Duration::from_nanos(u64::try_from(nanos).unwrap_or(0)),
+        }
     }
 
     fn write_all(&mut self, bytes: &[u8]) -> Result<(), MuxError> {
@@ -320,7 +335,7 @@ impl<W: Write + Send> Fmp4Writer<W> {
     }
 }
 
-impl<W: Write + Send> ContainerWriter for Fmp4Writer<W> {
+impl<W: SyncWrite> ContainerWriter for Fmp4Writer<W> {
     fn write_packet(&mut self, track: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError> {
         if self.finished {
             return Err(MuxError::InvalidState("writer already finished".into()));
@@ -361,6 +376,7 @@ impl<W: Write + Send> ContainerWriter for Fmp4Writer<W> {
         if let Some(first) = self.pending.first() {
             if packet.is_keyframe || dts - first.dts >= self.max_fragment_ticks {
                 self.flush_fragment(dts)?;
+                self.keyframe_aligned = packet.is_keyframe;
             }
         }
         self.pending.push(Sample {
@@ -385,14 +401,19 @@ impl<W: Write + Send> ContainerWriter for Fmp4Writer<W> {
         let next = last_dts + self.frame_ticks()?;
         self.flush_fragment(next)?;
         self.finished = true;
-        let nanos = i128::from(self.track_end) * i128::from(NANOSECOND_TIME_BASE)
-            / i128::from(self.track.timescale);
-        Ok(MuxSummary {
-            bytes_written: self.bytes_written,
-            fragments: self.fragments,
-            samples: self.samples,
-            duration: Duration::from_nanos(u64::try_from(nanos).unwrap_or(0)),
-        })
+        self.keyframe_aligned = true;
+        Ok(self.summary())
+    }
+
+    fn checkpoint(&self) -> Checkpoint {
+        Checkpoint {
+            committed: self.summary(),
+            keyframe_aligned: self.keyframe_aligned,
+        }
+    }
+
+    fn sync(&mut self) -> Result<(), MuxError> {
+        Ok(self.sink.sync_data()?)
     }
 }
 
@@ -540,6 +561,60 @@ pub(crate) mod tests {
         let summary = writer.finish().unwrap();
         drop(writer);
         (out, summary)
+    }
+
+    #[test]
+    fn checkpoints_follow_complete_units_and_their_keyframe_alignment() {
+        let mut out = Vec::new();
+        // GOP of 6 frames, fragments of at most 100 ms (3 frames at 30 fps).
+        let mut writer = Fmp4Writer::new(&mut out, track(), Duration::from_millis(100)).unwrap();
+        assert_eq!(
+            writer.checkpoint(),
+            Checkpoint {
+                keyframe_aligned: true,
+                ..Checkpoint::default()
+            }
+        );
+        let mut seen = Vec::new();
+        for index in 0..8 {
+            writer
+                .write_packet(0, &packet(index, index % 6 == 0))
+                .unwrap();
+            let checkpoint = writer.checkpoint();
+            seen.push((
+                checkpoint.committed.fragments,
+                checkpoint.committed.samples,
+                checkpoint.keyframe_aligned,
+            ));
+        }
+        // The init segment is written with the first packet; a fragment is
+        // written when the next one starts: on the 100 ms cut at frame 3
+        // (mid-GOP), and on the keyframe at frame 6.
+        assert_eq!(
+            seen,
+            vec![
+                (0, 0, true),
+                (0, 0, true),
+                (0, 0, true),
+                (1, 3, false),
+                (1, 3, false),
+                (1, 3, false),
+                (2, 6, true),
+                (2, 6, true),
+            ]
+        );
+        let init_len = {
+            let checkpoint = writer.checkpoint();
+            assert!(checkpoint.committed.bytes_written > 0);
+            checkpoint
+        };
+        let summary = writer.finish().unwrap();
+        assert_eq!(writer.checkpoint().committed, summary);
+        assert!(writer.checkpoint().keyframe_aligned);
+        assert!(summary.bytes_written > init_len.committed.bytes_written);
+        writer.sync().unwrap();
+        drop(writer);
+        assert_eq!(out.len() as u64, summary.bytes_written);
     }
 
     #[test]

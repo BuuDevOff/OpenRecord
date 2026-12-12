@@ -1,11 +1,11 @@
-//! Muxing port (ADR-0010).
+//! Muxing port (ADR-0010, ADR-0013).
 //!
 //! A muxer turns encoded packets into a container file. Opening a writer
 //! and writing packets are synchronous: they run on the recording thread,
 //! which already owns the output sink.
 
 use std::fmt;
-use std::io::Write;
+use std::io::{self, Write};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -92,8 +92,53 @@ pub enum MuxError {
     Io(#[from] std::io::Error),
 }
 
+/// A byte sink whose written data can be pushed to stable storage.
+pub trait SyncWrite: Write + Send {
+    /// Push the data written so far to stable storage: `File::sync_data`
+    /// for files (`fdatasync` on Linux, `F_FULLFSYNC` on macOS,
+    /// `FlushFileBuffers` on Windows). Memory sinks have nothing to do.
+    fn sync_data(&mut self) -> io::Result<()>;
+}
+
+impl SyncWrite for std::fs::File {
+    fn sync_data(&mut self) -> io::Result<()> {
+        std::fs::File::sync_data(self)
+    }
+}
+
+impl SyncWrite for Vec<u8> {
+    fn sync_data(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<T: SyncWrite + ?Sized> SyncWrite for &mut T {
+    fn sync_data(&mut self) -> io::Result<()> {
+        (**self).sync_data()
+    }
+}
+
+impl<T: SyncWrite + ?Sized> SyncWrite for Box<T> {
+    fn sync_data(&mut self) -> io::Result<()> {
+        (**self).sync_data()
+    }
+}
+
 /// Byte sink a container is written to, usually a file.
-pub type MuxSink = Box<dyn Write + Send>;
+pub type MuxSink = Box<dyn SyncWrite>;
+
+/// A point up to which the container is made of complete units (the init
+/// segment and whole fragments): what a reader can use if writing stops
+/// there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Checkpoint {
+    /// Bytes, fragments, samples and duration up to this point.
+    pub committed: MuxSummary,
+    /// Whether what follows starts with a keyframe, so a new file could
+    /// start here. A fragment cut by the maximum fragment duration starts
+    /// mid-GOP.
+    pub keyframe_aligned: bool,
+}
 
 /// A container being written.
 pub trait ContainerWriter: Send + fmt::Debug {
@@ -105,6 +150,16 @@ pub trait ContainerWriter: Send + fmt::Debug {
     /// received no packet writes nothing and reports an empty summary.
     /// Later calls fail with [`MuxError::InvalidState`].
     fn finish(&mut self) -> Result<MuxSummary, MuxError>;
+
+    /// The latest point up to which everything written forms complete
+    /// units. It moves forward when a fragment (or the init segment) is
+    /// written, and after [`ContainerWriter::finish`].
+    fn checkpoint(&self) -> Checkpoint;
+
+    /// Push everything written so far to stable storage
+    /// ([`SyncWrite::sync_data`]). Allowed after
+    /// [`ContainerWriter::finish`].
+    fn sync(&mut self) -> Result<(), MuxError>;
 }
 
 /// Muxer factory port.

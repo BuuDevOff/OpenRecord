@@ -1,24 +1,31 @@
 //! End to end: rav1e encodes, the fragmented MP4 muxer writes a file, and
-//! ffprobe decodes every frame of it (ADR-0009, ADR-0010).
+//! ffprobe decodes every frame of it (ADR-0009, ADR-0010). A cut file and
+//! a modelled power loss are recovered from (ADR-0012, ADR-0013).
 //!
 //! ffprobe is required when `OPENRECORD_REQUIRE_FFPROBE=1` (the Linux CI
 //! runner installs ffmpeg). Without it, the file is still written and its
 //! structure checked, and the decode check is reported as skipped.
 
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 mod common;
 
 use futures::executor::block_on;
+use openrecord_application::cancellation::cancellation_pair;
 use openrecord_application::ports::encoding::{
     BackendId, EncodedPacket, EncoderError, EncodingPort, GopConfig, LatencyMode, QualityPreset,
     RateControlMode, VideoCodec, VideoEncoderConfig,
 };
-use openrecord_application::ports::muxing::{Container, MuxingPort, TrackConfig, VideoTrackConfig};
+use openrecord_application::ports::muxing::{
+    Container, MuxingPort, SyncWrite, TrackConfig, VideoTrackConfig,
+};
+use openrecord_application::services::mux_loop::{run_mux_loop, Durability, SyncPolicy};
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, VideoFrame};
 use openrecord_muxing::{scan_fragmented_mp4, Muxer};
+use openrecord_recovery::{read_journal, JournalHeader, JournalWriter};
 
 const WIDTH: u32 = 160;
 const HEIGHT: u32 = 90;
@@ -88,6 +95,18 @@ fn encode() -> (Vec<EncodedPacket>, bytes::Bytes) {
     (packets, av1c)
 }
 
+fn track(av1c: bytes::Bytes) -> VideoTrackConfig {
+    VideoTrackConfig {
+        codec: VideoCodec::Av1,
+        width: WIDTH,
+        height: HEIGHT,
+        frame_rate: FrameRate::FPS_30,
+        timescale: FrameRate::FPS_30.num,
+        codec_config: Some(av1c),
+        color_space: ColorSpace::BT709_SDR,
+    }
+}
+
 #[test]
 fn rav1e_output_muxed_as_fragmented_mp4_decodes_in_ffprobe() {
     let (packets, av1c) = encode();
@@ -98,15 +117,7 @@ fn rav1e_output_muxed_as_fragmented_mp4_decodes_in_ffprobe() {
     let mut writer = Muxer::default()
         .open(
             Container::FMp4,
-            vec![TrackConfig::Video(VideoTrackConfig {
-                codec: VideoCodec::Av1,
-                width: WIDTH,
-                height: HEIGHT,
-                frame_rate: FrameRate::FPS_30,
-                timescale: FrameRate::FPS_30.num,
-                codec_config: Some(av1c),
-                color_space: ColorSpace::BT709_SDR,
-            })],
+            vec![TrackConfig::Video(track(av1c))],
             Box::new(file),
         )
         .expect("open muxer");
@@ -146,4 +157,189 @@ fn rav1e_output_muxed_as_fragmented_mp4_decodes_in_ffprobe() {
     if let Some(report) = common::probe_video(&recovered) {
         common::assert_decoded(&report, (WIDTH, HEIGHT), 30, 1.0);
     }
+}
+
+/// A file as a power cut sees it: what was written, and the prefix known
+/// to be on stable storage.
+#[derive(Debug, Default)]
+struct ModelFile {
+    written: Vec<u8>,
+    durable: usize,
+}
+
+/// The recording and its journal, with the state of both after every
+/// write and every sync: (media written, media durable, journal written,
+/// journal durable).
+#[derive(Debug, Default)]
+struct Model {
+    media: ModelFile,
+    journal: ModelFile,
+    points: Vec<[usize; 4]>,
+}
+
+impl Model {
+    fn point(&mut self) {
+        let point = [
+            self.media.written.len(),
+            self.media.durable,
+            self.journal.written.len(),
+            self.journal.durable,
+        ];
+        self.points.push(point);
+    }
+}
+
+#[derive(Debug, Clone)]
+struct ModelSink {
+    model: Arc<Mutex<Model>>,
+    journal: bool,
+}
+
+impl ModelSink {
+    fn with<T>(&self, work: impl FnOnce(&mut ModelFile) -> T) -> T {
+        let mut model = self.model.lock().unwrap();
+        let file = if self.journal {
+            &mut model.journal
+        } else {
+            &mut model.media
+        };
+        let result = work(file);
+        model.point();
+        result
+    }
+}
+
+impl Write for ModelSink {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.with(|file| file.written.extend_from_slice(bytes));
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SyncWrite for ModelSink {
+    fn sync_data(&mut self) -> std::io::Result<()> {
+        self.with(|file| file.durable = file.written.len());
+        Ok(())
+    }
+}
+
+/// What may survive a power cut of a file written up to `written` and
+/// synced up to `durable`: the synced prefix, everything, a torn middle,
+/// and everything with the unsynced part lost to zeros (a file whose size
+/// was updated but not its data).
+fn survivors(data: &[u8], written: usize, durable: usize) -> Vec<Vec<u8>> {
+    let mut out = vec![data[..durable].to_vec(), data[..written].to_vec()];
+    if written > durable {
+        out.push(data[..durable + (written - durable) / 2].to_vec());
+        out.push(data[..written - 1].to_vec());
+        let mut zeroed = data[..written].to_vec();
+        zeroed[durable..].fill(0);
+        out.push(zeroed);
+    }
+    out
+}
+
+#[test]
+fn a_modelled_power_loss_never_leaves_the_journal_ahead_of_the_file() {
+    let (packets, av1c) = encode();
+    let model = Arc::new(Mutex::new(Model::default()));
+    let media = ModelSink {
+        model: Arc::clone(&model),
+        journal: false,
+    };
+    let journal = JournalWriter::new(
+        ModelSink {
+            model: Arc::clone(&model),
+            journal: true,
+        },
+        &JournalHeader {
+            session: 1,
+            media: "model.mp4".into(),
+            container: "fmp4".into(),
+        },
+    )
+    .unwrap();
+    // 500 ms fragments: two per 30-frame GOP, the second starting mid-GOP.
+    let writer = Muxer::new(Duration::from_millis(500))
+        .open(
+            Container::FMp4,
+            vec![TrackConfig::Video(track(av1c))],
+            Box::new(media),
+        )
+        .unwrap();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    for packet in packets {
+        tx.send(packet).unwrap();
+    }
+    drop(tx);
+    let (_canceller, token) = cancellation_pair();
+    let report = run_mux_loop(
+        writer,
+        0,
+        &rx,
+        Durability {
+            policy: SyncPolicy::EveryCheckpoint,
+            journal: Some(Box::new(journal)),
+        },
+        &token,
+    );
+    println!("{report:?}");
+    assert_eq!(
+        report.durability.checkpoints, 5,
+        "init segment and 4 fragments"
+    );
+
+    let model = model.lock().unwrap();
+    let (media, journal) = (&model.media.written, &model.journal.written);
+    let mut cases = 0;
+    let mut recovered_samples = Vec::new();
+    for &[media_written, media_durable, journal_written, journal_durable] in &model.points {
+        for journal_bytes in survivors(journal, journal_written, journal_durable) {
+            let Ok(state) = read_journal(&journal_bytes) else {
+                // Only before the header was synced, which is before the
+                // recording wrote anything.
+                assert_eq!((journal_durable, media_written), (0, 0));
+                continue;
+            };
+            let Some(checkpoint) = state.last_durable_checkpoint else {
+                continue;
+            };
+            let claimed = usize::try_from(checkpoint.committed.bytes_written).unwrap();
+            // The invariant: a durable record never claims more than the
+            // recording holds on stable storage.
+            assert!(
+                claimed <= media_durable,
+                "journal claims {claimed} bytes, {media_durable} durable"
+            );
+            if let Some(finalized) = state.finalized.filter(|f| f.durable) {
+                assert!(
+                    usize::try_from(finalized.committed.bytes_written).unwrap() <= media_durable
+                );
+            }
+            for media_bytes in survivors(media, media_written, media_durable) {
+                cases += 1;
+                // Whatever survived, the claimed prefix is whole fragments
+                // holding exactly the journaled samples.
+                let prefix = scan_fragmented_mp4(&media_bytes[..claimed]).unwrap();
+                assert_eq!(prefix.readable_len, checkpoint.committed.bytes_written);
+                assert_eq!(prefix.fragments, checkpoint.committed.fragments);
+                assert_eq!(prefix.samples, checkpoint.committed.samples);
+                assert_eq!(prefix.duration, Some(checkpoint.committed.duration));
+                let whole = scan_fragmented_mp4(&media_bytes).unwrap();
+                assert!(whole.readable_len >= checkpoint.committed.bytes_written);
+                recovered_samples.push(prefix.samples);
+            }
+        }
+    }
+    recovered_samples.sort_unstable();
+    recovered_samples.dedup();
+    println!(
+        "{} crash points, {cases} surviving states checked; recoverable sample counts {recovered_samples:?}",
+        model.points.len()
+    );
+    assert_eq!(recovered_samples, vec![0, 15, 30, 45, 60]);
 }

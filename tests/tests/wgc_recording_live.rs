@@ -1,6 +1,7 @@
 //! Live recording of the primary display on Windows (ADR-0008, ADR-0011,
-//! ADR-0012): Windows.Graphics.Capture → canvas (pacing and CPU conversion)
-//! → rav1e → fragmented MP4.
+//! ADR-0012, ADR-0013): Windows.Graphics.Capture → canvas (pacing and CPU
+//! conversion) → rav1e → fragmented MP4, synced and journaled at every
+//! fragment.
 //!
 //! Needs an interactive Windows desktop session, so it is ignored by
 //! default. The CPU converter and the encoder must run optimized for the
@@ -15,6 +16,7 @@
 
 #![cfg(windows)]
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -27,11 +29,13 @@ use openrecord_application::ports::encoding::{
     BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
 };
-use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::muxing::{Container, MuxSummary};
 use openrecord_application::services::canvas_loop::CanvasLoopExit;
 use openrecord_application::services::encode_loop::EncodeLoopExit;
-use openrecord_application::services::mux_loop::MuxLoopExit;
-use openrecord_application::services::recording::{Recording, RecordingPlan, DEFAULT_REPEAT_AFTER};
+use openrecord_application::services::mux_loop::{DurabilityStats, MuxLoopExit, SyncPolicy};
+use openrecord_application::services::recording::{
+    Recording, RecordingOutput, RecordingPlan, DEFAULT_REPEAT_AFTER,
+};
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_compositor::CpuConverter;
 use openrecord_domain::ids::RecordingSessionId;
@@ -39,6 +43,9 @@ use openrecord_domain::recording::RecordingState;
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, SystemMediaClock};
 use openrecord_muxing::{scan_fragmented_mp4, Muxer};
+use openrecord_recovery::{
+    create_durable_file, create_journal_file, journal_path_for, read_journal, JournalHeader,
+};
 
 const CANVAS: (u32, u32) = (640, 360);
 const RECORD_FOR: Duration = Duration::from_secs(5);
@@ -80,10 +87,34 @@ fn plan(source: VideoCaptureSourceDescriptor) -> RecordingPlan {
             latency: LatencyMode::LowLatency,
         },
         repeat_after: Some(DEFAULT_REPEAT_AFTER),
+        sync_policy: SyncPolicy::EveryCheckpoint,
         container: Container::FMp4,
         packet_queue_capacity: 64,
         drain_timeout: Duration::from_secs(30),
     }
+}
+
+/// Every fragment was synced, then journaled; the clean stop is final.
+fn check_durability(path: &Path, durability: &DurabilityStats, summary: &MuxSummary) {
+    let journal = read_journal(&std::fs::read(journal_path_for(path)).unwrap()).unwrap();
+    let finalized = journal.finalized.expect("a final journal record");
+    assert!(finalized.durable);
+    assert_eq!(finalized.committed, *summary);
+    assert_eq!(journal.trailing_bytes, 0);
+    assert_eq!(durability.syncs, durability.checkpoints);
+    assert_eq!(durability.journal_records, durability.checkpoints + 1);
+    let mean = |total: Duration, count: u64| total / u32::try_from(count.max(1)).unwrap();
+    println!(
+        "durability: {} checkpoints, {} syncs (mean {:?}, max {:?}), {} journal records \
+         (mean {:?}, max {:?})",
+        durability.checkpoints,
+        durability.syncs,
+        mean(durability.sync_total, durability.syncs),
+        durability.sync_max,
+        durability.journal_records,
+        mean(durability.journal_total, durability.journal_records),
+        durability.journal_max,
+    );
 }
 
 #[test]
@@ -102,7 +133,18 @@ fn records_the_primary_display_into_a_fragmented_mp4() {
     );
 
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("wgc_recording_live.mp4");
-    let file = std::fs::File::create(&path).expect("create output");
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(journal_path_for(&path));
+    let file = create_durable_file(&path).expect("create output");
+    let journal = create_journal_file(
+        &path,
+        &JournalHeader {
+            session: 1,
+            media: "wgc_recording_live.mp4".into(),
+            container: "fmp4".into(),
+        },
+    )
+    .expect("create journal");
     let recording = block_on(Recording::start(
         plan(primary),
         clock,
@@ -110,7 +152,10 @@ fn records_the_primary_display_into_a_fragmented_mp4() {
         &Rav1eBackend,
         Box::new(CpuConverter::new(canvas()).unwrap()),
         &Muxer::default(),
-        Box::new(file),
+        RecordingOutput {
+            sink: Box::new(file),
+            journal: Some(Box::new(journal)),
+        },
     ))
     .expect("recording starts");
     std::thread::sleep(RECORD_FOR);
@@ -148,6 +193,8 @@ fn records_the_primary_display_into_a_fragmented_mp4() {
     assert_eq!(scan.fragments, summary.fragments);
     assert_eq!(scan.samples, summary.samples);
     assert_eq!(scan.duration, Some(summary.duration));
+
+    check_durability(&path, &report.mux.durability, &summary);
 
     let seconds = report.recorded.as_secs_f64();
     let per_second = |count: u64| f64::from(u32::try_from(count).unwrap()) / seconds;

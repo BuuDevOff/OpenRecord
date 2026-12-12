@@ -24,14 +24,17 @@ use crate::ports::capture::{
     CaptureError, CaptureEvent, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
     VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
-use crate::ports::compositor::FrameConverter;
+use crate::ports::compositor::{CanvasFormat, FrameConverter};
 use crate::ports::encoding::{BackendId, EncoderError, EncodingPort, VideoEncoderConfig};
 use crate::ports::muxing::{
     Container, MuxError, MuxSink, MuxingPort, TrackConfig, VideoTrackConfig,
 };
+use crate::ports::recovery::RecoveryJournal;
 use crate::services::canvas_loop::{CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig};
 use crate::services::encode_loop::{spawn_encode_loop, EncodeLoopExit, EncodeLoopReport};
-use crate::services::mux_loop::{spawn_mux_loop, MuxLoopExit, MuxLoopReport};
+use crate::services::mux_loop::{
+    spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
+};
 
 /// Timescale of recorded video tracks: the customary 90 kHz, which
 /// represents capture timestamps to about 11 µs.
@@ -75,11 +78,62 @@ pub struct RecordingPlan {
     pub repeat_after: Option<Duration>,
     /// Container to write.
     pub container: Container,
+    /// When written fragments are pushed to stable storage (ADR-0013).
+    pub sync_policy: SyncPolicy,
     /// Capacity of the queue between the encoder and the muxer.
     pub packet_queue_capacity: usize,
     /// How long [`Recording::stop`] waits for the pipeline to drain before
     /// cancelling it.
     pub drain_timeout: Duration,
+}
+
+impl RecordingPlan {
+    /// Check that the plan is consistent with the converter's `canvas`.
+    fn validate(&self, canvas: &CanvasFormat) -> Result<(), RecordingError> {
+        let encoder = &self.encoder;
+        if (canvas.width, canvas.height) != (encoder.width, encoder.height)
+            || canvas.pixel_format != encoder.input_pixel_format
+            || canvas.color_space != encoder.color_space
+        {
+            return Err(RecordingError::InvalidPlan(format!(
+                "canvas {}x{} {:?} does not match encoder input {}x{} {:?}",
+                canvas.width,
+                canvas.height,
+                canvas.pixel_format,
+                encoder.width,
+                encoder.height,
+                encoder.input_pixel_format
+            )));
+        }
+        if self.packet_queue_capacity == 0 {
+            return Err(RecordingError::InvalidPlan(
+                "packet queue capacity must be at least 1".into(),
+            ));
+        }
+        if !encoder.frame_rate.is_valid() {
+            return Err(RecordingError::InvalidPlan(
+                "the canvas frame rate is not valid".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Where a recording is written.
+pub struct RecordingOutput {
+    /// The container's byte sink, usually a new file.
+    pub sink: MuxSink,
+    /// Where checkpoints are recorded for recovery, usually a journal file
+    /// next to the recording (ADR-0013).
+    pub journal: Option<Box<dyn RecoveryJournal>>,
+}
+
+impl std::fmt::Debug for RecordingOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecordingOutput")
+            .field("journal", &self.journal)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Errors of the recording use case.
@@ -142,7 +196,7 @@ pub struct Recording {
 impl Recording {
     /// Open every stage of `plan`, start the pipeline threads, then start
     /// capturing. Frames are converted by `converter` onto its canvas and
-    /// the container is written into `sink`.
+    /// the container is written into `output`.
     #[allow(clippy::too_many_arguments)]
     pub async fn start(
         plan: RecordingPlan,
@@ -151,34 +205,9 @@ impl Recording {
         encoding_port: &dyn EncodingPort,
         converter: Box<dyn FrameConverter>,
         muxing_port: &dyn MuxingPort,
-        sink: MuxSink,
+        output: RecordingOutput,
     ) -> Result<Self, RecordingError> {
-        let canvas = converter.canvas();
-        let encoder = &plan.encoder;
-        if (canvas.width, canvas.height) != (encoder.width, encoder.height)
-            || canvas.pixel_format != encoder.input_pixel_format
-            || canvas.color_space != encoder.color_space
-        {
-            return Err(RecordingError::InvalidPlan(format!(
-                "canvas {}x{} {:?} does not match encoder input {}x{} {:?}",
-                canvas.width,
-                canvas.height,
-                canvas.pixel_format,
-                encoder.width,
-                encoder.height,
-                encoder.input_pixel_format
-            )));
-        }
-        if plan.packet_queue_capacity == 0 {
-            return Err(RecordingError::InvalidPlan(
-                "packet queue capacity must be at least 1".into(),
-            ));
-        }
-        if !plan.encoder.frame_rate.is_valid() {
-            return Err(RecordingError::InvalidPlan(
-                "the canvas frame rate is not valid".into(),
-            ));
-        }
+        plan.validate(&converter.canvas())?;
 
         let mut session = RecordingSession::new(plan.id, plan.title.clone());
         session.apply(RecordingCommand::Start, clock.now())?;
@@ -195,6 +224,7 @@ impl Recording {
             codec_config: encoder.codec_config(),
             color_space: plan.encoder.color_space,
         };
+        let RecordingOutput { sink, journal } = output;
         let writer = muxing_port.open(plan.container, vec![TrackConfig::Video(track)], sink)?;
         let VideoCaptureOpenResult {
             session: mut capture,
@@ -229,8 +259,12 @@ impl Recording {
             token.clone(),
         )
         .map_err(thread_error)?;
-        let mux =
-            spawn_mux_loop("openrecord-mux", writer, 0, packets_rx, token).map_err(thread_error)?;
+        let durability = Durability {
+            policy: plan.sync_policy,
+            journal,
+        };
+        let mux = spawn_mux_loop("openrecord-mux", writer, 0, packets_rx, durability, token)
+            .map_err(thread_error)?;
 
         if let Err(error) = capture.start() {
             canceller.cancel();

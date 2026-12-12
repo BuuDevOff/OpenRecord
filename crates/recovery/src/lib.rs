@@ -1,11 +1,12 @@
 //! Open Record — Smart Recovery.
 //!
+//! Implemented: the recovery journal (ADR-0013), written next to each
+//! recording and read back after a crash.
+//!
 //! Planned capabilities:
 //!
-//! - Crash-resistant segmented or fragmented recording with keyframe
-//!   alignment.
-//! - Durable recovery journal with configurable 15-second encoded packet
-//!   buffer and explicit memory cap.
+//! - Configurable 15-second encoded packet buffer with an explicit memory
+//!   cap.
 //! - Disk-space monitoring and preallocated emergency reserve.
 //! - Startup recovery scanner, repair/remux to a separate output, and a
 //!   user-facing recovery report.
@@ -15,6 +16,14 @@
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+
+mod journal;
+
+pub use journal::{
+    crc32, create_durable_file, create_journal_file, journal_path_for, read_journal,
+    JournalCheckpoint, JournalHeader, JournalReadError, JournalState, JournalWriter,
+    JOURNAL_EXTENSION, JOURNAL_VERSION,
+};
 
 /// Placeholder for the recovery service.
 #[derive(Debug, Default)]

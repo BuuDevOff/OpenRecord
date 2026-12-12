@@ -13,6 +13,8 @@ publish.workspace = true
 openrecord-application.workspace = true
 openrecord-media-core.workspace = true
 async-trait.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tracing.workspace = true
 
 [lints]
