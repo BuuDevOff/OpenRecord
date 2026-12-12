@@ -7,7 +7,7 @@
 use thiserror::Error;
 
 /// Errors raised by the domain layer.
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DomainError {
     /// The referenced entity does not exist.
     #[error("entity not found: {0}")]
