@@ -103,6 +103,8 @@ pub struct Content {
 pub enum JournalFinding {
     /// The recording has no journal.
     Missing,
+    /// The journal exists but was not read: the recording is in progress.
+    NotRead,
     /// The journal was read and used.
     Valid {
         /// It ends with the record of a clean stop.
