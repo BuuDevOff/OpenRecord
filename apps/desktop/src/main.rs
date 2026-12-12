@@ -20,7 +20,7 @@ use std::sync::Arc;
 use openrecord_platform::SystemResourceMonitor;
 use openrecord_storage::paths::DESTINATIONS_FILE;
 use openrecord_storage::{JsonDestinationRepository, OsCredentialStore};
-use openrecord_ui::UiServices;
+use openrecord_ui::{Persistence, UiServices};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -81,6 +81,7 @@ fn with_persistent_destinations(services: UiServices) -> UiServices {
             UiServices {
                 destinations: Arc::new(repository),
                 credentials: Arc::new(credentials),
+                persistence: Persistence::Saved,
                 ..services
             }
         }

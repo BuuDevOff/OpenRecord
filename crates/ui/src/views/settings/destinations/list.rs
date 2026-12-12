@@ -11,7 +11,7 @@ use openrecord_domain::stream::Destination;
 
 use super::catalog::{find_in, UNKNOWN_PLATFORM};
 use super::form::{automatic_endpoint, protocol_label};
-use super::{services, Flow, NO_STORAGE, PERSISTENCE_NOTE};
+use super::{current_persistence_note, services, Flow, NO_STORAGE};
 use crate::components::{button, glass_panel, platform_badge, section_header, toggle, ButtonKind};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -96,7 +96,7 @@ impl SettingsView {
         } else {
             page.child(header_with_action(header, self.add_button(palette, cx)))
         };
-        page = page.child(note(PERSISTENCE_NOTE, palette));
+        page = page.child(note(current_persistence_note(cx), palette));
         if let Some(notice) = &self.destinations.notice {
             page = page.child(error_note("destinations-notice", notice.clone(), palette));
         }

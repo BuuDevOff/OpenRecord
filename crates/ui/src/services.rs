@@ -15,6 +15,18 @@ use openrecord_application::ports::destinations::{CredentialStore, DestinationRe
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 
+/// Where [`UiServices::destinations`] and [`UiServices::credentials`]
+/// keep what they are given, as the composition root wired them. The
+/// pages say it to the user, so it must match the adapters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Persistence {
+    /// Kept in memory, and lost when Open Record closes.
+    Memory,
+    /// The list is saved in the per-user settings folder, and the keys in
+    /// the operating system's credential store.
+    Saved,
+}
+
 /// Ports the views call.
 #[derive(Clone)]
 pub struct UiServices {
@@ -22,6 +34,8 @@ pub struct UiServices {
     pub destinations: Arc<dyn DestinationRepository>,
     /// Stream keys and tokens.
     pub credentials: Arc<dyn CredentialStore>,
+    /// Where the two ports above keep their data.
+    pub persistence: Persistence,
     /// CPU, memory and GPU measurements.
     pub resources: Arc<dyn ResourceMonitor>,
     /// The virtual camera.
@@ -36,6 +50,7 @@ impl UiServices {
         Self {
             destinations: Arc::new(InMemoryDestinationRepository::default()),
             credentials: Arc::new(InMemoryCredentialStore::default()),
+            persistence: Persistence::Memory,
             resources: Arc::new(UnavailableResourceMonitor),
             virtual_camera: Arc::new(UnavailableVirtualCamera::new(
                 "The virtual camera is not available in this build yet.",

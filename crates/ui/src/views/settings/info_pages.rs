@@ -5,7 +5,6 @@
 
 use gpui::{div, prelude::*, Div};
 
-use super::destinations::PERSISTENCE_NOTE;
 use super::page::{column, fact_list, page_header};
 use super::SettingsCategory;
 use crate::theme::Palette;
@@ -40,7 +39,7 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
             now: &[
                 "Open Record is available in English only for now.",
                 "Theme, window opacity, blur, ambient light and glow are in the Display tab.",
-                "Nothing you change in this build is kept after Open Record closes.",
+                "Display settings return to their defaults when Open Record closes.",
             ],
             later: &["Language and startup behaviour."],
         },
@@ -73,6 +72,9 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
         SettingsCategory::Hotkeys => InfoPage {
             now: if cfg!(target_os = "macos") {
                 &[
+                    "Production: Command+Shift+C shows or hides the chat, Command+Shift+P the \
+                     performance panel, and Command+Shift+M collapses or expands the mixer; \
+                     Escape closes an open panel.",
                     TEXT_KEYS_MAC,
                     "Stream key fields never copy or cut their value.",
                     "Sliders in the Display tab, once clicked: Left and Down lower the value \
@@ -85,6 +87,9 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
                 ]
             } else {
                 &[
+                    "Production: Ctrl+Shift+C shows or hides the chat, Ctrl+Shift+P the \
+                     performance panel, and Ctrl+Shift+M collapses or expands the mixer; \
+                     Escape closes an open panel.",
                     TEXT_KEYS,
                     "Stream key fields never copy or cut their value.",
                     "Sliders in the Display tab, once clicked: Left and Down lower the value \
@@ -110,7 +115,6 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
             now: &[
                 "This build collects no telemetry, and Open Record's own code opens no \
                  network connection.",
-                PERSISTENCE_NOTE,
                 "Stream keys stay hidden until you press Show, and are never copied to the \
                  clipboard.",
             ],
@@ -124,15 +128,34 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
     Some(page)
 }
 
+/// What is true now on the page of `category`: its fixed facts, and on
+/// the Privacy page where destinations are kept (`persistence_note`, from
+/// the services the composition root wired).
+fn facts_now(category: SettingsCategory, persistence_note: &'static str) -> Vec<&'static str> {
+    let mut now = info(category).map_or_else(Vec::new, |page| page.now.to_vec());
+    if category == SettingsCategory::Privacy {
+        now.insert(1, persistence_note);
+    }
+    now
+}
+
 /// The page of `category`: its title, then what is true now and what
 /// will come. Empty for the pages that have their own view.
-pub(super) fn render(category: SettingsCategory, palette: &Palette) -> Div {
+pub(super) fn render(
+    category: SettingsCategory,
+    persistence_note: &'static str,
+    palette: &Palette,
+) -> Div {
     let Some(page) = info(category) else {
         return div();
     };
     column()
         .child(page_header(category.label(), category.summary(), palette))
-        .child(fact_list("In this build", page.now, palette))
+        .child(fact_list(
+            "In this build",
+            &facts_now(category, persistence_note),
+            palette,
+        ))
         .child(fact_list("Coming later", page.later, palette))
 }
 
@@ -159,6 +182,21 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_privacy_page_says_where_destinations_are_kept() {
+        use crate::services::Persistence;
+        use crate::views::settings::destinations::persistence_note;
+
+        for persistence in [Persistence::Memory, Persistence::Saved] {
+            let note = persistence_note(persistence);
+            let privacy = facts_now(SettingsCategory::Privacy, note);
+            assert_eq!(privacy.iter().filter(|fact| **fact == note).count(), 1);
+            assert!(!facts_now(SettingsCategory::General, note).contains(&note));
+        }
+        assert!(persistence_note(Persistence::Memory).contains("lost when Open Record closes"));
+        assert!(!persistence_note(Persistence::Saved).contains("lost"));
     }
 
     #[test]

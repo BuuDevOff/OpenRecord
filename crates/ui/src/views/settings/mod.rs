@@ -130,7 +130,12 @@ impl Render for SettingsView {
         let page = match self.category {
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
-            category => info_pages::render(category, &palette).into_any_element(),
+            category => info_pages::render(
+                category,
+                destinations::current_persistence_note(cx),
+                &palette,
+            )
+            .into_any_element(),
         };
         // The scroller clips, so it reaches out by the room a focus ring
         // takes and pads its content back into place: a control at its

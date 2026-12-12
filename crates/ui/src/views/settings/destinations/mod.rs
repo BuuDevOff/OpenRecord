@@ -31,13 +31,28 @@ use self::form::{key_label, FormMode, FormModel, Valid, URL_MAX_LEN};
 use self::store::{IdMinter, Ports};
 use super::SettingsView;
 use crate::components::{FieldState, TextInput, TextInputEvent};
-use crate::services::UiServices;
+use crate::services::{Persistence, UiServices};
 
-/// Where destinations are kept, said on the page and on the Privacy page.
-/// The composition root wires the in-memory adapters
-/// (`UiServices::in_memory`); this must change when real storage lands.
-pub(super) const PERSISTENCE_NOTE: &str = "In this build, destinations and stream keys are \
-     kept in memory and are lost when Open Record closes.";
+/// Where destinations are kept, said on the page and on the Privacy page:
+/// what the composition root wired ([`UiServices::persistence`]).
+pub(super) fn persistence_note(persistence: Persistence) -> &'static str {
+    match persistence {
+        Persistence::Memory => {
+            "In this session, destinations and stream keys are kept in memory and are lost \
+             when Open Record closes."
+        }
+        Persistence::Saved => {
+            "Destinations are saved in your Open Record settings folder, and stream keys in \
+             the operating system's credential store."
+        }
+    }
+}
+
+/// [`persistence_note`] for the services in `cx`, or the in-memory one
+/// when there are none.
+pub(super) fn current_persistence_note(cx: &App) -> &'static str {
+    persistence_note(services(cx).map_or(Persistence::Memory, |s| s.persistence))
+}
 
 /// Longest text each form field accepts, in bytes: twice its validation
 /// limit (for the channel, a limit in characters of up to 4 bytes). A
