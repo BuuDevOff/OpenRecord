@@ -84,5 +84,11 @@ jobs:
       - name: cargo clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # Layer rules of ADR-0002 / ADR-0004. Dependency metadata does not
+      # depend on the host OS, so one runner is enough.
+      - name: Architecture boundaries
+        if: runner.os == 'Linux'
+        run: cargo run -p xtask --locked -- check-architecture
+
       - name: cargo test
         run: cargo test --workspace --no-fail-fast
