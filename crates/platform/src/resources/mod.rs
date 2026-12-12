@@ -1,13 +1,129 @@
-//! CPU, memory and GPU measurements (`TASK.md` section 13, ADR-0015).
+//! CPU, memory and GPU measurements: the platform implementation of
+//! [`ResourceMonitor`] (`TASK.md` section 13, ADR-0015).
 //!
-//! Only the platform-independent arithmetic exists so far, checked by its
-//! unit tests; the OS backends that use it follow.
+//! On Windows:
+//!
+//! - process CPU: `GetProcessTimes` ÷ (elapsed × logical CPUs);
+//! - system CPU: `GetSystemTimes` (one processor group only);
+//! - process memory: `PrivateUsage` (commit charge);
+//! - system memory: total − available physical, and installed (SMBIOS);
+//! - GPU busy %: PDH `GPU Engine` counters;
+//! - process VRAM: DXGI local usage, discrete adapters known to PDH.
+//!
+//! Other operating systems report nothing yet.
+//!
+//! A Windows sample reads the PDH GPU counters of every process and takes
+//! milliseconds; the first one also creates the PDH query and the DXGI
+//! factory and takes far longer (ADR-0015 has the measurements). Callers
+//! therefore sample from a background thread, never from the UI thread.
 
-#[cfg(test)]
+#[cfg(any(windows, test))]
 mod cpu;
-#[cfg(test)]
+#[cfg(any(windows, test))]
 mod gpu_engines;
-#[cfg(test)]
+#[cfg(any(windows, test))]
 mod memory;
 #[cfg(test)]
 mod procfs;
+
+#[cfg(not(windows))]
+mod unsupported;
+#[cfg(windows)]
+mod windows;
+
+use std::fmt;
+use std::sync::{Mutex, PoisonError};
+
+use openrecord_application::ports::resources::{ResourceMonitor, ResourceSnapshot};
+
+#[cfg(not(windows))]
+use self::unsupported::Backend;
+#[cfg(windows)]
+use self::windows::Backend;
+
+/// Measures this process and the machine with the operating system's own
+/// counters. See the module documentation for the source of each field.
+///
+/// Creating one is cheap and cannot fail; OS objects are set up on the
+/// first [`sample`](ResourceMonitor::sample). Every field the OS cannot
+/// provide is `None`.
+pub struct SystemResourceMonitor {
+    backend: Mutex<Backend>,
+}
+
+impl SystemResourceMonitor {
+    /// A monitor for this process.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            backend: Mutex::new(Backend::new()),
+        }
+    }
+}
+
+impl Default for SystemResourceMonitor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl fmt::Debug for SystemResourceMonitor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SystemResourceMonitor")
+            .finish_non_exhaustive()
+    }
+}
+
+impl ResourceMonitor for SystemResourceMonitor {
+    fn sample(&self) -> ResourceSnapshot {
+        // The state is only counters and handles: after a panic in another
+        // sample it is still usable, at worst for one odd reading.
+        let mut backend = self.backend.lock().unwrap_or_else(PoisonError::into_inner);
+        backend.sample()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monitor_is_send_and_sync() {
+        fn assert_send_sync<T: Send + Sync>() {}
+        assert_send_sync::<SystemResourceMonitor>();
+    }
+
+    #[test]
+    fn debug_shows_no_state() {
+        let monitor = SystemResourceMonitor::new();
+        assert_eq!(format!("{monitor:?}"), "SystemResourceMonitor { .. }");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn samples_report_memory_and_values_in_range() {
+        let monitor = SystemResourceMonitor::default();
+        let first = monitor.sample();
+        assert_eq!(first.process_cpu_percent, None);
+        assert_eq!(first.system_cpu_percent, None);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let second = monitor.sample();
+        assert!(second.process_memory_bytes.is_some_and(|bytes| bytes > 0));
+        let used = second.system_memory_used_bytes.expect("used memory");
+        if let Some(total) = second.system_memory_total_bytes {
+            assert!(used <= total, "used {used} > total {total}");
+        }
+        for percent in [
+            second.process_cpu_percent,
+            second.system_cpu_percent,
+            second.process_gpu_percent,
+            second.system_gpu_percent,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            assert!((0.0..=100.0).contains(&percent), "{percent}");
+        }
+        assert!(second.process_cpu_percent.is_some());
+    }
+}

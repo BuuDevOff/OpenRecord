@@ -3646,6 +3646,7 @@ dependencies = [
  "async-trait",
  "openrecord-application",
  "tracing",
+ "windows 0.101.0",
 ]
 
 [[package]]

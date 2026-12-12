@@ -1,0 +1,271 @@
+//! Windows resource monitor backend (ADR-0015).
+//!
+//! - **Process CPU**: `GetProcessTimes` kernel + user time over elapsed
+//!   wall-clock time × active logical processors of every group.
+//! - **System CPU**: `GetSystemTimes`, busy = kernel + user − idle (kernel
+//!   time includes idle). `None` on machines with more than one processor
+//!   group, where the function only covers the calling thread's group.
+//!   This is time-based CPU like `\Processor(_Total)\% Processor Time`, not
+//!   Task Manager's frequency-scaled "% Processor Utility".
+//! - **Process memory**: `PrivateUsage` (commit charge).
+//! - **System memory**: used = `ullTotalPhys − ullAvailPhys`; total =
+//!   `GetPhysicallyInstalledSystemMemory`, read once.
+//! - **GPU %**: one PDH query on `\GPU Engine(*)\Utilization Percentage`,
+//!   aggregated as Task Manager does (see `gpu_engines`).
+//! - **Process VRAM**: DXGI `QueryVideoMemoryInfo` local `CurrentUsage`
+//!   on discrete adapters (non-zero non-local budget) that have GPU
+//!   engines in the same sample's PDH collection. The second condition
+//!   drops DXGI aliases of a real GPU, which would count it twice. Without
+//!   PDH the figure is `None`.
+//!
+//! PDH and DXGI are set up lazily on the first sample, on the caller's
+//! thread. A setup failure leaves the GPU fields `None`, is logged once at
+//! debug level and is retried at most every [`SETUP_RETRY`].
+
+mod ffi;
+
+use std::cell::OnceCell;
+use std::time::{Duration, Instant};
+
+use openrecord_application::ports::resources::ResourceSnapshot;
+use tracing::debug;
+
+use super::cpu::{process_share, ratio_step, Previous, Step};
+use super::gpu_engines::{GpuAggregator, GpuBusy};
+use ffi::{DxgiVram, PdhQuery, SystemTimes};
+
+/// Minimum time between two attempts at setting up PDH or DXGI after a
+/// failure.
+const SETUP_RETRY: Duration = Duration::from_secs(30);
+
+/// A lazily created OS object, recreated after failures.
+struct Lazy<T> {
+    what: &'static str,
+    value: Option<T>,
+    retry_at: Option<Instant>,
+    failure_logged: bool,
+}
+
+impl<T> Lazy<T> {
+    const fn new(what: &'static str) -> Self {
+        Self {
+            what,
+            value: None,
+            retry_at: None,
+            failure_logged: false,
+        }
+    }
+
+    /// The object, creating it with `create` if needed and allowed.
+    fn get_or_create(
+        &mut self,
+        now: Instant,
+        create: impl FnOnce() -> Result<T, String>,
+    ) -> Option<&mut T> {
+        if self.value.is_none() {
+            if self.retry_at.is_some_and(|at| now < at) {
+                return None;
+            }
+            match create() {
+                Ok(value) => {
+                    self.value = Some(value);
+                    self.retry_at = None;
+                }
+                Err(error) => {
+                    if !self.failure_logged {
+                        debug!(what = self.what, %error, "resource monitor: setup failed");
+                        self.failure_logged = true;
+                    }
+                    self.retry_at = Some(now + SETUP_RETRY);
+                    return None;
+                }
+            }
+        }
+        self.value.as_mut()
+    }
+
+    /// Drop the object; the next sample creates it again.
+    fn reset(&mut self) {
+        self.value = None;
+        self.retry_at = None;
+    }
+}
+
+/// Process CPU reading: when, and how much CPU time in 100 ns.
+#[derive(Debug, Clone, Copy)]
+struct ProcessCpu {
+    at: Instant,
+    cpu_100ns: u64,
+}
+
+pub(in crate::resources) struct Backend {
+    process_cpu: Previous<ProcessCpu>,
+    system_cpu: Previous<SystemTimes>,
+    /// Read once: installed memory does not change while we run.
+    installed_memory: OnceCell<Option<u64>>,
+    gpu_query: Lazy<PdhQuery>,
+    gpu_aggregator: GpuAggregator,
+    vram: Lazy<DxgiVram>,
+}
+
+impl Backend {
+    /// Cheap: no OS object is created until the first sample.
+    pub(in crate::resources) fn new() -> Self {
+        Self {
+            process_cpu: Previous::default(),
+            system_cpu: Previous::default(),
+            installed_memory: OnceCell::new(),
+            gpu_query: Lazy::new("PDH GPU engine query"),
+            gpu_aggregator: GpuAggregator::new(std::process::id()),
+            vram: Lazy::new("DXGI factory"),
+        }
+    }
+
+    pub(in crate::resources) fn sample(&mut self) -> ResourceSnapshot {
+        let now = Instant::now();
+        let gpu = self.gpu_busy(now);
+        let memory = ffi::memory_status();
+        ResourceSnapshot {
+            process_cpu_percent: self.process_cpu_percent(now),
+            system_cpu_percent: self.system_cpu_percent(),
+            process_memory_bytes: ffi::private_bytes(),
+            system_memory_used_bytes: memory
+                .map(|status| status.total_phys.saturating_sub(status.avail_phys)),
+            system_memory_total_bytes: *self
+                .installed_memory
+                .get_or_init(ffi::installed_memory_bytes),
+            process_gpu_percent: gpu.process,
+            system_gpu_percent: gpu.system,
+            process_gpu_memory_bytes: self.process_vram(now),
+        }
+    }
+
+    fn process_cpu_percent(&mut self, now: Instant) -> Option<f32> {
+        let cpu_100ns = ffi::process_cpu_time_100ns()?;
+        let logical_processors = ffi::active_logical_processors();
+        self.process_cpu
+            .update(ProcessCpu { at: now, cpu_100ns }, |previous, current| {
+                let elapsed = current.at.saturating_duration_since(previous.at);
+                let Ok(elapsed_100ns) = u64::try_from(elapsed.as_nanos() / 100) else {
+                    return Step::Restart;
+                };
+                process_share(
+                    current.cpu_100ns.checked_sub(previous.cpu_100ns),
+                    elapsed_100ns,
+                    logical_processors,
+                )
+            })
+    }
+
+    fn system_cpu_percent(&mut self) -> Option<f32> {
+        if ffi::active_processor_groups() != 1 {
+            return None;
+        }
+        let times = ffi::system_times_100ns()?;
+        self.system_cpu.update(times, |previous, current| {
+            let (Some(idle), Some(kernel), Some(user)) = (
+                current.idle.checked_sub(previous.idle),
+                current.kernel.checked_sub(previous.kernel),
+                current.user.checked_sub(previous.user),
+            ) else {
+                return Step::Restart;
+            };
+            let Some(total) = kernel.checked_add(user) else {
+                return Step::Restart;
+            };
+            ratio_step(Some(total.saturating_sub(idle)), Some(total))
+        })
+    }
+
+    /// Must run after [`Self::gpu_busy`], which records the adapters that
+    /// have GPU engines in this sample's PDH collection. `None` while PDH
+    /// names no adapter (first sample, PDH unavailable), since real GPUs
+    /// cannot then be told from aliases.
+    fn process_vram(&mut self, now: Instant) -> Option<u64> {
+        let aggregator = &self.gpu_aggregator;
+        let vram = self.vram.get_or_create(now, || {
+            DxgiVram::new().map_err(|error| format!("CreateDXGIFactory1: {error}"))
+        })?;
+        if !aggregator.knows_adapters() {
+            return None;
+        }
+        vram.process_usage_bytes(|luid| aggregator.has_adapter(luid))
+    }
+
+    fn gpu_busy(&mut self, now: Instant) -> GpuBusy {
+        // Without a collection this sample, no adapter is known either.
+        self.gpu_aggregator.clear();
+        let Some(query) = self.gpu_query.get_or_create(now, || {
+            PdhQuery::open_gpu_engine_utilization()
+                .map_err(|status| format!("PDH status 0x{status:08X}"))
+        }) else {
+            return GpuBusy::default();
+        };
+        if let Err(status) = query.collect() {
+            // For example after a GPU reset: rebuild on the next sample.
+            debug!(
+                status = format_args!("0x{status:08X}"),
+                "resource monitor: PDH collection failed; rebuilding the query"
+            );
+            self.gpu_query.reset();
+            return GpuBusy::default();
+        }
+        let aggregator = &mut self.gpu_aggregator;
+        // Formatting may fail after the first collection (a rate counter
+        // needs two); that is not a reason to rebuild.
+        match query.for_each_item(|name, value| aggregator.add(name, value)) {
+            Ok(()) => aggregator.finish(),
+            Err(_) => GpuBusy::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_retries_only_after_the_delay() {
+        let mut lazy: Lazy<u32> = Lazy::new("test");
+        let start = Instant::now();
+        let attempts = std::cell::Cell::new(0);
+        let failing = || {
+            attempts.set(attempts.get() + 1);
+            Err::<u32, _>("no".to_owned())
+        };
+        assert!(lazy.get_or_create(start, failing).is_none());
+        assert!(lazy
+            .get_or_create(start + Duration::from_secs(1), failing)
+            .is_none());
+        assert_eq!(attempts.get(), 1);
+        assert!(lazy.get_or_create(start + SETUP_RETRY, failing).is_none());
+        assert_eq!(attempts.get(), 2);
+        let created = lazy.get_or_create(start + SETUP_RETRY * 3, || Ok(7));
+        assert_eq!(created.copied(), Some(7));
+        lazy.reset();
+        assert!(lazy.value.is_none());
+        assert_eq!(lazy.get_or_create(start, || Ok(8)).copied(), Some(8));
+    }
+
+    #[test]
+    fn first_sample_has_no_rates_and_second_has_cpu() {
+        let mut backend = Backend::new();
+        let first = backend.sample();
+        assert_eq!(first.process_cpu_percent, None);
+        assert_eq!(first.system_cpu_percent, None);
+        assert_eq!(first.process_gpu_percent, None);
+        assert_eq!(first.system_gpu_percent, None);
+        assert!(first.process_memory_bytes.is_some());
+        assert!(first.system_memory_used_bytes.is_some());
+        std::thread::sleep(Duration::from_millis(100));
+        let second = backend.sample();
+        assert!(second
+            .process_cpu_percent
+            .is_some_and(|value| (0.0..=100.0).contains(&value)));
+        if ffi::active_processor_groups() == 1 {
+            assert!(second
+                .system_cpu_percent
+                .is_some_and(|value| (0.0..=100.0).contains(&value)));
+        }
+    }
+}
