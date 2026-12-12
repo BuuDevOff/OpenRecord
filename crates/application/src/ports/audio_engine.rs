@@ -269,6 +269,36 @@ pub struct SourceMetrics {
     pub reopens: u64,
     /// Open attempts that failed.
     pub open_failures: u64,
+    /// Drift correction of the current stream (ADR-0020).
+    pub sync: SourceSyncMetrics,
+}
+
+/// How a source is kept on the media clock (ADR-0020).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SourceSyncMetrics {
+    /// Whether the read rate of the current stream follows the media
+    /// clock. When it does not (drift correction off and a 48 kHz
+    /// device), the source is read at its nominal rate.
+    pub corrected: bool,
+    /// Estimated drift of the device clock against the media clock, in
+    /// parts per million (positive: the device runs fast). `None` until
+    /// about one second of timestamps has been seen.
+    pub drift_ppm: Option<f64>,
+    /// Read rate applied at the last block, relative to the nominal rate,
+    /// in parts per million.
+    pub correction_ppm: f64,
+    /// Phase error at the last block, in microseconds: how far the audio
+    /// rendered lags the capture time its pts claims (negative: ahead).
+    pub phase_error_us: f64,
+    /// RMS distance of the averaged device timestamps from the fitted
+    /// clock line, in microseconds.
+    pub fit_residual_us: Option<f64>,
+    /// Blocks rendered with the read rate at its ±0.5 % limit.
+    pub clamped_blocks: u64,
+    /// Device timestamps left out as outliers.
+    pub timing_outliers: u64,
+    /// Restarts of the clock estimation window (device timeline moved).
+    pub estimator_restarts: u64,
 }
 
 /// Counters of the mixer thread.

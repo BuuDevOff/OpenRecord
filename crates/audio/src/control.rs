@@ -450,6 +450,7 @@ impl ControlCore {
         );
         for (key, entry) in &self.sources {
             let c = &entry.counters;
+            let sync = c.sync.snapshot();
             debug!(
                 source = key.0,
                 packets = read(&c.packets),
@@ -459,6 +460,9 @@ impl ControlCore {
                 gaps = read(&c.gap_frames),
                 discontinuities = read(&c.discontinuities),
                 resyncs = read(&c.resyncs),
+                drift_ppm = sync.drift_ppm.unwrap_or(f64::NAN),
+                phase_error_us = sync.phase_error_us,
+                clamped_blocks = sync.clamped_blocks,
                 "audio source"
             );
         }
@@ -553,6 +557,7 @@ impl ControlCore {
                     resyncs: read(&c.resyncs),
                     reopens: entry.reopens,
                     open_failures: entry.open_failures,
+                    sync: c.sync.snapshot(),
                 }
             })
             .collect();

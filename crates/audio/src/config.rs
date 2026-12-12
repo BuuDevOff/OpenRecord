@@ -51,9 +51,16 @@ pub struct AudioEngineConfig {
     pub max_taps: usize,
     /// Resampler settings for sources not at 48 kHz.
     pub resampler: ResamplerQuality,
-    /// Run 48 kHz sources through the resampler too, instead of the
-    /// exact passthrough. Drift correction will need it (ADR-0020).
+    /// Run 48 kHz sources through the resampler even when drift
+    /// correction is off, instead of the exact passthrough.
     pub always_resample: bool,
+    /// Steer every source's read rate so its audio follows the media
+    /// clock (ADR-0020). On by default. Every source then goes through
+    /// the resampler, 48 kHz ones included; off, 48 kHz sources pass
+    /// through bit-exact and every source is read at its nominal rate,
+    /// so a device whose clock drifts slowly leaves the timeline until a
+    /// gap or a re-anchor.
+    pub drift_correction: bool,
     /// How often the control thread wakes up without a device event.
     pub control_period: Duration,
     /// How often the tap pump moves blocks to the tap channels.
@@ -69,6 +76,7 @@ impl Default for AudioEngineConfig {
             max_taps: 16,
             resampler: ResamplerQuality::default(),
             always_resample: false,
+            drift_correction: true,
             control_period: Duration::from_millis(50),
             tap_period: Duration::from_millis(5),
             log_period: Duration::from_secs(10),

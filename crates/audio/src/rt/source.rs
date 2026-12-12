@@ -1,17 +1,29 @@
 //! Mixer-thread side of a source: aligns device packets on the block
-//! timeline, converts them to the mix layout and rate, applies the gain.
+//! timeline, keeps them on the media clock, converts them to the mix
+//! layout and rate, applies the gain.
 //!
 //! # Timeline
 //!
 //! Block `k` covers capture times `[pts_k, pts_k + 10 ms)` on the media
-//! clock. A source *anchors* by finding the device frame whose capture
-//! time is the block start plus the resampler delay: older frames are
-//! skipped, and when the first available frame is later, silence is
-//! inserted in front of it. After anchoring, frames are consumed in
-//! device order at the nominal rate; a device position jump inserts that
-//! many frames of silence (up to 100 ms, beyond that the source
-//! re-anchors). Drift correction steers the ratio later (ADR-0020); for
-//! now the ratio is nominal.
+//! clock. A source *anchors* by finding the device frame captured at the
+//! block start, and placing it so the resampler outputs it as the
+//! block's first sample: older frames are skipped, and when the first
+//! available frame is later, silence is inserted in front of it. After
+//! anchoring, frames are consumed in device order; a device position
+//! jump inserts that many frames of silence (up to 100 ms, beyond that
+//! the source re-anchors).
+//!
+//! # Drift correction (ADR-0020)
+//!
+//! Every packet mark feeds a [`DriftEstimator`], which fits the device's
+//! real rate and timeline on the media clock. Before each block the
+//! source compares the device position the estimator says was captured
+//! at the block's pts with the position the resampler will actually
+//! output there, and a [`PhaseController`] steers the read rate to close
+//! the gap. Errors beyond 20 ms are not steered: the source re-anchors at
+//! once (a hard resync). Until the estimator has a fit, the reference is
+//! extrapolated from the anchor at the prior rate; when the fit goes away
+//! (its window restarted), from the last reference, so it never jumps.
 //!
 //! # Running dry
 //!
@@ -20,25 +32,32 @@
 //! its timestamp instead of shifting the timeline. A loopback endpoint
 //! that renders nothing delivers no packets at all; that is counted as
 //! *idle*, not as an underrun. An anchored capture source that runs dry
-//! is an underrun.
+//! is an underrun, and its re-anchor a resync.
 //!
 //! Everything here runs on the mixer thread: no allocation after
 //! construction, no lock, no logging.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use openrecord_application::ports::audio::{PacketFlags, StreamFormat, StreamMode};
 use openrecord_application::ports::audio_engine::SourceKey;
 
-use crate::config::{samples_to_ns, AudioEngineConfig, BLOCK_FRAMES, MIX_CHANNELS};
+use crate::config::{samples_to_ns, AudioEngineConfig, BLOCK_FRAMES, MIX_CHANNELS, SAMPLE_RATE};
 use crate::dsp::channel_map::ChannelMap;
 use crate::dsp::resample::Resampler;
-use crate::metrics::{bump, SourceCounters, StreamEndFlag};
+use crate::metrics::{bump, store_f64, SourceCounters, StreamEndFlag};
 use crate::rt::sink::{ring_pair, Mark, RingReader, RingSink};
+use crate::sync::controller::{ControllerConfig, PhaseController, Steer};
+use crate::sync::estimator::DriftEstimator;
 
 /// Gaps longer than this fraction of a second re-anchor the source
 /// instead of being filled with silence.
 const MAX_GAP_DIVISOR: u64 = 10;
+
+/// Duration of one block, in seconds.
+#[allow(clippy::cast_precision_loss)]
+const BLOCK_SECONDS: f64 = BLOCK_FRAMES as f64 / SAMPLE_RATE as f64;
 
 /// What [`SourceRuntime::render`] produced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,6 +136,18 @@ enum State {
     },
 }
 
+/// Why the source left the timeline, which decides what its next anchor
+/// counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resume {
+    /// The stream's first anchor: nothing to count.
+    Start,
+    /// It ran dry: an idle resume (loopback) or a resync (capture).
+    Starved,
+    /// A resync already counted when it left.
+    Counted,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fill {
     Ready,
@@ -141,11 +172,22 @@ pub struct SourceRuntime {
     /// Planar output of the last block, after gain.
     output: Vec<Vec<f32>>,
     state: State,
+    resume: Resume,
     ever_anchored: bool,
     gain: f32,
     target_gain: f32,
     max_gap_frames: u64,
     max_lead_frames: u64,
+    /// Whether the read rate is steered onto the media clock.
+    correcting: bool,
+    estimator: DriftEstimator,
+    controller: PhaseController,
+    /// Device position the last steered (or anchored) block showed at
+    /// its start, and that block's media time.
+    reference: (f64, i64),
+    /// Estimator counters already added to the source counters.
+    published_outliers: u64,
+    published_restarts: u64,
     counters: Arc<SourceCounters>,
 }
 
@@ -157,6 +199,7 @@ impl std::fmt::Debug for SourceRuntime {
             .field("input_rate", &self.input_rate)
             .field("in_channels", &self.in_channels)
             .field("state", &self.state)
+            .field("correcting", &self.correcting)
             .finish_non_exhaustive()
     }
 }
@@ -184,8 +227,9 @@ impl SourceRuntime {
             format.sample_rate,
             MIX_CHANNELS,
             config.resampler,
-            config.always_resample,
+            config.always_resample || config.drift_correction,
         )?;
+        let correcting = config.drift_correction && !resampler.is_passthrough();
         let rate = format.sample_rate as usize;
         // At least one second, and four device buffers.
         let ring_frames = rate.max(4 * format.buffer_frames as usize);
@@ -198,6 +242,12 @@ impl SourceRuntime {
             end,
         );
         let max_input = resampler.input_frames_max();
+        let sync = &counters.sync;
+        sync.corrected.store(correcting, Ordering::Relaxed);
+        sync.drift_known.store(false, Ordering::Relaxed);
+        sync.residual_known.store(false, Ordering::Relaxed);
+        store_f64(&sync.correction_ppm, 0.0);
+        sync.phase_error_ns.store(0, Ordering::Relaxed);
         let runtime = Self {
             key,
             mode,
@@ -211,11 +261,18 @@ impl SourceRuntime {
             scratch: vec![0.0; max_input * in_channels],
             output: vec![vec![0.0; BLOCK_FRAMES]; MIX_CHANNELS],
             state: State::Waiting,
+            resume: Resume::Start,
             ever_anchored: false,
             gain,
             target_gain: gain,
             max_gap_frames: u64::from(format.sample_rate) / MAX_GAP_DIVISOR,
             max_lead_frames: u64::from(format.sample_rate),
+            correcting,
+            estimator: DriftEstimator::new(format.sample_rate),
+            controller: PhaseController::new(ControllerConfig::default()),
+            reference: (0.0, 0),
+            published_outliers: 0,
+            published_restarts: 0,
             counters,
         };
         Ok((runtime, sink))
@@ -233,6 +290,12 @@ impl SourceRuntime {
         self.map.is_nonstandard()
     }
 
+    /// Whether the read rate is steered onto the media clock.
+    #[must_use]
+    pub fn is_drift_corrected(&self) -> bool {
+        self.correcting
+    }
+
     /// Planar output of the last rendered block, after gain.
     #[must_use]
     pub fn output(&self) -> &[Vec<f32>] {
@@ -245,37 +308,50 @@ impl SourceRuntime {
         self.target_gain = gain;
     }
 
-    /// Forget the position on the timeline; the source re-anchors on its
-    /// next block.
+    /// Forget the position on the timeline, after the mixer jumped ahead;
+    /// counted as a resync. The source re-anchors on its next block.
     pub fn reset_timeline(&mut self) {
-        self.unanchor();
+        if self.state != State::Waiting {
+            bump(&self.counters.resyncs, 1);
+            self.unanchor(Resume::Counted);
+        }
     }
 
     /// Render the block whose first sample is `block_pts` (48 kHz grid).
     pub fn render(&mut self, block_pts: i64) -> Rendered {
         self.drain_marks();
-        if self.state == State::Waiting && !self.anchor(block_pts) {
-            self.silence(true);
-            return Rendered::Silence;
+        let block_ns = samples_to_ns(block_pts);
+        if self.state == State::Waiting {
+            if !self.anchor(block_ns) {
+                self.silence(true);
+                return Rendered::Silence;
+            }
+        } else if self.correcting && self.steer(block_ns) == Steer::Resync {
+            bump(&self.counters.resyncs, 1);
+            self.unanchor(Resume::Counted);
+            if !self.anchor(block_ns) {
+                self.silence(false);
+                return Rendered::Silence;
+            }
         }
         let need = self.resampler.input_frames_next();
         match self.fill(need) {
             Fill::Ready => {}
             Fill::Starved => {
-                self.unanchor();
+                self.unanchor(Resume::Starved);
                 self.silence(true);
                 return Rendered::Silence;
             }
             Fill::Resync => {
                 bump(&self.counters.resyncs, 1);
-                self.unanchor();
+                self.unanchor(Resume::Counted);
                 self.silence(false);
                 return Rendered::Silence;
             }
         }
         if !self.resampler.process(&self.staging, &mut self.output) {
             bump(&self.counters.resyncs, 1);
-            self.unanchor();
+            self.unanchor(Resume::Counted);
             self.silence(false);
             return Rendered::Silence;
         }
@@ -286,10 +362,33 @@ impl SourceRuntime {
     fn drain_marks(&mut self) {
         while !self.pending.is_full() {
             match self.reader.marks.pop() {
-                Ok(mark) => self.pending.push_back(mark),
+                Ok(mark) => {
+                    self.estimator
+                        .observe(mark.device_position, mark.capture_time_ns, mark.flags);
+                    self.pending.push_back(mark);
+                }
                 Err(_) => break,
             }
         }
+        self.publish_estimate();
+    }
+
+    fn publish_estimate(&mut self) {
+        let sync = &self.counters.sync;
+        if let Some(ppm) = self.estimator.drift_ppm() {
+            store_f64(&sync.drift_ppm, ppm);
+            sync.drift_known.store(true, Ordering::Relaxed);
+        }
+        if let Some(residual) = self.estimator.residual_rms_ns() {
+            store_f64(&sync.fit_residual_ns, residual);
+            sync.residual_known.store(true, Ordering::Relaxed);
+        }
+        let outliers = self.estimator.outliers();
+        bump(&sync.timing_outliers, outliers - self.published_outliers);
+        self.published_outliers = outliers;
+        let restarts = self.estimator.restarts();
+        bump(&sync.estimator_restarts, restarts - self.published_restarts);
+        self.published_restarts = restarts;
     }
 
     /// Zero the output; `count` says whether this block is an idle or
@@ -319,20 +418,82 @@ impl SourceRuntime {
         }
     }
 
-    fn unanchor(&mut self) {
+    fn unanchor(&mut self, resume: Resume) {
         if let State::Anchored { remaining, .. } = self.state {
             self.discard(u64::from(remaining));
         }
         self.state = State::Waiting;
+        self.resume = resume;
     }
 
-    /// Place the source on the timeline of block `block_pts`.
-    fn anchor(&mut self, block_pts: i64) -> bool {
-        // Capture time of the first frame to feed: input frame 0 leaves
-        // the resampler `output_delay` frames later.
-        let delay = i64::try_from(self.resampler.output_delay()).unwrap_or(0);
-        let target_ns = samples_to_ns(block_pts.saturating_add(delay));
-        let rate = f64::from(self.input_rate);
+    /// Device position captured at `time_ns` according to the
+    /// estimator's fit, unless there is none or its newest marks disagree
+    /// with it (the device timeline may have moved).
+    fn fitted_at(&self, time_ns: i64) -> Option<f64> {
+        if self.estimator.in_outlier_streak() {
+            return None;
+        }
+        self.estimator.position_at(time_ns)
+    }
+
+    /// Device position the block at `time_ns` must show: the fit, or the
+    /// last reference extrapolated at `rate`.
+    fn reference_at(&self, time_ns: i64, rate: f64) -> f64 {
+        self.fitted_at(time_ns).unwrap_or_else(|| {
+            let (position, at) = self.reference;
+            #[allow(clippy::cast_precision_loss)]
+            let elapsed = time_ns.saturating_sub(at) as f64;
+            position + elapsed * rate / 1e9
+        })
+    }
+
+    /// Steer the read rate for the block at `block_ns`.
+    fn steer(&mut self, block_ns: i64) -> Steer {
+        let State::Anchored {
+            next_position,
+            zeros,
+            ..
+        } = self.state
+        else {
+            return Steer::Resync;
+        };
+        let rate = self.estimator.rate();
+        let reference = self.reference_at(block_ns, rate);
+        self.reference = (reference, block_ns);
+        #[allow(clippy::cast_precision_loss)]
+        let next_input = next_position as f64 - zeros as f64;
+        let shown = next_input - self.resampler.lead_frames();
+        let error = (reference - shown) / rate;
+        #[allow(clippy::cast_possible_truncation)]
+        let nanos = (error * 1e9).round() as i64;
+        self.counters
+            .sync
+            .phase_error_ns
+            .store(nanos, Ordering::Relaxed);
+        let nominal = f64::from(self.input_rate);
+        let steer = self.controller.update(error, rate / nominal, BLOCK_SECONDS);
+        if let Steer::Rate { ratio, clamped } = steer {
+            let _ = self.resampler.set_read_rate(ratio, true);
+            store_f64(&self.counters.sync.correction_ppm, (ratio - 1.0) * 1e6);
+            if clamped {
+                bump(&self.counters.sync.clamped_blocks, 1);
+            }
+        }
+        steer
+    }
+
+    /// Place the source on the timeline of the block at `block_ns`.
+    fn anchor(&mut self, block_ns: i64) -> bool {
+        // Read at the estimated rate from the first block on.
+        self.resampler.reset();
+        let rate = self.estimator.rate();
+        let nominal = f64::from(self.input_rate);
+        if self.correcting {
+            let _ = self.resampler.set_read_rate(rate / nominal, false);
+        }
+        let lead = self.resampler.lead_frames();
+        // The fit, or else the marks' own timestamps.
+        let fitted = self.fitted_at(block_ns);
         while let Some(mark) = self.pending.front() {
             if mark.flags.contains(PacketFlags::TIMESTAMP_ERROR) {
                 self.pending.pop_front();
@@ -341,18 +502,26 @@ impl SourceRuntime {
                 continue;
             }
             #[allow(clippy::cast_precision_loss)]
-            let offset = (target_ns.saturating_sub(mark.capture_time_ns)) as f64 * rate / 1e9;
+            let start = mark.device_position as f64;
+            // Device position the block's first output sample must show.
+            let shown = fitted.unwrap_or_else(|| {
+                #[allow(clippy::cast_precision_loss)]
+                let elapsed = block_ns.saturating_sub(mark.capture_time_ns) as f64;
+                start + elapsed * rate / 1e9
+            });
+            // Frames from the mark's first frame to the next frame to feed.
+            let offset = shown + lead - start;
             let state = if offset < 0.0 {
                 // The data starts after the target: lead with silence.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                let lead = (-offset).round() as u64;
-                if lead > self.max_lead_frames {
+                let zeros = (-offset).round() as u64;
+                if zeros > self.max_lead_frames {
                     return false;
                 }
                 State::Anchored {
                     next_position: mark.device_position,
                     remaining: 0,
-                    zeros: lead,
+                    zeros,
                 }
             } else {
                 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -374,8 +543,9 @@ impl SourceRuntime {
                 }
             };
             self.state = state;
-            self.resampler.reset();
-            if self.ever_anchored {
+            self.reference = (shown, block_ns);
+            self.controller.reset();
+            if self.ever_anchored && self.resume == Resume::Starved {
                 match self.mode {
                     StreamMode::Loopback => bump(&self.counters.idle_resumes, 1),
                     StreamMode::Capture => bump(&self.counters.resyncs, 1),
@@ -517,13 +687,23 @@ mod tests {
         counters: Arc<SourceCounters>,
     }
 
+    /// Without drift correction, so 48 kHz passes through and sample
+    /// values can be checked exactly.
     fn rig(mode: StreamMode, rate: u32) -> Rig {
+        let config = AudioEngineConfig {
+            drift_correction: false,
+            ..AudioEngineConfig::default()
+        };
+        rig_with(mode, rate, &config)
+    }
+
+    fn rig_with(mode: StreamMode, rate: u32, config: &AudioEngineConfig) -> Rig {
         let counters = Arc::new(SourceCounters::default());
         let (runtime, sink) = SourceRuntime::new(
             SourceKey(1),
             mode,
             &format(rate, 1),
-            &AudioEngineConfig::default(),
+            config,
             1.0,
             Arc::clone(&counters),
             Arc::default(),
@@ -624,6 +804,12 @@ mod tests {
         );
         assert_eq!(rig.runtime.render(block + 480), Rendered::Silence);
         assert_eq!(read(&rig.counters.resyncs), 1);
+        // The next block re-anchors on the new data without counting the
+        // same resync twice.
+        assert_eq!(rig.runtime.render(block + 48_850), Rendered::Audio);
+        assert_eq!(rig.runtime.output()[0][0], 48_850.0);
+        assert_eq!(read(&rig.counters.resyncs), 1);
+        assert_eq!(read(&rig.counters.idle_resumes), 0);
     }
 
     #[test]
@@ -723,5 +909,109 @@ mod tests {
             &out[..4]
         );
         assert_eq!(read(&rig.counters.resyncs), 0);
+    }
+
+    /// A 48 kHz mono device `ppm` fast whose first frame is captured at
+    /// 1 s, delivering 10 ms packets 20 ms before each block is due.
+    struct Drifting {
+        ppm: f64,
+        position: u64,
+        time_shift_ns: i64,
+    }
+
+    impl Drifting {
+        fn time(&self, position: u64) -> i64 {
+            #[allow(clippy::cast_precision_loss)]
+            let seconds = position as f64 / (48_000.0 * (1.0 + self.ppm * 1e-6));
+            #[allow(clippy::cast_possible_truncation)]
+            let ns = (seconds * 1e9).round() as i64;
+            1_000_000_000 + ns + self.time_shift_ns
+        }
+
+        /// Deliver every packet complete by `until_ns`.
+        fn deliver(&mut self, rig: &mut Rig, until_ns: i64) {
+            while self.time(self.position + 480) <= until_ns {
+                push(
+                    rig,
+                    self.position,
+                    480,
+                    self.time(self.position),
+                    PacketFlags::NONE,
+                );
+                self.position += 480;
+            }
+        }
+    }
+
+    /// Render `blocks` blocks from `first`, delivering packets as a
+    /// device would with 30 ms of latency.
+    fn run_blocks(rig: &mut Rig, device: &mut Drifting, first: i64, blocks: i64) {
+        for k in 0..blocks {
+            let block = first + 480 * k;
+            device.deliver(rig, samples_to_ns(block + 480) + 20_000_000);
+            rig.runtime.render(block);
+        }
+    }
+
+    #[test]
+    fn a_drifting_device_is_steered_onto_the_media_clock() {
+        let mut rig = rig_with(StreamMode::Capture, 48_000, &AudioEngineConfig::default());
+        assert!(rig.runtime.is_drift_corrected());
+        let mut device = Drifting {
+            ppm: 500.0,
+            position: 0,
+            time_shift_ns: 0,
+        };
+        let first = ns_to_samples_floor(1_000_000_000);
+        run_blocks(&mut rig, &mut device, first, 3000);
+        let sync = rig.counters.sync.snapshot();
+        assert!(sync.corrected);
+        let ppm = sync.drift_ppm.unwrap();
+        assert!((ppm - 500.0).abs() < 0.5, "{sync:?}");
+        assert!((sync.correction_ppm - 500.0).abs() < 2.0, "{sync:?}");
+        assert!(sync.phase_error_us.abs() < 5.0, "{sync:?}");
+        assert_eq!(read(&rig.counters.resyncs), 0);
+        assert_eq!(read(&rig.counters.underrun_blocks), 0);
+        assert_eq!(sync.clamped_blocks, 0);
+    }
+
+    #[test]
+    fn a_moved_device_timeline_is_realigned_by_one_resync() {
+        let mut rig = rig_with(StreamMode::Capture, 48_000, &AudioEngineConfig::default());
+        let mut device = Drifting {
+            ppm: -200.0,
+            position: 0,
+            time_shift_ns: 0,
+        };
+        let first = ns_to_samples_floor(1_000_000_000);
+        run_blocks(&mut rig, &mut device, first, 1000);
+        // From now on the device stamps its frames 50 ms later, with no
+        // frame lost: its timeline moved.
+        device.time_shift_ns = 50_000_000;
+        run_blocks(&mut rig, &mut device, first + 480 * 1000, 1000);
+        let sync = rig.counters.sync.snapshot();
+        assert_eq!(read(&rig.counters.resyncs), 1, "{sync:?}");
+        assert_eq!(sync.estimator_restarts, 1, "{sync:?}");
+        assert!(sync.phase_error_us.abs() < 20.0, "{sync:?}");
+        let ppm = sync.drift_ppm.unwrap();
+        assert!((ppm + 200.0).abs() < 1.0, "{sync:?}");
+    }
+
+    #[test]
+    fn without_drift_correction_48_khz_is_read_at_the_nominal_rate() {
+        let mut rig = rig(StreamMode::Capture, 48_000);
+        assert!(!rig.runtime.is_drift_corrected());
+        let mut device = Drifting {
+            ppm: 500.0,
+            position: 0,
+            time_shift_ns: 0,
+        };
+        let first = ns_to_samples_floor(1_000_000_000);
+        run_blocks(&mut rig, &mut device, first, 1000);
+        let sync = rig.counters.sync.snapshot();
+        assert!(!sync.corrected);
+        // Still measured, never applied.
+        assert!((sync.drift_ppm.unwrap() - 500.0).abs() < 0.5);
+        assert_eq!(sync.correction_ppm, 0.0);
     }
 }
