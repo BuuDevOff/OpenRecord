@@ -64,6 +64,27 @@ const FIT_SCALE_HLSL: &str = include_str!("shaders/fit_scale.hlsl");
 const TO_NV12_HLSL: &str = include_str!("shaders/to_nv12.hlsl");
 const LAYER_HLSL: &str = include_str!("shaders/layer.hlsl");
 
+/// Most source texels one canvas pixel may average (1024 × 1024). Scaling
+/// down averages every texel under a pixel in one shader thread; past this,
+/// a thread could run long enough for Windows to reset the GPU (TDR). Real
+/// sources and canvases stay far below it.
+pub const MAX_TEXELS_PER_PIXEL: f64 = 1_048_576.0;
+
+/// [`GpuError::Invalid`] when averaging `per_pixel` source texels (per
+/// axis) for each canvas pixel exceeds [`MAX_TEXELS_PER_PIXEL`].
+fn check_downscale(per_pixel: [f64; 2], what: &str) -> Result<(), GpuError> {
+    let taps = (per_pixel[0].ceil() + 1.0) * (per_pixel[1].ceil() + 1.0);
+    if taps.is_finite() && taps <= MAX_TEXELS_PER_PIXEL {
+        Ok(())
+    } else {
+        Err(GpuError::Invalid(format!(
+            "{what} scales down by {:.0}x{:.0} source texels per pixel, more than one \
+             shader thread may average",
+            per_pixel[0], per_pixel[1]
+        )))
+    }
+}
+
 /// Index of each shader in [`SHADERS`].
 const VS_FULLSCREEN: usize = 0;
 const PS_FIT_SCALE: usize = 1;
@@ -487,9 +508,16 @@ impl ComposeEngine {
                 "placement {placement:?} is not an even rectangle inside the {width}x{height} canvas"
             )));
         }
+        let (source_width, source_height) = source.size();
+        check_downscale(
+            [
+                f64::from(source_width) / f64::from(placement.width),
+                f64::from(source_height) / f64::from(placement.height),
+            ],
+            "the fit",
+        )?;
         let source_view = self.source_view(source)?;
         let (luma_view, chroma_view) = self.output_views(output)?;
-        let (source_width, source_height) = source.size();
         let constants = FitConstants {
             placement: [placement.x, placement.y, placement.width, placement.height],
             source: [source_width, source_height, 0, 0],
@@ -560,6 +588,13 @@ impl ComposeEngine {
             if x0 == x1 || y0 == y1 {
                 continue;
             }
+            check_downscale(
+                [
+                    f64::from(layer.params.to_source[0]).abs(),
+                    f64::from(layer.params.to_source[1]).abs(),
+                ],
+                "a layer",
+            )?;
             prepared.push((
                 self.source_view(layer.source)?,
                 layer_constants(&layer.params),
@@ -1119,6 +1154,19 @@ fn missing(call: &str) -> GpuError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extreme_downscales_are_refused_before_drawing() {
+        // A 16384-texel source on 64 pixels, the largest texture on a small
+        // canvas, stays allowed.
+        assert!(check_downscale([256.0, 256.0], "the fit").is_ok());
+        assert!(check_downscale([16384.0 / 18.0, 1.0], "a layer").is_ok());
+        // A whole 16384x16384 texture on 8x8 pixels is not.
+        let error = check_downscale([2048.0, 2048.0], "the fit").unwrap_err();
+        assert!(matches!(error, GpuError::Invalid(_)), "{error:?}");
+        assert!(check_downscale([f64::NAN, 1.0], "a layer").is_err());
+        assert!(check_downscale([f64::INFINITY, 1.0], "a layer").is_err());
+    }
 
     #[test]
     fn the_alpha_scale_matches_the_bits_the_shader_uses() {
