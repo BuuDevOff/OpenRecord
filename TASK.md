@@ -148,6 +148,9 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 6.1u Tests for routing changes, device disconnection, clipping, drift and crash recovery.
   - [ ] 6.1v Benchmarks of CPU, memory, encoding overhead and latency with 1, 2, 6, 8 and 16 tracks.
   - [ ] 6.1w Architecture, container limits, supported codecs and benchmark results documented.
+  - [ ] 6.1x Real-time routing graph engine: input, processing, routing and output nodes executed without allocation or locks on the audio thread; a graph is validated (port compatibility, channel layouts, feedback loops) before it replaces the running one, so an invalid graph never reaches the engine (`docs/specs/advanced-audio-routing-engine.md` sections 1 to 4).
+  - [ ] 6.1y Native GPUI node editor: patchbay with Bézier links, per-connection gain and mute, activity indicators, and a graph workspace with zoom, pan, snapping, selection, clipboard, undo and redo, layout, groups, search, minimap and persistent positions, rendered with culling and selective redraws (same document, sections 3 to 5).
+  - [ ] 6.1z Simple and Advanced modes over the same routing model (same document, section 6; the rest of the specification is pending from the owner).
 - [ ] Enumerate and capture microphones, system audio, application audio and external devices via WASAPI, PipeWire/PulseAudio and CoreAudio as supported.
 - [ ] Implement real-time audio thread with no blocking I/O, allocation or locks on callback path; use bounded buffers.
 - [ ] Implement sample-rate conversion, mono/stereo/multichannel layouts, channel mapping, clock drift correction and A/V sync.
