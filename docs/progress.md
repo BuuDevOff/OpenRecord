@@ -57,28 +57,41 @@ Use the template from the bottom of `TASK.md` for each entry.
   - `cargo run -p openrecord-desktop` on Windows 11 Pro 10.0.26300, RTX
     3090 Ti (D3D11.1): the window opens at 1440×900 with the Production
     tab. Driving the app's own window with posted mouse and key
-    messages: every tab switch works; Light Glass applies on click;
-    dragging the opacity slider gave 40 % and two Right presses 50 %;
-    dragging glow reached 100 %; the opaque toggle works.
+    messages: every tab switch works; Light Glass applies on click; a
+    drag on the opacity slider followed by two Right presses ended at
+    50 % (the value after the drag alone was not captured); dragging glow
+    reached 100 %; the opaque toggle works.
   - Over a test backdrop placed behind the window, the blur level
     changes at runtime: Frosted blurs what is behind, None shows it
-    crisp, Opaque hides it. Before the fix Mica still showed the acrylic
-    blur; after it the windows behind no longer show. Mica's wallpaper
-    tint was not seen because the window was not focused.
+    crisp, Opaque hides it, for Dark Glass and Light Glass. Before the
+    fix Mica still showed the acrylic blur. After it the windows behind
+    no longer show, and the unfocused window sits on a neutral layer of
+    about RGB (34, 33, 33) under the tint, matching Windows' dark
+    inactive Mica fallback and distinct from Opaque. The active Mica
+    wallpaper tint was not observed.
+  - Between test runs the window was moved and both sliders were set to
+    20 % from outside the test script, presumably by hand; the last
+    captures show those values.
   - Real screenshots and how they were taken:
     `docs/design/screenshots/README.md`.
   - The debug build logs `DXGI_ERROR_SDK_COMPONENT_MISSING` once: the
     DirectX debug layer is not installed on this machine. Rendering is
     unaffected.
-- Platforms verified / not verified: Windows 11 at 100 % scale only.
-  Linux (X11, Wayland) and macOS compile in CI but their rendering, blur
-  and transparency were not run or seen.
+- Platforms verified / not verified: Windows 11 at 100 % scale only. CI
+  runs on pushes to `main` and on pull requests, so this branch has not
+  been compiled on Linux or macOS, and their rendering, blur and
+  transparency were not run or seen.
 - Known limitations / blockers:
   - Settings are not persisted; the system reduce-transparency and
     high-contrast settings are not followed yet (manual opaque mode only).
   - The OS fixes the blur radius, so blur is three steps, not a slider.
-  - With blur None and a busy backdrop, text contrast drops; WCAG AA was
-    not measured. No icons, tooltips or visible focus rings yet.
+  - With blur None and a busy backdrop, text contrast drops. Text drawn
+    on the bare window tint (header, tabs, page headings) has no density
+    floor and loses contrast at low opacity over bright content. WCAG AA
+    was not measured. No icons, tooltips or visible focus rings yet.
+  - The slider has no pointer capture: a drag stops when the pointer
+    leaves the 22 px track, and a held button moving across the other
+    slider changes it.
   - Production is layout only: placeholder canvases, sample data,
     disabled transport buttons, no resizable or detachable panes.
   - Not checked at 720p, 1440p, 4K or other DPI scales.
