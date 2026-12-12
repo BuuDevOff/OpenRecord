@@ -61,6 +61,9 @@ futures = "0.3"
 async-trait = "0.1"
 # Shared bytes buffer for encoded packets (see ADR-0005).
 bytes = "1"
+# Bounded MPMC channels for the capture producer / compositor consumer
+# boundary and for lifecycle events (see ADR-0006).
+crossbeam-channel = "0.5"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

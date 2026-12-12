@@ -14,8 +14,12 @@ openrecord-application.workspace = true
 openrecord-media-core.workspace = true
 openrecord-domain.workspace = true
 async-trait.workspace = true
+crossbeam-channel.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+futures.workspace = true
 
 [lints]
 workspace = true
