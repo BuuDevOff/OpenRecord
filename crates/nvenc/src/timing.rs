@@ -22,6 +22,9 @@ pub enum TimelineError {
     UnknownPicture(u64),
     /// More packets than submitted pictures.
     NoPendingPicture,
+    /// The decoding time, the presentation time minus the reorder delay,
+    /// does not fit in 64-bit ticks.
+    OutOfRange(Timestamp),
 }
 
 impl std::fmt::Display for TimelineError {
@@ -31,6 +34,10 @@ impl std::fmt::Display for TimelineError {
                 write!(f, "a packet for picture {index}, which is not in flight")
             }
             Self::NoPendingPicture => f.write_str("more packets than submitted pictures"),
+            Self::OutOfRange(pts) => write!(
+                f,
+                "a frame at {pts} is too close to the start of time for its decoding time"
+            ),
         }
     }
 }
@@ -63,6 +70,16 @@ impl Timeline {
             presentation: BTreeMap::new(),
             decode_order: VecDeque::new(),
         }
+    }
+
+    /// [`TimelineError::OutOfRange`] when a frame at `pts` would get a
+    /// decoding time that cannot be represented. Check before
+    /// [`submit`](Self::submit): every decoding time is a submitted
+    /// presentation time minus the delay.
+    pub fn check(&self, pts: Timestamp) -> Result<(), TimelineError> {
+        self.minus_reorder_delay(pts)
+            .map(|_| ())
+            .ok_or(TimelineError::OutOfRange(pts))
     }
 
     /// Record a picture presented at `pts`; returns the index to store in
@@ -103,14 +120,17 @@ impl Timeline {
             // Keep the state consistent: the picture is gone either way.
             return Err(TimelineError::NoPendingPicture);
         };
-        Ok((pts, self.minus_reorder_delay(nth)))
+        let dts = self
+            .minus_reorder_delay(nth)
+            .ok_or(TimelineError::OutOfRange(nth))?;
+        Ok((pts, dts))
     }
 
     /// `at` minus the reorder delay, in the time base of `at`, rounded to
-    /// the nearest tick.
-    fn minus_reorder_delay(&self, at: Timestamp) -> Timestamp {
+    /// the nearest tick; `None` when that leaves 64-bit ticks.
+    fn minus_reorder_delay(&self, at: Timestamp) -> Option<Timestamp> {
         if self.reorder_frames == 0 || !self.frame_rate.is_valid() {
-            return at;
+            return Some(at);
         }
         let numerator = i128::from(self.reorder_frames)
             * i128::from(self.frame_rate.den)
@@ -118,7 +138,8 @@ impl Timeline {
         let denominator = i128::from(self.frame_rate.num);
         let delay = (numerator + denominator / 2) / denominator;
         let ticks = i128::from(at.ticks) - delay;
-        Timestamp::new(i64::try_from(ticks).unwrap_or(i64::MIN), at.time_base_hz)
+        let ticks = i64::try_from(ticks).ok()?;
+        Some(Timestamp::new(ticks, at.time_base_hz))
     }
 }
 
@@ -129,6 +150,24 @@ mod tests {
     /// Decode order of an IPBB GOP with two B-frames, as display indices:
     /// each P picture comes out before the B pictures that precede it.
     const DECODE_ORDER: [u64; 10] = [0, 3, 1, 2, 6, 4, 5, 9, 7, 8];
+
+    #[test]
+    fn a_decoding_time_before_i64_min_is_refused() {
+        let rate = FrameRate::FPS_30;
+        let mut timeline = Timeline::new(rate, 2);
+        let early = Timestamp::new(i64::MIN + 1, 30);
+        assert_eq!(timeline.check(early), Err(TimelineError::OutOfRange(early)));
+        assert_eq!(timeline.check(rate.pts(0)), Ok(()));
+        // Without B-frames the decoding time is the presentation time.
+        assert_eq!(Timeline::new(rate, 0).check(early), Ok(()));
+        // Had it been submitted anyway, its packet says so instead of
+        // carrying a saturated time.
+        let index = timeline.submit(early);
+        assert_eq!(
+            timeline.packet(index),
+            Err(TimelineError::OutOfRange(early))
+        );
+    }
 
     #[test]
     fn without_b_frames_dts_equals_pts() {

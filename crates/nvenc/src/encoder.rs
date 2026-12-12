@@ -532,6 +532,9 @@ impl VideoEncoder for NvencEncoder {
                 expected.1
             )));
         }
+        self.timeline
+            .check(*pts)
+            .map_err(|error| EncoderError::InvalidFrame(error.to_string()))?;
         let Some(output) = self.free.pop() else {
             return Err(EncoderError::EncoderBusy);
         };
