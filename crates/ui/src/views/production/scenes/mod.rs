@@ -782,6 +782,12 @@ impl ScenesRail {
             self.close_menu(true, cx);
         } else {
             self.open_menu(kind, MenuAnchor::Element, opener, cx);
+            if !event.is_keyboard() {
+                // Opened by the pointer: nothing highlighted until hovered.
+                if let Some(open) = self.menu.as_mut() {
+                    open.highlighted = None;
+                }
+            }
         }
     }
 

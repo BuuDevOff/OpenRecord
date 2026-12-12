@@ -10,7 +10,9 @@
 //! A disabled entry stays readable and says why under its label, as
 //! disabled controls do elsewhere (`docs/design/visual-direction.md`).
 
-use gpui::{div, prelude::*, BoxShadow, Div, ElementId, FontWeight, Role, SharedString, Stateful};
+use gpui::{
+    div, prelude::*, BoxShadow, Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful,
+};
 
 use super::panel::rim;
 use crate::theme::Palette;
@@ -26,8 +28,19 @@ const LINE_HEIGHT: f32 = 20.0;
 /// Height of a section label.
 const SECTION_HEIGHT: f32 = 24.0;
 
-/// The floating panel holding a menu's entries. It blocks the pointer
-/// from what lies under it. The caller adds the entries, focus, keyboard
+/// The fill of a menu: the strong panel tone laid over the window tone
+/// made opaque. A menu floats over other text, so nothing may show
+/// through it, whatever the window's opacity.
+pub fn menu_fill(palette: &Palette) -> Hsla {
+    Hsla {
+        a: 1.0,
+        ..palette.window
+    }
+    .blend(palette.panel_strong)
+}
+
+/// The floating panel holding a menu's entries, opaque. It blocks the
+/// pointer from what lies under it. The caller adds the entries, focus, keyboard
 /// handling and `on_mouse_down_out`.
 pub fn menu_panel(
     id: impl Into<ElementId>,
@@ -46,7 +59,7 @@ pub fn menu_panel(
         .gap(px(2.0))
         .p(px(spacing::XS))
         .rounded(px(radius::MD))
-        .bg(palette.panel_strong)
+        .bg(menu_fill(palette))
         .border_1()
         .border_color(palette.border)
         .shadow(vec![rim(palette.specular), lift])
@@ -176,4 +189,22 @@ pub fn menu_caption(text: impl Into<SharedString>, palette: &Palette) -> Div {
         .line_height(px(16.0))
         .text_color(palette.text_faint)
         .child(text.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{ThemeKind, ThemeSettings};
+
+    #[test]
+    fn menus_are_opaque_in_every_theme() {
+        for theme in [ThemeKind::DarkGlass, ThemeKind::LightGlass] {
+            let settings = ThemeSettings {
+                theme,
+                ..ThemeSettings::default()
+            };
+            let fill = menu_fill(&settings.palette());
+            assert!((fill.a - 1.0).abs() < f32::EPSILON, "{theme:?}");
+        }
+    }
 }
