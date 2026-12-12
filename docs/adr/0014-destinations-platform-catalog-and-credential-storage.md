@@ -343,7 +343,7 @@ Run on Windows 11 Pro 10.0.26300 (x86_64-pc-windows-msvc), rustc 1.100.1:
 
 - `cargo test -p openrecord-domain`: catalog invariants (identifiers,
   https sources, URL schemes, plausible limits) and `Protocol::scheme`.
-- `cargo test -p openrecord-application`: 28 service tests over the
+- `cargo test -p openrecord-application`: 27 service tests over the
   in-memory ports, covering validation, ordering, rollback, resolution,
   isolation, redaction (including a key pasted into the URL), concurrent
   adds, and key reads under the service lock (a probe store that fails
