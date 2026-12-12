@@ -37,6 +37,7 @@ pub mod engine;
 pub mod meters;
 pub mod metrics;
 pub mod rt;
+pub mod sync;
 pub mod taps;
 pub mod testing;
 
