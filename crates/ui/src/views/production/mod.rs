@@ -63,6 +63,22 @@ struct CameraState {
     pending: Option<CameraAction>,
     /// The last failure, shown until the next camera action.
     error: Option<SharedString>,
+    /// Starts and stops issued so far. A status refresh remembers this
+    /// count, so a status read before a start or stop never replaces the
+    /// one that start or stop returned.
+    actions: u64,
+}
+
+impl CameraState {
+    /// Apply `status`, read by a refresh issued after `actions` starts
+    /// and stops. Returns whether what is shown changed.
+    fn apply_refresh(&mut self, actions: u64, status: VirtualCameraStatus) -> bool {
+        if actions != self.actions || self.status.as_ref() == Some(&status) {
+            return false;
+        }
+        self.status = Some(status);
+        true
+    }
 }
 
 /// The Production tab.
@@ -180,7 +196,7 @@ impl ProductionView {
     fn activate(&mut self, window: &Window, cx: &mut Context<'_, Self>) {
         self.sampler = Some(Self::spawn_sampler(window, cx));
         self.reload_channels(cx);
-        Self::refresh_camera(cx);
+        self.refresh_camera(cx);
     }
 
     /// Keyboard shortcuts follow the focus path, so the view takes focus
@@ -299,7 +315,8 @@ impl ProductionView {
         .detach();
     }
 
-    fn refresh_camera(cx: &mut Context<'_, Self>) {
+    fn refresh_camera(&self, cx: &mut Context<'_, Self>) {
+        let actions = self.camera.actions;
         let port = Arc::clone(&cx.global::<UiServices>().virtual_camera);
         cx.spawn(async move |this, cx| {
             let status = cx
@@ -307,8 +324,7 @@ impl ProductionView {
                 .spawn(async move { port.status() })
                 .await;
             this.update(cx, |view, cx| {
-                if view.camera.status.as_ref() != Some(&status) {
-                    view.camera.status = Some(status);
+                if view.camera.apply_refresh(actions, status) {
                     view.request_redraw(cx);
                 }
             })
@@ -321,6 +337,7 @@ impl ProductionView {
         if self.camera.pending.is_some() {
             return;
         }
+        self.camera.actions += 1;
         self.camera.pending = Some(action);
         self.camera.error = None;
         self.request_redraw(cx);
@@ -421,5 +438,32 @@ impl Render for ProductionView {
                 cx.listener(|view, _, window, cx| view.focus.focus(window, cx)),
             )
             .child(layout::render(self, &palette, cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_camera_refresh_applies_a_new_status_once() {
+        let mut camera = CameraState::default();
+        assert!(camera.apply_refresh(0, VirtualCameraStatus::Ready));
+        assert_eq!(camera.status, Some(VirtualCameraStatus::Ready));
+        assert!(!camera.apply_refresh(0, VirtualCameraStatus::Ready));
+    }
+
+    #[test]
+    fn a_camera_refresh_issued_before_a_start_is_dropped() {
+        let mut camera = CameraState {
+            status: Some(VirtualCameraStatus::Ready),
+            ..CameraState::default()
+        };
+        // A refresh is issued, then a start; the start returns first.
+        let refresh = camera.actions;
+        camera.actions += 1;
+        camera.status = Some(VirtualCameraStatus::Running);
+        assert!(!camera.apply_refresh(refresh, VirtualCameraStatus::Ready));
+        assert_eq!(camera.status, Some(VirtualCameraStatus::Running));
     }
 }
