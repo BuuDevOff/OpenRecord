@@ -4,21 +4,61 @@ use std::sync::Arc;
 
 use crate::{ChannelLayout, ColorSpace, PixelFormat, SampleFormat, Timestamp};
 
-/// Opaque identifier of a GPU texture owned by an adapter.
+/// Shared, read-only reference to a GPU texture owned by an adapter.
 ///
 /// The actual texture (`ID3D11Texture2D`, `VkImage`, `MTLTexture`,
-/// `IOSurface`, DMA-BUF) lives in the capture adapter crate; media-core
-/// deliberately keeps its representation opaque. The handle is `Send`
-/// because frames cross encoder-thread boundaries, but it is not `Sync`:
-/// a GPU texture is owned by one consumer at a time.
+/// `IOSurface`, DMA-BUF) is described by a type of the crate that shares
+/// it between adapters (`openrecord-gpu` for Direct3D 11, ADR-0017);
+/// media-core deliberately keeps its representation opaque.
+///
+/// Contract (ADR-0017):
+///
+/// - Once a frame is published, its texture is **read-only**. Any number
+///   of clones of the handle may read it, from any thread, following the
+///   backend's own synchronization rules.
+/// - The producer's pool reuses the texture only after the **last clone**
+///   is dropped. Repeating a frame ([`VideoFrame::with_pts`]) clones the
+///   handle, so a repeated texture stays valid.
+/// - Consumers check [`backend`](Self::backend) (and the backend's device
+///   identity) before using the resource, and refuse frames they cannot
+///   read instead of guessing.
 #[derive(Debug, Clone)]
 pub struct GpuTextureHandle {
     /// Opaque backend identifier (e.g. `"d3d11"`, `"vulkan"`,
     /// `"metal.iosurface"`).
     pub backend: &'static str,
-    /// Opaque pointer to the backend-specific resource, kept alive by
-    /// the `Arc`.
+    /// The backend-specific resource, kept alive by the `Arc`. Read it
+    /// with [`downcast_ref`](Self::downcast_ref).
     pub resource: Arc<dyn std::any::Any + Send + Sync>,
+}
+
+impl GpuTextureHandle {
+    /// A handle on `resource`, a texture of `backend`.
+    #[must_use]
+    pub fn new<T: std::any::Any + Send + Sync>(backend: &'static str, resource: Arc<T>) -> Self {
+        Self { backend, resource }
+    }
+
+    /// The resource as a `T`, or `None` when it is of another type.
+    #[must_use]
+    pub fn downcast_ref<T: std::any::Any>(&self) -> Option<&T> {
+        self.resource.downcast_ref::<T>()
+    }
+}
+
+/// Where the pixels of a [`VideoFrame`] live. Stages that pass frames to
+/// each other compare it to refuse a pipeline whose stages cannot read
+/// each other's frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FrameStorage {
+    /// In CPU memory ([`VideoFrame::Cpu`]).
+    Cpu,
+    /// On the GPU ([`VideoFrame::Gpu`]), as textures of `backend`
+    /// ([`GpuTextureHandle::backend`]).
+    Gpu {
+        /// Backend identifier, such as `"d3d11"`.
+        backend: &'static str,
+    },
 }
 
 /// A single video frame, either on the CPU or referenced on the GPU.
@@ -98,6 +138,17 @@ impl VideoFrame {
             Self::Cpu { width, height, .. } | Self::Gpu { width, height, .. } => (*width, *height),
         }
     }
+
+    /// Where the frame's pixels live.
+    #[must_use]
+    pub fn storage(&self) -> FrameStorage {
+        match self {
+            Self::Cpu { .. } => FrameStorage::Cpu,
+            Self::Gpu { handle, .. } => FrameStorage::Gpu {
+                backend: handle.backend,
+            },
+        }
+    }
 }
 
 /// A single audio frame holding one encoding period worth of samples.
@@ -153,5 +204,68 @@ mod tests {
         assert_eq!(repeated.pts(), Timestamp::new(8, 60));
         assert_eq!(gpu.pts(), Timestamp::new(7, 60));
         assert_eq!(gpu.pts(), Timestamp::new(7, 60));
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct FakeTexture(u32);
+
+    fn gpu_frame(handle: GpuTextureHandle) -> VideoFrame {
+        VideoFrame::Gpu {
+            format: PixelFormat::Bgra8,
+            width: 16,
+            height: 16,
+            handle,
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::new(0, 60),
+        }
+    }
+
+    #[test]
+    fn storage_tells_cpu_and_gpu_frames_and_their_backend_apart() {
+        let cpu = VideoFrame::Cpu {
+            format: PixelFormat::Bgra8,
+            width: 1,
+            height: 1,
+            stride: 4,
+            data: Arc::from(vec![0u8; 4].into_boxed_slice()),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::new(0, 60),
+        };
+        assert_eq!(cpu.storage(), FrameStorage::Cpu);
+
+        let d3d11 = gpu_frame(GpuTextureHandle::new("d3d11", Arc::new(FakeTexture(1))));
+        let vulkan = gpu_frame(GpuTextureHandle::new("vulkan", Arc::new(FakeTexture(1))));
+        assert_eq!(d3d11.storage(), FrameStorage::Gpu { backend: "d3d11" });
+        assert_ne!(d3d11.storage(), vulkan.storage());
+        assert_ne!(d3d11.storage(), FrameStorage::Cpu);
+    }
+
+    #[test]
+    fn handles_downcast_only_to_their_own_resource_type() {
+        let handle = GpuTextureHandle::new("d3d11", Arc::new(FakeTexture(42)));
+        assert_eq!(handle.downcast_ref::<FakeTexture>(), Some(&FakeTexture(42)));
+        assert_eq!(handle.downcast_ref::<u32>(), None);
+    }
+
+    #[test]
+    fn repeats_share_the_texture_until_the_last_clone_drops() {
+        let texture = Arc::new(FakeTexture(7));
+        let frame = gpu_frame(GpuTextureHandle::new("d3d11", Arc::clone(&texture)));
+        let repeat = frame.with_pts(Timestamp::new(1, 60));
+        assert_eq!(Arc::strong_count(&texture), 3);
+
+        let (VideoFrame::Gpu { handle: a, .. }, VideoFrame::Gpu { handle: b, .. }) =
+            (&frame, &repeat)
+        else {
+            unreachable!()
+        };
+        let a = a.downcast_ref::<FakeTexture>().unwrap();
+        let b = b.downcast_ref::<FakeTexture>().unwrap();
+        assert!(std::ptr::eq(a, b), "a repeat must not copy the texture");
+
+        drop(frame);
+        assert_eq!(Arc::strong_count(&texture), 2);
+        drop(repeat);
+        assert_eq!(Arc::strong_count(&texture), 1);
     }
 }

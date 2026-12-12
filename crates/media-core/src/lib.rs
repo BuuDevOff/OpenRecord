@@ -16,7 +16,7 @@ mod time;
 
 pub use color::{ColorPrimaries, ColorRange, ColorSpace, MatrixCoefficients, TransferFunction};
 pub use format::{ChannelLayout, PixelFormat, SampleFormat};
-pub use frame::{AudioFrame, GpuTextureHandle, VideoFrame};
+pub use frame::{AudioFrame, FrameStorage, GpuTextureHandle, VideoFrame};
 pub use time::{
     FrameRate, ManualMediaClock, MediaClock, SystemMediaClock, Timestamp, NANOSECOND_TIME_BASE,
 };
