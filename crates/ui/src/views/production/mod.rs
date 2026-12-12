@@ -63,15 +63,36 @@ struct CameraState {
     pending: Option<CameraAction>,
     /// The last failure, shown until the next camera action.
     error: Option<SharedString>,
-    /// Starts and stops issued so far. A status refresh remembers this
-    /// count, so a status read before a start or stop never replaces the
-    /// one that start or stop returned.
+    /// Bumped when a start or stop is issued and when it completes. A
+    /// status refresh remembers this count, so a status read before or
+    /// during a start or stop never replaces the one it returned.
     actions: u64,
 }
 
 impl CameraState {
-    /// Apply `status`, read by a refresh issued after `actions` starts
-    /// and stops. Returns whether what is shown changed.
+    /// Begin `action`. Returns `false` when a start or stop is already in
+    /// flight.
+    fn begin(&mut self, action: CameraAction) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        self.actions += 1;
+        self.pending = Some(action);
+        self.error = None;
+        true
+    }
+
+    /// The start or stop in flight completed with `error`; `status` was
+    /// read after it.
+    fn finish(&mut self, status: VirtualCameraStatus, error: Option<SharedString>) {
+        self.actions += 1;
+        self.pending = None;
+        self.status = Some(status);
+        self.error = error;
+    }
+
+    /// Apply `status`, read by a refresh issued when the count was
+    /// `actions`. Returns whether what is shown changed.
     fn apply_refresh(&mut self, actions: u64, status: VirtualCameraStatus) -> bool {
         if actions != self.actions || self.status.as_ref() == Some(&status) {
             return false;
@@ -334,12 +355,9 @@ impl ProductionView {
     }
 
     fn run_camera(&mut self, action: CameraAction, cx: &mut Context<'_, Self>) {
-        if self.camera.pending.is_some() {
+        if !self.camera.begin(action) {
             return;
         }
-        self.camera.actions += 1;
-        self.camera.pending = Some(action);
-        self.camera.error = None;
         self.request_redraw(cx);
         let port = Arc::clone(&cx.global::<UiServices>().virtual_camera);
         cx.spawn(async move |this, cx| {
@@ -354,16 +372,14 @@ impl ProductionView {
                 })
                 .await;
             this.update(cx, |view, cx| {
-                view.camera.pending = None;
-                view.camera.status = Some(status);
-                if let Err(error) = result {
+                let error = result.err().map(|error| {
                     let verb = match action {
                         CameraAction::Start => "start",
                         CameraAction::Stop => "stop",
                     };
-                    view.camera.error =
-                        Some(format!("Could not {verb} the virtual camera: {error}").into());
-                }
+                    SharedString::from(format!("Could not {verb} the virtual camera: {error}"))
+                });
+                view.camera.finish(status, error);
                 view.request_redraw(cx);
             })
             .ok();
@@ -453,17 +469,63 @@ mod tests {
         assert!(!camera.apply_refresh(0, VirtualCameraStatus::Ready));
     }
 
-    #[test]
-    fn a_camera_refresh_issued_before_a_start_is_dropped() {
-        let mut camera = CameraState {
+    fn ready() -> CameraState {
+        CameraState {
             status: Some(VirtualCameraStatus::Ready),
             ..CameraState::default()
-        };
-        // A refresh is issued, then a start; the start returns first.
+        }
+    }
+
+    #[test]
+    fn one_camera_action_at_a_time() {
+        let mut camera = ready();
+        assert!(camera.begin(CameraAction::Start));
+        assert!(!camera.begin(CameraAction::Stop));
+        camera.finish(VirtualCameraStatus::Running, None);
+        assert_eq!(camera.pending, None);
+        assert!(camera.begin(CameraAction::Stop));
+    }
+
+    #[test]
+    fn a_camera_refresh_issued_before_a_start_is_dropped() {
+        let mut camera = ready();
+        // A refresh is issued, then a start that returns first.
         let refresh = camera.actions;
-        camera.actions += 1;
-        camera.status = Some(VirtualCameraStatus::Running);
+        camera.begin(CameraAction::Start);
+        camera.finish(VirtualCameraStatus::Running, None);
         assert!(!camera.apply_refresh(refresh, VirtualCameraStatus::Ready));
         assert_eq!(camera.status, Some(VirtualCameraStatus::Running));
+    }
+
+    #[test]
+    fn a_camera_refresh_issued_during_a_start_is_dropped() {
+        let mut camera = ready();
+        camera.begin(CameraAction::Start);
+        // The tab is shown again while the start runs.
+        let refresh = camera.actions;
+        camera.finish(VirtualCameraStatus::Running, None);
+        assert!(!camera.apply_refresh(refresh, VirtualCameraStatus::Ready));
+        assert_eq!(camera.status, Some(VirtualCameraStatus::Running));
+    }
+
+    #[test]
+    fn a_camera_refresh_issued_after_a_start_applies() {
+        let mut camera = ready();
+        camera.begin(CameraAction::Start);
+        camera.finish(VirtualCameraStatus::Running, None);
+        let refresh = camera.actions;
+        // Stopped by something else meanwhile.
+        assert!(camera.apply_refresh(refresh, VirtualCameraStatus::Ready));
+        assert_eq!(camera.status, Some(VirtualCameraStatus::Ready));
+    }
+
+    #[test]
+    fn a_failed_camera_action_keeps_its_error_until_the_next_one() {
+        let mut camera = ready();
+        camera.begin(CameraAction::Start);
+        camera.finish(VirtualCameraStatus::Ready, Some("Could not start.".into()));
+        assert_eq!(camera.error.as_deref(), Some("Could not start."));
+        camera.begin(CameraAction::Start);
+        assert_eq!(camera.error, None);
     }
 }
