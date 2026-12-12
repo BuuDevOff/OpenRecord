@@ -11,10 +11,31 @@ publish.workspace = true
 
 [dependencies]
 openrecord-application.workspace = true
+openrecord-domain.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
+# Per-user configuration directory (ADR-0014).
+dirs = "6"
+# Secure credential storage (ADR-0014): the store-neutral API, plus one
+# store crate per operating system below. Each store crate holds the
+# platform FFI, so this crate keeps `#![forbid(unsafe_code)]`.
+keyring-core = "1"
+
+# Windows Credential Manager. The default `search` feature (regex based)
+# is not used.
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "1.1", default-features = false }
+
+# macOS login keychain.
+[target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "1", features = ["keychain"] }
+
+# Secret Service (GNOME Keyring, KWallet) over pure-Rust D-Bus and crypto:
+# no libdbus and no OpenSSL.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
 [lints]
 workspace = true
