@@ -6,8 +6,9 @@
 //! The parameter sets are written here bit by bit, with emulation
 //! prevention, so the two crates are checked against each other rather
 //! than against bytes typed twice. No encoder and no GPU are involved:
-//! this runs on every platform. Decoding real encoder output is the job of
-//! the NVENC live tests and of the committed fixtures.
+//! this runs on every platform. Real encoder output is decoded by
+//! `nvenc_clips_live` (Media Foundation, on an NVIDIA machine) and by
+//! `hw_codec_fixtures` (ffprobe, on the committed clips).
 
 use std::time::Duration;
 

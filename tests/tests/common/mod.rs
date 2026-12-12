@@ -49,15 +49,27 @@ pub fn probe_video(path: &Path) -> Option<serde_json::Value> {
     Some(report)
 }
 
-/// Check an ffprobe report against the expected stream.
+/// Check an ffprobe report against the expected AV1 stream.
 pub fn assert_decoded(
     report: &serde_json::Value,
+    size: (u32, u32),
+    frames: u32,
+    duration_seconds: f64,
+) {
+    assert_decoded_codec(report, "av1", size, frames, duration_seconds);
+}
+
+/// Check an ffprobe report against the expected stream of `codec_name`
+/// (ffprobe's name: `av1`, `h264`, `hevc`).
+pub fn assert_decoded_codec(
+    report: &serde_json::Value,
+    codec_name: &str,
     (width, height): (u32, u32),
     frames: u32,
     duration_seconds: f64,
 ) {
     let stream = &report["streams"][0];
-    assert_eq!(stream["codec_name"], "av1");
+    assert_eq!(stream["codec_name"], codec_name);
     assert_eq!(stream["width"], width);
     assert_eq!(stream["height"], height);
     assert_eq!(stream["r_frame_rate"], "30/1");

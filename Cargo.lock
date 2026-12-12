@@ -3773,11 +3773,13 @@ dependencies = [
  "openrecord-compositor",
  "openrecord-domain",
  "openrecord-encoding",
+ "openrecord-gpu",
  "openrecord-media-core",
  "openrecord-muxing",
  "openrecord-nvenc",
  "openrecord-recovery",
  "serde_json",
+ "windows 0.101.0",
 ]
 
 [[package]]
