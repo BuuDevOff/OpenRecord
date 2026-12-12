@@ -11,10 +11,11 @@
 //!
 //! A temporary file left by a crash is named `<file>.tmp-<pid>-<n>` and is
 //! never read. It is not deleted either: another instance could still be
-//! writing it.
+//! writing it. A later process that gets the same id skips the names that
+//! are taken.
 
-use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
+use std::ffi::{OsStr, OsString};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -42,13 +43,13 @@ pub(crate) fn write_atomic_with(
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
     let parent = parent_dir(path);
-    let temp = parent.join(temp_name(name));
+    let (temp, file) = create_temp(parent, name)?;
 
-    let written = write_new_file(&temp, bytes)
+    let written = fill(file, bytes)
         .and_then(|()| before_rename(&temp))
         .and_then(|()| fs::rename(&temp, path));
     if let Err(error) = written {
-        // Best effort: the temporary file may not exist.
+        // This call created the temporary file, so it removes it.
         let _ = fs::remove_file(&temp);
         return Err(error);
     }
@@ -56,7 +57,34 @@ pub(crate) fn write_atomic_with(
     Ok(())
 }
 
-fn temp_name(name: &std::ffi::OsStr) -> OsString {
+/// Attempts to find a free temporary name before giving up.
+const TEMP_ATTEMPTS: u32 = 64;
+
+/// Create a new temporary file in `parent` for the file `name`. On Unix
+/// it is readable and writable by its owner only. A name already taken
+/// (left by an earlier process that had the same id) is skipped, never
+/// reused or removed.
+fn create_temp(parent: &Path, name: &OsStr) -> io::Result<(PathBuf, File)> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut attempt = 1;
+    loop {
+        let temp = parent.join(temp_name(name));
+        match options.open(&temp) {
+            Ok(file) => return Ok((temp, file)),
+            Err(error)
+                if error.kind() == io::ErrorKind::AlreadyExists && attempt < TEMP_ATTEMPTS =>
+            {
+                attempt += 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+fn temp_name(name: &OsStr) -> OsString {
     let mut temp = name.to_os_string();
     temp.push(format!(
         ".tmp-{}-{}",
@@ -66,14 +94,8 @@ fn temp_name(name: &std::ffi::OsStr) -> OsString {
     temp
 }
 
-/// Create `path`, which must not exist, write `bytes` and sync them. On
-/// Unix the file is readable and writable by its owner only.
-fn write_new_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
+/// Write `bytes` to `file`, sync them and close the file.
+fn fill(mut file: File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.flush()?;
     file.sync_all()
@@ -168,6 +190,31 @@ mod tests {
         assert_eq!(error.to_string(), "injected failure");
         assert_eq!(fs::read(&path).unwrap(), b"original");
         assert_eq!(entries(dir.path()), ["settings.json"]);
+    }
+
+    #[test]
+    fn stale_temporary_files_are_skipped_and_kept() {
+        let dir = TempDir::new("atomic-stale");
+        let path = dir.path().join("settings.json");
+        // Names an earlier process with this id could have left behind.
+        // Other tests running in parallel also draw from the counter, so
+        // some of these names may never be tried; none may be touched.
+        let next = TEMP_COUNTER.load(Ordering::Relaxed);
+        let stale: Vec<PathBuf> = (next..next + 40)
+            .map(|n| {
+                dir.path()
+                    .join(format!("settings.json.tmp-{}-{n}", std::process::id()))
+            })
+            .collect();
+        for file in &stale {
+            fs::write(file, b"stale").unwrap();
+        }
+        write_atomic(&path, b"fresh").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"fresh");
+        for file in &stale {
+            assert_eq!(fs::read(file).unwrap(), b"stale");
+        }
+        assert_eq!(entries(dir.path()).len(), 41);
     }
 
     #[test]
