@@ -1,24 +1,44 @@
-//! Open Record — audio engine.
+//! Open Record — real-time audio engine (ADR-0019).
 //!
-//! The audio engine will be a real-time graph with:
+//! The engine captures audio endpoints through an
+//! [`AudioDeviceBackend`](openrecord_application::ports::audio::AudioDeviceBackend)
+//! (WASAPI on Windows, in `openrecord-audio-devices`), converts every
+//! source to the internal format (48 kHz, `f32`, stereo, 480-frame
+//! blocks), mixes them, meters them and publishes the result on taps of
+//! [`CapturedAudioFrame`](openrecord_application::ports::capture::CapturedAudioFrame)
+//! stamped on the media clock.
 //!
-//! - WASAPI (Windows), PipeWire/PulseAudio (Linux) and CoreAudio (macOS)
-//!   capture and output.
-//! - Bounded, lock-free message passing on the real-time callback path.
-//! - Mixer strips: gain, fader, mute, solo, pan, metering, peak hold,
-//!   clipping, monitoring.
-//! - Buses, sends, routing matrix, independent recording/stream tracks.
-//! - Effects: EQ, compressor, limiter, gate, noise suppression, expander,
-//!   delay, reverb.
-//! - Optional VST3 / CLAP hosting with crash isolation and latency
-//!   compensation.
+//! # Real-time rules
 //!
-//! See `TASK.md` section 6. No functionality is implemented yet; this
-//! crate currently only reserves the module layout.
+//! Code under [`rt`] runs on the mixer thread, and the sink in
+//! [`rt::sink`] on the device threads. It never allocates or frees
+//! memory, takes a lock, logs, performs I/O or blocks. Everything it
+//! needs is built in advance by the control thread and handed over
+//! through wait-free single-producer single-consumer rings; whatever it
+//! stops using goes back the same way and is dropped elsewhere. The
+//! `no_alloc` integration test checks this with a counting allocator.
+//!
+//! # Modules
+//!
+//! - [`engine`]: the [`AudioEngine`], its threads and the manual driver;
+//! - [`control`]: plans, device events, stream (re)opening;
+//! - [`rt`]: the real-time path;
+//! - [`dsp`]: channel mapping and sample-rate conversion;
+//! - [`meters`], [`taps`]: outputs read by other threads;
+//! - [`testing`]: test doubles that need no hardware.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-/// Placeholder for the audio engine.
-#[derive(Debug, Default)]
-pub struct AudioEngine;
+pub mod config;
+pub mod control;
+pub mod dsp;
+pub mod engine;
+pub mod meters;
+pub mod metrics;
+pub mod rt;
+pub mod taps;
+pub mod testing;
+
+pub use config::{AudioEngineConfig, ResamplerQuality};
+pub use engine::{AudioEngine, ManualDriver};

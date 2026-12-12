@@ -1,0 +1,430 @@
+//! The engine: threads, start-up and shutdown (ADR-0019).
+//!
+//! Threads of a running engine:
+//!
+//! | Thread | Priority | Does |
+//! |---|---|---|
+//! | `openrecord-audio-mixer` | MMCSS "Pro Audio" when available | renders one block per deadline with the [`Processor`]; real time |
+//! | `openrecord-audio-control` | normal | device events, opens and reopens streams, applies plans, drops retired objects, logs |
+//! | `openrecord-audio-taps` | normal | moves tap blocks to the [`CapturedAudioFrame`](openrecord_application::ports::capture::CapturedAudioFrame) channels |
+//! | backend device threads | MMCSS "Pro Audio" | one per open stream, owned by the device backend |
+//!
+//! Block `k` stands for the capture interval starting at
+//! `pts_k = pts_0 + 480·k` (1/48000 s) on the media clock, and is
+//! rendered once its end is `latency` old, so the device packets that
+//! cover it have arrived.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::audio::{
+    AudioDeviceBackend, AudioDeviceError, AudioEndpointInfo, AudioFlow, AudioPort, RealtimeClass,
+    RealtimeThreads,
+};
+use openrecord_application::ports::audio_engine::{
+    AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
+    MixPlan, TapConfig, TapId,
+};
+use openrecord_media_core::MediaClock;
+use rtrb::RingBuffer;
+use tracing::{info, warn};
+
+use crate::config::{
+    ns_to_samples_floor, samples_to_ns, AudioEngineConfig, BLOCK_PTS, MIX_CHANNELS,
+};
+use crate::control::{now_ns, ControlCore, ControlLinks};
+use crate::meters::{MeterBank, MeterReader};
+use crate::metrics::MixerCounters;
+use crate::rt::command::{GarbageOut, COMMAND_CAPACITY, GARBAGE_CAPACITY};
+use crate::rt::processor::Processor;
+use crate::taps::TapPump;
+
+/// Capacity of the device event channel.
+const EVENT_CAPACITY: usize = 64;
+
+/// The mixer gives up catching up and jumps to the present when it is
+/// this far behind (system suspend, debugger).
+const MAX_CATCH_UP: Duration = Duration::from_secs(1);
+
+struct Inner {
+    core: Mutex<ControlCore>,
+    backend: Arc<dyn AudioDeviceBackend>,
+    meters: Arc<dyn AudioMeterSource>,
+    stop: AtomicBool,
+}
+
+impl Inner {
+    fn core(&self) -> MutexGuard<'_, ControlCore> {
+        self.core.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+struct Threads {
+    mixer: JoinHandle<Processor>,
+    control: JoinHandle<()>,
+    taps: JoinHandle<()>,
+}
+
+/// The real-time audio engine.
+///
+/// Implements [`AudioEnginePort`]; dropping it stops every thread and
+/// device stream.
+pub struct AudioEngine {
+    inner: Arc<Inner>,
+    threads: Mutex<Option<Threads>>,
+}
+
+impl std::fmt::Debug for AudioEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioEngine")
+            .field("backend", &self.inner.backend.backend_id())
+            .field("stopped", &self.inner.stop.load(Ordering::Relaxed))
+            .finish_non_exhaustive()
+    }
+}
+
+/// Drives an engine built with [`AudioEngine::manual`] one step at a
+/// time, on the caller's thread, for deterministic tests.
+pub struct ManualDriver {
+    processor: Processor,
+    pump: TapPump,
+    inner: Arc<Inner>,
+    latency_ns: i64,
+}
+
+impl std::fmt::Debug for ManualDriver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ManualDriver")
+            .field("processor", &self.processor)
+            .finish_non_exhaustive()
+    }
+}
+
+struct Parts {
+    inner: Arc<Inner>,
+    processor: Processor,
+    pump: TapPump,
+    mixer: Arc<MixerCounters>,
+}
+
+fn build(
+    config: &AudioEngineConfig,
+    backend: Arc<dyn AudioDeviceBackend>,
+    clock: Arc<dyn MediaClock>,
+) -> Result<Parts, AudioEngineError> {
+    config.validate()?;
+    let (command_tx, command_rx) = RingBuffer::new(COMMAND_CAPACITY);
+    let (garbage_tx, garbage_rx) = RingBuffer::new(GARBAGE_CAPACITY);
+    let meters = Arc::new(MeterBank::new(AudioEngineConfig::MAX_SOURCES, MIX_CHANNELS));
+    let mixer = Arc::new(MixerCounters::default());
+    let (event_tx, event_rx) = crossbeam_channel::bounded(EVENT_CAPACITY);
+    let subscription = match backend.subscribe(event_tx) {
+        Ok(subscription) => Some(subscription),
+        Err(error) => {
+            warn!(%error, "audio device notifications unavailable: defaults are not followed");
+            None
+        }
+    };
+    let (pump_tx, pump_rx) = crossbeam_channel::unbounded();
+    let first_pts = ns_to_samples_floor(now_ns(clock.as_ref()) - config.latency_ns());
+    let processor = Processor::new(
+        AudioEngineConfig::MAX_SOURCES,
+        config.max_taps,
+        command_rx,
+        GarbageOut::new(garbage_tx),
+        first_pts,
+        Arc::clone(&meters),
+        Arc::clone(&mixer),
+    );
+    let core = ControlCore::new(
+        config.clone(),
+        Arc::clone(&backend),
+        clock,
+        ControlLinks {
+            commands: command_tx,
+            garbage: garbage_rx,
+            pump: pump_tx,
+            events: event_rx,
+            subscription,
+            meters: Arc::clone(&meters),
+            mixer: Arc::clone(&mixer),
+        },
+    );
+    let inner = Arc::new(Inner {
+        core: Mutex::new(core),
+        backend,
+        meters: Arc::new(MeterReader::new(meters)),
+        stop: AtomicBool::new(false),
+    });
+    Ok(Parts {
+        inner,
+        processor,
+        pump: TapPump::new(pump_rx),
+        mixer,
+    })
+}
+
+impl AudioEngine {
+    /// Start an engine with its mixer, control and tap threads. No source
+    /// is open until [`AudioEnginePort::apply`] is called.
+    pub fn start(
+        config: &AudioEngineConfig,
+        backend: Arc<dyn AudioDeviceBackend>,
+        clock: Arc<dyn MediaClock>,
+        realtime: Arc<dyn RealtimeThreads>,
+    ) -> Result<Self, AudioEngineError> {
+        let parts = build(config, backend, Arc::clone(&clock))?;
+        let inner = Arc::clone(&parts.inner);
+
+        let mixer_stop = Arc::clone(&inner);
+        let mixer_clock = clock;
+        let latency_ns = config.latency_ns();
+        let counters = parts.mixer;
+        let mut processor = parts.processor;
+        let mixer = spawn("openrecord-audio-mixer", move || {
+            let guard = realtime.promote_current_thread(RealtimeClass::ProAudio);
+            counters.realtime.store(guard.is_some(), Ordering::Relaxed);
+            run_mixer(
+                &mut processor,
+                mixer_clock.as_ref(),
+                latency_ns,
+                &counters,
+                &mixer_stop.stop,
+            );
+            drop(guard);
+            processor
+        })?;
+
+        let control_inner = Arc::clone(&inner);
+        let period = config.control_period;
+        let control = spawn("openrecord-audio-control", move || {
+            let events = control_inner.core().event_receiver();
+            while !control_inner.stop.load(Ordering::Acquire) {
+                let first = match events.recv_timeout(period) {
+                    Ok(event) => Some(event),
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                        std::thread::sleep(period);
+                        None
+                    }
+                };
+                control_inner.core().tick(first);
+            }
+        })?;
+
+        let tap_inner = Arc::clone(&inner);
+        let tap_period = config.tap_period;
+        let mut pump = parts.pump;
+        let taps = spawn("openrecord-audio-taps", move || {
+            while !tap_inner.stop.load(Ordering::Acquire) {
+                let closed = pump.run_once();
+                if !closed.is_empty() {
+                    tap_inner.core().close_taps(&closed);
+                }
+                std::thread::sleep(tap_period);
+            }
+        })?;
+
+        info!(
+            backend = inner.backend.backend_id(),
+            latency_ms = u64::try_from(config.latency.as_millis()).unwrap_or(u64::MAX),
+            "audio engine started"
+        );
+        Ok(Self {
+            inner,
+            threads: Mutex::new(Some(Threads {
+                mixer,
+                control,
+                taps,
+            })),
+        })
+    }
+
+    /// Build an engine without threads, and the driver that steps it.
+    pub fn manual(
+        config: &AudioEngineConfig,
+        backend: Arc<dyn AudioDeviceBackend>,
+        clock: Arc<dyn MediaClock>,
+    ) -> Result<(Self, ManualDriver), AudioEngineError> {
+        let latency_ns = config.latency_ns();
+        let parts = build(config, backend, clock)?;
+        let engine = Self {
+            inner: Arc::clone(&parts.inner),
+            threads: Mutex::new(None),
+        };
+        let driver = ManualDriver {
+            processor: parts.processor,
+            pump: parts.pump,
+            inner: parts.inner,
+            latency_ns,
+        };
+        Ok((engine, driver))
+    }
+
+    /// Stop every thread and device stream. Idempotent; also done on
+    /// drop.
+    pub fn shutdown(&self) {
+        self.inner.stop.store(true, Ordering::Release);
+        let threads = self
+            .threads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(threads) = threads {
+            // The mixer hands its processor back: retired sources are
+            // dropped here, not on the real-time thread.
+            let processor = threads.mixer.join();
+            let _ = threads.control.join();
+            let _ = threads.taps.join();
+            drop(processor);
+            info!("audio engine stopped");
+        }
+        self.inner.core().shutdown();
+    }
+}
+
+impl Drop for AudioEngine {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn spawn<T: Send + 'static>(
+    name: &str,
+    body: impl FnOnce() -> T + Send + 'static,
+) -> Result<JoinHandle<T>, AudioEngineError> {
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(body)
+        .map_err(|error| {
+            AudioEngineError::Device(AudioDeviceError::Backend {
+                backend: "engine",
+                message: format!("cannot spawn {name}: {error}"),
+            })
+        })
+}
+
+/// Deadline of the block starting at `pts`: its end plus the latency.
+fn deadline_ns(pts: i64, latency_ns: i64) -> i64 {
+    samples_to_ns(pts + BLOCK_PTS).saturating_add(latency_ns)
+}
+
+/// The mixer loop. Real time: sleeps until each block's deadline, renders
+/// it, and records how late it was. No allocation, lock or logging.
+fn run_mixer(
+    processor: &mut Processor,
+    clock: &dyn MediaClock,
+    latency_ns: i64,
+    counters: &MixerCounters,
+    stop: &AtomicBool,
+) {
+    let block_ns = samples_to_ns(BLOCK_PTS);
+    let max_catch_up = i64::try_from(MAX_CATCH_UP.as_nanos()).unwrap_or(i64::MAX);
+    while !stop.load(Ordering::Acquire) {
+        let deadline = deadline_ns(processor.next_pts(), latency_ns);
+        let now = now_ns(clock);
+        if now < deadline {
+            let wait = u64::try_from(deadline - now).unwrap_or(0);
+            std::thread::sleep(Duration::from_nanos(wait));
+            continue;
+        }
+        let late = now - deadline;
+        if late > max_catch_up {
+            processor.skip_to(ns_to_samples_floor(now - latency_ns));
+            counters.late_blocks.fetch_add(1, Ordering::Relaxed);
+            continue;
+        }
+        processor.process_block();
+        if late > block_ns {
+            counters.late_blocks.fetch_add(1, Ordering::Relaxed);
+        }
+        let late_us = u64::try_from(late / 1_000).unwrap_or(0);
+        counters.max_late_us.fetch_max(late_us, Ordering::Relaxed);
+    }
+}
+
+impl ManualDriver {
+    /// Pts of the next block.
+    #[must_use]
+    pub fn next_pts(&self) -> i64 {
+        self.processor.next_pts()
+    }
+
+    /// Media-clock time at which the next block is due.
+    #[must_use]
+    pub fn next_deadline_ns(&self) -> i64 {
+        deadline_ns(self.processor.next_pts(), self.latency_ns)
+    }
+
+    /// Render one block now and return its pts. Same code as the mixer
+    /// thread runs; allocates nothing.
+    pub fn run_block(&mut self) -> i64 {
+        self.processor.process_block()
+    }
+
+    /// The master bus of the last block, planar.
+    #[must_use]
+    pub fn master(&self) -> &[Vec<f32>] {
+        self.processor.master()
+    }
+
+    /// Move tap blocks to their channels (the tap thread's work).
+    pub fn pump_taps(&mut self) {
+        let closed = self.pump.run_once();
+        if !closed.is_empty() {
+            self.inner.core().close_taps(&closed);
+        }
+    }
+
+    /// One control pass (the control thread's work).
+    pub fn control_tick(&mut self) {
+        self.inner.core().tick(None);
+    }
+}
+
+#[async_trait]
+impl AudioPort for AudioEngine {
+    async fn enumerate_devices(&self) -> Result<Vec<String>, ApplicationError> {
+        let endpoints = self
+            .inner
+            .backend
+            .enumerate()
+            .map_err(|error| ApplicationError::Adapter(error.to_string()))?;
+        Ok(endpoints
+            .into_iter()
+            .map(|endpoint| {
+                let flow = match endpoint.flow {
+                    AudioFlow::Render => "output",
+                    AudioFlow::Capture => "input",
+                };
+                format!("{} ({flow})", endpoint.name)
+            })
+            .collect())
+    }
+}
+
+impl AudioEnginePort for AudioEngine {
+    fn apply(&self, plan: MixPlan) -> Result<(), AudioEngineError> {
+        self.inner.core().apply(plan)
+    }
+
+    fn open_tap(&self, tap: TapId, config: TapConfig) -> Result<AudioTapStream, AudioEngineError> {
+        self.inner.core().open_tap(tap, config)
+    }
+
+    fn meters(&self) -> Arc<dyn AudioMeterSource> {
+        Arc::clone(&self.inner.meters)
+    }
+
+    fn metrics(&self) -> AudioEngineMetrics {
+        self.inner.core().metrics()
+    }
+
+    fn endpoints(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
+        self.inner.backend.enumerate()
+    }
+}
