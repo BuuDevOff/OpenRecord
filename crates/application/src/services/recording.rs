@@ -38,8 +38,8 @@ use crate::services::mux_loop::{
     spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
 use crate::services::recording_audio::{
-    AudioGate, AudioGateExit, AudioGateReport, AudioRecordingReport, AudioTrackReport, OriginProbe,
-    RecordingAudio,
+    timeline, AudioGate, AudioGateExit, AudioGateReport, AudioRecordingReport, AudioTrackReport,
+    OriginProbe, RecordingAudio,
 };
 
 /// Timescale of recorded video tracks: the customary 90 kHz, which
@@ -320,7 +320,7 @@ impl Recording {
             journal,
         };
         let (encode, mux, audio_runtime) = if let Some(opened) = audio_side {
-            let (events_tx, events_rx) = crossbeam_channel::unbounded();
+            let (events_tx, events_rx) = timeline();
             let probe = OriginProbe::new(encoder, plan.encoder.frame_rate, events_tx);
             let encode = spawn_encode_loop(
                 "openrecord-encode",

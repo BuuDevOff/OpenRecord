@@ -16,6 +16,7 @@
 //! with the last one.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -255,13 +256,121 @@ pub enum TimelineEvent {
     End(Timestamp),
 }
 
+/// Unknown, in a [`TimelineState`] slot.
+const UNKNOWN: i64 = i64::MIN;
+
+/// The video's timeline in engine samples, published by the video encode
+/// thread and read by the gate. Atomics and a one-slot wake channel
+/// instead of a queue of events: the video thread never blocks on the
+/// gate and nothing grows while the gate is busy.
+#[derive(Debug)]
+struct TimelineState {
+    origin: AtomicI64,
+    progress: AtomicI64,
+    end: AtomicI64,
+}
+
+/// Where the video is, in engine samples.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TimelineSnapshot {
+    /// Time of the first video frame.
+    pub origin: Option<i64>,
+    /// End of the video fed so far.
+    pub progress: Option<i64>,
+    /// End of the last video frame, once the video has ended.
+    pub end: Option<i64>,
+}
+
+/// Publishes the video's timeline. Dropping it tells the gate no more
+/// news will come.
+#[derive(Debug)]
+pub struct TimelineSender {
+    state: Arc<TimelineState>,
+    wake: Sender<()>,
+}
+
+/// Reads the video's timeline.
+#[derive(Debug)]
+pub struct TimelineReceiver {
+    state: Arc<TimelineState>,
+    wake: Receiver<()>,
+}
+
+/// A connected timeline sender and receiver.
+#[must_use]
+pub fn timeline() -> (TimelineSender, TimelineReceiver) {
+    let state = Arc::new(TimelineState {
+        origin: AtomicI64::new(UNKNOWN),
+        progress: AtomicI64::new(UNKNOWN),
+        end: AtomicI64::new(UNKNOWN),
+    });
+    let (wake_tx, wake_rx) = crossbeam_channel::bounded(1);
+    (
+        TimelineSender {
+            state: Arc::clone(&state),
+            wake: wake_tx,
+        },
+        TimelineReceiver {
+            state,
+            wake: wake_rx,
+        },
+    )
+}
+
+impl TimelineSender {
+    /// Publish `event` and wake the reader. Never blocks. The origin is
+    /// kept from the first report, progress only moves forward.
+    pub fn send(&self, event: TimelineEvent) {
+        let samples = |at: Timestamp| at.rescale(ENGINE_SAMPLE_RATE).ok().map(|at| at.ticks);
+        match event {
+            TimelineEvent::Origin(at) => {
+                if let Some(at) = samples(at) {
+                    let _ = self.state.origin.compare_exchange(
+                        UNKNOWN,
+                        at,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    );
+                }
+            }
+            TimelineEvent::Progress(at) => {
+                if let Some(at) = samples(at) {
+                    self.state.progress.fetch_max(at, Ordering::AcqRel);
+                }
+            }
+            TimelineEvent::End(at) => {
+                if let Some(at) = samples(at) {
+                    self.state.end.store(at, Ordering::Release);
+                }
+            }
+        }
+        // Full means a wake-up is already pending: it will see this too.
+        let _ = self.wake.try_send(());
+    }
+}
+
+impl TimelineReceiver {
+    /// The timeline as published so far.
+    #[must_use]
+    pub fn snapshot(&self) -> TimelineSnapshot {
+        let read = |slot: &AtomicI64| Some(slot.load(Ordering::Acquire)).filter(|v| *v != UNKNOWN);
+        // The end first: a sender publishes it last.
+        let end = read(&self.state.end);
+        TimelineSnapshot {
+            origin: read(&self.state.origin),
+            progress: read(&self.state.progress),
+            end,
+        }
+    }
+}
+
 /// Wraps the video encode session and reports the video's timeline.
 /// Dropping it without a flush (a cancelled or failed encode loop)
 /// closes the event stream without an end.
 pub struct OriginProbe<S> {
     inner: S,
     rate: FrameRate,
-    events: Option<Sender<TimelineEvent>>,
+    events: Option<TimelineSender>,
     last: Option<Timestamp>,
 }
 
@@ -275,7 +384,7 @@ impl<S> std::fmt::Debug for OriginProbe<S> {
 
 impl<S> OriginProbe<S> {
     /// Probe `inner`, whose frames are on a grid of `rate`.
-    pub fn new(inner: S, rate: FrameRate, events: Sender<TimelineEvent>) -> Self {
+    pub fn new(inner: S, rate: FrameRate, events: TimelineSender) -> Self {
         Self {
             inner,
             rate,
@@ -293,10 +402,10 @@ impl<S: EncodeSession<Input = CapturedVideoFrame>> EncodeSession for OriginProbe
         let pts = input.frame.pts();
         if let Some(events) = &self.events {
             if self.last.is_none() {
-                let _ = events.send(TimelineEvent::Origin(pts));
+                events.send(TimelineEvent::Origin(pts));
             }
             if let Some(end) = self.frame_end(pts) {
-                let _ = events.send(TimelineEvent::Progress(end));
+                events.send(TimelineEvent::Progress(end));
             }
         }
         self.last = Some(pts);
@@ -311,7 +420,7 @@ impl<S: EncodeSession<Input = CapturedVideoFrame>> EncodeSession for OriginProbe
         let result = self.inner.flush(out);
         if let (Some(last), Some(events)) = (self.last, self.events.take()) {
             if let Some(end) = self.frame_end(last) {
-                let _ = events.send(TimelineEvent::End(end));
+                events.send(TimelineEvent::End(end));
             }
         }
         self.events = None;
@@ -388,8 +497,8 @@ pub struct AudioGate {
     pub taps: Vec<Receiver<CapturedAudioFrame>>,
     /// Encoder input of each track.
     pub outputs: Vec<Sender<CapturedAudioFrame>>,
-    /// Timeline events from the [`OriginProbe`].
-    pub events: Receiver<TimelineEvent>,
+    /// The video's timeline, from the [`OriginProbe`].
+    pub events: TimelineReceiver,
     /// Blocks held per track before the origin is known.
     pub hold_blocks: usize,
     /// Wait for audio up to the video's end at most this long.
@@ -647,47 +756,37 @@ impl GateRun {
         }
     }
 
-    /// Handle a timeline event; `Some` stops the gate.
-    fn on_event(
+    /// Take in the video's timeline; `Some` stops the gate.
+    fn on_timeline(
         &mut self,
-        event: Result<TimelineEvent, crossbeam_channel::RecvError>,
+        news: TimelineSnapshot,
+        disconnected: bool,
         deadline: &mut Option<Instant>,
         end_grace: Duration,
     ) -> Option<AudioGateExit> {
-        let samples = |at: Timestamp| at.rescale(ENGINE_SAMPLE_RATE).ok().map(|at| at.ticks);
-        let pumped = match event {
-            Ok(TimelineEvent::Origin(at)) => {
-                self.origin = samples(at);
-                debug!(origin = ?self.origin, "recording audio origin");
-                return None;
+        if self.origin.is_none() && news.origin.is_some() {
+            self.origin = news.origin;
+            debug!(origin = ?self.origin, "recording audio origin");
+        }
+        self.progress = self.progress.max(news.progress);
+        if self.end.is_none() && news.end.is_some() {
+            self.end = news.end;
+            debug!(end = ?self.end, "recording audio end");
+            *deadline = Some(Instant::now() + end_grace);
+        }
+        if disconnected && self.end.is_none() {
+            // No end will come: the video stopped without a frame or
+            // without a flush.
+            for track in &mut self.tracks {
+                track.close();
             }
-            Ok(TimelineEvent::Progress(at)) => {
-                self.progress = self.progress.max(samples(at));
-                self.pump_all()
-            }
-            Ok(TimelineEvent::End(at)) => {
-                self.end = samples(at);
-                debug!(end = ?self.end, "recording audio end");
-                *deadline = Some(Instant::now() + end_grace);
-                self.pump_all()
-            }
-            Err(_) => {
-                if self.end.is_some() {
-                    return None;
-                }
-                // No end will come: the video stopped without a frame or
-                // without a flush.
-                for track in &mut self.tracks {
-                    track.close();
-                }
-                return Some(if self.origin.is_none() {
-                    AudioGateExit::NoVideo
-                } else {
-                    AudioGateExit::VideoStopped
-                });
-            }
-        };
-        match pumped {
+            return Some(if self.origin.is_none() {
+                AudioGateExit::NoVideo
+            } else {
+                AudioGateExit::VideoStopped
+            });
+        }
+        match self.pump_all() {
             Sent::Cancelled => Some(AudioGateExit::Cancelled),
             Sent::Ok => None,
         }
@@ -744,7 +843,7 @@ impl AudioGate {
             cancel,
         } = self;
         let mut run = GateRun::new(taps, outputs, cancel);
-        let mut events = Some(events);
+        let mut wake = Some(events.wake.clone());
         let mut deadline: Option<Instant> = None;
         let cancel = run.cancel.receiver().clone();
         let exit = loop {
@@ -764,7 +863,7 @@ impl AudioGate {
                 .enumerate()
                 .filter_map(|(index, track)| track.tap.clone().map(|tap| (index, tap)))
                 .collect();
-            let timeline = events.clone();
+            let timeline = wake.clone();
             let mut select = Select::new();
             for (_, tap) in &taps {
                 select.recv(tap);
@@ -792,13 +891,14 @@ impl AudioGate {
                 let Some(receiver) = timeline.as_ref() else {
                     continue;
                 };
-                if let Some(exit) = run.on_event(operation.recv(receiver), &mut deadline, end_grace)
-                {
+                let disconnected = operation.recv(receiver).is_err();
+                let news = events.snapshot();
+                if let Some(exit) = run.on_timeline(news, disconnected, &mut deadline, end_grace) {
                     break exit;
                 }
-                if run.end.is_some() {
-                    // The end is known: no more events matter.
-                    events = None;
+                if disconnected || run.end.is_some() {
+                    // The end is known: no more news matters.
+                    wake = None;
                 }
                 continue;
             }
@@ -877,7 +977,7 @@ mod tests {
     struct Harness {
         taps: Vec<Sender<CapturedAudioFrame>>,
         outputs: Vec<Receiver<CapturedAudioFrame>>,
-        events: Sender<TimelineEvent>,
+        events: TimelineSender,
         gate: JoinHandle<AudioGateReport>,
         _canceller: crate::cancellation::Canceller,
     }
@@ -895,7 +995,7 @@ mod tests {
             output_tx.push(tx);
             outputs.push(rx);
         }
-        let (events, events_rx) = unbounded();
+        let (events, events_rx) = timeline();
         let (canceller, cancel) = cancellation_pair();
         let gate = AudioGate {
             taps: tap_rx,
@@ -929,18 +1029,14 @@ mod tests {
         // First video frame at 5/30 s = 8000 samples: not a block edge
         // (8000 = 16 x 480 + 320).
         std::thread::sleep(Duration::from_millis(20));
-        h.events
-            .send(TimelineEvent::Origin(Timestamp::new(5, 30)))
-            .unwrap();
+        h.events.send(TimelineEvent::Origin(Timestamp::new(5, 30)));
         for start in (4800..20_000).step_by(480) {
             for tap in &h.taps {
                 tap.send(block(start)).unwrap();
             }
         }
         // The video ends at 11/30 s = 17600 samples (36 x 480 + 320).
-        h.events
-            .send(TimelineEvent::End(Timestamp::new(11, 30)))
-            .unwrap();
+        h.events.send(TimelineEvent::End(Timestamp::new(11, 30)));
         let report = h.gate.join().unwrap();
         assert_eq!(report.exit, AudioGateExit::Ended);
         assert_eq!((report.origin, report.end), (Some(8000), Some(17_600)));
@@ -971,11 +1067,9 @@ mod tests {
         }
         std::thread::sleep(Duration::from_millis(20));
         h.events
-            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)))
-            .unwrap();
+            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)));
         h.events
-            .send(TimelineEvent::End(Timestamp::new(4800, ENGINE_SAMPLE_RATE)))
-            .unwrap();
+            .send(TimelineEvent::End(Timestamp::new(4800, ENGINE_SAMPLE_RATE)));
         let report = h.gate.join().unwrap();
         // Ten blocks arrived, four were held: the first six are gone, so
         // the track starts late (the muxer leaves the gap at its start).
@@ -988,14 +1082,11 @@ mod tests {
     fn audio_goes_ahead_of_a_video_that_lags_beyond_the_hold_limit() {
         let h = harness(1, 4);
         h.events
-            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)))
-            .unwrap();
-        h.events
-            .send(TimelineEvent::Progress(Timestamp::new(
-                960,
-                ENGINE_SAMPLE_RATE,
-            )))
-            .unwrap();
+            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)));
+        h.events.send(TimelineEvent::Progress(Timestamp::new(
+            960,
+            ENGINE_SAMPLE_RATE,
+        )));
         std::thread::sleep(Duration::from_millis(20));
         for start in (0..4800).step_by(480) {
             h.taps[0].send(block(start)).unwrap();
@@ -1007,8 +1098,7 @@ mod tests {
         assert_eq!(forwarded.len(), 6);
         assert_eq!(forwarded[5].frame.pts.ticks, 2400);
         h.events
-            .send(TimelineEvent::End(Timestamp::new(4800, ENGINE_SAMPLE_RATE)))
-            .unwrap();
+            .send(TimelineEvent::End(Timestamp::new(4800, ENGINE_SAMPLE_RATE)));
         let report = h.gate.join().unwrap();
         assert_eq!(report.tracks[0].blocks_forwarded_early, 4);
         assert_eq!(report.tracks[0].blocks_dropped_waiting, 0);
@@ -1026,9 +1116,7 @@ mod tests {
         assert_eq!(h.outputs[0].try_iter().count(), 0);
 
         let h = harness(1, 10);
-        h.events
-            .send(TimelineEvent::Origin(Timestamp::new(0, 30)))
-            .unwrap();
+        h.events.send(TimelineEvent::Origin(Timestamp::new(0, 30)));
         h.taps[0].send(block(0)).unwrap();
         std::thread::sleep(Duration::from_millis(20));
         drop(h.events);
@@ -1045,15 +1133,13 @@ mod tests {
     fn audio_never_runs_ahead_of_the_video() {
         let h = harness(1, 100);
         h.events
-            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)))
-            .unwrap();
+            .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)));
         for start in (0..9600).step_by(480) {
             h.taps[0].send(block(start)).unwrap();
         }
         // The video has reached 0.1 s (4800 samples) only.
         h.events
-            .send(TimelineEvent::Progress(Timestamp::new(3, 30)))
-            .unwrap();
+            .send(TimelineEvent::Progress(Timestamp::new(3, 30)));
         std::thread::sleep(Duration::from_millis(50));
         let early: u32 = h.outputs[0]
             .try_iter()
@@ -1062,8 +1148,7 @@ mod tests {
         assert_eq!(early, 4800);
         // It ends at 0.15 s: 7200 samples in all, and the track closes.
         h.events
-            .send(TimelineEvent::End(Timestamp::new(7200, ENGINE_SAMPLE_RATE)))
-            .unwrap();
+            .send(TimelineEvent::End(Timestamp::new(7200, ENGINE_SAMPLE_RATE)));
         let report = h.gate.join().unwrap();
         assert_eq!(report.exit, AudioGateExit::Ended);
         let late: u32 = h.outputs[0]
@@ -1078,7 +1163,7 @@ mod tests {
     fn cancellation_stops_a_blocked_gate() {
         let (tap, tap_rx) = unbounded();
         let (output_tx, _output) = bounded(1);
-        let (events, events_rx) = unbounded();
+        let (events, events_rx) = timeline();
         let (canceller, cancel) = cancellation_pair();
         let gate = AudioGate {
             taps: vec![tap_rx],
@@ -1090,12 +1175,8 @@ mod tests {
         }
         .spawn("test-gate")
         .unwrap();
-        events
-            .send(TimelineEvent::Origin(Timestamp::new(0, 30)))
-            .unwrap();
-        events
-            .send(TimelineEvent::Progress(Timestamp::new(3, 30)))
-            .unwrap();
+        events.send(TimelineEvent::Origin(Timestamp::new(0, 30)));
+        events.send(TimelineEvent::Progress(Timestamp::new(3, 30)));
         for start in (0..4800).step_by(480) {
             tap.send(block(start)).unwrap();
         }
@@ -1134,24 +1215,25 @@ mod tests {
             capture_pts: Timestamp::new(slot, 30),
             dropped_since_last: 0,
         };
-        let (events, received) = unbounded();
+        let (events, received) = timeline();
         let mut probe = OriginProbe::new(Nothing, FrameRate::FPS_30, events);
         for slot in 7..10 {
             probe.feed(&frame(slot)).unwrap();
         }
         probe.flush(&mut Vec::new()).unwrap();
         drop(probe);
-        let events: Vec<_> = received.iter().collect();
         assert_eq!(
-            events,
-            vec![
-                TimelineEvent::Origin(Timestamp::new(7, 30)),
-                TimelineEvent::Progress(Timestamp::new(8, 30)),
-                TimelineEvent::Progress(Timestamp::new(9, 30)),
-                TimelineEvent::Progress(Timestamp::new(10, 30)),
-                TimelineEvent::End(Timestamp::new(10, 30)),
-            ]
+            received.snapshot(),
+            TimelineSnapshot {
+                origin: Some(7 * 1600),
+                progress: Some(10 * 1600),
+                end: Some(10 * 1600),
+            }
         );
+        // The probe is gone: the reader sees the disconnection after the
+        // pending wake-up.
+        assert!(received.wake.recv().is_ok());
+        assert!(received.wake.recv().is_err());
     }
 
     #[test]
