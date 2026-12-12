@@ -13,12 +13,26 @@ db-path = "~/.cargo/advisory-db"
 db-urls = ["https://github.com/rustsec/advisory-db"]
 version = 2
 # Deny any advisory that is unaddressed. Introduce ignored IDs here with a
-# justification only when a fix is tracked in an issue.
-ignore = []
+# justification only when the fix is tracked (upstream issue or our own).
+# Re-check every entry whenever GPUI is upgraded (ADR-0004).
+ignore = [
+    # Unmaintained, not vulnerable. Transitive: gpui_platform_* -> cosmic-text
+    # -> fontdb -> ttf-parser. No safe upgrade exists yet.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, transitive via GPUI text stack, no upgrade available; tracked at https://github.com/harfbuzz/ttf-parser/issues/217" },
+    # Unmaintained, not vulnerable. Transitive: gpui_platform_linux -> ashpd
+    # (xdg-desktop-portal client) -> zbus. No safe upgrade exists yet.
+    { id = "RUSTSEC-2026-0370", reason = "zvariant unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive unmaintained, transitive via GPUI Linux portal client (ashpd/zbus), no upgrade available; tracked at https://github.com/z-galaxy/zbus/issues/2043" },
+]
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Workspace crates reference each other by path without a version. That is
+# only allowed because every workspace crate is `publish = false`; any crate
+# that becomes publishable must pin versions on its path dependencies.
+allow-wildcard-paths = true
 highlight = "all"
 # Deny any transitive dependency whose license would conflict with the Open
 # Record license draft. GPL is tracked explicitly here; add others as they
@@ -37,7 +51,6 @@ allow = [
     "BSD-3-Clause",
     "ISC",
     "Zlib",
-    "Unicode-DFS-2016",
     "Unicode-3.0",
     "CC0-1.0",
     "MPL-2.0",
@@ -46,6 +59,12 @@ allow = [
 # Available draft until an owner decision is recorded. See TASK.md section 2.
 exceptions = []
 confidence-threshold = 0.9
+
+[licenses.private]
+# Our own crates are `publish = false` and carry the draft Open Record
+# license (LicenseRef-OpenRecord-SAL-0.1-DRAFT), which is not an SPDX
+# identifier. The allow-list above governs third-party code only.
+ignore = true
 
 [sources]
 unknown-registry = "deny"
