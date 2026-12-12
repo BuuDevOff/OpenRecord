@@ -1,5 +1,10 @@
 //! `NVENCSTATUS` codes and their mapping to the encoder port's errors
 //! (ADR-0018).
+//!
+//! The values and names follow the `NVENCSTATUS` enum of NVIDIA's public
+//! NVENC header as recalled. They have not yet been checked against the
+//! FFI source ADR-0018 adopts; only `NV_ENC_SUCCESS` has been observed from
+//! the driver so far.
 
 use openrecord_application::ports::encoding::{BackendId, EncoderError};
 
@@ -63,7 +68,7 @@ pub mod status {
     pub const NEED_MORE_OUTPUT: i32 = 26;
 }
 
-/// The name of a status code, as the NVENC header spells it.
+/// The name of a status code, spelled as in the NVENC header.
 #[must_use]
 pub fn status_name(code: i32) -> &'static str {
     const NAMES: [&str; 27] = [
