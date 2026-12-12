@@ -107,6 +107,11 @@ fn rav1e_config(config: &VideoEncoderConfig) -> EncoderConfig {
     if !config.gop.scene_cut_detection {
         speed.scene_detection_mode = SceneDetectionSpeed::None;
     }
+    if config.latency == LatencyMode::ZeroLatency {
+        // rav1e holds `rdo_lookahead_frames` + a few frames before it emits
+        // a packet (13 at the fastest preset); one frame is its minimum.
+        speed.rdo_lookahead_frames = 1;
+    }
     let mut encoder = EncoderConfig {
         width: config.width as usize,
         height: config.height as usize,
@@ -498,6 +503,39 @@ mod tests {
             assert!(!packet.data.is_empty());
             assert_eq!(packet.is_keyframe, index % 12 == 0, "frame {index}");
         }
+    }
+
+    /// How many frames rav1e holds before the packet of a frame comes out,
+    /// feeding one frame at a time and draining after each. This bounds
+    /// what a crash can lose beyond the open fragment (ADR-0012).
+    fn delays(latency: LatencyMode) -> Vec<i64> {
+        let mut encoder = Rav1eVideoEncoder::new(VideoEncoderConfig {
+            latency,
+            ..config(PixelFormat::I420, 60)
+        })
+        .unwrap();
+        let mut packets = Vec::new();
+        let mut delays = Vec::new();
+        for index in 0..30 {
+            encoder.feed(&frame(PixelFormat::I420, index)).unwrap();
+            let before = packets.len();
+            encoder.drain(&mut packets).unwrap();
+            for packet in &packets[before..] {
+                let packet_index = packet.pts.ticks / i64::from(FrameRate::FPS_30.den);
+                delays.push(index - packet_index);
+            }
+        }
+        delays
+    }
+
+    #[test]
+    fn reports_the_encoder_delay_in_frames() {
+        let low = delays(LatencyMode::LowLatency);
+        let zero = delays(LatencyMode::ZeroLatency);
+        println!("delay in frames, low latency: {low:?}; zero latency: {zero:?}");
+        assert!(low.iter().all(|&delay| delay == 13), "{low:?}");
+        let worst = zero.iter().copied().max().expect("no packet before flush");
+        assert!(worst <= 4, "zero latency delay {worst}: {zero:?}");
     }
 
     #[test]
