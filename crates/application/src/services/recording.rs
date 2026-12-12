@@ -1,10 +1,11 @@
-//! Recording use case: capture → convert → encode → mux into a file
-//! (ADR-0011).
+//! Recording use case: capture → canvas → encode → mux into a file
+//! (ADR-0011, ADR-0012).
 //!
-//! Two pipeline threads run per recording: the encode loop (converting
-//! each captured frame onto the canvas, then encoding it) and the mux loop.
-//! The capture backend owns its own producer. The domain
-//! [`RecordingSession`] tracks the lifecycle and the recorded duration.
+//! Three pipeline threads run per recording: the canvas loop (pacing
+//! captured frames onto a constant-rate grid and converting them onto the
+//! canvas), the encode loop and the mux loop. The capture backend owns its
+//! own producer. The domain [`RecordingSession`] tracks the lifecycle and
+//! the recorded duration.
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -28,14 +29,18 @@ use crate::ports::encoding::{BackendId, EncoderError, EncodingPort, VideoEncoder
 use crate::ports::muxing::{
     Container, MuxError, MuxSink, MuxingPort, TrackConfig, VideoTrackConfig,
 };
-use crate::services::encode_loop::{
-    spawn_encode_loop, ConvertingVideoSession, EncodeLoopExit, EncodeLoopReport,
-};
+use crate::services::canvas_loop::{CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig};
+use crate::services::encode_loop::{spawn_encode_loop, EncodeLoopExit, EncodeLoopReport};
 use crate::services::mux_loop::{spawn_mux_loop, MuxLoopExit, MuxLoopReport};
 
 /// Timescale of recorded video tracks: the customary 90 kHz, which
 /// represents capture timestamps to about 11 µs.
 pub const RECORDING_TIMESCALE: u32 = 90_000;
+
+/// Capacity of the queue between the canvas and the encoder. Small: the
+/// canvas sends new frames blocking and offers repeats only when there is
+/// room, so frames are dropped at the capture queue, not here.
+pub const CANVAS_QUEUE_CAPACITY: usize = 4;
 
 /// Everything needed to start a recording.
 #[derive(Debug, Clone)]
@@ -51,8 +56,13 @@ pub struct RecordingPlan {
     /// Encoder backend to use.
     pub encoder_backend: BackendId,
     /// Encoder settings; size, pixel format and color space must match
-    /// the converter's canvas.
+    /// the converter's canvas. Its frame rate is the canvas rate.
     pub encoder: VideoEncoderConfig,
+    /// When the source goes quiet, repeat the last frame once a canvas slot
+    /// has been over for this long, so the encoder and the muxer keep
+    /// moving and a crash loses a bounded amount of video (ADR-0012).
+    /// `None` never repeats: an idle source leaves gaps.
+    pub repeat_after: Option<Duration>,
     /// Container to write.
     pub container: Container,
     /// Capacity of the queue between the encoder and the muxer.
@@ -97,6 +107,8 @@ pub struct RecordingReport {
     /// Capture lifecycle events not read through [`Recording::events`],
     /// such as a lost source.
     pub events: Vec<CaptureEvent>,
+    /// What the canvas loop did: frames presented, repeated, superseded.
+    pub canvas: CanvasLoopReport,
     /// What the encode loop did.
     pub encode: EncodeLoopReport,
     /// What the mux loop did.
@@ -110,6 +122,7 @@ pub struct Recording {
     clock: Arc<dyn MediaClock>,
     capture: Box<dyn VideoCaptureSession>,
     events: Receiver<CaptureEvent>,
+    canvas: JoinHandle<CanvasLoopReport>,
     encode: JoinHandle<EncodeLoopReport>,
     mux: JoinHandle<MuxLoopReport>,
     canceller: Canceller,
@@ -151,6 +164,11 @@ impl Recording {
                 "packet queue capacity must be at least 1".into(),
             ));
         }
+        if !plan.encoder.frame_rate.is_valid() {
+            return Err(RecordingError::InvalidPlan(
+                "the canvas frame rate is not valid".into(),
+            ));
+        }
 
         let mut session = RecordingSession::new(plan.id, plan.title.clone());
         session.apply(RecordingCommand::Start, clock.now())?;
@@ -176,21 +194,37 @@ impl Recording {
             .open(&plan.source, plan.capture.clone())
             .await?;
 
+        let thread_error = |error: std::io::Error| RecordingError::Thread(error.to_string());
+        let (canvas_tx, canvas_rx) = bounded(CANVAS_QUEUE_CAPACITY);
         let (packets_tx, packets_rx) = bounded(plan.packet_queue_capacity);
         let (canceller, token) = cancellation_pair();
+        let canvas = CanvasLoop {
+            converter,
+            pacing: PacingConfig {
+                rate: plan.encoder.frame_rate,
+                repeat_after: plan.repeat_after,
+            },
+            clock: Arc::clone(&clock),
+            input: frames,
+            output: canvas_tx,
+            cancel: token.clone(),
+        }
+        .spawn("openrecord-canvas")
+        .map_err(thread_error)?;
         let encode = spawn_encode_loop(
             "openrecord-encode",
-            ConvertingVideoSession::new(converter, encoder),
-            frames,
+            encoder,
+            canvas_rx,
             packets_tx,
             token.clone(),
         )
-        .map_err(|error| RecordingError::Thread(error.to_string()))?;
-        let mux = spawn_mux_loop("openrecord-mux", writer, 0, packets_rx, token)
-            .map_err(|error| RecordingError::Thread(error.to_string()))?;
+        .map_err(thread_error)?;
+        let mux =
+            spawn_mux_loop("openrecord-mux", writer, 0, packets_rx, token).map_err(thread_error)?;
 
         if let Err(error) = capture.start() {
             canceller.cancel();
+            let _ = canvas.join();
             let _ = encode.join();
             let _ = mux.join();
             return Err(error.into());
@@ -202,6 +236,7 @@ impl Recording {
             clock,
             capture,
             events,
+            canvas,
             encode,
             mux,
             canceller,
@@ -238,13 +273,14 @@ impl Recording {
         self.session
             .apply(RecordingCommand::Stop, self.clock.now())?;
         // Stopping closes the frame stream (capture port contract): the
-        // encoder drains the queue, flushes, and the drain cascades down.
+        // canvas presents what is pending, the encoder flushes, and the
+        // drain cascades down to the muxer.
         let stopped = self.capture.stop();
         let capture = self.capture.metrics();
         drop(self.capture);
 
         let deadline = Instant::now() + self.drain_timeout;
-        while !(self.encode.is_finished() && self.mux.is_finished()) {
+        while !(self.canvas.is_finished() && self.encode.is_finished() && self.mux.is_finished()) {
             if Instant::now() >= deadline {
                 warn!("recording pipeline did not drain in time, cancelling");
                 self.canceller.cancel();
@@ -252,6 +288,10 @@ impl Recording {
             }
             std::thread::sleep(Duration::from_millis(10));
         }
+        let canvas = self
+            .canvas
+            .join()
+            .map_err(|_| RecordingError::Thread("canvas thread panicked".into()))?;
         let encode = self
             .encode
             .join()
@@ -262,6 +302,7 @@ impl Recording {
             .map_err(|_| RecordingError::Thread("mux thread panicked".into()))?;
 
         let healthy = stopped.is_ok()
+            && matches!(canvas.exit, CanvasLoopExit::InputClosed)
             && matches!(encode.exit, EncodeLoopExit::InputClosed)
             && matches!(mux.exit, MuxLoopExit::Finished(_));
         let command = if healthy {
@@ -278,6 +319,7 @@ impl Recording {
             recorded,
             capture,
             events: self.events.try_iter().collect(),
+            canvas,
             encode,
             mux,
         })

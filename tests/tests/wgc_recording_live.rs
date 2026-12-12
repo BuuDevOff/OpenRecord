@@ -1,5 +1,6 @@
-//! Live recording of the primary display on Windows (ADR-0008, ADR-0011):
-//! Windows.Graphics.Capture → CPU converter → rav1e → fragmented MP4.
+//! Live recording of the primary display on Windows (ADR-0008, ADR-0011,
+//! ADR-0012): Windows.Graphics.Capture → canvas (pacing and CPU conversion)
+//! → rav1e → fragmented MP4.
 //!
 //! Needs an interactive Windows desktop session, so it is ignored by
 //! default. The CPU converter and the encoder must run optimized for the
@@ -27,6 +28,7 @@ use openrecord_application::ports::encoding::{
     VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::Container;
+use openrecord_application::services::canvas_loop::CanvasLoopExit;
 use openrecord_application::services::encode_loop::EncodeLoopExit;
 use openrecord_application::services::mux_loop::MuxLoopExit;
 use openrecord_application::services::recording::{Recording, RecordingPlan};
@@ -36,28 +38,10 @@ use openrecord_domain::ids::RecordingSessionId;
 use openrecord_domain::recording::RecordingState;
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, SystemMediaClock};
-use openrecord_muxing::Muxer;
+use openrecord_muxing::{scan_fragmented_mp4, Muxer};
 
 const CANVAS: (u32, u32) = (640, 360);
 const RECORD_FOR: Duration = Duration::from_secs(5);
-
-/// Top-level ISO BMFF boxes of `data`, as (type, size).
-fn top_level_boxes(data: &[u8]) -> Vec<([u8; 4], u64)> {
-    let mut boxes = Vec::new();
-    let mut at = 0;
-    while at + 8 <= data.len() {
-        let mut size = u64::from(u32::from_be_bytes(data[at..at + 4].try_into().unwrap()));
-        let kind: [u8; 4] = data[at + 4..at + 8].try_into().unwrap();
-        if size == 1 {
-            size = u64::from_be_bytes(data[at + 8..at + 16].try_into().unwrap());
-        }
-        assert!(size >= 8, "box {kind:?} at {at} has size {size}");
-        boxes.push((kind, size));
-        at += usize::try_from(size).unwrap();
-    }
-    assert_eq!(at, data.len(), "the last box is truncated");
-    boxes
-}
 
 fn canvas() -> CanvasFormat {
     CanvasFormat {
@@ -95,6 +79,7 @@ fn plan(source: VideoCaptureSourceDescriptor) -> RecordingPlan {
             preset: QualityPreset::UltraFast,
             latency: LatencyMode::LowLatency,
         },
+        repeat_after: Some(Duration::from_millis(50)),
         container: Container::FMp4,
         packet_queue_capacity: 64,
         drain_timeout: Duration::from_secs(30),
@@ -136,46 +121,53 @@ fn records_the_primary_display_into_a_fragmented_mp4() {
     println!("stop drained the pipeline in {drain:?}");
 
     assert_eq!(report.state, RecordingState::Stopped);
+    assert!(matches!(report.canvas.exit, CanvasLoopExit::InputClosed));
     assert!(matches!(report.encode.exit, EncodeLoopExit::InputClosed));
     let MuxLoopExit::Finished(summary) = report.mux.exit else {
         panic!("mux loop did not finish: {:?}", report.mux.exit);
     };
     assert!(summary.samples > 0, "no frame was recorded");
     assert_eq!(summary.samples, report.mux.packets_written);
+    let pacing = report.canvas.pacing;
+    assert_eq!(pacing.frames_in, report.capture.frames_delivered);
+    assert_eq!(
+        pacing.frames_in,
+        pacing.frames_presented + pacing.frames_superseded + pacing.frames_late
+    );
     assert_eq!(
         report.encode.frames_encoded,
-        report.capture.frames_delivered
+        pacing.frames_presented + pacing.repeats
     );
 
+    // The whole file is made of complete boxes: ftyp, moov, then
+    // moof + mdat fragments.
     let data = std::fs::read(&path).expect("read output");
     assert_eq!(data.len() as u64, summary.bytes_written);
-    let boxes = top_level_boxes(&data);
-    let kinds: Vec<String> = boxes
-        .iter()
-        .map(|(kind, _)| String::from_utf8_lossy(kind).into_owned())
-        .collect();
-    assert_eq!(&kinds[..2], ["ftyp", "moov"]);
-    let fragments = kinds[2..]
-        .chunks(2)
-        .filter(|pair| pair == &["moof", "mdat"])
-        .count();
-    assert_eq!(fragments as u64, summary.fragments);
-    assert_eq!(
-        kinds.len(),
-        2 + 2 * fragments,
-        "unexpected boxes: {kinds:?}"
-    );
+    let scan = scan_fragmented_mp4(&data).expect("a fragmented MP4");
+    assert_eq!(scan.readable_len, summary.bytes_written);
+    assert_eq!(scan.fragments, summary.fragments);
+    assert_eq!(scan.samples, summary.samples);
+    assert_eq!(scan.duration, Some(summary.duration));
 
     let seconds = report.recorded.as_secs_f64();
+    let per_second = |count: u64| f64::from(u32::try_from(count).unwrap()) / seconds;
     println!(
         "recorded {:.2} s (media clock), {:.2} s in the file; {} frames captured \
-         ({:.1} fps), {} dropped at the source, {} skipped busy; {} bytes, {} fragments",
+         ({:.1} fps), {} dropped at the source; canvas: {} presented, {} repeated, \
+         {} superseded, {} late, {} slots skipped; {} encoded ({:.1} fps); \
+         {} bytes, {} fragments",
         seconds,
         summary.duration.as_secs_f64(),
         report.capture.frames_delivered,
-        f64::from(u32::try_from(report.capture.frames_delivered).unwrap()) / seconds,
+        per_second(report.capture.frames_delivered),
         report.capture.frames_dropped,
-        report.encode.frames_skipped_busy,
+        pacing.frames_presented,
+        pacing.repeats,
+        pacing.frames_superseded,
+        pacing.frames_late,
+        pacing.slots_skipped,
+        report.encode.frames_encoded,
+        per_second(report.encode.frames_encoded),
         summary.bytes_written,
         summary.fragments
     );

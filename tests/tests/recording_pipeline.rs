@@ -1,13 +1,15 @@
-//! The recording use case end to end (ADR-0011): a synthetic BGRA source
-//! on its own thread, the CPU converter, rav1e and the fragmented MP4
-//! muxer, through `Recording::start` / `Recording::stop`, into a file that
-//! ffprobe decodes on the Linux CI runner.
+//! The recording use case end to end (ADR-0011, ADR-0012): a synthetic BGRA
+//! source on its own thread, the canvas (pacing and CPU conversion), rav1e
+//! and the fragmented MP4 muxer, through `Recording::start` /
+//! `Recording::stop`, into a file that ffprobe decodes on the Linux CI
+//! runner.
 
 mod common;
 
-use std::sync::Arc;
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use crossbeam_channel::{bounded, Sender};
@@ -23,6 +25,7 @@ use openrecord_application::ports::encoding::{
     VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::{Container, MuxSummary};
+use openrecord_application::services::canvas_loop::CanvasLoopExit;
 use openrecord_application::services::encode_loop::EncodeLoopExit;
 use openrecord_application::services::mux_loop::MuxLoopExit;
 use openrecord_application::services::recording::{Recording, RecordingPlan, RecordingReport};
@@ -31,24 +34,35 @@ use openrecord_compositor::CpuConverter;
 use openrecord_domain::ids::RecordingSessionId;
 use openrecord_domain::recording::RecordingState;
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
-use openrecord_media_core::{ColorSpace, FrameRate, ManualMediaClock, PixelFormat, VideoFrame};
-use openrecord_muxing::Muxer;
+use openrecord_media_core::{
+    ColorSpace, FrameRate, ManualMediaClock, MediaClock, PixelFormat, SystemMediaClock, Timestamp,
+    VideoFrame, NANOSECOND_TIME_BASE,
+};
+use openrecord_muxing::{scan_fragmented_mp4, Muxer};
 
 const SOURCE: (u32, u32) = (320, 180);
 const CANVAS: (u32, u32) = (160, 90);
 
 /// A synthetic source: on start, a producer thread sends `frames` BGRA
-/// frames of a moving pattern, then closes the stream.
-#[derive(Debug)]
+/// frames of a moving pattern at 30 fps timestamps, then closes the
+/// stream, or keeps it open and silent until stopped when `hold_open`.
+#[derive(Debug, Default)]
 struct PatternSource {
     frames: i64,
+    /// Stamp frames from this clock's time at start; frame-rate
+    /// timestamps from zero otherwise.
+    clock: Option<Arc<dyn MediaClock>>,
+    hold_open: bool,
 }
 
 #[derive(Debug)]
 struct PatternSession {
     frames: i64,
+    clock: Option<Arc<dyn MediaClock>>,
+    hold_open: bool,
     descriptor: VideoCaptureSourceDescriptor,
     sender: Option<Sender<CapturedVideoFrame>>,
+    release: Option<Sender<()>>,
     producer: Option<JoinHandle<u64>>,
     delivered: u64,
 }
@@ -82,10 +96,21 @@ impl VideoCaptureSession for PatternSession {
         let sender = self.sender.take().ok_or(CaptureError::SourceClosed)?;
         let source = self.descriptor.id.clone();
         let frames = self.frames;
+        let start = self
+            .clock
+            .as_ref()
+            .map_or(0, |clock| clock.now().as_nanos().unwrap());
+        let (release_tx, release_rx) = bounded::<()>(0);
+        let hold_open = self.hold_open;
+        self.release = Some(release_tx);
         self.producer = Some(std::thread::spawn(move || {
             let mut sent = 0;
             for index in 0..frames {
-                let frame = pattern(index);
+                let mut frame = pattern(index);
+                if start != 0 {
+                    let offset = FrameRate::FPS_30.pts(index).rescale(NANOSECOND_TIME_BASE);
+                    frame = frame.with_pts(Timestamp::from_nanos(start + offset.unwrap().ticks));
+                }
                 let captured = CapturedVideoFrame {
                     capture_pts: frame.pts(),
                     frame,
@@ -98,12 +123,17 @@ impl VideoCaptureSession for PatternSession {
                 }
                 sent += 1;
             }
+            if hold_open {
+                // Silent but open, like a screen that stopped changing.
+                let _ = release_rx.recv();
+            }
             sent
         }));
         Ok(())
     }
 
     fn stop(&mut self) -> Result<(), CaptureError> {
+        self.release.take();
         if let Some(producer) = self.producer.take() {
             self.delivered = producer.join().unwrap_or(0);
         }
@@ -157,8 +187,11 @@ impl VideoCapturePort for PatternSource {
         Ok(VideoCaptureOpenResult {
             session: Box::new(PatternSession {
                 frames: self.frames,
+                clock: self.clock.clone(),
+                hold_open: self.hold_open,
                 descriptor: source.clone(),
                 sender: Some(frames_tx),
+                release: None,
                 producer: None,
                 delivered: 0,
             }),
@@ -204,9 +237,25 @@ fn plan() -> RecordingPlan {
             preset: QualityPreset::UltraFast,
             latency: LatencyMode::LowLatency,
         },
+        repeat_after: None,
         container: Container::FMp4,
         packet_queue_capacity: 16,
         drain_timeout: Duration::from_secs(60),
+    }
+}
+
+/// A sink the test can read while the recording runs.
+#[derive(Debug, Clone, Default)]
+struct SharedSink(Arc<Mutex<Vec<u8>>>);
+
+impl Write for SharedSink {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -218,7 +267,10 @@ fn record(frames: i64, file_name: &str) -> (RecordingReport, std::path::PathBuf)
     let recording = block_on(Recording::start(
         plan(),
         clock.clone(),
-        &PatternSource { frames },
+        &PatternSource {
+            frames,
+            ..PatternSource::default()
+        },
         &Rav1eBackend,
         Box::new(CpuConverter::new(canvas()).unwrap()),
         &Muxer::default(),
@@ -238,6 +290,9 @@ fn a_recording_runs_capture_conversion_encoding_and_muxing_into_a_file() {
     assert_eq!(report.state, RecordingState::Stopped);
     assert_eq!(report.recorded, Duration::from_secs(2));
     assert_eq!(report.capture.frames_delivered, 60);
+    assert!(matches!(report.canvas.exit, CanvasLoopExit::InputClosed));
+    assert_eq!(report.canvas.pacing.frames_presented, 60);
+    assert_eq!(report.canvas.pacing.repeats, 0);
     assert!(matches!(report.encode.exit, EncodeLoopExit::InputClosed));
     assert_eq!(report.encode.frames_encoded, 60);
     assert_eq!(report.encode.packets_forwarded, 60);
@@ -269,4 +324,57 @@ fn a_recording_without_frames_stops_cleanly_and_writes_nothing() {
         MuxLoopExit::Finished(summary) if summary == MuxSummary::default()
     ));
     assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+}
+
+#[test]
+fn an_idle_source_still_reaches_the_file_in_complete_fragments() {
+    // 30 frames stamped over one second, then silence with the stream
+    // open: without repeats, rav1e would keep the last frames and the
+    // muxer the last fragment until the recording stops.
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let sink = SharedSink::default();
+    let written = Arc::clone(&sink.0);
+    let mut plan = plan();
+    plan.repeat_after = Some(Duration::from_millis(50));
+    plan.encoder.latency = LatencyMode::ZeroLatency;
+    plan.encoder.gop.keyframe_interval_frames = 15;
+    let recording = block_on(Recording::start(
+        plan,
+        Arc::clone(&clock),
+        &PatternSource {
+            frames: 30,
+            clock: Some(Arc::clone(&clock)),
+            hold_open: true,
+        },
+        &Rav1eBackend,
+        Box::new(CpuConverter::new(canvas()).unwrap()),
+        &Muxer::new(Duration::from_millis(500)),
+        Box::new(sink),
+    ))
+    .expect("recording starts");
+
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs(120);
+    let scan = loop {
+        let scan = scan_fragmented_mp4(&written.lock().unwrap()).ok();
+        if let Some(scan) = scan.filter(|scan| scan.samples >= 30) {
+            break scan;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the 30 frames never reached complete fragments: {scan:?}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let waited = started.elapsed();
+    assert_eq!(recording.state(), RecordingState::Recording);
+    println!(
+        "all 30 frames in complete fragments after {waited:?} while still recording: {scan:?}"
+    );
+
+    let report = recording.stop().expect("recording stops");
+    println!("{report:#?}");
+    assert_eq!(report.state, RecordingState::Stopped);
+    assert_eq!(report.canvas.pacing.frames_presented, 30);
+    assert!(report.canvas.pacing.repeats > 0);
 }
