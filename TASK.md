@@ -172,17 +172,25 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement alert widgets and preview/test events; sanitize untrusted content, rate limit and prevent secret leakage.
 
 ## 11. GPUI design system and workspace
-- [ ] Implement native tab bar: Production, Settings, Display, Marketplace; no web shell.
+- [x] Implement native tab bar: Production, Settings, Display, Marketplace; no web shell.
 - [ ] Implement four themes: Darker, Translucent Dark, Light, Translucent Light; adjustable opacity, blur and background with opaque fallback.
   - [x] 11.2a Visual direction set by the owner (2026-12-12) and recorded in `docs/design/visual-direction.md`: Glass UI with Dark Glass and Light Glass themes (the desktop visible through the window), black and violet palette from the logo, adjustable window opacity, background blur and glow intensity, opaque fallbacks; platform limits on blur documented.
-  - [ ] 11.2b Implement Dark Glass and Light Glass with the opacity, blur and glow settings and the opaque fallbacks.
+  - [x] 11.2b Implement Dark Glass and Light Glass with the opacity, blur and glow settings and the opaque fallbacks. Verified on Windows 11 over a test backdrop (`docs/design/screenshots/`); Linux and macOS rendering not verified.
+  - [ ] 11.2c Persist the appearance settings (storage adapter), follow the system reduce-transparency and high-contrast settings, and verify the glass on Linux (X11/Wayland) and macOS.
 - [ ] Implement design tokens, reusable components, typography, compact spacing, icons, tooltips, focus and accessible contrast.
+  - [x] 11.3a Tokens (palette, spacing, radii, type scale) and components: glass panel, section header, primary/secondary button, toggle, segmented control, slider (pointer and keyboard), tab bar.
+  - [ ] 11.3b Icons, tooltips, visible focus rings, measured WCAG AA contrast over busy backdrops.
 - [ ] Make preview dominant; use compact scene/source tree, dockable audio mixer and compact destination list; no recording configuration card in Production.
+  - [x] 11.4a Production layout with placeholders: PC 16:9 and Mobile 9:16 canvases, scenes/sources sidebar, destinations and Chat Global panel with labeled sample data, mixer dock with placeholder strips. Nothing is wired to the pipeline.
 - [ ] Implement resizable split panes, detachable windows, saved layouts, hide/collapse panels and fullscreen preview.
 - [ ] Implement bottom transport controls: stream, record, replay, screenshot, timers and compact resource indicators.
+  - [x] 11.6a Transport bar layout: Go Live, Record, Replay, Screenshot shown disabled, resource indicators showing "—"; no timers.
 - [ ] Implement Settings categories: general, accounts, destinations, output, recording, recovery, video, audio, hotkeys, advanced, privacy and updates.
+  - [x] 11.7a Settings tab listing the twelve categories, each marked not implemented.
 - [ ] Implement Display settings for themes, layout, preview quality, UI scaling and animation preferences.
+  - [x] 11.8a Display tab: theme, window opacity, background blur, glow intensity and opaque mode, applied live to the running window.
 - [ ] Implement Marketplace browsing, search, categories, installed plugins, permissions, updates and uninstall.
+  - [x] 11.9a Marketplace tab placeholder with categories and a not-implemented state; nothing is downloaded or installed.
 - [ ] Validate UI at 720p/1080p/1440p/4K and multiple DPI settings; test keyboard-only workflows and layout persistence.
 
 ## 12. Plugin architecture and marketplace

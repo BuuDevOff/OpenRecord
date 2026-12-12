@@ -23,6 +23,68 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — Glass UI shell (GPUI), verified on Windows
+
+- Task / milestone: `TASK.md` 11.1, 11.2b, 11.3a, 11.4a, 11.6a, 11.7a,
+  11.8a, 11.9a (branch `feat/ui-glass-shell`).
+- Implementation (`crates/ui` only):
+  - `tokens`: black and violet palette (accent `#7C3AED` to `#A78BFA`),
+    spacing, radii, type scale.
+  - `theme`: `ThemeSettings` (theme, window opacity, blur level, glow,
+    opaque mode), in memory with defaults; no persistence yet. It
+    resolves into a `Palette` and a `WindowBackgroundAppearance`: None →
+    `Transparent`, Frosted → `Blurred`, Mica → `MicaBackdrop` on Windows
+    and `Blurred` elsewhere, opaque mode → `Opaque`. Opacity is the alpha
+    of the window tint; text panels never drop below 45 % density; glow
+    scales a violet shadow's alpha and radius.
+  - `components`: glass panel, section header, primary and secondary
+    buttons, toggle, segmented control, slider (one hit area per 5 %
+    step; press or drag; arrows, PageUp/PageDown, Home/End when focused),
+    tab bar.
+  - `views`: shell with logo and the four tabs; Production placeholder
+    layout; Display applies settings live and calls
+    `Window::set_background_appearance` when the backdrop changes;
+    Settings and Marketplace show honest not-implemented states.
+  - GPUI 0.3 on Windows keeps the acrylic accent when switching from
+    `Blurred` to `MicaBackdrop`; the shell passes through `Opaque` first
+    (`c4fb6ba`).
+- Tests and actual results:
+  - 11 unit tests in `openrecord-ui` pass (tokens, percent clamping and
+    steps, blur mapping, opaque mode, opacity, minimum panel density,
+    glow scaling, theme text contrast, slider keys). Workspace: 85 passed,
+    0 failed, 1 ignored. fmt, `clippy -D warnings`, the architecture check
+    and `cargo deny check` are clean.
+  - `cargo run -p openrecord-desktop` on Windows 11 Pro 10.0.26300, RTX
+    3090 Ti (D3D11.1): the window opens at 1440×900 with the Production
+    tab. Driving the app's own window with posted mouse and key
+    messages: every tab switch works; Light Glass applies on click;
+    dragging the opacity slider gave 40 % and two Right presses 50 %;
+    dragging glow reached 100 %; the opaque toggle works.
+  - Over a test backdrop placed behind the window, the blur level
+    changes at runtime: Frosted blurs what is behind, None shows it
+    crisp, Opaque hides it. Before the fix Mica still showed the acrylic
+    blur; after it the windows behind no longer show. Mica's wallpaper
+    tint was not seen because the window was not focused.
+  - Real screenshots and how they were taken:
+    `docs/design/screenshots/README.md`.
+  - The debug build logs `DXGI_ERROR_SDK_COMPONENT_MISSING` once: the
+    DirectX debug layer is not installed on this machine. Rendering is
+    unaffected.
+- Platforms verified / not verified: Windows 11 at 100 % scale only.
+  Linux (X11, Wayland) and macOS compile in CI but their rendering, blur
+  and transparency were not run or seen.
+- Known limitations / blockers:
+  - Settings are not persisted; the system reduce-transparency and
+    high-contrast settings are not followed yet (manual opaque mode only).
+  - The OS fixes the blur radius, so blur is three steps, not a slider.
+  - With blur None and a busy backdrop, text contrast drops; WCAG AA was
+    not measured. No icons, tooltips or visible focus rings yet.
+  - Production is layout only: placeholder canvases, sample data,
+    disabled transport buttons, no resizable or detachable panes.
+  - Not checked at 720p, 1440p, 4K or other DPI scales.
+- Commit / PR: `8e6f5d9`, `c4fb6ba` and the docs commit on
+  `feat/ui-glass-shell`; not merged.
+
 ### 2026-12-12 — ADR-0009 software AV1 encoder (rav1e)
 
 - Task / milestone: `TASK.md` 2.1e.1, 2.2c, 7.1a, 7.1b.
