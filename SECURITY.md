@@ -1,0 +1,100 @@
+# Security Policy
+
+## Project status
+
+Open Record is in **pre-alpha scaffolding**. It is not yet a shipping
+product. There are no signed releases. There is no production deployment.
+There is no installed user base to coordinate with. This policy is in place
+early so that any future security research — on the current skeleton and on
+future alpha/beta builds — has a clear reporting channel from day one.
+
+## Supported versions
+
+| Version        | Supported for security fixes      |
+|----------------|-----------------------------------|
+| `main`         | yes (best effort, pre-alpha)      |
+| any `v0.x`     | once released                     |
+| any `v1.x`     | planned, on reaching stable       |
+
+No binaries are published yet; vulnerability triage is currently limited
+to source review.
+
+## Reporting a vulnerability
+
+**Please do not open a public issue or pull request for suspected
+vulnerabilities.**
+
+Use one of the following private channels:
+
+1. **GitHub Security Advisories** — preferred.
+   Go to the repository's "Security" tab and choose "Report a vulnerability".
+   This creates a private advisory visible only to repository maintainers.
+   <https://github.com/BuuDevOff/OpenRecord/security/advisories/new>
+
+2. **Direct email** to the owner.
+   A dedicated security contact email will be published before the first
+   alpha release. Until then, use the GitHub Security Advisories flow.
+
+Please include, to the extent possible:
+
+- a description of the issue;
+- the affected component, file paths, commits or release tags;
+- steps to reproduce, or a proof of concept;
+- the suspected impact (confidentiality, integrity, availability);
+- any mitigations, workarounds or related CVEs you are aware of;
+- whether you intend to disclose publicly, and on what timeline.
+
+## Coordination
+
+We aim for coordinated disclosure:
+
+- Initial response within 5 business days of receipt.
+- Agreement on a disclosure timeline, defaulting to 90 days for
+  high-severity issues, shorter for critical issues under active
+  exploitation, longer for low-severity issues requiring deep rework.
+- Credit in the release notes and `CHANGELOG.md` unless you request
+  otherwise.
+
+We will not take legal action against researchers who:
+
+- make a good-faith effort to avoid privacy violations, destruction of
+  data, and interruption of service of real users;
+- do not exploit the issue beyond what is needed to prove its existence;
+- give us a reasonable window to remediate before public disclosure.
+
+## Scope
+
+In scope:
+
+- Code, configuration and build tooling in this repository.
+- Pre-built binaries and installers once the project starts publishing
+  releases.
+- Official plugin SDK components and sample plugins once published.
+
+Out of scope for this policy:
+
+- Vulnerabilities in third-party upstream dependencies (FFmpeg, GPUI,
+  wgpu, CPAL, platform SDKs). Report those to the respective upstream
+  projects; we will track and apply the fixes.
+- Social-engineering attacks against maintainers or contributors.
+- Attacks that require physical access to a user's machine.
+- Platform-level issues (operating system, driver, codec SDK) that Open
+  Record exposes but does not introduce.
+
+## Hardening expectations
+
+Open Record aims to:
+
+- minimize privileges held by each process and each plugin;
+- sandbox optional components, including any browser source and non-core
+  plugins;
+- store credentials in OS keystores and keep them out of logs and crash
+  reports;
+- verify integrity and provenance of downloaded plugins and updates;
+- redact tokens, device identifiers and personal information in logs;
+- fail safely under disk full, device loss and abrupt termination;
+- provide a vulnerability-disclosure acknowledgement in every release.
+
+Specific guarantees will appear in [`docs/progress.md`](docs/progress.md) as
+they are implemented. Until then, treat Open Record as a development
+scaffold.
