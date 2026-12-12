@@ -5,9 +5,10 @@
 //! runner installs ffmpeg). Without it, the file is still written and its
 //! structure checked, and the decode check is reported as skipped.
 
-use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
+
+mod common;
 
 use futures::executor::block_on;
 use openrecord_application::ports::encoding::{
@@ -87,10 +88,6 @@ fn encode() -> (Vec<EncodedPacket>, bytes::Bytes) {
     (packets, av1c)
 }
 
-fn ffprobe_required() -> bool {
-    std::env::var("OPENRECORD_REQUIRE_FFPROBE").is_ok_and(|value| value == "1")
-}
-
 #[test]
 fn rav1e_output_muxed_as_fragmented_mp4_decodes_in_ffprobe() {
     let (packets, av1c) = encode();
@@ -127,47 +124,7 @@ fn rav1e_output_muxed_as_fragmented_mp4_decodes_in_ffprobe() {
         summary.bytes_written
     );
 
-    let probe = Command::new("ffprobe")
-        .args([
-            "-v",
-            "error",
-            "-count_frames",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=codec_name,width,height,nb_read_frames,r_frame_rate:format=duration",
-            "-of",
-            "json",
-        ])
-        .arg(&path)
-        .output();
-    let output = match probe {
-        Ok(output) => output,
-        Err(error) => {
-            assert!(
-                !ffprobe_required(),
-                "ffprobe is required but could not run: {error}"
-            );
-            println!("SKIPPED decode check: ffprobe is not installed ({error})");
-            return;
-        }
-    };
-    assert!(
-        output.status.success(),
-        "ffprobe failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let report: serde_json::Value = serde_json::from_slice(&output.stdout).expect("ffprobe json");
-    println!("ffprobe: {report}");
-    let stream = &report["streams"][0];
-    assert_eq!(stream["codec_name"], "av1");
-    assert_eq!(stream["width"], 160);
-    assert_eq!(stream["height"], 90);
-    assert_eq!(stream["r_frame_rate"], "30/1");
-    assert_eq!(stream["nb_read_frames"], "60", "every frame decodes");
-    let duration: f64 = report["format"]["duration"]
-        .as_str()
-        .and_then(|value| value.parse().ok())
-        .expect("format duration");
-    assert!((duration - 2.0).abs() < 0.05, "duration {duration}");
+    if let Some(report) = common::probe_video(&path) {
+        common::assert_decoded(&report, (WIDTH, HEIGHT), 60, 2.0);
+    }
 }

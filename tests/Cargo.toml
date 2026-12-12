@@ -19,8 +19,10 @@ openrecord-media-core.workspace = true
 
 [dev-dependencies]
 openrecord-capture.workspace = true
+openrecord-compositor.workspace = true
 openrecord-encoding.workspace = true
 openrecord-muxing.workspace = true
+async-trait.workspace = true
 bytes.workspace = true
 crossbeam-channel.workspace = true
 futures.workspace = true
