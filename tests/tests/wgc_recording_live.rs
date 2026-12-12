@@ -31,7 +31,7 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::services::canvas_loop::CanvasLoopExit;
 use openrecord_application::services::encode_loop::EncodeLoopExit;
 use openrecord_application::services::mux_loop::MuxLoopExit;
-use openrecord_application::services::recording::{Recording, RecordingPlan};
+use openrecord_application::services::recording::{Recording, RecordingPlan, DEFAULT_REPEAT_AFTER};
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_compositor::CpuConverter;
 use openrecord_domain::ids::RecordingSessionId;
@@ -79,7 +79,7 @@ fn plan(source: VideoCaptureSourceDescriptor) -> RecordingPlan {
             preset: QualityPreset::UltraFast,
             latency: LatencyMode::LowLatency,
         },
-        repeat_after: Some(Duration::from_millis(50)),
+        repeat_after: Some(DEFAULT_REPEAT_AFTER),
         container: Container::FMp4,
         packet_queue_capacity: 64,
         drain_timeout: Duration::from_secs(30),

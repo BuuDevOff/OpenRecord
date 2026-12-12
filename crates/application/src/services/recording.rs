@@ -42,6 +42,11 @@ pub const RECORDING_TIMESCALE: u32 = 90_000;
 /// room, so frames are dropped at the capture queue, not here.
 pub const CANVAS_QUEUE_CAPACITY: usize = 4;
 
+/// Grace period before an idle canvas slot repeats the last frame, for
+/// live sources whose timestamps are on the recording's media clock
+/// (ADR-0012). Covers the delivery latency of a capture backend.
+pub const DEFAULT_REPEAT_AFTER: Duration = Duration::from_millis(50);
+
 /// Everything needed to start a recording.
 #[derive(Debug, Clone)]
 pub struct RecordingPlan {
@@ -61,7 +66,12 @@ pub struct RecordingPlan {
     /// When the source goes quiet, repeat the last frame once a canvas slot
     /// has been over for this long, so the encoder and the muxer keep
     /// moving and a crash loses a bounded amount of video (ADR-0012).
-    /// `None` never repeats: an idle source leaves gaps.
+    /// Requires capture timestamps on the recording's media clock; use
+    /// [`DEFAULT_REPEAT_AFTER`] for live sources.
+    ///
+    /// `None` never repeats and never looks at the clock, for sources whose
+    /// timestamps are not on it (files, tests): an idle source leaves gaps,
+    /// and its newest frame waits for the next frame or for stop.
     pub repeat_after: Option<Duration>,
     /// Container to write.
     pub container: Container,

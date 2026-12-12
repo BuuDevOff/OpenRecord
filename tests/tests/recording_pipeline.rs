@@ -28,7 +28,9 @@ use openrecord_application::ports::muxing::{Container, MuxSummary};
 use openrecord_application::services::canvas_loop::CanvasLoopExit;
 use openrecord_application::services::encode_loop::EncodeLoopExit;
 use openrecord_application::services::mux_loop::MuxLoopExit;
-use openrecord_application::services::recording::{Recording, RecordingPlan, RecordingReport};
+use openrecord_application::services::recording::{
+    Recording, RecordingPlan, RecordingReport, DEFAULT_REPEAT_AFTER,
+};
 use openrecord_application::ApplicationError;
 use openrecord_compositor::CpuConverter;
 use openrecord_domain::ids::RecordingSessionId;
@@ -335,7 +337,7 @@ fn an_idle_source_still_reaches_the_file_in_complete_fragments() {
     let sink = SharedSink::default();
     let written = Arc::clone(&sink.0);
     let mut plan = plan();
-    plan.repeat_after = Some(Duration::from_millis(50));
+    plan.repeat_after = Some(DEFAULT_REPEAT_AFTER);
     plan.encoder.latency = LatencyMode::ZeroLatency;
     plan.encoder.gop.keyframe_interval_frames = 15;
     let recording = block_on(Recording::start(
