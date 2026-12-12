@@ -20,6 +20,7 @@ supersede an earlier one; we never edit history.
 | [0010](0010-fragmented-mp4-muxer.md) | Fragmented MP4 muxer written in-house | accepted |
 | [0011](0011-cpu-converter-and-recording-pipeline.md) | CPU frame converter and the recording pipeline | accepted |
 | [0012](0012-constant-rate-canvas-and-truncation-recovery.md) | Constant-rate canvas pacing and truncation recovery | accepted |
+| [0013](0013-durable-checkpoints-and-recovery-journal.md) | Durable checkpoints and the recovery journal | accepted |
 
 ## Writing a new ADR
 

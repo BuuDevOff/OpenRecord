@@ -22,12 +22,46 @@ Use the template from the bottom of `TASK.md` for each entry.
 **Pre-alpha.** One captured source can be recorded into a fragmented MP4
 file (software AV1), headless, at a constant frame rate; complete
 fragments keep reaching the file while the screen is idle, and the
-readable prefix of a cut file can be found (process crashes; no fsync
-yet). The desktop app shows the Glass UI shell
+readable prefix of a cut file can be found. Each fragment can be synced
+to stable storage and recorded in a checksummed recovery journal (no
+startup recovery scanner yet). The desktop app shows the Glass UI shell
 (Windows verified) with placeholder content; it does not drive the
 recording pipeline yet.
 
 ## Entries
+
+### 2026-12-12 — Durable checkpoints and the recovery journal (ADR-0013)
+
+- Task / milestone: `TASK.md` 8.2b.
+- Implementation: `SyncWrite` sinks and `ContainerWriter::checkpoint` /
+  `sync` in the muxing port; the `RecoveryJournal` port; `SyncPolicy` and
+  durability statistics in the mux loop; `RecordingOutput`;
+  `openrecord-recovery` journal file (JSON lines with CRC-32, reader that
+  tolerates a torn tail, `create_new` files, parent directory synced on
+  Unix).
+- Tests and actual results: full local run 139 passed, 0 failed, 3
+  ignored; clippy, fmt, architecture and cargo-deny clean. Modelled power
+  loss: 88 crash points, 772 surviving states, the durable checkpoint
+  never ahead of the durable file, recoverable sample counts 0, 15, 30,
+  45 and 60; negative control (journal before sync) fails as expected.
+  Real process crash: the child aborted (`0xC0000409` on Windows), its
+  journal vouched for 45 samples in 6,012 bytes and the file held exactly
+  those 8 fragments. Live WGC recording with a sync and a journal record
+  per checkpoint, 3 runs: sync mean 1.8–2.4 ms, max 4.7 ms; journal
+  record mean 1.3–2.0 ms, max 4.9 ms; 0 frames dropped (Windows 11, NTFS,
+  NVMe SSD CT2000T700).
+- CI: run 48976764653 on commit `a6e3a47` green on Windows, Linux and
+  macOS, cargo-deny green; the crash test runs on all three, and on
+  Ubuntu, with ffprobe required, the recovered file decodes.
+- Platforms verified / not verified: the sync costs are measured on one
+  Windows machine only; macOS (`F_FULLFSYNC`) and Linux (`fdatasync`)
+  run the tests but their costs are not measured. Real power cuts are
+  not tested: the guarantee is checked against a model.
+- Known limitations / blockers: no startup recovery scanner, repair or
+  user report yet; disk-full handling and the emergency reserve are later
+  items; a drive that acknowledges flushes it has not done defeats any
+  policy.
+- Commit / PR: `a6e3a47` and this entry's commit.
 
 ### 2026-12-12 — Constant-rate canvas and truncation recovery (ADR-0012)
 

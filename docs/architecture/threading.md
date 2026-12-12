@@ -11,7 +11,9 @@ Decisions behind it: [ADR-0005](../adr/0005-encoder-abstraction.md)
 port), [ADR-0007](../adr/0007-media-clock-and-encode-loop.md) (media
 clock, encode loop, cancellation),
 [ADR-0012](../adr/0012-constant-rate-canvas-and-truncation-recovery.md)
-(recording canvas).
+(recording canvas),
+[ADR-0013](../adr/0013-durable-checkpoints-and-recovery-journal.md)
+(syncs and the recovery journal).
 
 ## Threads
 
@@ -23,7 +25,7 @@ clock, encode loop, cancellation),
 | Compositor | compositor adapter | 1, ticking all canvases | planned |
 | Encoder | `services::encode_loop` | 1 per encoder session | implemented |
 | Output fan-out | application service | 1 per encoded stream | planned |
-| Muxer / recorder | `services::mux_loop` driving a muxing adapter | 1 per recording output | implemented |
+| Muxer / recorder | `services::mux_loop` driving a muxing adapter; also syncs checkpoints and writes the recovery journal | 1 per recording output | implemented |
 | Network destination | streaming adapter | 1 per destination | planned |
 | Audio device callback | the OS (WASAPI, CoreAudio, PipeWire) | 1 per device | planned |
 | Audio mixer | audio adapter | 1 | planned |
@@ -151,8 +153,11 @@ Graceful stop, in order:
    repeats) and exits with `InputClosed`, closing the encoder's queue.
 3. Encode loops drain the queue, flush the encoder, forward the tail and
    exit with `InputClosed`.
-4. Muxers finalize their outputs; fan-out (planned) will do the same.
+4. Muxers finalize their outputs, sync them unless the policy is
+   `Never`, and write the final journal record; fan-out (planned) will do
+   the same.
 5. Join every thread.
 
-Abort: cancel every token, then join. Encoders are not flushed, so an
-aborted recording relies on the recovery journal (`TASK.md` §8).
+Abort: cancel every token, then join. Encoders are not flushed; the
+muxer still finishes and checkpoints what it holds, but writes no final
+record, so the recording is reported as interrupted (ADR-0013).

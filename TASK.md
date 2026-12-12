@@ -158,7 +158,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 8.1b Pause and resume in the pipeline, naming, output directory, file splitting, canvas and track selection.
 - [ ] Implement crash-resistant segmented or fragmented recording with keyframe-aligned checkpoints and durable recovery journal.
   - [x] 8.2a Time-based fragment flush or constant-rate canvas clock, so an on-change source cannot keep a fragment open; crash-truncation test (ADR-0012).
-  - [ ] 8.2b Keyframe-aligned checkpoints and durable recovery journal; fsync policy with its measured cost (8.2a covers process crashes only).
+  - [x] 8.2b Keyframe-aligned checkpoints and durable recovery journal; fsync policy with its measured cost (8.2a covers process crashes only) (ADR-0013).
 - [ ] Implement configurable 15-second encoded packet recovery/replay buffer with explicit memory cap; do not retain raw frames unnecessarily.
 - [ ] Implement disk space monitoring, configurable thresholds and preallocated emergency reserve where filesystem supports it.
 - [ ] On low space, stop safely and finalize using reserve; discard only uncommitted trailing segments if required. Never blindly truncate arbitrary MP4 bytes.
