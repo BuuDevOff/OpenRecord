@@ -604,6 +604,67 @@ mod tests {
     }
 
     #[test]
+    fn the_file_never_holds_a_stream_key_written_through_the_service() {
+        use openrecord_application::in_memory::InMemoryCredentialStore;
+        use openrecord_application::ports::destinations::{
+            CredentialKey, CredentialKind, CredentialStore, Secret,
+        };
+        use openrecord_application::services::destinations::{
+            DestinationDraft, DestinationService, StreamKeyChange,
+        };
+
+        const FIRST: &str = "live_first_key_0001";
+        const SECOND: &str = "live_second_key_0002";
+        const STREAM_ID: &str = "srt_stream_id_0003";
+
+        let dir = TempDir::new("repo-no-secret");
+        let path = dir.path().join(DESTINATIONS_FILE);
+        let credentials = Arc::new(InMemoryCredentialStore::default());
+        let service = DestinationService::new(Arc::new(open(&path)), credentials.clone());
+
+        let twitch = DestinationDraft {
+            platform: PlatformId::new("twitch"),
+            channel: "nova_plays".into(),
+            protocol: Protocol::Rtmps,
+            ingest_url: None,
+            enabled: true,
+        };
+        let id = service.add(&twitch, Some(Secret::new(FIRST))).unwrap();
+        service
+            .update(id, &twitch, StreamKeyChange::Replace(Secret::new(SECOND)))
+            .unwrap();
+        let relay = DestinationDraft {
+            platform: PlatformId::custom(),
+            channel: "relay".into(),
+            protocol: Protocol::Srt,
+            ingest_url: Some("srt://relay.example.com:9000?latency=200".into()),
+            enabled: false,
+        };
+        service.add(&relay, Some(Secret::new(STREAM_ID))).unwrap();
+        // Dropping the service closes the file.
+        drop(service);
+
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("nova_plays"), "{text}");
+        assert!(text.contains("srt://relay.example.com:9000?latency=200"));
+        for secret in [FIRST, SECOND, STREAM_ID, "_key_000", "stream_id"] {
+            assert!(!text.contains(secret), "{secret} reached the file");
+        }
+        assert_eq!(file_names(dir.path()), [DESTINATIONS_FILE]);
+
+        // The keys stay in the credential store, the list on disk.
+        assert_eq!(channels(&open(&path)), ["nova_plays", "relay"]);
+        let stored = credentials
+            .load(CredentialKey {
+                destination: id,
+                kind: CredentialKind::StreamKey,
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored.expose(), SECOND);
+    }
+
+    #[test]
     fn profile_ids_differ_between_lists() {
         let a = new_profile_id();
         let b = new_profile_id();
