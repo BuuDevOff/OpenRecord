@@ -34,7 +34,7 @@ pub use slider::slider;
 pub use stat::{stat, stat_row};
 pub use status_pill::{status_dot, status_pill, StatusTone};
 pub use tab_bar::tab_bar;
-pub use text_input::{FieldState, TextInput, TextInputEvent};
+pub use text_input::{FieldState, TextInput, TextInputEvent, FIELD_HEIGHT};
 pub use toggle::toggle;
 
 use std::rc::Rc;

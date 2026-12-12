@@ -46,7 +46,7 @@ use crate::tokens::{font_size, px, radius, spacing};
 
 /// Field height: the height of a button, so rows of fields and buttons
 /// line up.
-const HEIGHT: f32 = 34.0;
+pub const FIELD_HEIGHT: f32 = 34.0;
 /// Width of the caret.
 const CARET_WIDTH: f32 = 2.0;
 /// Room kept between the caret and the edges of a scrolled field.
@@ -728,7 +728,7 @@ impl Render for TextInput {
             .items_center()
             .gap(px(spacing::XS))
             .w_full()
-            .h(px(HEIGHT))
+            .h(px(FIELD_HEIGHT))
             .px(px(spacing::M))
             .rounded(px(radius::MD))
             .border_1()

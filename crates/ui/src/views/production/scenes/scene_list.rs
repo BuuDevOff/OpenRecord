@@ -18,7 +18,7 @@ use super::widgets::{caption, error_line, streak, DragPreview, ROW_GAP, SCENE_RO
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::{
     button, empty_state, focus_ring, ghost_button, glass_panel, icon, ButtonKind, IconName,
-    GHOST_HEIGHT, RING_ROOM,
+    FIELD_HEIGHT, GHOST_HEIGHT, RING_ROOM,
 };
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -274,11 +274,16 @@ impl ScenesRail {
             .rename
             .as_ref()
             .filter(|rename| rename.target == target)?;
+        // The field is a button's height, a little taller than the row it
+        // replaces: it reaches into the gaps around the row by the
+        // difference, so the rows under it do not move while it is open.
+        let overhang = (FIELD_HEIGHT - SCENE_ROW_HEIGHT) / 2.0;
         let mut field = div()
             .flex()
             .flex_none()
             .flex_col()
             .gap(px(spacing::XS))
+            .my(px(-overhang))
             .child(rename.input.clone());
         if let Some(error) = &rename.error {
             field = field.child(
