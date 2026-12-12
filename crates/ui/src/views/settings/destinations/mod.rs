@@ -39,10 +39,17 @@ use crate::services::UiServices;
 pub(super) const PERSISTENCE_NOTE: &str = "In this build, destinations and stream keys are \
      kept in memory and are lost when Open Record closes.";
 
-/// Longest channel name the field accepts, in bytes: room for the
-/// validation limit in any script, so the limit is reported, not silently
-/// enforced.
-const CHANNEL_MAX_BYTES: usize = form::CHANNEL_MAX_CHARS * 4;
+/// Longest text each form field accepts, in bytes: twice its validation
+/// limit (for the channel, a limit in characters of up to 4 bytes). A
+/// longer paste is cut at a grapheme cluster boundary, which still leaves
+/// more than the limit, so validation reports it; a field holding exactly
+/// the limit would cut a long key or address down to a value that passes
+/// and save it truncated.
+const CHANNEL_FIELD_BYTES: usize = 2 * 4 * form::CHANNEL_MAX_CHARS;
+/// See [`CHANNEL_FIELD_BYTES`].
+const URL_FIELD_BYTES: usize = 2 * URL_MAX_LEN;
+/// See [`CHANNEL_FIELD_BYTES`].
+const KEY_FIELD_BYTES: usize = 2 * form::KEY_MAX_LEN;
 /// Longest search the picker accepts, in bytes.
 const SEARCH_MAX_BYTES: usize = 80;
 
@@ -261,17 +268,28 @@ impl SettingsView {
             TextInput::plain(
                 "The name you want to see in Production",
                 "Channel",
-                CHANNEL_MAX_BYTES,
+                CHANNEL_FIELD_BYTES,
                 cx,
             )
             .with_text(channel)
         });
         let url = cx.new(|cx| {
-            TextInput::plain(url_placeholder(protocol), "Server address", URL_MAX_LEN, cx)
-                .with_text(url)
+            TextInput::plain(
+                url_placeholder(protocol),
+                "Server address",
+                URL_FIELD_BYTES,
+                cx,
+            )
+            .with_text(url)
         });
-        let key =
-            cx.new(|cx| TextInput::secret(key_placeholder(protocol), key_label(protocol), cx));
+        let key = cx.new(|cx| {
+            TextInput::secret(
+                key_placeholder(protocol),
+                key_label(protocol),
+                KEY_FIELD_BYTES,
+                cx,
+            )
+        });
         let events = [&channel, &url, &key]
             .into_iter()
             .map(|input| {
@@ -514,5 +532,38 @@ impl SettingsView {
         };
         self.pending_focus = Some(self.focus.get("add-destination", 0, cx));
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::platform::PlatformId;
+
+    use super::form::{channel_error, key_error, url_error, KeyNeed, CHANNEL_MAX_CHARS};
+    use super::*;
+
+    /// What a field accepting `field_bytes` keeps of a longer paste of
+    /// single-character clusters: as many whole characters as fit.
+    fn kept(text: &str, field_bytes: usize) -> &str {
+        let mut end = text.len().min(field_bytes);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        &text[..end]
+    }
+
+    #[test]
+    fn an_overlong_paste_is_reported_instead_of_saved_cut_short() {
+        let token = "k".repeat(3 * KEY_FIELD_BYTES);
+        for protocol in [Protocol::Rtmps, Protocol::Srt, Protocol::Whip] {
+            let message = key_error(kept(&token, KEY_FIELD_BYTES), KeyNeed::Required, protocol);
+            assert!(message.is_some(), "{protocol:?}");
+        }
+        let address = format!("https://whip.example.com/{}", "a".repeat(URL_FIELD_BYTES));
+        assert!(url_error(kept(&address, URL_FIELD_BYTES), Protocol::Whip).is_some());
+        // Four-byte characters, the most room a channel name can take.
+        let channel = "\u{1F3AE}".repeat(3 * CHANNEL_MAX_CHARS);
+        let channel = kept(&channel, CHANNEL_FIELD_BYTES);
+        assert!(channel_error(channel, &PlatformId::custom(), "Custom", &[], None).is_some());
     }
 }

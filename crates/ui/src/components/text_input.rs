@@ -57,9 +57,6 @@ const REVEAL_HEIGHT: f32 = 24.0;
 const DISABLED_OPACITY: f32 = 0.45;
 /// Alpha of the selection highlight over the accent.
 const SELECTION_ALPHA: f32 = 0.35;
-/// Longest secret accepted, in bytes. Stream keys and bearer tokens are
-/// far shorter.
-pub const SECRET_MAX_LEN: usize = 1024;
 
 /// What a field holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +122,11 @@ pub struct TextInput {
 impl TextInput {
     /// An empty plain field accepting up to `max_len` bytes of UTF-8.
     /// `aria_label` names it for screen readers; use the visible label.
+    ///
+    /// Input past `max_len` is cut at a grapheme cluster boundary without
+    /// a word. A form that validates a length should give its field more
+    /// room than that length, so an over-long paste is reported rather
+    /// than cut down to a value that passes.
     pub fn plain(
         placeholder: impl Into<SharedString>,
         aria_label: impl Into<SharedString>,
@@ -140,15 +142,16 @@ impl TextInput {
         )
     }
 
-    /// An empty secret field, hidden, accepting up to
-    /// [`SECRET_MAX_LEN`] bytes.
+    /// An empty secret field, hidden, accepting up to `max_len` bytes,
+    /// all reserved up front (see [`TextInput::plain`] on choosing it).
     pub fn secret(
         placeholder: impl Into<SharedString>,
         aria_label: impl Into<SharedString>,
+        max_len: usize,
         cx: &mut Context<'_, Self>,
     ) -> Self {
         Self::new(
-            EditBuffer::secret(SECRET_MAX_LEN),
+            EditBuffer::secret(max_len),
             InputKind::Secret { revealed: false },
             placeholder.into(),
             aria_label.into(),

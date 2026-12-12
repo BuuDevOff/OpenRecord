@@ -20,7 +20,8 @@ use openrecord_domain::stream::{Destination, Protocol};
 pub(in crate::views::settings) const CHANNEL_MAX_CHARS: usize = 100;
 /// Longest server address, in bytes.
 pub(in crate::views::settings) const URL_MAX_LEN: usize = 2048;
-/// Longest key, in bytes. The key field accepts no more.
+/// Longest key, in bytes. The key field accepts twice as much, so a longer
+/// paste is reported here rather than cut down to fit.
 pub(in crate::views::settings) const KEY_MAX_LEN: usize = 1024;
 
 /// The message shown when a server address carries what looks like a
