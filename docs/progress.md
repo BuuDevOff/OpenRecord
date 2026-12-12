@@ -67,8 +67,12 @@ channels; it does not drive the recording pipeline yet.
   architecture check and `cargo deny check` clean.
 - Platforms verified / not verified: Windows verified. Linux and macOS
   are compiled and tested on CI only. Not run: more than one processor
-  group, Windows on ARM, UMA-only laptops, counters disabled. The figures
-  were not looked at in the running app yet.
+  group, Windows on ARM, UMA-only laptops, counters disabled. Seen in
+  the running app at `70f72fe` (debug build, PrintWindow of the app's
+  own window, Performance panel open after 5 s): process CPU 0 %, GPU
+  0 %, memory 85 MiB, video memory 36 MiB; system CPU 6 %, GPU 9 %,
+  memory 27.5 GiB of 64.0 GiB; the same figures in the transport bar.
+  Not compared against Task Manager at that moment.
 - Benchmark evidence: release `sample()`, 100 samples at 1 s, 854 GPU
   Engine instances, 9 runs: median 1.31 to 1.54 ms, first sample 0.34 to
   0.48 s, one unexplained 99.6 ms sample in one run; GPU figures None in
