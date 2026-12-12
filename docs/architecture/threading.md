@@ -13,7 +13,9 @@ clock, encode loop, cancellation),
 [ADR-0012](../adr/0012-constant-rate-canvas-and-truncation-recovery.md)
 (recording canvas),
 [ADR-0013](../adr/0013-durable-checkpoints-and-recovery-journal.md)
-(syncs and the recovery journal).
+(syncs and the recovery journal),
+[ADR-0017](../adr/0017-gpu-texture-interop.md) (shared Direct3D 11
+device, context guard, texture pools).
 
 ## Threads
 
@@ -36,6 +38,7 @@ clock, encode loop, cancellation),
 | From → to | Channel | Capacity | When full | Status |
 |---|---|---|---|---|
 | Capture → canvas (or encoder for audio) | bounded `crossbeam_channel` per session | 3 video / 8 audio by default | producer drops the **new** frame and reports it on the next accepted frame | implemented |
+| WGC GPU delivery → its texture pool | `TexturePool` per session | `frame_queue_capacity + 3` textures, growing to twice that | the **new** frame is dropped before it is copied and counted like a full queue (`DropNewestProducer::record_drop`) | implemented (Windows) |
 | Canvas → encoder | bounded | 4 | new frames: the canvas **blocks**, waking on cancellation; repeats: `try_send`, skipped and counted | implemented |
 | Capture → orchestration (events) | bounded per session | 8 | event discarded (best effort) | implemented |
 | Encoder → fan-out | bounded | set by the caller | encoder **blocks**, waking on cancellation; packets are never dropped | implemented |
@@ -67,6 +70,29 @@ report counts each case.
 - Stamp frames on the media clock, converting the backend's native
   timestamp; never call `SystemMediaClock::now()` after the fact for a
   frame that has its own capture time.
+- WGC with GPU delivery: copy the frame into a pooled texture under the
+  context guard, `Flush`, release the guard, then `Close` the WGC frame
+  and enqueue. Never keep the WGC surface, and never wait on the GPU in
+  the callback (timestamp queries are polled without flushing).
+
+**Threads using the shared Direct3D 11 device (ADR-0017)**
+
+- One `D3d11Device` per pipeline, shared as `Arc<D3d11Device>` by
+  capture, compositor and encoder. Resource creation goes through the
+  device, which is free-threaded, and needs no guard.
+- Every command on the immediate context runs under
+  `D3d11Device::lock_context()`. The `ContextGuard` holds a mutex and
+  `ID3D11Multithread::Enter`; dropping it calls `Leave` on the same
+  thread (the guard is neither `Send` nor `Sync`). The context itself is
+  never handed out, so it cannot be used without a guard.
+- The guard is not reentrant: helpers take `&ContextGuard` and never lock
+  again.
+- Hold the guard only for the commands themselves: never across a
+  channel send, a blocking wait on another stage, or a GPU wait in a
+  capture callback.
+- WGC and the NVENC driver use the same device from their own threads;
+  `ID3D11Multithread` protection, which the device turns on at creation,
+  serializes their work with ours.
 
 **Encoder threads**
 
@@ -101,9 +127,16 @@ crosses a thread boundary (`TASK.md` 2.7b.3).
 - **Frame payloads.** CPU frames carry `Arc<[u8]>`: shared, immutable,
   freed when the last consumer drops its frame. Nothing mutates a frame
   after it leaves its producer.
-- **GPU textures.** A `GpuTextureHandle` has one consumer at a time. The
-  backend that created the texture owns its pool and recycles it once
-  the handle is dropped (planned with the first GPU capture backend).
+- **GPU textures.** A published `GpuTextureHandle` is read-only and may
+  be cloned freely (the canvas repeats its last frame through a clone).
+  For Direct3D 11 it holds an `Arc<PooledTexture>` that records its
+  `DeviceId`; consumers refuse textures of another backend or device. The
+  pool that made the texture reuses it only once the last clone drops; a
+  texture that outlives its pool, or whose pool moved to a new frame
+  size, is released instead (implemented for WGC capture, ADR-0017).
+- **The shared Direct3D 11 device.** Owned by the composition root (or a
+  test harness) and shared as `Arc`; each stage keeps a clone for as long
+  as it holds textures of that device.
 - **Channels.** The producer owns the sender. Closing a stage means
   dropping its senders (graceful); the consumer then drains what is
   queued and sees the disconnection.
