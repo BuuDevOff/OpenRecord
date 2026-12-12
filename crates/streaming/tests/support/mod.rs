@@ -95,6 +95,42 @@ pub fn hevc_layout() -> StreamLayout {
     }
 }
 
+/// An AV1 layout whose `av1C` has no `configOBUs`, as rav1e reports it.
+pub fn av1_layout() -> StreamLayout {
+    StreamLayout {
+        video: VideoTrackInfo {
+            codec: VideoCodec::Av1,
+            width: 160,
+            height: 90,
+            frame_rate: FrameRate::FPS_30,
+            bitrate_kbps: Some(500),
+            decoder_config: Bytes::from_static(AV1C),
+            nal_framing: NalFraming::LengthPrefixed,
+        },
+        audio: Vec::new(),
+    }
+}
+
+/// A 4-byte `av1C`: marker and version, profile and level, flags.
+pub const AV1C: &[u8] = &[0x81, 0x00, 0x0C, 0x00];
+
+/// An AV1 OBU with a size field.
+pub fn obu(kind: u8, payload: &[u8]) -> Vec<u8> {
+    let mut out = vec![(kind << 3) | 0x02, u8::try_from(payload.len()).unwrap()];
+    out.extend_from_slice(payload);
+    out
+}
+
+pub fn av1(dts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamPacket {
+    StreamPacket::video(EncodedPacket {
+        video_codec: Some(VideoCodec::Av1),
+        data: Bytes::from(data),
+        pts: millis(dts_ms),
+        dts: millis(dts_ms),
+        is_keyframe: keyframe,
+    })
+}
+
 fn millis(ms: i64) -> Timestamp {
     Timestamp::new(ms, 1_000)
 }

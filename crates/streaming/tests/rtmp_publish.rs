@@ -17,8 +17,8 @@ use openrecord_streaming::{RtmpConfig, RtmpTransport, TlsTrust};
 
 use support::fake_rtmp::{Amf, Behavior, FakeRtmp, Session};
 use support::{
-    annex_b_frame, audio, config, expected_avc_body, h264_layout, hevc, hevc_layout, target, video,
-    AUDIO_SPECIFIC_CONFIG, AVCC, KEY,
+    annex_b_frame, audio, av1, av1_layout, config, expected_avc_body, h264_layout, hevc,
+    hevc_layout, obu, target, video, AUDIO_SPECIFIC_CONFIG, AV1C, AVCC, KEY,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -640,4 +640,59 @@ fn hevc_uses_enhanced_rtmp() {
     let mut coded = vec![0x93, b'h', b'v', b'c', b'1', 0, 0, 0, 22, 0x26, 0x01];
     coded.extend_from_slice(&[0x77; 20]);
     assert_eq!(media[1].payload, coded);
+}
+
+#[test]
+fn av1_uses_enhanced_rtmp_with_the_sequence_header_in_the_av1c() {
+    let server = FakeRtmp::start(vec![Behavior::default()]);
+    let transport = transport();
+    let url = server.url("rtmp", "127.0.0.1", "app");
+    let mut connection = transport
+        .connect(
+            &target(Protocol::Rtmp, &url, Some(KEY)),
+            &av1_layout(),
+            &AbortSignal::new(),
+        )
+        .unwrap();
+    // A temporal unit: temporal delimiter (2), sequence header (1), frame (6).
+    let sequence_header = obu(1, &[0x00, 0x00, 0x00, 0x0A, 0x0B]);
+    let frame = obu(6, &[0x10, 0x20, 0x30]);
+    let mut keyframe = obu(2, &[]);
+    keyframe.extend_from_slice(&sequence_header);
+    keyframe.extend_from_slice(&frame);
+    let mut inter = obu(2, &[]);
+    inter.extend_from_slice(&frame);
+    connection.send(&av1(0, true, keyframe)).unwrap();
+    connection.send(&av1(33, false, inter)).unwrap();
+    connection.finish().unwrap();
+
+    let sessions = server.wait_until(WAIT, ended);
+    let session = &sessions[0];
+    let connect = session.command("connect").unwrap().amf();
+    assert_eq!(
+        connect[2].get("fourCcList"),
+        Some(&Amf::Array(vec![Amf::Str("av01".into())]))
+    );
+    let metadata = session.command("@setDataFrame").unwrap().amf();
+    assert_eq!(
+        metadata[2].get("videocodecid").and_then(Amf::num),
+        Some(f64::from(u32::from_be_bytes(*b"av01")))
+    );
+    let media = session.media();
+    let timestamps: Vec<u32> = media.iter().map(|m| m.timestamp).collect();
+    assert_eq!(timestamps, [0, 0, 33]);
+    // SequenceStart: the av1C followed by the keyframe's sequence header.
+    let mut start = vec![0x90, b'a', b'v', b'0', b'1'];
+    start.extend_from_slice(AV1C);
+    start.extend_from_slice(&sequence_header);
+    assert_eq!(media[0].payload, start);
+    // CodedFrames without a composition time, temporal delimiters
+    // stripped.
+    let mut coded_key = vec![0x91, b'a', b'v', b'0', b'1'];
+    coded_key.extend_from_slice(&sequence_header);
+    coded_key.extend_from_slice(&frame);
+    assert_eq!(media[1].payload, coded_key);
+    let mut coded_inter = vec![0xA1, b'a', b'v', b'0', b'1'];
+    coded_inter.extend_from_slice(&frame);
+    assert_eq!(media[2].payload, coded_inter);
 }

@@ -16,6 +16,7 @@ use openrecord_domain::stream::Protocol;
 use openrecord_streaming::{Endpoint, RtmpTransport, TlsTrust};
 use tracing_subscriber::fmt::MakeWriter;
 
+use support::certs::TestCa;
 use support::fake_rtmp::{Behavior, FakeRtmp};
 use support::{annex_b_frame, config, h264_layout, target, video, KEY};
 
@@ -97,6 +98,30 @@ fn nothing_shows_the_key_or_the_path() {
     connection.finish().unwrap();
     server.wait_until(Duration::from_secs(10), |s| s[0].ended);
 
+    // A full RTMPS session to a Twitch-style "/app/" path.
+    let ca = TestCa::new("Open Record Test CA");
+    let tls_server = FakeRtmp::start_tls(
+        vec![Behavior::default()],
+        ca.server(&["127.0.0.1"]).server_config(),
+    );
+    let tls_transport = RtmpTransport::new(config(TlsTrust::Roots(ca.roots())));
+    let url = tls_server.url("rtmps", "127.0.0.1", "app/");
+    let mut connection = tls_transport
+        .connect(
+            &target(Protocol::Rtmps, &url, Some(KEY)),
+            &h264_layout(false),
+            &AbortSignal::new(),
+        )
+        .unwrap();
+    let debug = format!("{connection:?} {tls_transport:?}");
+    assert_private(&debug, "the RTMPS connection's Debug");
+    assert!(!debug.contains("/app"), "{debug}");
+    connection
+        .send(&video(0, 0, true, annex_b_frame(true, 1_000, 1)))
+        .unwrap();
+    connection.finish().unwrap();
+    tls_server.wait_until(Duration::from_secs(10), |s| s[0].ended);
+
     // A rejected publish: the status description repeats the key.
     let rejecting = FakeRtmp::start(vec![Behavior {
         reject_publish: true,
@@ -160,5 +185,10 @@ fn nothing_shows_the_key_or_the_path() {
             && text.contains(&format!("rtmp://127.0.0.1:{}", server.port())),
         "the marker event is missing: {text}"
     );
+    assert!(
+        text.contains(&format!("rtmps://127.0.0.1:{}", tls_server.port())),
+        "the RTMPS session is missing from the logs: {text}"
+    );
     assert_private(&text, "the logs");
+    assert!(!text.contains("/app"), "the logs show the URL path: {text}");
 }
