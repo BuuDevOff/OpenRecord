@@ -14,6 +14,7 @@ supersede an earlier one; we never edit history.
 | [0004](0004-gpui-version-pin.md)     | GPUI version pin and first window        | accepted |
 | [0005](0005-encoder-abstraction.md)  | Encoder abstraction                      | accepted |
 | [0006](0006-capture-abstraction.md)  | Capture abstraction                      | accepted |
+| [0007](0007-media-clock-and-encode-loop.md) | Media clock, encode loop and pipeline threading | accepted |
 
 ## Writing a new ADR
 

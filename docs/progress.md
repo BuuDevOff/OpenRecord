@@ -23,6 +23,42 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Entries
 
+### 2026-12-12 — ADR-0007 media clock, encode loop and headless harness
+
+- Task / milestone: `TASK.md` 2.8c, 2.9b, 2.9c, 2.7b.1, 2.1d.1.
+- Implementation:
+  - `media-core` split into `time`, `format`, `color` and `frame`
+    modules (pure move, separate commit). New `MediaClock` trait,
+    `SystemMediaClock`, `ManualMediaClock`, `Timestamp::rescale`
+    (128-bit, nearest tick, ties away from zero), `FrameRate::pts`,
+    `is_valid`, `exceeds`, `frame_duration`.
+  - The domain's duplicate `FrameRate` was removed in favor of
+    media-core's; the architecture policy now allows Domain → MediaCore.
+  - Null encoder fixtures emit one synthetic packet per frame
+    (timestamp payload, GOP keyframes, forced keyframes).
+  - `openrecord-application`: `cancellation_pair()` and
+    `services::encode_loop` (no packet dropping, busy retry, graceful
+    and abort exits, report).
+  - `tests/tests/pipeline.rs`: headless harness, capture fixture →
+    encode loop → consumer on real threads.
+  - `docs/adr/0007-media-clock-and-encode-loop.md` and
+    `docs/architecture/threading.md`.
+- Tests and actual results (Windows 11, rustc 1.100.1):
+  - `cargo test --workspace`: all green; new tests are 11 in
+    media-core (7 of them new), 7 in application, 3 in encoding,
+    1 in xtask, 2 in the harness.
+  - The harness passed three consecutive runs (about 0.26 s each).
+  - `cargo clippy --workspace --all-targets -- -D warnings`,
+    `cargo fmt --check`, the architecture check and `cargo deny check`
+    are clean.
+- Platforms verified / not verified: Windows locally; Linux and macOS
+  through CI on push.
+- Known limitations / blockers:
+  - The compositor tick, output fan-out, muxing and the audio real-time
+    path are designed in `threading.md` but not implemented.
+  - The harness uses fixtures only; no real capture or codec yet.
+- Commit / PR: `47c43c7` to `7d95512` and the docs commit on `main`.
+
 ### 2026-12-12 — Architecture boundaries enforced in CI (xtask)
 
 - Task / milestone: `TASK.md` 0.8a (enforcement of the hexagonal rule),
@@ -364,13 +400,9 @@ Linux and macOS CI. Task IDs below refer to `TASK.md`.
 
 ### Immediate next tasks (in dependency order)
 
-1. **2.8c / 2.9b / 2.9c / 2.1d — Media clock and headless pipeline.**
-   Define a media clock in `media-core` (system clock plus a manual clock
-   for tests), wire Null capture to the Null encoder through the ports on
-   a dedicated thread in a headless harness under `tests/`, and write the
-   threading and real-time constraints document. Needs an ADR.
-2. **14.2b — Pin third-party actions** (`actions/checkout`,
+1. **14.2b — Pin third-party actions** (`actions/checkout`,
    `actions/cache`, `dtolnay/rust-toolchain`) to reviewed commit SHAs.
+2. **2.7b.2 — Lifecycle state machines** for recording and streaming.
 3. **First real backends.** Windows capture (WGC/DXGI) and a first
    encoder backend (2.1e), each with its own ADR and real-hardware
    evidence.

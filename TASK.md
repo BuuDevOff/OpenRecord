@@ -41,6 +41,8 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 2.1b Graphics backend.
   - [x] 2.1c Media pipeline port boundaries: encoder (ADR-0005) and capture (ADR-0006).
   - [ ] 2.1d Media pipeline end to end: media clock, compositor, fan-out to muxers and outputs.
+    - [x] 2.1d.1 Media clock, encode loop and threading model (ADR-0007).
+    - [ ] 2.1d.2 Compositor and output fan-out to muxers and destinations.
   - [ ] 2.1e Encoder integration (concrete hardware and software backends).
   - [ ] 2.1f Audio backend.
   - [ ] 2.1g Storage.
@@ -59,14 +61,17 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Define typed errors, cancellation, lifecycle state machines, resource ownership, bounded queues, backpressure and structured tracing.
   - [x] 2.7a Typed errors (`DomainError`, `ApplicationError`, `EncoderError`, `CaptureError`), bounded queues with an explicit backpressure policy (ADR-0006), structured tracing with `tracing`.
   - [ ] 2.7b Cancellation, lifecycle state machines and resource-ownership rules.
-- [ ] Define media clock, timestamps, frame ownership, pixel/audio formats, GPU handles and capability negotiation.
+    - [x] 2.7b.1 Cancellation tokens that wake blocked threads (ADR-0007).
+    - [ ] 2.7b.2 Lifecycle state machines (recording, streaming, sessions).
+    - [ ] 2.7b.3 Resource-ownership rules.
+- [x] Define media clock, timestamps, frame ownership, pixel/audio formats, GPU handles and capability negotiation.
   - [x] 2.8a Timestamps, frame ownership (`VideoFrame`, `AudioFrame`), pixel and sample formats, color spaces and opaque GPU texture handles in `media-core`.
   - [x] 2.8b Capability negotiation: encoder backend matrix (ADR-0005), capture open-time validation (ADR-0006).
-  - [ ] 2.8c Media clock.
-- [ ] Build headless integration harness and mock adapters; document threading and real-time constraints.
+  - [x] 2.8c Media clock with exact timestamp rescaling (ADR-0007).
+- [x] Build headless integration harness and mock adapters; document threading and real-time constraints.
   - [x] 2.9a Mock adapters: Null encoder and Null video/audio capture fixtures.
-  - [ ] 2.9b Headless integration harness wiring the fixtures end to end.
-  - [ ] 2.9c Threading and real-time constraints document.
+  - [x] 2.9b Headless integration harness wiring the fixtures end to end (`tests/tests/pipeline.rs`).
+  - [x] 2.9c Threading and real-time constraints document (`docs/architecture/threading.md`).
 
 ## 3. Native platform foundation
 - [ ] Build GPUI application shell on Windows, Linux (Wayland/X11 where supported), macOS (Apple Silicon and Intel where supported).
