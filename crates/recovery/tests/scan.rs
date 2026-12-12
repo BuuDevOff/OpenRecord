@@ -469,33 +469,64 @@ fn broken_and_newer_journals_are_reported() {
 
 #[test]
 fn a_newer_journal_with_unknown_fields_and_records_is_left_alone() {
-    // As a future version might write it: an extra field in its header,
-    // then a record of a type this version does not know. It reads as a
-    // newer version only while the header record keeps today's shape
-    // (ADR-0025); otherwise it is corrupt.
-    let dir = fresh_dir("future_journal");
+    // As a future version might write it: fields added to its header,
+    // fields of today's header dropped or renamed, a header record of
+    // another type, and records of types this version does not know. The
+    // first line's checksum and its `version` are all that is read
+    // (ADR-0025).
     let recording = clip("future.mp4", End::Finalized);
     let line = |json: &str| format!("{json} {:08x}\n", crc32(json.as_bytes())).into_bytes();
-    let journal = [
-        line(
+    let segment = "{\"type\":\"segment\",\"index\":1,\"bytes\":4096}";
+    let headers = [
+        (
+            "future_journal_added",
             "{\"type\":\"header\",\"version\":2,\"session\":9,\"media\":\"future.mp4\",\
              \"container\":\"fmp4\",\"tracks\":[\"av01\",\"Opus\"]}",
         ),
-        line("{\"type\":\"segment\",\"index\":1,\"bytes\":4096}"),
-    ]
-    .concat();
-    fs::write(dir.join("future.mp4"), &recording.media).unwrap();
-    fs::write(dir.join("future.mp4.orjournal"), journal).unwrap();
+        (
+            "future_journal_dropped",
+            "{\"type\":\"header\",\"version\":2,\"media\":\"future.mp4\"}",
+        ),
+        (
+            "future_journal_renamed",
+            "{\"type\":\"header\",\"version\":3,\"session_id\":\"9\",\
+             \"file\":\"future.mp4\",\"container\":{\"kind\":\"fmp4\"}}",
+        ),
+        (
+            "future_journal_retyped",
+            "{\"type\":\"start\",\"version\":2}",
+        ),
+    ];
+    for (test, header) in headers {
+        let dir = fresh_dir(test);
+        fs::write(dir.join("future.mp4"), &recording.media).unwrap();
+        let journal = [line(header), line(segment)].concat();
+        fs::write(dir.join("future.mp4.orjournal"), journal).unwrap();
 
-    let found = scan(&dir);
-    let future = session(&found, "future.mp4");
-    assert_eq!(future.status, SessionStatus::NewerVersion { version: 2 });
-    assert_eq!(
-        future.journal_finding,
-        JournalFinding::NewerVersion { version: 2 }
-    );
-    assert_eq!(future.fingerprints.media, None);
-    assert_eq!((&future.recoverable, &future.problems), (&None, &vec![]));
+        let found = scan(&dir);
+        let future = session(&found, "future.mp4");
+        let version = if test == "future_journal_renamed" {
+            3
+        } else {
+            2
+        };
+        assert_eq!(
+            future.status,
+            SessionStatus::NewerVersion { version },
+            "{test}"
+        );
+        assert_eq!(
+            future.journal_finding,
+            JournalFinding::NewerVersion { version },
+            "{test}"
+        );
+        assert_eq!(future.fingerprints.media, None, "{test}");
+        assert_eq!(
+            (&future.recoverable, &future.problems),
+            (&None, &vec![]),
+            "{test}"
+        );
+    }
 }
 
 #[test]

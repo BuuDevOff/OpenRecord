@@ -144,15 +144,30 @@ fn encode(record: &Record) -> io::Result<Vec<u8>> {
     Ok(line)
 }
 
-/// The record of a complete line (newline excluded), if it is valid.
-fn decode(line: &[u8]) -> Option<Record> {
+/// The JSON of a complete line (newline excluded), if its checksum holds.
+fn checked(line: &[u8]) -> Option<&[u8]> {
     let split = line.iter().rposition(|&byte| byte == b' ')?;
     let (json, crc) = (&line[..split], &line[split + 1..]);
     let crc = std::str::from_utf8(crc).ok()?;
     if crc.len() != 8 || u32::from_str_radix(crc, 16).ok()? != crc32(json) {
         return None;
     }
-    serde_json::from_slice(json).ok()
+    Some(json)
+}
+
+/// The record of a complete line (newline excluded), if it is valid.
+fn decode(line: &[u8]) -> Option<Record> {
+    serde_json::from_slice(checked(line)?).ok()
+}
+
+/// The `version` the first line names, read as loosely as a later
+/// version may write it: any JSON object on a line whose checksum holds.
+/// Only the line format and this field are fixed for every version; a
+/// later version may change the rest of its header record.
+fn first_line_version(data: &[u8]) -> Option<u32> {
+    let end = data.iter().position(|&byte| byte == b'\n')?;
+    let value: serde_json::Value = serde_json::from_slice(checked(&data[..end])?).ok()?;
+    u32::try_from(value.get("version")?.as_u64()?).ok()
 }
 
 fn summary(bytes: u64, fragments: u64, samples: u64, duration_ns: u64) -> MuxSummary {
@@ -192,7 +207,14 @@ pub fn read_journal(data: &[u8]) -> Result<JournalState, JournalReadError> {
         container,
     }) = records.next()
     else {
-        return Err(JournalReadError::NoHeader);
+        // Not today's header record: a later version's, if its first line
+        // names another version.
+        return Err(match first_line_version(data) {
+            Some(version) if version != JOURNAL_VERSION => {
+                JournalReadError::UnsupportedVersion(version)
+            }
+            _ => JournalReadError::NoHeader,
+        });
     };
     if version != JOURNAL_VERSION {
         return Err(JournalReadError::UnsupportedVersion(version));
@@ -493,6 +515,60 @@ mod tests {
         zeroed.extend_from_slice(&[0; 64]);
         let state = read_journal(&zeroed).unwrap();
         assert_eq!(state.trailing_bytes, 64);
+    }
+
+    #[test]
+    fn a_checked_first_line_with_another_version_is_a_later_version() {
+        let line = |json: &str| format!("{json} {:08x}\n", crc32(json.as_bytes())).into_bytes();
+        let error = |data: &[u8]| read_journal(data).err();
+        // A later version's header, whatever its shape.
+        for (json, version) in [
+            (r#"{"type":"header","version":2,"media":"a.mp4"}"#, 2),
+            (r#"{"type":"start","version":7,"tracks":[]}"#, 7),
+            (r#"{"version":0}"#, 0),
+        ] {
+            assert_eq!(
+                error(&line(json)),
+                Some(JournalReadError::UnsupportedVersion(version)),
+                "{json}"
+            );
+        }
+        // Today's version, or no usable version, in another shape: no
+        // header. So is a later version's line whose checksum fails.
+        let mut unchecked = line(r#"{"type":"header","version":2}"#);
+        let last_digit = unchecked.len() - 2;
+        unchecked[last_digit] ^= 0x01;
+        for data in [
+            line(r#"{"type":"header","version":1}"#),
+            line(r#"{"type":"header"}"#),
+            line(r#"{"version":"2"}"#),
+            line(r#"{"version":4294967296}"#),
+            line("[2]"),
+            unchecked,
+            br#"{"type":"header","version":2}"#.to_vec(),
+        ] {
+            assert_eq!(
+                error(&data),
+                Some(JournalReadError::NoHeader),
+                "{}",
+                String::from_utf8_lossy(&data)
+            );
+        }
+        // No damage to today's header line reads as another version.
+        let (data, ends) = sample();
+        for at in 0..ends[0] {
+            for mask in [0x01, 0x80, 0xFF] {
+                let mut damaged = data.clone();
+                damaged[at] ^= mask;
+                assert!(
+                    !matches!(
+                        error(&damaged),
+                        Some(JournalReadError::UnsupportedVersion(_))
+                    ),
+                    "byte {at} mask {mask:#04x}"
+                );
+            }
+        }
     }
 
     #[test]
