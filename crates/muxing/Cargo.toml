@@ -12,7 +12,7 @@ publish.workspace = true
 [dependencies]
 openrecord-application.workspace = true
 openrecord-media-core.workspace = true
-async-trait.workspace = true
+bytes.workspace = true
 tracing.workspace = true
 
 [lints]

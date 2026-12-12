@@ -3633,7 +3633,7 @@ dependencies = [
 name = "openrecord-muxing"
 version = "0.0.0"
 dependencies = [
- "async-trait",
+ "bytes",
  "openrecord-application",
  "openrecord-media-core",
  "tracing",
@@ -3704,6 +3704,7 @@ dependencies = [
 name = "openrecord-tests"
 version = "0.0.0"
 dependencies = [
+ "bytes",
  "crossbeam-channel",
  "futures",
  "openrecord-application",
@@ -3711,6 +3712,8 @@ dependencies = [
  "openrecord-domain",
  "openrecord-encoding",
  "openrecord-media-core",
+ "openrecord-muxing",
+ "serde_json",
 ]
 
 [[package]]

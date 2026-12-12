@@ -1,12 +1,76 @@
 //! Open Record — container muxing.
 //!
-//! Planned containers: MP4 (moov-at-end and faststart), fMP4, Matroska,
-//! WebM, MOV. The muxer validates codec/container compatibility and
-//! rejects invalid combinations. See `TASK.md` section 7.
+//! Implements the port of [`openrecord_application::ports::muxing`]. Today
+//! it writes fragmented MP4 with one AV1 video track (ADR-0010); audio
+//! tracks, H.264/HEVC sample entries, Matroska and WebM come later.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-/// Placeholder for the muxing facade.
-#[derive(Debug, Default)]
-pub struct Muxers;
+mod av1;
+mod boxes;
+mod fmp4;
+
+use std::time::Duration;
+
+use openrecord_application::ports::muxing::{
+    Container, ContainerWriter, MuxError, MuxSink, MuxingPort, TrackConfig,
+};
+
+pub use fmp4::Fmp4Writer;
+
+/// [`MuxingPort`] for the containers this crate writes.
+#[derive(Debug, Clone, Copy)]
+pub struct Muxer {
+    max_fragment_duration: Duration,
+}
+
+impl Muxer {
+    /// Fragments last at most two seconds by default, so a crash loses at
+    /// most two seconds of a fragmented recording.
+    pub const DEFAULT_MAX_FRAGMENT: Duration = Duration::from_secs(2);
+
+    /// A muxer whose fragments last at most `max_fragment_duration`.
+    #[must_use]
+    pub fn new(max_fragment_duration: Duration) -> Self {
+        Self {
+            max_fragment_duration,
+        }
+    }
+}
+
+impl Default for Muxer {
+    fn default() -> Self {
+        Self::new(Self::DEFAULT_MAX_FRAGMENT)
+    }
+}
+
+impl MuxingPort for Muxer {
+    fn supported_containers(&self) -> Vec<Container> {
+        vec![Container::FMp4]
+    }
+
+    fn open(
+        &self,
+        container: Container,
+        tracks: Vec<TrackConfig>,
+        sink: MuxSink,
+    ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+        if container != Container::FMp4 {
+            return Err(MuxError::Unsupported(format!(
+                "{container:?} is not implemented yet"
+            )));
+        }
+        let mut tracks = tracks.into_iter();
+        let (Some(TrackConfig::Video(video)), None) = (tracks.next(), tracks.next()) else {
+            return Err(MuxError::Unsupported(
+                "fragmented MP4 currently takes exactly one video track".into(),
+            ));
+        };
+        Ok(Box::new(Fmp4Writer::new(
+            sink,
+            video,
+            self.max_fragment_duration,
+        )?))
+    }
+}
