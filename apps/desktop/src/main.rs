@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::scene::{SaveState, SceneService};
 use openrecord_platform::SystemResourceMonitor;
 use openrecord_storage::paths::{DESTINATIONS_FILE, SCENES_FILE};
 use openrecord_storage::{
@@ -171,6 +171,13 @@ fn with_persistent_scenes(mut services: UiServices) -> UiServices {
 /// saves shortly after each change, and this catches the last ones. It is
 /// skipped when the operating system ends the process instead.
 fn flush_scenes_on_exit(service: &SceneService) {
+    if service.save_state() == SaveState::Saved {
+        info!(
+            revision = service.revision(),
+            "scene collection already saved"
+        );
+        return;
+    }
     match service.flush() {
         Ok(()) => info!(revision = service.revision(), "scene collection saved"),
         Err(error) => warn!(%error, "the latest scene changes could not be saved"),
