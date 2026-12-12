@@ -443,7 +443,7 @@ Run for the rtmp step on the development machine (Windows 11, rustc
   tests 74 passed (byte layouts of every message written, URL and key
   composition over the catalog, AMF0, chunking, handshake, FLV, NAL and
   AV1 conversion, TLS classification, paced socket behaviour);
-  `rtmp_publish` 13 passed; `rtmps_publish` 3 passed; `secrets` 1
+  `rtmp_publish` 14 passed; `rtmps_publish` 3 passed; `secrets` 1
   passed.
 - The integration tests run against an in-process fake server whose
   handshake, chunk parser and AMF0 code are written independently of the
@@ -455,18 +455,25 @@ Run for the rtmp step on the development machine (Windows 11, rustc
   (fatal), an ignored `releaseStream` error, a server close
   (`ConnectionLost`) and a new connection starting at timestamp 0, a
   stalled server (`Stalled`), a silent server (`TimedOut`), a wrong
-  handshake version, HEVC over Enhanced RTMP, RTMPS with a trusted test
+  handshake version, HEVC and AV1 over Enhanced RTMP (the av1C gains
+  the keyframe's sequence header, temporal delimiters are stripped),
+  RTMPS with a trusted test
   authority, and RTMPS rejections for another authority or another name
   with 0x16 as the first byte on the wire and no RTMP byte after it.
 - The abort of a `send` blocked by a stalled server returned after
   5.17 ms, 5.60 ms and 6.07 ms in three runs
   (`cargo test -p openrecord-streaming --test rtmp_publish a_stalled --
   --nocapture`).
-- `secrets`: a global TRACE subscriber captured every event; the marker
-  event "rtmp publishing" with the origin was present, and neither the
-  key nor the URL path appeared in the logs, in error `Display` or
-  `Debug`, or in the `Debug` of the connection, endpoint or transport,
-  although the fake server echoes the key in its status descriptions.
+- `secrets`: a global TRACE subscriber captured every event of a plain
+  RTMP session to a private path, an RTMPS session to `/app/`, a
+  rejected publish, a refused connection and an invalid URL. The marker
+  event "rtmp publishing" with the origin was present for both sessions,
+  and neither the key nor the URL path appeared in the logs, in error
+  `Display` or `Debug`, or in the `Debug` of the connection, endpoint or
+  transport, although the fake server echoes the key in its status
+  descriptions.
+- The Linux-only `TlsTrust::Platform` test was compiled and passed
+  clippy on Windows with its `cfg` removed temporarily; it was not run.
 - Two mutations were checked to fail the tests: not repeating the
   extended timestamp in continuations failed
   `large_timestamps_use_and_repeat_the_extended_field`, and logging the
