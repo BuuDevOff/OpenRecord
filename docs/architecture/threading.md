@@ -24,7 +24,7 @@ device, context guard, texture pools).
 | UI (GPUI main thread) | `openrecord-ui` | 1 | implemented (Glass UI shell, not wired to the pipeline) |
 | Capture producer | capture adapter, inside each session (WGC: its frame-pool callback) | 1 per capture session | implemented on Windows (WGC) and in fixtures; other backends planned |
 | Recording canvas | `services::canvas_loop` | 1 per recording | implemented |
-| Compositor | compositor adapter (`CpuConverter`, or `D3d11Compositor` on Windows), called by the recording canvas as its `FrameConverter` | none of its own: runs on each canvas thread; a thread ticking all canvases is planned | `D3d11Compositor` is available as a `FrameConverter` but not yet exercised in a recording (no GPU-input encoder before NVENC); scenes (`compose`) are not wired into the canvas |
+| Compositor | compositor adapter (`CpuConverter`, or `D3d11Compositor` on Windows), called by the recording canvas as its `FrameConverter` | none of its own: runs on each canvas thread; a thread ticking all canvases is planned | `D3d11Compositor` converts GPU captures for NVENC in live 1080p60 recordings (`gpu_recording_live`); the desktop app does not select it yet; scenes (`compose`) are not wired into the canvas |
 | Encoder | `services::encode_loop` | 1 per encoder session | implemented |
 | Output fan-out | application service | 1 per encoded stream | planned |
 | Muxer / recorder | `services::mux_loop` driving a muxing adapter; also syncs checkpoints and writes the recovery journal | 1 per recording output | implemented |
@@ -84,8 +84,9 @@ report counts each case.
 - Every command on the immediate context runs under
   `D3d11Device::lock_context()`. The `ContextGuard` holds a mutex and
   `ID3D11Multithread::Enter`; dropping it calls `Leave` on the same
-  thread (the guard is neither `Send` nor `Sync`). The context itself is
-  never handed out, so it cannot be used without a guard.
+  thread (the guard is neither `Send` nor `Sync`). The context is
+  reached only through the guard, by reference; a clone of that COM
+  reference must never outlive the guard.
 - The guard is not reentrant: helpers take `&ContextGuard` and never lock
   again.
 - Hold the guard only for the commands themselves: never across a

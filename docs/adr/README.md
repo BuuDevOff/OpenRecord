@@ -24,6 +24,8 @@ supersede an earlier one; we never edit history.
 | [0014](0014-destinations-platform-catalog-and-credential-storage.md) | Destinations, platform catalog and credential storage | accepted |
 | [0015](0015-resource-monitoring.md) | Resource monitoring with the operating system's own counters | accepted |
 | [0016](0016-virtual-camera.md) | Virtual camera through the OS camera frameworks and a shared frame ring | proposed |
+| [0017](0017-gpu-texture-interop.md) | GPU texture interop: device ownership, texture handles, synchronization, threading | accepted |
+| [0018](0018-nvenc-hardware-encoding.md) | NVENC hardware encoding, and H.264/HEVC in fragmented MP4 | accepted |
 
 ## Writing a new ADR
 

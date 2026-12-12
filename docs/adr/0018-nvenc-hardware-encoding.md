@@ -1,10 +1,9 @@
 # ADR-0018: NVENC hardware encoding, and H.264/HEVC in fragmented MP4
 
-- **Status:** proposed. Implemented so far: the pure modules
-  (parameter sets, `avcC`/`hvcC`, configuration mapping, timestamps,
-  status mapping), the run-time loader and the H.264/HEVC muxer.
-  `sys.rs`, the session and the backend wait for confirmation that the
-  FFI source below may be used (see "The FFI").
+- **Status:** accepted (2026-12-12). Implemented: the pure modules,
+  the run-time loader, `sys.rs`, the session, the encoder, the
+  `EncodingPort` backend and the H.264/HEVC muxer. The owner approved
+  the FFI source below. Verified on an RTX 3090 Ti (see "Verification").
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.6b and 5. Implements a backend of
@@ -49,8 +48,8 @@ Constraints:
 
 `crates/nvenc` (package `openrecord-nvenc`, layer `Adapter`) holds the
 NVENC backend. It depends on `openrecord-application`,
-`openrecord-media-core`, `openrecord-gpu`, `bytes`, `thiserror`,
-`tracing` and, on Windows only, `windows`.
+`openrecord-media-core`, `async-trait`, `bytes` and `tracing` and, on
+Windows only, `openrecord-gpu` and `windows`.
 
 - Pure modules compile and are unit-tested on every platform: Annex B
   and parameter-set parsing, `avcC`/`hvcC` building, the mapping of
@@ -83,7 +82,13 @@ NVENC backend. It depends on `openrecord-application`,
 GUIDs and entry points that the backend uses, for API 13.0.
 
 - Source: transcribed from the MIT-licensed crate `nvenc` 0.1.0
-  (`src/sys`), read on docs.rs. Its MIT notice is kept in the file
+  (`src/sys`), read on docs.rs, for field order, structure versions and
+  GUIDs. Sizes, offsets and enum values were checked against the
+  `bindgen` layout tests of `nvidia-video-codec-sdk` 0.4.0 (MIT, API
+  12.1), also read on docs.rs. Where they differ the `bindgen` values
+  are used: `nvenc` 0.1.0 omits two `NV_ENC_CAPS` values, so its later
+  caps are shifted, and its two status enums disagree on
+  `INVALID_EVENT`/`INVALID_PARAM`. Its MIT notice is kept in the file
   header. The crate is not a dependency: its function table keeps
   `nvEncGetEncodeCaps`, `nvEncGetInputFormats` and
   `nvEncGetSequenceParams` private, `NV_ENC_LOCK_BITSTREAM`'s
@@ -94,10 +99,14 @@ GUIDs and entry points that the backend uses, for API 13.0.
     `NVENCAPI_STRUCT_VERSION` rule, so a version mismatch is reported by
     the driver as `NV_ENC_ERR_INVALID_VERSION`;
   - compile-time `size_of`/`offset_of` assertions pin the layout;
-  - a live smoke test (`nvenc_live::smoke`) puts every structure the
-    driver writes between canary bytes and fails if any changes, and
-    checks fields it can predict (versions, profile GUIDs, enums). No
-    code builds on the FFI before this gate passes.
+  - three structures grew 8 bytes between API 12.1 and 13.0, so every
+    structure handed to the driver is followed by 256 bytes of slack
+    (`Guarded<T>`), zero in production;
+  - a live smoke test (`nvenc_live::smoke`) fills that slack with
+    `0xA5` canaries and fails if any call changes it, and checks fields
+    it can predict (versions, profile GUIDs, enums, caps, the preset,
+    the SPS colour fields). No code builds on the FFI before this gate
+    passes.
 
 ### Session: synchronous mode on the shared device
 
@@ -217,8 +226,8 @@ GUIDs and entry points that the backend uses, for API 13.0.
 - When B-frames make the first sample's composition offset positive, an
   edit list (`edts`/`elst`) with `media_time` equal to that offset makes
   presentation start at zero.
-- Fallback: if files with B-frames fail the Media Foundation or ffprobe
-  checks, NVENC refuses `max_b_frames > 0` and presets use none.
+- Fallback, not needed: files with B-frames decode in Media Foundation
+  with every picture in place (see "Verification").
 
 ### Selection
 
@@ -226,6 +235,29 @@ GPU or CPU is chosen by which adapters the composition root builds
 (ADR-0017): `D3d11Compositor` and `NvencBackend` on the GPU path,
 `CpuConverter` and `Rav1eBackend` on the CPU path. The CPU path is
 unchanged and remains the fallback.
+
+## Verification
+
+On an RTX 3090 Ti, driver 621.40 (NVENC API 13.1), 2026-12-12:
+
+- `nvenc_live::smoke`: H.264 and HEVC list their profile, P1 to P7 and
+  NV12; AV1 is not listed (Ampere). Caps read: H.264 145x49 to
+  4096x4096, 7 B-frames; HEVC 129x33 to 8192x8192, 5 B-frames, 10-bit.
+  Encoding 12 pictures of 256x144 gives SPS, PPS (and VPS) and an IDR
+  first, one packet per picture, increasing decoding times, and packets
+  out of display order exactly when B-frames are on. The SPS signals
+  BT.709 primaries, transfer and matrix, limited range. No canary byte
+  changed.
+- `nvenc_clips_live`: 60 frames of a moving bar, composed on the GPU,
+  encoded, written as fragmented MP4 and decoded by Media Foundation,
+  for H.264 and HEVC at 256x144 and 1920x1080, with and without
+  B-frames. Every picture decodes at the canvas size with the bar edges
+  exactly where its frame put them, including frame 20, which re-sends
+  frame 19's texture.
+- `hw_codec_fixtures` scans the committed 10-frame clips on every
+  platform; ffprobe decodes them where `OPENRECORD_REQUIRE_FFPROBE=1`
+  (the Linux CI runner; first CI run pending).
+- Live 1080p60 recordings of the screen: `docs/benchmarks.md`.
 
 ## Options considered
 
@@ -278,8 +310,8 @@ unchanged and remains the fallback.
 ## Compliance and license notes
 
 - `crates/nvenc/src/sys.rs` contains layouts transcribed from `nvenc`
-  0.1.0 (MIT). Its copyright and permission notice are kept in that file.
-  `NOTICE` must gain an entry for it.
+  0.1.0 (MIT) and checked against `nvidia-video-codec-sdk` 0.4.0 (MIT).
+  The notice is kept in that file, and `NOTICE` lists both.
 - `nvEncodeAPI64.dll` is part of the NVIDIA display driver. It is loaded
   from System32 at run time and never redistributed.
 - H.264 and HEVC are patent-encumbered formats. The hardware encoder is
@@ -312,5 +344,6 @@ unchanged and remains the fallback.
   the published texts during this work.
 - ISO/IEC 14496-15 (`avcC` and `hvcC` records) was not available to
   read. The record layouts follow their widely implemented form and
-  are verified empirically: Media Foundation decodes the files here,
-  ffprobe on the Linux CI runner.
+  are verified empirically: Media Foundation decodes the files on this
+  machine (`nvenc_clips_live`), and ffprobe is to decode the committed
+  clips on the Linux CI runner (`hw_codec_fixtures`, first run pending).

@@ -1,6 +1,8 @@
 # ADR-0017: GPU texture interop: device ownership, GpuTextureHandle contract, synchronization, threading
 
-- **Status:** proposed
+- **Status:** accepted (2026-12-12). Implemented on the GPU track: the
+  shared device and its guard, texture pools, GPU capture delivery, the
+  Direct3D 11 compositor, and NVENC reading its textures (ADR-0018).
 - **Date:** 2026-12-12
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 4.6b. Builds on
@@ -64,7 +66,8 @@ by adapters. It sits in a new layer, `GpuInterop`, in
 - The crate root is `deny(unsafe_code)`. Only the `d3d11` module allows
   it, with `clippy::undocumented_unsafe_blocks` warning and a
   `// SAFETY:` comment on every block (the ADR-0008 policy). On Linux
-  and macOS the crate compiles to an empty library.
+  and macOS only the error types (`GpuError`) compile; the `d3d11`
+  module is Windows-only.
 
 `windows` 0.101 becomes a `[workspace.dependencies]` entry with default
 features off (`std` listed explicitly by each user), so the crates that
@@ -166,16 +169,22 @@ Every use of the shared immediate context goes through
 - The `windows` crate marks `ID3D11DeviceContext` as both `Send` and
   `Sync`. That is a property of the bindings, not a thread-safety
   guarantee, so the compiler does not enforce exclusive use. The
-  context therefore stays private to `openrecord-gpu`: the only way to
-  reach it is through a live guard.
+  context therefore stays private to `openrecord-gpu`: it is reached
+  only through `ContextGuard::context`, by reference. Like any COM
+  interface the reference can be cloned; nothing in the workspace keeps
+  a clone past its guard, and review must keep it that way.
 - The mutex is not reentrant. Helpers that run commands (readback,
   timers, passes) take `&ContextGuard` rather than locking themselves.
-  Resource creation goes through the free-threaded device, off the
-  guard.
+- Resource creation goes through the free-threaded device and needs no
+  guard. Some helpers still create resources while holding one (a
+  readback's staging texture, an upload texture, the NVENC encoder's
+  copy of a texture it still holds); that is allowed and only lengthens
+  the hold.
 - The guard is never held across a blocking wait on another stage
   (channel send, encoder bitstream lock, a query wait in a callback).
 - Each compositor operation starts with `ClearState`, binds the pipeline
-  state it needs, and unbinds its views and blend state when done.
+  state it needs, and calls `ClearState` again when done, so no view,
+  shader, state or buffer of the compositor stays bound.
 
 ### What "zero-copy" means here
 
@@ -313,8 +322,8 @@ Two pipelines share the NV12 stage:
 - **Errors.** A texture of another device or backend, or one whose size
   or format differs from what its frame claims, is
   `CompositorError::InvalidFrame`. Device loss is
-  `CompositorError::Unsupported("GPU device removed: ...")`, with no new
-  error variant. Any other GPU failure is also `Unsupported`. The
+  `CompositorError::Unsupported("GPU device removed (HRESULT ...) during
+  <call>")`, with no new error variant. Any other GPU failure is also `Unsupported`. The
   recording then fails, as described under device loss.
 
 Tolerance, stated before measuring:
@@ -385,9 +394,11 @@ under Measurements.
 
 - Capture can deliver `VideoFrame::Gpu` frames that never leave the GPU.
   The CPU readback path stays the fallback and stays tested.
-- `CpuConverter` refuses GPU frames, as before. A GPU frame reaches only
-  a GPU converter, and `Recording::start` refuses plans whose converter
-  output and encoder input storage disagree.
+- `CpuConverter` refuses GPU frames, as before (`Unsupported`), and
+  `Recording::start` refuses plans whose converter output and encoder
+  input storage disagree. Nothing checks before the first frame that the
+  capture's storage suits the converter: a GPU capture paired with
+  `CpuConverter` fails on its first frame.
 - `openrecord-gpu` is the one place where Direct3D 11 interop code is
   reviewed. `cargo deny check` is unaffected: no new crates.io package.
 - Correctness of the shared immediate context rests on
@@ -403,8 +414,11 @@ under Measurements.
 - The scene compositor is not yet wired into the recording canvas, which
   calls `FrameConverter::convert` only. A canvas that composes scenes is
   later work, together with masks, chroma key and color correction.
-- Follow-up: NVENC (ADR-0018), and multi-GPU and hybrid laptops, which are
-  not verified here. GPU compositing on Linux and macOS is not designed
+- NVENC (ADR-0018) reads the compositor's textures: live 1080p60
+  recordings of the screen keep 60 fps with no frame copied to the CPU
+  (`docs/benchmarks.md`). The desktop app does not select the GPU path
+  yet.
+- Follow-up: multi-GPU and hybrid laptops, which are not verified here. GPU compositing on Linux and macOS is not designed
   yet.
 
 ## Measurements
