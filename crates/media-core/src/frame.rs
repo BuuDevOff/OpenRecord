@@ -72,6 +72,17 @@ impl VideoFrame {
         }
     }
 
+    /// The same picture presented at `pts`. Pixel data is shared, not
+    /// copied, so repeating a frame is cheap.
+    #[must_use]
+    pub fn with_pts(&self, pts: Timestamp) -> Self {
+        let mut frame = self.clone();
+        match &mut frame {
+            Self::Cpu { pts: at, .. } | Self::Gpu { pts: at, .. } => *at = pts,
+        }
+        frame
+    }
+
     /// Pixel format of the frame, regardless of its storage.
     #[must_use]
     pub fn format(&self) -> PixelFormat {
@@ -138,6 +149,9 @@ mod tests {
         };
         assert_eq!(gpu.size(), (3840, 2160));
         assert_eq!(gpu.format(), PixelFormat::Bgra8);
+        let repeated = gpu.with_pts(Timestamp::new(8, 60));
+        assert_eq!(repeated.pts(), Timestamp::new(8, 60));
+        assert_eq!(gpu.pts(), Timestamp::new(7, 60));
         assert_eq!(gpu.pts(), Timestamp::new(7, 60));
     }
 }
