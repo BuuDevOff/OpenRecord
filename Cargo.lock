@@ -3704,6 +3704,7 @@ dependencies = [
  "openrecord-domain",
  "serde",
  "serde_json",
+ "thiserror 1.0.69",
  "tracing",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",

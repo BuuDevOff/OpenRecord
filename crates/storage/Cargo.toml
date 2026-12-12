@@ -15,6 +15,7 @@ openrecord-domain.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 # Per-user configuration directory (ADR-0014).
 dirs = "6"

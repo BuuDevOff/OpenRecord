@@ -1,0 +1,85 @@
+//! Where Open Record keeps its per-user configuration (ADR-0014).
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+/// Environment variable that replaces [`config_dir`], for tests and smoke
+/// runs. An empty value is ignored.
+pub const CONFIG_DIR_ENV: &str = "OPENRECORD_CONFIG_DIR";
+
+/// Name of the destination list inside [`config_dir`].
+pub const DESTINATIONS_FILE: &str = "destinations.json";
+
+/// Name of Open Record's directory inside the per-user config directory.
+#[cfg(any(windows, target_os = "macos"))]
+const APP_DIR: &str = "OpenRecord";
+/// Name of Open Record's directory inside the per-user config directory.
+#[cfg(not(any(windows, target_os = "macos")))]
+const APP_DIR: &str = "openrecord";
+
+/// Open Record's per-user configuration directory, or `None` when the
+/// system reports no home or profile directory.
+///
+/// [`CONFIG_DIR_ENV`] wins when it is set and not empty. Otherwise the
+/// directory is the local (non-roaming) config directory of
+/// [`dirs::config_local_dir`] followed by the application's directory:
+///
+/// | System  | Directory                                        |
+/// | ------- | ------------------------------------------------ |
+/// | Windows | `%LOCALAPPDATA%\OpenRecord` (`FOLDERID_LocalAppData`) |
+/// | macOS   | `~/Library/Application Support/OpenRecord`       |
+/// | Linux   | `$XDG_CONFIG_HOME/openrecord` or `~/.config/openrecord` |
+///
+/// The directory is not created here; writers create it on first use.
+#[must_use]
+pub fn config_dir() -> Option<PathBuf> {
+    resolve_config_dir(std::env::var_os(CONFIG_DIR_ENV), dirs::config_local_dir())
+}
+
+/// [`config_dir`] with its inputs passed in, so that tests do not have to
+/// change the process environment.
+fn resolve_config_dir(
+    override_dir: Option<OsString>,
+    local_config: Option<PathBuf>,
+) -> Option<PathBuf> {
+    match override_dir {
+        Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
+        _ => local_config.map(|base| base.join(APP_DIR)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_override_wins_unless_it_is_empty() {
+        let base = PathBuf::from("base");
+        assert_eq!(
+            resolve_config_dir(Some("custom".into()), Some(base.clone())),
+            Some(PathBuf::from("custom"))
+        );
+        assert_eq!(
+            resolve_config_dir(Some(OsString::new()), Some(base.clone())),
+            Some(base.join(APP_DIR))
+        );
+        assert_eq!(
+            resolve_config_dir(None, Some(base.clone())),
+            Some(base.join(APP_DIR))
+        );
+        assert_eq!(resolve_config_dir(None, None), None);
+        assert_eq!(
+            resolve_config_dir(Some("custom".into()), None),
+            Some(PathBuf::from("custom"))
+        );
+    }
+
+    #[test]
+    fn the_application_directory_follows_each_system_convention() {
+        if cfg!(any(windows, target_os = "macos")) {
+            assert_eq!(APP_DIR, "OpenRecord");
+        } else {
+            assert_eq!(APP_DIR, "openrecord");
+        }
+    }
+}
