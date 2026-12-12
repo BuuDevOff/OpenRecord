@@ -91,6 +91,8 @@ struct Scenario {
     seconds: u64,
     stall: Stall,
     signal: Signal,
+    /// Largest error of a reported capture time.
+    jitter_ns: i64,
 }
 
 impl Scenario {
@@ -102,6 +104,7 @@ impl Scenario {
             seconds: 600,
             stall: Stall::None,
             signal: Signal::Sine,
+            jitter_ns: JITTER_NS,
         }
     }
 
@@ -366,7 +369,7 @@ fn simulate(scenario: &Scenario) -> Outcome {
                     amplitude,
                 )
                 .with_drift_ppm(scenario.ppm)
-                .with_jitter(JITTER_NS, scenario.seed);
+                .with_jitter(scenario.jitter_ns, scenario.seed);
                 if scenario.signal == Signal::Clicks {
                     sim = sim.with_clicks(u64::from(format.sample_rate), 0.5);
                 }
@@ -533,8 +536,10 @@ fn estimate_errors(outcome: &Outcome, truth: f64, from_s: f64) -> (f64, Option<f
 }
 
 fn describe(scenario: &Scenario) -> String {
+    #[allow(clippy::cast_precision_loss)]
+    let jitter_ms = scenario.jitter_ns as f64 / 1e6;
     format!(
-        "{} Hz, {:+} ppm, seed {}",
+        "{} Hz, {:+} ppm, jitter +-{jitter_ms} ms, seed {}",
         scenario.rate, scenario.ppm, scenario.seed
     )
 }
@@ -636,6 +641,17 @@ steady! {
     steady_96000_minus_1000_ppm: 96_000, -1000.0, 15;
     steady_48000_plus_2000_ppm: 48_000, 2000.0, 16;
     steady_48000_minus_2000_ppm: 48_000, -2000.0, 17;
+}
+
+/// Uniform jitter of ±1.25 ms has an RMS of 0.72 ms, what the live
+/// loopback run measured on the development machine (ADR-0020): the
+/// tolerance still holds.
+#[test]
+fn steady_48000_plus_1000_ppm_with_the_jitter_measured_live() {
+    check_steady(&Scenario {
+        jitter_ns: 1_250_000,
+        ..Scenario::new(48_000, 1000.0, 18)
+    });
 }
 
 /// A stall of 2 s at 5 minutes: exactly one re-anchor, counted once, the

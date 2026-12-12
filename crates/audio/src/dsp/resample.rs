@@ -274,10 +274,11 @@ mod tests {
     use super::*;
     use crate::testing::signal::{goertzel_amplitude, sine};
 
-    /// Resample `seconds` of a 1 kHz sine at amplitude 0.5 from `rate`,
-    /// and return the 48 kHz output.
+    /// Resample `seconds` of a 1 kHz sine at amplitude 0.5 from `rate`
+    /// through the sinc filter (also at 48 kHz, as drift correction
+    /// does), and return the 48 kHz output.
     fn run(rate: u32, seconds: usize) -> Vec<f32> {
-        let mut resampler = Resampler::new(rate, 1, ResamplerQuality::default(), false).unwrap();
+        let mut resampler = Resampler::new(rate, 1, ResamplerQuality::default(), true).unwrap();
         let input = sine(1000.0, 0.5, rate, rate as usize * (seconds + 1));
         let mut staging = vec![vec![0.0; resampler.input_frames_max()]];
         let mut out_block = vec![vec![0.0; BLOCK_FRAMES]];
@@ -316,6 +317,11 @@ mod tests {
     #[test]
     fn converts_96000_to_48000_keeping_frequency_and_level() {
         check(96_000);
+    }
+
+    #[test]
+    fn filters_48000_keeping_frequency_and_level() {
+        check(48_000);
     }
 
     #[test]
