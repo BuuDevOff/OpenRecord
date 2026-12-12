@@ -95,6 +95,48 @@ sliders, switches and buttons.
   shifts the layout.
 - **Type.** Panel titles are in sentence case, not capitals.
 
+## Settings
+
+Added on 2026-12-12 with the Settings pages (`TASK.md` 11.7). These
+sizes come from the code; they have not been checked on screen yet.
+
+- **Rail and page.** A 208 px glass rail of 32 px category rows on the
+  left; the selected row is raised and carries a 2 px vertical violet
+  streak, the active tab's underline turned upright. The page column is
+  at most 720 px wide, scrolls on its own, and starts with a 20 px
+  semibold title and a one-line summary in muted text.
+- **Fields.** A caption label (11 px, medium, muted), the control, then
+  one line of help in faint text, which an error replaces in the error
+  colour so the field keeps its height. Text fields are sunken wells as
+  high as a button (34 px) with a steady 2 px violet caret and the violet
+  focus ring and glow of the other controls; an invalid field gets an
+  error-coloured border.
+- **Error colour.** `Palette::error_text`: `#F87171` on Dark Glass
+  (5.4:1 on the graphite panel) and `#B91C1C` on Light Glass (6.5:1 on
+  white), because the meter red reaches only 2.8:1 on white. Red stays a
+  functional signal.
+- **Stream keys.** Key fields show one bullet per character until the
+  user presses Show inside the field, hide again as soon as focus leaves
+  the field, and never copy or cut: GPUI 0.3 cannot mark clipboard
+  content as excluded from the Windows clipboard history, so secrets are
+  not put on the clipboard at all.
+- **Destinations.** 56 px rows with a 32 px platform badge, the channel,
+  one caption line (platform, protocol, server, cut with an ellipsis), an
+  on/off switch, Edit and Remove. Removing asks inline, under the row,
+  with Keep first. Adding is two steps: a grid of 224 × 72 px platform
+  tiles (40 px badge, 8 px gaps, three across the widest page) with a
+  search field and a category filter, then a form at most 560 px wide.
+  Platforms that only offer sign-in are dimmed; the custom server is
+  always the last tile.
+- **No pretend controls.** Accounts lists the platforms that offer
+  sign-in with a disabled Connect button and the reason written under
+  it, "OAuth sign-in is not available yet"; the categories that have no
+  settings yet say what is true of this build and what will come, with
+  no control that would do nothing.
+- **Keyboard.** Tab and Shift+Tab move between the controls of the tab;
+  focused buttons, tiles and rows show a violet border and take Enter
+  and Space; Escape leaves the picker, the form or a removal question.
+
 ## Accessibility
 
 - Text over glass must keep WCAG AA contrast. Panels that hold text keep
