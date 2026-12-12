@@ -201,6 +201,9 @@ impl WgcCaptureSession {
         let _ = self.item.RemoveClosed(self.closed_token);
         let _ = self.session.Close();
         let _ = self.pool.Close();
+        // The callbacks may still hold `shared` until WinRT releases them;
+        // closing the producer ends the frame stream now regardless.
+        self.shared.frames.close();
         self.shared.emit(CaptureEvent::Stopped);
         info!(source = %self.shared.descriptor.id, "WGC capture stopped");
     }

@@ -66,6 +66,7 @@ impl VideoCaptureSession for NullVideoCaptureSession {
 
     fn stop(&mut self) -> Result<(), CaptureError> {
         if self.shared.lifecycle.stop() {
+            self.shared.frames.close();
             self.shared.emit(CaptureEvent::Stopped);
             info!(source = %self.shared.descriptor.id, "null video capture stopped");
         }
@@ -273,6 +274,7 @@ impl AudioCaptureSession for NullAudioCaptureSession {
 
     fn stop(&mut self) -> Result<(), CaptureError> {
         if self.shared.lifecycle.stop() {
+            self.shared.frames.close();
             self.shared.emit(CaptureEvent::Stopped);
         }
         Ok(())
@@ -519,6 +521,24 @@ mod tests {
         opened.session.stop().unwrap();
         let events: Vec<_> = opened.events.try_iter().collect();
         assert_eq!(events, vec![CaptureEvent::Started, CaptureEvent::Stopped]);
+    }
+
+    #[test]
+    fn stop_closes_the_frame_stream_after_the_queued_frames() {
+        let (mut opened, pump) = open_video(&VideoCaptureConfig::default());
+        opened.session.start().unwrap();
+        pump.pump_frame(0);
+        pump.pump_frame(1);
+        opened.session.stop().unwrap();
+        // The pump still holds the shared state, yet the stream ends.
+        let received: Vec<_> = opened
+            .frames
+            .iter()
+            .map(|frame| frame.capture_pts)
+            .collect();
+        assert_eq!(received.len(), 2);
+        assert!(opened.frames.recv().is_err());
+        drop(pump);
     }
 
     #[test]

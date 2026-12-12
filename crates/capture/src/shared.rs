@@ -2,6 +2,7 @@
 //! gating and the bounded drop-newest producer.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use crossbeam_channel::{Sender, TrySendError};
 use openrecord_application::ports::capture::CaptureError;
@@ -57,10 +58,12 @@ impl Lifecycle {
 
 /// Bounded producer implementing the ADR-0006 policy: when the queue is
 /// full the *new* frame is dropped, and the number of drops is carried
-/// forward to the next accepted frame.
+/// forward to the next accepted frame. [`close`](Self::close) releases the
+/// sender, so the receiver disconnects once it has drained the queue, no
+/// matter who still holds the producer.
 #[derive(Debug)]
 pub(crate) struct DropNewestProducer<T> {
-    sender: Sender<T>,
+    sender: Mutex<Option<Sender<T>>>,
     delivered: AtomicU64,
     dropped: AtomicU64,
     pending_drops: AtomicU32,
@@ -69,7 +72,7 @@ pub(crate) struct DropNewestProducer<T> {
 impl<T> DropNewestProducer<T> {
     pub(crate) fn new(sender: Sender<T>) -> Self {
         Self {
-            sender,
+            sender: Mutex::new(Some(sender)),
             delivered: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             pending_drops: AtomicU32::new(0),
@@ -78,8 +81,12 @@ impl<T> DropNewestProducer<T> {
 
     /// Build a frame with the carried drop count and try to enqueue it.
     pub(crate) fn submit(&self, build: impl FnOnce(u32) -> T) -> PumpOutcome {
+        let sender = self.sender.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(sender) = sender.as_ref() else {
+            return PumpOutcome::Stopped;
+        };
         let carried = self.pending_drops.swap(0, Ordering::AcqRel);
-        match self.sender.try_send(build(carried)) {
+        match sender.try_send(build(carried)) {
             Ok(()) => {
                 self.delivered.fetch_add(1, Ordering::Relaxed);
                 PumpOutcome::Accepted
@@ -92,6 +99,14 @@ impl<T> DropNewestProducer<T> {
             }
             Err(TrySendError::Disconnected(_)) => PumpOutcome::Stopped,
         }
+    }
+
+    /// Release the sender: the stream closes once its queue is drained.
+    /// Idempotent.
+    pub(crate) fn close(&self) {
+        let mut sender: MutexGuard<'_, _> =
+            self.sender.lock().unwrap_or_else(PoisonError::into_inner);
+        sender.take();
     }
 
     pub(crate) fn delivered(&self) -> u64 {

@@ -225,7 +225,9 @@ pub trait VideoCaptureSession: Send + std::fmt::Debug {
     /// Start producing frames.
     fn start(&mut self) -> Result<(), CaptureError>;
 
-    /// Stop producing frames. Idempotent.
+    /// Stop producing frames and close the frame stream: its receiver
+    /// disconnects once the frames already queued are drained, which is how
+    /// downstream stages learn that the input ended. Idempotent.
     fn stop(&mut self) -> Result<(), CaptureError>;
 
     /// Return the descriptor this session was opened for.
@@ -357,7 +359,8 @@ pub trait AudioCaptureSession: Send + std::fmt::Debug {
     /// Start producing frames.
     fn start(&mut self) -> Result<(), CaptureError>;
 
-    /// Stop producing frames. Idempotent.
+    /// Stop producing frames and close the frame stream: its receiver
+    /// disconnects once the frames already queued are drained. Idempotent.
     fn stop(&mut self) -> Result<(), CaptureError>;
 
     /// Return the descriptor this session was opened for.
