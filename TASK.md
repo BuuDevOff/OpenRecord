@@ -174,6 +174,8 @@ _The first item is a one-time action. The others are standing rules that apply t
 ## 11. GPUI design system and workspace
 - [ ] Implement native tab bar: Production, Settings, Display, Marketplace; no web shell.
 - [ ] Implement four themes: Darker, Translucent Dark, Light, Translucent Light; adjustable opacity, blur and background with opaque fallback.
+  - [x] 11.2a Visual direction set by the owner (2026-12-12) and recorded in `docs/design/visual-direction.md`: Glass UI with Dark Glass and Light Glass themes (the desktop visible through the window), black and violet palette from the logo, adjustable window opacity, background blur and glow intensity, opaque fallbacks; platform limits on blur documented.
+  - [ ] 11.2b Implement Dark Glass and Light Glass with the opacity, blur and glow settings and the opaque fallbacks.
 - [ ] Implement design tokens, reusable components, typography, compact spacing, icons, tooltips, focus and accessible contrast.
 - [ ] Make preview dominant; use compact scene/source tree, dockable audio mixer and compact destination list; no recording configuration card in Production.
 - [ ] Implement resizable split panes, detachable windows, saved layouts, hide/collapse panels and fullscreen preview.
