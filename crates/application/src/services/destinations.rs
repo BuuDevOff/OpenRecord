@@ -84,11 +84,11 @@ pub enum StreamKeyChange {
 ///
 /// The server URL and the stream key stay separate: the adapter composes
 /// them as its protocol requires (an RTMP path segment, an SRT `streamid`,
-/// a WHIP bearer token). The key is redacted in the `Debug` output. The
-/// URL was checked to carry no user name, password, SRT passphrase or SRT
-/// stream ID, but a key the user pasted into the URL path cannot be told
-/// apart from the path (ADR-0014), so do not log the URL either.
-#[derive(Debug)]
+/// a WHIP bearer token). The URL was checked to carry no user name,
+/// password, SRT passphrase or SRT stream ID, but a key the user pasted
+/// into the URL path cannot be told apart from the path (ADR-0014), so do
+/// not log the URL either. The `Debug` output redacts the key, and shows
+/// only the scheme and the host of the URL.
 pub struct PublishTarget {
     /// The destination.
     pub destination: DestinationId,
@@ -100,6 +100,34 @@ pub struct PublishTarget {
     pub server_url: String,
     /// The stream key. `None` only for a custom server that needs none.
     pub stream_key: Option<Secret>,
+}
+
+impl fmt::Debug for PublishTarget {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PublishTarget")
+            .field("destination", &self.destination)
+            .field("platform", &self.platform)
+            .field("protocol", &self.protocol)
+            .field("server_url", &ServerOrigin(&self.server_url))
+            .field("stream_key", &self.stream_key)
+            .finish()
+    }
+}
+
+/// Prints `scheme://host[:port]` of a server URL, and `/<redacted>` in
+/// place of a path or query, which may hold a pasted key.
+struct ServerOrigin<'a>(&'a str);
+
+impl fmt::Debug for ServerOrigin<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some((scheme, rest)) = self.0.split_once("://") else {
+            return f.write_str("<redacted>");
+        };
+        match rest.find(['/', '?']) {
+            Some(end) => write!(f, "{scheme}://{}/<redacted>", &rest[..end]),
+            None => write!(f, "{scheme}://{rest}"),
+        }
+    }
 }
 
 /// One destination resolved by [`DestinationService::resolve_enabled`].
@@ -1509,6 +1537,39 @@ mod tests {
             ),
         ] {
             assert!(!text.contains(KEY), "{text}");
+        }
+        assert!(format!("{target:?}")
+            .contains("rtmps://ingest.global-contribute.live-video.net/<redacted>"));
+    }
+
+    #[test]
+    fn publish_target_debug_hides_a_key_pasted_into_the_url() {
+        let f = fixture();
+        for (url, origin) in [
+            (
+                "rtmp://relay.example.com:1935/app/pasted_key_123",
+                "rtmp://relay.example.com:1935/<redacted>",
+            ),
+            (
+                "srt://relay.example.com:9000?latency=pasted_key_123",
+                "srt://relay.example.com:9000/<redacted>",
+            ),
+            ("rtmp://relay.example.com", "rtmp://relay.example.com"),
+        ] {
+            let protocol = if url.starts_with("srt") {
+                Protocol::Srt
+            } else {
+                Protocol::Rtmp
+            };
+            let id = f
+                .service
+                .add(&draft("custom", protocol, Some(url)), None)
+                .unwrap();
+            let target = f.service.resolve_publish_target(id).unwrap();
+            assert_eq!(target.server_url, url, "the adapter gets the whole URL");
+            let text = format!("{target:?}");
+            assert!(!text.contains("pasted_key_123"), "{text}");
+            assert!(text.contains(origin), "{text}");
         }
     }
 
