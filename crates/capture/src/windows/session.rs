@@ -1,7 +1,7 @@
 //! A Windows.Graphics.Capture session for one display.
 
 use std::fmt;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -10,8 +10,9 @@ use openrecord_application::ports::capture::{
     CaptureError, CaptureEvent, CapturedVideoFrame, VideoCaptureMetricsSnapshot,
     VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
+use openrecord_gpu::{is_device_lost_code, GpuError};
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 use windows::core::Interface;
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
@@ -19,11 +20,11 @@ use windows::Graphics::Capture::{
 use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
-use windows::Win32::Graphics::Dxgi::{DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET};
 use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 
 use super::backend_error;
 use super::d3d::GpuContext;
+use super::gpu_delivery::{Copied, GpuDelivery};
 use crate::shared::{DropNewestProducer, Lifecycle};
 
 /// Buffers in the WGC frame pool. Two lets the compositor render one frame
@@ -32,22 +33,106 @@ pub(super) const FRAME_BUFFERS: i32 = 2;
 /// WGC delivers 8-bit BGRA, the format desktop composition uses.
 pub(super) const PIXEL_FORMAT: DirectXPixelFormat = DirectXPixelFormat::B8G8R8A8UIntNormalized;
 
-/// GPU-to-CPU readback timings of one session, for diagnostics and the
-/// live capture test.
+/// Samples kept per timing series; later samples are counted in the mean
+/// and maximum but not in the percentiles.
+const MAX_SAMPLES: usize = 1 << 16;
+
+/// Mean, percentiles and maximum of a timing series.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TimingSummary {
+    /// Samples measured.
+    pub count: u64,
+    /// Arithmetic mean.
+    pub mean: Duration,
+    /// Median of the kept samples.
+    pub p50: Duration,
+    /// 95th percentile of the kept samples (nearest rank).
+    pub p95: Duration,
+    /// Slowest sample.
+    pub max: Duration,
+}
+
+impl fmt::Display for TimingSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} samples, mean {:?}, p50 {:?}, p95 {:?}, max {:?}",
+            self.count, self.mean, self.p50, self.p95, self.max
+        )
+    }
+}
+
+/// A bounded series of durations.
+#[derive(Debug, Default)]
+struct Samples {
+    inner: Mutex<SampleState>,
+}
+
+#[derive(Debug, Default)]
+struct SampleState {
+    kept: Vec<u64>,
+    count: u64,
+    total: u128,
+    max: u64,
+}
+
+impl Samples {
+    fn record(&self, elapsed: Duration) {
+        let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
+        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        state.count += 1;
+        state.total += u128::from(nanos);
+        state.max = state.max.max(nanos);
+        if state.kept.len() < MAX_SAMPLES {
+            state.kept.push(nanos);
+        }
+    }
+
+    fn summary(&self) -> Option<TimingSummary> {
+        let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if state.count == 0 {
+            return None;
+        }
+        let mut sorted = state.kept.clone();
+        sorted.sort_unstable();
+        let rank = |percent: usize| {
+            // Nearest rank: the smallest sample with at least `percent` % of
+            // the samples at or below it.
+            let index = (sorted.len() * percent).div_ceil(100).max(1) - 1;
+            Duration::from_nanos(sorted[index])
+        };
+        Some(TimingSummary {
+            count: state.count,
+            mean: Duration::from_nanos(
+                u64::try_from(state.total / u128::from(state.count)).unwrap_or(u64::MAX),
+            ),
+            p50: rank(50),
+            p95: rank(95),
+            max: Duration::from_nanos(state.max),
+        })
+    }
+}
+
+/// Per-frame costs of one session, for diagnostics and the live tests.
 #[derive(Debug, Default)]
 pub struct WgcStats {
     frames_read: AtomicU64,
     readback_nanos_total: AtomicU64,
     readback_nanos_max: AtomicU64,
+    callback: Samples,
+    gpu_copy: Samples,
+    gpu_copies_untimed: AtomicU64,
+    pool_exhausted: AtomicU64,
 }
 
 impl WgcStats {
-    /// Frames copied from the GPU so far.
+    /// Frames copied to the CPU so far (readback path).
     pub fn frames_read(&self) -> u64 {
         self.frames_read.load(Ordering::Relaxed)
     }
 
-    /// Mean time to copy one frame to the CPU, if any frame was read.
+    /// Mean time to copy one frame to the CPU, if any frame was read
+    /// (readback path).
     pub fn mean_readback(&self) -> Option<Duration> {
         let frames = self.frames_read();
         (frames > 0).then(|| {
@@ -55,17 +140,98 @@ impl WgcStats {
         })
     }
 
-    /// Slowest single readback.
+    /// Slowest single readback (readback path).
     pub fn max_readback(&self) -> Duration {
         Duration::from_nanos(self.readback_nanos_max.load(Ordering::Relaxed))
     }
 
-    fn record(&self, elapsed: Duration) {
+    /// Wall-clock time the frame callback spent on each captured frame,
+    /// from taking the frame to enqueuing it, on either path.
+    pub fn callback_times(&self) -> Option<TimingSummary> {
+        self.callback.summary()
+    }
+
+    /// GPU time of each capture copy, from timestamp queries (zero-copy
+    /// path). Copies that could not be timed are not included.
+    pub fn gpu_copy_times(&self) -> Option<TimingSummary> {
+        self.gpu_copy.summary()
+    }
+
+    /// Copies the GPU could not time: every query set was still pending, or
+    /// the GPU clock changed frequency during the copy (zero-copy path).
+    pub fn gpu_copies_untimed(&self) -> u64 {
+        self.gpu_copies_untimed.load(Ordering::Relaxed)
+    }
+
+    /// Frames dropped because every pooled texture was still held
+    /// downstream (zero-copy path). Also counted in the session's
+    /// `frames_dropped`.
+    pub fn pool_exhausted(&self) -> u64 {
+        self.pool_exhausted.load(Ordering::Relaxed)
+    }
+
+    fn record_readback(&self, elapsed: Duration) {
         let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         self.frames_read.fetch_add(1, Ordering::Relaxed);
         self.readback_nanos_total
             .fetch_add(nanos, Ordering::Relaxed);
         self.readback_nanos_max.fetch_max(nanos, Ordering::Relaxed);
+    }
+
+    pub(super) fn record_gpu_copy(&self, interval: Option<Duration>) {
+        match interval {
+            Some(elapsed) => self.gpu_copy.record(elapsed),
+            None => self.record_untimed_gpu_copy(),
+        }
+    }
+
+    pub(super) fn record_untimed_gpu_copy(&self) {
+        self.gpu_copies_untimed.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// How a session turns WGC surfaces into frames.
+pub(super) enum FrameSink {
+    /// Copy to the CPU through a staging texture (ADR-0008).
+    Readback(Mutex<GpuContext>),
+    /// Copy into a pooled texture of the shared device (ADR-0017).
+    Gpu(GpuDelivery),
+}
+
+/// Why a frame could not be delivered.
+#[derive(Debug)]
+pub(super) enum FrameError {
+    Windows(windows::core::Error),
+    Gpu(GpuError),
+}
+
+impl From<windows::core::Error> for FrameError {
+    fn from(error: windows::core::Error) -> Self {
+        Self::Windows(error)
+    }
+}
+
+impl From<GpuError> for FrameError {
+    fn from(error: GpuError) -> Self {
+        Self::Gpu(error)
+    }
+}
+
+impl fmt::Display for FrameError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Windows(error) => error.fmt(f),
+            Self::Gpu(error) => error.fmt(f),
+        }
+    }
+}
+
+impl FrameError {
+    fn is_device_lost(&self) -> bool {
+        match self {
+            Self::Windows(error) => is_device_lost_code(error.code().0),
+            Self::Gpu(error) => error.is_device_lost(),
+        }
     }
 }
 
@@ -76,13 +242,14 @@ pub(super) struct Shared {
     pub lifecycle: Lifecycle,
     pub frames: DropNewestProducer<CapturedVideoFrame>,
     pub events: Sender<CaptureEvent>,
-    pub gpu: Mutex<GpuContext>,
+    pub sink: FrameSink,
     pub pool_size: Mutex<SizeInt32>,
     /// Media-clock nanoseconds minus QPC nanoseconds, sampled at open.
     /// WGC stamps frames with QPC time, so adding this offset puts them on
     /// the media clock (ADR-0007).
     pub qpc_offset_nanos: i64,
     pub stats: Arc<WgcStats>,
+    pub device_lost_reported: AtomicBool,
 }
 
 impl Shared {
@@ -91,85 +258,143 @@ impl Shared {
         let _ = self.events.try_send(event);
     }
 
-    /// Frame callback: copy the frame to the CPU and enqueue it.
+    /// Frame callback: copy the frame (to the CPU or into a pooled
+    /// texture), give the WGC buffer back, then enqueue the copy.
     pub(super) fn on_frame_arrived(&self, pool: &Direct3D11CaptureFramePool) {
-        let Ok(frame) = pool.TryGetNextFrame() else {
-            return;
+        let frame = match pool.TryGetNextFrame() {
+            Ok(frame) => frame,
+            Err(error) => {
+                self.check_device_lost(&FrameError::Windows(error));
+                return;
+            }
         };
-        if self.lifecycle.gate().is_none() {
-            if let Err(error) = self.process(pool, &frame) {
-                if is_device_lost(&error) {
-                    self.emit(CaptureEvent::DeviceLost);
-                }
+        if self.lifecycle.gate().is_some() {
+            let _ = frame.Close();
+            return;
+        }
+        let started = Instant::now();
+        let result = self.process(pool, &frame);
+        // Give the buffer back to WGC whether or not it was used: the copy
+        // is already submitted, and the surface must not be kept.
+        let _ = frame.Close();
+        match result {
+            Ok(Some(captured)) => {
+                let source = self.descriptor.id.clone();
+                let pts = captured.pts();
+                self.frames.submit(|dropped_since_last| CapturedVideoFrame {
+                    frame: captured,
+                    source,
+                    capture_pts: pts,
+                    dropped_since_last,
+                });
+                self.stats.callback.record(started.elapsed());
+            }
+            Ok(None) => {}
+            Err(error) => {
+                self.check_device_lost(&error);
                 warn!(source = %self.descriptor.id, %error, "captured frame dropped");
             }
         }
-        // Return the buffer to the pool whether or not it was used.
-        let _ = frame.Close();
     }
 
+    /// Emit `DeviceLost` once when `error`, or the shared device itself,
+    /// says the device is gone.
+    fn check_device_lost(&self, error: &FrameError) {
+        let removed = match &self.sink {
+            FrameSink::Gpu(delivery) => delivery.device().removed_reason().is_err(),
+            FrameSink::Readback(_) => false,
+        };
+        if (error.is_device_lost() || removed)
+            && !self.device_lost_reported.swap(true, Ordering::AcqRel)
+        {
+            warn!(source = %self.descriptor.id, %error, "capture device lost");
+            self.emit(CaptureEvent::DeviceLost);
+        }
+    }
+
+    /// The frame to enqueue, or `None` when there is none this time (the
+    /// pool was re-created, or no GPU texture was free).
     fn process(
         &self,
         pool: &Direct3D11CaptureFramePool,
         frame: &Direct3D11CaptureFrame,
-    ) -> windows::core::Result<()> {
+    ) -> Result<Option<VideoFrame>, FrameError> {
         let content = frame.ContentSize()?;
         {
             let mut size = lock(&self.pool_size);
             if content.Width != size.Width || content.Height != size.Height {
                 // The source was resized: re-create the buffers at the new
                 // size; the next frame arrives with it.
-                pool.Recreate(
-                    lock(&self.gpu).winrt(),
-                    PIXEL_FORMAT,
-                    FRAME_BUFFERS,
-                    content,
-                )?;
+                match &self.sink {
+                    FrameSink::Readback(gpu) => {
+                        pool.Recreate(lock(gpu).winrt(), PIXEL_FORMAT, FRAME_BUFFERS, content)?;
+                    }
+                    FrameSink::Gpu(delivery) => {
+                        pool.Recreate(&delivery.winrt()?, PIXEL_FORMAT, FRAME_BUFFERS, content)?;
+                    }
+                }
                 *size = content;
-                return Ok(());
+                return Ok(None);
             }
         }
 
         let relative_100ns = frame.SystemRelativeTime()?.duration;
-        let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
-        // SAFETY: WGC surfaces wrap a D3D11 texture created on our device.
-        let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
-
-        let started = Instant::now();
-        let image = lock(&self.gpu).copy(&texture)?;
-        self.stats.record(started.elapsed());
-
         let pts = Timestamp::from_nanos(
             relative_100ns
                 .saturating_mul(100)
                 .saturating_add(self.qpc_offset_nanos),
         );
-        let source = self.descriptor.id.clone();
-        self.frames.submit(|dropped_since_last| CapturedVideoFrame {
-            frame: VideoFrame::Cpu {
-                format: PixelFormat::Bgra8,
-                width: image.width,
-                height: image.height,
-                stride: image.stride,
-                data: image.data,
-                color_space: ColorSpace::SRGB,
-                pts,
-            },
-            source,
-            capture_pts: pts,
-            dropped_since_last,
-        });
-        Ok(())
+        let access: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+        // SAFETY: WGC surfaces wrap a D3D11 texture created on the device the
+        // frame pool was made from.
+        let texture: ID3D11Texture2D = unsafe { access.GetInterface()? };
+
+        match &self.sink {
+            FrameSink::Readback(gpu) => {
+                let started = Instant::now();
+                let image = lock(gpu).copy(&texture)?;
+                self.stats.record_readback(started.elapsed());
+                Ok(Some(VideoFrame::Cpu {
+                    format: PixelFormat::Bgra8,
+                    width: image.width,
+                    height: image.height,
+                    stride: image.stride,
+                    data: image.data,
+                    color_space: ColorSpace::SRGB,
+                    pts,
+                }))
+            }
+            FrameSink::Gpu(delivery) => {
+                let (width, height) = (
+                    u32::try_from(content.Width).unwrap_or(0),
+                    u32::try_from(content.Height).unwrap_or(0),
+                );
+                match delivery.copy(&texture, width, height, &self.stats)? {
+                    Copied::Texture(pooled) => Ok(Some(VideoFrame::Gpu {
+                        format: PixelFormat::Bgra8,
+                        width,
+                        height,
+                        handle: pooled.into_handle(),
+                        color_space: ColorSpace::SRGB,
+                        pts,
+                    })),
+                    Copied::PoolExhausted => {
+                        self.stats.pool_exhausted.fetch_add(1, Ordering::Relaxed);
+                        self.frames.record_drop();
+                        debug!(
+                            source = %self.descriptor.id,
+                            "every capture texture is held downstream; frame dropped"
+                        );
+                        Ok(None)
+                    }
+                }
+            }
+        }
     }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn is_device_lost(error: &windows::core::Error) -> bool {
-    let code = error.code();
-    code == DXGI_ERROR_DEVICE_REMOVED || code == DXGI_ERROR_DEVICE_RESET
 }
 
 /// A live WGC capture of one display.
@@ -243,5 +468,59 @@ impl VideoCaptureSession for WgcCaptureSession {
 impl Drop for WgcCaptureSession {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timing_summaries_use_nearest_rank_percentiles() {
+        let samples = Samples::default();
+        assert_eq!(samples.summary(), None);
+        for millis in 1..=100 {
+            samples.record(Duration::from_millis(millis));
+        }
+        let summary = samples.summary().unwrap();
+        assert_eq!(summary.count, 100);
+        assert_eq!(summary.mean, Duration::from_micros(50_500));
+        assert_eq!(summary.p50, Duration::from_millis(50));
+        assert_eq!(summary.p95, Duration::from_millis(95));
+        assert_eq!(summary.max, Duration::from_millis(100));
+
+        let one = Samples::default();
+        one.record(Duration::from_micros(7));
+        let summary = one.summary().unwrap();
+        assert_eq!(
+            (summary.p50, summary.p95, summary.max),
+            (
+                Duration::from_micros(7),
+                Duration::from_micros(7),
+                Duration::from_micros(7)
+            )
+        );
+    }
+
+    #[test]
+    fn device_loss_is_recognised_from_dxgi_codes_and_gpu_errors() {
+        let removed = windows::core::Error::from_hresult(windows::core::HRESULT(
+            openrecord_gpu::DXGI_ERROR_DEVICE_REMOVED,
+        ));
+        assert!(FrameError::Windows(removed).is_device_lost());
+        let hung = windows::core::Error::from_hresult(windows::core::HRESULT(
+            openrecord_gpu::DXGI_ERROR_DEVICE_HUNG,
+        ));
+        assert!(FrameError::Windows(hung).is_device_lost());
+        let other = windows::core::Error::from_hresult(windows::core::HRESULT(
+            0x8007_000E_u32.cast_signed(),
+        ));
+        assert!(!FrameError::Windows(other).is_device_lost());
+        assert!(FrameError::Gpu(GpuError::DeviceRemoved {
+            call: "CreateTexture2D",
+            hresult: openrecord_gpu::DXGI_ERROR_DEVICE_RESET,
+        })
+        .is_device_lost());
+        assert!(!FrameError::Gpu(GpuError::PoolExhausted { in_use: 4, max: 4 }).is_device_lost());
     }
 }

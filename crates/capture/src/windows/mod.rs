@@ -1,10 +1,18 @@
 //! Windows capture backend: Windows.Graphics.Capture (ADR-0008).
 //!
 //! Displays are enumerated through GDI and captured with WGC into a
-//! free-threaded frame pool. Each frame is copied to the CPU through a
-//! staging texture and enqueued with the drop-newest policy shared by
-//! every backend. Window capture, game capture and a zero-copy GPU path
-//! come later; see ADR-0008.
+//! free-threaded frame pool. Each frame is then delivered one of two ways,
+//! chosen when the port is built, and enqueued with the drop-newest policy
+//! shared by every backend:
+//!
+//! - [`WindowsCapturePort::new`]: copied to the CPU through a staging
+//!   texture, as `VideoFrame::Cpu` (ADR-0008). Runs on any device the
+//!   session creates for itself.
+//! - [`WindowsCapturePort::with_gpu`]: copied once on the GPU into a pooled
+//!   texture of a shared `openrecord_gpu` device, as `VideoFrame::Gpu`,
+//!   without any readback (ADR-0017).
+//!
+//! Window and game capture come later; see ADR-0008.
 //!
 //! This is the only module of the crate that may use `unsafe`: COM and
 //! Direct3D 11 calls require it. Every `unsafe` block states why it is
@@ -14,6 +22,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 mod d3d;
+mod gpu_delivery;
 mod monitors;
 mod session;
 
@@ -27,20 +36,24 @@ use openrecord_application::ports::capture::{
     VideoSourceKind,
 };
 use openrecord_application::ApplicationError;
+use openrecord_gpu::d3d11::D3d11Device;
+use openrecord_gpu::GpuError;
 use openrecord_media_core::{FrameRate, MediaClock};
 use windows::core::IInspectable;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
-pub use session::{WgcCaptureSession, WgcStats};
+pub use session::{TimingSummary, WgcCaptureSession, WgcStats};
 
 use crate::shared::{require_queue_capacity, DropNewestProducer, Lifecycle};
-use session::{Shared, FRAME_BUFFERS, PIXEL_FORMAT};
+use gpu_delivery::{GpuDelivery, TEXTURES_BEYOND_QUEUE};
+use session::{FrameSink, Shared, FRAME_BUFFERS, PIXEL_FORMAT};
 
 /// Prefix of the source identifiers this backend hands out.
 const DISPLAY_ID_PREFIX: &str = "windows.display:";
@@ -49,16 +62,55 @@ const DISPLAY_ID_PREFIX: &str = "windows.display:";
 #[derive(Debug, Clone)]
 pub struct WindowsCapturePort {
     clock: Arc<dyn MediaClock>,
+    delivery: Delivery,
+}
+
+/// Where captured frames end up.
+#[derive(Debug, Clone)]
+enum Delivery {
+    /// CPU memory, through a staging texture on a device of the session's
+    /// own.
+    Readback,
+    /// Pooled textures of this shared device.
+    Gpu(Arc<D3d11Device>),
 }
 
 impl WindowsCapturePort {
     /// Backend identifier used in errors and logs.
     pub const BACKEND: &'static str = "windows.wgc";
 
-    /// A port that stamps frames on `clock`.
+    /// A port that stamps frames on `clock` and copies them to the CPU
+    /// (`VideoFrame::Cpu`, BGRA, the GPU row pitch kept).
     #[must_use]
     pub fn new(clock: Arc<dyn MediaClock>) -> Self {
-        Self { clock }
+        Self {
+            clock,
+            delivery: Delivery::Readback,
+        }
+    }
+
+    /// A port that stamps frames on `clock` and keeps them on the GPU: each
+    /// frame is copied once into a pooled BGRA texture of `device` and
+    /// delivered as a `"d3d11"` `VideoFrame::Gpu` (ADR-0017). The pool keeps
+    /// `frame_queue_capacity + 3` textures and may grow to twice that; when
+    /// every texture is still held downstream, the new frame is dropped and
+    /// counted like a full queue.
+    #[must_use]
+    pub fn with_gpu(clock: Arc<dyn MediaClock>, device: Arc<D3d11Device>) -> Self {
+        Self {
+            clock,
+            delivery: Delivery::Gpu(device),
+        }
+    }
+
+    /// The shared device frames are delivered on, when the port keeps them
+    /// on the GPU.
+    #[must_use]
+    pub fn gpu_device(&self) -> Option<&Arc<D3d11Device>> {
+        match &self.delivery {
+            Delivery::Readback => None,
+            Delivery::Gpu(device) => Some(device),
+        }
     }
 
     /// Whether this Windows build supports Windows.Graphics.Capture.
@@ -89,7 +141,33 @@ impl WindowsCapturePort {
             .collect()
     }
 
-    /// Open `source` and also return its readback statistics.
+    /// The frame sink of a new session and the WinRT device its frame pool
+    /// is created from.
+    fn open_sink(
+        &self,
+        config: &VideoCaptureConfig,
+    ) -> Result<(FrameSink, IDirect3DDevice), CaptureError> {
+        match &self.delivery {
+            Delivery::Readback => {
+                let gpu = d3d::GpuContext::new(
+                    d3d::create_device().map_err(|error| backend_error(&error))?,
+                );
+                let winrt = gpu.winrt().clone();
+                Ok((FrameSink::Readback(Mutex::new(gpu)), winrt))
+            }
+            Delivery::Gpu(device) => {
+                let delivery = GpuDelivery::new(
+                    Arc::clone(device),
+                    config.frame_queue_capacity + TEXTURES_BEYOND_QUEUE,
+                )
+                .map_err(|error| gpu_error(&error))?;
+                let winrt = delivery.winrt().map_err(|error| gpu_error(&error))?;
+                Ok((FrameSink::Gpu(delivery), winrt))
+            }
+        }
+    }
+
+    /// Open `source` and also return its per-frame statistics.
     /// [`VideoCapturePort::open`] calls this and discards the statistics.
     pub fn open_with_stats(
         &self,
@@ -122,8 +200,8 @@ impl WindowsCapturePort {
         // process exit, as for any long-lived WinRT client thread.
         let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
 
+        let (sink, winrt) = self.open_sink(config)?;
         let open = || -> windows::core::Result<_> {
-            let gpu = d3d::create_device()?;
             let interop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             // SAFETY: `monitor.handle` comes from EnumDisplayMonitors and the
@@ -132,16 +210,17 @@ impl WindowsCapturePort {
             let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor.handle)? };
             let size = item.Size()?;
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
-                &gpu.winrt,
+                &winrt,
                 PIXEL_FORMAT,
                 FRAME_BUFFERS,
                 size,
             )?;
             let session = pool.CreateCaptureSession(&item)?;
             session.SetIsCursorCaptureEnabled(config.capture_cursor)?;
-            Ok((gpu, item, size, pool, session))
+            Ok((item, size, pool, session))
         };
-        let (gpu, item, size, pool, session) = open().map_err(|error| backend_error(&error))?;
+        let (item, size, pool, session) = open().map_err(|error| backend_error(&error))?;
+        drop(winrt);
 
         // Cap the delivery rate where the OS supports it (Windows 11 24H2
         // and later); older builds ignore the request and deliver on
@@ -167,10 +246,11 @@ impl WindowsCapturePort {
             lifecycle: Lifecycle::default(),
             frames: DropNewestProducer::new(frame_tx),
             events: event_tx,
-            gpu: Mutex::new(d3d::GpuContext::new(gpu)),
+            sink,
             pool_size: Mutex::new(size),
             qpc_offset_nanos,
             stats: Arc::clone(&stats),
+            device_lost_reported: std::sync::atomic::AtomicBool::new(false),
         });
 
         let on_frame = Arc::clone(&shared);
@@ -247,6 +327,16 @@ fn backend_error(error: &windows::core::Error) -> CaptureError {
     CaptureError::BackendError {
         backend: WindowsCapturePort::BACKEND.into(),
         message: error.to_string(),
+    }
+}
+
+/// Map a GPU interop error into the port's error type: device loss is
+/// recoverable by reopening on a new device.
+fn gpu_error(error: &GpuError) -> CaptureError {
+    if error.is_device_lost() {
+        CaptureError::DeviceLost { recoverable: true }
+    } else {
+        CaptureError::InitializationFailed(error.to_string())
     }
 }
 

@@ -101,6 +101,15 @@ impl<T> DropNewestProducer<T> {
         }
     }
 
+    /// Count a frame the backend had to drop before it could enqueue it
+    /// (no free GPU texture), exactly like a full-queue drop: the count is
+    /// carried to the next accepted frame.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    pub(crate) fn record_drop(&self) {
+        self.dropped.fetch_add(1, Ordering::Relaxed);
+        self.pending_drops.fetch_add(1, Ordering::AcqRel);
+    }
+
     /// Release the sender: the stream closes once its queue is drained.
     /// Idempotent.
     pub(crate) fn close(&self) {
@@ -125,4 +134,27 @@ pub(crate) fn require_queue_capacity(queue: &str, capacity: usize) -> Result<(),
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use crossbeam_channel::bounded;
+
+    use super::*;
+
+    #[test]
+    fn backend_drops_are_counted_and_carried_like_full_queue_drops() {
+        let (sender, receiver) = bounded(1);
+        let producer = DropNewestProducer::new(sender);
+        producer.record_drop();
+        producer.record_drop();
+        assert_eq!(producer.submit(|carried| carried), PumpOutcome::Accepted);
+        // The queue is full now: this one is dropped too.
+        assert_eq!(producer.submit(|carried| carried), PumpOutcome::DroppedFull);
+        producer.record_drop();
+        assert_eq!(receiver.try_recv(), Ok(2));
+        assert_eq!(producer.submit(|carried| carried), PumpOutcome::Accepted);
+        assert_eq!(receiver.try_recv(), Ok(2));
+        assert_eq!((producer.delivered(), producer.dropped()), (2, 4));
+    }
 }

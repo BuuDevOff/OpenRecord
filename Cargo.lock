@@ -3581,6 +3581,7 @@ dependencies = [
  "futures",
  "openrecord-application",
  "openrecord-domain",
+ "openrecord-gpu",
  "openrecord-media-core",
  "thiserror 1.0.69",
  "tracing",

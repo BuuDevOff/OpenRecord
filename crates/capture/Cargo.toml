@@ -19,9 +19,13 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+# The shared Direct3D 11 device and texture pools of the zero-copy path
+# (ADR-0017).
+openrecord-gpu.workspace = true
 # Official Microsoft bindings (MIT OR Apache-2.0). Windows.Graphics.Capture
 # plus the Direct3D 11 interop it needs (ADR-0008).
-windows = { version = "0.101", features = [
+windows = { workspace = true, features = [
+    "std",
     "Foundation",
     "Graphics",
     "Graphics_Capture",
