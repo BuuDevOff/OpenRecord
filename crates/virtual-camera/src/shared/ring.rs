@@ -965,6 +965,41 @@ mod tests {
     }
 
     #[test]
+    fn a_reader_recreating_a_live_ring_keeps_the_writer_working() {
+        // A consumer closes and reopens the camera while Open Record keeps
+        // its mapping: the new reader re-creates the header of a ring the
+        // writer is still attached to.
+        let layout = small_layout();
+        let words = memory(&layout);
+        let mut first = RingReader::create(&words[..], layout).unwrap();
+        let writer = RingWriter::attach(&words[..], layout).unwrap();
+        let t0 = 50_000_000;
+        writer.set_running(true, 42, t0);
+        for _ in 0..3 {
+            first.request(&SMALL, 7);
+        }
+        assert_eq!(writer.publish(&SMALL, &frame(1), t0).unwrap(), 1);
+
+        let mut second = RingReader::create(&words[..], layout).unwrap();
+        assert!(second.writer_alive(t0), "the writer block survives");
+        assert!(!writer.reader_streaming(t0), "the new reader starts idle");
+        second.request(&SMALL, 8);
+        second.set_streaming(true, t0);
+        assert_eq!(writer.requested_format(&[SMALL]), Some(SMALL));
+        assert!(writer.reader_streaming(t0));
+        assert_eq!(writer.publish(&SMALL, &frame(2), t0).unwrap(), 2);
+        let mut out = vec![0u8; SMALL_LEN];
+        assert_eq!(
+            second.read_latest(&SMALL, &mut out),
+            ReadOutcome::Frame {
+                seq: 2,
+                timestamp: t0
+            }
+        );
+        assert_eq!(out, frame(2));
+    }
+
+    #[test]
     fn the_requested_format_must_be_consistent_and_in_the_table() {
         let layout = small_layout();
         let words = memory(&layout);
