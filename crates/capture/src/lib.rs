@@ -156,11 +156,6 @@ fn require_queue_capacity(queue: &str, capacity: usize) -> Result<(), CaptureErr
     Ok(())
 }
 
-/// `true` when `requested` is strictly faster than `max`.
-fn exceeds_frame_rate(requested: FrameRate, max: FrameRate) -> bool {
-    u64::from(requested.num) * u64::from(max.den) > u64::from(max.num) * u64::from(requested.den)
-}
-
 /// An NV12 frame that is black in limited range (Y = 16, Cb = Cr = 128).
 fn black_nv12_limited(width: u32, height: u32) -> Arc<[u8]> {
     let luma = width as usize * height as usize;
@@ -248,8 +243,7 @@ impl NullVideoPump {
             .descriptor
             .native_resolution
             .unwrap_or((1920, 1080));
-        let rate = self.shared.frame_rate;
-        let pts = Timestamp::new(frame_index * i64::from(rate.den), rate.num);
+        let pts = self.shared.frame_rate.pts(frame_index);
         let source = self.shared.descriptor.id.clone();
         self.shared
             .frames
@@ -326,13 +320,13 @@ impl NullVideoCapturePort {
         }
         require_queue_capacity("frame", config.frame_queue_capacity)?;
         require_queue_capacity("event", config.event_queue_capacity)?;
-        if config.frame_rate.num == 0 || config.frame_rate.den == 0 {
+        if !config.frame_rate.is_valid() {
             return Err(CaptureError::UnsupportedConfig(
                 "frame rate must be a positive rational".into(),
             ));
         }
         if let Some(max) = source.max_frame_rate {
-            if exceeds_frame_rate(config.frame_rate, max) {
+            if config.frame_rate.exceeds(max) {
                 return Err(CaptureError::UnsupportedConfig(format!(
                     "requested {}/{} fps exceeds source maximum {}/{} fps",
                     config.frame_rate.num, config.frame_rate.den, max.num, max.den
