@@ -5,16 +5,18 @@
 //! - Initialize telemetry (tracing subscribers, structured logs).
 //! - Wire the persistent destination list and the operating system's
 //!   credential store (ADR-0014).
+//! - Wire the operating system's resource counters (ADR-0015).
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
-//! The remaining adapter wiring (platform, media-core, capture, compositor,
-//! audio, encoding, muxing, streaming, recovery, plugins) lands in later
-//! ADRs. See `docs/adr/0002-hexagonal-architecture.md`.
+//! The remaining adapter wiring (media-core, capture, compositor, audio,
+//! encoding, muxing, streaming, recovery, plugins) lands in later ADRs.
+//! See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
 
+use openrecord_platform::SystemResourceMonitor;
 use openrecord_storage::paths::DESTINATIONS_FILE;
 use openrecord_storage::{JsonDestinationRepository, OsCredentialStore};
 use openrecord_ui::UiServices;
@@ -28,7 +30,9 @@ fn main() {
         "openrecord desktop starting"
     );
     // Adapters replace the remaining in-memory services as they are wired.
-    openrecord_ui::run(with_persistent_destinations(UiServices::in_memory()));
+    let mut services = with_persistent_destinations(UiServices::in_memory());
+    services.resources = Arc::new(SystemResourceMonitor::new());
+    openrecord_ui::run(services);
     info!("openrecord desktop exiting");
 }
 
