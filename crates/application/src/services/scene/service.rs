@@ -57,7 +57,9 @@ struct SaveStatus {
 /// held while one edit is applied to a copy of the collection; they never
 /// call a port, so the UI thread may call them. [`SceneService::flush`] is
 /// the only method that blocks on the disk: call it from a background
-/// executor. [`SceneService::revision`] is lock-free.
+/// executor. It holds its own lock across the repository call, which no
+/// other method takes, so edits and [`SceneService::save_state`] never
+/// wait for the disk. [`SceneService::revision`] is lock-free.
 ///
 /// # Edits
 ///
@@ -69,6 +71,11 @@ struct SaveStatus {
 pub struct SceneService {
     state: Mutex<State>,
     revision: Arc<AtomicU64>,
+    /// Serialises flushes. Held across the repository call, and taken by
+    /// [`SceneService::flush`] only.
+    flushing: Mutex<()>,
+    /// What the last flush did. Held only to read or update it, never
+    /// across a repository call.
     save: Mutex<SaveStatus>,
     notifier: Notifier,
     repository: Arc<dyn SceneCollectionRepository>,
@@ -148,6 +155,7 @@ impl SceneService {
             }),
             notifier: Notifier::new(Arc::clone(&shared)),
             revision: shared,
+            flushing: Mutex::new(()),
             save: Mutex::new(SaveStatus {
                 revision: 0,
                 failure: None,
@@ -159,6 +167,10 @@ impl SceneService {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn save_status(&self) -> MutexGuard<'_, SaveStatus> {
+        self.save.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     // ----------------------------------------------------------------
@@ -911,14 +923,19 @@ impl SceneService {
     }
 
     /// Save the document if it changed since the last successful save.
-    /// Blocks on the repository: call it off the UI thread. On failure the
-    /// changes stay in memory and in the history, [`SaveState::Failed`]
-    /// reports it, and the next call tries again.
+    /// Blocks on the repository: call it off the UI thread. Flushes run
+    /// one at a time; edits and [`SceneService::save_state`] go on while
+    /// one is writing. On failure the changes stay in memory and in the
+    /// history, [`SaveState::Failed`] reports it, and the next call tries
+    /// again.
     pub fn flush(&self) -> Result<(), ApplicationError> {
-        let mut save = self.save.lock().unwrap_or_else(PoisonError::into_inner);
+        let _flushing = self.flushing.lock().unwrap_or_else(PoisonError::into_inner);
+        // Only flushes change the saved revision, and they run one at a
+        // time, so it cannot move until this one ends.
+        let saved = self.save_status().revision;
         let (document, revision) = {
             let state = self.state();
-            if state.revision == save.revision {
+            if state.revision == saved {
                 return Ok(());
             }
             (
@@ -930,7 +947,9 @@ impl SceneService {
                 state.revision,
             )
         };
-        match self.repository.save(&document) {
+        let result = self.repository.save(&document);
+        let mut save = self.save_status();
+        match result {
             Ok(()) => {
                 save.revision = revision;
                 save.failure = None;
@@ -943,10 +962,11 @@ impl SceneService {
         }
     }
 
-    /// Whether the latest changes are saved.
+    /// Whether the latest changes are saved. Never waits for a flush in
+    /// progress: during one, the changes it writes are still `Pending`.
     #[must_use]
     pub fn save_state(&self) -> SaveState {
-        let save = self.save.lock().unwrap_or_else(PoisonError::into_inner);
+        let save = self.save_status();
         if let Some(failure) = &save.failure {
             SaveState::Failed(failure.clone())
         } else if self.revision() == save.revision {

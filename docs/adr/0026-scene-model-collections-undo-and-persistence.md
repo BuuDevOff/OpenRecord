@@ -294,8 +294,8 @@ that changes nothing records nothing and wakes no one.
 
 - `SceneService` holds `Mutex<State { collection: Arc<SceneCollection>,
   active, ids, history, revision }>`, a lock-free `AtomicU64` revision, a
-  save lock holding the last saved revision, the save state and the
-  subscribers.
+  flush lock that serialises flushes, a status lock holding the last
+  saved revision and the last failure, and the subscribers.
 - Edits, undo, redo and `set_active` change memory only and never call a
   port, so the UI calls them on the UI thread. The state lock is held
   while one edit is applied to a copy, or while a snapshot's `Arc` is
@@ -304,8 +304,13 @@ that changes nothing records nothing and wakes no one.
   the same position, or the last one, or none when no scene is left.
   `set_active` bumps the revision so it gets saved, but adds no history.
 - `flush()` is the only blocking method: it takes a snapshot under the
-  lock, saves outside it, is serialised by the save lock, and does
-  nothing when the revision is already saved. The UI will run it on
+  lock, saves outside it, is serialised by the flush lock, and does
+  nothing when the revision is already saved. Only `flush()` takes the
+  flush lock, which it holds across the repository call; the status
+  lock is held only to read or update the saved revision and the
+  failure. So `save_state()`, which the rail calls on the UI thread on
+  every change, and edits never wait for the disk: during a flush they
+  report the changes it writes as `Pending`. The UI will run it on
   GPUI's background executor about 500 ms after a change, and
   `apps/desktop` once more after `openrecord_ui::run` returns.
 - **A failed save** keeps the edits applied and in history, sets
@@ -609,7 +614,8 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     visit caps. These use one anchor and one fit mode; the others are
     covered at the transform level only.
 - `cargo test -p openrecord-application`: 104 tests, 45 of them for the
-  scene service.
+  scene service; 105 and 46 after the review added the test of a flush
+  in progress (below).
   - 300 seeded sequences of up to 40 steps (24 kinds of step: every
     intent, valid or not, plus undo, redo and gesture bursts) over a collection with
     nested scenes, a group, a shared source, a hidden and a locked item.
@@ -627,8 +633,9 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
     it; a shared source living until its last item goes; duplicate scene
     and item; import (remapping, renaming, one entry, limits); gesture
     merging and the capacity; lock; notifications; flush with a failing
-    repository and a retry; repair on load; the render list through the
-    service.
+    repository and a retry; `save_state()` and an edit returning while
+    another thread's flush is held inside the repository; repair on
+    load; the render list through the service.
 - A compile-time assertion that `SceneService` is `Send + Sync` and
   `SceneSubscription` is `Send` (checked to fail with a non-`Send`
   type).
@@ -756,9 +763,13 @@ On Windows 11 Pro 10.0.26300, rustc 1.100.1:
 ## Not verified
 
 - Nothing is drawn: no compositor consumes the render list yet.
-- Use from several threads at once (an edit during a flush): the locking
-  was reviewed and the thread-safety bounds are checked at compile time,
-  but every test runs on one thread.
+- Use from several threads at once, beyond one case: a test holds a
+  flush inside the repository on one thread while another thread reads
+  `save_state()` and adds a scene, and checks that both return before
+  the repository is released (with the save lock held across the write,
+  as first written, that test timed out). Other interleavings were
+  reviewed, not run; the thread-safety bounds are checked at compile
+  time.
 - Linux and macOS: nothing was run there, including file permissions,
   the directory sync after a rename and `dirs::document_dir`.
 - Shortcuts with modifiers (Ctrl+Z, Ctrl+Y, Alt+Up/Down, Shift+F10),

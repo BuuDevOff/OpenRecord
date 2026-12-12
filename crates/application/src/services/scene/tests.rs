@@ -1,7 +1,8 @@
 //! Tests of the scene service.
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::Duration;
 
 use futures::executor::block_on;
 use futures::FutureExt;
@@ -918,6 +919,78 @@ fn flush_saves_only_changes_and_retries_after_a_failure() {
     let reopened = SceneService::new(repository.clone()).unwrap();
     assert_eq!(reopened.document(), saved);
     assert_eq!(reopened.undo_depth(), 0);
+}
+
+/// A repository whose `save` says it started, then waits until the test
+/// lets it finish.
+struct GatedRepository {
+    entered: Mutex<mpsc::Sender<()>>,
+    release: Mutex<mpsc::Receiver<()>>,
+}
+
+impl SceneCollectionRepository for GatedRepository {
+    fn load(&self) -> Result<Option<SceneDocument>, ApplicationError> {
+        Ok(None)
+    }
+
+    fn save(&self, _: &SceneDocument) -> Result<(), ApplicationError> {
+        self.entered.lock().unwrap().send(()).unwrap();
+        self.release.lock().unwrap().recv().unwrap();
+        Ok(())
+    }
+}
+
+#[test]
+fn edits_and_the_save_state_never_wait_for_a_flush_in_progress() {
+    // Long enough for a loaded machine; a call that waits for the
+    // repository never returns before the test releases it.
+    const LIMIT: Duration = Duration::from_secs(10);
+    let (entered, started) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let service = Arc::new(
+        SceneService::new(Arc::new(GatedRepository {
+            entered: Mutex::new(entered),
+            release: Mutex::new(gate),
+        }))
+        .unwrap(),
+    );
+    service.add_scene(Some("Main")).unwrap();
+    let flushing = {
+        let service = Arc::clone(&service);
+        std::thread::spawn(move || service.flush())
+    };
+    started
+        .recv_timeout(LIMIT)
+        .expect("the flush reached the repository");
+
+    // The repository is writing: the UI thread reads the save state and
+    // edits, as the rail does on every change.
+    let (report, outcome) = mpsc::channel();
+    let probe = {
+        let service = Arc::clone(&service);
+        std::thread::spawn(move || {
+            let during = service.save_state();
+            let added = service.add_scene(Some("Intro")).is_ok();
+            report.send((during, added, service.save_state())).unwrap();
+        })
+    };
+    let seen = outcome.recv_timeout(LIMIT);
+    release.send(()).unwrap();
+    flushing.join().unwrap().unwrap();
+    probe.join().unwrap();
+    let (during, added, after_edit) =
+        seen.expect("save_state and an edit returned while the flush was writing");
+    assert_eq!(during, SaveState::Pending);
+    assert!(added);
+    assert_eq!(after_edit, SaveState::Pending);
+
+    // The flush saved what it read; the edit made during it is saved by
+    // the next one.
+    assert_eq!(service.save_state(), SaveState::Pending);
+    release.send(()).unwrap();
+    service.flush().unwrap();
+    started.recv_timeout(LIMIT).unwrap();
+    assert_eq!(service.save_state(), SaveState::Saved);
 }
 
 #[test]
