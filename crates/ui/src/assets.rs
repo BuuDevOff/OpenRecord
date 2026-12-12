@@ -2,11 +2,14 @@
 //!
 //! GPUI loads `svg()` paths through the application's [`AssetSource`];
 //! [`Assets`] answers from tables built with `include_bytes!`, so the
-//! app needs no asset directory at run time.
+//! app needs no asset directory at run time: the platform marks and the
+//! interface icons (`assets/icons/README.md`).
 
 use std::borrow::Cow;
 
 use gpui::{AssetSource, Result, SharedString};
+
+use crate::components::IconName;
 
 /// A platform's brand mark: a one-colour Simple Icons drawing and the
 /// colour Simple Icons gives the brand. See `assets/platforms/README.md`
@@ -60,23 +63,64 @@ pub fn platform_mark(id: &str) -> Option<&'static PlatformMark> {
     PLATFORM_MARKS.iter().find(|mark| mark.id == id)
 }
 
+/// An interface icon: a hand-written 16-unit drawing.
+struct IconAsset {
+    name: IconName,
+    path: &'static str,
+    bytes: &'static [u8],
+}
+
+macro_rules! icon {
+    ($name:expr, $file:literal) => {
+        IconAsset {
+            name: $name,
+            path: concat!("icons/", $file),
+            bytes: include_bytes!(concat!("../assets/icons/", $file)),
+        }
+    };
+}
+
+/// Every interface icon.
+const ICONS: &[IconAsset] = &[
+    icon!(IconName::Eye, "eye.svg"),
+    icon!(IconName::EyeOff, "eye-off.svg"),
+    icon!(IconName::Lock, "lock.svg"),
+    icon!(IconName::LockOpen, "lock-open.svg"),
+    icon!(IconName::Chevron, "chevron.svg"),
+    icon!(IconName::More, "more.svg"),
+];
+
+/// Asset path of the icon `name`, which the `svg()` element loads.
+pub fn icon_path(name: IconName) -> &'static str {
+    ICONS
+        .iter()
+        .find(|icon| icon.name == name)
+        .map_or("", |icon| icon.path)
+}
+
+/// Every file served: the marks, then the icons.
+fn served() -> impl Iterator<Item = (&'static str, &'static [u8])> {
+    PLATFORM_MARKS
+        .iter()
+        .map(|mark| (mark.path, mark.bytes))
+        .chain(ICONS.iter().map(|icon| (icon.path, icon.bytes)))
+}
+
 /// The asset source of the Open Record UI.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        Ok(PLATFORM_MARKS
-            .iter()
-            .find(|mark| mark.path == path)
-            .map(|mark| Cow::Borrowed(mark.bytes)))
+        Ok(served()
+            .find(|(served, _)| *served == path)
+            .map(|(_, bytes)| Cow::Borrowed(bytes)))
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
-        Ok(PLATFORM_MARKS
-            .iter()
-            .filter(|mark| mark.path.starts_with(path))
-            .map(|mark| SharedString::new_static(mark.path))
+        Ok(served()
+            .filter(|(served, _)| served.starts_with(path))
+            .map(|(served, _)| SharedString::new_static(served))
             .collect())
     }
 }
@@ -98,12 +142,32 @@ mod tests {
     }
 
     #[test]
-    fn every_mark_is_a_single_svg_without_scripts() {
-        for mark in PLATFORM_MARKS {
-            let text = std::str::from_utf8(mark.bytes).expect("utf-8 svg");
-            assert!(text.starts_with("<svg"), "{} is not an svg", mark.id);
-            assert!(!text.contains("<script"), "{} has a script", mark.id);
-            assert!(!text.contains("href"), "{} links out", mark.id);
+    fn every_served_file_is_a_single_svg_without_scripts() {
+        for (path, bytes) in served() {
+            let text = std::str::from_utf8(bytes).expect("utf-8 svg");
+            assert!(text.starts_with("<svg"), "{path} is not an svg");
+            assert!(!text.contains("<script"), "{path} has a script");
+            assert!(!text.contains("href"), "{path} links out");
+            assert!(!text.contains("<image"), "{path} embeds an image");
+        }
+    }
+
+    #[test]
+    fn every_icon_is_served_by_its_file_name() {
+        for name in IconName::ALL {
+            let path = icon_path(name);
+            assert_eq!(path, format!("icons/{}", name.file()));
+            assert!(Assets.load(path).expect("load").is_some(), "{path}");
+        }
+        assert_eq!(ICONS.len(), IconName::ALL.len());
+        assert_eq!(Assets.list("icons/").expect("list").len(), ICONS.len());
+    }
+
+    #[test]
+    fn icons_are_drawn_on_a_16_unit_grid() {
+        for icon in ICONS {
+            let text = std::str::from_utf8(icon.bytes).expect("utf-8 svg");
+            assert!(text.contains(r#"viewBox="0 0 16 16""#), "{}", icon.path);
         }
     }
 
