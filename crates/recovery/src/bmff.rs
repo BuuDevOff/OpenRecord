@@ -32,10 +32,6 @@ impl<'a> Fields<'a> {
         self.bytes(len).map(|_| ())
     }
 
-    pub(crate) fn u8(&mut self) -> Option<u8> {
-        self.bytes(1).map(|bytes| bytes[0])
-    }
-
     pub(crate) fn u32(&mut self) -> Option<u32> {
         Some(u32::from_be_bytes(self.bytes(4)?.try_into().ok()?))
     }
@@ -372,8 +368,8 @@ pub(crate) mod tests {
         let mut fields = Fields::new(&[1, 2, 3, 4, 5]);
         assert_eq!(fields.u32(), Some(0x0102_0304));
         assert_eq!(fields.u32(), None);
-        assert_eq!(fields.u8(), Some(5));
-        assert_eq!(fields.u8(), None);
+        assert_eq!(fields.bytes(1), Some(&[5][..]));
+        assert_eq!(fields.bytes(1), None);
         assert_eq!(fields.skip(usize::MAX), None);
         let mut fields = Fields::new(&[0xFF, 0xFF, 0xFF, 0xFE, 0, 0, 0, 0, 0, 0, 0, 9]);
         assert_eq!(fields.i32(), Some(-2));

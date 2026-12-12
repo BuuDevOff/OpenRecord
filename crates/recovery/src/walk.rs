@@ -137,6 +137,8 @@ pub(crate) struct Walk {
 }
 
 impl Walk {
+    /// Every boundary, the end of the init segment first.
+    #[cfg(test)]
     pub(crate) fn boundaries(&self) -> &[Boundary] {
         &self.boundaries
     }
