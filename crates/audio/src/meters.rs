@@ -246,7 +246,9 @@ impl AudioMeterSource for MeterReader {
                 let peak = f32::from_bits(meter.peak_bits[channel].swap(0, Ordering::Relaxed));
                 reading.peak_dbfs[channel] = to_db(f64::from(peak));
                 let energy = meter.energy[channel].load(Ordering::Relaxed);
-                let delta = energy.saturating_sub(baseline.energy[channel]);
+                // The sum may wrap after hours at high levels; the
+                // difference between two reads stays right.
+                let delta = energy.wrapping_sub(baseline.energy[channel]);
                 baseline.energy[channel] = energy;
                 if new_samples > 0 {
                     #[allow(clippy::cast_precision_loss)]
