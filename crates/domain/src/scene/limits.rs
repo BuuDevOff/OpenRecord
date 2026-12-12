@@ -1,0 +1,60 @@
+//! Limits of a scene collection (ADR-0026).
+//!
+//! They bound memory and work for anything a file or an import can hold,
+//! and keep every float finite and in a range where `f32` still resolves
+//! a pixel.
+
+/// Most scenes in a collection.
+pub const MAX_SCENES: usize = 1000;
+
+/// Most sources in a collection.
+pub const MAX_SOURCES: usize = 5000;
+
+/// Most items in one scene, members of groups included.
+pub const MAX_ITEMS_PER_SCENE: usize = 1000;
+
+/// Most items in a collection, members of groups included.
+pub const MAX_ITEMS: usize = 20_000;
+
+/// Longest chain of scenes nested in one another: a scene that places a
+/// scene is one level deep.
+pub const MAX_NESTING_DEPTH: usize = 8;
+
+/// Longest name, in characters.
+pub const MAX_NAME_CHARS: usize = 100;
+
+/// Longest text of a text source, in characters.
+pub const MAX_TEXT_CHARS: usize = 4096;
+
+/// Largest font size of a text source, in pixels.
+pub const MAX_TEXT_SIZE_PX: u32 = 1024;
+
+/// Longest image path, in UTF-8 bytes.
+pub const MAX_PATH_BYTES: usize = 4096;
+
+/// Longest capture key, in UTF-8 bytes.
+pub const MAX_CAPTURE_KEY_BYTES: usize = 512;
+
+/// Longest capture label, in UTF-8 bytes.
+pub const MAX_CAPTURE_LABEL_BYTES: usize = 256;
+
+/// Largest distance of a position from the origin on each axis, in pixels.
+pub const MAX_POSITION: f32 = 100_000.0;
+
+/// Largest magnitude of a scale component.
+pub const MAX_SCALE: f32 = 1000.0;
+
+/// Largest magnitude of a rotation, in degrees (ten turns).
+pub const MAX_ROTATION_DEG: f32 = 3600.0;
+
+/// Largest edge, in pixels: of a crop, of bounds and of a colour source.
+pub const MAX_EDGE: u32 = 16_384;
+
+/// Most layers in a render list; the rest is dropped and the list is
+/// marked truncated.
+pub const MAX_RENDER_LAYERS: usize = 4096;
+
+/// Most items a render list visits, drawn or not. A scene nested twice at
+/// every level multiplies the work, so this bounds it even when nothing
+/// is drawn.
+pub const MAX_RENDER_VISITS: usize = 65_536;
