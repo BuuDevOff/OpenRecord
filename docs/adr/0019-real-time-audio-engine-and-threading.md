@@ -117,9 +117,10 @@ on the mixer:
   layout for its channel count, or to the first two channels (logged).
 - Sources not at 48 kHz go through rubato's `Async` sinc resampler
   (sinc length 128, oversampling 256, Blackman-Harris², linear
-  interpolation, fixed output of one block). The ratio is nominal; it
-  can be steered within ±1 % and ADR-0020 will use that for drift
-  correction. 48 kHz sources pass through bit-exact.
+  interpolation, fixed output of one block). The ratio can be steered
+  within ±1 %; ADR-0020 uses that for drift correction, which also
+  sends 48 kHz sources through the resampler. With drift correction
+  off, 48 kHz sources pass through bit-exact.
 - Gain changes ramp linearly over one block.
 
 ### Control and hotplug
@@ -278,9 +279,9 @@ and returns actions, so hours of hotplug are tested in microseconds:
 - Device changes are followed without restarting the engine or breaking
   the tap timeline.
 - Limitations:
-  - no drift correction yet: a source whose clock differs from the
-    media clock slowly accumulates offset until a gap or re-anchor
-    (ADR-0020);
+  - no drift correction in this ADR: a source whose clock differs from
+    the media clock slowly accumulates offset until a gap or re-anchor;
+    ADR-0020 adds the correction;
   - the graph is fixed (every source to the master; track 1 = master)
     until ADR-0021;
   - microphones are supported by the backend and the engine but never
