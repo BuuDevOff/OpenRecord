@@ -1,0 +1,21 @@
+//! The mix graph (ADR-0021).
+//!
+//! A [`GraphPlan`](openrecord_application::ports::audio_engine::GraphPlan)
+//! is compiled on the control thread ([`compile`]) into a
+//! [`CompiledGraph`](compiled::CompiledGraph): nodes in topological
+//! order, every buffer in one preallocated arena, every gain a slot of
+//! the [`ParamBank`](crate::rt::params::ParamBank). The mixer swaps a new
+//! compiled graph in at a block boundary and renders it without
+//! allocating ([`compiled`]); the graph it replaces goes back to the
+//! control thread on the garbage ring.
+//!
+//! Between two graphs, nodes and connections that are the same keep their
+//! parameter slots, so their gains continue from where they were; a new
+//! connection ramps in from silence over one block, and a removed
+//! connection between two remaining nodes ramps out over one block (it
+//! stays in the new graph as a *ghost* for that). A removed node stops at
+//! the block boundary.
+
+pub mod compile;
+pub mod compiled;
+pub mod convert;

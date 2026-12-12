@@ -27,20 +27,25 @@ use openrecord_application::ports::audio::{
 };
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
-    MixPlan, TapConfig, TapId,
+    GraphPlan, MixPlan, NodeKey, SourceKey, TapConfig, TapId,
 };
 use openrecord_media_core::MediaClock;
 use rtrb::RingBuffer;
 use tracing::{info, warn};
 
 use crate::config::{
-    ns_to_samples_floor, samples_to_ns, AudioEngineConfig, BLOCK_PTS, MIX_CHANNELS,
+    ns_to_samples_floor, samples_to_ns, AudioEngineConfig, BLOCK_PTS, METER_SLOTS, PARAM_SLOTS,
 };
 use crate::control::{now_ns, ControlCore, ControlLinks};
+use crate::graph::compiled::CompiledGraph;
 use crate::meters::{MeterBank, MeterReader};
-use crate::metrics::MixerCounters;
-use crate::rt::command::{GarbageOut, COMMAND_CAPACITY, GARBAGE_CAPACITY};
-use crate::rt::processor::Processor;
+use crate::metrics::{GraphCounters, MixerCounters};
+use crate::rt::command::{
+    Command, Garbage, GarbageOut, COMMAND_CAPACITY, DEFERRED_CAPACITY, GARBAGE_CAPACITY,
+};
+use crate::rt::params::ParamBank;
+use crate::rt::processor::{Planar, Processor, ProcessorLinks};
+use crate::rt::source::SourceRuntime;
 use crate::taps::TapPump;
 
 /// Capacity of the device event channel.
@@ -119,7 +124,9 @@ fn build(
     config.validate()?;
     let (command_tx, command_rx) = RingBuffer::new(COMMAND_CAPACITY);
     let (garbage_tx, garbage_rx) = RingBuffer::new(GARBAGE_CAPACITY);
-    let meters = Arc::new(MeterBank::new(AudioEngineConfig::MAX_SOURCES, MIX_CHANNELS));
+    let meters = Arc::new(MeterBank::new(METER_SLOTS));
+    let params = Arc::new(ParamBank::new(PARAM_SLOTS));
+    let graph = Arc::new(GraphCounters::default());
     let mixer = Arc::new(MixerCounters::default());
     let (event_tx, event_rx) = crossbeam_channel::bounded(EVENT_CAPACITY);
     let subscription = match backend.subscribe(event_tx) {
@@ -134,16 +141,7 @@ fn build(
     // control thread's send never waits.
     let (pump_tx, pump_rx) = crossbeam_channel::bounded(config.max_taps.max(1));
     let first_pts = ns_to_samples_floor(now_ns(clock.as_ref()) - config.latency_ns());
-    let processor = Processor::new(
-        AudioEngineConfig::MAX_SOURCES,
-        config.max_taps,
-        command_rx,
-        GarbageOut::new(garbage_tx),
-        first_pts,
-        Arc::clone(&meters),
-        Arc::clone(&mixer),
-    );
-    let core = ControlCore::new(
+    let mut core = ControlCore::new(
         config.clone(),
         Arc::clone(&backend),
         clock,
@@ -155,8 +153,30 @@ fn build(
             subscription,
             meters: Arc::clone(&meters),
             mixer: Arc::clone(&mixer),
+            params: Arc::clone(&params),
+            graph: Arc::clone(&graph),
         },
     );
+    let processor = Processor::new(
+        AudioEngineConfig::MAX_SOURCES,
+        config.max_taps,
+        command_rx,
+        GarbageOut::new(garbage_tx),
+        first_pts,
+        ProcessorLinks {
+            meters: Arc::clone(&meters),
+            counters: Arc::clone(&mixer),
+            params: Arc::clone(&params),
+            graph,
+        },
+        core.take_initial_graph(),
+    );
+    let preallocated = processor.preallocated_bytes()
+        + params.bytes()
+        + meters.bytes()
+        + COMMAND_CAPACITY * std::mem::size_of::<Command>()
+        + (GARBAGE_CAPACITY + DEFERRED_CAPACITY) * std::mem::size_of::<Garbage>();
+    core.set_preallocated(preallocated as u64);
     let inner = Arc::new(Inner {
         core: Mutex::new(core),
         backend,
@@ -369,10 +389,36 @@ impl ManualDriver {
         self.processor.process_block()
     }
 
-    /// The master bus of the last block, planar.
+    /// The Master bus of the last block, planar (silence without one).
     #[must_use]
-    pub fn master(&self) -> &[Vec<f32>] {
+    pub fn master(&self) -> Planar<'_> {
         self.processor.master()
+    }
+
+    /// The graph the mixer runs.
+    #[must_use]
+    pub fn graph(&self) -> Option<&CompiledGraph> {
+        self.processor.graph()
+    }
+
+    /// Post-fader signal of node `key` in the last block.
+    #[must_use]
+    pub fn node_output(&self, key: NodeKey) -> Option<Planar<'_>> {
+        let graph = self.processor.graph()?;
+        graph.find(key).map(|i| Planar::new(graph.post(i)))
+    }
+
+    /// Output of source `key` in the last block (after its trim), planar
+    /// stereo; silence when it rendered nothing.
+    #[must_use]
+    pub fn source_output(&self, key: SourceKey) -> Option<&[Vec<f32>]> {
+        self.processor.source(key).map(SourceRuntime::output)
+    }
+
+    /// The graph plan the control side last installed.
+    #[must_use]
+    pub fn graph_plan(&self) -> GraphPlan {
+        self.inner.core().graph_plan().clone()
     }
 
     /// Move tap blocks to their channels (the tap thread's work).

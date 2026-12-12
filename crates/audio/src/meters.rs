@@ -1,4 +1,4 @@
-//! Lock-free level meters (ADR-0019).
+//! Lock-free level meters (ADR-0019, ADR-0021).
 //!
 //! The mixer thread is the only writer of each slot. Per channel it
 //! raises the peak with `fetch_max` on the bits of a non-negative `f32`
@@ -8,13 +8,21 @@
 //! baseline, so a reader never resets what another reader needs and the
 //! writer never waits. Readers may lock their own baseline; the mixer
 //! never touches it.
+//!
+//! The graph compiler gives a slot to every metered node (inputs, buses,
+//! tracks, destination mixes). A slot changes target only while no graph
+//! the mixer may still run writes to it; the control thread then resets
+//! its counters and bumps its epoch, and each reader starts a new
+//! baseline when it sees the epoch change.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_application::ports::audio_engine::{
     AudioMeterSource, MeterReading, MeterTarget, SourceKey, MAX_METER_CHANNELS,
 };
+use openrecord_domain::audio_routing::BusId;
+use openrecord_domain::ids::{AudioTrackId, DestinationId};
 
 /// Fixed-point scale of the energy counters (2^32).
 const ENERGY_SCALE: f64 = 4_294_967_296.0;
@@ -23,8 +31,9 @@ const ENERGY_SCALE: f64 = 4_294_967_296.0;
 #[derive(Debug, Default)]
 pub struct MeterSlot {
     active: AtomicBool,
-    master: AtomicBool,
-    key: AtomicU64,
+    epoch: AtomicU64,
+    kind: AtomicU8,
+    id: AtomicU64,
     channels: AtomicU32,
     peak_bits: [AtomicU32; MAX_METER_CHANNELS],
     energy: [AtomicU64; MAX_METER_CHANNELS],
@@ -33,56 +42,101 @@ pub struct MeterSlot {
     blocks: AtomicU64,
 }
 
-/// Every meter of an engine: one per source slot, then the master.
+fn encode(target: MeterTarget) -> (u8, u64) {
+    match target {
+        MeterTarget::Source(key) => (1, key.0),
+        MeterTarget::Bus(id) => (3, id.get()),
+        MeterTarget::Track(id) => (4, id.get()),
+        MeterTarget::Destination(id) => (5, id.get()),
+        // `Master` and any later target.
+        _ => (2, 0),
+    }
+}
+
+fn decode(kind: u8, id: u64) -> MeterTarget {
+    match kind {
+        1 => MeterTarget::Source(SourceKey(id)),
+        3 => MeterTarget::Bus(BusId::from_raw(id)),
+        4 => MeterTarget::Track(AudioTrackId::from_raw(id)),
+        5 => MeterTarget::Destination(DestinationId::from_raw(id)),
+        _ => MeterTarget::Master,
+    }
+}
+
+/// Every meter of an engine.
 #[derive(Debug)]
 pub struct MeterBank {
     slots: Vec<MeterSlot>,
 }
 
 impl MeterBank {
-    /// A bank with `source_slots` source meters and one master meter.
+    /// A bank of `slots` inactive meters.
     #[must_use]
-    pub fn new(source_slots: usize, master_channels: usize) -> Self {
-        let slots: Vec<MeterSlot> = (0..=source_slots).map(|_| MeterSlot::default()).collect();
-        let master = &slots[source_slots];
-        master.active.store(true, Ordering::Relaxed);
-        master.master.store(true, Ordering::Relaxed);
-        master
-            .channels
-            .store(channel_count(master_channels), Ordering::Relaxed);
-        Self { slots }
+    pub fn new(slots: usize) -> Self {
+        Self {
+            slots: (0..slots).map(|_| MeterSlot::default()).collect(),
+        }
     }
 
-    /// Index of the master meter.
+    /// Number of slots.
     #[must_use]
-    pub fn master_slot(&self) -> usize {
-        self.slots.len() - 1
+    pub fn capacity(&self) -> usize {
+        self.slots.len()
     }
 
-    /// Attach source slot `slot` to `key` (control thread).
-    pub fn activate_source(&self, slot: usize, key: SourceKey, channels: usize) {
-        let meter = &self.slots[slot];
-        meter.key.store(key.0, Ordering::Relaxed);
+    /// Bytes held by the bank.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        self.slots.len() * std::mem::size_of::<MeterSlot>()
+    }
+
+    /// Start measuring `target` in `slot` from zero (control thread). The
+    /// mixer must not be writing the slot: the graph compiler only
+    /// reuses a slot once no running graph refers to it.
+    pub fn activate(&self, slot: usize, target: MeterTarget, channels: usize) {
+        let Some(meter) = self.slots.get(slot) else {
+            return;
+        };
+        meter.active.store(false, Ordering::Release);
+        for (peak, energy) in meter.peak_bits.iter().zip(&meter.energy) {
+            peak.store(0, Ordering::Relaxed);
+            energy.store(0, Ordering::Relaxed);
+        }
+        meter.samples.store(0, Ordering::Relaxed);
+        meter.clipped.store(0, Ordering::Relaxed);
+        meter.blocks.store(0, Ordering::Relaxed);
+        let (kind, id) = encode(target);
+        meter.kind.store(kind, Ordering::Relaxed);
+        meter.id.store(id, Ordering::Relaxed);
         meter
             .channels
             .store(channel_count(channels), Ordering::Relaxed);
+        meter.epoch.fetch_add(1, Ordering::Relaxed);
         meter.active.store(true, Ordering::Release);
     }
 
-    /// Detach source slot `slot` (control thread).
-    pub fn deactivate_source(&self, slot: usize) {
-        self.slots[slot].active.store(false, Ordering::Release);
+    /// Stop reporting `slot` (control thread).
+    pub fn deactivate(&self, slot: usize) {
+        if let Some(meter) = self.slots.get(slot) {
+            meter.active.store(false, Ordering::Release);
+        }
     }
 
-    /// Measure one planar block into `slot` (mixer thread). Does not
-    /// allocate.
-    pub fn write(&self, slot: usize, planar: &[Vec<f32>], frames: usize) {
-        let meter = &self.slots[slot];
+    /// Measure one planar block (`channels` runs of `frames` samples)
+    /// into `slot` (mixer thread). Does not allocate.
+    pub fn write(&self, slot: usize, planar: &[f32], channels: usize, frames: usize) {
+        let Some(meter) = self.slots.get(slot) else {
+            return;
+        };
         let mut clipped = 0_u64;
-        for (channel, samples) in planar.iter().take(MAX_METER_CHANNELS).enumerate() {
+        for (channel, samples) in planar
+            .chunks_exact(frames)
+            .take(channels.min(MAX_METER_CHANNELS))
+            .enumerate()
+        {
             let mut peak = 0.0_f32;
             let mut energy = 0.0_f64;
-            for &sample in &samples[..frames] {
+            for &sample in samples {
                 let magnitude = sample.abs();
                 if magnitude.is_nan() {
                     continue;
@@ -114,6 +168,7 @@ fn channel_count(channels: usize) -> u32 {
 
 #[derive(Debug, Clone, Copy, Default)]
 struct Baseline {
+    epoch: u64,
     energy: [u64; MAX_METER_CHANNELS],
     samples: u64,
     clipped: u64,
@@ -157,28 +212,41 @@ impl AudioMeterSource for MeterReader {
             if !meter.active.load(Ordering::Acquire) {
                 continue;
             }
+            let epoch = meter.epoch.load(Ordering::Relaxed);
+            if epoch != baseline.epoch {
+                *baseline = Baseline {
+                    epoch,
+                    ..Baseline::default()
+                };
+            }
             let blocks = meter.blocks.load(Ordering::Acquire);
             let samples = meter.samples.load(Ordering::Relaxed);
             let clipped = meter.clipped.load(Ordering::Relaxed);
             let channels = meter.channels.load(Ordering::Relaxed) as usize;
-            let new_samples = samples.wrapping_sub(baseline.samples);
+            // A slot re-targeted while this read was running: start over.
+            if samples < baseline.samples || blocks < baseline.blocks {
+                *baseline = Baseline {
+                    epoch,
+                    ..Baseline::default()
+                };
+            }
+            let new_samples = samples - baseline.samples;
             let mut reading = MeterReading {
-                target: if meter.master.load(Ordering::Relaxed) {
-                    MeterTarget::Master
-                } else {
-                    MeterTarget::Source(SourceKey(meter.key.load(Ordering::Relaxed)))
-                },
+                target: decode(
+                    meter.kind.load(Ordering::Relaxed),
+                    meter.id.load(Ordering::Relaxed),
+                ),
                 channels: u8::try_from(channels).unwrap_or(0),
                 peak_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
                 rms_dbfs: [f32::NEG_INFINITY; MAX_METER_CHANNELS],
-                clipped_samples: clipped.wrapping_sub(baseline.clipped),
-                blocks: blocks.wrapping_sub(baseline.blocks),
+                clipped_samples: clipped.saturating_sub(baseline.clipped),
+                blocks: blocks - baseline.blocks,
             };
             for channel in 0..channels {
                 let peak = f32::from_bits(meter.peak_bits[channel].swap(0, Ordering::Relaxed));
                 reading.peak_dbfs[channel] = to_db(f64::from(peak));
                 let energy = meter.energy[channel].load(Ordering::Relaxed);
-                let delta = energy.wrapping_sub(baseline.energy[channel]);
+                let delta = energy.saturating_sub(baseline.energy[channel]);
                 baseline.energy[channel] = energy;
                 if new_samples > 0 {
                     #[allow(clippy::cast_precision_loss)]
@@ -199,14 +267,18 @@ mod tests {
     use super::*;
     use crate::testing::signal::sine;
 
+    fn planar(left: &[f32], right: &[f32]) -> Vec<f32> {
+        left.iter().chain(right).copied().collect()
+    }
+
     #[test]
     fn full_scale_sine_reads_minus_3_db_rms_and_0_db_peak() {
-        let bank = Arc::new(MeterBank::new(1, 2));
+        let bank = Arc::new(MeterBank::new(2));
+        bank.activate(1, MeterTarget::Master, 2);
         let reader = MeterReader::new(Arc::clone(&bank));
         let tone = sine(1000.0, 1.0, 48_000, 48_000);
         for block in tone.as_chunks::<480>().0 {
-            let planar = vec![block.to_vec(), block.to_vec()];
-            bank.write(bank.master_slot(), &planar, 480);
+            bank.write(1, &planar(block, block), 2, 480);
         }
         let mut readings = Vec::new();
         reader.read(&mut readings);
@@ -231,11 +303,10 @@ mod tests {
 
     #[test]
     fn hot_signals_are_measured_not_clipped() {
-        let bank = Arc::new(MeterBank::new(2, 2));
-        bank.activate_source(1, SourceKey(7), 2);
+        let bank = Arc::new(MeterBank::new(2));
+        bank.activate(1, MeterTarget::Source(SourceKey(7)), 2);
         let reader = MeterReader::new(Arc::clone(&bank));
-        let block = vec![vec![2.0_f32; 480], vec![-0.5_f32; 480]];
-        bank.write(1, &block, 480);
+        bank.write(1, &planar(&[2.0_f32; 480], &[-0.5_f32; 480]), 2, 480);
         let mut readings = Vec::new();
         reader.read(&mut readings);
         let source = readings
@@ -245,8 +316,30 @@ mod tests {
         assert!((source.peak_dbfs[0] - 6.0206).abs() < 0.01);
         assert!((source.peak_dbfs[1] + 6.0206).abs() < 0.01);
         assert_eq!(source.clipped_samples, 480);
-        bank.deactivate_source(1);
+        bank.deactivate(1);
+        reader.read(&mut readings);
+        assert_eq!(readings.len(), 0);
+    }
+
+    #[test]
+    fn a_reused_slot_starts_a_new_measurement_for_every_reader() {
+        let bank = Arc::new(MeterBank::new(1));
+        let reader = MeterReader::new(Arc::clone(&bank));
+        let mut readings = Vec::new();
+        bank.activate(0, MeterTarget::Track(AudioTrackId::from_raw(1)), 2);
+        for _ in 0..10 {
+            bank.write(0, &[0.5_f32; 960], 2, 480);
+        }
+        reader.read(&mut readings);
+        assert_eq!(readings[0].blocks, 10);
+        bank.deactivate(0);
+        bank.activate(0, MeterTarget::Bus(BusId::from_raw(3)), 1);
+        bank.write(0, &[0.25_f32; 480], 1, 480);
         reader.read(&mut readings);
         assert_eq!(readings.len(), 1);
+        assert_eq!(readings[0].target, MeterTarget::Bus(BusId::from_raw(3)));
+        assert_eq!(readings[0].blocks, 1);
+        assert_eq!(readings[0].channels, 1);
+        assert!((readings[0].rms_dbfs[0] + 12.04).abs() < 0.01);
     }
 }

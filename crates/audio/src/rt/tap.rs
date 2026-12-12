@@ -68,6 +68,12 @@ impl TapWriter {
         self.tap
     }
 
+    /// Channels of each frame.
+    #[must_use]
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
     /// Write one interleaved block, or count an overflow when the reader
     /// is behind. Never blocks or allocates.
     pub fn write(&mut self, pts: i64, interleaved: &[f32]) {

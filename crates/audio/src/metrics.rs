@@ -191,6 +191,23 @@ impl MixerCounters {
     }
 }
 
+/// State of the mix graph, written by the mixer at each swap.
+#[derive(Debug, Default)]
+pub struct GraphCounters {
+    /// Generation of the graph the mixer runs.
+    pub applied_generation: AtomicU64,
+    /// First block pts rendered with it.
+    pub applied_pts: AtomicI64,
+    /// Swaps applied.
+    pub swaps: AtomicU64,
+    /// Nodes of the running graph.
+    pub nodes: AtomicU64,
+    /// Connections of the running graph, ghosts included.
+    pub connections: AtomicU64,
+    /// Bytes of the running graph.
+    pub bytes: AtomicU64,
+}
+
 /// Counters of one tap.
 #[derive(Debug, Default)]
 pub struct TapCounters {

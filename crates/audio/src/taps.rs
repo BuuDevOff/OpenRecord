@@ -17,7 +17,7 @@ use openrecord_application::ports::audio_engine::TapId;
 use openrecord_application::ports::capture::{CaptureSourceId, CapturedAudioFrame};
 use openrecord_media_core::{AudioFrame, ChannelLayout, SampleFormat, Timestamp};
 
-use crate::config::{BLOCK_FRAMES, BLOCK_PTS, MIX_CHANNELS, SAMPLE_RATE};
+use crate::config::{BLOCK_FRAMES, BLOCK_PTS, SAMPLE_RATE};
 use crate::metrics::{bump, TapCounters};
 use crate::rt::tap::TapRing;
 
@@ -28,6 +28,8 @@ const MAX_FILL_BLOCKS: i64 = 1_000;
 #[derive(Debug)]
 pub struct TapReader {
     slot: usize,
+    layout: ChannelLayout,
+    channels: usize,
     ring: TapRing,
     sender: Sender<CapturedAudioFrame>,
     backlog: VecDeque<CapturedAudioFrame>,
@@ -38,22 +40,26 @@ pub struct TapReader {
 }
 
 impl TapReader {
-    /// Wrap the reader half of a tap ring.
+    /// Wrap the reader half of a tap ring whose frames have `layout`.
     #[must_use]
     pub fn new(
         tap: TapId,
         slot: usize,
+        layout: ChannelLayout,
         ring: TapRing,
         sender: Sender<CapturedAudioFrame>,
         counters: Arc<TapCounters>,
     ) -> Self {
+        let channels = usize::from(layout.channel_count());
         Self {
             slot,
+            layout,
+            channels,
             ring,
             sender,
             backlog: VecDeque::with_capacity(4),
             next_pts: None,
-            scratch: vec![0.0; BLOCK_FRAMES * MIX_CHANNELS],
+            scratch: vec![0.0; BLOCK_FRAMES * channels],
             source: CaptureSourceId::new(format!("openrecord.audio.tap:{tap}")),
             counters,
         }
@@ -83,7 +89,7 @@ impl TapReader {
                 // send, at most one block later.
                 return true;
             };
-            let samples = header.frames as usize * MIX_CHANNELS;
+            let samples = header.frames as usize * self.channels;
             let Ok(chunk) = self.ring.samples.read_chunk(samples) else {
                 // Cannot happen: samples are written before their header.
                 return true;
@@ -118,21 +124,21 @@ impl TapReader {
 
     /// Build one frame from the scratch buffer (`Some(len)`) or silence.
     fn frame(&self, pts: i64, samples: Option<usize>, dropped: u32) -> CapturedAudioFrame {
-        let frames = samples.map_or(BLOCK_FRAMES, |len| len / MIX_CHANNELS);
-        let mut bytes = Vec::with_capacity(frames * MIX_CHANNELS * 4);
+        let frames = samples.map_or(BLOCK_FRAMES, |len| len / self.channels);
+        let mut bytes = Vec::with_capacity(frames * self.channels * 4);
         match samples {
             Some(len) => {
                 for sample in &self.scratch[..len] {
                     bytes.extend_from_slice(&sample.to_le_bytes());
                 }
             }
-            None => bytes.resize(frames * MIX_CHANNELS * 4, 0),
+            None => bytes.resize(frames * self.channels * 4, 0),
         }
         let pts = Timestamp::new(pts, SAMPLE_RATE);
         CapturedAudioFrame {
             frame: AudioFrame {
                 format: SampleFormat::F32Interleaved,
-                layout: ChannelLayout::Stereo,
+                layout: self.layout,
                 sample_rate: SAMPLE_RATE,
                 samples_per_channel: u32::try_from(frames).unwrap_or(u32::MAX),
                 data: Arc::from(bytes.into_boxed_slice()),
@@ -197,6 +203,7 @@ mod tests {
     use crossbeam_channel::bounded;
 
     use super::*;
+    use crate::config::MIX_CHANNELS;
     use crate::rt::tap::tap_ring;
 
     fn block(value: f32) -> Vec<f32> {
@@ -230,6 +237,7 @@ mod tests {
             .send(TapReader::new(
                 TapId::Master,
                 0,
+                ChannelLayout::Stereo,
                 ring,
                 tx,
                 Arc::clone(&counters),
@@ -274,6 +282,7 @@ mod tests {
             .send(TapReader::new(
                 TapId::Master,
                 3,
+                ChannelLayout::Stereo,
                 ring,
                 tx,
                 Arc::clone(&counters),

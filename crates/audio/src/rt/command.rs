@@ -9,6 +9,7 @@
 
 use rtrb::Producer;
 
+use crate::graph::compiled::CompiledGraph;
 use crate::metrics::{bump, MixerCounters};
 use crate::rt::source::SourceRuntime;
 use crate::rt::tap::TapWriter;
@@ -59,6 +60,9 @@ pub enum Command {
         /// Tap slot.
         slot: usize,
     },
+    /// Replace the mix graph. At most one swap is applied per block, and
+    /// it ends that block's batch of commands.
+    SwapGraph(Box<CompiledGraph>),
 }
 
 /// An object the mixer no longer uses.
@@ -68,6 +72,8 @@ pub enum Garbage {
     Source(Box<SourceRuntime>),
     /// A tap writer.
     Tap(TapWriter),
+    /// A mix graph.
+    Graph(Box<CompiledGraph>),
 }
 
 /// Sends retired objects to the control thread.

@@ -24,18 +24,23 @@ use openrecord_application::ports::audio::{
     StreamMode,
 };
 use openrecord_application::ports::audio_engine::{
-    AudioEngineError, AudioEngineMetrics, AudioTapStream, GraphMetrics, MixPlan, SourceKey,
-    SourceMetrics, SourcePlan, SourceStatus, TapConfig, TapId, TapMetrics, ENGINE_SAMPLE_RATE,
+    AudioEngineError, AudioEngineMetrics, AudioTapStream, GraphMetrics, GraphPlan, MixPlan,
+    NodePlan, SourceKey, SourceMetrics, SourcePlan, SourceStatus, TapConfig, TapId, TapMetrics,
+    ENGINE_SAMPLE_RATE,
 };
-use openrecord_domain::ids::AudioTrackId;
-use openrecord_media_core::{ChannelLayout, MediaClock};
+use openrecord_media_core::MediaClock;
 use rtrb::{Consumer, Producer};
 use tracing::{debug, info, warn};
 
-use crate::config::{AudioEngineConfig, BLOCK_FRAMES, MIX_CHANNELS};
+use crate::config::{AudioEngineConfig, BLOCK_FRAMES};
+use crate::graph::compile::{Compiled, GraphCompiler};
+use crate::graph::compiled::CompiledGraph;
 use crate::meters::MeterBank;
-use crate::metrics::{read, MixerCounters, SourceCounters, StreamEndFlag, TapCounters};
+use crate::metrics::{
+    read, GraphCounters, MixerCounters, SourceCounters, StreamEndFlag, TapCounters,
+};
 use crate::rt::command::{Command, Garbage};
+use crate::rt::params::ParamBank;
 use crate::rt::source::SourceRuntime;
 use crate::rt::tap::tap_ring;
 use crate::taps::TapReader;
@@ -83,8 +88,12 @@ pub struct ControlCore {
     pump: Sender<TapReader>,
     events: Receiver<AudioDeviceEvent>,
     subscription: Option<Box<dyn AudioDeviceSubscription>>,
-    meters: Arc<MeterBank>,
     mixer: Arc<MixerCounters>,
+    compiler: GraphCompiler,
+    graph: GraphPlan,
+    graph_counters: Arc<GraphCounters>,
+    initial: Option<Box<CompiledGraph>>,
+    preallocated: u64,
     device_events: u64,
     rescans: u64,
     last_log_ns: i64,
@@ -110,6 +119,8 @@ pub(crate) struct ControlLinks {
     pub subscription: Option<Box<dyn AudioDeviceSubscription>>,
     pub meters: Arc<MeterBank>,
     pub mixer: Arc<MixerCounters>,
+    pub params: Arc<ParamBank>,
+    pub graph: Arc<GraphCounters>,
 }
 
 impl ControlCore {
@@ -120,7 +131,7 @@ impl ControlCore {
         links: ControlLinks,
     ) -> Self {
         let start_ns = now_ns(clock.as_ref());
-        Self {
+        let mut core = Self {
             taps: (0..config.max_taps).map(|_| None).collect(),
             free_slots: (0..AudioEngineConfig::MAX_SOURCES).rev().collect(),
             config,
@@ -135,13 +146,66 @@ impl ControlCore {
             pump: links.pump,
             events: links.events,
             subscription: links.subscription,
-            meters: links.meters,
             mixer: links.mixer,
+            compiler: GraphCompiler::new(links.params, links.meters),
+            graph: GraphPlan::default(),
+            graph_counters: links.graph,
+            initial: None,
+            preallocated: 0,
             device_events: 0,
             rescans: 0,
             last_log_ns: start_ns,
             shut_down: false,
+        };
+        // The graph of an empty plan, a Master bus feeding track 1, is
+        // handed to the processor when it is built.
+        let graph = GraphPlan::default_for(&[]);
+        let order = graph.validate(&[]).expect("the default graph is valid");
+        if let Ok(Compiled::Graph(compiled)) = core.compiler.compile(&graph, &order, &|_| None, 0) {
+            core.initial = Some(compiled);
         }
+        core.graph = graph;
+        core
+    }
+
+    /// The first graph, for the processor (once).
+    pub(crate) fn take_initial_graph(&mut self) -> Option<Box<CompiledGraph>> {
+        self.initial.take()
+    }
+
+    /// Record the bytes the engine allocated up front, for the metrics.
+    pub(crate) fn set_preallocated(&mut self, bytes: u64) {
+        self.preallocated = bytes;
+    }
+
+    /// Compile `graph` and send it to the mixer (or only its gains).
+    fn install(&mut self, graph: GraphPlan, order: &[usize]) -> Result<(), AudioEngineError> {
+        let slots: BTreeMap<SourceKey, usize> =
+            self.sources.iter().map(|(k, e)| (*k, e.slot)).collect();
+        let applied = self
+            .graph_counters
+            .applied_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        match self
+            .compiler
+            .compile(&graph, order, &|key| slots.get(&key).copied(), applied)?
+        {
+            Compiled::Parameters => {
+                debug!("audio graph: gains updated in place");
+            }
+            Compiled::Graph(compiled) => {
+                debug!(
+                    generation = compiled.generation(),
+                    nodes = compiled.nodes().len(),
+                    connections = compiled.connections().len(),
+                    bytes = compiled.bytes(),
+                    "audio graph compiled"
+                );
+                self.send(Command::SwapGraph(compiled));
+            }
+        }
+        self.graph = graph;
+        Ok(())
     }
 
     /// A receiver of device events, for the control thread to wait on.
@@ -160,6 +224,8 @@ impl ControlCore {
             return Err(AudioEngineError::Stopped);
         }
         plan.validate()?;
+        let graph = plan.effective_graph().into_owned();
+        let order = graph.validate(&plan.sources)?;
         let wanted: BTreeMap<SourceKey, SourcePlan> =
             plan.sources.into_iter().map(|s| (s.key, s)).collect();
         let removed: Vec<SourceKey> = self
@@ -185,7 +251,6 @@ impl ControlCore {
                 let Some(slot) = self.free_slots.pop() else {
                     return Err(AudioEngineError::InvalidPlan("no free source slot".into()));
                 };
-                self.meters.activate_source(slot, key, MIX_CHANNELS);
                 info!(source = key.0, label = %source.label, "audio source added");
                 self.sources.insert(
                     key,
@@ -213,8 +278,11 @@ impl ControlCore {
             );
             self.run(actions);
         }
+        // New sources are installed (or will be when their stream opens);
+        // the graph comes after them in the command ring.
+        let installed = self.install(graph, &order);
         self.flush_commands();
-        Ok(())
+        installed
     }
 
     fn remove_source(&mut self, key: SourceKey) {
@@ -223,7 +291,6 @@ impl ControlCore {
         self.run(actions);
         if let Some(entry) = self.sources.remove(&key) {
             self.send(Command::ClearSource { slot: entry.slot });
-            self.meters.deactivate_source(entry.slot);
             self.free_slots.push(entry.slot);
             info!(source = key.0, "audio source removed");
         }
@@ -477,28 +544,23 @@ impl ControlCore {
         if self.shut_down {
             return Err(AudioEngineError::Stopped);
         }
-        // Fixed graph (ADR-0019): track 1 is the master mix.
-        let known = match tap {
-            TapId::Master => true,
-            TapId::Track(id) => id == AudioTrackId::from_raw(1),
-            _ => false,
-        };
-        if !known {
+        let Some(layout) = self.graph.tap_node(tap).map(NodePlan::output_layout) else {
             return Err(AudioEngineError::UnknownTap(tap));
-        }
+        };
+        let channels = usize::from(layout.channel_count());
         let Some(slot) = self.taps.iter().position(Option::is_none) else {
             return Err(AudioEngineError::TooManyTaps(self.config.max_taps));
         };
         let counters = Arc::new(TapCounters::default());
         let (writer, ring) = tap_ring(
             tap,
-            MIX_CHANNELS,
+            channels,
             BLOCK_FRAMES,
             TAP_RING_BLOCKS,
             Arc::clone(&counters),
         );
         let (sender, frames) = crossbeam_channel::bounded(config.queue_blocks.max(1));
-        let reader = TapReader::new(tap, slot, ring, sender, Arc::clone(&counters));
+        let reader = TapReader::new(tap, slot, layout, ring, sender, Arc::clone(&counters));
         self.pump
             .send(reader)
             .map_err(|_| AudioEngineError::Stopped)?;
@@ -508,7 +570,7 @@ impl ControlCore {
         Ok(AudioTapStream {
             tap,
             sample_rate: ENGINE_SAMPLE_RATE,
-            layout: ChannelLayout::Stereo,
+            layout,
             frames,
         })
     }
@@ -574,14 +636,34 @@ impl ControlCore {
             .collect();
         AudioEngineMetrics {
             mixer: self.mixer.snapshot(),
-            graph: GraphMetrics::default(),
-            preallocated_bytes: 0,
+            graph: self.graph_metrics(),
+            preallocated_bytes: self.preallocated,
             sources,
             taps,
             device_events: self.device_events,
             device_rescans: self.rescans,
             latency: self.config.latency,
         }
+    }
+
+    fn graph_metrics(&self) -> GraphMetrics {
+        let g = &self.graph_counters;
+        let load = |a: &std::sync::atomic::AtomicU64| a.load(std::sync::atomic::Ordering::Relaxed);
+        GraphMetrics {
+            generation_sent: self.compiler.generation(),
+            generation_applied: load(&g.applied_generation),
+            applied_pts: g.applied_pts.load(std::sync::atomic::Ordering::Relaxed),
+            swaps: load(&g.swaps),
+            parameter_updates: self.compiler.parameter_updates(),
+            nodes: u32::try_from(load(&g.nodes)).unwrap_or(u32::MAX),
+            connections: u32::try_from(load(&g.connections)).unwrap_or(u32::MAX),
+            bytes: load(&g.bytes),
+        }
+    }
+
+    /// The graph of the current plan.
+    pub(crate) fn graph_plan(&self) -> &GraphPlan {
+        &self.graph
     }
 
     /// Stop every stream and drop what is left. Idempotent.

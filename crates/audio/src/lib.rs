@@ -4,7 +4,8 @@
 //! [`AudioDeviceBackend`](openrecord_application::ports::audio::AudioDeviceBackend)
 //! (WASAPI on Windows, in `openrecord-audio-devices`), converts every
 //! source to the internal format (48 kHz, `f32`, stereo, 480-frame
-//! blocks), mixes them, meters them and publishes the result on taps of
+//! blocks), mixes them through the routing graph (ADR-0021), meters
+//! every node and publishes buses, tracks and destination mixes on taps of
 //! [`CapturedAudioFrame`](openrecord_application::ports::capture::CapturedAudioFrame)
 //! stamped on the media clock.
 //!
@@ -22,6 +23,7 @@
 //!
 //! - [`engine`]: the [`AudioEngine`], its threads and the manual driver;
 //! - [`control`]: plans, device events, stream (re)opening;
+//! - [`graph`]: the mix graph, compiled off the real-time thread;
 //! - [`rt`]: the real-time path;
 //! - [`dsp`]: channel mapping and sample-rate conversion;
 //! - [`meters`], [`taps`]: outputs read by other threads;
@@ -34,6 +36,7 @@ pub mod config;
 pub mod control;
 pub mod dsp;
 pub mod engine;
+pub mod graph;
 pub mod meters;
 pub mod metrics;
 pub mod rt;

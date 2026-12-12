@@ -8,7 +8,9 @@
 //! control thread; counters are relaxed atomics.
 
 pub mod command;
+pub mod params;
 pub mod processor;
+pub mod ramp;
 pub mod sink;
 pub mod source;
 pub mod tap;

@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use openrecord_application::ports::audio_engine::{
-    AudioEngineError, MixPlan, ENGINE_BLOCK_FRAMES, ENGINE_SAMPLE_RATE,
+    AudioEngineError, GraphPlan, MixPlan, ENGINE_BLOCK_FRAMES, ENGINE_SAMPLE_RATE,
 };
 
 /// Internal sample rate.
@@ -15,8 +15,17 @@ pub const BLOCK_FRAMES: usize = ENGINE_BLOCK_FRAMES as usize;
 /// Frames per block, as a pts step.
 pub(crate) const BLOCK_PTS: i64 = ENGINE_BLOCK_FRAMES as i64;
 
-/// Channels of the master bus.
+/// Channels of a source after its channel map (input nodes are stereo).
 pub const MIX_CHANNELS: usize = 2;
+
+/// Gain parameter slots (faders, connection gains, balances): room for
+/// three graphs of the largest size, the running one, one waiting in the
+/// command ring and the one being compiled (ADR-0021).
+pub const PARAM_SLOTS: usize = 3 * (2 * GraphPlan::MAX_NODES + GraphPlan::MAX_CONNECTIONS);
+
+/// Meter slots: one per metered node, for three graphs of the largest
+/// size.
+pub const METER_SLOTS: usize = 3 * GraphPlan::MAX_NODES;
 
 /// Nanoseconds per second.
 pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
