@@ -3702,8 +3702,12 @@ dependencies = [
 name = "openrecord-tests"
 version = "0.0.0"
 dependencies = [
+ "crossbeam-channel",
+ "futures",
  "openrecord-application",
+ "openrecord-capture",
  "openrecord-domain",
+ "openrecord-encoding",
  "openrecord-media-core",
 ]
 
