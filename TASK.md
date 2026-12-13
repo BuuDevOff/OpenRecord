@@ -38,22 +38,31 @@ _The first item is a one-time action. The others are standing rules that apply t
 ## 2. Research and architecture
 - [ ] Write ADRs for GPUI, graphics backend, media pipeline, encoder integration, audio backend, storage and plugin ABI.
   - [x] 2.1a GPUI: ADR-0001 (framework choice), ADR-0004 (version pin and first window).
-  - [x] 2.1b Graphics backend: one native media device per pipeline (Direct3D 11 on Windows, Vulkan with DMA-BUF import on Linux, Metal with IOSurface on macOS), adapter choice, device loss, preview hand-off and shader build (ADR-0060, proposed). Not implemented beyond the existing Direct3D 11 code.
+  - [ ] 2.1b Graphics backend.
+    - [x] 2.1b.1 ADR-0060 proposed: one native media device per pipeline (Direct3D 11 on Windows, Vulkan with DMA-BUF import on Linux, Metal with IOSurface on macOS), adapter choice, device loss, preview hand-off and shader build. Not implemented beyond the existing Direct3D 11 code.
+    - [ ] 2.1b.2 ADR-0060 accepted by the owner.
   - [x] 2.1c Media pipeline port boundaries: encoder (ADR-0005) and capture (ADR-0006).
-  - [x] 2.1d Media pipeline end to end: media clock, compositor, fan-out to muxers and outputs.
+  - [ ] 2.1d Media pipeline end to end: media clock, compositor, fan-out to muxers and outputs.
     - [x] 2.1d.1 Media clock, encode loop and threading model (ADR-0007).
-    - [x] 2.1d.2 Compositor and output fan-out to muxers and destinations.
+    - [ ] 2.1d.2 Compositor and output fan-out to muxers and destinations.
       - [x] 2.1d.2a One-source recording pipeline: CPU frame converter, encode thread, mux thread (ADR-0011).
-      - [x] 2.1d.2b GPU scene compositor and fan-out to several muxers and destinations: a capture hub shared by every canvas, one thread per canvas, one encoder session per distinct profile, inline non-blocking packet fan-out to muxers, the replay ring and destination lanes (ADR-0061, proposed). Not implemented; the frozen-port changes it needs are proposals for the owner.
+      - [ ] 2.1d.2b GPU scene compositor and fan-out to several muxers and destinations.
+        - [x] 2.1d.2b.1 ADR-0061 proposed: a capture hub shared by every canvas, one thread per canvas, one encoder session per distinct profile, inline non-blocking packet fan-out to muxers, the replay ring and destination lanes. Not implemented; the frozen-port changes it needs are proposals for the owner.
+        - [ ] 2.1d.2b.2 ADR-0061 accepted by the owner.
   - [ ] 2.1e Encoder integration (concrete hardware and software backends).
     - [x] 2.1e.1 Software AV1 backend with rav1e (ADR-0009).
     - [ ] 2.1e.2 Hardware backends (Media Foundation, NVENC, AMF, Quick Sync, VA-API, VideoToolbox).
       - [x] 2.1e.2a NVENC H.264 and HEVC on Windows, reading the compositor's Direct3D 11 textures (ADR-0018). Live smoke gate with canary bytes, Media Foundation decode of 1080p clips with and without B-frames, 1080p60 screen recordings at 60 fps with 0 drops (`docs/benchmarks.md`; the HEVC runs saw a near-static screen, so HEVC under motion is unmeasured). RTX 3090 Ti only.
       - [ ] 2.1e.2b Media Foundation, AMF, Quick Sync, VA-API and VideoToolbox backends.
         - [x] 2.1e.2b.1 Selection order per platform and GPU vendor, capability probing from the driver, run-time loading with no SDK download, SDK levels and redistribution posture of these backends, with Quick Sync through Media Foundation and Intel VPL deferred (ADR-0062, proposed). No backend implemented; none tried on AMD or Intel hardware.
+        - [ ] 2.1e.2b.2 ADR-0062 accepted by the owner.
   - [x] 2.1f Audio backend: WASAPI shared-mode devices, the real-time engine and its threads (ADR-0019), A/V sync (ADR-0020), the routing graph (ADR-0021), audio encoding and multitrack output (ADR-0022).
-  - [x] 2.1g Storage: shared file conventions and one migration framework, directory roles per platform, backup, reset, import and export, the recording library index, free space thresholds and the emergency reserve, crash logs (ADR-0063, proposed).
-  - [x] 2.1h Plugin ABI: component plugins under wasmtime and out-of-process media plugins, the manifest and capabilities, signatures and the trust store, install and rollback, crash containment (ADR-0064, proposed).
+  - [ ] 2.1g Storage.
+    - [x] 2.1g.1 ADR-0063 proposed: shared file conventions and one migration framework, directory roles per platform, backup, reset, import and export, the recording library index, free space thresholds and the emergency reserve, crash logs.
+    - [ ] 2.1g.2 ADR-0063 accepted by the owner.
+  - [ ] 2.1h Plugin ABI.
+    - [x] 2.1h.1 ADR-0064 proposed: component plugins under wasmtime and out-of-process media plugins, the manifest and capabilities, signatures and the trust store, install and rollback, crash containment.
+    - [ ] 2.1h.2 ADR-0064 accepted by the owner.
 - [x] Audit upstream repositories and pin reviewed versions: https://github.com/zed-industries/zed (GPUI), https://github.com/obsproject/obs-studio (behavior reference; GPL constraints), https://github.com/FFmpeg/FFmpeg (license varies by build), https://github.com/gfx-rs/wgpu, https://github.com/RustAudio/cpal, https://github.com/cisco/openh264 (review licensing and binary distribution), https://github.com/xiph/rav1e, https://github.com/bytecodealliance/wasmtime, https://github.com/getsentry/sentry-rust (optional opt-in diagnostics).
   - [x] 2.2a GPUI: `gpui` and `gpui_platform` 0.3.0 from crates.io, Apache-2.0, now developed in https://github.com/zed-industries/gpui (ADR-0004).
   - [x] 2.2b OBS Studio 33.0.3, FFmpeg n9.1, wgpu v31.0.1, CPAL v0.18.2, openh264 v2.7.0, wasmtime v51.0.1 and sentry-rust 0.49.6: release tag, commit and licence read at the tag, security channel, cadence and MSRV, role and re-audit trigger (`docs/research/upstream-audit.md`). Sentry adoption and openh264 distribution are open for the owner.
@@ -70,9 +79,11 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Define domain entities, use cases, inbound/outbound ports, adapters and composition root; keep domain independent of GPUI and platform APIs.
   - [x] 2.6a Domain entities (identifiers, canvas, scene, source, audio track, recording session, destination), independent of GPUI and platform APIs; composition root in `apps/desktop`.
   - [x] 2.6b Outbound ports for capture (ADR-0006) and encoding (ADR-0005), each with a Null adapter.
-  - [x] 2.6c Use cases and the remaining ports.
+  - [ ] 2.6c Use cases and the remaining ports.
     - [x] 2.6c.1 Recording use case (one source into one file) with the frame converter and muxing ports (ADR-0010, ADR-0011).
-    - [x] 2.6c.2 Scene and streaming use cases; audio, streaming, recovery, storage, platform and plugin ports. Added last: the `VolumeSpaceProbe` port and the `DiskSpaceGuard` use case (ADR-0063); the notifications, keep-awake, global hotkeys and system permissions ports and the `StayAwake` use case (ADR-0065); the plugin domain types, `PluginHostPort` and the `PluginCatalog` use case (ADR-0064); each port with an in-memory stand-in, 53 unit tests in all. `EmergencyReserve`, `SettingsArchive` and `RecordingLibrary` come with 8.4, 3.4 and 8.7; none of the new ports has an adapter yet.
+    - [ ] 2.6c.2 Scene and streaming use cases; audio, streaming, recovery, storage, platform and plugin ports.
+      - [x] 2.6c.2a The `VolumeSpaceProbe` port and the `DiskSpaceGuard` use case (ADR-0063); the notifications, keep-awake, global hotkeys and system permissions ports and the `StayAwake` use case (ADR-0065); the plugin domain types, `PluginHostPort` and the `PluginCatalog` use case (ADR-0064); each port with an in-memory stand-in, 58 unit tests in all. None of these ports has an adapter yet (2.6d).
+      - [ ] 2.6c.2b The storage ports of ADR-0063 not written yet: `EmergencyReserve`, `SettingsArchive` and `RecordingLibrary`, planned with 8.4, 3.4 and 8.7.
   - [ ] 2.6d Adapters for the storage, platform and plugin ports of ADR-0063 to ADR-0065, and their wiring in the composition root.
 - [x] Define typed errors, cancellation, lifecycle state machines, resource ownership, bounded queues, backpressure and structured tracing.
   - [x] 2.7a Typed errors (`DomainError`, `ApplicationError`, `EncoderError`, `CaptureError`), bounded queues with an explicit backpressure policy (ADR-0006), structured tracing with `tracing`.
