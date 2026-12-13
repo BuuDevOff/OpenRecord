@@ -63,6 +63,10 @@ minimum and maximum QP, multi-pass) can use them later.
   it changes the stream (about 4.7 % fewer bytes at 640 x 360 CBR, for
   H.264 and HEVC). The quality gain is not measured: no PSNR or SSIM
   comparison exists in the repository yet.
+- Spatial AQ costs encoder throughput. Measured back to back with AQ on
+  and off in alternation (`h_aq_cost`), the 1080p H.264 low-latency
+  case drops from about 257 to 174 fps and the 2160p cases by up to 2 %.
+  This was measured with another process holding the GPU at 100 %.
 - Temporal AQ changes the HEVC stream. The H.264 stream is the same with
   it as without it while lookahead is off. It is never on under CBR,
   where the rate controller has the least room to follow it.
