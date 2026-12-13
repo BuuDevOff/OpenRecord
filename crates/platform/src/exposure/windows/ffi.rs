@@ -264,7 +264,7 @@ pub(super) fn wait(timeout: Option<Duration>) {
 /// The out-of-context WinEvent procedure, called inside [`pump`].
 unsafe extern "system" fn on_event(
     _hook: HWINEVENTHOOK,
-    _event: u32,
+    event: u32,
     window: HWND,
     object: i32,
     child: i32,
@@ -272,15 +272,23 @@ unsafe extern "system" fn on_event(
     _time: u32,
 ) {
     record(|recorded| recorded.events += 1);
-    // Carets, cursors, scroll bars and other parts of windows move all the
-    // time and never change what covers a window.
-    if object != OBJID_WINDOW.0 || child != CHILDID_SELF.cast_signed() || window.is_invalid() {
+    if window.is_invalid() {
         return;
     }
-    // SAFETY: both calls accept any window handle and return null or the
-    // desktop for handles that are gone.
-    let top_level =
-        unsafe { GetAncestor(window, GA_ROOT) == window || window == GetDesktopWindow() };
+    // SAFETY: takes no arguments and returns the desktop window's handle.
+    let desktop = unsafe { GetDesktopWindow() };
+    // A change in the Z order of top-level windows may be reported on their
+    // parent, the desktop, whatever the object id: keep it (not verified
+    // live, ADR-0034).
+    let desktop_reorder = event == EVENT_OBJECT_REORDER && window == desktop;
+    // Carets, cursors, scroll bars and other parts of windows move all the
+    // time and never change what covers a window.
+    if !desktop_reorder && (object != OBJID_WINDOW.0 || child != CHILDID_SELF.cast_signed()) {
+        return;
+    }
+    // SAFETY: accepts any window handle and returns null for handles that
+    // are gone.
+    let top_level = window == desktop || unsafe { GetAncestor(window, GA_ROOT) } == window;
     if top_level {
         record(|recorded| {
             recorded.relevant += 1;
