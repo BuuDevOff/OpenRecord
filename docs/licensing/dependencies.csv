@@ -1,0 +1,644 @@
+name,version,license,kind,win-x64,win-arm64,linux-x64,linux-arm64,mac-x64,mac-arm64,pulled_in_by,in_cargo_deny_graph
+accesskit,0.24.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+accesskit_atspi_common,0.19.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+accesskit_consumer,0.38.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform,yes
+accesskit_macos,0.26.3,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform,yes
+accesskit_unix,0.22.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+accesskit_windows,0.34.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui_platform,yes
+addr2line,0.27.1,Apache-2.0 OR MIT,linked,-,-,linked,linked,linked,linked,gpui gpui_platform,yes
+adler2,2.0.1,0BSD OR MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+aes,0.9.4,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+ahash,0.8.17,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+aho-corasick,1.1.5,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform tracing-subscriber,yes
+aligned,0.4.3,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+aligned-vec,0.6.4,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+allocator-api2,0.2.22,MIT OR Apache-2.0,linked,not-built,not-built,linked,linked,not-built,not-built,gpui_platform,yes
+anyhow,1.0.105,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rav1e,yes
+apple-native-keyring-store,1.0.3,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,apple-native-keyring-store,yes
+arg_enum_proc_macro,0.3.4,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
+arrayref,0.3.9,BSD-2-Clause,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+arrayvec,0.7.9,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rav1e,yes
+as-raw-xcb-connection,1.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+as-slice,0.2.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+ash,0.38.0+1.3.281,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+ashpd,0.13.13,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+ashpd,0.14.3,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+asn1-rs,0.7.2,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,der-parser oid-registry x509-parser,no
+asn1-rs-derive,0.6.0,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,asn1-rs,no
+asn1-rs-impl,0.2.0,MIT/Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,asn1-rs,no
+async-broadcast,0.7.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+async-channel,2.5.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform zbus-secret-service-keyring-store,yes
+async-executor,1.14.1,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+async-fs,2.3.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+async-io,2.6.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+async-lock,3.5.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+async-net,2.0.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+async-process,2.6.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+async-recursion,1.2.0,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+async-signal,0.2.15,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+async-task,4.8.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform zbus-secret-service-keyring-store,yes
+async-trait,0.1.92,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,async-trait gpui_platform zbus-secret-service-keyring-store,yes
+atomic-waker,1.1.2,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+atspi,0.29.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+atspi-common,0.13.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+atspi-proxies,0.13.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+audio-codec-algorithms,0.8.1,0BSD OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
+audioadapter,5.0.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
+audioadapter-buffers,5.2.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
+audioadapter-sample,5.2.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
+autocfg,1.5.1,Apache-2.0 OR MIT,build,build,build,build,build,build,build,gpui gpui_platform image rav1e rubato zbus-secret-service-keyring-store,yes
+av-scenechange,0.14.1,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+av1-grain,0.2.5,BSD-2-Clause,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+avif-serialize,0.8.9,BSD-3-Clause,not-built,not-built,not-built,not-built,not-built,not-built,not-built,ravif,no
+backtrace,0.3.77,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+base64,0.23.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+bit-set,0.11.1,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+bit-vec,0.10.2,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+bit-vec,0.9.1,Apache-2.0 OR MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,yasna,no
+bit_field,0.10.4,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+bitflags,2.13.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store fs4 gpui gpui_platform image rustls-platform-verifier zbus-secret-service-keyring-store,yes
+bitstream-io,4.10.0,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+block-buffer,0.12.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+block-padding,0.4.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+block2,0.5.1,MIT,not-built,-,-,-,-,not-built,not-built,objc2-app-kit objc2-core-data objc2-core-image objc2-foundation objc2-metal objc2-quartz-core,no
+block2,0.6.2,MIT,linked,-,-,-,-,linked,linked,gpui gpui_platform,yes
+blocking,1.7.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+built,0.8.1,MIT,build,build,build,build,build,build,build,rav1e,yes
+bumpalo,3.20.4,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,wasm-bindgen-macro-support,no
+bytemuck,1.25.2,Zlib OR Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+bytemuck_derive,1.12.1,Zlib OR Apache-2.0 OR MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform image,yes
+byteorder,1.5.1,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform windows-native-keyring-store,yes
+byteorder-lite,0.1.0,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+bytes,1.12.2,MIT,linked,linked,linked,linked,linked,linked,linked,bytes gpui gpui_platform,yes
+calloop,0.14.5,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+calloop-wayland-source,0.4.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+cbc,0.2.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+cbindgen,0.28.0,MPL-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+cc,1.14.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform rustls rustls-platform-verifier,yes
+cfg-if,1.0.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e rustls rustls-platform-verifier tracing-subscriber zbus-secret-service-keyring-store,yes
+cfg_aliases,0.2.2,MIT,build,-,-,build,build,-,-,gpui_platform,yes
+cipher,0.5.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+cmov,0.5.4,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+codespan-reporting,0.13.1,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+color_quant,1.1.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+concurrent-queue,2.5.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform zbus-secret-service-keyring-store,yes
+const-oid,0.10.3,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+const-random,0.1.20,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+const-random-macro,0.1.18,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+convert_case,0.10.0,MIT,build,build,build,build,build,build,build,gpui gpui_platform,yes
+core-foundation,0.10.1,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,apple-native-keyring-store gpui_platform rustls-platform-verifier,yes
+core-foundation-sys,0.8.7,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,apple-native-keyring-store gpui_platform rustls-platform-verifier,yes
+core-graphics,0.24.0,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform,yes
+core-graphics-types,0.2.0,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform,yes
+core-text,21.0.0,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform,yes
+core_detect,1.0.0,MIT/Apache-2.0,linked,-,-,linked,-,-,-,gpui_platform,yes
+core_maths,0.1.1,MIT,linked,not-built,not-built,linked,linked,not-built,not-built,gpui gpui_platform,yes
+cosmic-text,0.19.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+cpubits,0.1.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+cpufeatures,0.3.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+crc32fast,1.5.6,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+crossbeam-channel,0.5.17,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,crossbeam-channel,yes
+crossbeam-deque,0.8.8,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e,yes
+crossbeam-epoch,0.9.21,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e,yes
+crossbeam-utils,0.8.23,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,crossbeam-channel gpui gpui_platform image rav1e zbus-secret-service-keyring-store,yes
+crunchy,0.2.4,MIT,build,-,-,build,build,-,-,gpui_platform,yes
+crypto-common,0.2.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+ctor,1.0.14,Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+ctutils,0.4.9,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+data-encoding,2.11.1,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,x509-parser,no
+data-url,0.3.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+der-parser,10.0.0,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,x509-parser,no
+deranged,0.5.9,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,rcgen,yes
+derive_more,2.1.1,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+derive_more-impl,2.1.1,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+digest,0.11.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+dirs,6.0.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,dirs gpui_platform,yes
+dirs-sys,0.5.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,dirs gpui_platform,yes
+dispatch2,0.3.1,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui gpui_platform,yes
+displaydoc,0.2.7,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+dlib,0.5.3,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+document-features,0.2.12,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+downcast-rs,1.2.1,MIT/Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+dunce,1.0.5,CC0-1.0 OR MIT-0 OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui_platform,yes
+dyn-clone,1.0.20,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+either,1.19.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e,yes
+embed-resource,3.0.12,MIT,build,build,build,not-built,not-built,not-built,not-built,gpui gpui_platform,yes
+encoding_rs,0.8.44,(Apache-2.0 OR MIT) AND BSD-3-Clause,linked,-,-,linked,linked,-,-,gpui_platform,yes
+endi,1.1.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+enumflags2,0.7.12,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+enumflags2_derive,0.7.12,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+enumn,0.1.14,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+equator,0.4.2,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+equator-macro,0.4.2,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
+equivalent,1.0.3,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde_json,yes
+errno,0.3.15,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,fs4 gpui_platform zbus-secret-service-keyring-store,yes
+etagere,0.2.15,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+euclid,0.22.14,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+event-listener,5.4.2,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform zbus-secret-service-keyring-store,yes
+event-listener-strategy,0.5.4,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform zbus-secret-service-keyring-store,yes
+exr,1.74.3,BSD-3-Clause,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+fastrand,2.5.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,build-native-host,build-native-host,gpui_platform zbus-secret-service-keyring-store,yes
+fax,0.2.7,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+fdeflate,0.3.7,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+filedescriptor,0.8.3,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+find-msvc-tools,0.1.18,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform rustls rustls-platform-verifier,yes
+flate2,1.1.11,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+float-cmp,0.9.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+float-ord,0.3.2,MIT / Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_platform,yes
+flume,0.12.0,Apache-2.0/MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+foldhash,0.2.0,Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde_json,yes
+font-types,0.11.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+font-types,0.12.7,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+fontconfig-parser,0.5.9,MIT,linked,-,-,linked,linked,-,-,gpui gpui_platform,yes
+fontdb,0.23.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+fontdb,0.24.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+foreign-types,0.5.0,MIT/Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform,yes
+foreign-types-macros,0.2.4,MIT/Apache-2.0,proc-macro,-,-,-,-,proc-macro,proc-macro,gpui_platform,yes
+foreign-types-shared,0.3.1,MIT/Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform,yes
+form_urlencoded,1.2.3,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+freetype-sys,0.20.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+fs4,1.1.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,fs4,yes
+futures,0.3.34,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform,yes
+futures-channel,0.3.34,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform zbus-secret-service-keyring-store,yes
+futures-core,0.3.34,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform zbus-secret-service-keyring-store,yes
+futures-executor,0.3.34,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform,yes
+futures-io,0.3.34,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform zbus-secret-service-keyring-store,yes
+futures-lite,2.7.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+futures-macro,0.3.34,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,futures gpui gpui_platform zbus-secret-service-keyring-store,yes
+futures-sink,0.3.34,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform zbus-secret-service-keyring-store,yes
+futures-task,0.3.34,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform zbus-secret-service-keyring-store,yes
+futures-util,0.3.34,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform zbus-secret-service-keyring-store,yes
+gethostname,1.1.0,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+getrandom,0.2.17,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rustls rustls-platform-verifier,yes
+getrandom,0.3.4,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+getrandom,0.4.4,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform zbus-secret-service-keyring-store,yes
+gif,0.14.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+gimli,0.34.1,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui gpui_platform,yes
+glow,0.18.0,MIT OR Apache-2.0 OR Zlib,linked,-,-,linked,linked,-,-,gpui_platform,yes
+gpu-allocator,0.28.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+gpui,0.3.0,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+gpui-macros,0.3.0,Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+gpui_derive_refineable,0.3.0,Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+gpui_http_client,0.3.0,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+gpui_platform,0.3.0,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform,yes
+gpui_platform_apple,0.3.0,Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform,yes
+gpui_platform_linux,0.3.0,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+gpui_platform_macos,0.3.0,Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform,yes
+gpui_platform_windows,0.3.0,Apache-2.0,linked,linked,linked,-,-,-,-,gpui_platform,yes
+gpui_refineable,0.3.0,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+gpui_renderer_d3d11,0.3.0,Apache-2.0,linked,linked,linked,-,-,-,-,gpui_platform,yes
+gpui_renderer_wgpu,0.3.0,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+gpui_scheduler,0.3.0,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+gpui_shared_string,0.3.0,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+gpui_sum_tree,0.3.0,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+gpui_util,0.3.0,Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+half,2.7.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+harfrust,0.12.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+harfrust,0.5.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+hash32,0.3.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+hashbrown,0.14.5,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+hashbrown,0.16.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform,yes
+hashbrown,0.17.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde_json,yes
+heapless,0.9.4,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+heck,0.4.1,MIT OR Apache-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+heck,0.5.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform,yes
+hex,0.4.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+hkdf,0.13.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+hmac,0.13.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+http,1.6.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+http-body,1.1.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+hybrid-array,0.4.16,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+icu_collections,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_locale_core,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_locale_fallback,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_locale_fallback_data,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_normalizer,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_normalizer_data,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_properties,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_properties_data,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_provider,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_segmenter,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+icu_segmenter_data,2.4.0,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+idna,1.1.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+idna_adapter,1.2.2,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+image,0.25.10,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+image-webp,0.2.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+imagesize,0.15.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+imgref,1.12.3,CC0-1.0 OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,loop9 ravif,no
+indexmap,2.15.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde_json,yes
+inout,0.2.6,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+inventory,0.3.25,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+is-docker,0.2.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+is-wsl,0.4.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+itertools,0.14.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rav1e,yes
+itoa,1.0.19,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde_json,yes
+jiff,0.2.46,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+jiff-core,0.1.8,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+jiff-static,0.2.46,Unlicense OR MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,jiff,no
+jiff-tzdb,0.1.10,Unlicense OR MIT,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+jiff-tzdb-platform,0.1.3,Unlicense OR MIT,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+jobserver,0.1.35,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,cc,no
+keyring-core,1.1.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store keyring-core windows-native-keyring-store zbus-secret-service-keyring-store,yes
+khronos-egl,6.0.0,MIT/Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+kurbo,0.13.1,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+lazy_static,1.5.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform tracing-subscriber,yes
+lebe,0.5.3,BSD-3-Clause,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+libc,0.2.191,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store dirs fs4 gpui gpui_platform libc rav1e rustls rustls-platform-verifier zbus-secret-service-keyring-store,yes
+libloading,0.8.9,ISC,linked,-,-,linked,linked,-,-,gpui_platform,yes
+libm,0.2.16,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e rubato zbus-secret-service-keyring-store,yes
+linebender_resource_handle,0.1.1,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+link-section,0.19.4,Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+linktime-proc-macro,0.2.3,Apache-2.0 OR MIT,proc-macro,-,-,-,-,proc-macro,proc-macro,gpui_platform,yes
+linux-raw-sys,0.12.1,Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,fs4 gpui_platform zbus-secret-service-keyring-store,yes
+litemap,0.8.3,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+litrs,1.1.0,MIT OR Apache-2.0,build,-,-,build,build,-,-,gpui_platform,yes
+lock_api,0.4.14,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+log,0.4.35,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store gpui gpui_platform keyring-core rav1e rustls-platform-verifier tracing tracing-subscriber windows-native-keyring-store zbus-secret-service-keyring-store,yes
+loop9,0.1.5,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,ravif,no
+lyon_geom,1.0.20,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+lyon_path,1.0.19,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+mach2,0.6.0,BSD-2-Clause OR MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,gpui_platform mach2,yes
+macro_rules_attribute,0.2.3,Apache-2.0 OR MIT OR Zlib,linked,-,-,linked,linked,-,-,gpui_platform,yes
+macro_rules_attribute-proc_macro,0.2.3,Apache-2.0 OR MIT OR Zlib,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+matchers,0.2.0,MIT,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
+maybe-rayon,0.1.1,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+md-5,0.11.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+memchr,2.8.4,Unlicense OR MIT,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform rav1e serde_json tracing-subscriber zbus-secret-service-keyring-store,yes
+memmap2,0.9.12,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+minimal-lexical,0.2.1,MIT/Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,nom,no
+miniz_oxide,0.8.9,MIT OR Zlib OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+miniz_oxide,0.9.1,MIT OR Zlib OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+mio,1.2.6,MIT,not-built,-,-,not-built,not-built,-,-,tokio,no
+moxcms,0.8.2,BSD-3-Clause OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+multiversion,0.8.1,MIT OR Apache-2.0,linked,linked,-,linked,-,linked,-,gpui gpui_platform image,yes
+multiversion-macros,0.8.1,MIT OR Apache-2.0,proc-macro,proc-macro,-,proc-macro,-,proc-macro,-,gpui gpui_platform image,yes
+multiversion_no_op,1.0.0,Apache-2.0 OR MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+naga,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+naga-types,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+new_debug_unreachable,1.0.6,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+no_std_io2,0.9.4,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+nom,7.1.3,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,asn1-rs der-parser rusticata-macros x509-parser,no
+nom,8.0.0,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+noop_proc_macro,0.3.0,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
+notify-rust,4.19.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+ntapi,0.4.3,Apache-2.0 OR MIT,not-built,not-built,not-built,-,-,-,-,sysinfo,no
+nu-ansi-term,0.50.3,MIT,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
+num,0.4.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+num-bigint,0.4.8,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform rav1e zbus-secret-service-keyring-store,yes
+num-bigint-dig,0.9.1,MIT/Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+num-complex,0.4.6,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+num-conv,0.2.2,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,rcgen,yes
+num-derive,0.4.2,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
+num-integer,0.1.47,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform rav1e rubato zbus-secret-service-keyring-store,yes
+num-iter,0.1.46,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+num-rational,0.4.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform rav1e zbus-secret-service-keyring-store,yes
+num-traits,0.2.19,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e rubato zbus-secret-service-keyring-store,yes
+num_cpus,1.17.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+objc-sys,0.3.5,MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2,0.5.3,MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2,0.6.5,MIT,linked,-,-,-,-,linked,linked,gpui gpui_platform,yes
+objc2-app-kit,0.2.2,MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2-app-kit,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2-core-data,0.2.2,MIT,not-built,-,-,-,-,not-built,not-built,objc2-app-kit,no
+objc2-core-foundation,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui gpui_platform,yes
+objc2-core-graphics,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2-core-image,0.2.2,MIT,not-built,-,-,-,-,not-built,not-built,objc2-app-kit,no
+objc2-core-text,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2-core-video,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui gpui_platform,yes
+objc2-encode,4.1.0,MIT,linked,-,-,-,-,linked,linked,gpui gpui_platform,yes
+objc2-foundation,0.2.2,MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2-foundation,0.3.2,MIT,linked,-,-,-,-,linked,linked,gpui gpui_platform,yes
+objc2-io-surface,0.3.2,Zlib OR Apache-2.0 OR MIT,not-built,-,-,-,-,not-built,not-built,objc2-core-graphics objc2-core-video,no
+objc2-metal,0.2.2,MIT,not-built,-,-,-,-,not-built,not-built,objc2-core-image objc2-quartz-core,no
+objc2-metal,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui gpui_platform,yes
+objc2-quartz-core,0.2.2,MIT,not-built,-,-,-,-,not-built,not-built,objc2-app-kit,no
+objc2-quartz-core,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2-security,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2-uniform-type-identifiers,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+objc2-user-notifications,0.3.2,Zlib OR Apache-2.0 OR MIT,linked,-,-,-,-,linked,linked,gpui_platform,yes
+object,0.40.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,linked,linked,gpui gpui_platform,yes
+oid-registry,0.8.1,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,x509-parser,no
+once_cell,1.21.4,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rustls rustls-platform-verifier tracing-subscriber zbus-secret-service-keyring-store,yes
+oo7,0.7.3,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+open,5.4.5,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+openssl-probe,0.2.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,rustls-platform-verifier,yes
+option-ext,0.2.0,MPL-2.0,linked,linked,linked,linked,linked,linked,linked,dirs gpui_platform,yes
+ordered-float,5.5.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+ordered-stream,0.2.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+parking,2.2.1,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform zbus-secret-service-keyring-store,yes
+parking_lot,0.12.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+parking_lot_core,0.9.12,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+paste,1.0.15,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
+pastey,0.1.1,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
+pastey,0.2.3,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+pathfinder_geometry,0.5.1,MIT/Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_platform,yes
+pathfinder_simd,0.5.7,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_platform,yes
+pbkdf2,0.13.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+percent-encoding,2.3.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+phf,0.13.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+phf_generator,0.13.1,MIT,build,-,-,build,build,-,-,gpui_platform,yes
+phf_macros,0.13.1,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+phf_shared,0.13.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+pico-args,0.5.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+pin-project,1.2.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+pin-project-internal,1.2.0,Apache-2.0 OR MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+pin-project-lite,0.2.19,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform tracing tracing-subscriber zbus-secret-service-keyring-store,yes
+piper,0.2.5,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+pkg-config,0.3.34,MIT OR Apache-2.0,build,-,-,build,build,-,-,gpui_platform,yes
+png,0.18.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+polling,3.12.0,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+pollster,0.4.0,Apache-2.0/MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+polycool,0.4.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+potential_utf,0.1.6,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+powerfmt,0.2.1,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,rcgen,yes
+ppv-lite86,0.2.21,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+presser,0.3.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+proc-macro-crate,3.5.0,MIT OR Apache-2.0,build,-,-,build,build,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+proc-macro2,1.0.107,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,gpui_platform zbus-secret-service-keyring-store,yes
+profiling,1.0.18,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rav1e,yes
+profiling-procmacros,1.0.18,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform rav1e,yes
+pxfm,0.2.1,BSD-3-Clause OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+qoi,0.4.1,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+quick-error,2.0.1,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+quick-xml,0.41.0,MIT,build,-,-,build,build,-,-,gpui_platform,yes
+quote,1.0.47,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,gpui_platform zbus-secret-service-keyring-store,yes
+rand,0.8.8,MIT OR Apache-2.0,not-built,-,-,not-built,not-built,-,-,zed-scap,no
+rand,0.9.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+rand_chacha,0.3.1,MIT OR Apache-2.0,not-built,-,-,not-built,not-built,-,-,rand,no
+rand_chacha,0.9.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+rand_core,0.6.4,MIT OR Apache-2.0,not-built,-,-,not-built,not-built,-,-,rand rand_chacha,no
+rand_core,0.9.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+rangemap,1.9.0,MIT/Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+rav1e,0.8.1,BSD-2-Clause,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+ravif,0.13.0,BSD-3-Clause,not-built,not-built,not-built,not-built,not-built,not-built,not-built,image,no
+raw-window-handle,0.6.2,MIT OR Apache-2.0 OR Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+rayon,1.12.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e,yes
+rayon-core,1.13.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image rav1e,yes
+rcgen,0.14.12,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,rcgen,no
+read-fonts,0.37.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+read-fonts,0.41.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+ref-cast,1.0.27,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+ref-cast-impl,1.0.27,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+regex,1.13.2,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+regex-automata,0.4.19,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform tracing-subscriber,yes
+regex-syntax,0.8.12,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform tracing-subscriber,yes
+renderdoc-sys,1.1.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+resvg,0.49.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+rgb,0.8.53,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+ring,0.17.14,Apache-2.0 AND ISC,linked,linked,linked,linked,linked,linked,linked,rustls rustls-platform-verifier,yes
+roxmltree,0.21.3,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+rtrb,0.4.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rtrb,yes
+rubato,5.1.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rubato,yes
+rustc-demangle,0.1.28,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+rustc-hash,1.1.0,Apache-2.0/MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+rustc-hash,2.1.4,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+rustc_version,0.4.1,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform,yes
+rusticata-macros,4.1.0,MIT/Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,asn1-rs der-parser x509-parser,no
+rustix,1.1.6,Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT,linked,-,-,linked,linked,linked,linked,fs4 gpui_platform zbus-secret-service-keyring-store,yes
+rustls,0.23.49,Apache-2.0 OR ISC OR MIT,linked,linked,linked,linked,linked,linked,linked,rustls rustls-platform-verifier,yes
+rustls-native-certs,0.8.5,Apache-2.0 OR ISC OR MIT,linked,-,-,linked,linked,-,-,rustls-platform-verifier,yes
+rustls-pki-types,1.16.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rustls rustls-platform-verifier,yes
+rustls-platform-verifier,0.7.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,rustls-platform-verifier,yes
+rustls-webpki,0.103.17,ISC,linked,linked,linked,linked,linked,linked,linked,rustls rustls-platform-verifier,yes
+rustversion,1.0.23,MIT OR Apache-2.0,proc-macro,not-built,not-built,proc-macro,proc-macro,not-built,not-built,gpui_platform,yes
+ryu,1.0.23,Apache-2.0 OR BSL-1.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+same-file,1.0.6,Unlicense/MIT,linked,-,-,linked,linked,linked,linked,gpui_platform,yes
+schemars,1.2.3,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+schemars_derive,1.2.3,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+scoped-tls,1.0.1,MIT/Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+scopeguard,1.2.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+seahash,4.1.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+secret-service,5.2.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,zbus-secret-service-keyring-store,yes
+security-framework,3.7.0,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,apple-native-keyring-store rustls-platform-verifier,yes
+security-framework-sys,2.17.0,MIT OR Apache-2.0,linked,-,-,-,-,linked,linked,apple-native-keyring-store rustls-platform-verifier,yes
+self_cell,1.3.0,Apache-2.0 OR GPL-2.0-only,linked,-,-,linked,linked,-,-,gpui_platform,yes
+semver,1.0.28,MIT OR Apache-2.0,linked,build,build,build,build,linked,linked,gpui_platform,yes
+serde,1.0.230,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde zbus-secret-service-keyring-store,yes
+serde_bytes,0.11.19,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+serde_core,1.0.230,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,apple-native-keyring-store gpui gpui_platform keyring-core rav1e rustls-platform-verifier serde serde_json tracing tracing-subscriber windows-native-keyring-store zbus-secret-service-keyring-store,yes
+serde_derive,1.0.230,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform serde zbus-secret-service-keyring-store,yes
+serde_derive_internals,0.30.0,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform,yes
+serde_json,1.0.157,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde_json,yes
+serde_repr,0.1.21,MIT OR Apache-2.0,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+serde_spanned,0.6.9,MIT OR Apache-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+serde_spanned,1.1.3,MIT OR Apache-2.0,build,build,build,not-built,not-built,not-built,not-built,gpui gpui_platform,yes
+serde_urlencoded,0.7.1,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+sha1_smol,1.0.1,BSD-3-Clause,linked,linked,linked,linked,linked,not-built,not-built,gpui gpui_platform zbus-secret-service-keyring-store,yes
+sha2,0.11.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+sharded-slab,0.1.7,MIT,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
+shlex,2.0.1,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform rustls rustls-platform-verifier,yes
+signal-hook-registry,1.4.9,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+simd-adler32,0.3.10,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+simd_helpers,0.1.1,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rav1e,yes
+simdutf8,0.1.5,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+simplecss,0.2.2,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+siphasher,1.0.5,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+skrifa,0.40.0,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+skrifa,0.44.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+slab,0.4.12,MIT,linked,linked,linked,linked,linked,linked,linked,futures gpui gpui_platform zbus-secret-service-keyring-store,yes
+slotmap,1.1.1,Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+smallvec,1.16.6,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image tracing-subscriber,yes
+smol,2.0.2,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+smol_str,0.3.7,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+socket2,0.6.7,MIT OR Apache-2.0,linked,dev,dev,linked,linked,dev,dev,gpui_platform,yes
+spin,0.10.1,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+spin,0.9.9,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+spirv,0.4.0+sdk-1.4.341.0,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+stable_deref_trait,1.2.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rav1e,yes
+static_assertions,1.1.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,-,-,gpui_platform,yes
+strict-num,0.1.1,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+strum,0.28.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+strum_macros,0.28.0,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+subtle,2.6.1,BSD-3-Clause,linked,linked,linked,linked,linked,linked,linked,gpui_platform rustls rustls-platform-verifier,yes
+svg_fmt,0.4.5,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+svgtypes,0.16.2,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+swash,0.2.10,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+syn,2.0.119,MIT OR Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform image rav1e rubato rustls rustls-platform-verifier thiserror windows windows-core zbus-secret-service-keyring-store,yes
+syn,3.0.10,MIT OR Apache-2.0,linked,build,build,linked,linked,build,build,gpui_platform zbus-secret-service-keyring-store,yes
+synstructure,0.13.2,MIT,not-built,not-built,not-built,not-built,not-built,not-built,not-built,asn1-rs-derive,no
+synstructure,0.14.0,MIT,build,build,build,build,build,build,build,gpui gpui_platform,yes
+sys-locale,0.3.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+sysinfo,0.31.4,MIT,not-built,not-built,not-built,not-built,not-built,-,-,zed-scap,no
+taffy,0.16.1,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+target-features,0.1.6,MIT OR Apache-2.0,linked,linked,-,linked,-,linked,-,gpui gpui_platform image,yes
+tempfile,3.27.0,MIT OR Apache-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+termcolor,1.4.1,Unlicense OR MIT,not-built,-,-,not-built,not-built,-,-,codespan-reporting,no
+thiserror,1.0.69,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui_platform thiserror,yes
+thiserror,2.0.21,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform rav1e,yes
+thiserror-impl,1.0.69,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui_platform thiserror,yes
+thiserror-impl,2.0.21,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform rav1e,yes
+thread_local,1.1.10,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
+tiff,0.11.3,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+time,0.3.55,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,rcgen,yes
+time-core,0.1.9,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,rcgen,yes
+time-macros,0.2.32,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,time,no
+tiny-keccak,2.0.2,CC0-1.0,build,-,-,build,build,-,-,gpui_platform,yes
+tiny-skia,0.12.0,BSD-3-Clause,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+tiny-skia-path,0.12.0,BSD-3-Clause,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+tinystr,0.8.5,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+tinyvec,1.13.3,Zlib OR Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+tokio,1.54.2,MIT,not-built,-,-,not-built,not-built,-,-,wasm-bindgen-futures zbus,no
+toml,0.8.23,MIT OR Apache-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+toml,1.2.3+spec-1.1.0,MIT OR Apache-2.0,build,build,build,not-built,not-built,not-built,not-built,gpui gpui_platform,yes
+toml_datetime,0.6.11,MIT OR Apache-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+toml_datetime,1.1.3+spec-1.1.0,MIT OR Apache-2.0,build,build,build,build,build,not-built,not-built,gpui gpui_platform zbus-secret-service-keyring-store,yes
+toml_edit,0.22.27,MIT OR Apache-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+toml_edit,0.25.21+spec-1.1.0,MIT OR Apache-2.0,build,-,-,build,build,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+toml_parser,1.1.7+spec-1.1.0,MIT OR Apache-2.0,build,build,build,build,build,not-built,not-built,gpui gpui_platform zbus-secret-service-keyring-store,yes
+toml_write,0.1.2,MIT OR Apache-2.0,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+toml_writer,1.2.0+spec-1.1.0,MIT OR Apache-2.0,build,build,build,not-built,not-built,not-built,not-built,gpui gpui_platform,yes
+tracing,0.1.44,MIT,linked,linked,linked,linked,linked,linked,linked,gpui_platform tracing tracing-subscriber zbus-secret-service-keyring-store,yes
+tracing-attributes,0.1.32,MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui_platform tracing tracing-subscriber zbus-secret-service-keyring-store,yes
+tracing-core,0.1.37,MIT,linked,linked,linked,linked,linked,linked,linked,gpui_platform tracing tracing-subscriber zbus-secret-service-keyring-store,yes
+tracing-log,0.2.0,MIT,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
+tracing-subscriber,0.3.23,MIT,linked,linked,linked,linked,linked,linked,linked,tracing-subscriber,yes
+ttf-parser,0.25.1,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+typenum,1.20.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+unicode-bidi,0.3.18,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+unicode-ident,1.0.27,(MIT OR Apache-2.0) AND Unicode-3.0,linked,build,build,linked,linked,build,build,gpui_platform zbus-secret-service-keyring-store,yes
+unicode-linebreak,0.1.5,Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+unicode-script,0.5.9,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+unicode-segmentation,1.14.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform unicode-segmentation,yes
+unicode-vo,0.1.0,MIT/Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+unicode-width,0.2.3,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+untrusted,0.9.0,ISC,linked,linked,linked,linked,linked,linked,linked,rustls rustls-platform-verifier,yes
+url,2.5.9,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+usvg,0.49.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+utf8_iter,1.1.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+utf_types,1.0.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+uuid,1.29.3,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform zbus-secret-service-keyring-store,yes
+v_frame,0.3.9,BSD-2-Clause,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+version_check,0.9.5,MIT/Apache-2.0,build,build,build,build,build,build,build,gpui gpui_platform,yes
+visibility,0.1.1,Zlib OR MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,rubato,yes
+vswhom,0.1.0,MIT,build,build,build,-,-,-,-,gpui gpui_platform,yes
+vswhom-sys,0.1.3,MIT,build,build,build,-,-,-,-,gpui gpui_platform,yes
+waker-fn,1.2.0,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+walkdir,2.5.1,Unlicense/MIT,linked,-,-,linked,linked,linked,linked,gpui_platform,yes
+wasm-bindgen,0.2.130,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,console_error_panic_hook getrandom glow gpui_platform_web jiff js-sys rav1e uuid v_frame wasm-bindgen-futures web-sys web-time wgpu wgpu-hal,no
+wasm-bindgen-macro,0.2.130,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,wasm-bindgen,no
+wasm-bindgen-macro-support,0.2.130,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,wasm-bindgen-macro,no
+wasm-bindgen-shared,0.2.130,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,wasm-bindgen wasm-bindgen-macro-support,no
+wayland-backend,0.3.17,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wayland-client,0.31.15,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wayland-cursor,0.31.14,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wayland-protocols,0.32.13,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wayland-protocols-plasma,0.3.12,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wayland-protocols-wlr,0.3.12,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wayland-scanner,0.31.11,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+wayland-sys,0.31.11,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+web-time,1.1.0,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+weezl,0.1.12,MIT OR Apache-2.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+wgpu,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wgpu-core,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wgpu-core-deps-linux-android-bsd,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wgpu-hal,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wgpu-naga-bridge,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wgpu-sync,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+wgpu-types,31.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+which,8.0.7,MIT,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+winapi,0.3.9,MIT/Apache-2.0,not-built,not-built,not-built,-,-,-,-,dwrote filedescriptor ntapi wio zed-font-kit,yes
+windowfunctions,0.1.1,MIT,linked,linked,linked,linked,linked,linked,linked,rubato,yes
+windows,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
+windows,0.57.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,sysinfo,no
+windows,0.61.3,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-capture zed-scap,no
+windows,0.62.2,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+windows-capture,1.5.0,MIT,not-built,not-built,not-built,-,-,-,-,zed-scap,no
+windows-collections,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
+windows-collections,0.2.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows,no
+windows-collections,0.3.2,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+windows-core,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows windows-core,yes
+windows-core,0.57.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows,no
+windows-core,0.61.2,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows windows-collections windows-future windows-numerics,no
+windows-core,0.62.2,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+windows-future,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
+windows-future,0.2.1,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows windows-capture,no
+windows-future,0.3.2,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+windows-implement,0.101.0,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,-,-,-,-,windows windows-core,yes
+windows-implement,0.57.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-core,no
+windows-implement,0.60.2,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,-,-,-,-,gpui gpui_platform,yes
+windows-interface,0.101.0,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,-,-,-,-,windows windows-core,yes
+windows-interface,0.57.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-core,no
+windows-interface,0.59.3,MIT OR Apache-2.0,proc-macro,proc-macro,proc-macro,-,-,-,-,gpui gpui_platform,yes
+windows-link,0.1.3,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows windows-core windows-future windows-numerics windows-result windows-strings windows-threading,no
+windows-link,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,dirs fs4 windows windows-core,yes
+windows-link,0.2.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform rustls-platform-verifier tracing-subscriber windows-native-keyring-store,yes
+windows-native-keyring-store,1.1.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows-native-keyring-store,yes
+windows-numerics,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
+windows-numerics,0.2.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows,no
+windows-numerics,0.3.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+windows-reference,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
+windows-registry,0.6.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui_platform,yes
+windows-result,0.1.2,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-core,no
+windows-result,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows windows-core,yes
+windows-result,0.3.4,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-core,no
+windows-result,0.4.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+windows-strings,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows windows-core,yes
+windows-strings,0.4.2,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-core,no
+windows-strings,0.5.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+windows-sys,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,dirs fs4,yes
+windows-sys,0.52.0,MIT OR Apache-2.0,linked,-,linked,-,-,-,-,rustls rustls-platform-verifier,yes
+windows-sys,0.61.2,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,rustls-platform-verifier tracing-subscriber windows-native-keyring-store,yes
+windows-targets,0.52.6,MIT OR Apache-2.0,linked,not-built,linked,-,-,-,-,rustls rustls-platform-verifier,yes
+windows-threading,0.1.0,MIT OR Apache-2.0,not-built,not-built,not-built,-,-,-,-,windows-future,no
+windows-threading,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
+windows-threading,0.2.1,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,gpui gpui_platform,yes
+windows-time,0.101.0,MIT OR Apache-2.0,linked,linked,linked,-,-,-,-,windows,yes
+windows_aarch64_msvc,0.52.6,MIT OR Apache-2.0,linked,-,linked,-,-,-,-,rustls rustls-platform-verifier,yes
+windows_x86_64_msvc,0.52.6,MIT OR Apache-2.0,not-built,not-built,-,-,-,-,-,windows-targets,yes
+winnow,0.7.15,MIT,build-native-host,-,-,-,-,build-native-host,build-native-host,gpui_platform,yes
+winnow,1.0.5,MIT,linked,build,build,linked,linked,not-built,not-built,gpui_platform zbus-secret-service-keyring-store,yes
+winreg,0.56.0,MIT,build,build,build,-,-,-,-,gpui gpui_platform,yes
+writeable,0.6.4,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+x11,2.21.0,MIT,not-built,-,-,not-built,not-built,-,-,xcb zed-scap,no
+x11rb,0.13.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+x11rb-protocol,0.13.2,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,gpui_platform,yes
+x509-parser,0.18.1,MIT OR Apache-2.0,not-built,not-built,not-built,not-built,not-built,not-built,not-built,rcgen,no
+xcb,1.7.1,MIT,not-built,-,-,not-built,not-built,-,-,zed-scap,no
+xcursor,0.3.12,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+xkbcommon,0.8.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+xkeysym,0.2.1,MIT OR Apache-2.0 OR Zlib,linked,-,-,linked,linked,-,-,gpui_platform,yes
+xmlwriter,0.1.0,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+y4m,0.8.0,MIT,linked,linked,linked,linked,linked,linked,linked,rav1e,yes
+yasna,0.6.0,MIT OR Apache-2.0,dev,dev,dev,dev,dev,dev,dev,rcgen,no
+yazi,0.2.2,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+yeslogic-fontconfig-sys,6.0.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+yoke,0.8.4,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+yoke-derive,0.8.4,Unicode-3.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+zbus,5.19.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+zbus,6.6.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zbus-lockstep,0.5.2,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zbus-lockstep-macros,0.5.2,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+zbus-secret-service-keyring-store,1.0.1,MIT OR Apache-2.0,linked,-,-,linked,linked,-,-,zbus-secret-service-keyring-store,yes
+zbus_macros,5.19.0,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+zbus_macros,6.6.0,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+zbus_names,4.3.5,MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+zbus_utils,6.2.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zbus_xml,5.2.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zcheapstr,1.4.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+zed-font-kit,0.3.0,MIT OR Apache-2.0,linked,-,-,linked,linked,linked,linked,gpui_platform,yes
+zed-scap,0.3.0,MIT,not-built,not-built,not-built,not-built,not-built,-,-,gpui gpui_platform_linux,no
+zed-xim,0.3.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zed-xim-ctext,0.3.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zed-xim-parser,0.3.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zeno,0.3.3,Apache-2.0 OR MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zerocopy,0.8.66,BSD-2-Clause OR Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+zerocopy-derive,0.8.66,BSD-2-Clause OR Apache-2.0 OR MIT,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform image,yes
+zerofrom,0.1.8,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+zerofrom-derive,0.1.8,Unicode-3.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+zeroize,1.9.2,Apache-2.0 OR MIT,linked,linked,linked,linked,linked,linked,linked,gpui_platform rustls rustls-platform-verifier windows-native-keyring-store zbus-secret-service-keyring-store,yes
+zeroize_derive,1.5.0,Apache-2.0 OR MIT,proc-macro,not-built,not-built,proc-macro,proc-macro,not-built,not-built,gpui_platform rustls rustls-platform-verifier zbus-secret-service-keyring-store,yes
+zerotrie,0.2.5,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+zerovec,0.11.9,Unicode-3.0,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform,yes
+zerovec-derive,0.11.7,Unicode-3.0,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,proc-macro,gpui gpui_platform,yes
+zgvariant,2.0.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zgvariant_derive,2.0.0,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform,yes
+zlib-rs,0.6.9,Zlib,not-built,not-built,not-built,not-built,not-built,not-built,not-built,flate2,no
+zmij,1.0.23,MIT,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform serde_json,yes
+zocket,0.2.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zruntime,0.2.5,MIT,linked,-,-,linked,linked,-,-,gpui_platform,yes
+zune-core,0.5.4,MIT OR Apache-2.0 OR Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+zune-inflate,0.2.54,MIT OR Apache-2.0 OR Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+zune-jpeg,0.5.15,MIT OR Apache-2.0 OR Zlib,linked,linked,linked,linked,linked,linked,linked,gpui gpui_platform image,yes
+zvariant,5.15.1,MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+zvariant_derive,5.15.1,MIT,proc-macro,-,-,proc-macro,proc-macro,-,-,gpui_platform zbus-secret-service-keyring-store,yes
+zvariant_utils,4.2.0,MIT,linked,-,-,linked,linked,-,-,gpui_platform zbus-secret-service-keyring-store,yes

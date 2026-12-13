@@ -1,0 +1,26 @@
+//! Plugins (ADR-0064): identifier, version, capabilities and manifest.
+//!
+//! - [`PluginId`] is a reverse-DNS identifier such as
+//!   `org.example.chat-filter`.
+//! - [`PluginVersion`] is `MAJOR.MINOR.PATCH`, without pre-release or build
+//!   parts; [`VersionRange`] is the range of host API versions a plugin was
+//!   built for.
+//! - [`Capability`] is one power a plugin asks for, each with a
+//!   [`CapabilityRisk`]; some exist only for a [`PluginKind`].
+//! - [`PluginManifest`] gathers them, with [`PluginManifest::validate`]
+//!   for every rule that needs no file and the consent checks the host
+//!   applies before it installs, updates or enables a plugin.
+//!
+//! The model is pure: no serde, no I/O. Reading the manifest file, checking
+//! the package's signature and running a plugin are the plugins adapter's.
+
+mod capability;
+mod id;
+pub mod limits;
+mod manifest;
+mod version;
+
+pub use capability::{Capability, CapabilityRisk, PluginKind};
+pub use id::{PluginId, PluginIdError};
+pub use manifest::{ManifestError, PluginLimits, PluginManifest};
+pub use version::{PluginVersion, PluginVersionError, VersionRange};

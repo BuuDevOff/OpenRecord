@@ -41,6 +41,12 @@ supersede an earlier one; we never edit history.
 | [0032](0032-keeping-the-blur-through-maximize-and-restore.md) | Keeping the blur through maximize and restore | proposed |
 | [0035](0035-automatic-releases-from-the-workspace-version.md) | Automatic releases from the workspace version | proposed |
 | [0036](0036-update-check-against-github-releases.md) | Update check against the GitHub releases | proposed |
+| [0060](0060-graphics-backend-per-platform.md) | Graphics backend per platform | proposed |
+| [0061](0061-media-pipeline-canvases-scene-compositor-and-output-fan-out.md) | Media pipeline: canvases, scene compositor and output fan-out | proposed |
+| [0062](0062-hardware-encoder-backends-selection-probing-and-loading.md) | Hardware encoder backends: selection, probing and loading | proposed |
+| [0063](0063-storage-layout-formats-migrations-and-recording-library.md) | Storage layout, formats, migrations and the recording library | proposed |
+| [0064](0064-plugin-abi-manifest-capabilities-and-isolation.md) | Plugin ABI, manifest, capabilities and isolation | proposed |
+| [0065](0065-platform-integration-ports.md) | Platform integration ports | proposed |
 
 ## Writing a new ADR
 

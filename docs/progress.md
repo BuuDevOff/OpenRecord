@@ -173,6 +173,233 @@ original only after a confirmation that says when the copy is partial.
   writes no log until logs go to a file.
 - Commit / PR: as above.
 
+### 2026-12-13 — Review fixes on the research and architecture branch
+
+- Task / milestone: review of `wf/research-architecture`, `TASK.md`
+  section 2. Ticked: 2.1b.1, 2.1d.2b.1, 2.1g.1, 2.1h.1 and 2.6c.2a
+  (added). Opened again: 2.1b, 2.1d.2b, 2.1d.2, 2.1d, 2.1g, 2.1h,
+  2.6c.2 and 2.6c. Added open: 2.1b.2, 2.1d.2b.2, 2.1e.2b.2, 2.1g.2
+  and 2.1h.2 (the owner's acceptance of ADR-0060 to ADR-0064) and
+  2.6c.2b (`EmergencyReserve`, `SettingsArchive` and `RecordingLibrary`,
+  not written yet).
+- Implementation (branch `wf/research-architecture`):
+  - `7062f5d`: `main` at `4eb01b2` merged in (the window backdrop port,
+    ADR-0032). `git merge-tree --write-tree origin/main HEAD` reported
+    conflicts in `crates/application/src/ports.rs`, `docs/adr/README.md`
+    and `docs/progress.md`; each keeps both sides. A merge, as
+    `edbe5ee` did, because a rebase would rewrite the branch's history;
+    the owner may prefer another way to integrate.
+  - `9f6ce42`: ADR-0065's Context names `ports::window_backdrop` and
+    ADR-0032 beside the `PlatformPort` stub.
+  - `f41d119`: plugin names and publishers refuse format characters as
+    well as control characters: 21 runs, 170 code points, those the
+    .NET 11 runtime's `CharUnicodeInfo.GetUnicodeCategory` reports as
+    `Format` when run over every code point. ADR-0064 flags for the
+    owner that the joiners U+200C and U+200D are refused too.
+  - `cd6effa`: a storage quota above 1 GiB is refused
+    (`StorageQuotaOutOfRange`, which replaces `ZeroStorageQuota`); the
+    figure is for the owner to confirm.
+  - `d3beafd`: `StayAwake` takes and releases holds with its lock
+    released; a hold that comes back after its reason ended, or after a
+    concurrent start stored one, is dropped.
+  - `0fa4336`: `InMemoryGlobalHotkeys` refuses chords with the Windows
+    key and F12, as ADR-0065's Windows adapter does; `Chord::is_allowed`
+    says adapters may refuse more.
+  - `b07daaa`: ADR-0060's option D cites the CPU converter at 36.6 ms
+    (3440×1440 canvas) and the CPU scene compositor at 105 and 151 ms
+    (ADR-0017), not only the 12.2 ms of `docs/benchmarks.md`.
+  - `0c8f218`: ADR-0060 and ADR-0062 name their page reads neutrally.
+  - `e689ac9`: the licence conclusions of the codec document, the
+    matrix and the upstream audit read as our reading, for counsel to
+    confirm.
+  - `0c798d3`: the upstream audit states wasmtime's LTS exception to the
+    fixed MSRV and re-audits when the LTS line raises its MSRV.
+  - `c270571`: the `TASK.md` split above; treemap 127 of 330 items.
+- Sources: <https://docs.wasmtime.dev/stability-release.html>, read
+  again on 2026-12-13 (no version or date shown): the MSRV of a version
+  does not rise, but exceptions may be made for LTS branches whose build
+  tooling has fallen out of date. ADR-0017's measurement table and
+  `docs/benchmarks.md` for the CPU figures.
+- Tests and actual results (Windows 11, debug build):
+  - 5 new tests, 2 in `crates/domain` and 3 in `crates/application`;
+    the branch's ports, use cases and plugin types now have 58 (`#[test]`
+    lines added between `origin/main` and `c270571` in the two crates).
+  - Gate before every commit (`cargo fmt --all -- --check`, `cargo
+    clippy --workspace --all-targets -- -D warnings`, `cargo test
+    --workspace`, `cargo run -q -p xtask -- check-architecture`, `cargo
+    deny check`, then `cargo run -q -p xtask -- treemap --check`), all
+    exit 0: 1556 passed after the merge (1546 on the branch before it),
+    1561 from `0fa4336` on, 0 failed, 22 ignored. The first gate before
+    `d3beafd` failed `cargo fmt --check` on one line of a new test; it
+    was formatted and the gate run again before the commit.
+  - With `hold` called under the lock again (a temporary edit, not
+    committed), both new `StayAwake` tests fail: one times out after
+    10 s, the other never sees the second call reach the system.
+  - Before `0fa4336`, three gates in a row failed in timing tests that
+    this branch does not change, each in a different place;
+    `Win32_Processor.LoadPercentage` read 100 after the first two. The
+    cause is not established. (1) 6 failed in `openrecord-application`:
+    `encode_loop` cancellation, three `recording_audio` tests,
+    `streaming::lane` and
+    `streaming::tests::rejections_are_fatal_until_the_destination_was_live`;
+    (2) `a_stalled_consumer_pushes_backpressure_to_the_capture_queue` in
+    `tests/tests/pipeline.rs`; (3) `the_media_source_runs_in_process`
+    in `openrecord-virtual-camera-source` (frame spacing). The fourth
+    gate passed: 1561 passed, 0 failed.
+- Platforms verified / not verified: unit tests on Windows only; Linux
+  and macOS not run.
+- Known limitations / blockers:
+  - The owner decides how this branch is integrated (the merge above)
+    and whether ADR-0060 to ADR-0065 are accepted.
+  - Owner to confirm: the 1 GiB storage quota, and refusing U+200C and
+    U+200D in plugin names; look-alike letters of other scripts are not
+    stopped.
+  - The hotkey stand-in follows the Windows rule only; no Linux or macOS
+    adapter exists, and ADR-0065 leaves the macOS route undecided.
+- Commit / PR: the commits above on `wf/research-architecture`; not
+  pushed, not merged.
+
+### 2026-12-13 — Research and architecture: ADR-0060 to ADR-0065 (proposed), upstream audit, SDK index, licence matrix and codec analysis
+
+- Task / milestone: `TASK.md` section 2, as split after review
+  (`c270571`, the review entry above). Ticked: 2.1b.1, 2.1d.2b.1,
+  2.1e.2b.1, 2.1g.1 and 2.1h.1 (added; each records an ADR proposed, as
+  8.1c does), 2.2b (and with it 2.2), 2.3a (added), 2.4a and 2.4b
+  (added), 2.6c.2a (added). Added open: 2.1b.2, 2.1d.2b.2, 2.1e.2b.2,
+  2.1g.2 and 2.1h.2 (the owner's acceptance of ADR-0060 to ADR-0064),
+  2.3b (the standing SDK rule), 2.4c (owner decisions), 2.6c.2b (three
+  storage ports) and 2.6d (adapters). 2.1b, 2.1d, 2.1e.2b, 2.1g, 2.1h
+  and 2.6c stay open until those sub-items are done.
+- Implementation (branch `wf/research-architecture`):
+  - Code, additive only in `crates/domain` and `crates/application`:
+    `12da93d` (plugin identifier, version, capabilities and manifest),
+    `b4e9708` (`VolumeSpaceProbe` and `DiskSpaceGuard`), `c23ab6a`
+    (notifications, keep-awake, global hotkeys and system permissions
+    ports, `StayAwake`), `39a0853` (`PluginHostPort`, `PluginCatalog`),
+    `e76107c` (grants checked on rollback, the guard stops once). The
+    stand-ins are in `crates/application/src/stand_ins.rs`. No frozen
+    port and nothing in `crates/ui` changed.
+  - ADRs: `2aea86e` (ADR-0060, graphics backend per platform),
+    `35193cc` (ADR-0061, media pipeline and output fan-out), `cc18d7d`
+    (ADR-0062, hardware encoder backends), `4b4efc5` (ADR-0063,
+    storage), `2232b3a` (ADR-0064, plugin ABI), `29a1494` (ADR-0065,
+    platform integration ports), each with its index row.
+  - Research: `87a8b85` (`docs/research/upstream-audit.md`), `2705441`
+    (`docs/research/platform-sdk-references.md`).
+  - Licensing, analysis for the owner and not legal advice: `0c7f631`
+    (`docs/licensing/dependency-license-matrix.md`,
+    `docs/licensing/dependencies.csv`, comments in `deny.toml` that point
+    to the matrix, no rule changed), `1796226`
+    (`docs/licensing/codec-patents-and-redistribution.md`), `6b104a7`
+    (`NOTICE`: GPUI sibling crate names as in `Cargo.lock`, wgpu as a
+    Linux transitive dependency, the AOMedia patent licence described
+    with its conditions). `ec62294` indexes both folders in
+    `docs/README.md`.
+- Sources: every ADR and document lists the pages it rests on under
+  References or Sources, with the URL and the version, tag or commit
+  read; all were read on 2026-12-13 as public web pages, and nothing was
+  downloaded, cloned or installed.
+- Corrections made before committing, against the code or the cited
+  source:
+  - ADR-0060: the removed reason is read by `D3d11Device::removed_reason`,
+    not `AdapterInfo`; a per-device `DeviceId` already exists and the
+    adapter LUID is not a device identity; the 5.48 ms readback is
+    ADR-0008's measurement, quoted by ADR-0017.
+  - ADR-0061 and ADR-0062: the unmerged `wf/encoding-output` commits
+    (`9b7b473`, `f095622`, `dcad1c0`, `c747743`; canvas pacing on
+    arrival, the NVENC packet arena, per-frame encode timing) are named,
+    and the drafting-time statement that the branch was empty is dated.
+  - ADR-0063, ADR-0064 and ADR-0065: the stand-ins live in
+    `stand_ins.rs`; each says which of its ports and use cases now exist
+    and which parts do not; ADR-0063's new directory functions are
+    future; ADR-0064 lists the manifest limits the code chose (name and
+    publisher 64 characters, licence 128 bytes of printable ASCII,
+    memory 64 KiB to 512 MiB, call budget 1 to 1000 ms, no zero storage
+    quota) for the owner to confirm. Since the review (entry above): no
+    format character in the name or publisher, and a storage quota from
+    1 byte to 1 GiB.
+  - The research documents link ADR-0062, ADR-0064 and
+    `docs/licensing/` instead of saying they did not exist; the SDK
+    index says ADR-0062 sets no minimum libva version yet.
+  - The codec document paraphrases the AMF runtime's origin instead of
+    quoting it, and the third-party notices and SBOM item is `TASK.md`
+    1.9, not 1.10 (also fixed in the matrix and `NOTICE`).
+- Re-checked from the worktree:
+  - `cargo metadata --format-version 1`: 728 packages, 24 workspace
+    members. `cargo deny --offline check licenses --show-stats`:
+    licenses ok, 0 errors, 0 warnings, 626 notes. `cargo tree -e
+    normal,no-proc-macro -p openrecord-desktop -p
+    openrecord-virtual-camera-source` per target: 279 linked
+    third-party crates on `x86_64-pc-windows-msvc` and 415 on
+    `x86_64-unknown-linux-gnu`, as the matrix states.
+  - The matrix's Appendix A (584 rows) and B (59 rows) against
+    `dependencies.csv` (643 rows): every name, version and licence
+    matches, and every licence in the CSV matches `cargo metadata`.
+  - Relative links and anchors of the changed documents: none broken.
+    Every `TASK.md` item number the new documents cite exists.
+  - Pages read again: the NVIDIA Video Codec SDK 13.0 licence page
+    (NVIDIA DesignWorks SDK License, v. May 10, 2022: no patent rights
+    granted, third-party codec licences are the developer's), AMF
+    v1.5.3 `amf/doc/AMF_Video_Encode_API.md` (forcing a picture type
+    needs `AMF_VIDEO_ENCODER_IDR_PERIOD` set to 0) and the wgpu v31.0.1
+    release page (commit `c1581b33f57e9fa48a2fa9dcaa2f7d367abd4951`).
+- Tests and actual results (Windows 11, debug build):
+  - 53 new tests, 17 in `crates/domain` and 36 in `crates/application`
+    (`#[test]` lines added between `7af8869` and `e76107c`).
+    `cargo test --workspace`: 1546 passed, 0 failed, 22 ignored, against
+    1493 passed before the code commits.
+  - Before every commit: `cargo fmt --all -- --check`, `cargo clippy
+    --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
+    `cargo run -q -p xtask -- check-architecture` (24 crates),
+    `cargo deny check` and `cargo run -q -p xtask -- treemap --check`,
+    all exit 0.
+  - Intermittent test failures on documentation-only changes, three
+    episodes in 18 full workspace test runs; the cause is not
+    established.
+    The gate's output filter does not keep the name of a failing test,
+    so two of them are placed by their counts only (`cargo test` stops
+    after the first failing test binary):
+    - Gate before `ec62294`: 1501 passed, 1 failed, exit 101. The 44
+      tests not run are exactly those of the three binaries after the
+      unit tests of `openrecord-virtual-camera`, which places the
+      failure there. `cargo test --workspace --no-fail-fast` right
+      after: 1546 passed, 0 failed.
+    - Gate before `a9fd9ec`: 1112 passed, 1 failed, 19 ignored, exit
+      101. The counts reach 1113 tests and 19 ignored at
+      `tests/tests/pipeline.rs`, which places the failure there.
+    - The `--no-fail-fast` run after it: 1544 passed, 2 failed, both in
+      `openrecord-application`:
+      `services::recording_audio::tests::audio_never_runs_ahead_of_the_video`
+      and `blocks_beyond_the_hold_limit_are_dropped_while_waiting`,
+      which wait on `thread::sleep` of 20 to 50 ms. `cargo test -p
+      openrecord-application --lib recording_audio` alone then passed 8
+      of 8, three times in a row, and the next gate passed 1546 of 1546.
+    - This branch changes none of these files.
+    - `a9fd9ec` said these runs failed under load; that was not
+      established, and this entry replaces its account.
+- Platforms verified / not verified: the new ports and use cases run in
+  unit tests on Windows only. Nothing in ADR-0060 to ADR-0062 is
+  implemented or was tried on any GPU; Linux and macOS are not
+  verified.
+- Known limitations / blockers:
+  - ADR-0060 to ADR-0065 are proposed; the owner accepts or rejects
+    them. The frozen-port changes they need (ADR-0061 section 10,
+    ADR-0062 section 12) are proposals only.
+  - ADR-0061 and ADR-0062 must be reconciled with `wf/encoding-output`
+    when it merges.
+  - The codec document finds that the sources read do not support
+    ADR-0018's statement that the hardware encoder "is licensed with the
+    GPU"; accepted ADR-0017 and ADR-0018 were not edited.
+  - Owner decisions are listed in each document: new dependencies
+    (`ash`, `naga` at build time, `libloading`, `objc2` crates, Media
+    Foundation features of `windows`, wasmtime's LTS line, `ring`
+    directly), Sentry, openh264, the codec patent posture, the AOMedia
+    notice, the `deny.toml` proposals, plugin signing keys, the disk
+    space thresholds and the stub `StoragePort`, `PlatformPort` and
+    `PluginsPort`.
+- Commit / PR: the commits above on `wf/research-architecture`; not
+  pushed, not merged.
+
 ### 2026-12-13 — The blur kept through maximize and restore; the window settles (ADR-0032, proposed)
 
 - Task / milestone: owner report (the window lost its blur for a moment

@@ -200,7 +200,8 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 [ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
 [`docs/architecture/threading.md`](docs/architecture/threading.md) and the
 [ADR index](docs/adr/README.md). Most ADRs are accepted; ADR-0016, ADR-0023,
-ADR-0026 to ADR-0029, ADR-0031, ADR-0035 and ADR-0036 are still proposed.
+ADR-0026 to ADR-0029, ADR-0031, ADR-0035, ADR-0036 and ADR-0060 to ADR-0065
+are still proposed.
 
 ```text
 /
