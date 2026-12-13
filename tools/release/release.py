@@ -51,6 +51,17 @@ def workspace_version(root: Path = ROOT) -> str:
     return version
 
 
+def numeric_version(version: str) -> str:
+    """The three numbers of a version, without its pre-release part.
+
+    Windows and macOS want a version of numbers only.
+    """
+    match = SEMVER.match(version)
+    if match is None:
+        fail(f"{version!r} is not a SemVer version")
+    return ".".join(match.group(i) for i in (1, 2, 3))
+
+
 def is_prerelease(version: str) -> bool:
     """A 0.x version or one with a pre-release part is a GitHub pre-release."""
     match = SEMVER.match(version)
@@ -103,6 +114,7 @@ def plan(event: str, sha: str, exists: str, root: Path = ROOT) -> dict[str, str]
     tag = f"v{version}"
     out = {
         "version": version,
+        "numeric": numeric_version(version),
         "tag": tag,
         "sha": sha,
         "prerelease": str(is_prerelease(version)).lower(),
@@ -134,21 +146,31 @@ def downloads(label: str) -> str:
     return f"""
 ## Downloads
 
+One file to download and open per platform:
+
 | File | Platform | State |
 |---|---|---|
-| `OpenRecord-{label}-windows-x64.zip` | Windows 10 and 11, x64 | `openrecord.exe`, with the Open Record icon. The app has been run on Windows 11. A console window opens next to it. |
-| `OpenRecord-{label}-linux-x64.tar.gz` | Linux x64, built on Ubuntu 24.04 | `openrecord` with `openrecord.desktop` and its icon. Built and tested in CI, never run as an app. No capture or recording on Linux yet. |
-| `OpenRecord-{label}-macos-arm64.tar.gz` | macOS on Apple silicon | `Open Record.app`. Built and tested in CI, never run as an app. No capture or recording on macOS yet. |
-| `SHA256SUMS.txt` | | SHA-256 of every file above. |
+| `OpenRecord-{label}-windows-x64-setup.exe` | Windows 10 and 11, x64 | Installer: installs Open Record for you (no administrator rights needed), with a Start menu shortcut and an uninstaller. The app has been run on Windows 11. |
+| `OpenRecord-{label}-macos-arm64.dmg` | macOS on Apple silicon | Disk image: drag `Open Record.app` to Applications. Built and checked in CI, never run as an app. No capture or recording on macOS yet. |
+| `OpenRecord-{label}-linux-x64.AppImage` | Linux x64, built on Ubuntu 24.04 | One program: make it executable (`chmod +x`) and run it. It uses the system's graphics and font libraries (fontconfig, Wayland or X11, xkbcommon). Built and checked in CI, never run as an app. No capture or recording on Linux yet. |
 
-Each archive also holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
-`THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies).
+Without installing:
+
+| File | Platform |
+|---|---|
+| `OpenRecord-{label}-windows-x64.zip` | `openrecord.exe`, to run from any folder. |
+| `OpenRecord-{label}-linux-x64.tar.gz` | `openrecord` with `openrecord.desktop` and its icon. |
+| `SHA256SUMS.txt` | SHA-256 of every file above. |
+
+Each download holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
+`THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies). The
+AppImage also holds the license of the AppImage runtime.
 
 - This is a pre-alpha build: settings files and interfaces can still change.
   Do not rely on it for recordings you cannot afford to lose.
 - Nothing is code-signed (the macOS app has only an ad-hoc signature).
   Windows SmartScreen warns about an unknown publisher; on macOS, remove
-  the quarantine flag with `xattr -dr com.apple.quarantine "Open Record.app"`.
+  the quarantine flag with `xattr -dr com.apple.quarantine "/Applications/Open Record.app"`.
 - The license is a draft (`LICENSE`): source available, not open source.
 """
 
@@ -163,10 +185,7 @@ def plist(version: str) -> str:
     macOS wants a version of up to three numbers, so a pre-release part
     (`-rc.1`) is left out of the bundle versions.
     """
-    match = SEMVER.match(version)
-    if match is None:
-        fail(f"{version!r} is not a SemVer version")
-    numbers = ".".join(match.group(i) for i in (1, 2, 3))
+    numbers = numeric_version(version)
     entries = {
         "CFBundleDevelopmentRegion": "en",
         "CFBundleDisplayName": "Open Record",

@@ -1,13 +1,15 @@
 name: release
 
-# Release archives for Windows, Linux and macOS (ADR-0035, TASK.md section 14).
+# Release files for Windows, Linux and macOS (ADR-0035, TASK.md section 14):
+# one file to install or run per platform (a Windows setup, a macOS disk
+# image, a Linux AppImage), plus portable archives for Windows and Linux.
 #
 # - After `ci` passes on a push to main, the plan job reads the version in
 #   [workspace.package] of Cargo.toml. While it is 0.0.0, or once
 #   v<version> is tagged, nothing else runs. When it changes to a new
 #   version, CHANGELOG.md must have a "## [<version>]" section: the three
-#   programs are built from that commit, packed with the license files and
-#   SHA256SUMS.txt, and published as the release v<version> with that
+#   programs are built from that commit, made into those files with the
+#   license files and SHA256SUMS.txt, and published as the release v<version> with that
 #   section as its notes. A 0.x version is published as a pre-release.
 # - Run by hand (Actions > release > Run workflow), it builds and packs the
 #   chosen branch as a dry run and keeps the files as the run's artifacts.
@@ -49,6 +51,7 @@ jobs:
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
+      numeric: ${{ steps.plan.outputs.numeric }}
       tag: ${{ steps.plan.outputs.tag }}
       label: ${{ steps.plan.outputs.label }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
@@ -70,9 +73,11 @@ jobs:
           set -euo pipefail
           python3 tools/release/release.py plan --event "$EVENT" --sha "$SHA" | tee -a "$GITHUB_OUTPUT"
 
+  # Each platform's program is built, then made into its installer and
+  # checked on the same runner: Inno Setup runs on Windows, hdiutil on macOS.
   build:
     name: Build (${{ matrix.platform }})
-    needs: plan
+    needs: [plan, notices]
     if: needs.plan.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     env:
@@ -180,23 +185,92 @@ jobs:
             file "$program"
           fi
 
-      # The program and what goes with it on this platform: the icon and
-      # desktop entry on Linux, Open Record.app on macOS (stage.sh). A tar
-      # keeps the executable bits and the bundle, which artifacts do not.
+      - name: Download the third-party notices
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notices
+          path: notices
+
+      # The program, the license files and what goes with it on this
+      # platform: the icon and desktop entry on Linux, Open Record.app on
+      # macOS (tools/release/stage.sh).
       - name: Stage the files
         shell: bash
         env:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           bash tools/release/stage.sh "${{ matrix.platform }}" \
-            "$CARGO_TARGET_DIR/release/${{ matrix.program }}" "$VERSION" payload
-          tar -C payload -cf "payload-${{ matrix.platform }}.tar" .
+            "$CARGO_TARGET_DIR/release/${{ matrix.program }}" "$VERSION" \
+            notices/THIRD-PARTY-NOTICES.html stage
+          mkdir dist
+
+      # Inno Setup is installed on the Windows runner image.
+      - name: Make the Windows installer
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          NUMERIC: ${{ needs.plan.outputs.numeric }}
+          LABEL: ${{ needs.plan.outputs.label }}
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          & $iscc /Qp "/DAppVersion=$env:VERSION" "/DAppNumericVersion=$env:NUMERIC" `
+            "/DStageDir=$PWD\stage" "/DOutputDir=$PWD\dist" `
+            "/DOutputBaseFilename=OpenRecord-$env:LABEL-windows-x64-setup" `
+            tools\release\windows\openrecord.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem dist
+
+      # Install for the current user without a window, check the program
+      # and the Start menu shortcut, then uninstall and check both are gone.
+      - name: Check the Windows installer
+        if: matrix.platform == 'windows-x64'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = (Get-ChildItem dist\*-setup.exe).FullName
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Open Record'
+          $link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Open Record.lnk'
+          $run = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/LOG=$PWD\setup.log" -Wait -PassThru
+          if ($run.ExitCode -ne 0) { Get-Content setup.log; throw "setup exited with $($run.ExitCode)" }
+          foreach ($path in "$dir\openrecord.exe", "$dir\LICENSE", "$dir\THIRD-PARTY-NOTICES.html", $link) {
+            if (-not (Test-Path $path)) { Get-Content setup.log; throw "missing after install: $path" }
+          }
+          (Get-Item "$dir\openrecord.exe").VersionInfo | Format-List ProductName, FileVersion
+          Get-ChildItem $dir | Format-Table Name, Length
+          # The uninstaller starts a copy of itself and returns at once.
+          Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          $deadline = (Get-Date).AddMinutes(2)
+          while ((Test-Path "$dir\openrecord.exe") -or (Test-Path $link)) {
+            if ((Get-Date) -gt $deadline) { throw 'the uninstaller left files behind' }
+            Start-Sleep -Seconds 1
+          }
+          'Installed, checked and uninstalled.'
+
+      - name: Make the macOS disk image
+        if: matrix.platform == 'macos-arm64'
+        env:
+          LABEL: ${{ needs.plan.outputs.label }}
+        run: bash tools/release/dmg.sh "stage/Open Record.app" "dist/OpenRecord-$LABEL-macos-arm64.dmg"
+
+      - name: Make the Linux AppImage
+        if: matrix.platform == 'linux-x64'
+        env:
+          LABEL: ${{ needs.plan.outputs.label }}
+        run: bash tools/release/appimage.sh stage "dist/OpenRecord-$LABEL-linux-x64.AppImage"
+
+      # The staged folder becomes the portable archive in the package job.
+      # A tar keeps the executable bits, which artifacts do not.
+      - name: Keep the staged files
+        if: matrix.platform != 'macos-arm64'
+        shell: bash
+        run: tar -C stage -cf "dist/payload-${{ matrix.platform }}.tar" .
 
       - name: Keep the files
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: payload-${{ matrix.platform }}
-          path: payload-${{ matrix.platform }}.tar
+          name: dist-${{ matrix.platform }}
+          path: dist/*
           if-no-files-found: error
           retention-days: 7
 
@@ -255,13 +329,15 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
 
-      - name: Download the staged files and the notices
+      - name: Download the files of the three platforms
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: dist-*
           path: parts
+          merge-multiple: true
 
-      # One folder per platform, named like the archive, holding the staged
-      # files and the license files.
+      # The installers as they are, and a portable archive for Windows and
+      # Linux, named like the archive, with file times set to the commit.
       - name: Pack
         env:
           LABEL: ${{ needs.plan.outputs.label }}
@@ -273,8 +349,7 @@ jobs:
             local platform=$1 format=$2
             local name="OpenRecord-$LABEL-$platform"
             mkdir "stage/$name"
-            tar -C "stage/$name" -xf "parts/payload-$platform/payload-$platform.tar"
-            cp LICENSE NOTICE README.md CHANGELOG.md parts/notices/THIRD-PARTY-NOTICES.html "stage/$name/"
+            tar -C "stage/$name" -xf "parts/payload-$platform.tar"
             find "stage/$name" -exec touch -h -d "@$epoch" {} +
             if [ "$format" = zip ]; then
               (cd stage && zip -qrX9 "../dist/$name.zip" "$name")
@@ -287,7 +362,9 @@ jobs:
           }
           pack windows-x64 zip
           pack linux-x64 tar
-          pack macos-arm64 tar
+          cp "parts/OpenRecord-$LABEL-windows-x64-setup.exe" \
+            "parts/OpenRecord-$LABEL-macos-arm64.dmg" \
+            "parts/OpenRecord-$LABEL-linux-x64.AppImage" dist/
           (cd dist && sha256sum -- * > SHA256SUMS.txt)
           ls -l dist
           cat dist/SHA256SUMS.txt

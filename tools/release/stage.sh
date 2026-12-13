@@ -1,31 +1,39 @@
 #!/usr/bin/env bash
-# Puts what one platform's archive carries besides the documents into a
-# folder (release workflow, ADR-0035):
+# Puts one platform's files together in a folder (release workflow,
+# ADR-0035). Every platform gets the documents: LICENSE, NOTICE,
+# README.md, CHANGELOG.md and THIRD-PARTY-NOTICES.html.
 #
-#   windows-x64   openrecord.exe (its icon is embedded by apps/desktop/build.rs)
-#   linux-x64     openrecord, openrecord.png, openrecord.desktop
-#   macos-arm64   Open Record.app, ad-hoc signed (needs macOS: codesign)
+#   windows-x64   openrecord.exe and the documents (its icon is embedded by
+#                 apps/desktop/build.rs)
+#   linux-x64     openrecord, openrecord.png, openrecord.desktop and the
+#                 documents
+#   macos-arm64   Open Record.app with the documents in Contents/Resources,
+#                 ad-hoc signed (needs macOS: codesign, plutil)
 #
-# Usage: stage.sh <platform> <built program> <version> <output folder>
+# Usage: stage.sh <platform> <built program> <version> <notices.html> <output folder>
 set -euo pipefail
 
 platform=$1
 program=$2
 version=$3
-out=$4
+notices=$4
+out=$5
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 assets="$root/apps/desktop/assets"
+docs=("$root/LICENSE" "$root/NOTICE" "$root/README.md" "$root/CHANGELOG.md" "$notices")
 mkdir -p "$out"
 
 case "$platform" in
   windows-x64)
     cp "$program" "$out/openrecord.exe"
+    cp "${docs[@]}" "$out/"
     ;;
   linux-x64)
     cp "$program" "$out/openrecord"
     chmod 755 "$out/openrecord"
     cp "$assets/openrecord.png" "$root/tools/release/openrecord.desktop" "$out/"
+    cp "${docs[@]}" "$out/"
     ;;
   macos-arm64)
     app="$out/Open Record.app"
@@ -33,6 +41,7 @@ case "$platform" in
     cp "$program" "$app/Contents/MacOS/openrecord"
     chmod 755 "$app/Contents/MacOS/openrecord"
     cp "$assets/openrecord.icns" "$app/Contents/Resources/openrecord.icns"
+    cp "${docs[@]}" "$app/Contents/Resources/"
     python3 "$root/tools/release/release.py" plist --version "$version" > "$app/Contents/Info.plist"
     plutil -lint "$app/Contents/Info.plist"
     # No certificate: an ad-hoc signature seals the bundle so that macOS
