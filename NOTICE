@@ -10,7 +10,9 @@ against, third-party components. Those components remain governed by their
 own licenses, which take precedence over the Open Record license for those
 components. The authoritative dependency list, versions and licenses will
 be maintained in the generated Software Bill of Materials (SBOM) and in
-`docs/third-party-notices.md` once dependencies are introduced.
+`docs/third-party-notices.md` (`TASK.md` 1.9). Until those exist,
+`docs/licensing/dependency-license-matrix.md` lists the dependencies
+Open Record builds, with their versions and licenses.
 
 As of the date of this NOTICE no third-party source code is vendored in
 this repository. The following upstream projects are explicitly referenced
@@ -23,16 +25,15 @@ their copyrights are acknowledged:
   the crates.io releases `gpui = "0.3.0"` and `gpui_platform = "0.3.0"`
   (see ADR-0004 for the version-pin and license audit). The dependency
   graph of those crates may pull in additional GPUI sibling crates
-  published at the same version — `gpui_macros`, `gpui_platform_apple`,
+  published at the same version — `gpui-macros`, `gpui_platform_apple`,
   `gpui_platform_ios`, `gpui_platform_linux`, `gpui_platform_macos`,
   `gpui_platform_web`, `gpui_platform_windows`, `gpui_renderer_d3d11`,
   `gpui_renderer_wgpu`, `gpui_scheduler`, `gpui_shared_string`,
-  `gpui_util`, `gpui_bench_metrics`, `gpui_derive_refineable`, `http_client`,
-  `refineable`, `sum_tree` — all distributed under Apache-2.0 from the
-  same upstream. Per Apache-2.0 §4, redistributions must retain this
-  NOTICE and a copy of the Apache License. A full third-party notices
-  file will be generated from the lockfile as part of `TASK.md`
-  section 2.
+  `gpui_util`, `gpui_derive_refineable`, `gpui_http_client`,
+  `gpui_refineable`, `gpui_sum_tree` — all distributed under Apache-2.0
+  from the same upstream. Per Apache-2.0 §4, redistributions must retain
+  this NOTICE and a copy of the Apache License. A full third-party
+  notices file will be generated from the lockfile (`TASK.md` 1.9).
 
 - windows and windows-core — Copyright (c) Microsoft Corporation,
   licensed under MIT OR Apache-2.0. Upstream repository:
@@ -61,8 +62,10 @@ their copyrights are acknowledged:
 - rav1e — Copyright (c) the rav1e contributors, licensed under the
   BSD 2-Clause License. Upstream repository: https://github.com/xiph/rav1e .
   Open Record uses `rav1e = "0.8.1"` as its software AV1 encoder
-  (ADR-0009). rav1e also ships under the Alliance for Open Media patent
-  license, which grants royalty-free use of AV1.
+  (ADR-0009). rav1e also ships with the Alliance for Open Media Patent
+  License 1.0 (its `PATENTS` file), a royalty-free license to the
+  licensors' patent claims necessary for AV1, with conditions; see
+  `docs/licensing/codec-patents-and-redistribution.md`.
 
 - Zed — Copyright (c) Zed Industries, Inc. and contributors, licensed
   under GPL-3.0-or-later. See https://github.com/zed-industries/zed .
@@ -82,7 +85,13 @@ their copyrights are acknowledged:
   https://github.com/FFmpeg/FFmpeg . Any integration must document which
   configuration is used and the resulting license obligations.
 
-- wgpu, CPAL, openh264, wasmtime, sentry-rust — see each project's
+- wgpu — licensed under MIT OR Apache-2.0. See
+  https://github.com/gfx-rs/wgpu . `wgpu` 31.0.1, with `wgpu-core`,
+  `wgpu-hal`, `wgpu-types` and `naga` 31.0.1, is already a transitive
+  dependency on Linux, through GPUI's `gpui_renderer_wgpu`; Open Record
+  does not use it directly.
+
+- CPAL, openh264, wasmtime, sentry-rust — see each project's
   repository for copyright and license information. These are listed here
   as planned integration targets; obligations will be transcribed into
   this NOTICE and the SBOM when integration occurs.
