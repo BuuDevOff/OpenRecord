@@ -1,0 +1,129 @@
+//! WASAPI backend (Windows 10 1703 and later).
+//!
+//! - Enumeration and notifications use the MMDevice API, reading
+//!   endpoint properties with `OpenPropertyStore(STGM_READ)` only.
+//! - Every stream runs on its own device thread, which creates, uses and
+//!   releases all of the stream's COM objects: nothing COM crosses a
+//!   thread. The thread initialises an event-driven shared-mode
+//!   `IAudioClient` (loopback on render endpoints, capture on capture
+//!   endpoints) in the endpoint's mix format, reports the format, then
+//!   waits for the engine's sink before starting.
+//! - The device thread joins MMCSS "Pro Audio" through
+//!   [`RealtimeThreads`](openrecord_application::ports::audio::RealtimeThreads)
+//!   and maps WASAPI's QPC capture times to the media clock.
+//!
+//! Nothing here changes a system setting: no default device, volume,
+//! format or exclusive-mode change.
+//!
+//! References:
+//! <https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudioclient-initialize>,
+//! <https://learn.microsoft.com/en-us/windows/win32/coreaudio/loopback-recording>,
+//! <https://learn.microsoft.com/en-us/windows/win32/api/audioclient/nf-audioclient-iaudiocaptureclient-getbuffer>,
+//! <https://learn.microsoft.com/en-us/windows/win32/api/mmdeviceapi/nn-mmdeviceapi-immnotificationclient>,
+//! <https://learn.microsoft.com/en-us/windows/win32/coreaudio/endpoint-id-strings>,
+//! <https://learn.microsoft.com/en-us/windows/win32/api/avrt/nf-avrt-avsetmmthreadcharacteristicsw>.
+
+#![allow(unsafe_code)]
+#![warn(clippy::undocumented_unsafe_blocks)]
+
+mod clock;
+mod com;
+mod enumerate;
+mod mmcss;
+mod notify;
+mod stream;
+
+use std::sync::Arc;
+
+use crossbeam_channel::Sender;
+use openrecord_application::ports::audio::{
+    AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
+    AudioEndpointId, AudioEndpointInfo, PendingAudioStream, RealtimeThreads, StreamMode,
+};
+use openrecord_media_core::MediaClock;
+
+pub use mmcss::MmcssThreads;
+
+/// Backend identifier.
+pub const BACKEND_ID: &str = "wasapi";
+
+/// The WASAPI device backend.
+#[derive(Debug, Clone)]
+pub struct WasapiBackend {
+    clock: Arc<dyn MediaClock>,
+    realtime: Arc<dyn RealtimeThreads>,
+}
+
+impl WasapiBackend {
+    /// A backend stamping packets on `clock` and promoting device threads
+    /// with `realtime`.
+    #[must_use]
+    pub fn new(clock: Arc<dyn MediaClock>, realtime: Arc<dyn RealtimeThreads>) -> Self {
+        Self { clock, realtime }
+    }
+
+    fn open(
+        &self,
+        id: &AudioEndpointId,
+        mode: StreamMode,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        let pending = stream::open(
+            id.clone(),
+            mode,
+            Arc::clone(&self.clock),
+            Arc::clone(&self.realtime),
+        )?;
+        Ok(Box::new(pending))
+    }
+}
+
+impl AudioDeviceBackend for WasapiBackend {
+    fn backend_id(&self) -> &'static str {
+        BACKEND_ID
+    }
+
+    fn enumerate(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
+        com::with_mta(enumerate::list)
+    }
+
+    fn open_loopback(
+        &self,
+        render: &AudioEndpointId,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        self.open(render, StreamMode::Loopback)
+    }
+
+    fn open_capture(
+        &self,
+        capture: &AudioEndpointId,
+    ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+        self.open(capture, StreamMode::Capture)
+    }
+
+    fn subscribe(
+        &self,
+        events: Sender<AudioDeviceEvent>,
+    ) -> Result<Box<dyn AudioDeviceSubscription>, AudioDeviceError> {
+        Ok(Box::new(notify::subscribe(events)?))
+    }
+}
+
+/// `HRESULT_FROM_WIN32(ERROR_NOT_FOUND)`, returned by
+/// `IMMDeviceEnumerator::GetDevice` for an unknown id.
+const E_NOTFOUND: ::windows::core::HRESULT =
+    ::windows::core::HRESULT(i32::from_ne_bytes(0x8007_0490_u32.to_ne_bytes()));
+
+/// A backend error with context.
+fn backend_error(what: &str, error: &::windows::core::Error) -> AudioDeviceError {
+    let code = error.code();
+    if code == ::windows::Win32::Media::Audio::AUDCLNT_E_DEVICE_INVALIDATED {
+        AudioDeviceError::DeviceLost
+    } else if code == E_NOTFOUND {
+        AudioDeviceError::NotFound
+    } else {
+        AudioDeviceError::Backend {
+            backend: BACKEND_ID,
+            message: format!("{what}: {error}"),
+        }
+    }
+}

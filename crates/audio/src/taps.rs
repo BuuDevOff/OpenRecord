@@ -1,0 +1,309 @@
+//! The tap pump: moves blocks from the tap rings to bounded channels of
+//! [`CapturedAudioFrame`], off the real-time thread (ADR-0019).
+//!
+//! One frame per engine block, interleaved `f32`, stamped in the 1/48000
+//! time base. The pump never drops a frame because a channel is full: it
+//! keeps the frame back and stops reading the ring, which absorbs the
+//! delay. If the ring itself overflows, the mixer counts the lost blocks
+//! and the pump replaces them with silence, so the timeline stays
+//! continuous. Building a frame allocates its `Arc<[u8]>`; that is why it
+//! happens here and not on the mixer thread.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use crossbeam_channel::{Receiver, Sender, TrySendError};
+use openrecord_application::ports::audio_engine::TapId;
+use openrecord_application::ports::capture::{CaptureSourceId, CapturedAudioFrame};
+use openrecord_media_core::{AudioFrame, ChannelLayout, SampleFormat, Timestamp};
+
+use crate::config::{BLOCK_FRAMES, BLOCK_PTS, SAMPLE_RATE};
+use crate::metrics::{bump, TapCounters};
+use crate::rt::tap::TapRing;
+
+/// Longest run of silence the pump inserts for one overflow, in blocks.
+const MAX_FILL_BLOCKS: i64 = 1_000;
+
+/// Reader side of one tap.
+#[derive(Debug)]
+pub struct TapReader {
+    slot: usize,
+    layout: ChannelLayout,
+    channels: usize,
+    ring: TapRing,
+    sender: Sender<CapturedAudioFrame>,
+    backlog: VecDeque<CapturedAudioFrame>,
+    next_pts: Option<i64>,
+    scratch: Vec<f32>,
+    source: CaptureSourceId,
+    counters: Arc<TapCounters>,
+}
+
+impl TapReader {
+    /// Wrap the reader half of a tap ring whose frames have `layout`.
+    #[must_use]
+    pub fn new(
+        tap: TapId,
+        slot: usize,
+        layout: ChannelLayout,
+        ring: TapRing,
+        sender: Sender<CapturedAudioFrame>,
+        counters: Arc<TapCounters>,
+    ) -> Self {
+        let channels = usize::from(layout.channel_count());
+        Self {
+            slot,
+            layout,
+            channels,
+            ring,
+            sender,
+            backlog: VecDeque::with_capacity(4),
+            next_pts: None,
+            scratch: vec![0.0; BLOCK_FRAMES * channels],
+            source: CaptureSourceId::new(format!("openrecord.audio.tap:{tap}")),
+            counters,
+        }
+    }
+
+    /// Tap slot in the processor.
+    #[must_use]
+    pub fn slot(&self) -> usize {
+        self.slot
+    }
+
+    /// Move what is ready. Returns `false` once the receiver is gone.
+    fn pump(&mut self) -> bool {
+        loop {
+            while let Some(frame) = self.backlog.pop_front() {
+                match self.sender.try_send(frame) {
+                    Ok(()) => bump(&self.counters.frames_delivered, 1),
+                    Err(TrySendError::Full(frame)) => {
+                        self.backlog.push_front(frame);
+                        return true;
+                    }
+                    Err(TrySendError::Disconnected(_)) => return false,
+                }
+            }
+            let Ok(header) = self.ring.headers.pop() else {
+                // Nothing new. A dropped receiver is noticed at the next
+                // send, at most one block later.
+                return true;
+            };
+            let samples = header.frames as usize * self.channels;
+            let Ok(chunk) = self.ring.samples.read_chunk(samples) else {
+                // Cannot happen: samples are written before their header.
+                return true;
+            };
+            let (first, second) = chunk.as_slices();
+            self.scratch[..first.len()].copy_from_slice(first);
+            self.scratch[first.len()..samples].copy_from_slice(second);
+            chunk.commit_all();
+
+            if let Some(expected) = self.next_pts {
+                let missing = (header.pts - expected) / BLOCK_PTS;
+                if missing > 0 {
+                    for k in 0..missing.min(MAX_FILL_BLOCKS) {
+                        let pts = expected + k * BLOCK_PTS;
+                        let frame = self.frame(pts, None, 0);
+                        self.backlog.push_back(frame);
+                        bump(&self.counters.filled_blocks, 1);
+                    }
+                }
+            }
+            let filled = u32::try_from(
+                self.next_pts
+                    .map_or(0, |e| (header.pts - e) / BLOCK_PTS)
+                    .max(0),
+            )
+            .unwrap_or(u32::MAX);
+            let frame = self.frame(header.pts, Some(samples), filled);
+            self.backlog.push_back(frame);
+            self.next_pts = Some(header.pts + i64::from(header.frames));
+        }
+    }
+
+    /// Build one frame from the scratch buffer (`Some(len)`) or silence.
+    fn frame(&self, pts: i64, samples: Option<usize>, dropped: u32) -> CapturedAudioFrame {
+        let frames = samples.map_or(BLOCK_FRAMES, |len| len / self.channels);
+        let mut bytes = Vec::with_capacity(frames * self.channels * 4);
+        match samples {
+            Some(len) => {
+                for sample in &self.scratch[..len] {
+                    bytes.extend_from_slice(&sample.to_le_bytes());
+                }
+            }
+            None => bytes.resize(frames * self.channels * 4, 0),
+        }
+        let pts = Timestamp::new(pts, SAMPLE_RATE);
+        CapturedAudioFrame {
+            frame: AudioFrame {
+                format: SampleFormat::F32Interleaved,
+                layout: self.layout,
+                sample_rate: SAMPLE_RATE,
+                samples_per_channel: u32::try_from(frames).unwrap_or(u32::MAX),
+                data: Arc::from(bytes.into_boxed_slice()),
+                pts,
+            },
+            source: self.source.clone(),
+            capture_pts: pts,
+            dropped_since_last: dropped,
+        }
+    }
+}
+
+/// Moves every open tap. Owned by the tap pump thread, or by a test.
+#[derive(Debug)]
+pub struct TapPump {
+    readers: Vec<TapReader>,
+    incoming: Receiver<TapReader>,
+}
+
+impl TapPump {
+    /// A pump that receives new taps on `incoming`.
+    #[must_use]
+    pub fn new(incoming: Receiver<TapReader>) -> Self {
+        Self {
+            readers: Vec::new(),
+            incoming,
+        }
+    }
+
+    /// Accept new taps, move what is ready, and return the slots of the
+    /// taps whose receiver was dropped.
+    pub fn run_once(&mut self) -> Vec<usize> {
+        while let Ok(reader) = self.incoming.try_recv() {
+            self.readers.push(reader);
+        }
+        let mut closed = Vec::new();
+        self.readers.retain_mut(|reader| {
+            let open = reader.pump();
+            if !open {
+                closed.push(reader.slot());
+            }
+            open
+        });
+        closed
+    }
+
+    /// Number of open taps.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.readers.len()
+    }
+
+    /// Whether no tap is open.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.readers.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crossbeam_channel::bounded;
+
+    use super::*;
+    use crate::config::MIX_CHANNELS;
+    use crate::rt::tap::tap_ring;
+
+    fn block(value: f32) -> Vec<f32> {
+        vec![value; BLOCK_FRAMES * MIX_CHANNELS]
+    }
+
+    fn decode(frame: &CapturedAudioFrame) -> Vec<f32> {
+        frame
+            .frame
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect()
+    }
+
+    #[test]
+    fn blocks_become_frames_and_overflows_become_silence() {
+        let counters = Arc::new(TapCounters::default());
+        let (mut writer, ring) = tap_ring(
+            TapId::Master,
+            MIX_CHANNELS,
+            BLOCK_FRAMES,
+            2,
+            Arc::clone(&counters),
+        );
+        let (tx, rx) = bounded(16);
+        let (pump_tx, pump_rx) = bounded(1);
+        pump_tx
+            .send(TapReader::new(
+                TapId::Master,
+                0,
+                ChannelLayout::Stereo,
+                ring,
+                tx,
+                Arc::clone(&counters),
+            ))
+            .unwrap();
+        let mut pump = TapPump::new(pump_rx);
+
+        writer.write(0, &block(0.5));
+        writer.write(480, &block(0.25));
+        // The ring holds two blocks: the third overflows.
+        writer.write(960, &block(0.125));
+        assert_eq!(pump.run_once(), Vec::<usize>::new());
+        writer.write(1440, &block(1.0));
+        assert_eq!(pump.run_once(), Vec::<usize>::new());
+
+        let frames: Vec<_> = rx.try_iter().collect();
+        let pts: Vec<i64> = frames.iter().map(|f| f.frame.pts.ticks).collect();
+        assert_eq!(pts, vec![0, 480, 960, 1440]);
+        assert_eq!(decode(&frames[0]), vec![0.5; BLOCK_FRAMES * MIX_CHANNELS]);
+        assert_eq!(decode(&frames[2]), vec![0.0; BLOCK_FRAMES * MIX_CHANNELS]);
+        assert_eq!(frames[3].dropped_since_last, 1);
+        assert_eq!(frames[0].frame.sample_rate, 48_000);
+        assert_eq!(frames[0].frame.samples_per_channel, 480);
+        assert_eq!(crate::metrics::read(&counters.overflow_blocks), 1);
+        assert_eq!(crate::metrics::read(&counters.filled_blocks), 1);
+        assert_eq!(crate::metrics::read(&counters.frames_delivered), 4);
+    }
+
+    #[test]
+    fn a_full_channel_holds_frames_back_and_a_dropped_receiver_closes_the_tap() {
+        let counters = Arc::new(TapCounters::default());
+        let (mut writer, ring) = tap_ring(
+            TapId::Master,
+            MIX_CHANNELS,
+            BLOCK_FRAMES,
+            64,
+            Arc::clone(&counters),
+        );
+        let (tx, rx) = bounded(1);
+        let (pump_tx, pump_rx) = bounded(1);
+        pump_tx
+            .send(TapReader::new(
+                TapId::Master,
+                3,
+                ChannelLayout::Stereo,
+                ring,
+                tx,
+                Arc::clone(&counters),
+            ))
+            .unwrap();
+        let mut pump = TapPump::new(pump_rx);
+        for k in 0..10 {
+            writer.write(k * 480, &block(0.1));
+        }
+        pump.run_once();
+        let mut seen = Vec::new();
+        for _ in 0..20 {
+            while let Ok(frame) = rx.try_recv() {
+                seen.push(frame.frame.pts.ticks);
+            }
+            pump.run_once();
+        }
+        assert_eq!(seen, (0..10).map(|k| k * 480).collect::<Vec<_>>());
+        drop(rx);
+        writer.write(4800, &block(0.1));
+        assert_eq!(pump.run_once(), vec![3]);
+        assert!(pump.is_empty());
+    }
+}

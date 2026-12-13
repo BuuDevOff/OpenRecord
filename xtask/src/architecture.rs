@@ -40,6 +40,8 @@ const CRATE_LAYERS: &[(&str, Layer)] = &[
     ("openrecord-gpu", Layer::GpuInterop),
     ("openrecord-application", Layer::Application),
     ("openrecord-audio", Layer::Adapter),
+    ("openrecord-audio-codecs", Layer::Adapter),
+    ("openrecord-audio-devices", Layer::Adapter),
     ("openrecord-capture", Layer::Adapter),
     ("openrecord-compositor", Layer::Adapter),
     ("openrecord-encoding", Layer::Adapter),

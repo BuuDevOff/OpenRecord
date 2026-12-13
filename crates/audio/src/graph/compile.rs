@@ -1,0 +1,601 @@
+//! Compile a graph plan into a [`CompiledGraph`] (control thread,
+//! ADR-0021).
+//!
+//! The compiler remembers the previous graph to decide, for every node
+//! and connection, whether it is *the same* one:
+//!
+//! - a node is the same if its key, its operation kind and its channel
+//!   counts are; it keeps its fader (and balance) slot;
+//! - a connection is the same if its two nodes, its tap point, its
+//!   channel counts and its channel routes are; it keeps its gain slot.
+//!
+//! New slots start at their target for nodes and at 0 for connections
+//! (they ramp in). A connection that disappears while both its nodes
+//! remain with the same channel counts stays one more graph as a ghost
+//! ramping to 0.
+//!
+//! When nothing but gains, mutes and balances changed, no graph is built:
+//! the targets are written to the [`ParamBank`] and the running graph
+//! ramps to them at the next block.
+//!
+//! Slots (parameter and meter) are reused only once the mixer runs a
+//! graph that no longer refers to them: a slot released by generation
+//! `g` becomes free when the applied generation reaches `g`.
+
+use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
+
+use openrecord_application::ports::audio_engine::{
+    AudioEngineError, ConnectionPlan, GraphPlan, MeterTarget, NodeKey, NodeKind, NodePlan,
+    SourceKey,
+};
+use openrecord_domain::audio_routing::{BusKind, TapPoint};
+
+use super::compiled::{CompiledGraph, ConnRt, NodeOp, NodeRt, RouteRt, NO_SOURCE};
+use super::convert::{default_routes, Route};
+use crate::config::BLOCK_FRAMES;
+use crate::meters::MeterBank;
+use crate::rt::params::ParamBank;
+
+/// Free slots, and slots waiting for the mixer to drop the last graph
+/// that used them.
+#[derive(Debug)]
+struct GatedSlots {
+    free: Vec<u32>,
+    pending: Vec<(u64, u32)>,
+}
+
+impl GatedSlots {
+    fn new(capacity: usize) -> Self {
+        Self {
+            free: (0..u32::try_from(capacity).unwrap_or(u32::MAX))
+                .rev()
+                .collect(),
+            pending: Vec::new(),
+        }
+    }
+
+    fn reclaim(&mut self, applied: u64) {
+        let mut i = 0;
+        while i < self.pending.len() {
+            if self.pending[i].0 <= applied {
+                let (_, slot) = self.pending.swap_remove(i);
+                self.free.push(slot);
+            } else {
+                i += 1;
+            }
+        }
+    }
+
+    fn alloc(&mut self) -> Option<u32> {
+        self.free.pop()
+    }
+
+    fn release(&mut self, slot: u32, generation: u64) {
+        self.pending.push((generation, slot));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum OpKind {
+    Input,
+    Fader,
+    Balance,
+    Map,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct NodeIdent {
+    key: NodeKey,
+    op: OpKind,
+    in_channels: u8,
+    out_channels: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct NodeSlots {
+    fader: u32,
+    aux: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct ConnIdent {
+    from: NodeKey,
+    to: NodeKey,
+    tap: TapPoint,
+    from_channels: u8,
+    to_channels: u8,
+    /// `(output, input, gain bits)`.
+    routes: Vec<(u8, u8, u32)>,
+}
+
+/// Nodes, connections and routes of a graph, as compared between two
+/// plans.
+type Structure = (Vec<NodeRt>, Vec<ConnRt>, Vec<RouteRt>);
+
+/// What a plan compiled to.
+#[derive(Debug)]
+pub enum Compiled {
+    /// Only targets changed; they are already written.
+    Parameters,
+    /// A new graph to swap in.
+    Graph(Box<CompiledGraph>),
+}
+
+/// Everything the previous graph held.
+#[derive(Debug, Default)]
+struct Previous {
+    nodes: HashMap<NodeIdent, NodeSlots>,
+    connections: HashMap<ConnIdent, u32>,
+    ghosts: HashMap<ConnIdent, u32>,
+    meters: HashMap<(MeterTarget, u8), u32>,
+    structure: Option<Structure>,
+}
+
+/// The graph compiler of one engine.
+#[derive(Debug)]
+pub struct GraphCompiler {
+    params: Arc<ParamBank>,
+    meters: Arc<MeterBank>,
+    param_slots: GatedSlots,
+    meter_slots: GatedSlots,
+    generation: u64,
+    previous: Previous,
+    parameter_updates: u64,
+}
+
+fn channels(layout: openrecord_media_core::ChannelLayout) -> u8 {
+    layout.channel_count()
+}
+
+fn op_kind(kind: &NodeKind) -> OpKind {
+    match kind {
+        NodeKind::Input => OpKind::Input,
+        NodeKind::Balance(_) => OpKind::Balance,
+        NodeKind::ChannelMap { .. } => OpKind::Map,
+        _ => OpKind::Fader,
+    }
+}
+
+fn meter_target(node: &NodePlan) -> Option<MeterTarget> {
+    match (node.key, &node.kind) {
+        (NodeKey::Input(key), _) => Some(MeterTarget::Source(key)),
+        (NodeKey::Bus(_), NodeKind::Bus(BusKind::Master)) => Some(MeterTarget::Master),
+        (NodeKey::Bus(id), _) => Some(MeterTarget::Bus(id)),
+        (NodeKey::Track(id), _) => Some(MeterTarget::Track(id)),
+        (NodeKey::Destination(id), _) => Some(MeterTarget::Destination(id)),
+        (NodeKey::Processor(_), _) => None,
+    }
+}
+
+fn target(gain: f32, muted: bool) -> f32 {
+    if muted {
+        0.0
+    } else {
+        gain
+    }
+}
+
+fn routes_of(connection: &ConnectionPlan, from: u8, to: u8) -> Vec<(u8, u8, u32)> {
+    let routes: Vec<Route> = match &connection.map {
+        Some(map) => map.iter().map(|r| (r.to, r.from, r.gain)).collect(),
+        None => default_routes(usize::from(from), usize::from(to)),
+    };
+    routes
+        .into_iter()
+        .map(|(output, input, gain)| (output, input, gain.to_bits()))
+        .collect()
+}
+
+/// Work in progress of one compilation; dropped (and its slots given
+/// back) if the compilation fails.
+struct Build {
+    nodes: HashMap<NodeIdent, NodeSlots>,
+    connections: HashMap<ConnIdent, u32>,
+    ghosts: HashMap<ConnIdent, u32>,
+    meters: HashMap<(MeterTarget, u8), u32>,
+    new_meters: Vec<(u32, MeterTarget, u8)>,
+    fresh: Vec<(u32, f32)>,
+    targets: Vec<(u32, f32)>,
+    allocated: Vec<u32>,
+}
+
+impl GraphCompiler {
+    /// A compiler writing to `params` and `meters`.
+    #[must_use]
+    pub fn new(params: Arc<ParamBank>, meters: Arc<MeterBank>) -> Self {
+        Self {
+            param_slots: GatedSlots::new(params.capacity()),
+            meter_slots: GatedSlots::new(meters.capacity()),
+            params,
+            meters,
+            generation: 0,
+            previous: Previous::default(),
+            parameter_updates: 0,
+        }
+    }
+
+    /// Generation of the last graph built.
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Plans applied without a new graph.
+    #[must_use]
+    pub fn parameter_updates(&self) -> u64 {
+        self.parameter_updates
+    }
+
+    fn alloc(&mut self, build: &mut Build) -> Result<u32, AudioEngineError> {
+        let slot = self.param_slots.alloc().ok_or_else(|| {
+            AudioEngineError::InvalidPlan(
+                "no free gain slot: the mixer has not applied the previous graphs yet".into(),
+            )
+        })?;
+        build.allocated.push(slot);
+        Ok(slot)
+    }
+
+    /// Compile `plan`, whose nodes in `order` are topologically sorted
+    /// ([`GraphPlan::validate`]). `source_slot` gives the processor slot
+    /// of a source key. `applied` is the generation the mixer runs.
+    pub fn compile(
+        &mut self,
+        plan: &GraphPlan,
+        order: &[usize],
+        source_slot: &dyn Fn(SourceKey) -> Option<usize>,
+        applied: u64,
+    ) -> Result<Compiled, AudioEngineError> {
+        self.param_slots.reclaim(applied);
+        self.meter_slots.reclaim(applied);
+        let mut build = Build {
+            nodes: HashMap::new(),
+            connections: HashMap::new(),
+            ghosts: HashMap::new(),
+            meters: HashMap::new(),
+            new_meters: Vec::new(),
+            fresh: Vec::new(),
+            targets: Vec::new(),
+            allocated: Vec::new(),
+        };
+        let order = self
+            .order_with_ghosts(plan)
+            .unwrap_or_else(|| order.to_vec());
+        match self.build(plan, &order, source_slot, &mut build) {
+            Ok(compiled) => Ok(self.commit(build, compiled)),
+            Err(error) => {
+                self.param_slots.free.extend(build.allocated);
+                for (slot, _, _) in build.new_meters {
+                    self.meter_slots.free.push(slot);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    /// A render order where, besides every connection of `plan`, each
+    /// connection of the previous graph between two nodes that remain
+    /// goes from an earlier to a later node, so it can ramp out as a
+    /// ghost. `None` if those extra edges would make a loop (the plan
+    /// alone has none): such a connection is then cut instead.
+    fn order_with_ghosts(&self, plan: &GraphPlan) -> Option<Vec<usize>> {
+        let index: HashMap<NodeKey, usize> = plan
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.key, i))
+            .collect();
+        let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let plan_edges = plan.connections.iter().map(|c| (c.from, c.to));
+        let ghost_edges = self.previous.connections.keys().map(|c| (c.from, c.to));
+        for (from, to) in plan_edges.chain(ghost_edges) {
+            if let (Some(&from), Some(&to)) = (index.get(&from), index.get(&to)) {
+                edges.insert((from, to));
+            }
+        }
+        let mut indegree = vec![0_usize; plan.nodes.len()];
+        let mut outgoing = vec![Vec::new(); plan.nodes.len()];
+        for &(from, to) in &edges {
+            indegree[to] += 1;
+            outgoing[from].push(to);
+        }
+        let mut ready: BTreeSet<usize> = (0..plan.nodes.len())
+            .filter(|&n| indegree[n] == 0)
+            .collect();
+        let mut order = Vec::with_capacity(plan.nodes.len());
+        while let Some(node) = ready.pop_first() {
+            order.push(node);
+            for &next in &outgoing[node] {
+                indegree[next] -= 1;
+                if indegree[next] == 0 {
+                    ready.insert(next);
+                }
+            }
+        }
+        (order.len() == plan.nodes.len()).then_some(order)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn build(
+        &mut self,
+        plan: &GraphPlan,
+        order: &[usize],
+        source_slot: &dyn Fn(SourceKey) -> Option<usize>,
+        build: &mut Build,
+    ) -> Result<Structure, AudioEngineError> {
+        let mut incoming: HashMap<NodeKey, Vec<&ConnectionPlan>> = HashMap::new();
+        for connection in &plan.connections {
+            incoming.entry(connection.to).or_default().push(connection);
+        }
+        let mut position: HashMap<NodeKey, usize> = HashMap::with_capacity(order.len());
+        let mut nodes: Vec<NodeRt> = Vec::with_capacity(order.len());
+        let mut connections: Vec<ConnRt> = Vec::new();
+        let mut routes: Vec<RouteRt> = Vec::new();
+        let mut offset = 0_usize;
+
+        for &index in order {
+            let node = &plan.nodes[index];
+            let own = NodeIdent {
+                key: node.key,
+                op: op_kind(&node.kind),
+                in_channels: channels(node.layout),
+                out_channels: channels(node.output_layout()),
+            };
+            let fader_target = target(node.gain, node.muted);
+            let slots = if let Some(slots) = self.previous.nodes.get(&own) {
+                *slots
+            } else {
+                let fader = self.alloc(build)?;
+                build.fresh.push((fader, fader_target));
+                let aux = if let NodeKind::Balance(balance) = node.kind {
+                    let aux = self.alloc(build)?;
+                    build.fresh.push((aux, balance));
+                    Some(aux)
+                } else {
+                    None
+                };
+                NodeSlots { fader, aux }
+            };
+            build.nodes.insert(own, slots);
+            build.targets.push((slots.fader, fader_target));
+
+            let meter = match meter_target(node) {
+                Some(target) => {
+                    let key = (target, own.out_channels);
+                    let slot = if let Some(&slot) = self.previous.meters.get(&key) {
+                        slot
+                    } else {
+                        let slot = self.meter_slots.alloc().ok_or_else(|| {
+                            AudioEngineError::InvalidPlan("no free meter slot".into())
+                        })?;
+                        build.new_meters.push((slot, target, own.out_channels));
+                        slot
+                    };
+                    build.meters.insert(key, slot);
+                    Some(slot)
+                }
+                None => None,
+            };
+
+            let op = match &node.kind {
+                NodeKind::Input => {
+                    let key = match node.key {
+                        NodeKey::Input(key) => key,
+                        _ => SourceKey(u64::MAX),
+                    };
+                    NodeOp::Input {
+                        slot: source_slot(key).unwrap_or(NO_SOURCE),
+                        key,
+                    }
+                }
+                NodeKind::Balance(balance) => {
+                    let aux = slots.aux.unwrap_or(u32::MAX);
+                    build.targets.push((aux, *balance));
+                    NodeOp::Balance { aux }
+                }
+                NodeKind::ChannelMap { routes: map, .. } => {
+                    let start = u32::try_from(routes.len()).unwrap_or(u32::MAX);
+                    routes.extend(map.iter().map(|r| RouteRt {
+                        output: r.to,
+                        input: r.from,
+                        gain: r.gain,
+                    }));
+                    let end = u32::try_from(routes.len()).unwrap_or(u32::MAX);
+                    NodeOp::Map {
+                        routes: (start, end),
+                    }
+                }
+                _ => NodeOp::Fader,
+            };
+
+            let pre = offset;
+            let post = pre + usize::from(own.in_channels) * BLOCK_FRAMES;
+            offset = post + usize::from(own.out_channels) * BLOCK_FRAMES;
+
+            let first = connections.len();
+            for connection in incoming.get(&node.key).into_iter().flatten() {
+                let from = &nodes[position[&connection.from]];
+                let (source, from_channels) = match connection.tap {
+                    TapPoint::PreFader => (from.pre, from.in_channels),
+                    TapPoint::PostFader => (from.post, from.out_channels),
+                };
+                let ident = ConnIdent {
+                    from: connection.from,
+                    to: node.key,
+                    tap: connection.tap,
+                    from_channels,
+                    to_channels: own.in_channels,
+                    routes: routes_of(connection, from_channels, own.in_channels),
+                };
+                let gain = target(connection.gain, connection.muted);
+                let slot = if let Some(&slot) = self
+                    .previous
+                    .connections
+                    .get(&ident)
+                    .or_else(|| self.previous.ghosts.get(&ident))
+                {
+                    slot
+                } else {
+                    let slot = self.alloc(build)?;
+                    build.fresh.push((slot, 0.0));
+                    slot
+                };
+                build.targets.push((slot, gain));
+                push_connection(&mut connections, &mut routes, &ident, source, slot, false);
+                build.connections.insert(ident, slot);
+            }
+            // Ghosts: connections of the previous graph into this node
+            // that are gone while their source node remains alike, in a
+            // fixed order so renders are reproducible.
+            let mut ghosts: Vec<(&ConnIdent, u32)> = self
+                .previous
+                .connections
+                .iter()
+                .filter(|(ident, _)| {
+                    ident.to == node.key
+                        && ident.to_channels == own.in_channels
+                        && !build.connections.contains_key(*ident)
+                })
+                .map(|(ident, &slot)| (ident, slot))
+                .collect();
+            ghosts.sort_by_key(|(ident, _)| (ident.from, ident.tap));
+            for (ident, slot) in ghosts {
+                let Some(&from_index) = position.get(&ident.from) else {
+                    continue;
+                };
+                let from = &nodes[from_index];
+                let (source, from_channels) = match ident.tap {
+                    TapPoint::PreFader => (from.pre, from.in_channels),
+                    TapPoint::PostFader => (from.post, from.out_channels),
+                };
+                if from_channels != ident.from_channels {
+                    continue;
+                }
+                push_connection(&mut connections, &mut routes, ident, source, slot, true);
+                build.ghosts.insert(ident.clone(), slot);
+            }
+            let last = connections.len();
+
+            position.insert(node.key, nodes.len());
+            nodes.push(NodeRt {
+                key: node.key,
+                op,
+                in_channels: own.in_channels,
+                out_channels: own.out_channels,
+                pre: offset_u32(pre)?,
+                post: offset_u32(post)?,
+                fader: slots.fader,
+                meter,
+                connections: (offset_u32(first)?, offset_u32(last)?),
+                master: node.kind == NodeKind::Bus(BusKind::Master),
+            });
+        }
+        Ok((nodes, connections, routes))
+    }
+
+    fn commit(&mut self, mut build: Build, (nodes, connections, routes): Structure) -> Compiled {
+        // Targets of kept slots move now: the running graph ramps to them
+        // at its next block, before the new graph (if any) is swapped in.
+        for &(slot, value) in &build.targets {
+            self.params.set(slot, value);
+        }
+        let unchanged = build.fresh.is_empty()
+            && build.ghosts.is_empty()
+            && build.new_meters.is_empty()
+            && self.previous.ghosts.is_empty()
+            && self
+                .previous
+                .structure
+                .as_ref()
+                .is_some_and(|(n, c, r)| *n == nodes && *c == connections && *r == routes);
+        if unchanged {
+            self.parameter_updates += 1;
+            return Compiled::Parameters;
+        }
+        self.generation += 1;
+        let generation = self.generation;
+
+        // Release what the new graph no longer refers to.
+        let mut used: Vec<u32> = build
+            .nodes
+            .values()
+            .flat_map(|s| std::iter::once(s.fader).chain(s.aux))
+            .chain(build.connections.values().copied())
+            .chain(build.ghosts.values().copied())
+            .collect();
+        used.sort_unstable();
+        let previous: Vec<u32> = self
+            .previous
+            .nodes
+            .values()
+            .flat_map(|s| std::iter::once(s.fader).chain(s.aux))
+            .chain(self.previous.connections.values().copied())
+            .chain(self.previous.ghosts.values().copied())
+            .collect();
+        for slot in previous {
+            if used.binary_search(&slot).is_err() {
+                self.param_slots.release(slot, generation);
+            }
+        }
+        let kept_meters: Vec<u32> = build.meters.values().copied().collect();
+        for &slot in self.previous.meters.values() {
+            if !kept_meters.contains(&slot) {
+                self.meters.deactivate(slot as usize);
+                self.meter_slots.release(slot, generation);
+            }
+        }
+        for &(slot, target, channels) in &build.new_meters {
+            self.meters
+                .activate(slot as usize, target, usize::from(channels));
+        }
+
+        let arena_len = nodes.last().map_or(0, |n| {
+            n.post as usize + usize::from(n.out_channels) * BLOCK_FRAMES
+        });
+        let graph = CompiledGraph::new(
+            generation,
+            nodes.clone(),
+            connections.clone(),
+            routes.clone(),
+            std::mem::take(&mut build.fresh),
+            arena_len,
+        );
+        self.previous = Previous {
+            nodes: build.nodes,
+            connections: build.connections,
+            ghosts: build.ghosts,
+            meters: build.meters,
+            structure: Some((nodes, connections, routes)),
+        };
+        Compiled::Graph(Box::new(graph))
+    }
+}
+
+fn offset_u32(value: usize) -> Result<u32, AudioEngineError> {
+    u32::try_from(value).map_err(|_| AudioEngineError::InvalidPlan("graph too large".into()))
+}
+
+fn push_connection(
+    connections: &mut Vec<ConnRt>,
+    routes: &mut Vec<RouteRt>,
+    ident: &ConnIdent,
+    source: u32,
+    slot: u32,
+    ghost: bool,
+) {
+    let start = u32::try_from(routes.len()).unwrap_or(u32::MAX);
+    routes.extend(ident.routes.iter().map(|&(output, input, bits)| RouteRt {
+        output,
+        input,
+        gain: f32::from_bits(bits),
+    }));
+    let end = u32::try_from(routes.len()).unwrap_or(u32::MAX);
+    connections.push(ConnRt {
+        source,
+        source_channels: ident.from_channels,
+        slot,
+        routes: (start, end),
+        ghost,
+    });
+}

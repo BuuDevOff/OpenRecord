@@ -15,7 +15,13 @@ clock, encode loop, cancellation),
 [ADR-0013](../adr/0013-durable-checkpoints-and-recovery-journal.md)
 (syncs and the recovery journal),
 [ADR-0017](../adr/0017-gpu-texture-interop.md) (shared Direct3D 11
-device, context guard, texture pools).
+device, context guard, texture pools),
+[ADR-0019](../adr/0019-real-time-audio-engine-and-threading.md)
+(audio engine and its real-time threads),
+[ADR-0021](../adr/0021-audio-routing-model-and-graph-engine.md)
+(routing graph compiled off the mixer thread),
+[ADR-0022](../adr/0022-multitrack-audio-encoding-and-output.md)
+(audio encoders, the audio gate, multitrack muxing).
 
 ## Threads
 
@@ -26,11 +32,16 @@ device, context guard, texture pools).
 | Recording canvas | `services::canvas_loop` | 1 per recording | implemented |
 | Compositor | compositor adapter (`CpuConverter`, or `D3d11Compositor` on Windows), called by the recording canvas as its `FrameConverter` | none of its own: runs on each canvas thread; a thread ticking all canvases is planned | `D3d11Compositor` converts GPU captures for NVENC in live 1080p60 recordings (`gpu_recording_live`); the desktop app does not select it yet; scenes (`compose`) are not wired into the canvas |
 | Encoder | `services::encode_loop` | 1 per encoder session | implemented |
-| Output fan-out | application service | 1 per encoded stream | planned |
-| Muxer / recorder | `services::mux_loop` driving a muxing adapter; also syncs checkpoints and writes the recovery journal | 1 per recording output | implemented |
+| Audio encoder | `services::audio_encode_hub` running `services::encode_loop` (`openrecord-audio-encode-<source>`) | 1 per shared audio stream (per recorded track today) | implemented |
+| Output fan-out | `services::audio_encode_hub` (`openrecord-audio-fanout-<source>`) for audio | 1 per encoded audio stream | implemented for audio; video planned |
+| Audio gate | `services::recording_audio` (`openrecord-audio-gate`): reads every recorded track's tap and trims it to the video's first and last frame | 1 per recording with audio | implemented |
+| Muxer / recorder | `services::mux_loop` driving a muxing adapter, or `services::multitrack_mux` when the recording has audio tracks; also syncs checkpoints and writes the recovery journal | 1 per recording output | implemented |
 | Network destination | streaming adapter | 1 per destination | planned |
-| Audio device callback | the OS (WASAPI, CoreAudio, PipeWire) | 1 per device | planned |
-| Audio mixer | audio adapter | 1 | planned |
+| Audio device thread | `openrecord-audio-devices` (WASAPI: `openrecord-wasapi-loopback` / `-capture`, MMCSS "Pro Audio"), owning the stream's COM objects | 1 per open stream | implemented on Windows; CoreAudio and PipeWire planned |
+| Audio device notifications | `openrecord-audio-devices` (`openrecord-audio-notify`, owns the registered `IMMNotificationClient`) | 1 per subscription | implemented on Windows |
+| Audio mixer | `openrecord-audio` (`openrecord-audio-mixer`, MMCSS "Pro Audio"), one 480-frame block per 10 ms deadline | 1 per engine | implemented |
+| Audio control | `openrecord-audio` (`openrecord-audio-control`): device events, (re)opening streams, plans, routing graph compilation, retired objects, logs | 1 per engine | implemented |
+| Audio tap pump | `openrecord-audio` (`openrecord-audio-taps`): tap rings → `CapturedAudioFrame` channels | 1 per engine | implemented |
 | Background I/O | storage and recovery adapters | small pool | planned |
 
 ## Channels between stages
@@ -42,14 +53,29 @@ device, context guard, texture pools).
 | Direct3D 11 compositor → its NV12 output pool | `TexturePool` per compositor | 9 textures kept, at most 16 alive | rendering fails with `CompositorError::Unsupported` and the recording stops; the canvas never waits on the pool | implemented (Windows) |
 | Canvas → encoder | bounded | 4 | new frames: the canvas **blocks**, waking on cancellation; repeats: `try_send`, skipped and counted | implemented |
 | Capture → orchestration (events) | bounded per session | 8 | event discarded (best effort) | implemented |
-| Encoder → fan-out | bounded | set by the caller | encoder **blocks**, waking on cancellation; packets are never dropped | implemented |
-| Fan-out → destination | bounded per destination | per destination | drop until the next keyframe for that destination only | planned |
-| Fan-out → recorder | bounded | sized for the disk | block, then fail the recording with an explicit error | planned |
-| Audio callback → mixer | lock-free single-producer ring | fixed at device open | count an underrun or overrun, never block | planned |
+| Encoder → fan-out | bounded | set by the caller (16 in the audio hub) | encoder **blocks**, waking on cancellation; packets are never dropped | implemented |
+| Fan-out → destination | bounded per destination | per destination | video: drop until the next keyframe for that destination only (planned); audio (`Delivery::Lossy`): the packet is dropped for that subscriber only and counted | audio implemented, video planned |
+| Fan-out → recorder | bounded per subscriber | `AudioRecordingPlan::packet_queue_capacity` (64) for audio | audio (`Delivery::Reliable`): the fan-out **blocks** until there is room; if the recorder goes away the send fails and the subscriber is removed. Failing the recording after a timeout is still planned | implemented for audio |
+| Video encode thread → audio gate (timeline) | three atomics (origin, progress, end) and a one-slot wake channel | 1 wake-up | `try_send`: a pending wake-up already covers the news; the video thread never waits | implemented |
+| Tap pump → audio gate | the tap's channel (row above) | `TapConfig::queue_blocks` | as the tap pump row | implemented |
+| Audio gate (hold) | per-track `VecDeque` inside the gate, audio waiting for the video | `hold_blocks` (1000 blocks, 10 s) | before the first video frame the oldest block is dropped; after it the oldest block is forwarded ahead of the video; both counted | implemented |
+| Audio gate → audio encoder | bounded `crossbeam_channel` per track | `encoder_queue_blocks` (50 blocks) | gate **blocks**, waking on cancellation | implemented |
+| Track queues → multitrack mux loop | one bounded queue per track (video: `packet_queue_capacity`; audio: the fan-out queue above) | as each row | the mux loop selects over all of them and writes whichever is ready | implemented |
+| Audio device thread → mixer | `rtrb` sample ring + mark ring per source | the larger of 1 s and four device buffers; one mark per 32 frames + 16 | the whole packet is dropped and counted as an overrun; never blocks | implemented |
+| Control → mixer (commands) | `rtrb` ring | 256, at most 16 applied per block, at most one graph swap per block | control retries on its next tick | implemented |
+| Control → mixer (gain targets) | `ParamBank`: one atomic `f32` per fader, connection gain and balance (27,648 slots, preallocated) | fixed | cannot fill; a slot is reused only after the mixer applied the graph that released it | implemented |
+| Mixer → control (retired objects) | `rtrb` ring | 256, then a 64-slot preallocated store | leaked and counted; the mixer never frees | implemented |
+| Mixer → tap pump | `rtrb` ring per tap | 200 blocks (2 s) | block replaced by silence downstream and reported in `dropped_since_last` | implemented |
+| Tap pump → consumer | bounded `crossbeam_channel` | `TapConfig::queue_blocks` (50 by default) | the pump holds the frame and stops reading the ring; never drops | implemented |
+| Device backend → control (events) | bounded `crossbeam_channel` | 64 | event dropped and a "missed" flag set; control rescans the defaults | implemented |
+| Control → tap pump (tap registrations) | bounded `crossbeam_channel` | `max_taps` (16 by default) | cannot fill: a tap slot is freed only after the pump has received its registration | implemented |
 
 Backpressure therefore always ends at a place where dropping is safe:
-raw frames at the capture queue, or whole GOPs for one slow network
-destination. Encoded packets bound for a recording are never dropped.
+raw frames at the capture queue, or whole GOPs (audio: single packets)
+for one slow network destination. Encoded packets bound for a recording
+are never dropped. Audio for a recording that cannot move on ends in
+the tap ring, where the engine replaces it with silence and reports it
+(ADR-0019).
 The canvas also discards raw frames by policy, never because of a full
 queue: a frame superseded by a newer one in the same slot, a frame whose
 slot was already presented, and repeats it cannot place. The recording
@@ -108,11 +134,42 @@ report counts each case.
 - Reuse one scratch buffer for drained packets; no per-frame allocation
   in the loop itself (backends may still allocate internally).
 
-**Audio device callbacks (real time)**
+**Audio device threads and the mixer (real time)**
 
-- No allocation, no locks, no blocking I/O, no logging, no syscalls that
-  can block.
-- Exchange data only through pre-allocated lock-free buffers.
+- No allocation or freeing, no locks, no blocking I/O, no logging, no
+  syscalls that can block. The only waits are the device thread's wait
+  on its buffer event (with a stop event and a 200 ms timeout) and the
+  mixer's sleep to its next deadline.
+- Exchange data only through preallocated wait-free single-producer
+  single-consumer rings (`rtrb`) and relaxed atomics (counters, meters).
+- Everything the mixer uses is built by the control thread and handed
+  over as a command; whatever it replaces goes back to the control
+  thread to be dropped. The routing graph is validated and compiled on
+  the control thread (ADR-0021); an invalid plan is refused there and
+  never reaches the mixer, which swaps a compiled graph in at a block
+  boundary and ramps gains over one block.
+- Code under `crates/audio/src/rt/` and the render path of
+  `crates/audio/src/graph/compiled.rs` follow these rules;
+  `crates/audio/tests/no_alloc.rs` and the live loopback test fail if
+  the real-time threads allocate or free after warm-up.
+- Timestamps come from the device (QPC capture time mapped to the media
+  clock), never from when the thread ran.
+
+**Audio gate (ADR-0022)**
+
+- Selects over every track's tap, the video timeline's wake channel and
+  the cancellation token; its only other wait is the send to a track's
+  encoder, which also selects on the token.
+- Never forwards audio past what the video has been fed, unless the hold
+  is full; cuts at the first and last frame to the sample.
+- After the video's end, waits at most `end_grace` (2 s) for the audio
+  to reach it, then closes the tracks.
+
+**Audio control, tap pump and notification threads**
+
+- Normal priority; may allocate, log and block on their own bounded
+  channels, but never wait on a real-time thread.
+- Every COM object stays on the thread that created it.
 
 **UI thread**
 
@@ -195,11 +252,15 @@ Graceful stop, in order:
 2. The canvas drains its queue, presents its pending frame (no trailing
    repeats) and exits with `InputClosed`, closing the encoder's queue.
 3. Encode loops drain the queue, flush the encoder, forward the tail and
-   exit with `InputClosed`.
-4. Muxers finalize their outputs, sync them unless the policy is
-   `Never`, and write the final journal record; fan-out (planned) will do
-   the same.
-5. Join every thread.
+   exit with `InputClosed`. The video encode loop's flush publishes the
+   end of the last frame.
+4. The audio gate forwards every track up to that end, cuts there and
+   closes the audio encoders' inputs; the audio encode loops flush and
+   their fan-out threads close the packet queues.
+5. Muxers finalize their outputs once every track's queue has closed,
+   sync them unless the policy is `Never`, and write the final journal
+   record.
+6. Join every thread.
 
 Abort: cancel every token, then join. Encoders are not flushed; the
 muxer still finishes and checkpoints what it holds, but writes no final

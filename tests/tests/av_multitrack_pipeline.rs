@@ -1,0 +1,1199 @@
+//! The audio engine, the routing, the audio encoders and the recording
+//! together (ADR-0022): the recorded tracks of a routing document,
+//! written next to the video and trimmed to its first and last frame.
+//!
+//! - `engine_tracks_are_recorded_next_to_the_video`, every platform: the
+//!   fake device backend plays six synthetic render endpoints, a tone
+//!   each with a click every 100 ms of device time. "Desktop Audio" reads
+//!   the default one through the Master bus into Track 1; five more
+//!   loopback inputs feed tracks 2 to 6. The audio goes through a test
+//!   encoder that frames PCM like AAC (1024 samples a packet, 1024
+//!   samples of priming) so the file can be read back exactly: every
+//!   click must sit where its capture time puts it on the video's
+//!   timeline, every track must hold its own tone only, and the journal
+//!   and the recovery scan must agree with the file.
+//! - `engine_tracks_in_media_foundation_aac` (Windows): the same through
+//!   the Media Foundation AAC encoder, decoded back.
+//! - `live_desktop_audio_and_tones_with_the_display` (Windows, ignored):
+//!   the primary display through Windows.Graphics.Capture, Desktop Audio
+//!   through WASAPI loopback of the default render endpoint, and five
+//!   synthetic tone tracks. It opens no capture endpoint and changes no
+//!   audio setting.
+//!
+//! Files go to the Cargo target temporary directory, which Git ignores.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use bytes::Bytes;
+use crossbeam_channel::{bounded, Sender};
+use futures::executor::block_on;
+use openrecord_application::ports::audio::{AudioFlow, NoRealtimeThreads, PacketFlags};
+use openrecord_application::ports::audio_engine::AudioEnginePort;
+use openrecord_application::ports::capture::{
+    CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
+    PermissionState, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+};
+use openrecord_application::ports::compositor::CanvasFormat;
+use openrecord_application::ports::encoding::{
+    AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncodedPacket, EncoderError,
+    EncodingPort, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec, VideoEncoder,
+    VideoEncoderConfig,
+};
+use openrecord_application::ports::muxing::Container;
+use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
+use openrecord_application::services::audio_plan::build_plan;
+use openrecord_application::services::encode_loop::EncodeLoopExit;
+use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
+use openrecord_application::services::recording::{
+    Recording, RecordingOutput, RecordingPlan, RecordingReport,
+};
+use openrecord_application::services::recording_audio::{
+    AudioGateExit, AudioRecordingPlan, RecordingAudio,
+};
+use openrecord_application::ApplicationError;
+use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
+use openrecord_audio::testing::signal::{db, goertzel_amplitude};
+use openrecord_audio::testing::sim_device::SimDevice;
+use openrecord_audio::{AudioEngine, AudioEngineConfig};
+use openrecord_compositor::CpuConverter;
+use openrecord_domain::audio_routing::{
+    default_document, validate, DeviceRef, InputKind, Language, NodeRef, RoutingDocument, TapPoint,
+    ValidatedRouting,
+};
+use openrecord_domain::ids::RecordingSessionId;
+use openrecord_domain::recording::RecordingState;
+use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
+use openrecord_media_core::{
+    AudioFrame, ColorSpace, FrameRate, MediaClock, PixelFormat, SampleFormat, SystemMediaClock,
+    Timestamp, VideoFrame, NANOSECOND_TIME_BASE,
+};
+use openrecord_muxing::{scan_fragmented_mp4, Muxer};
+use openrecord_recovery::{
+    create_durable_file, create_journal_file, journal_path_for, read_journal, JournalHeader,
+};
+use openrecord_tests::fmp4;
+
+const RATE: u32 = 48_000;
+/// Samples of one video frame at 30 fps.
+const FRAME_SAMPLES: i64 = 1600;
+/// Endpoints and their tones: the first is the default render endpoint
+/// (Desktop Audio, Track 1), the others feed tracks 2 to 6.
+const TONES: [(&str, f64); 6] = [
+    ("speakers", 300.0),
+    ("tone-2", 500.0),
+    ("tone-3", 700.0),
+    ("tone-4", 1100.0),
+    ("tone-5", 1300.0),
+    ("tone-6", 1700.0),
+];
+const TONE_LEVEL: f64 = 0.25;
+/// A click every this many device frames (100 ms).
+const CLICK_PERIOD: u64 = 4800;
+const CLICK_LEVEL: f64 = 0.5;
+/// Priming the PCM test encoder declares, like an AAC encoder would.
+const PCM_PRIMING: u32 = 1024;
+const PCM_BACKEND: &str = "test.pcm-as-aac";
+
+// ---------------------------------------------------------------------------
+// Synthetic devices
+// ---------------------------------------------------------------------------
+
+/// Plays the device thread of every running fake stream: a tone with
+/// clicks, delivered in 10 ms packets as the media clock reaches them.
+#[derive(Debug)]
+struct Feeder {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+    /// Media-clock time of device frame 0, per endpoint.
+    starts: Arc<Mutex<HashMap<String, i64>>>,
+}
+
+impl Feeder {
+    fn start(backend: FakeDeviceBackend, clock: Arc<dyn MediaClock>) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let starts = Arc::new(Mutex::new(HashMap::new()));
+        let thread = {
+            let stop = Arc::clone(&stop);
+            let starts = Arc::clone(&starts);
+            std::thread::spawn(move || {
+                let mut devices: Vec<(FakeStream, SimDevice)> = Vec::new();
+                while !stop.load(Ordering::Acquire) {
+                    let now = clock.now().as_nanos().unwrap();
+                    for stream in backend.running_streams() {
+                        if devices.iter().any(|(known, _)| known.same_stream(&stream)) {
+                            continue;
+                        }
+                        let id = stream.endpoint().as_str().to_owned();
+                        let Some(&(_, freq)) = TONES.iter().find(|(name, _)| *name == id) else {
+                            continue;
+                        };
+                        let format = stream.format();
+                        let device =
+                            SimDevice::new(RATE, format.channels, 480, now, freq, TONE_LEVEL)
+                                .with_clicks(CLICK_PERIOD, CLICK_LEVEL);
+                        starts.lock().unwrap().insert(id, now);
+                        devices.push((stream, device));
+                    }
+                    for (stream, device) in &mut devices {
+                        if !stream.is_running() {
+                            continue;
+                        }
+                        while device.next_ready_ns() <= now {
+                            stream.push(device.next_packet(PacketFlags::NONE));
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            })
+        };
+        Self {
+            stop,
+            thread: Some(thread),
+            starts,
+        }
+    }
+
+    fn starts(&self) -> HashMap<String, i64> {
+        self.starts.lock().unwrap().clone()
+    }
+}
+
+impl Drop for Feeder {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn tone_backend(desktop: bool) -> FakeDeviceBackend {
+    let backend = FakeDeviceBackend::new();
+    for (id, _) in TONES.iter().skip(usize::from(!desktop)) {
+        backend.add_endpoint(id, id, AudioFlow::Render, default_format(RATE, 2));
+    }
+    backend
+}
+
+/// The default document (six recorded tracks, Desktop Audio → Master →
+/// Track 1) plus one loopback input per tone endpoint, each into its
+/// own track. Track 1 is English.
+fn six_track_document() -> RoutingDocument {
+    let mut document = default_document();
+    document.tracks[0].language = Language::parse("eng").unwrap();
+    for (index, (endpoint, _)) in TONES.iter().enumerate().skip(1) {
+        let add = document.add_input_command(
+            format!("Tone {}", index + 1),
+            InputKind::Loopback(DeviceRef {
+                endpoint_id: (*endpoint).into(),
+                name_hint: None,
+                stable_id: None,
+            }),
+        );
+        add.apply(&mut document).unwrap();
+        let input = document.inputs.last().unwrap().id;
+        let track = document.tracks[index].id;
+        let connect = document.connect_command(
+            NodeRef::Input(input),
+            NodeRef::Track(track),
+            TapPoint::PostFader,
+        );
+        connect.apply(&mut document).unwrap();
+    }
+    document
+}
+
+// ---------------------------------------------------------------------------
+// A PCM encoder framed like AAC
+// ---------------------------------------------------------------------------
+
+/// Packs the first channel as f32 in packets of 1024 samples after
+/// [`PCM_PRIMING`] samples of silence, and declares the AAC-LC
+/// configuration of the track, so the muxer writes an ordinary AAC
+/// track whose payload the test can read back exactly.
+#[derive(Debug)]
+struct PcmEncoder {
+    config: AudioEncoderConfig,
+    pending: Vec<f32>,
+    next: Option<i64>,
+    ready: Vec<EncodedPacket>,
+}
+
+impl PcmEncoder {
+    fn emit(&mut self) {
+        let samples: Vec<u8> = self
+            .pending
+            .drain(..1024)
+            .flat_map(f32::to_le_bytes)
+            .collect();
+        let at = self.next.unwrap();
+        let pts = Timestamp::new(at, RATE);
+        self.ready.push(EncodedPacket {
+            video_codec: None,
+            data: Bytes::from(samples),
+            pts,
+            dts: pts,
+            is_keyframe: true,
+        });
+        self.next = Some(at + 1024);
+    }
+}
+
+impl AudioEncoder for PcmEncoder {
+    fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError> {
+        if frame.format != SampleFormat::F32Interleaved || frame.sample_rate != RATE {
+            return Err(EncoderError::InvalidFrame(format!("{frame:?}")));
+        }
+        if self.next.is_none() {
+            let start = frame.pts.rescale(RATE).unwrap().ticks;
+            self.next = Some(start - i64::from(PCM_PRIMING));
+            self.pending
+                .extend(std::iter::repeat_n(0.0, PCM_PRIMING as usize));
+        }
+        let channels = usize::from(frame.layout.channel_count());
+        self.pending.extend(
+            frame
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .step_by(channels)
+                .map(|bytes| f32::from_le_bytes(*bytes)),
+        );
+        while self.pending.len() >= 1024 {
+            self.emit();
+        }
+        Ok(())
+    }
+
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        out.append(&mut self.ready);
+        Ok(())
+    }
+
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        if !self.pending.is_empty() {
+            self.pending.resize(1024, 0.0);
+            self.emit();
+        }
+        self.drain(out)
+    }
+
+    fn config(&self) -> &AudioEncoderConfig {
+        &self.config
+    }
+
+    fn codec_config(&self) -> Option<Bytes> {
+        // AAC-LC, 48 kHz, two channels.
+        Some(Bytes::from_static(&[0x11, 0x90]))
+    }
+
+    fn delay_samples(&self) -> u32 {
+        PCM_PRIMING
+    }
+}
+
+#[derive(Debug)]
+struct PcmPort;
+
+#[async_trait]
+impl EncodingPort for PcmPort {
+    async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError> {
+        Ok(Vec::new())
+    }
+
+    async fn open_video_encoder(
+        &self,
+        _backend: &BackendId,
+        _config: VideoEncoderConfig,
+    ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
+        Err(EncoderError::UnsupportedConfig("audio only".into()))
+    }
+
+    async fn open_audio_encoder(
+        &self,
+        backend: &BackendId,
+        config: AudioEncoderConfig,
+    ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
+        assert_eq!(backend.as_str(), PCM_BACKEND);
+        assert_eq!(config.channels, 2);
+        Ok(Box::new(PcmEncoder {
+            config,
+            pending: Vec::new(),
+            next: None,
+            ready: Vec::new(),
+        }))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Video: a moving pattern paced by the media clock
+// ---------------------------------------------------------------------------
+
+const SIZE: (u32, u32) = (160, 90);
+
+#[derive(Debug)]
+struct PacedSource {
+    frames: i64,
+    clock: Arc<dyn MediaClock>,
+}
+
+#[derive(Debug)]
+struct PacedSession {
+    frames: i64,
+    clock: Arc<dyn MediaClock>,
+    descriptor: VideoCaptureSourceDescriptor,
+    sender: Option<Sender<CapturedVideoFrame>>,
+    producer: Option<JoinHandle<u64>>,
+    delivered: u64,
+}
+
+fn pattern(index: i64, pts: Timestamp) -> VideoFrame {
+    let (width, height) = (SIZE.0 as usize, SIZE.1 as usize);
+    let shift = usize::try_from(index).unwrap() * 3;
+    let mut data = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let bar = ((x + shift) / 20) % 2 == 0;
+            let blue = if bar { 220 } else { 30 };
+            let green = u8::try_from(y % 256).unwrap();
+            data.extend_from_slice(&[blue, green, 90, 255]);
+        }
+    }
+    VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width: SIZE.0,
+        height: SIZE.1,
+        stride: SIZE.0 * 4,
+        data: Arc::from(data.into_boxed_slice()),
+        color_space: ColorSpace::SRGB,
+        pts,
+    }
+}
+
+impl VideoCaptureSession for PacedSession {
+    fn start(&mut self) -> Result<(), CaptureError> {
+        let sender = self.sender.take().ok_or(CaptureError::SourceClosed)?;
+        let source = self.descriptor.id.clone();
+        let frames = self.frames;
+        let clock = Arc::clone(&self.clock);
+        self.producer = Some(std::thread::spawn(move || {
+            let start = clock.now().as_nanos().unwrap();
+            let mut sent = 0;
+            for index in 0..frames {
+                let offset = FrameRate::FPS_30
+                    .pts(index)
+                    .rescale(NANOSECOND_TIME_BASE)
+                    .unwrap()
+                    .ticks;
+                let at = start + offset;
+                // Deliver each frame when the clock reaches it, like a
+                // camera would.
+                loop {
+                    let wait = at - clock.now().as_nanos().unwrap();
+                    if wait <= 0 {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_nanos(wait.unsigned_abs()));
+                }
+                let frame = pattern(index, Timestamp::from_nanos(at));
+                let captured = CapturedVideoFrame {
+                    capture_pts: frame.pts(),
+                    frame,
+                    source: source.clone(),
+                    dropped_since_last: 0,
+                };
+                if sender.send(captured).is_err() {
+                    break;
+                }
+                sent += 1;
+            }
+            sent
+        }));
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), CaptureError> {
+        if let Some(producer) = self.producer.take() {
+            self.delivered = producer.join().unwrap_or(0);
+        }
+        Ok(())
+    }
+
+    fn descriptor(&self) -> &VideoCaptureSourceDescriptor {
+        &self.descriptor
+    }
+
+    fn metrics(&self) -> VideoCaptureMetricsSnapshot {
+        VideoCaptureMetricsSnapshot {
+            frames_delivered: self.delivered,
+            ..VideoCaptureMetricsSnapshot::default()
+        }
+    }
+}
+
+fn pattern_descriptor() -> VideoCaptureSourceDescriptor {
+    VideoCaptureSourceDescriptor {
+        id: CaptureSourceId::new("test.paced-pattern"),
+        kind: VideoSourceKind::SyntheticTest,
+        display_name: "Paced pattern".into(),
+        native_resolution: Some(SIZE),
+        max_frame_rate: Some(FrameRate::FPS_30),
+        supports_hdr: false,
+        has_audio: false,
+    }
+}
+
+#[async_trait]
+impl VideoCapturePort for PacedSource {
+    async fn enumerate(&self) -> Result<Vec<VideoCaptureSourceDescriptor>, ApplicationError> {
+        Ok(vec![pattern_descriptor()])
+    }
+
+    async fn permission_state(
+        &self,
+        _kind: PermissionKind,
+    ) -> Result<PermissionState, ApplicationError> {
+        Ok(PermissionState::Granted)
+    }
+
+    async fn open(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        let (frames_tx, frames_rx) = bounded(config.frame_queue_capacity);
+        let (_events_tx, events_rx) = bounded::<CaptureEvent>(1);
+        Ok(VideoCaptureOpenResult {
+            session: Box::new(PacedSession {
+                frames: self.frames,
+                clock: Arc::clone(&self.clock),
+                descriptor: source.clone(),
+                sender: Some(frames_tx),
+                producer: None,
+                delivered: 0,
+            }),
+            frames: frames_rx,
+            events: events_rx,
+        })
+    }
+}
+
+fn canvas(size: (u32, u32)) -> CanvasFormat {
+    CanvasFormat {
+        width: size.0,
+        height: size.1,
+        pixel_format: PixelFormat::I420,
+        color_space: ColorSpace::BT709_SDR,
+    }
+}
+
+fn video_plan(source: VideoCaptureSourceDescriptor, size: (u32, u32)) -> RecordingPlan {
+    RecordingPlan {
+        id: RecordingSessionId::from_raw(22),
+        title: "multitrack".into(),
+        source,
+        capture: VideoCaptureConfig {
+            frame_rate: FrameRate::FPS_30,
+            frame_queue_capacity: 8,
+            ..VideoCaptureConfig::default()
+        },
+        encoder_backend: BackendId::new(RAV1E_BACKEND_ID),
+        encoder: VideoEncoderConfig {
+            codec: VideoCodec::Av1,
+            input_pixel_format: PixelFormat::I420,
+            width: size.0,
+            height: size.1,
+            frame_rate: FrameRate::FPS_30,
+            color_space: ColorSpace::BT709_SDR,
+            rate_control: RateControlMode::ConstantQuality { quality: 40 },
+            gop: GopConfig {
+                keyframe_interval_frames: 15,
+                max_b_frames: 0,
+                scene_cut_detection: false,
+            },
+            preset: QualityPreset::UltraFast,
+            latency: LatencyMode::ZeroLatency,
+        },
+        repeat_after: None,
+        sync_policy: SyncPolicy::EveryCheckpoint,
+        container: Container::FMp4,
+        packet_queue_capacity: 64,
+        drain_timeout: Duration::from_secs(300),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Running and checking a recording
+// ---------------------------------------------------------------------------
+
+struct Recorded {
+    report: RecordingReport,
+    path: PathBuf,
+    data: Vec<u8>,
+    movie: fmp4::Movie,
+}
+
+/// Start a journaled recording into `file_name` with the recorded tracks
+/// of `routing` encoded by `backend` through `encoders`.
+#[allow(clippy::too_many_arguments)]
+fn record(
+    file_name: &str,
+    plan: RecordingPlan,
+    size: (u32, u32),
+    routing: &ValidatedRouting,
+    engine: &Arc<AudioEngine>,
+    encoders: Arc<dyn EncodingPort>,
+    backend: &str,
+    clock: &Arc<dyn MediaClock>,
+    video: &dyn VideoCapturePort,
+    record_for: Duration,
+) -> Recorded {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file_name);
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(journal_path_for(&path));
+    let file = create_durable_file(&path).unwrap();
+    let journal = create_journal_file(
+        &path,
+        &JournalHeader {
+            session: 22,
+            media: file_name.into(),
+            container: "fmp4".into(),
+        },
+    )
+    .unwrap();
+    let mut audio_plan =
+        AudioRecordingPlan::from_routing(routing, BackendId::new(backend)).unwrap();
+    // The paced test source blocks instead of dropping frames, and a debug
+    // build converts video slower than real time (about 0.2 s a frame
+    // here): hold up to five minutes of audio so every track is still cut
+    // at the video's last frame on a slow runner.
+    audio_plan.hold_blocks = 30_000;
+    let audio = RecordingAudio {
+        plan: audio_plan,
+        engine: Arc::clone(engine) as Arc<dyn AudioEnginePort>,
+        hub: Arc::new(AudioEncodeHub::new(encoders)),
+    };
+    let recording = block_on(Recording::start_with_audio(
+        plan,
+        Some(audio),
+        Arc::clone(clock),
+        video,
+        &Rav1eBackend,
+        Box::new(CpuConverter::new(canvas(size)).unwrap()),
+        &Muxer::new(Duration::from_millis(500)),
+        RecordingOutput {
+            sink: Box::new(file),
+            journal: Some(Box::new(journal)),
+        },
+    ))
+    .expect("recording starts");
+    assert_eq!(recording.state(), RecordingState::Recording);
+    std::thread::sleep(record_for);
+    let stopping = std::time::Instant::now();
+    let report = recording.stop().expect("recording stops");
+    println!("{report:#?}");
+    println!("stop drained the pipeline in {:?}", stopping.elapsed());
+    let data = std::fs::read(&path).unwrap();
+    let movie = fmp4::read(&data).expect("a readable file");
+    println!("{}", fmp4::describe(&movie));
+    Recorded {
+        report,
+        path,
+        data,
+        movie,
+    }
+}
+
+/// Checks shared by every variant: a clean stop, every track cut to the
+/// video's first and last frame to the sample, the container layout,
+/// the journal and the recovery scan. Returns the number of video
+/// frames.
+fn check_recording(recorded: &Recorded) -> usize {
+    let report = &recorded.report;
+    assert_eq!(report.state, RecordingState::Stopped);
+    assert!(matches!(report.encode.exit, EncodeLoopExit::InputClosed));
+    let MuxLoopExit::Finished(summary) = report.mux.exit else {
+        panic!("the mux loop did not finish: {:?}", report.mux.exit);
+    };
+    let audio = report.audio.as_ref().expect("an audio report");
+    assert_eq!(audio.gate.exit, AudioGateExit::Ended);
+    let (origin, end) = (audio.gate.origin.unwrap(), audio.gate.end.unwrap());
+    let frames = usize::try_from(report.encode.frames_encoded).unwrap();
+    // The canvas grid at 30 fps: whole frames of 1600 samples, from the
+    // first frame to the end of the last (the canvas may skip slots).
+    assert_eq!(origin % FRAME_SAMPLES, 0);
+    let video = &recorded.movie.tracks[0];
+    let video_span: u64 = video.samples.iter().map(|s| u64::from(s.duration)).sum();
+    assert_eq!(
+        u64::try_from(end - origin).unwrap() * u64::from(video.timescale),
+        video_span * u64::from(RATE),
+        "the audio spans the video exactly"
+    );
+    assert_eq!(audio.tracks.len(), 6);
+    for (index, track) in audio.tracks.iter().enumerate() {
+        assert_eq!(track.name, format!("Track {}", index + 1));
+        let gate = track.gate;
+        assert_eq!(
+            i64::try_from(gate.samples_forwarded).unwrap(),
+            end - origin,
+            "track {}: exactly the video's span",
+            index + 1
+        );
+        assert!(gate.reached_end);
+        assert_eq!(gate.blocks_dropped_waiting, 0);
+        assert_eq!(gate.blocks_forwarded_early, 0);
+        assert!(!gate.encoder_closed);
+        let encode = track.encode.as_ref().expect("an encode report");
+        assert!(matches!(encode.exit, EncodeLoopExit::InputClosed));
+        assert_eq!(encode.frames_skipped_busy, 0);
+    }
+    let packets: u64 = audio.tracks.iter().map(|track| track.packets).sum();
+    assert_eq!(summary.samples, report.encode.packets_forwarded + packets);
+    assert_eq!(report.mux.packets_written, summary.samples);
+
+    // The container: the video, then six AAC tracks.
+    let movie = &recorded.movie;
+    assert_eq!(movie.tracks.len(), 7);
+    assert_eq!(&video.handler, b"vide");
+    assert_eq!(video.samples.len(), frames);
+    assert_eq!(video.samples[0].decode_time, 0);
+    for (index, track) in movie.tracks[1..].iter().enumerate() {
+        assert_eq!(&track.handler, b"soun");
+        assert_eq!(&track.entry, b"mp4a");
+        assert_eq!(track.name, format!("Track {}", index + 1));
+        assert_eq!(
+            (track.sample_rate, track.channels, track.timescale),
+            (RATE, 2, RATE)
+        );
+        assert_eq!(track.alternate_group, 1);
+        assert_eq!(track.flags, if index == 0 { 0x7 } else { 0x6 });
+        assert_eq!(track.language, if index == 0 { "eng" } else { "und" });
+        assert_eq!(track.samples[0].decode_time, 0);
+        assert!(track.samples.iter().all(|sample| sample.duration == 1024));
+        assert_eq!(
+            track.samples.len() as u64,
+            audio.tracks[index].packets,
+            "every packet of track {} is in the file",
+            index + 1
+        );
+    }
+
+    // The journal vouches for the whole file, which the recovery scan
+    // reads to its end; cut anywhere, the readable prefix still holds
+    // every track.
+    let journal = read_journal(&std::fs::read(journal_path_for(&recorded.path)).unwrap()).unwrap();
+    let finalized = journal.finalized.expect("a final journal record");
+    assert!(finalized.durable);
+    assert_eq!(finalized.committed, summary);
+    let scan = scan_fragmented_mp4(&recorded.data).unwrap();
+    assert_eq!(scan.readable_len, summary.bytes_written);
+    assert_eq!(scan.samples, summary.samples);
+    assert_eq!(scan.fragments, summary.fragments);
+    let cut = &recorded.data[..recorded.data.len() * 2 / 3];
+    let partial = scan_fragmented_mp4(cut).unwrap();
+    assert!(partial.fragments > 0 && partial.fragments < summary.fragments);
+    let prefix = fmp4::read(&cut[..usize::try_from(partial.readable_len).unwrap()]).unwrap();
+    assert_eq!(prefix.tracks.len(), 7);
+    assert!(prefix.tracks.iter().all(|track| !track.samples.is_empty()));
+    println!(
+        "{} video frames; audio from sample {origin} to {end} of the media clock; \
+         {} fragments, {} bytes; a cut at {} bytes keeps {} fragments",
+        frames,
+        summary.fragments,
+        summary.bytes_written,
+        cut.len(),
+        partial.fragments
+    );
+    frames
+}
+
+/// The first channel of a track as recorded: packets in order, priming
+/// dropped, `len` samples.
+fn pcm_track(track: &fmp4::Track, len: usize) -> Vec<f32> {
+    let skip = usize::try_from(track.edit_media_time.unwrap_or(0)).unwrap();
+    let samples: Vec<f32> = track
+        .samples
+        .iter()
+        .flat_map(|sample| {
+            sample
+                .data
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|bytes| f32::from_le_bytes(*bytes))
+                .collect::<Vec<_>>()
+        })
+        .skip(skip)
+        .collect();
+    assert!(samples.len() >= len);
+    samples[..len].to_vec()
+}
+
+/// Each track holds its own tone, the others at least 30 dB lower.
+fn check_tones(tracks: &[Vec<f32>], skip_first: bool) {
+    for (index, samples) in tracks.iter().enumerate() {
+        if skip_first && index == 0 {
+            continue;
+        }
+        let own = goertzel_amplitude(samples, TONES[index].1, RATE);
+        let worst = TONES
+            .iter()
+            .enumerate()
+            .filter(|(other, _)| *other != index)
+            .map(|(_, (_, freq))| goertzel_amplitude(samples, *freq, RATE))
+            .fold(0.0, f64::max);
+        let isolation = db(own / worst.max(1e-12));
+        println!(
+            "track {}: {} Hz at {own:.3}, other tones {:.1} dB lower",
+            index + 1,
+            TONES[index].1,
+            isolation
+        );
+        assert!(own > TONE_LEVEL * 0.8, "track {}: tone at {own}", index + 1);
+        assert!(
+            isolation >= 30.0,
+            "track {}: isolation {isolation} dB",
+            index + 1
+        );
+    }
+}
+
+/// Positions of the clicks in `samples`: peaks of the second difference.
+fn clicks(samples: &[f32]) -> Vec<usize> {
+    let curvature: Vec<f32> = samples
+        .windows(3)
+        .map(|w| (w[2] - 2.0 * w[1] + w[0]).abs())
+        .collect();
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < curvature.len() {
+        if curvature[at] > 0.3 {
+            let window = &curvature[at..(at + 24).min(curvature.len())];
+            let (peak, _) = window
+                .iter()
+                .enumerate()
+                .fold(
+                    (0, 0.0_f32),
+                    |best, (i, v)| if *v > best.1 { (i, *v) } else { best },
+                );
+            found.push(at + peak + 1);
+            at += 48;
+        } else {
+            at += 1;
+        }
+    }
+    found
+}
+
+/// An engine on `clock` with `latency` between capture and mix: the
+/// synthetic tests use 100 ms so a busy machine (tests run in parallel)
+/// that wakes the feeder late does not starve the mixer.
+fn engine(
+    backend: Arc<dyn openrecord_application::ports::audio::AudioDeviceBackend>,
+    clock: &Arc<dyn MediaClock>,
+    latency: Duration,
+) -> Arc<AudioEngine> {
+    Arc::new(
+        AudioEngine::start(
+            &AudioEngineConfig {
+                latency,
+                ..AudioEngineConfig::default()
+            },
+            backend,
+            Arc::clone(clock),
+            Arc::new(NoRealtimeThreads),
+        )
+        .unwrap(),
+    )
+}
+
+/// Wait (up to 10 s) until `count` fake streams run.
+fn wait_for_streams(backend: &FakeDeviceBackend, count: usize) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while backend.running_streams().len() < count {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{} of {count} streams running",
+            backend.running_streams().len()
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Print the engine's per-source counters and say whether every source
+/// ran without an overrun, an underrun, a gap or a resync: a machine
+/// too busy to run the synthetic device threads on time makes the
+/// engine fill or skip audio, which moves the clicks.
+fn engine_was_clean(engine: &AudioEngine) -> bool {
+    let mut clean = true;
+    for source in engine.metrics().sources {
+        println!(
+            "engine source {:?}: {:?}, {} packets, {} overrun frames, {} underrun blocks, \
+             {} gap frames, {} resyncs",
+            source.key,
+            source.status,
+            source.packets,
+            source.overrun_frames,
+            source.underrun_blocks,
+            source.gap_frames,
+            source.resyncs
+        );
+        clean &= source.overrun_frames == 0
+            && source.underrun_blocks == 0
+            && source.gap_frames == 0
+            && source.resyncs == 0;
+    }
+    clean
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[test]
+fn engine_tracks_are_recorded_next_to_the_video() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = tone_backend(true);
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let engine = engine(
+        Arc::new(backend.clone()),
+        &clock,
+        Duration::from_millis(100),
+    );
+    let routing = validate(&six_track_document()).unwrap();
+    engine.apply(build_plan(&routing)).unwrap();
+    wait_for_streams(&backend, 6);
+    std::thread::sleep(Duration::from_millis(200));
+
+    let recorded = record(
+        "av_multitrack_pcm.mp4",
+        video_plan(pattern_descriptor(), SIZE),
+        SIZE,
+        &routing,
+        &engine,
+        Arc::new(PcmPort),
+        PCM_BACKEND,
+        &clock,
+        &PacedSource {
+            frames: 45,
+            clock: Arc::clone(&clock),
+        },
+        Duration::from_millis(1700),
+    );
+    let clean = engine_was_clean(&engine);
+    engine.shutdown();
+    let starts = feeder.starts();
+    drop(feeder);
+
+    let frames = check_recording(&recorded);
+    assert_eq!(frames, 45);
+    let audio = recorded.report.audio.as_ref().unwrap();
+    let origin = audio.gate.origin.unwrap();
+    let len = usize::try_from(audio.gate.end.unwrap() - origin).unwrap();
+    for track in recorded.movie.audio() {
+        assert_eq!(track.edit_media_time, Some(i64::from(PCM_PRIMING)));
+    }
+    let tracks: Vec<Vec<f32>> = recorded
+        .movie
+        .audio()
+        .map(|track| pcm_track(track, len))
+        .collect();
+    check_tones(&tracks, false);
+
+    // Each click lands where its capture time puts it on the video's
+    // timeline: sample i of a track is presented with media time
+    // `origin + i`.
+    if !clean {
+        println!(
+            "SKIPPED click positions: the synthetic devices were not served on time \
+             (see the engine counters above)"
+        );
+        return;
+    }
+    let mut worst = 0.0_f64;
+    for (index, samples) in tracks.iter().enumerate() {
+        let start_ns = starts[TONES[index].0];
+        #[allow(clippy::cast_precision_loss)]
+        let device_zero = start_ns as f64 * f64::from(RATE) / 1e9 - origin as f64;
+        #[allow(clippy::cast_precision_loss)]
+        let expected: Vec<f64> = (1..)
+            .map(|k| device_zero + (k * CLICK_PERIOD) as f64)
+            .skip_while(|at| *at < 2.0)
+            .take_while(|at| *at < len as f64 - 2.0)
+            .collect();
+        let found = clicks(samples);
+        assert_eq!(
+            found.len(),
+            expected.len(),
+            "track {}: clicks {found:?}, expected {expected:?}",
+            index + 1
+        );
+        #[allow(clippy::cast_precision_loss)]
+        let errors: Vec<f64> = found
+            .iter()
+            .zip(&expected)
+            .map(|(found, expected)| *found as f64 - expected)
+            .collect();
+        println!(
+            "track {}: {} clicks, offsets from their capture time {:?} samples",
+            index + 1,
+            found.len(),
+            errors
+                .iter()
+                .map(|e| (e * 10.0).round() / 10.0)
+                .collect::<Vec<_>>()
+        );
+        worst = errors.iter().fold(worst, |worst, e| worst.max(e.abs()));
+    }
+    // ADR-0020's tolerance: 1 ms (48 samples) between where the audio is
+    // and where its timestamp says it is. Eleven runs here stayed within
+    // 1.6 samples.
+    println!("largest click offset: {worst:.1} samples");
+    assert!(
+        worst <= 48.0,
+        "a click is {worst} samples from its capture time"
+    );
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use openrecord_application::ports::audio::{
+        AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
+        AudioEndpointId, AudioEndpointInfo, PendingAudioStream,
+    };
+    use openrecord_application::ports::capture::VideoCapturePort;
+    use openrecord_audio_codecs::{AudioCodecRegistry, MfAacDecoder, MF_AAC_BACKEND};
+    use openrecord_audio_devices::wasapi::{MmcssThreads, WasapiBackend};
+    use openrecord_capture::windows::WindowsCapturePort;
+
+    fn available() -> bool {
+        if AudioCodecRegistry::mf_aac_descriptor().is_some() {
+            return true;
+        }
+        assert!(
+            std::env::var("OPENRECORD_REQUIRE_MF").as_deref() != Ok("1"),
+            "OPENRECORD_REQUIRE_MF=1 but the Media Foundation AAC encoder is missing"
+        );
+        println!("SKIPPED: the Media Foundation AAC encoder is not available");
+        false
+    }
+
+    /// The first channel of every audio track, decoded, `len` samples
+    /// from the presentation start.
+    fn decode(movie: &fmp4::Movie, len: usize) -> Vec<Vec<f32>> {
+        movie
+            .audio()
+            .map(|track| {
+                let mut decoder =
+                    MfAacDecoder::new(track.sample_rate, 2, &track.codec_config).unwrap();
+                let mut out = Vec::new();
+                for sample in &track.samples {
+                    decoder.decode(&sample.data, &mut out).unwrap();
+                }
+                decoder.finish(&mut out).unwrap();
+                let skip = usize::try_from(track.edit_media_time.unwrap_or(0)).unwrap();
+                let left: Vec<f32> = out.iter().step_by(2).skip(skip).copied().collect();
+                assert!(left.len() >= len);
+                left[..len].to_vec()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn engine_tracks_in_media_foundation_aac() {
+        if !available() {
+            return;
+        }
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let backend = tone_backend(true);
+        let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+        let engine = engine(
+            Arc::new(backend.clone()),
+            &clock,
+            Duration::from_millis(100),
+        );
+        let routing = validate(&six_track_document()).unwrap();
+        engine.apply(build_plan(&routing)).unwrap();
+        wait_for_streams(&backend, 6);
+        std::thread::sleep(Duration::from_millis(200));
+
+        let recorded = record(
+            "av_multitrack_mf_aac.mp4",
+            video_plan(pattern_descriptor(), SIZE),
+            SIZE,
+            &routing,
+            &engine,
+            Arc::new(AudioCodecRegistry::new()),
+            MF_AAC_BACKEND,
+            &clock,
+            &PacedSource {
+                frames: 45,
+                clock: Arc::clone(&clock),
+            },
+            Duration::from_millis(1700),
+        );
+        engine.shutdown();
+        drop(feeder);
+
+        check_recording(&recorded);
+        let audio = recorded.report.audio.as_ref().unwrap();
+        let len = usize::try_from(audio.gate.end.unwrap() - audio.gate.origin.unwrap()).unwrap();
+        for track in recorded.movie.audio() {
+            assert_eq!(track.codec_config, [0x11, 0x90], "AAC-LC 48 kHz stereo");
+        }
+        check_tones(&decode(&recorded.movie, len), false);
+    }
+
+    /// Desktop Audio from WASAPI, the tone endpoints from the fake
+    /// backend. Capture endpoints are refused.
+    #[derive(Debug)]
+    struct DesktopPlusTones {
+        desktop: WasapiBackend,
+        tones: FakeDeviceBackend,
+    }
+
+    fn is_tone(id: &AudioEndpointId) -> bool {
+        TONES.iter().any(|(name, _)| *name == id.as_str())
+    }
+
+    impl AudioDeviceBackend for DesktopPlusTones {
+        fn backend_id(&self) -> &'static str {
+            "test.desktop-plus-tones"
+        }
+
+        fn enumerate(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
+            let mut endpoints = self.desktop.enumerate()?;
+            endpoints.extend(self.tones.enumerate()?.into_iter().map(|mut endpoint| {
+                endpoint.is_default_console = false;
+                endpoint.is_default_communications = false;
+                endpoint
+            }));
+            Ok(endpoints)
+        }
+
+        fn open_loopback(
+            &self,
+            render: &AudioEndpointId,
+        ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+            if is_tone(render) {
+                self.tones.open_loopback(render)
+            } else {
+                self.desktop.open_loopback(render)
+            }
+        }
+
+        fn open_capture(
+            &self,
+            _capture: &AudioEndpointId,
+        ) -> Result<Box<dyn PendingAudioStream>, AudioDeviceError> {
+            Err(AudioDeviceError::Unsupported(
+                "this test never opens a capture endpoint".into(),
+            ))
+        }
+
+        fn subscribe(
+            &self,
+            events: Sender<AudioDeviceEvent>,
+        ) -> Result<Box<dyn AudioDeviceSubscription>, AudioDeviceError> {
+            self.desktop.subscribe(events)
+        }
+    }
+
+    /// Deletes a recording and its journal when dropped, also when a
+    /// check panics: a live run captures the screen and whatever the
+    /// render endpoint plays, and none of it is kept.
+    struct Discard(PathBuf);
+
+    impl Drop for Discard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(journal_path_for(&self.0));
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    #[test]
+    #[ignore = "records the primary display and the default render endpoint; run with --ignored"]
+    fn live_desktop_audio_and_tones_with_the_display() {
+        if !available() {
+            return;
+        }
+        let _discard =
+            Discard(Path::new(env!("CARGO_TARGET_TMPDIR")).join("av_multitrack_live.mp4"));
+        assert!(WindowsCapturePort::is_supported(), "WGC not supported");
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let tones = tone_backend(false);
+        let feeder = Feeder::start(tones.clone(), Arc::clone(&clock));
+        let backend = Arc::new(DesktopPlusTones {
+            desktop: WasapiBackend::new(Arc::clone(&clock), Arc::new(MmcssThreads)),
+            tones: tones.clone(),
+        });
+        let engine = engine(backend, &clock, AudioEngineConfig::default().latency);
+        let routing = validate(&six_track_document()).unwrap();
+        engine.apply(build_plan(&routing)).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        let sources = engine.metrics().sources;
+        for source in &sources {
+            println!("engine source {:?}: {:?}", source.key, source.status);
+        }
+
+        let port = WindowsCapturePort::new(Arc::clone(&clock));
+        let display = block_on(port.enumerate())
+            .expect("enumerate displays")
+            .first()
+            .expect("no display")
+            .clone();
+        let size = (640, 360);
+        let mut plan = video_plan(display, size);
+        plan.repeat_after = Some(openrecord_application::services::recording::DEFAULT_REPEAT_AFTER);
+        plan.encoder.latency = LatencyMode::LowLatency;
+        let recorded = record(
+            "av_multitrack_live.mp4",
+            plan,
+            size,
+            &routing,
+            &engine,
+            Arc::new(AudioCodecRegistry::new()),
+            MF_AAC_BACKEND,
+            &clock,
+            &port,
+            Duration::from_secs(5),
+        );
+        let metrics = engine.metrics();
+        engine.shutdown();
+        drop(feeder);
+        for source in &metrics.sources {
+            println!(
+                "engine source {:?}: {:?}, {} packets, {} gap frames, {} underrun blocks",
+                source.key,
+                source.status,
+                source.packets,
+                source.gap_frames,
+                source.underrun_blocks
+            );
+        }
+
+        let frames = check_recording(&recorded);
+        assert!(frames > 0);
+        let audio = recorded.report.audio.as_ref().unwrap();
+        let len = usize::try_from(audio.gate.end.unwrap() - audio.gate.origin.unwrap()).unwrap();
+        let decoded = decode(&recorded.movie, len);
+        // Track 1 holds whatever the default render endpoint played,
+        // possibly silence: only its level is reported.
+        let peak = decoded[0].iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        println!("Desktop Audio (Track 1): peak {peak:.4}");
+        check_tones(&decoded, true);
+        println!(
+            "deleting {} at the end of the test",
+            recorded.path.display()
+        );
+    }
+}

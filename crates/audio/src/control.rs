@@ -1,0 +1,696 @@
+//! The control side of the engine: everything that may allocate, block
+//! or log (ADR-0019).
+//!
+//! [`ControlCore`] applies plans, opens and reopens device streams,
+//! follows default endpoints, builds source runtimes and taps and sends
+//! them to the mixer through the command ring, and drops what the mixer
+//! retires. The decisions themselves live in the pure
+//! [`state::ControlState`]; this module executes them.
+//!
+//! Each [`Action::Open`](state::Action::Open) is executed at once and its
+//! outcome fed back before the next input, so the state machine never
+//! sees two opens of the same source in flight.
+
+pub mod state;
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, Sender};
+use openrecord_application::ports::audio::{
+    AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
+    AudioEndpointId, AudioFlow, AudioStreamHandle, AudioStreamMetrics, EndpointSelector, StreamEnd,
+    StreamMode,
+};
+use openrecord_application::ports::audio_engine::{
+    AudioEngineError, AudioEngineMetrics, AudioTapStream, GraphMetrics, GraphPlan, MixPlan,
+    NodePlan, SourceKey, SourceMetrics, SourcePlan, SourceStatus, TapConfig, TapId, TapMetrics,
+    ENGINE_SAMPLE_RATE,
+};
+use openrecord_media_core::MediaClock;
+use rtrb::{Consumer, Producer};
+use tracing::{debug, info, warn};
+
+use crate::config::{AudioEngineConfig, BLOCK_FRAMES};
+use crate::graph::compile::{Compiled, GraphCompiler};
+use crate::graph::compiled::CompiledGraph;
+use crate::meters::MeterBank;
+use crate::metrics::{
+    read, GraphCounters, MixerCounters, SourceCounters, StreamEndFlag, TapCounters,
+};
+use crate::rt::command::{Command, Garbage};
+use crate::rt::params::ParamBank;
+use crate::rt::source::SourceRuntime;
+use crate::rt::tap::tap_ring;
+use crate::taps::TapReader;
+use state::{Action, ControlState, Input, Phase};
+
+/// Blocks a tap ring holds (2 s).
+const TAP_RING_BLOCKS: usize = 200;
+
+struct ActiveStream {
+    handle: Box<dyn AudioStreamHandle>,
+    end: Arc<StreamEndFlag>,
+}
+
+struct SourceEntry {
+    slot: usize,
+    plan: SourcePlan,
+    counters: Arc<SourceCounters>,
+    stream: Option<ActiveStream>,
+    endpoint: Option<AudioEndpointId>,
+    matched_by_name: bool,
+    opened_once: bool,
+    reopens: u64,
+    open_failures: u64,
+    last_device: AudioStreamMetrics,
+}
+
+struct TapEntry {
+    tap: TapId,
+    counters: Arc<TapCounters>,
+}
+
+/// Everything the control thread owns.
+pub struct ControlCore {
+    config: AudioEngineConfig,
+    backend: Arc<dyn AudioDeviceBackend>,
+    clock: Arc<dyn MediaClock>,
+    start_ns: i64,
+    state: ControlState,
+    commands: Producer<Command>,
+    backlog: VecDeque<Command>,
+    garbage: Consumer<Garbage>,
+    sources: BTreeMap<SourceKey, SourceEntry>,
+    free_slots: Vec<usize>,
+    taps: Vec<Option<TapEntry>>,
+    pump: Sender<TapReader>,
+    events: Receiver<AudioDeviceEvent>,
+    subscription: Option<Box<dyn AudioDeviceSubscription>>,
+    mixer: Arc<MixerCounters>,
+    compiler: GraphCompiler,
+    graph: GraphPlan,
+    graph_counters: Arc<GraphCounters>,
+    initial: Option<Box<CompiledGraph>>,
+    preallocated: u64,
+    device_events: u64,
+    rescans: u64,
+    last_log_ns: i64,
+    shut_down: bool,
+}
+
+impl std::fmt::Debug for ControlCore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ControlCore")
+            .field("backend", &self.backend.backend_id())
+            .field("sources", &self.sources.len())
+            .field("taps", &self.taps.iter().flatten().count())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Channels the control core needs.
+pub(crate) struct ControlLinks {
+    pub commands: Producer<Command>,
+    pub garbage: Consumer<Garbage>,
+    pub pump: Sender<TapReader>,
+    pub events: Receiver<AudioDeviceEvent>,
+    pub subscription: Option<Box<dyn AudioDeviceSubscription>>,
+    pub meters: Arc<MeterBank>,
+    pub mixer: Arc<MixerCounters>,
+    pub params: Arc<ParamBank>,
+    pub graph: Arc<GraphCounters>,
+}
+
+impl ControlCore {
+    pub(crate) fn new(
+        config: AudioEngineConfig,
+        backend: Arc<dyn AudioDeviceBackend>,
+        clock: Arc<dyn MediaClock>,
+        links: ControlLinks,
+    ) -> Self {
+        let start_ns = now_ns(clock.as_ref());
+        let mut core = Self {
+            taps: (0..config.max_taps).map(|_| None).collect(),
+            free_slots: (0..AudioEngineConfig::MAX_SOURCES).rev().collect(),
+            config,
+            backend,
+            clock,
+            start_ns,
+            state: ControlState::new(),
+            commands: links.commands,
+            backlog: VecDeque::new(),
+            garbage: links.garbage,
+            sources: BTreeMap::new(),
+            pump: links.pump,
+            events: links.events,
+            subscription: links.subscription,
+            mixer: links.mixer,
+            compiler: GraphCompiler::new(links.params, links.meters),
+            graph: GraphPlan::default(),
+            graph_counters: links.graph,
+            initial: None,
+            preallocated: 0,
+            device_events: 0,
+            rescans: 0,
+            last_log_ns: start_ns,
+            shut_down: false,
+        };
+        // The graph of an empty plan, a Master bus feeding track 1, is
+        // handed to the processor when it is built.
+        let graph = GraphPlan::default_for(&[]);
+        let order = graph.validate(&[]).expect("the default graph is valid");
+        if let Ok(Compiled::Graph(compiled)) = core.compiler.compile(&graph, &order, &|_| None, 0) {
+            core.initial = Some(compiled);
+        }
+        core.graph = graph;
+        core
+    }
+
+    /// The first graph, for the processor (once).
+    pub(crate) fn take_initial_graph(&mut self) -> Option<Box<CompiledGraph>> {
+        self.initial.take()
+    }
+
+    /// Record the bytes the engine allocated up front, for the metrics.
+    pub(crate) fn set_preallocated(&mut self, bytes: u64) {
+        self.preallocated = bytes;
+    }
+
+    /// Compile `graph` and send it to the mixer (or only its gains).
+    fn install(&mut self, graph: GraphPlan, order: &[usize]) -> Result<(), AudioEngineError> {
+        let slots: BTreeMap<SourceKey, usize> =
+            self.sources.iter().map(|(k, e)| (*k, e.slot)).collect();
+        let applied = self
+            .graph_counters
+            .applied_generation
+            .load(std::sync::atomic::Ordering::Acquire);
+        match self
+            .compiler
+            .compile(&graph, order, &|key| slots.get(&key).copied(), applied)?
+        {
+            Compiled::Parameters => {
+                debug!("audio graph: gains updated in place");
+            }
+            Compiled::Graph(compiled) => {
+                debug!(
+                    generation = compiled.generation(),
+                    nodes = compiled.nodes().len(),
+                    connections = compiled.connections().len(),
+                    bytes = compiled.bytes(),
+                    "audio graph compiled"
+                );
+                self.send(Command::SwapGraph(compiled));
+            }
+        }
+        self.graph = graph;
+        Ok(())
+    }
+
+    /// A receiver of device events, for the control thread to wait on.
+    pub(crate) fn event_receiver(&self) -> Receiver<AudioDeviceEvent> {
+        self.events.clone()
+    }
+
+    fn now(&self) -> Duration {
+        let elapsed = now_ns(self.clock.as_ref()).saturating_sub(self.start_ns);
+        Duration::from_nanos(u64::try_from(elapsed).unwrap_or(0))
+    }
+
+    /// Replace the plan.
+    pub(crate) fn apply(&mut self, plan: MixPlan) -> Result<(), AudioEngineError> {
+        if self.shut_down {
+            return Err(AudioEngineError::Stopped);
+        }
+        plan.validate()?;
+        let graph = plan.effective_graph().into_owned();
+        let order = graph.validate(&plan.sources)?;
+        let wanted: BTreeMap<SourceKey, SourcePlan> =
+            plan.sources.into_iter().map(|s| (s.key, s)).collect();
+        let removed: Vec<SourceKey> = self
+            .sources
+            .keys()
+            .filter(|key| !wanted.contains_key(key))
+            .copied()
+            .collect();
+        for key in removed {
+            self.remove_source(key);
+        }
+        let now = self.now();
+        for (key, source) in wanted {
+            let gain = effective_gain(&source);
+            if let Some(entry) = self.sources.get_mut(&key) {
+                if effective_gain(&entry.plan).to_bits() != gain.to_bits() {
+                    let slot = entry.slot;
+                    self.send(Command::SetGain { slot, gain });
+                }
+                let entry = self.sources.get_mut(&key).expect("present");
+                entry.plan = source.clone();
+            } else {
+                let Some(slot) = self.free_slots.pop() else {
+                    return Err(AudioEngineError::InvalidPlan("no free source slot".into()));
+                };
+                info!(source = key.0, label = %source.label, "audio source added");
+                self.sources.insert(
+                    key,
+                    SourceEntry {
+                        slot,
+                        plan: source.clone(),
+                        counters: Arc::default(),
+                        stream: None,
+                        endpoint: None,
+                        matched_by_name: false,
+                        opened_once: false,
+                        reopens: 0,
+                        open_failures: 0,
+                        last_device: AudioStreamMetrics::default(),
+                    },
+                );
+            }
+            let actions = self.state.handle(
+                now,
+                Input::Upsert {
+                    key,
+                    selector: source.endpoint,
+                    mode: source.mode,
+                },
+            );
+            self.run(actions);
+        }
+        // New sources are installed (or will be when their stream opens);
+        // the graph comes after them in the command ring.
+        let installed = self.install(graph, &order);
+        self.flush_commands();
+        installed
+    }
+
+    fn remove_source(&mut self, key: SourceKey) {
+        let now = self.now();
+        let actions = self.state.handle(now, Input::Remove { key });
+        self.run(actions);
+        if let Some(entry) = self.sources.remove(&key) {
+            self.send(Command::ClearSource { slot: entry.slot });
+            self.free_slots.push(entry.slot);
+            info!(source = key.0, "audio source removed");
+        }
+    }
+
+    /// Execute actions until the state machine has nothing more to ask.
+    fn run(&mut self, mut actions: Vec<Action>) {
+        while !actions.is_empty() {
+            let mut next = Vec::new();
+            for action in actions {
+                let now = self.now();
+                match action {
+                    Action::Open(key) => {
+                        let input = match self.open(key) {
+                            Ok(endpoint) => Input::Opened { key, endpoint },
+                            Err(error) => {
+                                if let Some(entry) = self.sources.get_mut(&key) {
+                                    entry.open_failures += 1;
+                                }
+                                warn!(source = key.0, %error, "audio source open failed");
+                                Input::OpenFailed { key }
+                            }
+                        };
+                        next.extend(self.state.handle(now, input));
+                    }
+                    Action::Close(key) => self.close(key),
+                }
+            }
+            actions = next;
+        }
+    }
+
+    /// Resolve and open the stream of `key`; switch to it once started.
+    fn open(&mut self, key: SourceKey) -> Result<AudioEndpointId, AudioDeviceError> {
+        let Some((selector, mode)) = self.state.target(key).map(|(s, m)| (s.clone(), m)) else {
+            return Err(AudioDeviceError::NotFound);
+        };
+        let resolved = self.backend.resolve(&selector)?;
+        if resolved.info.flow != mode.flow() {
+            return Err(AudioDeviceError::WrongFlow {
+                expected: mode.flow(),
+                actual: resolved.info.flow,
+            });
+        }
+        let endpoint = resolved.info.id.clone();
+        let pending = match mode {
+            StreamMode::Loopback => self.backend.open_loopback(&endpoint)?,
+            StreamMode::Capture => self.backend.open_capture(&endpoint)?,
+        };
+        let format = *pending.format();
+        let entry = self.sources.get(&key).ok_or(AudioDeviceError::NotFound)?;
+        let end = Arc::new(StreamEndFlag::default());
+        let (runtime, sink) = SourceRuntime::new(
+            key,
+            mode,
+            &format,
+            &self.config,
+            effective_gain(&entry.plan),
+            Arc::clone(&entry.counters),
+            Arc::clone(&end),
+        )
+        .map_err(AudioDeviceError::UnsupportedFormat)?;
+        if runtime.has_nonstandard_layout() {
+            warn!(
+                source = key.0,
+                channels = format.channels,
+                mask = format.channel_mask,
+                "no standard layout for this channel count: first two channels mixed"
+            );
+        }
+        let handle = pending.start(Box::new(sink))?;
+        let slot = entry.slot;
+        self.send(Command::SetSource {
+            slot,
+            source: Box::new(runtime),
+        });
+        let entry = self
+            .sources
+            .get_mut(&key)
+            .ok_or(AudioDeviceError::NotFound)?;
+        let old = entry.stream.replace(ActiveStream { handle, end });
+        if entry.opened_once {
+            entry.reopens += 1;
+        }
+        entry.opened_once = true;
+        entry.endpoint = Some(endpoint.clone());
+        entry.matched_by_name = resolved.matched_by_name;
+        if resolved.matched_by_name {
+            warn!(
+                source = key.0,
+                endpoint = %resolved.info.name,
+                "remembered endpoint id not found: matched by its unique name"
+            );
+        }
+        info!(
+            source = key.0,
+            endpoint = %resolved.info.name,
+            rate = format.sample_rate,
+            channels = format.channels,
+            buffer_frames = format.buffer_frames,
+            period_us = u64::try_from(format.device_period.as_micros()).unwrap_or(u64::MAX),
+            ?mode,
+            "audio stream opened"
+        );
+        if let Some(old) = old {
+            // The new stream already runs: stop the old one, and drop its
+            // sink here, on the control thread.
+            drop(old.handle.stop());
+        }
+        Ok(endpoint)
+    }
+
+    fn close(&mut self, key: SourceKey) {
+        if let Some(entry) = self.sources.get_mut(&key) {
+            if let Some(stream) = entry.stream.take() {
+                entry.last_device = stream.handle.metrics();
+                drop(stream.handle.stop());
+                info!(source = key.0, "audio stream closed");
+            }
+            entry.endpoint = None;
+        }
+    }
+
+    /// One control pass: events, ended streams, retries, commands,
+    /// garbage, periodic log.
+    pub(crate) fn tick(&mut self, first_event: Option<AudioDeviceEvent>) {
+        if self.shut_down {
+            return;
+        }
+        let mut events: Vec<AudioDeviceEvent> = first_event.into_iter().collect();
+        events.extend(self.events.try_iter());
+        for event in events {
+            self.device_events += 1;
+            debug!(?event, "audio device event");
+            let now = self.now();
+            let actions = self.state.handle(now, Input::Device(event));
+            self.run(actions);
+        }
+        if self
+            .subscription
+            .as_ref()
+            .is_some_and(|s| s.take_missed_events())
+        {
+            self.rescan();
+        }
+        let ended: Vec<(SourceKey, StreamEnd)> = self
+            .sources
+            .iter()
+            .filter_map(|(key, entry)| {
+                let stream = entry.stream.as_ref()?;
+                let end = stream
+                    .end
+                    .get()
+                    .or_else(|| stream.handle.has_ended().then_some(StreamEnd::Failed(0)))?;
+                Some((*key, end))
+            })
+            .collect();
+        for (key, end) in ended {
+            warn!(source = key.0, ?end, "audio stream ended");
+            let now = self.now();
+            let actions = self.state.handle(now, Input::StreamEnded { key, end });
+            self.run(actions);
+        }
+        let now = self.now();
+        let actions = self.state.handle(now, Input::Tick);
+        self.run(actions);
+        self.flush_commands();
+        self.drain_garbage();
+        self.log_counters();
+    }
+
+    fn rescan(&mut self) {
+        self.rescans += 1;
+        let default = |flow| {
+            self.backend
+                .resolve(&EndpointSelector::Default(flow))
+                .ok()
+                .map(|r| r.info.id)
+        };
+        let input = Input::Rescan {
+            render_default: default(AudioFlow::Render),
+            capture_default: default(AudioFlow::Capture),
+        };
+        let now = self.now();
+        let actions = self.state.handle(now, input);
+        self.run(actions);
+    }
+
+    fn send(&mut self, command: Command) {
+        self.backlog.push_back(command);
+        self.flush_commands();
+    }
+
+    fn flush_commands(&mut self) {
+        while let Some(command) = self.backlog.pop_front() {
+            if let Err(rtrb::PushError::Full(command)) = self.commands.push(command) {
+                self.backlog.push_front(command);
+                break;
+            }
+        }
+    }
+
+    /// Drop what the mixer retired.
+    pub(crate) fn drain_garbage(&mut self) {
+        while let Ok(item) = self.garbage.pop() {
+            drop(item);
+        }
+    }
+
+    fn log_counters(&mut self) {
+        let now = now_ns(self.clock.as_ref());
+        let period = i64::try_from(self.config.log_period.as_nanos()).unwrap_or(i64::MAX);
+        if now.saturating_sub(self.last_log_ns) < period {
+            return;
+        }
+        self.last_log_ns = now;
+        let mixer = self.mixer.snapshot();
+        debug!(
+            blocks = mixer.blocks,
+            late = mixer.late_blocks,
+            max_late_us = mixer.max_late_us,
+            realtime = mixer.realtime,
+            "audio mixer"
+        );
+        for (key, entry) in &self.sources {
+            let c = &entry.counters;
+            let sync = c.sync.snapshot();
+            debug!(
+                source = key.0,
+                packets = read(&c.packets),
+                overrun_frames = read(&c.overrun_frames),
+                underruns = read(&c.underrun_blocks),
+                idle = read(&c.idle_blocks),
+                gaps = read(&c.gap_frames),
+                discontinuities = read(&c.discontinuities),
+                resyncs = read(&c.resyncs),
+                drift_ppm = sync.drift_ppm.unwrap_or(f64::NAN),
+                phase_error_us = sync.phase_error_us,
+                clamped_blocks = sync.clamped_blocks,
+                "audio source"
+            );
+        }
+    }
+
+    /// Open a tap.
+    pub(crate) fn open_tap(
+        &mut self,
+        tap: TapId,
+        config: TapConfig,
+    ) -> Result<AudioTapStream, AudioEngineError> {
+        if self.shut_down {
+            return Err(AudioEngineError::Stopped);
+        }
+        let Some(layout) = self.graph.tap_node(tap).map(NodePlan::output_layout) else {
+            return Err(AudioEngineError::UnknownTap(tap));
+        };
+        let channels = usize::from(layout.channel_count());
+        let Some(slot) = self.taps.iter().position(Option::is_none) else {
+            return Err(AudioEngineError::TooManyTaps(self.config.max_taps));
+        };
+        let counters = Arc::new(TapCounters::default());
+        let (writer, ring) = tap_ring(
+            tap,
+            channels,
+            BLOCK_FRAMES,
+            TAP_RING_BLOCKS,
+            Arc::clone(&counters),
+        );
+        let (sender, frames) = crossbeam_channel::bounded(config.queue_blocks.max(1));
+        let reader = TapReader::new(tap, slot, layout, ring, sender, Arc::clone(&counters));
+        self.pump
+            .send(reader)
+            .map_err(|_| AudioEngineError::Stopped)?;
+        self.taps[slot] = Some(TapEntry { tap, counters });
+        self.send(Command::SetTap { slot, tap: writer });
+        info!(%tap, "audio tap opened");
+        Ok(AudioTapStream {
+            tap,
+            sample_rate: ENGINE_SAMPLE_RATE,
+            layout,
+            frames,
+        })
+    }
+
+    /// Forget taps whose receiver was dropped.
+    pub(crate) fn close_taps(&mut self, slots: &[usize]) {
+        for &slot in slots {
+            if let Some(entry) = self.taps.get_mut(slot).and_then(Option::take) {
+                info!(tap = %entry.tap, "audio tap closed");
+                self.send(Command::ClearTap { slot });
+            }
+        }
+    }
+
+    /// Counter snapshot.
+    pub(crate) fn metrics(&self) -> AudioEngineMetrics {
+        let sources = self
+            .sources
+            .iter()
+            .map(|(key, entry)| {
+                let c = &entry.counters;
+                let status = match self.state.phase(*key) {
+                    Some(Phase::Running { .. }) => SourceStatus::Running,
+                    Some(Phase::Waiting { .. }) => SourceStatus::Reconnecting,
+                    Some(Phase::Starting) | None => SourceStatus::Starting,
+                };
+                SourceMetrics {
+                    key: *key,
+                    status,
+                    endpoint: entry.endpoint.clone(),
+                    matched_by_name: entry.matched_by_name,
+                    format: entry.stream.as_ref().map(|s| *s.handle.format()),
+                    device: entry
+                        .stream
+                        .as_ref()
+                        .map_or(entry.last_device, |s| s.handle.metrics()),
+                    packets: read(&c.packets),
+                    frames: read(&c.frames),
+                    overrun_frames: read(&c.overrun_frames),
+                    underrun_blocks: read(&c.underrun_blocks),
+                    idle_blocks: read(&c.idle_blocks),
+                    idle_resumes: read(&c.idle_resumes),
+                    gap_frames: read(&c.gap_frames),
+                    discontinuities: read(&c.discontinuities),
+                    timestamp_errors: read(&c.timestamp_errors),
+                    resyncs: read(&c.resyncs),
+                    reopens: entry.reopens,
+                    open_failures: entry.open_failures,
+                    sync: c.sync.snapshot(),
+                }
+            })
+            .collect();
+        let taps = self
+            .taps
+            .iter()
+            .flatten()
+            .map(|entry| TapMetrics {
+                tap: entry.tap,
+                frames_delivered: read(&entry.counters.frames_delivered),
+                overflow_blocks: read(&entry.counters.overflow_blocks),
+                filled_blocks: read(&entry.counters.filled_blocks),
+            })
+            .collect();
+        AudioEngineMetrics {
+            mixer: self.mixer.snapshot(),
+            graph: self.graph_metrics(),
+            preallocated_bytes: self.preallocated,
+            sources,
+            taps,
+            device_events: self.device_events,
+            device_rescans: self.rescans,
+            latency: self.config.latency,
+        }
+    }
+
+    fn graph_metrics(&self) -> GraphMetrics {
+        let g = &self.graph_counters;
+        let load = |a: &std::sync::atomic::AtomicU64| a.load(std::sync::atomic::Ordering::Relaxed);
+        GraphMetrics {
+            generation_sent: self.compiler.generation(),
+            generation_applied: load(&g.applied_generation),
+            applied_pts: g.applied_pts.load(std::sync::atomic::Ordering::Relaxed),
+            swaps: load(&g.swaps),
+            parameter_updates: self.compiler.parameter_updates(),
+            nodes: u32::try_from(load(&g.nodes)).unwrap_or(u32::MAX),
+            connections: u32::try_from(load(&g.connections)).unwrap_or(u32::MAX),
+            bytes: load(&g.bytes),
+        }
+    }
+
+    /// The graph of the current plan.
+    pub(crate) fn graph_plan(&self) -> &GraphPlan {
+        &self.graph
+    }
+
+    /// Stop every stream and drop what is left. Idempotent.
+    pub(crate) fn shutdown(&mut self) {
+        if self.shut_down {
+            return;
+        }
+        self.shut_down = true;
+        for entry in self.sources.values_mut() {
+            if let Some(stream) = entry.stream.take() {
+                drop(stream.handle.stop());
+            }
+        }
+        self.subscription = None;
+        self.drain_garbage();
+    }
+}
+
+fn effective_gain(plan: &SourcePlan) -> f32 {
+    if plan.muted {
+        0.0
+    } else {
+        plan.gain
+    }
+}
+
+/// Media-clock time in nanoseconds.
+pub(crate) fn now_ns(clock: &dyn MediaClock) -> i64 {
+    clock.now().as_nanos().unwrap_or(i64::MAX)
+}

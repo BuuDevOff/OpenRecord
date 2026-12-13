@@ -565,6 +565,21 @@ fn write_edit_list(out: &mut Vec<u8>, media_time: i32) {
     });
 }
 
+/// The `av01` visual sample entry with its `av1C` box, for the
+/// multitrack writer.
+pub(crate) fn write_av01_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, av1c: &[u8]) {
+    write_visual_entry(
+        out,
+        track,
+        &SampleEntry {
+            kind: *b"av01",
+            compressor: b"AOM Coding",
+            config_kind: *b"av1C",
+            config: av1c.to_vec(),
+        },
+    );
+}
+
 /// The visual sample entry (`av01`, `avc1` or `hvc1`) with its
 /// configuration record and `colr` boxes.
 fn write_visual_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, entry: &SampleEntry) {

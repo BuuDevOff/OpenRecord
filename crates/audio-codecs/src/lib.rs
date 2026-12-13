@@ -1,0 +1,248 @@
+//! Open Record — audio codec adapters (ADR-0019, ADR-0022).
+//!
+//! Implements the audio side of
+//! `openrecord_application::ports::encoding` with the Windows Media
+//! Foundation AAC-LC encoder ([`MfAacEncoder`], backend
+//! [`MF_AAC_BACKEND`]) and offers its decoder ([`MfAacDecoder`]) to check
+//! encoded streams. Opus is deferred (ADR-0022). Off Windows,
+//! [`AudioCodecRegistry`] reports no backend.
+//!
+//! The pieces that do not touch the operating system are portable and
+//! public: [`asc`] reads and writes `AudioSpecificConfig` records and
+//! [`pcm`] turns timestamped frames into the gap-free 16-bit stream the
+//! encoder needs.
+//!
+//! As in `openrecord-capture` and `openrecord-audio-devices`, unsafe
+//! code is denied at the crate root and allowed only inside the Windows
+//! FFI module, with a `// SAFETY:` comment on every block.
+
+#![deny(unsafe_code)]
+#![deny(missing_docs)]
+
+pub mod asc;
+#[cfg(windows)]
+mod mf;
+pub mod pcm;
+
+use std::fmt;
+
+use async_trait::async_trait;
+use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::encoding::{
+    AudioCodec, AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncoderError,
+    EncodingPort, VideoEncoder, VideoEncoderConfig,
+};
+
+#[cfg(windows)]
+pub use mf::{MfAacDecoder, MfAacEncoder};
+
+/// Backend identifier of the Media Foundation AAC encoder.
+pub const MF_AAC_BACKEND: &str = "windows.mf.aac";
+
+/// Samples per channel in one AAC-LC frame (one packet).
+pub const AAC_FRAME_SAMPLES: u32 = 1024;
+
+/// Average bitrates the Media Foundation AAC encoder accepts for mono and
+/// stereo, in kilobits per second (12000, 16000, 20000 and 24000 bytes
+/// per second). 5.1 takes six times these.
+pub const MF_AAC_BITRATES_KBPS: [u32; 4] = [96, 128, 160, 192];
+
+/// An error of a codec helper that is not an encoder session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodecError(pub String);
+
+impl fmt::Display for CodecError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CodecError {}
+
+/// Check `config` against what the Media Foundation AAC encoder accepts:
+/// AAC at 44.1 or 48 kHz, mono, stereo or 5.1, and one of
+/// [`MF_AAC_BITRATES_KBPS`] (times 6 for 5.1). 7.1 is refused: the
+/// encoder has no 8-channel input.
+pub fn validate_aac(config: &AudioEncoderConfig) -> Result<(), EncoderError> {
+    let refuse = |reason: String| Err(EncoderError::UnsupportedConfig(reason));
+    if config.codec != AudioCodec::Aac {
+        return refuse(format!(
+            "{MF_AAC_BACKEND} encodes AAC only, not {:?}",
+            config.codec
+        ));
+    }
+    if !matches!(config.sample_rate, 44_100 | 48_000) {
+        return refuse(format!(
+            "AAC through Media Foundation takes 44100 or 48000 Hz, not {}",
+            config.sample_rate
+        ));
+    }
+    let factor = match config.channels {
+        1 | 2 => 1,
+        6 => 6,
+        other => {
+            return refuse(format!(
+                "AAC through Media Foundation takes 1, 2 or 6 channels, not {other}"
+            ))
+        }
+    };
+    let allowed: Vec<u32> = MF_AAC_BITRATES_KBPS
+        .iter()
+        .map(|kbps| kbps * factor)
+        .collect();
+    if !allowed.contains(&config.bitrate_kbps) {
+        return refuse(format!(
+            "AAC through Media Foundation with {} channels takes {allowed:?} kbps, not {}",
+            config.channels, config.bitrate_kbps
+        ));
+    }
+    Ok(())
+}
+
+/// The audio codec backends of this host, behind the encoding port.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct AudioCodecRegistry;
+
+impl AudioCodecRegistry {
+    /// A registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// The Media Foundation AAC backend, when this host has it.
+    #[must_use]
+    pub fn mf_aac_descriptor() -> Option<BackendDescriptor> {
+        #[cfg(windows)]
+        if mf::encoder_available() {
+            return Some(BackendDescriptor {
+                id: BackendId::new(MF_AAC_BACKEND),
+                display_name: "Media Foundation AAC".into(),
+                kind: openrecord_application::ports::encoding::BackendKind::Software,
+                supported_video_codecs: Vec::new(),
+                supported_audio_codecs: vec![AudioCodec::Aac],
+                supported_pixel_formats: Vec::new(),
+                rate_control_modes: Vec::new(),
+                max_width: 0,
+                max_height: 0,
+                max_fps_num: 0,
+                max_fps_den: 1,
+                supports_b_frames: false,
+                supports_hdr: false,
+            });
+        }
+        None
+    }
+}
+
+#[async_trait]
+impl EncodingPort for AudioCodecRegistry {
+    async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError> {
+        Ok(Self::mf_aac_descriptor().into_iter().collect())
+    }
+
+    async fn open_video_encoder(
+        &self,
+        backend: &BackendId,
+        _config: VideoEncoderConfig,
+    ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
+        Err(EncoderError::UnsupportedConfig(format!(
+            "{backend} is not a video encoder: this registry holds audio codecs"
+        )))
+    }
+
+    async fn open_audio_encoder(
+        &self,
+        backend: &BackendId,
+        config: AudioEncoderConfig,
+    ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
+        if backend.as_str() != MF_AAC_BACKEND {
+            return Err(EncoderError::UnsupportedConfig(format!(
+                "unknown audio backend {backend}"
+            )));
+        }
+        validate_aac(&config)?;
+        #[cfg(windows)]
+        {
+            let encoder = MfAacEncoder::open(config)?;
+            Ok(Box::new(encoder))
+        }
+        #[cfg(not(windows))]
+        {
+            Err(EncoderError::UnsupportedConfig(format!(
+                "{MF_AAC_BACKEND} needs Windows Media Foundation"
+            )))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn aac(sample_rate: u32, channels: u8, bitrate_kbps: u32) -> AudioEncoderConfig {
+        AudioEncoderConfig {
+            codec: AudioCodec::Aac,
+            sample_rate,
+            channels,
+            bitrate_kbps,
+        }
+    }
+
+    #[test]
+    fn only_what_the_encoder_documents_is_accepted() {
+        for config in [
+            aac(48_000, 1, 96),
+            aac(48_000, 2, 160),
+            aac(44_100, 2, 192),
+            aac(48_000, 6, 768),
+            aac(48_000, 6, 1152),
+        ] {
+            assert!(validate_aac(&config).is_ok(), "{config:?}");
+        }
+        for config in [
+            aac(48_000, 2, 320),
+            aac(48_000, 6, 160),
+            aac(32_000, 2, 128),
+            aac(48_000, 8, 768),
+            aac(48_000, 3, 128),
+            AudioEncoderConfig {
+                codec: AudioCodec::Opus,
+                ..aac(48_000, 2, 128)
+            },
+        ] {
+            assert!(
+                matches!(
+                    validate_aac(&config),
+                    Err(EncoderError::UnsupportedConfig(_))
+                ),
+                "{config:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_registry_refuses_video_and_unknown_backends() {
+        let registry = AudioCodecRegistry::new();
+        let video = block_on(
+            registry.open_audio_encoder(&BackendId::new("software.rav1e"), aac(48_000, 2, 128)),
+        );
+        assert!(matches!(video, Err(EncoderError::UnsupportedConfig(_))));
+        let seven_one = block_on(
+            registry.open_audio_encoder(&BackendId::new(MF_AAC_BACKEND), aac(48_000, 8, 768)),
+        );
+        assert!(matches!(seven_one, Err(EncoderError::UnsupportedConfig(_))));
+    }
+
+    /// Poll a future that never waits (the registry's do not).
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        let waker = std::task::Waker::noop();
+        let mut context = std::task::Context::from_waker(waker);
+        let mut future = std::pin::pin!(future);
+        loop {
+            if let std::task::Poll::Ready(output) = future.as_mut().poll(&mut context) {
+                return output;
+            }
+        }
+    }
+}

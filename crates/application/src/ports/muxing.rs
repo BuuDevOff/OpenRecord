@@ -12,7 +12,7 @@ use bytes::Bytes;
 use openrecord_media_core::{ColorSpace, FrameRate};
 use thiserror::Error;
 
-use crate::ports::encoding::{EncodedPacket, VideoCodec};
+use crate::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
 
 /// Container formats supported by muxing adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,11 +51,48 @@ pub struct VideoTrackConfig {
     pub color_space: ColorSpace,
 }
 
+/// An audio track to write (ADR-0022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioTrackConfig {
+    /// Codec of the packets.
+    pub codec: AudioCodec,
+    /// Sample rate in Hertz.
+    pub sample_rate: u32,
+    /// Channels of the coded stream.
+    pub channels: u8,
+    /// Ticks per second of the track; use the sample rate so every
+    /// packet time is a whole number of ticks.
+    pub timescale: u32,
+    /// Codec configuration record (`AudioEncoder::codec_config`): the
+    /// `AudioSpecificConfig` for AAC.
+    pub codec_config: Option<Bytes>,
+    /// Encoder delay in samples (`AudioEncoder::delay_samples`), hidden
+    /// from playback with an edit list.
+    pub priming_samples: u32,
+    /// Samples per packet (1024 for AAC-LC): the duration of the last
+    /// packet of the stream.
+    pub frame_samples: u32,
+    /// Track name, written as the handler name.
+    pub name: String,
+    /// ISO 639-2/T language code, three lower-case letters (`*b"und"`
+    /// when unknown).
+    pub language: [u8; 3],
+    /// Whether players should select this track by default. At most one
+    /// audio track of a container is the default.
+    pub default: bool,
+    /// Average bitrate in bits per second, for the decoder configuration.
+    pub avg_bitrate: u32,
+    /// Peak bitrate in bits per second, for the decoder configuration.
+    pub max_bitrate: u32,
+}
+
 /// One track of a container.
 #[derive(Debug, Clone)]
 pub enum TrackConfig {
     /// A video track.
     Video(VideoTrackConfig),
+    /// An audio track (ADR-0022).
+    Audio(AudioTrackConfig),
 }
 
 /// Position of a track in the list given to [`MuxingPort::open`].

@@ -1,0 +1,1278 @@
+//! On-disk format of the audio routing, version 1 (ADR-0021).
+//!
+//! The routing file holds the current document and the user's presets:
+//!
+//! ```json
+//! {
+//!   "format": "openrecord.audio-routing",
+//!   "version": 1,
+//!   "document": {
+//!     "next_id": 10,
+//!     "inputs": [
+//!       { "id": 7, "name": "Desktop Audio", "kind": { "type": "default_loopback" },
+//!         "strip": { "gain": 1.0, "muted": false, "solo": false } }
+//!     ],
+//!     "tracks": [
+//!       { "id": 1, "name": "Track 1", "color": "#4f8cff", "layout": "stereo",
+//!         "language": "und", "metadata": [], "strip": { "gain": 1.0, "muted": false, "solo": false } }
+//!     ],
+//!     "buses": [
+//!       { "id": 8, "name": "Master", "kind": "master", "layout": "stereo",
+//!         "color": "#8a8f98", "strip": { "gain": 1.0, "muted": false, "solo": false } }
+//!     ],
+//!     "processors": [],
+//!     "connections": [
+//!       { "id": 9, "from": { "input": 7 }, "to": { "bus": 8 }, "gain": 1.0,
+//!         "muted": false, "tap": "post_fader", "map": null }
+//!     ],
+//!     "routes": {
+//!       "recording": [ { "track": 1, "codec": "aac_lc", "bitrate_kbps": 160 } ],
+//!       "default_playback": 1, "streaming": { "track": 1 }, "vod": null,
+//!       "monitoring": { "bus": null, "device": null },
+//!       "destination_mixes": [ { "destination": 3, "follow": { "track": 1 } } ]
+//!     },
+//!     "editor": { "positions": [ { "node": { "input": 7 }, "x": 0.0, "y": 0.0 } ],
+//!                 "groups": [], "viewport": { "x": 0.0, "y": 0.0, "zoom": 1.0 } }
+//!   },
+//!   "presets": [ { "id": 1, "name": "Podcast", "document": { ... } } ]
+//! }
+//! ```
+//!
+//! An exported preset is one file of its own:
+//! `{"format": "openrecord.audio-routing-preset", "version": 1, "preset":
+//! {"id": 1, "name": "Podcast", "document": {...}}}`.
+//!
+//! Channel layouts are `"mono"`, `"stereo"`, `"5.1"` and `"7.1"`; colours
+//! are `"#rrggbb"`; gains are linear. Inputs keep the endpoint identifier
+//! and friendly name of their device even when that device is absent, so
+//! a routing made on another machine, or with a device unplugged, loads
+//! with that input offline instead of losing it.
+//!
+//! Unknown fields are ignored when reading and lost when writing: any
+//! change that adds a field or a variant must raise `version`, so that an
+//! older build refuses the file instead of silently dropping data. These
+//! types are private so that the domain stays free of serde.
+
+use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_PRESETS};
+use openrecord_domain::audio_routing::{
+    validate, AudioCodecChoice, AudioRoutingState, Bus, BusId, BusKind, ChannelLayout, ChannelMap,
+    ChannelRoute, Connection, ConnectionId, CustomMixEntry, DestinationMix, DeviceRef,
+    EditorLayout, GroupId, Input, InputId, InputKind, Language, MixRef, Monitoring, NodeGroup,
+    NodeRef, Point, PresetId, Processor, ProcessorId, ProcessorKind, RecordingTrack, Rgb, Routes,
+    RoutingDocument, RoutingPreset, Strip, TapPoint, Track, TrackEncoding, Viewport,
+};
+use openrecord_domain::ids::{AudioTrackId, DestinationId, SourceId};
+use serde::{Deserialize, Serialize};
+
+/// Value of the `format` field of the routing file.
+pub(super) const FORMAT: &str = "openrecord.audio-routing";
+
+/// Value of the `format` field of an exported preset.
+pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
+
+/// The version this build reads and writes, for both formats.
+pub(super) const VERSION: u64 = 1;
+
+/// Why a file could not be read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DecodeError {
+    /// Not a routing file this build understands, or one whose routing
+    /// is not valid.
+    Corrupt,
+    /// Written by a newer build, in this format version.
+    Newer(u64),
+}
+
+/// Why a state could not be written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum EncodeError {
+    /// The state holds something version 1 cannot represent (a variant
+    /// added to the domain after it), or something that would not read
+    /// back the same (a non-finite number, an invalid routing).
+    Unrepresentable(String),
+}
+
+impl std::fmt::Display for EncodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unrepresentable(what) => write!(f, "cannot be stored: {what}"),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct Envelope {
+    format: String,
+    version: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct FileV1 {
+    format: String,
+    version: u64,
+    document: DocumentV1,
+    presets: Vec<PresetV1>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PresetFileV1 {
+    format: String,
+    version: u64,
+    preset: PresetV1,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PresetV1 {
+    id: u64,
+    name: String,
+    document: DocumentV1,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DocumentV1 {
+    next_id: u64,
+    inputs: Vec<InputV1>,
+    tracks: Vec<TrackV1>,
+    buses: Vec<BusV1>,
+    processors: Vec<ProcessorV1>,
+    connections: Vec<ConnectionV1>,
+    routes: RoutesV1,
+    editor: EditorV1,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+struct StripV1 {
+    gain: f32,
+    muted: bool,
+    solo: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct DeviceV1 {
+    endpoint_id: String,
+    name_hint: Option<String>,
+    stable_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum InputKindV1 {
+    DefaultLoopback,
+    Loopback { device: DeviceV1 },
+    DefaultCapture,
+    Capture { device: DeviceV1 },
+    Application { executable: String },
+    SceneSource { source: u64 },
+    MediaFile { path: String },
+    Plugin { plugin: String, source: String },
+}
+
+#[derive(Serialize, Deserialize)]
+struct InputV1 {
+    id: u64,
+    name: String,
+    kind: InputKindV1,
+    strip: StripV1,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+enum LayoutV1 {
+    #[serde(rename = "mono")]
+    Mono,
+    #[serde(rename = "stereo")]
+    Stereo,
+    #[serde(rename = "5.1")]
+    FivePointOne,
+    #[serde(rename = "7.1")]
+    SevenPointOne,
+}
+
+#[derive(Serialize, Deserialize)]
+struct TrackV1 {
+    id: u64,
+    name: String,
+    color: String,
+    layout: LayoutV1,
+    language: String,
+    metadata: Vec<(String, String)>,
+    strip: StripV1,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum BusKindV1 {
+    Master,
+    Submix,
+    Group,
+    Aux,
+    Monitor,
+}
+
+#[derive(Serialize, Deserialize)]
+struct BusV1 {
+    id: u64,
+    name: String,
+    kind: BusKindV1,
+    layout: LayoutV1,
+    color: String,
+    strip: StripV1,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+struct RouteV1 {
+    from: u8,
+    to: u8,
+    gain: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ProcessorKindV1 {
+    Gain {
+        gain: f32,
+    },
+    Balance {
+        balance: f32,
+    },
+    ChannelMap {
+        output: LayoutV1,
+        routes: Vec<RouteV1>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+struct ProcessorV1 {
+    id: u64,
+    name: String,
+    layout: LayoutV1,
+    kind: ProcessorKindV1,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum NodeV1 {
+    Input(u64),
+    Bus(u64),
+    Track(u64),
+    Processor(u64),
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum TapV1 {
+    PreFader,
+    PostFader,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ConnectionV1 {
+    id: u64,
+    from: NodeV1,
+    to: NodeV1,
+    gain: f32,
+    muted: bool,
+    tap: TapV1,
+    map: Option<Vec<RouteV1>>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum MixV1 {
+    Bus(u64),
+    Track(u64),
+}
+
+#[derive(Serialize, Deserialize)]
+struct RecordingV1 {
+    track: u64,
+    codec: String,
+    bitrate_kbps: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct MonitoringV1 {
+    bus: Option<u64>,
+    device: Option<DeviceV1>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct CustomEntryV1 {
+    input: u64,
+    gain: f32,
+    muted: bool,
+    tap: TapV1,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum DestinationMixV1 {
+    Follow(MixV1),
+    Custom(Vec<CustomEntryV1>),
+}
+
+#[derive(Serialize, Deserialize)]
+struct DestinationEntryV1 {
+    destination: u64,
+    #[serde(flatten)]
+    mix: DestinationMixV1,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RoutesV1 {
+    recording: Vec<RecordingV1>,
+    default_playback: Option<u64>,
+    streaming: Option<MixV1>,
+    vod: Option<u64>,
+    monitoring: MonitoringV1,
+    destination_mixes: Vec<DestinationEntryV1>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PositionV1 {
+    node: NodeV1,
+    x: f32,
+    y: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct GroupV1 {
+    id: u64,
+    name: String,
+    nodes: Vec<NodeV1>,
+    collapsed: bool,
+    color: String,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ViewportV1 {
+    x: f32,
+    y: f32,
+    zoom: f32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EditorV1 {
+    positions: Vec<PositionV1>,
+    groups: Vec<GroupV1>,
+    viewport: ViewportV1,
+}
+
+/// Read the version envelope of `bytes` in `format`.
+fn check_envelope(bytes: &[u8], format: &str) -> Result<(), DecodeError> {
+    let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
+    if envelope.format != format {
+        return Err(DecodeError::Corrupt);
+    }
+    match envelope.version {
+        VERSION => Ok(()),
+        newer if newer > VERSION => Err(DecodeError::Newer(newer)),
+        _ => Err(DecodeError::Corrupt),
+    }
+}
+
+/// Parse a routing file. The document must validate and every preset
+/// must be well formed, or the file is corrupt.
+pub(super) fn decode(bytes: &[u8]) -> Result<AudioRoutingState, DecodeError> {
+    check_envelope(bytes, FORMAT)?;
+    let file: FileV1 = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
+    let document = document_from(file.document).ok_or(DecodeError::Corrupt)?;
+    if validate(&document).is_err() || file.presets.len() > MAX_PRESETS {
+        return Err(DecodeError::Corrupt);
+    }
+    let mut presets: Vec<RoutingPreset> = Vec::with_capacity(file.presets.len());
+    for preset in file.presets {
+        let preset = preset_from(preset).ok_or(DecodeError::Corrupt)?;
+        if preset.id.get() == 0
+            || presets.iter().any(|p| p.id == preset.id)
+            || !is_valid_name(&preset.name)
+            || !preset.document.routes.destination_mixes.is_empty()
+            || validate(&preset.document).is_err()
+        {
+            return Err(DecodeError::Corrupt);
+        }
+        presets.push(preset);
+    }
+    Ok(AudioRoutingState { document, presets })
+}
+
+/// Serialise a routing state: pretty-printed, with a final newline. The
+/// bytes are read back before they are returned, so a state that would
+/// not load the same is refused instead of written.
+pub(super) fn encode(state: &AudioRoutingState) -> Result<Vec<u8>, EncodeError> {
+    let file = FileV1 {
+        format: FORMAT.to_owned(),
+        version: VERSION,
+        document: document_to(&state.document)?,
+        presets: state
+            .presets
+            .iter()
+            .map(preset_to)
+            .collect::<Result<_, _>>()?,
+    };
+    let mut bytes = serde_json::to_vec_pretty(&file)
+        .map_err(|error| EncodeError::Unrepresentable(error.to_string()))?;
+    bytes.push(b'\n');
+    match decode(&bytes) {
+        Ok(back) if back == *state => Ok(bytes),
+        _ => Err(EncodeError::Unrepresentable(
+            "the routing would not read back the same (invalid routing or a number that is not finite)"
+                .into(),
+        )),
+    }
+}
+
+/// Parse an exported preset. Its document is not validated here: the
+/// caller decides what to do with an invalid one.
+pub(super) fn decode_preset(bytes: &[u8]) -> Result<RoutingPreset, DecodeError> {
+    check_envelope(bytes, PRESET_FORMAT)?;
+    let file: PresetFileV1 = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
+    preset_from(file.preset).ok_or(DecodeError::Corrupt)
+}
+
+/// Serialise one preset for export.
+pub(super) fn encode_preset(preset: &RoutingPreset) -> Result<Vec<u8>, EncodeError> {
+    let file = PresetFileV1 {
+        format: PRESET_FORMAT.to_owned(),
+        version: VERSION,
+        preset: preset_to(preset)?,
+    };
+    let mut bytes = serde_json::to_vec_pretty(&file)
+        .map_err(|error| EncodeError::Unrepresentable(error.to_string()))?;
+    bytes.push(b'\n');
+    match decode_preset(&bytes) {
+        Ok(back) if back == *preset => Ok(bytes),
+        _ => Err(EncodeError::Unrepresentable(
+            "the preset would not read back the same (a number that is not finite)".into(),
+        )),
+    }
+}
+
+fn preset_to(preset: &RoutingPreset) -> Result<PresetV1, EncodeError> {
+    Ok(PresetV1 {
+        id: preset.id.get(),
+        name: preset.name.clone(),
+        document: document_to(&preset.document)?,
+    })
+}
+
+fn preset_from(preset: PresetV1) -> Option<RoutingPreset> {
+    Some(RoutingPreset {
+        id: PresetId::from_raw(preset.id),
+        name: preset.name,
+        document: document_from(preset.document)?,
+    })
+}
+
+// ---- domain to file ------------------------------------------------------
+
+fn unrepresentable(what: &str) -> EncodeError {
+    EncodeError::Unrepresentable(what.to_owned())
+}
+
+// One field per line of the file: long, but flat.
+#[allow(clippy::too_many_lines)]
+fn document_to(document: &RoutingDocument) -> Result<DocumentV1, EncodeError> {
+    Ok(DocumentV1 {
+        next_id: document.next_id(),
+        inputs: document
+            .inputs
+            .iter()
+            .map(|input| {
+                Ok(InputV1 {
+                    id: input.id.get(),
+                    name: input.name.clone(),
+                    kind: input_kind_to(&input.kind)?,
+                    strip: strip_to(input.strip),
+                })
+            })
+            .collect::<Result<_, EncodeError>>()?,
+        tracks: document
+            .tracks
+            .iter()
+            .map(|track| TrackV1 {
+                id: track.id.get(),
+                name: track.name.clone(),
+                color: color_to(track.color),
+                layout: layout_to(track.layout),
+                language: track.language.as_str().to_owned(),
+                metadata: track.metadata.clone(),
+                strip: strip_to(track.strip),
+            })
+            .collect(),
+        buses: document
+            .buses
+            .iter()
+            .map(|bus| BusV1 {
+                id: bus.id.get(),
+                name: bus.name.clone(),
+                kind: bus_kind_to(bus.kind),
+                layout: layout_to(bus.layout),
+                color: color_to(bus.color),
+                strip: strip_to(bus.strip),
+            })
+            .collect(),
+        processors: document
+            .processors
+            .iter()
+            .map(|processor| ProcessorV1 {
+                id: processor.id.get(),
+                name: processor.name.clone(),
+                layout: layout_to(processor.layout),
+                kind: match &processor.kind {
+                    ProcessorKind::Gain { gain } => ProcessorKindV1::Gain { gain: *gain },
+                    ProcessorKind::Balance { balance } => {
+                        ProcessorKindV1::Balance { balance: *balance }
+                    }
+                    ProcessorKind::ChannelMap(map) => ProcessorKindV1::ChannelMap {
+                        output: layout_to(map.output),
+                        routes: map.routes.iter().map(|r| route_to(*r)).collect(),
+                    },
+                },
+            })
+            .collect(),
+        connections: document
+            .connections
+            .iter()
+            .map(|c| ConnectionV1 {
+                id: c.id.get(),
+                from: node_to(c.from),
+                to: node_to(c.to),
+                gain: c.gain,
+                muted: c.muted,
+                tap: tap_to(c.tap),
+                map: c
+                    .map
+                    .as_ref()
+                    .map(|routes| routes.iter().map(|r| route_to(*r)).collect()),
+            })
+            .collect(),
+        routes: routes_to(&document.routes)?,
+        editor: EditorV1 {
+            positions: document
+                .editor
+                .positions
+                .iter()
+                .map(|(node, point)| PositionV1 {
+                    node: node_to(*node),
+                    x: point.x,
+                    y: point.y,
+                })
+                .collect(),
+            groups: document
+                .editor
+                .groups
+                .iter()
+                .map(|group| GroupV1 {
+                    id: group.id.get(),
+                    name: group.name.clone(),
+                    nodes: group.nodes.iter().map(|n| node_to(*n)).collect(),
+                    collapsed: group.collapsed,
+                    color: color_to(group.color),
+                })
+                .collect(),
+            viewport: ViewportV1 {
+                x: document.editor.viewport.center.x,
+                y: document.editor.viewport.center.y,
+                zoom: document.editor.viewport.zoom,
+            },
+        },
+    })
+}
+
+fn strip_to(strip: Strip) -> StripV1 {
+    StripV1 {
+        gain: strip.gain,
+        muted: strip.muted,
+        solo: strip.solo,
+    }
+}
+
+fn device_to(device: &DeviceRef) -> DeviceV1 {
+    DeviceV1 {
+        endpoint_id: device.endpoint_id.clone(),
+        name_hint: device.name_hint.clone(),
+        stable_id: device.stable_id.clone(),
+    }
+}
+
+fn input_kind_to(kind: &InputKind) -> Result<InputKindV1, EncodeError> {
+    Ok(match kind {
+        InputKind::DefaultLoopback => InputKindV1::DefaultLoopback,
+        InputKind::Loopback(device) => InputKindV1::Loopback {
+            device: device_to(device),
+        },
+        InputKind::DefaultCapture => InputKindV1::DefaultCapture,
+        InputKind::Capture(device) => InputKindV1::Capture {
+            device: device_to(device),
+        },
+        InputKind::Application { executable } => InputKindV1::Application {
+            executable: executable.clone(),
+        },
+        InputKind::SceneSource(source) => InputKindV1::SceneSource {
+            source: source.get(),
+        },
+        InputKind::MediaFile { path } => InputKindV1::MediaFile { path: path.clone() },
+        InputKind::Plugin { plugin, source } => InputKindV1::Plugin {
+            plugin: plugin.clone(),
+            source: source.clone(),
+        },
+        _ => {
+            return Err(unrepresentable(
+                "an input kind added after format version 1",
+            ))
+        }
+    })
+}
+
+fn layout_to(layout: ChannelLayout) -> LayoutV1 {
+    match layout {
+        ChannelLayout::Mono => LayoutV1::Mono,
+        ChannelLayout::Stereo => LayoutV1::Stereo,
+        ChannelLayout::FivePointOne => LayoutV1::FivePointOne,
+        ChannelLayout::SevenPointOne => LayoutV1::SevenPointOne,
+    }
+}
+
+fn color_to(color: Rgb) -> String {
+    format!("#{:02x}{:02x}{:02x}", color.r, color.g, color.b)
+}
+
+fn bus_kind_to(kind: BusKind) -> BusKindV1 {
+    match kind {
+        BusKind::Master => BusKindV1::Master,
+        BusKind::Submix => BusKindV1::Submix,
+        BusKind::Group => BusKindV1::Group,
+        BusKind::Aux => BusKindV1::Aux,
+        BusKind::Monitor => BusKindV1::Monitor,
+    }
+}
+
+fn route_to(route: ChannelRoute) -> RouteV1 {
+    RouteV1 {
+        from: route.from,
+        to: route.to,
+        gain: route.gain,
+    }
+}
+
+fn node_to(node: NodeRef) -> NodeV1 {
+    match node {
+        NodeRef::Input(id) => NodeV1::Input(id.get()),
+        NodeRef::Bus(id) => NodeV1::Bus(id.get()),
+        NodeRef::Track(id) => NodeV1::Track(id.get()),
+        NodeRef::Processor(id) => NodeV1::Processor(id.get()),
+    }
+}
+
+fn tap_to(tap: TapPoint) -> TapV1 {
+    match tap {
+        TapPoint::PreFader => TapV1::PreFader,
+        TapPoint::PostFader => TapV1::PostFader,
+    }
+}
+
+fn mix_to(mix: MixRef) -> MixV1 {
+    match mix {
+        MixRef::Bus(id) => MixV1::Bus(id.get()),
+        MixRef::Track(id) => MixV1::Track(id.get()),
+    }
+}
+
+fn routes_to(routes: &Routes) -> Result<RoutesV1, EncodeError> {
+    Ok(RoutesV1 {
+        recording: routes
+            .recording
+            .iter()
+            .map(|r| {
+                let codec = match r.encoding.codec {
+                    AudioCodecChoice::AacLc => "aac_lc",
+                    _ => return Err(unrepresentable("a codec added after format version 1")),
+                };
+                Ok(RecordingV1 {
+                    track: r.track.get(),
+                    codec: codec.to_owned(),
+                    bitrate_kbps: r.encoding.bitrate_kbps,
+                })
+            })
+            .collect::<Result<_, _>>()?,
+        default_playback: routes.default_playback.map(AudioTrackId::get),
+        streaming: routes.streaming.map(mix_to),
+        vod: routes.vod.map(AudioTrackId::get),
+        monitoring: MonitoringV1 {
+            bus: routes.monitoring.bus.map(BusId::get),
+            device: routes.monitoring.device.as_ref().map(device_to),
+        },
+        destination_mixes: routes
+            .destination_mixes
+            .iter()
+            .map(|(destination, mix)| DestinationEntryV1 {
+                destination: destination.get(),
+                mix: match mix {
+                    DestinationMix::Follow(mix) => DestinationMixV1::Follow(mix_to(*mix)),
+                    DestinationMix::Custom(entries) => DestinationMixV1::Custom(
+                        entries
+                            .iter()
+                            .map(|e| CustomEntryV1 {
+                                input: e.input.get(),
+                                gain: e.gain,
+                                muted: e.muted,
+                                tap: tap_to(e.tap),
+                            })
+                            .collect(),
+                    ),
+                },
+            })
+            .collect(),
+    })
+}
+
+// ---- file to domain ------------------------------------------------------
+
+#[allow(clippy::too_many_lines)]
+fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
+    let mut document = RoutingDocument::empty().with_next_id(file.next_id);
+    document.inputs = file
+        .inputs
+        .into_iter()
+        .map(|input| Input {
+            id: InputId::from_raw(input.id),
+            name: input.name,
+            kind: input_kind_from(input.kind),
+            strip: strip_from(input.strip),
+        })
+        .collect();
+    document.tracks = file
+        .tracks
+        .into_iter()
+        .map(|track| {
+            Some(Track {
+                id: AudioTrackId::from_raw(track.id),
+                name: track.name,
+                color: color_from(&track.color)?,
+                layout: layout_from(track.layout),
+                language: Language::parse(&track.language)?,
+                metadata: track.metadata,
+                strip: strip_from(track.strip),
+            })
+        })
+        .collect::<Option<_>>()?;
+    document.buses = file
+        .buses
+        .into_iter()
+        .map(|bus| {
+            Some(Bus {
+                id: BusId::from_raw(bus.id),
+                name: bus.name,
+                kind: bus_kind_from(bus.kind),
+                layout: layout_from(bus.layout),
+                color: color_from(&bus.color)?,
+                strip: strip_from(bus.strip),
+            })
+        })
+        .collect::<Option<_>>()?;
+    document.processors = file
+        .processors
+        .into_iter()
+        .map(|processor| Processor {
+            id: ProcessorId::from_raw(processor.id),
+            name: processor.name,
+            layout: layout_from(processor.layout),
+            kind: match processor.kind {
+                ProcessorKindV1::Gain { gain } => ProcessorKind::Gain { gain },
+                ProcessorKindV1::Balance { balance } => ProcessorKind::Balance { balance },
+                ProcessorKindV1::ChannelMap { output, routes } => {
+                    ProcessorKind::ChannelMap(ChannelMap {
+                        output: layout_from(output),
+                        routes: routes.into_iter().map(route_from).collect(),
+                    })
+                }
+            },
+        })
+        .collect();
+    document.connections = file
+        .connections
+        .into_iter()
+        .map(|c| Connection {
+            id: ConnectionId::from_raw(c.id),
+            from: node_from(c.from),
+            to: node_from(c.to),
+            gain: c.gain,
+            muted: c.muted,
+            tap: tap_from(c.tap),
+            map: c
+                .map
+                .map(|routes| routes.into_iter().map(route_from).collect()),
+        })
+        .collect();
+    document.routes = routes_from(file.routes)?;
+    document.editor = EditorLayout {
+        positions: file
+            .editor
+            .positions
+            .into_iter()
+            .map(|p| (node_from(p.node), Point { x: p.x, y: p.y }))
+            .collect(),
+        groups: file
+            .editor
+            .groups
+            .into_iter()
+            .map(|group| {
+                Some(NodeGroup {
+                    id: GroupId::from_raw(group.id),
+                    name: group.name,
+                    nodes: group.nodes.into_iter().map(node_from).collect(),
+                    collapsed: group.collapsed,
+                    color: color_from(&group.color)?,
+                })
+            })
+            .collect::<Option<_>>()?,
+        viewport: Viewport {
+            center: Point {
+                x: file.editor.viewport.x,
+                y: file.editor.viewport.y,
+            },
+            zoom: file.editor.viewport.zoom,
+        },
+    };
+    Some(document)
+}
+
+fn strip_from(strip: StripV1) -> Strip {
+    Strip {
+        gain: strip.gain,
+        muted: strip.muted,
+        solo: strip.solo,
+    }
+}
+
+fn device_from(device: DeviceV1) -> DeviceRef {
+    DeviceRef {
+        endpoint_id: device.endpoint_id,
+        name_hint: device.name_hint,
+        stable_id: device.stable_id,
+    }
+}
+
+fn input_kind_from(kind: InputKindV1) -> InputKind {
+    match kind {
+        InputKindV1::DefaultLoopback => InputKind::DefaultLoopback,
+        InputKindV1::Loopback { device } => InputKind::Loopback(device_from(device)),
+        InputKindV1::DefaultCapture => InputKind::DefaultCapture,
+        InputKindV1::Capture { device } => InputKind::Capture(device_from(device)),
+        InputKindV1::Application { executable } => InputKind::Application { executable },
+        InputKindV1::SceneSource { source } => InputKind::SceneSource(SourceId::from_raw(source)),
+        InputKindV1::MediaFile { path } => InputKind::MediaFile { path },
+        InputKindV1::Plugin { plugin, source } => InputKind::Plugin { plugin, source },
+    }
+}
+
+fn layout_from(layout: LayoutV1) -> ChannelLayout {
+    match layout {
+        LayoutV1::Mono => ChannelLayout::Mono,
+        LayoutV1::Stereo => ChannelLayout::Stereo,
+        LayoutV1::FivePointOne => ChannelLayout::FivePointOne,
+        LayoutV1::SevenPointOne => ChannelLayout::SevenPointOne,
+    }
+}
+
+fn color_from(color: &str) -> Option<Rgb> {
+    let hex = color.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')) {
+        return None;
+    }
+    let byte = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+    Some(Rgb::new(byte(0)?, byte(2)?, byte(4)?))
+}
+
+fn bus_kind_from(kind: BusKindV1) -> BusKind {
+    match kind {
+        BusKindV1::Master => BusKind::Master,
+        BusKindV1::Submix => BusKind::Submix,
+        BusKindV1::Group => BusKind::Group,
+        BusKindV1::Aux => BusKind::Aux,
+        BusKindV1::Monitor => BusKind::Monitor,
+    }
+}
+
+fn route_from(route: RouteV1) -> ChannelRoute {
+    ChannelRoute {
+        from: route.from,
+        to: route.to,
+        gain: route.gain,
+    }
+}
+
+fn node_from(node: NodeV1) -> NodeRef {
+    match node {
+        NodeV1::Input(id) => NodeRef::Input(InputId::from_raw(id)),
+        NodeV1::Bus(id) => NodeRef::Bus(BusId::from_raw(id)),
+        NodeV1::Track(id) => NodeRef::Track(AudioTrackId::from_raw(id)),
+        NodeV1::Processor(id) => NodeRef::Processor(ProcessorId::from_raw(id)),
+    }
+}
+
+fn tap_from(tap: TapV1) -> TapPoint {
+    match tap {
+        TapV1::PreFader => TapPoint::PreFader,
+        TapV1::PostFader => TapPoint::PostFader,
+    }
+}
+
+fn mix_from(mix: MixV1) -> MixRef {
+    match mix {
+        MixV1::Bus(id) => MixRef::Bus(BusId::from_raw(id)),
+        MixV1::Track(id) => MixRef::Track(AudioTrackId::from_raw(id)),
+    }
+}
+
+fn routes_from(routes: RoutesV1) -> Option<Routes> {
+    Some(Routes {
+        recording: routes
+            .recording
+            .into_iter()
+            .map(|r| {
+                let codec = match r.codec.as_str() {
+                    "aac_lc" => AudioCodecChoice::AacLc,
+                    _ => return None,
+                };
+                Some(RecordingTrack {
+                    track: AudioTrackId::from_raw(r.track),
+                    encoding: TrackEncoding {
+                        codec,
+                        bitrate_kbps: r.bitrate_kbps,
+                    },
+                })
+            })
+            .collect::<Option<_>>()?,
+        default_playback: routes.default_playback.map(AudioTrackId::from_raw),
+        streaming: routes.streaming.map(mix_from),
+        vod: routes.vod.map(AudioTrackId::from_raw),
+        monitoring: Monitoring {
+            bus: routes.monitoring.bus.map(BusId::from_raw),
+            device: routes.monitoring.device.map(device_from),
+        },
+        destination_mixes: routes
+            .destination_mixes
+            .into_iter()
+            .map(|entry| {
+                let mix = match entry.mix {
+                    DestinationMixV1::Follow(mix) => DestinationMix::Follow(mix_from(mix)),
+                    DestinationMixV1::Custom(entries) => DestinationMix::Custom(
+                        entries
+                            .into_iter()
+                            .map(|e| CustomMixEntry {
+                                input: InputId::from_raw(e.input),
+                                gain: e.gain,
+                                muted: e.muted,
+                                tap: tap_from(e.tap),
+                            })
+                            .collect(),
+                    ),
+                };
+                (DestinationId::from_raw(entry.destination), mix)
+            })
+            .collect(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::audio_routing::default_document;
+
+    use super::*;
+
+    /// A document using every kind of item and route.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn rich_document() -> RoutingDocument {
+        let mut document = default_document();
+        let master = document.master().unwrap().id;
+        let first = document.tracks[0].id;
+        for command in [
+            document.add_input_command(
+                "Unplugged headset",
+                InputKind::Capture(DeviceRef {
+                    endpoint_id: "{0.0.1.00000000}.{absent}".into(),
+                    name_hint: Some("Headset Microphone".into()),
+                    stable_id: None,
+                }),
+            ),
+            document.add_input_command(
+                "Game",
+                InputKind::Application {
+                    executable: "game.exe".into(),
+                },
+            ),
+            document.add_input_command("Scene", InputKind::SceneSource(SourceId::from_raw(4))),
+            document.add_input_command(
+                "Music",
+                InputKind::MediaFile {
+                    path: "C:/music/loop.flac".into(),
+                },
+            ),
+            document.add_input_command(
+                "Plugin",
+                InputKind::Plugin {
+                    plugin: "vendor.plugin".into(),
+                    source: "out 1".into(),
+                },
+            ),
+            document.add_bus_command("Monitor", BusKind::Monitor, ChannelLayout::Stereo),
+            document.add_bus_command("Surround", BusKind::Submix, ChannelLayout::FivePointOne),
+            document.add_processor_command(
+                "Left only",
+                ChannelLayout::Stereo,
+                ProcessorKind::ChannelMap(ChannelMap {
+                    output: ChannelLayout::Mono,
+                    routes: vec![ChannelRoute {
+                        from: 0,
+                        to: 0,
+                        gain: 0.8,
+                    }],
+                }),
+            ),
+            document.add_processor_command(
+                "Pan",
+                ChannelLayout::Stereo,
+                ProcessorKind::Balance { balance: -0.25 },
+            ),
+        ] {
+            command.apply(&mut document).unwrap();
+        }
+        let mic = document.inputs[1].id;
+        let monitor = document.buses[1].id;
+        let surround = document.buses[2].id;
+        let mut send = document.connect_command(
+            NodeRef::Input(mic),
+            NodeRef::Bus(surround),
+            TapPoint::PreFader,
+        );
+        if let openrecord_domain::audio_routing::RoutingCommand::Connect { connection, .. } =
+            &mut send
+        {
+            connection.gain = 0.5;
+            connection.muted = true;
+            connection.map = Some(vec![ChannelRoute {
+                from: 1,
+                to: 2,
+                gain: 0.25,
+            }]);
+        }
+        send.apply(&mut document).unwrap();
+        document
+            .connect_command(
+                NodeRef::Bus(master),
+                NodeRef::Bus(monitor),
+                TapPoint::PostFader,
+            )
+            .apply(&mut document)
+            .unwrap();
+        document.tracks[2].layout = ChannelLayout::SevenPointOne;
+        document.tracks[1].language = Language::parse("fra").unwrap();
+        document.tracks[1].metadata = vec![("title".into(), "Voix \"FR\" é".into())];
+        document.tracks[0].strip = Strip {
+            gain: 0.708,
+            muted: true,
+            solo: true,
+        };
+        document.routes.monitoring = Monitoring {
+            bus: Some(monitor),
+            device: Some(DeviceRef {
+                endpoint_id: "{0.0.0.00000000}.{phones}".into(),
+                name_hint: None,
+                stable_id: Some("usb:1234".into()),
+            }),
+        };
+        document.routes.streaming = Some(MixRef::Bus(master));
+        document.routes.vod = Some(document.tracks[1].id);
+        document.routes.recording[0].encoding.bitrate_kbps = 192;
+        document.routes.destination_mixes = vec![
+            (
+                DestinationId::from_raw(3),
+                DestinationMix::Follow(MixRef::Track(first)),
+            ),
+            (
+                DestinationId::from_raw(4),
+                DestinationMix::Custom(vec![CustomMixEntry {
+                    input: mic,
+                    gain: 0.3,
+                    muted: false,
+                    tap: TapPoint::PreFader,
+                }]),
+            ),
+        ];
+        document.editor.viewport = Viewport {
+            center: Point { x: -12.5, y: 40.0 },
+            zoom: 1.5,
+        };
+        let group = GroupId::from_raw(document.allocate_id());
+        document.editor.groups.push(NodeGroup {
+            id: group,
+            name: "Voices".into(),
+            nodes: vec![NodeRef::Input(mic)],
+            collapsed: true,
+            color: Rgb::new(0x12, 0xab, 0xff),
+        });
+        validate(&document).unwrap();
+        document
+    }
+
+    fn state() -> AudioRoutingState {
+        let document = rich_document();
+        let preset = RoutingPreset::capture(PresetId::from_raw(2), "Everything", &document);
+        AudioRoutingState {
+            document,
+            presets: vec![
+                preset,
+                RoutingPreset::capture(PresetId::from_raw(5), "Default", &default_document()),
+            ],
+        }
+    }
+
+    #[test]
+    fn every_item_kind_round_trips_exactly() {
+        let state = state();
+        let bytes = encode(&state).unwrap();
+        assert_eq!(bytes.last(), Some(&b'\n'));
+        assert_eq!(decode(&bytes).unwrap(), state);
+        let text = String::from_utf8(bytes).unwrap();
+        for expected in [
+            "\"format\": \"openrecord.audio-routing\"",
+            "\"type\": \"application\"",
+            "\"endpoint_id\": \"{0.0.1.00000000}.{absent}\"",
+            "\"layout\": \"7.1\"",
+            "\"tap\": \"pre_fader\"",
+            "\"follow\": {",
+            "\"color\": \"#12abff\"",
+        ] {
+            assert!(text.contains(expected), "{expected} missing from\n{text}");
+        }
+    }
+
+    #[test]
+    fn presets_export_and_import_alone() {
+        let preset = state().presets[0].clone();
+        let bytes = encode_preset(&preset).unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains(PRESET_FORMAT));
+        assert_eq!(decode_preset(&bytes).unwrap(), preset);
+        // A preset file is not a routing file, and the other way round.
+        assert_eq!(decode(&bytes), Err(DecodeError::Corrupt));
+        let routing = encode(&state()).unwrap();
+        assert_eq!(decode_preset(&routing), Err(DecodeError::Corrupt));
+    }
+
+    fn edit(state: &AudioRoutingState, change: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+        let mut value: serde_json::Value = serde_json::from_slice(&encode(state).unwrap()).unwrap();
+        change(&mut value);
+        serde_json::to_vec(&value).unwrap()
+    }
+
+    #[test]
+    fn invalid_files_are_corrupt() {
+        let state = state();
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            ("empty", Vec::new()),
+            ("not json", b"routing".to_vec()),
+            (
+                "other format",
+                edit(&state, |v| v["format"] = "openrecord.destinations".into()),
+            ),
+            ("version 0", edit(&state, |v| v["version"] = 0.into())),
+            (
+                "unknown layout",
+                edit(&state, |v| {
+                    v["document"]["tracks"][0]["layout"] = "quad".into();
+                }),
+            ),
+            (
+                "bad colour",
+                edit(&state, |v| {
+                    v["document"]["tracks"][0]["color"] = "#ABCDEF".into();
+                }),
+            ),
+            (
+                "bad language",
+                edit(&state, |v| {
+                    v["document"]["tracks"][0]["language"] = "french".into();
+                }),
+            ),
+            (
+                "unknown input kind",
+                edit(&state, |v| {
+                    v["document"]["inputs"][0]["kind"] = serde_json::json!({"type": "telepathy"});
+                }),
+            ),
+            (
+                "gain out of range",
+                edit(&state, |v| {
+                    v["document"]["connections"][0]["gain"] = 100.into();
+                }),
+            ),
+            (
+                "gain not a number",
+                edit(&state, |v| {
+                    v["document"]["connections"][0]["gain"] = serde_json::Value::Null;
+                }),
+            ),
+            (
+                "feedback loop",
+                edit(&state, |v| {
+                    let first = v["document"]["connections"][0].clone();
+                    let mut back = first.clone();
+                    back["id"] = 999.into();
+                    back["from"] = first["to"].clone();
+                    back["to"] = first["from"].clone();
+                    v["document"]["connections"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(back);
+                    v["document"]["next_id"] = 1000.into();
+                }),
+            ),
+            (
+                "duplicate preset id",
+                edit(&state, |v| v["presets"][1]["id"] = 2.into()),
+            ),
+            (
+                "preset id 0",
+                edit(&state, |v| v["presets"][0]["id"] = 0.into()),
+            ),
+            (
+                "preset name empty",
+                edit(&state, |v| v["presets"][0]["name"] = " ".into()),
+            ),
+            (
+                "unknown codec",
+                edit(&state, |v| {
+                    v["document"]["routes"]["recording"][0]["codec"] = "opus".into();
+                }),
+            ),
+        ];
+        for (label, bytes) in cases {
+            assert_eq!(decode(&bytes), Err(DecodeError::Corrupt), "{label}");
+        }
+    }
+
+    #[test]
+    fn newer_versions_are_reported_with_their_number() {
+        let newer = edit(&state(), |v| v["version"] = 3.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(3)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":2}}");
+        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(2)));
+    }
+
+    #[test]
+    fn unknown_fields_are_ignored() {
+        let bytes = edit(&state(), |v| v["document"]["future"] = "ignored".into());
+        assert_eq!(decode(&bytes).unwrap(), state());
+    }
+
+    #[test]
+    fn a_state_that_would_not_read_back_is_refused() {
+        let mut state = state();
+        state.document.tracks[0].strip.gain = f32::NAN;
+        assert!(encode(&state).is_err());
+        let mut preset = state.presets[0].clone();
+        preset.document.editor.viewport.center.x = f32::INFINITY;
+        assert!(encode_preset(&preset).is_err());
+    }
+}

@@ -9,6 +9,8 @@ members = [
     "crates/capture",
     "crates/compositor",
     "crates/audio",
+    "crates/audio-devices",
+    "crates/audio-codecs",
     "crates/encoding",
     "crates/nvenc",
     "crates/muxing",
@@ -45,6 +47,8 @@ openrecord-gpu = { path = "crates/gpu" }
 openrecord-capture = { path = "crates/capture" }
 openrecord-compositor = { path = "crates/compositor" }
 openrecord-audio = { path = "crates/audio" }
+openrecord-audio-devices = { path = "crates/audio-devices" }
+openrecord-audio-codecs = { path = "crates/audio-codecs" }
 openrecord-encoding = { path = "crates/encoding" }
 openrecord-nvenc = { path = "crates/nvenc" }
 openrecord-muxing = { path = "crates/muxing" }
@@ -76,6 +80,12 @@ crossbeam-channel = "0.5"
 # crate that shares Direct3D 11 objects (ADR-0017); default features off,
 # so each crate lists `std` and the API features it uses.
 windows = { version = "0.101", default-features = false }
+# Wait-free single-producer single-consumer rings for the real-time audio
+# path (ADR-0019).
+rtrb = "0.4"
+# Adjustable-ratio sinc resampler for audio sources (ADR-0019). The FFT
+# resampler is not used, so the default `fft_resampler` feature is off.
+rubato = { version = "5.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
@@ -107,10 +117,14 @@ opt-level = 0
 debug = true
 incremental = true
 
-# Codecs are unusably slow without optimization, which would make every
-# debug test that encodes a few frames take minutes. Our own crates stay
-# at opt-level 0 for fast rebuilds and full debug info.
+# Codecs and the resampler are unusably slow without optimization, which
+# would make every debug test that encodes a few frames or resamples a few
+# minutes of audio take minutes. Our own crates stay at opt-level 0 for
+# fast rebuilds and full debug info.
 [profile.dev.package.rav1e]
+opt-level = 3
+
+[profile.dev.package.rubato]
 opt-level = 3
 
 [profile.release]
