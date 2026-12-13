@@ -96,7 +96,9 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, palette: &Palette) -> Stateful
 
 #[cfg(test)]
 mod tests {
-    use super::super::headless::{self, bounds};
+    use gpui::FocusHandle;
+
+    use super::super::headless::{self, bounds, press};
     use super::*;
 
     #[test]
@@ -137,5 +139,48 @@ mod tests {
             let top = f32::from(knob.origin.y - track.origin.y);
             assert!((top - (1.0 + GAP)).abs() < 0.01);
         }
+    }
+
+    #[test]
+    fn enter_and_space_flip_a_focused_switch() {
+        let palette = headless::palette();
+        let (mut cx, host) =
+            headless::open((false, None::<FocusHandle>), move |(on, focus), _, cx| {
+                let Some(focus) = focus.clone() else {
+                    return div().into_any_element();
+                };
+                let entity = cx.entity();
+                div()
+                    .flex()
+                    .child(
+                        toggle("switch", *on, &palette)
+                            .track_focus(&focus)
+                            .on_click(move |_, _, cx| {
+                                entity.update(cx, |host, cx| {
+                                    host.state.0 = !host.state.0;
+                                    cx.notify();
+                                });
+                            }),
+                    )
+                    .into_any_element()
+            });
+        let focus = host.update(&mut cx, |host, cx| {
+            let focus = cx.focus_handle();
+            host.state.1 = Some(focus.clone());
+            cx.notify();
+            focus
+        });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        press(&mut cx, "enter");
+        assert!(
+            host.read_with(&cx, |host, _| host.state.0),
+            "Enter turns it on"
+        );
+        press(&mut cx, "space");
+        assert!(
+            !host.read_with(&cx, |host, _| host.state.0),
+            "Space turns it off"
+        );
     }
 }

@@ -106,7 +106,12 @@ pub fn icon_button(
 
 #[cfg(test)]
 mod tests {
-    use super::super::headless::{self, bounds};
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use gpui::FocusHandle;
+
+    use super::super::headless::{self, bounds, press};
     use super::*;
 
     #[test]
@@ -123,5 +128,36 @@ mod tests {
         assert!((f32::from(button.size.width) - control::MD).abs() < 0.01);
         assert!(f32::from(button.size.width) >= control::MIN_TARGET);
         assert!((icon_size::for_control(GHOST_HEIGHT) - icon_size::MD).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn enter_clicks_a_focused_icon_button_once() {
+        let palette = headless::palette();
+        let clicks = Rc::new(Cell::new(0_u32));
+        let counted = Rc::clone(&clicks);
+        let (mut cx, host) = headless::open(None::<FocusHandle>, move |focus, _, _| {
+            let Some(focus) = focus.clone() else {
+                return div().into_any_element();
+            };
+            let counted = Rc::clone(&counted);
+            div()
+                .flex()
+                .child(
+                    icon_button("more", IconName::More, false, &palette)
+                        .track_focus(&focus)
+                        .on_click(move |_, _, _| counted.set(counted.get() + 1)),
+                )
+                .into_any_element()
+        });
+        let focus = host.update(&mut cx, |host, cx| {
+            let focus = cx.focus_handle();
+            host.state = Some(focus.clone());
+            cx.notify();
+            focus
+        });
+        cx.update(|window, cx| window.focus(&focus, cx));
+        cx.run_until_parked();
+        press(&mut cx, "enter");
+        assert_eq!(clicks.get(), 1);
     }
 }

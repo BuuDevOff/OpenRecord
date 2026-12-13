@@ -3,7 +3,8 @@
 //! The bar is one Tab stop, a tab list. With the focus on it, Left and
 //! Right move a cursor to the tab before or after (round the ends), Home
 //! and End to the first and the last; the focus ring shows the cursor.
-//! Enter or Space opens the tab under the cursor, as a click does. The
+//! Enter or Space opens the tab under the cursor, as a click does; Tab and
+//! Shift+Tab leave the bar. The
 //! cursor lives in element state, so the bar needs nothing from its view
 //! but a focus handle.
 
@@ -78,7 +79,21 @@ pub fn tab_bar(
         .h(px(HEIGHT))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             let keystroke = &event.keystroke;
-            if keystroke.modifiers.modified() {
+            let modifiers = keystroke.modifiers;
+            // The bar sits in the title bar, outside the views that move
+            // the focus with Tab: it moves it on itself, so Tab and
+            // Shift+Tab always leave it.
+            if keystroke.key == "tab" && !(modifiers.control || modifiers.alt || modifiers.platform)
+            {
+                cx.stop_propagation();
+                if modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                return;
+            }
+            if modifiers.modified() {
                 return;
             }
             let key = keystroke.key.as_str();
@@ -205,11 +220,13 @@ mod tests {
         assert_eq!(tab_for_key(0, 0, "right"), None);
     }
 
-    /// The active tab, every pick reported, and the bar's focus.
+    /// The active tab, every pick reported, the bar's focus and the
+    /// focus of a control after the bar.
     struct State {
         active: usize,
         picks: Rc<RefCell<Vec<usize>>>,
         focus: Option<FocusHandle>,
+        next: Option<FocusHandle>,
     }
 
     /// A focused tab bar over three tabs, the first active.
@@ -225,9 +242,10 @@ mod tests {
                 active: 0,
                 picks: Rc::default(),
                 focus: None,
+                next: None,
             },
             move |state, window, cx| {
-                let Some(focus) = state.focus.clone() else {
+                let (Some(focus), Some(next)) = (state.focus.clone(), state.next.clone()) else {
                     return div().into_any_element();
                 };
                 let picks = Rc::clone(&state.picks);
@@ -239,21 +257,25 @@ mod tests {
                         cx.notify();
                     });
                 });
-                tab_bar(
-                    &labels,
-                    state.active,
-                    &focus,
-                    &palette,
-                    &on_select,
-                    window,
-                    cx,
-                )
-                .into_any_element()
+                div()
+                    .flex()
+                    .child(tab_bar(
+                        &labels,
+                        state.active,
+                        &focus,
+                        &palette,
+                        &on_select,
+                        window,
+                        cx,
+                    ))
+                    .child(div().id("next").track_focus(&next).size(px(24.0)))
+                    .into_any_element()
             },
         );
         let focus = host.update(&mut cx, |host, cx| {
-            let focus = cx.focus_handle();
+            let focus = cx.focus_handle().tab_stop(true);
             host.state.focus = Some(focus.clone());
+            host.state.next = Some(cx.focus_handle().tab_stop(true));
             cx.notify();
             focus
         });
@@ -282,6 +304,23 @@ mod tests {
         cx.simulate_keystrokes("home left");
         press(&mut cx, "space");
         assert_eq!(picks(&cx, &host), [1, 2]);
+    }
+
+    #[test]
+    fn tab_and_shift_tab_leave_the_bar() {
+        for key in ["tab", "shift-tab"] {
+            let (mut cx, host) = open();
+            let (bar, next) = host.read_with(&cx, |host, _| {
+                (host.state.focus.clone(), host.state.next.clone())
+            });
+            let (bar, next) = (bar.expect("bar focus"), next.expect("next focus"));
+            assert!(cx.update(|window, _| bar.is_focused(window)));
+            cx.simulate_keystrokes(key);
+            assert!(
+                cx.update(|window, _| next.is_focused(window)),
+                "{key} moves the focus to the next stop"
+            );
+        }
     }
 
     #[test]

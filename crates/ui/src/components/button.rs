@@ -5,8 +5,9 @@
 //! Danger is lit red without it. Both keep white text above 4.5:1 on
 //! every stop of their fill. Under the pointer a button brightens, pressed
 //! it darkens.
-//! A disabled button is dimmed and does nothing, whatever handlers the
-//! caller attached: no press or Enter reaches them.
+//! A disabled button is dimmed and Enter or Space never clicks it, even
+//! focused; the caller attaches no click handler to it, so the pointer
+//! does nothing either.
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, BoxShadow, Div, ElementId, FontWeight,
@@ -38,7 +39,8 @@ pub enum ButtonKind {
 }
 
 /// A button. The caller attaches `.on_click(...)`; a `disabled` button is
-/// dimmed, shows no hover or pressed state and swallows presses.
+/// dimmed, shows no hover or pressed state, ignores Enter and Space, and
+/// should get no click handler.
 pub fn button(
     id: impl Into<ElementId>,
     label: impl Into<SharedString>,
@@ -192,15 +194,15 @@ fn activates(event: &KeyDownEvent) -> bool {
 }
 
 /// The states every button shares: a pointer cursor, or for a disabled
-/// button the dimming and the guards that keep presses from its click
-/// handlers. GPUI clicks on a key up whose key down was not
-/// default-prevented, and on a mouse up whose mouse down reached the
-/// button.
+/// button the dimming and the guard that keeps Enter and Space from its
+/// click handlers: GPUI clicks a focused element on a key up whose key
+/// down was not default-prevented. Pointer presses are not stopped here:
+/// stopping them in the capture phase would also keep them from the
+/// "pressed outside" handlers that close menus, which run later.
 fn finish(styled: Stateful<Div>, disabled: bool) -> Stateful<Div> {
     if disabled {
         styled
             .opacity(DISABLED_OPACITY)
-            .capture_any_mouse_down(|_, _, cx| cx.stop_propagation())
             .capture_key_down(|event: &KeyDownEvent, window, _| {
                 if activates(event) {
                     window.prevent_default();
@@ -262,14 +264,15 @@ mod tests {
     }
 
     #[test]
-    fn a_disabled_button_ignores_enter_space_and_the_pointer() {
+    fn a_focused_disabled_button_ignores_enter_and_space() {
         let (mut cx, clicks) = open(true);
         press(&mut cx, "enter");
         press(&mut cx, "space");
-        let at = centre(&mut cx, "button");
-        cx.simulate_click(at, Modifiers::none());
         assert_eq!(clicks.get(), 0);
-        // The same pointer press clicks an enabled button.
+    }
+
+    #[test]
+    fn a_pointer_press_clicks_an_enabled_button_once() {
         let (mut cx, clicks) = open(false);
         let at = centre(&mut cx, "button");
         cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
