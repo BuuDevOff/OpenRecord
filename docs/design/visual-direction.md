@@ -245,10 +245,17 @@ Group and ungroup have no shortcut; the menus offer them.
 
 A control without a pipeline behind it stays visible, dimmed, and names
 what is missing. The status line between the controls and the readout
-says "Live, recording, replay, screenshots: not available yet." and,
-while the pointer is over a control, that control's own reason or
-shortcut. The same text is the control's accessible description. There
-is no tooltip component yet (`TASK.md` 11.3b); visible text comes first.
+says what the recorder has to say (what a recording captures, the file
+being or last written, by name only, or why the last start or stop
+failed; ADR-0027), or else "Live, recording, replay, screenshots: not
+available yet." While the pointer is over a control it says that
+control's own reason or shortcut. The same text is the control's
+accessible description. There is no tooltip component yet (`TASK.md`
+11.3b); visible text comes first.
+
+Record reads "Record", "Starting…", "Stop · m:ss" with a square mark
+while a recording runs, or "Stopping…"; it is disabled while starting or
+stopping.
 Every fixed text of the status line fits it at 1280×720, where it is
 288 px wide: 58 characters at most, which a unit test checks. Reasons
 reported by a port, and errors, may still be cut off there.

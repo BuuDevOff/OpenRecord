@@ -34,6 +34,7 @@ supersede an earlier one; we never edit history.
 | 0024 | Not written: reserved for SRT, deferred by ADR-0023 | — |
 | [0025](0025-startup-recovery-scanner-and-repair.md) | Startup recovery scanner, repair to a separate file and validation | accepted |
 | [0026](0026-scene-model-collections-undo-and-persistence.md) | Scene model, collections, undo/redo and persistence | proposed |
+| [0027](0027-record-control-from-the-app.md) | Record control from the app | proposed |
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
 
 ## Writing a new ADR
