@@ -1,8 +1,8 @@
 //! The Production workspace's layout in a JSON file, normally
 //! [`WORKSPACE_FILE`] in [`crate::paths::config_dir`] (ADR-0041).
 //!
-//! The file holds the current layout, at most eight saved layouts and an
-//! empty display section reserved for later work. Losing it costs the
+//! The file holds the current layout, at most eight saved layouts and the
+//! display settings (how much the interface moves). Losing it costs the
 //! user a few drags, so it is handled more lightly than the destination
 //! list (ADR-0014):
 //!
@@ -12,23 +12,23 @@
 //! - **Opening** reads the file once and creates nothing: a missing file
 //!   is the default layout, and the file and its directory are created by
 //!   the first write.
-//! - **A corrupt file or another format version** is not read: the store
-//!   starts from the default layout and leaves the file exactly as it was.
-//!   Nothing is moved aside; the file is replaced by the next save, which
-//!   follows a change the user made. The caller is told why it was not
-//!   read.
+//! - **A corrupt file or a format version this build does not read** is
+//!   not read: the store starts from the default layout and leaves the
+//!   file exactly as it was. Nothing is moved aside; the file is replaced
+//!   by the next save, which follows a change the user made. The caller
+//!   is told why it was not read.
 //!
 //! [`WorkspaceStore::load`] answers from memory, so the UI may call it on
 //! its thread. Every write syncs the disk, so call
 //! [`WorkspaceStore::save`] from a background executor. Errors never carry
 //! the file's path, which holds the user's name.
 //!
-//! Format, version 1:
+//! Format, version 2:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.workspace",
-//!   "version": 1,
+//!   "version": 2,
 //!   "layout": {
 //!     "left_rail": 232,
 //!     "right_rail": 296,
@@ -38,13 +38,16 @@
 //!     "preview_only": false
 //!   },
 //!   "saved": [ { "name": "Streaming", "layout": { "...": "as above" } } ],
-//!   "display": {}
+//!   "display": { "motion": "full" }
 //! }
 //! ```
 //!
-//! `mixer_dock` is `"bottom"` or `"right"`. Unknown fields are ignored when
-//! reading and lost when the file is written again: a change that adds a
-//! field must therefore raise `version`.
+//! `mixer_dock` is `"bottom"` or `"right"`; `motion` is `"full"` or
+//! `"reduced"`. Version 1 is the same with an empty `display`, which reads
+//! as full motion; it is read and rewritten as version 2 by the next save.
+//! Unknown fields are ignored when reading and lost when the file is
+//! written again: a change that adds a field must therefore raise
+//! `version`.
 
 use std::fmt;
 use std::fs;
@@ -54,8 +57,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::workspace::{
-    CollapsedPanels, DisplayPreferences, MixerDock, SavedLayout, WorkspaceLayout, WorkspaceState,
-    WorkspaceStore,
+    CollapsedPanels, DisplayPreferences, MixerDock, Motion, SavedLayout, WorkspaceLayout,
+    WorkspaceState, WorkspaceStore,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -67,8 +70,10 @@ pub const WORKSPACE_FILE: &str = "workspace.json";
 
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.workspace";
-/// The one version this build reads and writes.
-const VERSION: u64 = 1;
+/// The version this build writes, and the newest it reads.
+const VERSION: u64 = 2;
+/// The oldest version this build reads.
+const OLDEST_VERSION: u64 = 1;
 
 /// Why the workspace file could not be opened.
 #[derive(Debug, Error)]
@@ -86,7 +91,7 @@ pub enum Unread {
     Inaccessible,
     /// Not a workspace file, or one that does not validate.
     Corrupt,
-    /// A workspace file of another format version.
+    /// A workspace file of a format version this build does not read.
     OtherVersion(u64),
 }
 
@@ -97,7 +102,8 @@ impl fmt::Display for Unread {
             Self::Corrupt => f.write_str("the file is not a valid workspace file"),
             Self::OtherVersion(found) => write!(
                 f,
-                "the file is in format version {found}; this build reads version {VERSION}"
+                "the file is in format version {found}; this build reads versions \
+                 {OLDEST_VERSION} to {VERSION}"
             ),
         }
     }
@@ -220,16 +226,20 @@ struct StoredSaved {
     layout: StoredLayout,
 }
 
-/// Reserved: written empty, read and ignored.
+/// The display settings. Empty in version 1.
 #[derive(Serialize, Deserialize, Default)]
-struct StoredDisplay {}
+struct StoredDisplay {
+    /// `"full"` or `"reduced"`; missing in version 1, which reads as full.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    motion: Option<String>,
+}
 
 fn decode(bytes: &[u8]) -> Result<WorkspaceState, Unread> {
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| Unread::Corrupt)?;
     if envelope.format != FORMAT {
         return Err(Unread::Corrupt);
     }
-    if envelope.version != VERSION {
+    if !(OLDEST_VERSION..=VERSION).contains(&envelope.version) {
         return Err(Unread::OtherVersion(envelope.version));
     }
     let file: File = serde_json::from_slice(bytes).map_err(|_| Unread::Corrupt)?;
@@ -245,7 +255,13 @@ fn decode(bytes: &[u8]) -> Result<WorkspaceState, Unread> {
                 })
             })
             .collect::<Result<_, Unread>>()?,
-        display: DisplayPreferences {},
+        display: DisplayPreferences {
+            motion: match file.display.motion.as_deref() {
+                None | Some("full") => Motion::Full,
+                Some("reduced") => Motion::Reduced,
+                Some(_) => return Err(Unread::Corrupt),
+            },
+        },
     };
     if !state.is_valid() {
         return Err(Unread::Corrupt);
@@ -306,7 +322,15 @@ fn encode(state: &WorkspaceState) -> serde_json::Result<Vec<u8>> {
                 layout: stored(&saved.layout),
             })
             .collect(),
-        display: StoredDisplay {},
+        display: StoredDisplay {
+            motion: Some(
+                match state.display.motion {
+                    Motion::Full => "full",
+                    Motion::Reduced => "reduced",
+                }
+                .to_owned(),
+            ),
+        },
     };
     let mut bytes = serde_json::to_vec_pretty(&file)?;
     bytes.push(b'\n');
@@ -345,7 +369,9 @@ mod tests {
                     layout,
                 },
             ],
-            display: DisplayPreferences {},
+            display: DisplayPreferences {
+                motion: Motion::Reduced,
+            },
         }
     }
 
@@ -379,9 +405,9 @@ mod tests {
             text.contains("\"format\": \"openrecord.workspace\""),
             "{text}"
         );
-        assert!(text.contains("\"version\": 1"), "{text}");
+        assert!(text.contains("\"version\": 2"), "{text}");
         assert!(text.contains("\"mixer_dock\": \"right\""), "{text}");
-        assert!(text.contains("\"display\": {}"), "{text}");
+        assert!(text.contains("\"motion\": \"reduced\""), "{text}");
         assert!(text.ends_with('\n'));
     }
 
@@ -391,10 +417,29 @@ mod tests {
         let path = dir.path().join(WORKSPACE_FILE);
         fs::write(
             &path,
-            br#"{"format":"openrecord.workspace","version":1,"layout":{"left_rail":232,"right_rail":296,"mixer":160,"collapsed":{"left_rail":false,"right_rail":false,"mixer":false},"mixer_dock":"bottom","preview_only":false},"saved":[],"display":{},"later":"ignored"}"#,
+            br#"{"format":"openrecord.workspace","version":2,"layout":{"left_rail":232,"right_rail":296,"mixer":160,"collapsed":{"left_rail":false,"right_rail":false,"mixer":false},"mixer_dock":"bottom","preview_only":false},"saved":[],"display":{"motion":"full"},"later":"ignored"}"#,
         )
         .unwrap();
         assert_eq!(open(&path).load().unwrap(), WorkspaceState::default());
+    }
+
+    #[test]
+    fn a_version_1_file_reads_with_full_motion_and_is_rewritten_as_version_2() {
+        let dir = TempDir::new("workspace-version-1");
+        let path = dir.path().join(WORKSPACE_FILE);
+        let version_1 = br#"{"format":"openrecord.workspace","version":1,"layout":{"left_rail":240,"right_rail":296,"mixer":160,"collapsed":{"left_rail":false,"right_rail":false,"mixer":false},"mixer_dock":"bottom","preview_only":false},"saved":[],"display":{}}"#;
+        fs::write(&path, version_1).unwrap();
+        let store = open(&path);
+        let read = store.load().unwrap();
+        assert_eq!(read.layout.left_rail, 240);
+        assert_eq!(read.display.motion, Motion::Full);
+        // Reading leaves the file alone; the next save rewrites it.
+        assert_eq!(fs::read(&path).unwrap(), version_1);
+        store.save(&read).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"motion\": \"full\""), "{text}");
+        assert_eq!(open(&path).load().unwrap(), read);
     }
 
     /// Opens `bytes` and checks that the store starts from the defaults,
@@ -432,8 +477,8 @@ mod tests {
     fn an_unknown_version_reads_as_the_defaults_and_is_kept_until_the_next_save() {
         unread_until_saved(
             "workspace-newer",
-            br#"{"format":"openrecord.workspace","version":2,"layout":{}}"#,
-            Unread::OtherVersion(2),
+            br#"{"format":"openrecord.workspace","version":3,"layout":{}}"#,
+            Unread::OtherVersion(3),
         );
         unread_until_saved(
             "workspace-older",
@@ -444,13 +489,14 @@ mod tests {
 
     #[test]
     fn a_corrupt_file_reads_as_the_defaults_and_is_kept_until_the_next_save() {
-        let cases: [&[u8]; 6] = [
+        let cases: [&[u8]; 7] = [
             b"not json",
             br#"{"format":"openrecord.preferences","version":1}"#,
             br#"{"format":"openrecord.workspace","version":1}"#,
             br#"{"format":"openrecord.workspace","version":1,"layout":{"left_rail":100,"right_rail":296,"mixer":160,"collapsed":{"left_rail":false,"right_rail":false,"mixer":false},"mixer_dock":"bottom","preview_only":false}}"#,
             br#"{"format":"openrecord.workspace","version":1,"layout":{"left_rail":232,"right_rail":296,"mixer":160,"collapsed":{"left_rail":false,"right_rail":false,"mixer":false},"mixer_dock":"left","preview_only":false}}"#,
             br#"{"format":"openrecord.workspace","version":1,"layout":{"left_rail":232,"right_rail":296,"mixer":160,"collapsed":{"left_rail":false,"right_rail":false,"mixer":false},"mixer_dock":"bottom","preview_only":false},"saved":[{"name":"","layout":{"left_rail":232,"right_rail":296,"mixer":160,"collapsed":{"left_rail":false,"right_rail":false,"mixer":false},"mixer_dock":"bottom","preview_only":false}}]}"#,
+            br#"{"format":"openrecord.workspace","version":2,"layout":{"left_rail":232,"right_rail":296,"mixer":160,"collapsed":{"left_rail":false,"right_rail":false,"mixer":false},"mixer_dock":"bottom","preview_only":false},"display":{"motion":"slow"}}"#,
         ];
         for (n, bytes) in cases.into_iter().enumerate() {
             unread_until_saved(&format!("workspace-corrupt-{n}"), bytes, Unread::Corrupt);

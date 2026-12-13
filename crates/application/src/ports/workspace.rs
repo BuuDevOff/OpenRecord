@@ -114,11 +114,23 @@ impl SavedLayout {
     }
 }
 
-/// Display settings kept with the workspace. Reserved for the display
-/// work that follows (`TASK.md` 11.8); nothing is stored here yet, and an
-/// adapter keeps the section empty.
+/// How much the interface moves on its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct DisplayPreferences {}
+pub enum Motion {
+    /// Transitions and entrances play.
+    #[default]
+    Full,
+    /// Changes show at once: switches, sliders and pages land in place
+    /// without moving.
+    Reduced,
+}
+
+/// Display settings kept with the workspace (`TASK.md` 11.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct DisplayPreferences {
+    /// How much the interface moves.
+    pub motion: Motion,
+}
 
 /// Everything the workspace remembers between sessions.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
@@ -127,7 +139,7 @@ pub struct WorkspaceState {
     pub layout: WorkspaceLayout,
     /// The saved layouts, oldest first, at most [`MAX_SAVED_LAYOUTS`].
     pub saved: Vec<SavedLayout>,
-    /// Display settings (reserved).
+    /// Display settings.
     pub display: DisplayPreferences,
 }
 
@@ -177,6 +189,7 @@ mod tests {
         assert_eq!(layout.mixer_dock, MixerDock::Bottom);
         assert_eq!(layout.collapsed, CollapsedPanels::default());
         assert!(!layout.preview_only);
+        assert_eq!(WorkspaceState::default().display.motion, Motion::Full);
     }
 
     #[test]

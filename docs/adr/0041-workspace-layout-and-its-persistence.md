@@ -34,7 +34,8 @@ drag must not write the disk on every pointer move.
   dock (`Bottom` or `Right`) and whether only the preview is shown;
 - `saved`: named layouts, at most 8, names of 1 to 64 characters with no
   control character;
-- `display`: empty, kept for the display settings that come next.
+- `display`: how much the interface moves, `Full` or `Reduced`
+  (Settings > Appearance; empty until version 2, see below).
 
 Sizes are whole logical pixels (`u16`), rails 200 to 360, the mixer 120
 to 2160. `load` answers from memory; `save` writes and syncs the disk, so
@@ -43,10 +44,13 @@ only; `apps/desktop` wires the adapter, and `UiServices::in_memory()`
 keeps an in-memory store, so the architecture check still holds.
 
 `openrecord-storage` stores it in `workspace.json` in the per-user
-config directory, format `openrecord.workspace` version 1, written
+config directory, format `openrecord.workspace` version 2, written
 atomically (a temporary file, synced, renamed) as the other files of
-that directory. The file is read once, when the app starts. A file that
-is corrupt or of another version is not read: the layout starts from the
+that directory. Version 2 adds `display.motion`; a version 1 file, whose
+`display` was empty, reads as full motion and is rewritten as version 2
+by the next save. The file is read once, when the app starts. A file
+that is corrupt or of a version this build does not read is not read:
+the layout starts from the
 defaults, a warning names the file and the reason (never the path), and
 the file is left as it is until the user changes the layout, so a newer
 version's file survives a session of an older build. A missing file is
