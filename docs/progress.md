@@ -40,6 +40,52 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Hotkeys page built from the binding tables
+
+- Task / milestone: `TASK.md` 11.7f (new): the Hotkeys category of
+  Settings lists the shortcuts this build binds.
+- Implementation (`575a3d0`, branch `wf/ui-design-system`):
+  - `views/production/hotkeys.rs`: `groups()` returns the shortcuts of
+    the Production tab (`actions.rs`), the scenes rail
+    (`scenes/keys.rs`) and the preview stage (`stage/keys.rs`), each
+    row with the labels of this system's keys (`Ctrl+Y` or
+    `Ctrl+Shift+Z` on Windows) and what they do; an action with no key
+    on this system (Duplicate on Windows) has no row.
+  - `views/settings/hotkeys.rs`: the page draws one panel per group, a
+    row per shortcut with its keys as key caps; screen readers read each
+    panel as a list and each row as "keys: action". The keys of text
+    fields, sliders and Settings follow as text, as before.
+  - The static Hotkeys text in `info_pages.rs` is gone. It named four
+    of the tab's six shortcuts (not Ctrl+Shift+F for preview only nor
+    Ctrl+Shift+R to record) and none of the rail's or the preview's.
+- Tests (Windows 11, at `575a3d0`):
+  - `cargo test -q -p openrecord-ui --lib hotkeys`: `8 passed`.
+    - `views::production::hotkeys` (3): the Production rows match the
+      six bindings one for one; every keystroke of the rail's nine
+      tables shows in a row and the rows match the tables that have
+      keys; every row reads as a short phrase.
+    - `stage::keys::the_hotkeys_page_has_a_row_for_each_binding`: the
+      stage's bindings are the eight arrows, Escape, undo and redo, and
+      the Preview rows show them.
+    - `views::settings::hotkeys` (4): the page draws its three panels
+      one under another, each within the 720 px page column, in a
+      headless 960 x 600 window; a row is read out with every key that
+      works; the Production group holds the preview-only and record
+      shortcuts; the fixed lines read as sentences.
+  - `--lib views::settings::info_pages`: `3 passed` (Hotkeys is no
+    longer an information page).
+  - `cargo test -q -p openrecord-ui --lib`: `383 passed`.
+  - Gate on `575a3d0` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1589 passed, 0 failed, 22 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11 headless tests. The macOS and Linux
+  rows come from the same tables but were not compiled or run there.
+  Not looked at on screen.
+- Limitations: the page shows no global hotkeys (there are none yet)
+  and nothing can be rebound. The text-field, slider and Settings lines
+  are still written by hand.
+- Commit / PR: `575a3d0` on `wf/ui-design-system`, not merged.
 ### 2026-12-13 — Destinations read and written off the UI thread
 
 - Task / milestone: `TASK.md` 11.7e (the part left: writes through
@@ -98,9 +144,10 @@ original only after a confirmation that says when the copy is partial.
     keeps a rename saved after the tab read the list).
   - `--lib services::`: `2 passed` (the service writes through the
     ports set last).
-  - `--lib views::settings`: `71 passed`; the form test now saves every
-    platform, protocol and server the form accepts through the service
-    and resolves them.
+  - `--lib views::settings::destinations`: `48 passed` at `575a3d0`,
+    with `af7dd72`'s test; the form test now saves every platform,
+    protocol and server the form accepts through the service and
+    resolves them.
   - Gate on `0d93fe6` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
     test --workspace` 1580 passed, 0 failed, 22 ignored (1587 before:
     14 `store.rs` tests removed, 7 added), architecture check passed
