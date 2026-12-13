@@ -40,6 +40,73 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Tab reaches the tab bar; layout checked on four displays at four scales
+
+- Task / milestone: `TASK.md` 11.10d and 11.10e (new): the layout on
+  four display sizes at four scales, and the shell walked with the
+  keyboard alone.
+- Implementation (branch `wf/ui-design-system`):
+  - `19b091a`: the Production view takes the focus back whenever it
+    draws without holding it, so its shortcuts follow the focus. When
+    Tab moved the focus from the last layout button to the tab bar in
+    the title bar, the view took it back at once. The tab bar could not
+    be reached from the keyboard on that tab, and Shift+Tab stopped on
+    the view's own handle (found by the new walk test). The shell now
+    names its tab bar to the view (`ProductionView::keep_focus_on`),
+    which leaves the focus there.
+  - `0b36bbd`: a headless check of the Production view in the window
+    each display gives at 100, 125, 150 and 200 % (1280 x 720,
+    1920 x 1080, 2560 x 1440, 3840 x 2160, never below the 960 x 600
+    minimum window), with GPUI's scale factor set to match.
+- Tests (Windows 11):
+  - `cargo test -q -p openrecord-ui --lib keyboard_tests`: `2 passed`.
+    On Production, Tab visits every stop (the tab bar, the scenes rail,
+    the three splitters, the transport bar's seven controls and the
+    four layout buttons) and comes back to its start; Shift+Tab visits
+    them in reverse. From the tab bar, Right then Enter opens Settings
+    with the focus left on the bar; General has two stops (the bar and
+    the category rail); Down on the rail opens Appearance, whose 16
+    stops Tab and Shift+Tab walk both ways; Left then Enter goes back
+    to Production. Before `19b091a` the Production walk failed: the tab
+    bar was not among the stops and the second Shift+Tab stayed put.
+  - `cargo test -q -p openrecord-ui --lib the_layout_holds -- --nocapture`:
+    `1 passed`. In all 16 cases the stage, Record and the mixer bar lie
+    inside the window, the stage covers neither, the mixer bar is under
+    the stage, and the rail splitters that show stay clear of it. The
+    stage's share of the window, printed by the test:
+
+    | Display | 100 % | 125 % | 150 % | 200 % |
+    |---|---|---|---|---|
+    | 1280 x 720 | 40 % (768 x 476) | 30 % (512 x 357) | 30 % (480 x 357) | 30 % (480 x 356) |
+    | 1920 x 1080 | 55 % (1368 x 836) | 46 % (984 x 621) | 40 % (768 x 477) | 30 % (480 x 356) |
+    | 2560 x 1440 | 65 % (2008 x 1196) | 58 % (1496 x 909) | 51 % (1155 x 717) | 40 % (768 x 476) |
+    | 3840 x 2160 | 76 % (3288 x 1916) | 70 % (2520 x 1485) | 65 % (2008 x 1197) | 55 % (1368 x 836) |
+
+  - `cargo test -q -p openrecord-ui --lib`: `391 passed`.
+  - `cargo test -q -p openrecord-tests --test ui_render_cost -- --nocapture`:
+    2 s idle with the preview stopped draws none of the six views; one
+    preview frame draws neither the scenes rail nor Settings. These are
+    the figures of the existing harness, unchanged by this work.
+  - Gate on `0b36bbd` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1599 passed, 0 failed, 22 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11, headless (GPUI's test window, nothing
+  on screen). The scale factor is the test platform's; no real display
+  was used. macOS and Linux not compiled or run.
+- Limitations:
+  - At the 960 x 600 minimum window the stage gets 30 % of the window
+    (480 x 357); it passes 55 % only from 1920 x 1080 logical pixels.
+    Folding the rails by default on small windows is a design choice
+    left to the owner.
+  - With the focus on the tab bar, the Production tab's shortcuts do
+    not run: they follow the focus, which now stays on the bar until
+    Tab moves on.
+  - No render or allocation work was done: Shell and ProductionView
+    still allocate 59 and 169 times per render (render-cost harness).
+- Commit / PR: `19b091a`, `0b36bbd` on `wf/ui-design-system`, not
+  merged.
+
 ### 2026-12-13 — Motion choice and layout presets in Settings > Appearance
 
 - Task / milestone: `TASK.md` 11.8c (the part left: the layout on the
