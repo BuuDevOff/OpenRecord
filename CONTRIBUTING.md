@@ -128,6 +128,28 @@ buildable.
 - Update [`docs/progress.md`](docs/progress.md) with the final commit SHA
   and platform coverage.
 
+## Releases
+
+Releases are built and published by `.github/workflows/release.yml`
+(ADR-0035). The version in `Cargo.toml` decides: nothing is released while
+`[workspace.package] version` is `0.0.0` or already tagged. To release:
+
+1. In `CHANGELOG.md`, move the `[Unreleased]` entries to a new
+   `## [<version>] - <YYYY-MM-DD>` section, and leave `[Unreleased]` empty.
+2. Set `[workspace.package] version` to `<version>` and run `cargo check`
+   so `Cargo.lock` follows.
+3. Commit (`chore(release): <version>`) and push to `main`.
+
+When `ci` passes on that commit, the workflow builds the Windows, Linux and
+macOS programs, packs them with the license files and checksums, and
+publishes `v<version>` with the changelog section as its notes. A `0.x`
+version is a pre-release. Do not call a release alpha, beta or stable
+before its `TASK.md` section 16 gate passes.
+
+To check the build and the archives without publishing, run the workflow
+by hand (Actions > release > Run workflow); the files are kept as the
+run's artifacts.
+
 ## Architectural guidance
 
 - **Hexagonal / ports and adapters.** `crates/domain` and `crates/application`

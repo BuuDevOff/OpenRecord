@@ -13,6 +13,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Release workflow (ADR-0035, proposed): when the workspace version
+  changes to a new version with its section in this file, CI builds the
+  program for Windows x64, Linux x64 and macOS on Apple silicon, packs
+  each with the license files and third-party notices, and publishes the
+  release with checksums. Run by hand, it builds the archives without
+  publishing. The version is still 0.0.0, so nothing is released yet.
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift
