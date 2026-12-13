@@ -578,9 +578,7 @@ fn a_copy_that_fails_its_check_allows_no_removal() {
     assert_eq!(
         item(&service, "cut.mp4").step,
         RecoveryStep::RepairFailed {
-            reason: "the copy \"cut.recovered.mp4\" does not match the recording, so the \
-                     original is kept"
-                .into()
+            reason: "the copy \"cut.recovered.mp4\" does not match the recording".into()
         }
     );
     assert_eq!(

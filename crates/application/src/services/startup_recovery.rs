@@ -446,9 +446,7 @@ fn repaired(
                 mismatches = validation.mismatches.len(),
                 "a repaired copy failed its check"
             );
-            failed(format!(
-                "the copy \"{copy}\" does not match the recording, so the original is kept"
-            ))
+            failed(format!("the copy \"{copy}\" does not match the recording"))
         }
         Some(Err(error)) => {
             warn!(
