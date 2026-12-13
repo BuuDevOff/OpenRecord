@@ -100,7 +100,10 @@ original only after a confirmation that says when the copy is partial.
   7800X3D, debug build):
   - `cargo test -p openrecord-ui --test headless_smoke -- --nocapture`:
     `opening: Shell 2, ProductionView 2, ScenesRail 2, PreviewStage 2,
-    SettingsView 0, RecoveryView 2`; `2 s idle: Shell 0, ...` (all 0);
+    SettingsView 0, RecoveryView 2`; `until settled: Shell 8,
+    ProductionView 8, ScenesRail 8, PreviewStage 8, SettingsView 0,
+    RecoveryView 8` (this line was added to the test after the first
+    commit); `2 s idle: Shell 0, ...` (all 0);
     `one frame: Shell 1, ProductionView 1, ScenesRail 1, PreviewStage 1,
     SettingsView 0, RecoveryView 1`; `test result: ok. 1 passed`.
   - `cargo test -p openrecord-tests --test ui_render_cost --
@@ -113,7 +116,11 @@ original only after a confirmation that says when the copy is partial.
     2.918 / 2.516 ms, p95 4.061 / 3.004 ms. Full table in
     `docs/benchmarks.md`.
   - `cargo clippy -p openrecord-desktop -- -D warnings` (the app build,
-    probe and test support off): exit 0.
+    probe and test support off): exit 0, at `28b6741` and again at
+    `c59cfe9`. `cargo tree -p openrecord-desktop -e normal,build -f
+    "{p} {f}"` lists `openrecord-ui` with no feature and `gpui v0.3.0
+    default,font-kit,wayland,windows-manifest,x11`: neither
+    `render-probe` nor `test-support` reaches the app.
   - `cargo deny check`: advisories, bans, licenses and sources ok.
 - Platforms verified: Windows 11 only. Not verified: Linux and macOS
   (the test platform and the title-bar click positions of

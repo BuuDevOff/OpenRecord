@@ -45,6 +45,7 @@ fn the_shell_draws_headless_over_in_memory_services_once_per_frame() {
     // The answers of the in-memory ports arrive; then nothing moves.
     cx.run_until_parked();
     let settled = Snapshot::now();
+    println!("until settled: {}", counts(&settled.since(&start)));
     cx.executor()
         .advance_clock(std::time::Duration::from_secs(2));
     cx.run_until_parked();

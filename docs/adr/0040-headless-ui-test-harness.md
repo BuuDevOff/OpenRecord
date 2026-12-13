@@ -99,10 +99,13 @@ allocator and counts per thread, as `crates/audio/tests/no_alloc.rs` and
   into every test build of the workspace, the desktop binary built for
   tests included. A plain build of `openrecord-desktop` has neither;
   `cargo clippy -p openrecord-desktop -- -D warnings` checks that build.
-- `test-support` also turns on GPUI's `wayland` and `x11` features, which
-  are compile-time switches inside GPUI with no dependency of their own
-  on Windows and macOS. The harness is verified on Windows only; Linux
-  and macOS CI will show whether the test platform builds there.
+- `test-support` also lists GPUI's `wayland` and `x11` features, which
+  the app build already has through GPUI's default features
+  (`cargo tree -p openrecord-desktop -e normal,build -f "{p} {f}"` shows
+  `gpui v0.3.0 default,font-kit,wayland,windows-manifest,x11` and
+  `openrecord-ui` with no feature). The harness is verified on Windows
+  only; Linux and macOS CI will show whether the test platform builds
+  there.
 - Render counts in test windows are an upper bound of a real window's:
   the test platform draws at the end of every update that dirtied the
   window, where a real window draws at most once per display frame, so

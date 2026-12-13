@@ -163,8 +163,8 @@ How to read it:
 - The headless smoke test (`cargo test -p openrecord-ui --test
   headless_smoke -- --nocapture`) adds the opening: the shell renders
   twice when the window opens (the first frame of the Production tab
-  asks for a second one), 8 times until the in-memory services have all
-  answered, then once per change.
+  asks for a second one), 8 times in all (its `until settled:` line)
+  until the in-memory services have all answered, then once per change.
 
 ## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
 
