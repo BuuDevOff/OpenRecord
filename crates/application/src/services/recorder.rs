@@ -27,8 +27,9 @@ pub const NAME_ATTEMPTS: u32 = 99;
 /// What the status says after a recording that did not finish cleanly.
 pub const INCOMPLETE: &str = "The recording ended with an error; the file was kept.";
 
-/// Why nothing started when every name of this second is taken.
-pub const NAMES_TAKEN: &str = "Every file name for this second is taken.";
+/// Why nothing started when every name of this second is taken. Shown
+/// after "Could not start recording: ", so kept short.
+pub const NAMES_TAKEN: &str = "Every name is taken; try again.";
 
 /// The file name of a recording started at `time`. `attempt` 1 is the plain
 /// name; later attempts add ` (attempt)`.

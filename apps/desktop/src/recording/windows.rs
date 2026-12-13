@@ -37,7 +37,7 @@ use tracing::{info, warn};
 
 use super::plan::{
     create_failure, failed_stage, lost_frames, plan, recorded_file, start_failure, VideoPath,
-    CAPTURE_UNSUPPORTED, NO_DISPLAY, STOP_FAILED,
+    CAPTURE_UNSUPPORTED, NO_CANVAS, NO_DISPLAY, STOP_FAILED,
 };
 
 /// Which encoders the launcher may use.
@@ -210,7 +210,7 @@ impl RecordingLauncher for WindowsLauncher {
         };
         let converter = converter.map_err(|error| {
             warn!(%error, "the canvas could not be prepared");
-            LaunchError::Failed("The canvas could not be prepared.".into())
+            LaunchError::Failed(NO_CANVAS.into())
         })?;
         // Displays are listed primary first.
         let source = block_on(capture.enumerate())

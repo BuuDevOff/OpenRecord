@@ -27,12 +27,15 @@ use std::sync::Arc;
 use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
 use openrecord_application::ports::recorder::{LocalTime, RecordingFolder, RecordingLauncher};
 
+// Why there is no folder to record to. The recorder shows each after
+// "Could not start recording: ", so each stays within 31 characters.
+
 /// Why there is nowhere to record to.
-pub const NO_FOLDER: &str = "This system names no Videos folder.";
+pub const NO_FOLDER: &str = "There is no Videos folder.";
 /// Why the folder could not be made.
-const FOLDER_FAILED: &str = "The recordings folder could not be created.";
+const FOLDER_FAILED: &str = "The folder could not be made.";
 /// Why the folder may not be made.
-const FOLDER_DENIED: &str = "Open Record may not create the recordings folder.";
+const FOLDER_DENIED: &str = "No permission for the folder.";
 
 /// The launcher of this system.
 #[cfg(windows)]

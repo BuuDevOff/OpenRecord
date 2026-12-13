@@ -43,10 +43,48 @@ const RAV1E_QUALITY: u8 = 40;
 
 /// Why nothing can be recorded on this Windows build.
 pub const CAPTURE_UNSUPPORTED: &str = "Display capture needs a newer Windows.";
-/// Why a launch found no display.
-pub const NO_DISPLAY: &str = "No display to record.";
 /// Why a stop failed.
 pub const STOP_FAILED: &str = "A recording thread failed.";
+
+// Why a launch failed. The recorder shows each after "Could not start
+// recording: ", so each stays within 31 characters (a unit test checks the
+// whole sentence against the status line).
+
+/// No display to record.
+pub const NO_DISPLAY: &str = "No display to record.";
+/// The canvas could not be prepared.
+pub const NO_CANVAS: &str = "The canvas could not be made.";
+/// The folder refused the file.
+const WRITE_DENIED: &str = "The folder may not be written.";
+/// The disk is full.
+const DISK_FULL: &str = "The disk is full.";
+/// Any other reason the file or journal could not be created.
+const CREATE_FAILED: &str = "The file could not be created.";
+/// Capture did not start.
+const CAPTURE_FAILED: &str = "The display capture failed.";
+/// The encoder did not open.
+const ENCODER_FAILED: &str = "The encoder could not start.";
+/// The muxer did not start.
+const MUX_FAILED: &str = "The file could not be written.";
+/// A pipeline thread did not start.
+const THREAD_FAILED: &str = "The threads could not start.";
+/// The plan was refused.
+const PLAN_INVALID: &str = "The settings are not valid.";
+
+/// Every sentence a launch can fail with.
+#[cfg(test)]
+pub const LAUNCH_FAILURES: [&str; 10] = [
+    NO_DISPLAY,
+    NO_CANVAS,
+    WRITE_DENIED,
+    DISK_FULL,
+    CREATE_FAILED,
+    CAPTURE_FAILED,
+    ENCODER_FAILED,
+    MUX_FAILED,
+    THREAD_FAILED,
+    PLAN_INVALID,
+];
 
 /// How a recording goes from the screen to the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,9 +268,9 @@ pub fn recorded_file(
 pub fn create_failure(error: &io::Error) -> LaunchError {
     let sentence = match error.kind() {
         io::ErrorKind::AlreadyExists => return LaunchError::FileExists,
-        io::ErrorKind::PermissionDenied => "Open Record may not write to the recordings folder.",
-        io::ErrorKind::StorageFull => "The disk is full.",
-        _ => "The recording file could not be created.",
+        io::ErrorKind::PermissionDenied => WRITE_DENIED,
+        io::ErrorKind::StorageFull => DISK_FULL,
+        _ => CREATE_FAILED,
     };
     LaunchError::Failed(sentence.into())
 }
@@ -242,13 +280,13 @@ pub fn create_failure(error: &io::Error) -> LaunchError {
 #[must_use]
 pub fn start_failure(error: &RecordingError) -> &'static str {
     match error {
-        RecordingError::Capture(_) => "The display could not be captured.",
-        RecordingError::Encoder(_) => "The video encoder could not start.",
-        RecordingError::Mux(_) => "The file could not be written.",
-        RecordingError::Thread(_) => "The recording threads could not start.",
+        RecordingError::Capture(_) => CAPTURE_FAILED,
+        RecordingError::Encoder(_) => ENCODER_FAILED,
+        RecordingError::Mux(_) => MUX_FAILED,
+        RecordingError::Thread(_) => THREAD_FAILED,
         RecordingError::InvalidPlan(_)
         | RecordingError::Lifecycle(_)
-        | RecordingError::Audio(_) => "The recording settings are not valid.",
+        | RecordingError::Audio(_) => PLAN_INVALID,
     }
 }
 
@@ -276,7 +314,14 @@ mod tests {
         CanvasLoopExit, CanvasLoopReport, PacingStats,
     };
     use openrecord_application::services::encode_loop::{EncodeLoopExit, EncodeLoopReport};
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use openrecord_application::ports::recorder::{
+        LaunchedRecording, LocalTime, Recorder, RecorderStatus, RecordingFolder, RecordingLauncher,
+    };
     use openrecord_application::services::mux_loop::{DurabilityStats, MuxLoopReport};
+    use openrecord_application::services::recorder::RecorderService;
 
     use super::*;
 
@@ -383,15 +428,127 @@ mod tests {
     fn setup_sentences_name_the_encoder_and_fit_the_status_line() {
         assert!(VideoPath::NvencH264.setup().contains("H.264 (NVENC)"));
         assert!(VideoPath::SoftwareAv1.setup().contains("AV1 (software)"));
+        // Shown as they are: the setup, or why nothing can be recorded.
         for text in [
             VideoPath::NvencH264.setup(),
             VideoPath::SoftwareAv1.setup(),
             CAPTURE_UNSUPPORTED,
-            NO_DISPLAY,
-            STOP_FAILED,
         ] {
             assert!(text.chars().count() <= STATUS_BUDGET, "{text:?}");
         }
+    }
+
+    /// How a fake launch ends.
+    #[derive(Debug, Clone, Copy)]
+    enum Outcome {
+        Refused(&'static str),
+        NameTaken,
+        StopFails,
+        Incomplete,
+    }
+
+    struct FakeLauncher(Outcome);
+
+    impl RecordingLauncher for FakeLauncher {
+        fn setup(&self) -> Result<String, String> {
+            Ok(VideoPath::NvencH264.setup().to_owned())
+        }
+
+        fn launch(&self, _path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            match self.0 {
+                Outcome::Refused(sentence) => Err(LaunchError::Failed(sentence.to_owned())),
+                Outcome::NameTaken => Err(LaunchError::FileExists),
+                outcome => Ok(Box::new(FakeRun(outcome))),
+            }
+        }
+    }
+
+    struct FakeRun(Outcome);
+
+    impl LaunchedRecording for FakeRun {
+        fn recorded(&self) -> Duration {
+            Duration::ZERO
+        }
+
+        fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+            if matches!(self.0, Outcome::StopFails) {
+                return Err(STOP_FAILED.to_owned());
+            }
+            Ok(RecordedFile {
+                path: PathBuf::from("clip.mp4"),
+                recorded: Duration::ZERO,
+                bytes: 0,
+                frames: 0,
+                dropped: 0,
+                complete: false,
+            })
+        }
+    }
+
+    struct FakeFolder(Result<PathBuf, &'static str>);
+
+    impl RecordingFolder for FakeFolder {
+        fn directory(&self) -> Result<PathBuf, String> {
+            self.0.clone().map_err(str::to_owned)
+        }
+
+        fn local_time(&self) -> LocalTime {
+            LocalTime {
+                year: 2026,
+                month: 12,
+                day: 13,
+                hour: 14,
+                minute: 5,
+                second: 9,
+            }
+        }
+    }
+
+    /// What the status line says after a start, and a stop if one runs.
+    fn problem(outcome: Outcome, folder: Result<PathBuf, &'static str>) -> String {
+        let recorder = RecorderService::new(
+            Arc::new(FakeLauncher(outcome)),
+            Arc::new(FakeFolder(folder)),
+        );
+        if recorder.start().is_ok() {
+            let _ = recorder.stop();
+        }
+        let RecorderStatus::Ready {
+            problem: Some(problem),
+            ..
+        } = recorder.status()
+        else {
+            panic!("no problem shown for {outcome:?}");
+        };
+        problem
+    }
+
+    #[test]
+    fn every_failure_fits_the_status_line_as_the_recorder_shows_it() {
+        let folder = || Ok(PathBuf::from("Open Record"));
+        let mut shown: Vec<String> = LAUNCH_FAILURES
+            .iter()
+            .map(|sentence| problem(Outcome::Refused(sentence), folder()))
+            .collect();
+        for sentence in [
+            crate::recording::NO_FOLDER,
+            crate::recording::FOLDER_FAILED,
+            crate::recording::FOLDER_DENIED,
+        ] {
+            shown.push(problem(Outcome::NameTaken, Err(sentence)));
+        }
+        shown.push(problem(Outcome::NameTaken, folder()));
+        shown.push(problem(Outcome::StopFails, folder()));
+        shown.push(problem(Outcome::Incomplete, folder()));
+        assert_eq!(shown.len(), LAUNCH_FAILURES.len() + 6);
+        for text in &shown {
+            assert!(
+                text.chars().count() <= STATUS_BUDGET,
+                "{text:?} is longer than {STATUS_BUDGET} characters"
+            );
+        }
+        // The launch sentences are shown after the recorder's prefix.
+        assert!(shown[0].ends_with(NO_DISPLAY), "{}", shown[0]);
     }
 
     #[test]
@@ -435,10 +592,7 @@ mod tests {
         let denied = io::Error::from(io::ErrorKind::PermissionDenied);
         assert!(matches!(create_failure(&denied), LaunchError::Failed(_)));
         let full = io::Error::from(io::ErrorKind::StorageFull);
-        assert_eq!(
-            create_failure(&full),
-            LaunchError::Failed("The disk is full.".into())
-        );
+        assert_eq!(create_failure(&full), LaunchError::Failed(DISK_FULL.into()));
     }
 
     #[test]
@@ -446,11 +600,11 @@ mod tests {
         let error = RecordingError::Capture(CaptureError::InitializationFailed(
             r"\\.\DISPLAY1 (primary)".into(),
         ));
-        assert_eq!(start_failure(&error), "The display could not be captured.");
+        assert_eq!(start_failure(&error), CAPTURE_FAILED);
         assert!(!start_failure(&error).contains("DISPLAY"));
         assert_eq!(failed_stage(&error), "capture");
         let error = RecordingError::Thread("spawn".into());
         assert_eq!(failed_stage(&error), "thread");
-        assert!(start_failure(&error).chars().count() <= STATUS_BUDGET);
+        assert_eq!(start_failure(&error), THREAD_FAILED);
     }
 }
