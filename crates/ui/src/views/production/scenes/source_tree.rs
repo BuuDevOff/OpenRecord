@@ -56,10 +56,7 @@ impl ScenesRail {
         // An item just added, or shown by opening its group, slides in.
         // Each scene keeps its own list, so switching scenes slides nothing.
         let arriving = motion::arrivals(
-            (
-                "source-arrivals",
-                self.active.map_or(0, SceneId::get),
-            ),
+            ("source-arrivals", self.active.map_or(0, SceneId::get)),
             rows.iter().flatten().map(|row| row.item.get()),
             window,
             cx,

@@ -19,10 +19,12 @@ pub(super) const LEFT_RAIL: f32 = 232.0;
 /// Width of the right rail.
 pub(super) const RIGHT_RAIL: f32 = 296.0;
 
-/// Render the Production tab.
+/// Render the Production tab. A `compact` window gets the narrow
+/// transport bar.
 pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
+    compact: bool,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     div()
@@ -49,7 +51,7 @@ pub(super) fn render(
                 )
                 .child(right_rail(view, palette, cx)),
         )
-        .child(transport::render(view, palette, cx))
+        .child(transport::render(view, palette, compact, cx))
 }
 
 fn right_rail(

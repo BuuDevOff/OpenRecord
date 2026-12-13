@@ -475,7 +475,12 @@ impl Render for ProductionView {
                     window.focus_next(cx);
                 }
             })
-            .child(layout::render(self, &palette, cx))
+            .child(layout::render(
+                self,
+                &palette,
+                transport::is_compact(window.viewport_size().width),
+                cx,
+            ))
     }
 }
 

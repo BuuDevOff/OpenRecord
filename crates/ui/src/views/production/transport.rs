@@ -2,7 +2,7 @@
 //! the output controls, a status line explaining them, the compact
 //! resource readout and the chat toggle.
 
-use gpui::{div, prelude::*, Context, Div, Role, SharedString, Stateful};
+use gpui::{div, prelude::*, Context, Div, Pixels, Role, SharedString, Stateful};
 
 use super::actions::{aria_shortcut, CHAT_KEYS, PERFORMANCE_KEYS};
 use super::controls::{
@@ -25,10 +25,21 @@ const BYTES_SLOT: f32 = 56.0;
 /// Diameter of the dot drawn on the Record button.
 const RECORD_DOT: f32 = 8.0;
 
+/// Below this window width the transport bar is compact: the readout
+/// keeps CPU and RAM, and GPU and video memory stay in the Performance
+/// panel, so every control fits at the minimum window width.
+const COMPACT_BELOW: f32 = 1200.0;
+
+/// Whether a window `width` wide gets the compact transport bar.
+pub(super) fn is_compact(width: Pixels) -> bool {
+    width < px(COMPACT_BELOW)
+}
+
 /// Render the transport bar.
 pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
+    compact: bool,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let go_live = controls::go_live(PIPELINE_WIRED, view.channels.enabled_count());
@@ -118,7 +129,7 @@ pub(super) fn render(
                 .aria_label(status.clone())
                 .child(status),
         )
-        .child(readout_button(view, palette, cx))
+        .child(readout_button(view, palette, compact, cx))
         .child(chat_button(view, palette, cx))
 }
 
@@ -166,14 +177,18 @@ fn camera_button(
     }
 }
 
-/// The compact process readout. It opens the performance panel.
+/// The compact process readout. It opens the performance panel. A
+/// `compact` bar shows CPU and RAM only; the label still reads all four.
 fn readout_button(
     view: &ProductionView,
     palette: &Palette,
+    compact: bool,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
     let open = view.surfaces.is_open(Drawer::Performance);
     let readout = &view.readout;
+    let gpu = (!compact).then(|| stat("GPU", readout.process_gpu.clone(), PERCENT_SLOT, palette));
+    let vram = (!compact).then(|| stat("VRAM", readout.process_vram.clone(), BYTES_SLOT, palette));
     ghost_button("readout", open, false, palette)
         .gap(px(spacing::M))
         .role(Role::Button)
@@ -193,24 +208,14 @@ fn readout_button(
             PERCENT_SLOT,
             palette,
         ))
-        .child(stat(
-            "GPU",
-            readout.process_gpu.clone(),
-            PERCENT_SLOT,
-            palette,
-        ))
+        .children(gpu)
         .child(stat(
             "RAM",
             readout.process_memory.clone(),
             BYTES_SLOT,
             palette,
         ))
-        .child(stat(
-            "VRAM",
-            readout.process_vram.clone(),
-            BYTES_SLOT,
-            palette,
-        ))
+        .children(vram)
 }
 
 fn chat_button(
