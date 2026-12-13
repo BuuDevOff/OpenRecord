@@ -37,7 +37,8 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
     let page = match category {
         SettingsCategory::Accounts
         | SettingsCategory::Destinations
-        | SettingsCategory::Appearance => return None,
+        | SettingsCategory::Appearance
+        | SettingsCategory::Updates => return None,
         SettingsCategory::General => InfoPage {
             now: &[
                 "English only for now.",
@@ -96,14 +97,10 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
         },
         SettingsCategory::Privacy => InfoPage {
             now: &[
-                "Collects no telemetry and opens no network connection of its own.",
+                "Collects no telemetry. The one connection it opens on its own asks GitHub for its releases, which the Updates page turns off.",
                 "Stream keys stay hidden until you press Show and are never copied.",
             ],
             later: &["Opt-in crash reports and data retention."],
-        },
-        SettingsCategory::Updates => InfoPage {
-            now: &["This build does not check for updates."],
-            later: &["Release channels and signed updates."],
         },
     };
     Some(page)
@@ -158,6 +155,7 @@ mod tests {
                 SettingsCategory::Accounts
                     | SettingsCategory::Destinations
                     | SettingsCategory::Appearance
+                    | SettingsCategory::Updates
             );
             match info(category) {
                 None => assert!(has_own_view, "{category:?} has no page"),

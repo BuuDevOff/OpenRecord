@@ -24,6 +24,7 @@ mod page;
 mod rail;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
+mod updates;
 
 use std::rc::Rc;
 
@@ -51,6 +52,8 @@ pub struct SettingsView {
     catalog: &'static [PlatformInfo],
     /// The Destinations page and its add and edit flow.
     destinations: DestinationsPage,
+    /// The Updates page's switch and its observer (ADR-0036).
+    updates: updates::UpdatesPage,
     /// Focus handles of the page controls.
     focus: FocusPool,
     /// Where to move keyboard focus once the frame is drawn: state changes
@@ -76,6 +79,7 @@ impl SettingsView {
             rail_focus: cx.focus_handle().tab_stop(true),
             catalog: PLATFORMS,
             destinations: DestinationsPage::default(),
+            updates: updates::UpdatesPage::default(),
             focus: FocusPool::default(),
             pending_focus: None,
             visible_focus: None,
@@ -135,6 +139,7 @@ impl Render for SettingsView {
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             SettingsCategory::Appearance => self.render_appearance(&palette, cx),
+            SettingsCategory::Updates => self.render_updates(&palette, cx),
             category => info_pages::render(
                 category,
                 info_pages::StorageNotes {

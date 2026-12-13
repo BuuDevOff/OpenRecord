@@ -19,9 +19,11 @@ use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::startup_recovery::StartupRecovery;
+use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
 use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::updates::UpdateCheck;
 
 /// Where a port keeps what it is given, as the composition root wired it.
 /// The pages say it to the user, so it must match the adapters.
@@ -81,6 +83,41 @@ impl std::fmt::Debug for SceneServices {
     }
 }
 
+/// Looking for a newer version and installing it (ADR-0036).
+#[derive(Clone)]
+pub struct UpdateServices {
+    /// The check, or `None` when this build never looks for updates: a
+    /// development build, or the `0.0.0` placeholder version.
+    pub check: Option<Arc<UpdateCheck>>,
+    /// Downloads, checks and starts the installer, where the platform
+    /// installs updates from the app. Elsewhere the release page opens.
+    pub installer: Option<Arc<dyn UpdateInstaller>>,
+    /// The running version, as the Updates page shows it.
+    pub version: String,
+}
+
+impl UpdateServices {
+    /// A build that never looks for updates.
+    #[must_use]
+    pub fn none(version: impl Into<String>) -> Self {
+        Self {
+            check: None,
+            installer: None,
+            version: version.into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for UpdateServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateServices")
+            .field("checks", &self.check.is_some())
+            .field("installs", &self.installer.is_some())
+            .field("version", &self.version)
+            .finish()
+    }
+}
+
 /// Ports the views call.
 #[derive(Clone)]
 pub struct UiServices {
@@ -114,6 +151,8 @@ pub struct UiServices {
     /// Whether the compositor animates the window's size changes, off while
     /// its backdrop is blurred (ADR-0032).
     pub window_backdrop: Arc<dyn WindowBackdrop>,
+    /// The update check and installer (ADR-0036).
+    pub updates: UpdateServices,
 }
 
 impl UiServices {
@@ -144,6 +183,7 @@ impl UiServices {
                 "Recovery is not available in this build.",
             )),
             window_backdrop: Arc::new(ToolkitBackdrop),
+            updates: UpdateServices::none("0.0.0"),
         }
     }
 }

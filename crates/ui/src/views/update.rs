@@ -1,0 +1,435 @@
+//! The update notice (ADR-0036).
+//!
+//! When Open Record starts, unless the user turned it off on the Updates
+//! page of Settings, the published releases are listed once, off the UI
+//! thread. When a newer version is offered, a notice docks above the tab,
+//! as the recovery notice does: what is available, What's new (its
+//! release page), Update and Hide. Update, on Windows, downloads the
+//! installer, checks it and starts it, and Open Record quits so that the
+//! installer can replace it and open it again; elsewhere it opens the
+//! release page. Nothing is installed while a recording runs.
+//!
+//! A check that fails shows no notice: the Updates page says why.
+
+use std::sync::Arc;
+
+use gpui::{div, prelude::*, App, Context, Entity, Global, Render, Role, Task, Window};
+use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::updates::AvailableUpdate;
+use openrecord_application::services::updates::{install_update, InstallError, UpdateCheck};
+
+use crate::components::{ghost_button, rim, status_dot, StatusTone};
+use crate::services::UiServices;
+use crate::theme::{Appearance, Palette};
+use crate::tokens::{px, radius, spacing};
+
+/// Height of the notice when its text fits one line.
+const NOTICE_HEIGHT: f32 = 40.0;
+
+/// Where the check and the update stand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum UpdateState {
+    /// Not checked in this session.
+    Unchecked,
+    /// Listing the published releases.
+    Checking,
+    /// No newer version is offered.
+    UpToDate,
+    /// A newer version is offered.
+    Available(AvailableUpdate),
+    /// The check failed; the sentence says why.
+    CheckFailed(String),
+    /// Downloading and checking the installer of the update.
+    Installing(AvailableUpdate),
+    /// The update could not start; it is still offered.
+    InstallFailed {
+        /// The update.
+        update: AvailableUpdate,
+        /// Why, as a sentence.
+        reason: String,
+    },
+}
+
+impl UpdateState {
+    /// The update offered, in the states that have one.
+    pub(crate) fn update(&self) -> Option<&AvailableUpdate> {
+        match self {
+            Self::Available(update)
+            | Self::Installing(update)
+            | Self::InstallFailed { update, .. } => Some(update),
+            _ => None,
+        }
+    }
+
+    /// What the notice says, or `None` when it shows nothing.
+    pub(crate) fn notice(&self) -> Option<(StatusTone, String)> {
+        match self {
+            Self::Available(update) => Some((
+                StatusTone::Accent,
+                format!("Open Record {} is available.", update.version),
+            )),
+            Self::Installing(update) => Some((
+                StatusTone::Warning,
+                format!(
+                    "Downloading and checking Open Record {}. Open Record closes when the installer starts.",
+                    update.version
+                ),
+            )),
+            Self::InstallFailed { reason, .. } => {
+                Some((StatusTone::Danger, format!("The update did not start: {reason}")))
+            }
+            _ => None,
+        }
+    }
+
+    /// What the Updates page says about the last check.
+    pub(crate) fn summary(&self) -> String {
+        match self {
+            Self::Unchecked => "Not checked since Open Record started.".to_owned(),
+            Self::Checking => "Looking for a newer version.".to_owned(),
+            Self::UpToDate => "Open Record is up to date.".to_owned(),
+            Self::Available(update) | Self::InstallFailed { update, .. } => {
+                format!("Open Record {} is available.", update.version)
+            }
+            Self::Installing(update) => {
+                format!("Downloading and checking Open Record {}.", update.version)
+            }
+            Self::CheckFailed(reason) => format!("The check failed: {reason}"),
+        }
+    }
+}
+
+/// `text` as a sentence: ends with a full stop.
+fn sentence(text: impl std::fmt::Display) -> String {
+    let text = text.to_string();
+    if text.ends_with('.') {
+        text
+    } else {
+        format!("{text}.")
+    }
+}
+
+/// What the user is told about a failed check or update: the adapter's
+/// own words, without the error type's prefix.
+fn reason(error: &ApplicationError) -> String {
+    match error {
+        ApplicationError::Adapter(reason) => sentence(reason),
+        other => sentence(other),
+    }
+}
+
+/// What the user is told when an update did not start.
+fn install_reason(error: &InstallError) -> String {
+    match error {
+        InstallError::Failed(error) => reason(error),
+        InstallError::Recording => sentence(error),
+    }
+}
+
+/// The view of the update, for the Updates page of Settings.
+#[derive(Clone)]
+pub(crate) struct UpdateHandle(pub Entity<UpdateView>);
+
+impl Global for UpdateHandle {}
+
+/// The notice, and the state the Updates page shows.
+pub struct UpdateView {
+    state: UpdateState,
+    /// Hidden by the user until Open Record starts again or the next
+    /// check.
+    hidden: bool,
+    /// The check or the download in flight.
+    task: Option<Task<()>>,
+}
+
+impl std::fmt::Debug for UpdateView {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateView")
+            .field("state", &self.state)
+            .field("hidden", &self.hidden)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The check, when this build looks for updates.
+fn update_check(cx: &App) -> Option<Arc<UpdateCheck>> {
+    cx.try_global::<UiServices>()
+        .and_then(|services| services.updates.check.clone())
+}
+
+impl UpdateView {
+    /// The notice, empty until a check finds an update. Starts the check
+    /// unless the user turned it off.
+    pub fn new(cx: &mut Context<'_, Self>) -> Self {
+        let mut view = Self {
+            state: UpdateState::Unchecked,
+            hidden: false,
+            task: None,
+        };
+        let enabled = update_check(cx).is_some()
+            && cx
+                .try_global::<UiServices>()
+                .is_some_and(|services| services.preferences.checks_for_updates().unwrap_or(true));
+        if enabled {
+            view.check_now(cx);
+        }
+        view
+    }
+
+    /// Where the check and the update stand.
+    pub(crate) fn state(&self) -> &UpdateState {
+        &self.state
+    }
+
+    /// List the published releases now, off the UI thread. Does nothing
+    /// while a check or an update runs, or when this build never checks.
+    pub(crate) fn check_now(&mut self, cx: &mut Context<'_, Self>) {
+        if matches!(
+            self.state,
+            UpdateState::Checking | UpdateState::Installing(_)
+        ) {
+            return;
+        }
+        let Some(check) = update_check(cx) else {
+            return;
+        };
+        self.state = UpdateState::Checking;
+        self.hidden = false;
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { check.check() })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.state = match result {
+                    Ok(Some(update)) => UpdateState::Available(update),
+                    Ok(None) => UpdateState::UpToDate,
+                    Err(error) => UpdateState::CheckFailed(reason(&error)),
+                };
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Install the offered update: on Windows download, check and start
+    /// the installer, then quit; elsewhere open the release page.
+    pub(crate) fn update_now(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(update) = self.state.update().cloned() else {
+            return;
+        };
+        if matches!(self.state, UpdateState::Installing(_)) {
+            return;
+        }
+        let services = cx.try_global::<UiServices>().cloned();
+        let installer = services
+            .as_ref()
+            .and_then(|services| services.updates.installer.clone());
+        let (Some(package), Some(installer), Some(services)) =
+            (update.package.clone(), installer, services)
+        else {
+            cx.open_url(&update.page);
+            return;
+        };
+        let recorder = Arc::clone(&services.recorder);
+        self.state = UpdateState::Installing(update.clone());
+        cx.notify();
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    // Asks the recorder before the download and again
+                    // before the installer starts.
+                    install_update(installer.as_ref(), recorder.as_ref(), &package)
+                        .map_err(|error| install_reason(&error))
+                })
+                .await;
+            let _ = this.update(cx, |view, cx| match result {
+                // The installer replaces the program and opens it again.
+                Ok(()) => cx.quit(),
+                Err(reason) => {
+                    view.state = UpdateState::InstallFailed { update, reason };
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    /// Open the release page of the offered update.
+    fn open_page(&self, cx: &mut Context<'_, Self>) {
+        if let Some(update) = self.state.update() {
+            cx.open_url(&update.page);
+        }
+    }
+
+    fn hide(&mut self, cx: &mut Context<'_, Self>) {
+        self.hidden = true;
+        cx.notify();
+    }
+
+    /// The notice: a dot, what is available, What's new, Update and Hide.
+    fn notice_strip(
+        &self,
+        tone: StatusTone,
+        text: String,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let installing = matches!(self.state, UpdateState::Installing(_));
+        let installs_here = self
+            .state
+            .update()
+            .is_some_and(|update| update.package.is_some())
+            && cx
+                .try_global::<UiServices>()
+                .is_some_and(|services| services.updates.installer.is_some());
+        let strip = div()
+            .id("update-notice")
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .flex()
+            .items_center()
+            .gap(px(spacing::S))
+            .min_h(px(NOTICE_HEIGHT))
+            .py(px(spacing::XS))
+            .pl(px(spacing::M))
+            .pr(px(spacing::XS + 2.0))
+            .rounded(px(radius::MD))
+            .bg(palette.panel)
+            .border_1()
+            .border_color(palette.border)
+            .shadow(vec![rim(palette.specular)])
+            .child(status_dot(tone, palette))
+            .child(div().flex_1().min_w_0().child(text));
+        if installing {
+            return strip;
+        }
+        let (label, aria) = if installs_here {
+            (
+                "Update",
+                "Download and check the installer; Open Record closes and opens again",
+            )
+        } else {
+            ("Download", "Open the release page to download the update")
+        };
+        strip
+            .child(
+                ghost_button("update-notes", false, false, palette)
+                    .role(Role::Link)
+                    .aria_label("Open the release notes")
+                    .child("What's new")
+                    .on_click(cx.listener(|view, _, _, cx| view.open_page(cx))),
+            )
+            .child(
+                ghost_button("update-now", false, false, palette)
+                    .role(Role::Button)
+                    .aria_label(aria)
+                    .child(label)
+                    .on_click(cx.listener(|view, _, _, cx| view.update_now(cx))),
+            )
+            .child(
+                ghost_button("update-hide", false, false, palette)
+                    .role(Role::Button)
+                    .aria_label("Hide until Open Record starts again")
+                    .child("Hide")
+                    .on_click(cx.listener(|view, _, _, cx| view.hide(cx))),
+            )
+    }
+}
+
+impl Render for UpdateView {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let notice = (!self.hidden).then(|| self.state.notice()).flatten();
+        let Some((tone, text)) = notice else {
+            return div().into_any_element();
+        };
+        let palette = cx.global::<Appearance>().settings.palette();
+        div()
+            .w_full()
+            .pb(px(spacing::S))
+            .child(self.notice_strip(tone, text, &palette, cx))
+            .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::ports::updates::{ReleaseAsset, UpdatePackage};
+
+    use super::*;
+
+    fn update(package: bool) -> AvailableUpdate {
+        AvailableUpdate {
+            version: "0.2.0".parse().unwrap(),
+            page: "https://example.test/v0.2.0".to_owned(),
+            package: package.then(|| UpdatePackage {
+                installer: ReleaseAsset {
+                    name: "OpenRecord-0.2.0-windows-x64-setup.exe".to_owned(),
+                    url: "https://example.test/setup.exe".to_owned(),
+                },
+                checksums: ReleaseAsset {
+                    name: "SHA256SUMS.txt".to_owned(),
+                    url: "https://example.test/SHA256SUMS.txt".to_owned(),
+                },
+            }),
+        }
+    }
+
+    #[test]
+    fn the_notice_shows_only_with_an_update() {
+        for quiet in [
+            UpdateState::Unchecked,
+            UpdateState::Checking,
+            UpdateState::UpToDate,
+            UpdateState::CheckFailed("offline.".to_owned()),
+        ] {
+            assert_eq!(quiet.notice(), None, "{quiet:?}");
+            assert_eq!(quiet.update(), None);
+        }
+        let (tone, text) = UpdateState::Available(update(true)).notice().unwrap();
+        assert_eq!(tone, StatusTone::Accent);
+        assert_eq!(text, "Open Record 0.2.0 is available.");
+        let (_, text) = UpdateState::Installing(update(true)).notice().unwrap();
+        assert!(text.contains("closes"), "{text}");
+        let failed = UpdateState::InstallFailed {
+            update: update(true),
+            reason: "the file did not match.".to_owned(),
+        };
+        assert_eq!(failed.notice().unwrap().0, StatusTone::Danger);
+        assert_eq!(failed.update(), Some(&update(true)));
+    }
+
+    #[test]
+    fn every_summary_is_a_sentence() {
+        for state in [
+            UpdateState::Unchecked,
+            UpdateState::Checking,
+            UpdateState::UpToDate,
+            UpdateState::Available(update(false)),
+            UpdateState::CheckFailed(sentence("cannot list the releases on GitHub: offline")),
+            UpdateState::Installing(update(true)),
+        ] {
+            let summary = state.summary();
+            assert!(summary.ends_with('.'), "{summary}");
+            assert!(summary.starts_with(char::is_uppercase), "{summary}");
+        }
+    }
+
+    #[test]
+    fn failures_read_as_sentences_without_the_error_prefix() {
+        let failed =
+            ApplicationError::Adapter("cannot list the releases on GitHub: offline".to_owned());
+        assert_eq!(
+            reason(&failed),
+            "cannot list the releases on GitHub: offline."
+        );
+        assert_eq!(
+            install_reason(&InstallError::Recording),
+            "a recording is running. Stop it, then update."
+        );
+        assert_eq!(
+            install_reason(&InstallError::Failed(failed)),
+            "cannot list the releases on GitHub: offline."
+        );
+    }
+}
