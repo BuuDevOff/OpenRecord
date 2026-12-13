@@ -97,10 +97,11 @@ streaming or recovery yet.
     the branch, 2 of them the ignored live tests); architecture check
     passed (24 crates); `cargo deny check` advisories, bans, licenses and
     sources ok.
-- Not done: the Record button was not pressed by the agent (the live
-  check drives the same recorder and launcher without the UI); macOS and
-  Linux were not run (CI builds them; no launcher there, the Videos
-  folder and UTC clock code is untested there); pause, resume,
+- Not done: the Record button itself was not pressed in this check
+  (the live check drives the same recorder and launcher without the
+  UI); macOS and Linux were not run, and their build was not compiled
+  locally (CI builds them; no launcher there, the Videos folder and UTC
+  clock code is untested there); pause, resume,
   splitting, canvas and track selection (8.1b), recording the program
   (the scene) instead of the display, audio, a folder chosen in
   Settings, and recovery at startup (8.6d). The live tests live in
