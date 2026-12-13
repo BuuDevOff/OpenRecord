@@ -16,7 +16,7 @@ use gpui::{
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::{InMemoryCredentialStore, InMemoryDestinationRepository};
 use openrecord_application::ports::destinations::{
-    CredentialKey, CredentialStore, DestinationRepository, Secret,
+    CredentialKey, CredentialKind, CredentialStore, DestinationRepository, Secret,
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{PlatformId, CUSTOM};
@@ -253,7 +253,7 @@ fn an_added_destination_is_saved_with_its_key_off_the_ui_thread() {
     assert_eq!(shown[0].channel, "Sample backup");
     let saved = recorder.credentials.load(CredentialKey {
         destination: shown[0].id,
-        kind: openrecord_application::ports::destinations::CredentialKind::StreamKey,
+        kind: CredentialKind::StreamKey,
     });
     assert_eq!(saved.unwrap().unwrap().expose(), KEY);
 }
@@ -315,4 +315,44 @@ fn a_save_that_fails_after_its_form_closed_is_said_above_the_list() {
     );
     assert!(!notice.contains(KEY), "{notice}");
     assert!(!form_open(&cx, &view));
+}
+
+#[test]
+fn a_destination_whose_platform_left_the_catalog_cannot_be_saved_from_the_form() {
+    let recorder = Arc::new(Recorder::default());
+    let retired = Destination {
+        platform: PlatformId::new("sample-retired-platform"),
+        ..sample(1)
+    };
+    recorder.destinations.upsert(retired.clone()).unwrap();
+    recorder
+        .credentials
+        .store(
+            CredentialKey {
+                destination: retired.id,
+                kind: CredentialKind::StreamKey,
+            },
+            &Secret::new(KEY),
+        )
+        .unwrap();
+    let (mut cx, view) = open(&recorder);
+    view.update(&mut cx, |view, cx| view.open_edit(retired.id, cx));
+    frame(&mut cx);
+    assert!(form_open(&cx, &view));
+    recorder.take();
+
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+
+    let error = view.read_with(&cx, |view, _| match &view.destinations.flow {
+        Flow::Form(form) => form.model.save_error.clone(),
+        _ => panic!("the form stays open"),
+    });
+    assert_eq!(
+        error.as_deref(),
+        Some("Could not save this destination: the platform is not in the catalog.")
+    );
+    // The service refused before writing anything.
+    assert!(!recorder.take().contains(&"upsert"));
+    assert_eq!(recorder.destinations.list().unwrap(), vec![retired]);
 }
