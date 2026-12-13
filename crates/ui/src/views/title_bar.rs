@@ -68,15 +68,10 @@ pub fn title_bar(
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Open Record"),
             )
-            .child(
-                div()
-                    .px(px(6.0))
-                    .rounded(px(radius::SM))
-                    .border_1()
-                    .border_color(palette.border)
-                    .text_size(px(font_size::CAPTION))
-                    .text_color(palette.accent_text)
-                    .child("pre-alpha"),
+            .child(chip("pre-alpha", palette.border, palette))
+            .children(
+                cfg!(debug_assertions)
+                    .then(|| chip("developer-mode", palette.shared.accent_edge, palette)),
             );
     }
     let left = if cfg!(target_os = "macos") {
@@ -109,6 +104,20 @@ pub fn title_bar(
         bar = bar.child(div().w(px(spacing::L)));
     }
     bar
+}
+
+/// A small badge next to the name: the release stage, and in debug
+/// builds the developer mode.
+fn chip(text: &'static str, edge: Hsla, palette: &Palette) -> Div {
+    div()
+        .flex_none()
+        .px(px(6.0))
+        .rounded(px(radius::SM))
+        .border_1()
+        .border_color(edge)
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.accent_text)
+        .child(text)
 }
 
 /// An empty area of the bar that moves the window.
