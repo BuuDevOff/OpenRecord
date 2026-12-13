@@ -40,6 +40,115 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Encode hot path: bench, allocation-free NVENC readout, present-on-arrival pacing, encode figures (ADR-0050, proposed)
+
+- Task / milestone: `TASK.md` 7.3a, 13.1e.1, 13.2a and 15.3a (sub-items
+  added and ticked; their parent items stay open); ADR-0050.
+- Implementation (branch `wf/encoding-output`):
+  - `9b7b473`: `tests/tests/encode_hot_path_bench.rs`, the permanent
+    bench, committed first and run before any change.
+  - `f095622`: `CanvasPacer` keeps one frame per slot for a source at
+    the canvas rate at any phase (placement hysteresis of a quarter
+    slot), `PacingMode` (`OnArrival` for `ZeroLatency` and `LowLatency`,
+    `NewestInSlot` otherwise, chosen by `Recording`),
+    `frames_late_same_slot` (not counted as lost by the desktop), and a
+    canvas thread that reuses its decision list.
+  - `dcad1c0`: NVENC reuses its call parameters, copies packets into two
+    reused 4 MiB arenas, keeps its timeline in vectors sized up front,
+    unmaps read inputs in the next guard section;
+    `tests/tests/nvenc_alloc_live.rs`.
+  - `c747743`: `EncodeLoopReport::feed_to_packet` (histogram) and
+    `frames_over_budget`, `EncodeSession::input_pts`, the one-frame
+    budget passed by `Recording`, the desktop log fields.
+  - `78e50d5`: a drain that returns several pictures (a B-frame group)
+    has a budget for each.
+  - The commit that adds this entry: ADR-0050 and its index line,
+    `docs/benchmarks.md`, `docs/architecture/threading.md`, `TASK.md`,
+    the treemap and one sentence of the NVENC encoder's module docs.
+  - Deviation from the plan: placement hysteresis instead of locking the
+    grid's phase to the first frame (ADR-0050, section 1, says why).
+- Verification (Windows 11, AMD Ryzen 7 7800X3D, NVIDIA RTX 3090 Ti,
+  driver 621.40, rustc 1.100.1; raw figures and commands in
+  `docs/benchmarks.md`, "Encode hot path"):
+  - Before, at `7af8869` with the bench, release:
+    `OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests
+    --test encode_hot_path_bench <a_direct_encode | d_depth | c_e2e> --
+    --ignored --nocapture --test-threads=1`. NVENC `feed` + `drain`: 3.00
+    allocations per frame; 1080p H.264 LL back to back 295.5 to
+    324.6 fps; 1080p60 capture to muxer mean 22.0 to 25.2 ms; with
+    500 ms fragments, 62 and 78 frames superseded in two of three runs.
+  - From 14:10 another application encoded with NVENC on this GPU and
+    other builds loaded the CPU, so after was compared with before in
+    interleaved pairs: the two bench binaries copied out of the target
+    folder (`7af8869` with the bench, and `c747743`), run alternately
+    with `OPENRECORD_BENCH_RUNS=1 bench-<before|after>.exe <test>
+    --ignored --nocapture --test-threads=1`: three rounds of
+    `a_direct_encode` and `c_e2e`, two of `c_e2e` with
+    `OPENRECORD_BENCH_GRID_EXACT=1`, two of `d_depth`. A first after run
+    of `a_direct_encode` started under that load was stopped and is not
+    used.
+  - `cargo test -p openrecord-tests --test nvenc_alloc_live --
+    --nocapture` at `78e50d5`: 1 passed (11.05 s; the same counts as
+    at `dcad1c0`); over 300 warm 1080p frames, 0 to 3
+    allocations for H.264 and HEVC with and without B-frames, keeping 0
+    or 64 packets: at most 0.01 per frame. With packets dropped after
+    each frame the largest allocation was 40 bytes (smallest packets 832
+    to 22,378 bytes); the one 4 MiB allocation (an arena's size) came
+    with 64 HEVC B-frame packets held.
+  - Interleaved pairs: `feed` + `drain` 0.00 allocations per frame after
+    in all 27 case runs (3.00 before); whole-process allocations per
+    captured frame 7.6 to 8.7 after against 12.3 to 13.8 before;
+    back-to-back medians within 1.3 % in all 9 cases; `d_depth` with
+    one frame in flight at most 1.2 % slower after in each pair, except
+    one 2160p HEVC LL sample (40.8 against 45.5 fps).
+  - Capture to muxer at 1080p60 H.264 LL, runs with exact matching:
+    16.9 to 19.0 ms above NVENC's feed to packet time before, 0.2 to
+    2.4 ms after (means 22.2 to 29.6 ms before, 4.8 to 10.1 ms after).
+    Pacing: no frame superseded after; late frames of a slot already
+    presented (with as many repeats) only in the 4 of 9 media-clock runs
+    whose producer woke up 4.5 to 9.3 ms late on average; none with
+    exact timestamps at 1080p and 1440p.
+  - At `78e50d5`: `cargo test -p openrecord-tests --test
+    nvenc_clips_live -- --nocapture`: 2 passed, 1 ignored; H.264 and
+    HEVC at 256×144 and 1920×1080, 60 pictures each decoded by Media
+    Foundation, bar edges within 0 px. `cargo test -p openrecord-nvenc
+    --lib`: 36 passed. `cargo test -p openrecord-audio --test
+    drift_sim`: 24 passed, the tests unchanged. `cargo test -p
+    openrecord-application --lib canvas_loop`: 13 passed; `--lib
+    encode_loop`: 9 passed. The pacer tests place frames at 0 to 75 % of
+    a slot with ±0.5 ms of jitter over 1000 frames: 0 superseded, 0
+    repeats; with nearest-slot placement forced for a check while
+    writing them, 47.5 % gave 79 superseded and 79 repeats.
+  - Gates (`fmt`, `clippy --workspace --all-targets -D warnings`, `cargo
+    test --workspace`, architecture check, `cargo deny check`, treemap),
+    each on the working tree before its commit: before `9b7b473` 1493
+    passed, 0 failed, 27 ignored; before `f095622` 1499 passed; before
+    `dcad1c0` first 3 failed in `recording_audio`
+    (`audio_never_runs_ahead_of_the_video`,
+    `audio_goes_ahead_of_a_video_that_lags_beyond_the_hold_limit`,
+    `blocks_beyond_the_hold_limit_are_dropped_while_waiting`, timing
+    tests, with the CPU at 100 % from other builds; NVENC code is not on
+    their path), they passed on three reruns and the second gate passed
+    with 1501; before `c747743` 1504 passed; before `78e50d5` 1505
+    passed. Last gate, at `78e50d5` with this entry's documentation in
+    the tree: fmt exit 0; clippy exit 0; tests 1505 passed, 0 failed, 27
+    ignored; architecture check passed (24 crates); `cargo deny check`
+    advisories, bans, licenses and sources ok; `treemap --check` up to
+    date (120 of 316 items).
+- Not done: the absolute targets could not be checked on a quiet
+  machine: 1080p H.264 LL at 370 fps or more and 2160p HEVC LL at
+  59.5 fps (about 270 and 45 fps for both builds under the other load;
+  before, under a lighter one, 385.4 to 387.8 fps in two of three
+  `d_depth` runs and 59.4 to 60.3 fps); capture to muxer at 1080p60 LL
+  had a mean of 9 ms or less in 7 of 11 after runs and a p99 of 15 ms or
+  less in 4 (NVENC's own p99 was 15.8 to 23.8 ms in the others); the
+  encode thread's CPU was 0.208 ms per frame at the median for both
+  builds, at a 15.6 ms timer resolution, not the 0.18 ms aimed at. A
+  producer whose timestamps jitter by more than a quarter slot still
+  loses frames to pacing. The compositor's conversion still allocates
+  once per frame. Asynchronous NVENC is rejected (ADR-0050). ADR-0050
+  awaits the owner. No other GPU vendor and no other OS were run.
+
 ### 2026-12-13 — Recovery at startup and the recovery report (ADR-0031, proposed)
 
 - Task / milestone: `TASK.md` 8.6d, desktop startup wiring and the

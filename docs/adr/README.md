@@ -38,6 +38,7 @@ supersede an earlier one; we never edit history.
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
 | [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
+| [0050](0050-encode-hot-path-pacing-readout-and-metrics.md) | Encode hot path: present-on-arrival pacing, allocation-free NVENC readout and encode metrics | proposed |
 
 ## Writing a new ADR
 

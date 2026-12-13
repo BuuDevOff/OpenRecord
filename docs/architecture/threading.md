@@ -21,7 +21,10 @@ device, context guard, texture pools),
 [ADR-0021](../adr/0021-audio-routing-model-and-graph-engine.md)
 (routing graph compiled off the mixer thread),
 [ADR-0022](../adr/0022-multitrack-audio-encoding-and-output.md)
-(audio encoders, the audio gate, multitrack muxing).
+(audio encoders, the audio gate, multitrack muxing),
+[ADR-0050](../adr/0050-encode-hot-path-pacing-readout-and-metrics.md)
+(present-on-arrival pacing, allocation-free NVENC readout, encode
+latency figures; proposed).
 
 ## Threads
 
@@ -78,7 +81,9 @@ the tap ring, where the engine replaces it with silence and reports it
 (ADR-0019).
 The canvas also discards raw frames by policy, never because of a full
 queue: a frame superseded by a newer one in the same slot, a frame whose
-slot was already presented, and repeats it cannot place. The recording
+slot was already presented (with present-on-arrival pacing, a later
+frame of a slot already presented is counted apart as
+`frames_late_same_slot`), and repeats it cannot place. The recording
 report counts each case.
 
 ## Rules per thread kind
@@ -126,13 +131,24 @@ report counts each case.
   uploads of CPU sources, `ClearState`, its passes, unbinding and
   `Flush`. It never waits on the GPU; its timestamp queries are polled,
   and only measurements wait for them.
+- The NVENC encoder takes the guard once per frame, in `feed`: it unmaps
+  the inputs of the pictures the previous `drain` read, then maps and
+  submits the new frame. `drain` waits for bitstreams without the guard
+  (ADR-0050). Textures go back to their pools after the guard is
+  released, as the pool mutex is always taken before the guard.
 
 **Encoder threads**
 
 - May block only while forwarding packets, and only together with the
   cancellation token.
-- Reuse one scratch buffer for drained packets; no per-frame allocation
-  in the loop itself (backends may still allocate internally).
+- Reuse one scratch buffer for drained packets, and time inputs with a
+  queue of 32 entries and a fixed-bucket histogram; no per-frame
+  allocation in the loop itself.
+- The NVENC backend allocates nothing per frame once warm (ADR-0050):
+  its call parameters and timing lists are reused, and packets are
+  slices of two 4 MiB arenas: the encoder copies a payload once, out of
+  the locked bitstream, without allocating. Other backends (rav1e, the
+  Media Foundation AAC encoder) may still allocate internally.
 
 **Audio device threads and the mixer (real time)**
 
@@ -240,8 +256,15 @@ transition not listed is rejected with
 - The recording canvas maps captured frames onto a grid at the canvas
   frame rate and stamps them from the slot index; it checks for idle
   slots every `FrameRate::frame_duration()` on the media clock
-  (implemented, ADR-0012). With `D3d11Compositor` as its converter, the
-  canvas will hand NV12 textures of the shared device to the encoder once
+  (implemented, ADR-0012). A frame that comes one slot after the
+  previous one (give or take a quarter slot) goes to the slot after the
+  last one filled when it lies at most three quarters of a slot from
+  it, so a source at the canvas rate keeps one frame per slot at any
+  phase. With `ZeroLatency` and `LowLatency` encoders the canvas
+  presents each frame in the call that delivers it; with `Balanced` and
+  `HighQuality` it holds a frame until a frame of a later slot arrives
+  or the slot is over, one frame of latency (ADR-0050). With
+  `D3d11Compositor` as its converter, the canvas will hand NV12 textures of the shared device to the encoder once
   a GPU-input encoder exists (ADR-0017, ADR-0018).
 
 ## Shutdown

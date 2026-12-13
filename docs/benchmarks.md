@@ -259,6 +259,229 @@ bytes/s for 160 kbit/s). Not measured: the first-frame start-up cost of
 an encoder (it is opened before the recording starts), other CPUs, and
 the encoder under the load of a running capture.
 
+## Encode hot path (ADR-0050)
+
+Component and pipeline measurements of the GPU recording path with
+synthetic sources, not scenario results.
+
+- **Machine.** Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16
+  logical processors), 64 GiB, NVIDIA RTX 3090 Ti, driver 621.40.
+  rustc 1.100.1, release builds, 2026-12-13.
+- **Bench.** `tests/tests/encode_hot_path_bench.rs` (module docs list
+  its tests). Sources are 8 BGRA textures with gradients and moving
+  16×16 blocks of noise, so every frame differs from the one before.
+  `a_direct_encode` drives the Direct3D 11 compositor and NVENC directly
+  on one thread: 600 frames paced at 60 fps, then back to back.
+  `c_e2e` runs a synthetic 60 fps GPU capture for 10 s through
+  `Recording::start` (canvas, compositor, NVENC, fragmented MP4 with a
+  journal synced at every checkpoint). `d_depth` feeds up to 1, 2, 3 or
+  5 frames before draining. "Thread CPU" comes from `GetThreadTimes`,
+  whose resolution here is one scheduler tick (15.6 ms) over the run, so
+  figures under 0.1 ms per frame are coarse.
+- **Settings.** LL: `LatencyMode::LowLatency`, `QualityPreset::Balanced`
+  (NVENC P4), CBR (12, 24 and 40 Mb/s at 1080p, 1440p and 2160p), no
+  B-frames. HQ: HEVC, `LatencyMode::HighQuality`,
+  `QualityPreset::HighQuality` (P6), constant quality 23, two B-frames.
+  Keyframe every 120 frames.
+
+### Before: `7af8869` with the bench
+
+The bench was then not yet committed; `9b7b473` committed it after
+these runs with one more printed note (approximate matching, below).
+Three runs each, in this order:
+
+```text
+OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test encode_hot_path_bench a_direct_encode -- --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test encode_hot_path_bench d_depth -- --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test encode_hot_path_bench c_e2e -- --ignored --nocapture --test-threads=1
+```
+
+At the start of each run, nvidia-smi showed one NVENC session of
+another application at 3 to 4 fps (two sessions at 16 fps before the
+third `d_depth` run); the encoder utilization it printed (up to 100 %)
+covers the second before, so it includes the end of the previous run.
+
+`a_direct_encode`, back to back (fps per run) and allocations of
+`feed` + `drain`:
+
+| Case | Run 1 | Run 2 | Run 3 | Allocations per frame | Bytes per frame | Largest |
+|------|-------|-------|-------|-----------------------|-----------------|---------|
+| 1080p H.264 LL | 324.6 | 314.3 | 295.5 | 3.00 | 43,273 | 44,434 |
+| 1080p HEVC LL | 234.4 | 228.9 | 262.3 | 3.00 | 30,993 | 32,733 |
+| 1080p HEVC HQ | 162.4 | 162.0 | 163.1 | 3.00 | 38,738 | 77,439 |
+| 1440p H.264 LL | 211.5 | 208.7 | 227.2 | 3.00 | 60,610 | 64,462 |
+| 1440p HEVC LL | 145.1 | 144.0 | 146.4 | 3.00 | 56,402 | 71,270 |
+| 1440p HEVC HQ | 97.7 | 96.4 | 95.2 | 3.00 | 47,190 | 104,908 |
+| 2160p H.264 LL | 109.9 | 108.8 | 110.4 | 3.00 | 91,546 | 109,177 |
+| 2160p HEVC LL | 59.5 | 59.4 | 60.3 | 3.00 | 92,064 | 121,854 |
+| 2160p HEVC HQ | 44.8 | 45.0 | 45.3 | 3.00 | 71,715 | 145,293 |
+
+(Bytes and largest allocation from run 1.) The `d_depth` figures are in
+ADR-0050, section 5.
+
+`c_e2e`, 1080p60 H.264 LL, 2 s fragments, runs 1 to 3: capture to
+packet written by the muxer mean 25.2 / 23.5 / 22.0 ms, p99 40.2 / 27.7 /
+26.2 ms; NVENC feed to packet mean 7.7 / 6.6 / 5.1 ms; 0 frames
+superseded, 0 repeats; about 13.2 heap allocations per captured frame
+in the whole process. With 500 ms fragments, runs 1 and 2 had 62 and 78
+frames superseded with as many repeats (the phase anomaly of ADR-0050);
+run 3 had none.
+
+### After: interleaved pairs against `c747743`
+
+**Conditions.** From 14:10, while the changes were measured, another
+application on this machine encoded with NVENC (`nvidia-smi
+encodersessions` listed an H.264 session at 1080p near 120 fps and an
+HEVC session at 1440p; before each run nvidia-smi showed 2 to 4 sessions
+averaging 43 to 67 fps and the encoder 21 to 69 % busy), and builds and
+test suites of other work kept the CPU at up to 100 %. Absolute figures
+are therefore lower than the "before" runs above and are not comparable
+with them. Before and after were compared in interleaved pairs instead:
+the bench binary of the before runs above (`7af8869` with the bench as
+it was before `9b7b473` committed it with the note on approximate
+matching, so its logs never print that note) and the one built at
+`c747743` were copied out of the target folder and run one after the
+other, three rounds, alternating which went first:
+
+```text
+OPENRECORD_BENCH_RUNS=1 bench-before.exe a_direct_encode --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=1 bench-after.exe a_direct_encode --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=1 bench-before.exe c_e2e --ignored --nocapture --test-threads=1
+OPENRECORD_BENCH_RUNS=1 bench-after.exe c_e2e --ignored --nocapture --test-threads=1
+```
+
+then, the same way, two rounds of `c_e2e` with
+`OPENRECORD_BENCH_GRID_EXACT=1`, which stamps frames on an exact 60 fps
+grid (as a display captured at its refresh rate is), so the bench's own
+wake-up jitter does not reach the timestamps, and two rounds of
+`d_depth`; and one `c_e2e` run with exact timestamps at `78e50d5`:
+
+```text
+OPENRECORD_BENCH_RUNS=1 OPENRECORD_BENCH_GRID_EXACT=1 cargo test --release -p openrecord-tests --test encode_hot_path_bench c_e2e -- --ignored --nocapture --test-threads=1
+```
+
+**Allocations.** After, `feed` + `drain` made 0.00 heap allocations per
+frame in every case and round (3.00 before). `nvenc_alloc_live`
+(`cargo test -p openrecord-tests --test nvenc_alloc_live -- --nocapture`,
+300 frames after 60 of warm-up, 1080p, CBR 12 Mb/s):
+
+| Case | Packets dropped after each frame | Last 64 packets held |
+|------|----------------------------------|----------------------|
+| H.264, no B-frames | 0 allocations | 1 (40 bytes) |
+| H.264, 2 B-frames | 1 (40 bytes) | 1 (40 bytes) |
+| HEVC, no B-frames | 0 | 0 |
+| HEVC, 2 B-frames | 1 (40 bytes) | 3 (the largest 4 MiB, the size of an arena) |
+
+In the whole process (`c_e2e`, every thread from 1 s after the start to
+just before the stop), 1080p and 1440p LL recordings made 12.3 to 13.8
+heap allocations per captured frame before and 7.6 to 8.7 after; 2160p
+HEVC LL 8.3 to 8.9 before and 5.8 to 5.9 after.
+
+**Throughput.** `a_direct_encode` back to back, fps:
+
+| Case | Round 1 before / after | Round 2 after / before | Round 3 before / after | Median before / after |
+|------|------|------|------|------|
+| 1080p H.264 LL | 271.4 / 268.8 | 271.5 / 267.9 | 288.7 / 272.3 | 271.4 / 271.5 |
+| 1080p HEVC LL | 192.9 / 190.8 | 192.7 / 192.4 | 193.7 / 194.1 | 192.9 / 192.7 |
+| 1080p HEVC HQ | 128.3 / 126.6 | 121.5 / 127.8 | 128.6 / 126.9 | 128.3 / 126.6 |
+| 1440p H.264 LL | 173.4 / 172.1 | 172.6 / 169.4 | 174.2 / 174.5 | 173.4 / 172.6 |
+| 1440p HEVC LL | 113.0 / 112.2 | 108.5 / 110.9 | 107.4 / 113.6 | 110.9 / 112.2 |
+| 1440p HEVC HQ | 74.4 / 73.7 | 74.4 / 73.7 | 74.3 / 74.0 | 74.3 / 74.0 |
+| 2160p H.264 LL | 83.7 / 83.7 | 84.4 / 84.6 | 84.5 / 83.6 | 84.5 / 83.7 |
+| 2160p HEVC LL | 45.3 / 45.2 | 45.7 / 44.4 | 45.7 / 45.8 | 45.3 / 45.7 |
+| 2160p HEVC HQ | 33.9 / 33.1 | 34.1 / 33.8 | 34.3 / 34.2 | 33.9 / 34.1 |
+
+The medians differ by 1.3 % at most, in both directions, while rounds of
+one build varied by up to 8 % (1080p H.264 LL before: 267.9 to
+288.7 fps). Only 1080p HEVC HQ was lower after in all three pairs (by
+1.3, 4.9 and 1.3 %); 1440p and 2160p HQ went either way. The thread that
+converts, feeds and drains used 0.078 to 0.495 ms of CPU per frame
+before and 0.078 to 0.417 ms after (median 0.208 ms for both over its
+27 case runs), at the resolution of `GetThreadTimes`. The throughput targets of
+this work (370 fps at 1080p H.264 LL, 59.5 fps at 2160p HEVC LL) could
+not be checked under this load: both builds reached about 270 and
+45 fps. Under the lighter load of the before runs, `7af8869` reached
+295.5 to 324.6 fps in `a_direct_encode`, 385.4 to 387.8 fps in two of
+three `d_depth` runs with one frame in flight (the same convert, feed
+and drain without the per-step timing), and 59.4 to 60.3 fps at 2160p
+HEVC LL.
+
+`d_depth` with one frame in flight (what recordings use), fps:
+
+| Case | Round 1 before / after | Round 2 after / before |
+|------|------------------------|------------------------|
+| 1080p H.264 LL | 279.6 / 280.8 | 278.9 / 282.4 |
+| 1080p HEVC HQ | 123.8 / 125.6 | 128.6 / 124.1 |
+| 1440p HEVC HQ | 70.1 / 72.2 | 74.1 / 72.9 |
+| 2160p HEVC LL | 45.5 / 40.8 | 45.1 / 44.3 |
+| 2160p HEVC HQ | 33.8 / 34.0 | 34.0 / 33.5 |
+
+Here 1080p HEVC HQ was faster after in both pairs, so its lower
+`a_direct_encode` figures are not a consistent change. The 40.8 fps of
+2160p HEVC LL is one low sample (45.4 fps with two frames in flight in
+the same run).
+
+**Latency and pacing.** `c_e2e` at 1080p60 H.264 LL; capture to packet
+written by the muxer, mean / p95 / p99 in ms:
+
+| Timestamps | Fragments | Round | Before | After |
+|------------|-----------|-------|--------|-------|
+| media clock | 2 s | 1 | 10.9 / 27.6 / 38.6 (a) | 7.8 / 16.2 / 29.8 (a) |
+| media clock | 2 s | 2 | 23.3 / 30.9 / 41.8 | 4.8 / 7.2 / 9.8 |
+| media clock | 2 s | 3 | 36.8 / 110.3 / 165.7 (a) | 10.1 / 21.3 / 27.5 |
+| media clock | 500 ms | 1 | 19.8 / 55.9 / 90.5 (a) | 14.1 / 39.4 / 334.1 (a) |
+| media clock | 500 ms | 2 | 22.9 / 27.1 / 33.5 | 5.0 / 6.0 / 6.4 |
+| media clock | 500 ms | 3 | 28.0 / 41.5 / 52.6 (a) | 7.6 / 14.0 / 18.8 |
+| exact grid | 2 s | 1 | 22.2 / 30.0 / 31.1 | 6.2 / 12.9 / 16.0 |
+| exact grid | 2 s | 2 | 22.9 / 30.4 / 30.7 | 10.1 / 22.6 / 43.3 |
+| exact grid | 500 ms | 1 | 29.6 / 40.3 / 40.9 | 6.6 / 11.9 / 12.9 |
+| exact grid | 500 ms | 2 | 24.6 / 32.0 / 34.0 | 276.9 / 2019.1 / 2369.1 (a, b) |
+| exact grid, `78e50d5` | 2 s | — | — | 9.1 / 19.9 / 20.3 |
+| exact grid, `78e50d5` | 500 ms | — | — | 5.1 / 12.6 / 14.1 |
+
+(a) The canvas did not present exactly one captured frame per slot
+(repeats, superseded or late frames, skipped slots or dropped captures),
+so matching packets to captures by slot index is approximate; for the
+before build this is read from its counters, since its logs do not print
+the note. (b) One fsync took 2.44 s (other builds were writing to the
+same disk); 70 frames were dropped at the capture queue behind it; the
+median was 5.1 ms.
+
+- The canvas no longer holds a frame until its slot ends. In the runs
+  where matching was exact, capture to muxer was 16.9 to 19.0 ms longer
+  than NVENC's own feed to packet time before, and 0.2 to 2.4 ms longer
+  after; its mean was 22.2 to 29.6 ms before and 4.8 to 10.1 ms after.
+- Targets (1080p60 LL, capture to muxer): of the 11 after runs without
+  the stall, 7 had a mean of 9 ms or less and 4 a p99 of 15 ms or less.
+  In each of the 7 runs that missed the p99 target, NVENC's own feed to
+  packet p99 was already above it (15.8 to 23.8 ms) under the other
+  application's load.
+- One frame per slot: with timestamps from the media clock, the bench's
+  producer woke up late by 0.3 to 13.2 ms on average depending on the
+  run (p95 0.5 to 37.2 ms), against the quarter slot (4.2 ms) the
+  placement tolerates. Before, 1080p and 1440p runs lost 0 to 195
+  frames in 10 s to supersession, with as many repeats, including runs
+  whose producer was late by 1.1 ms (2 frames) and 4.1 ms (60 frames)
+  on average. After, no frame was superseded; late frames whose slot
+  had already been presented were discarded, with as many repeats, only
+  in the 4 of 9 runs whose producer was late by 4.5 to 9.3 ms on
+  average (8 to 76 frames), and none in the 5 runs at 1.6 ms or less.
+  At 1080p and 1440p with exact timestamps, neither build lost a frame
+  to pacing.
+- 2160p: HEVC LL kept about 45 fps under this load (the encoder alone
+  did, above), so both builds dropped 143 to 180 frames at the capture
+  queue and capture to muxer stayed about 0.3 s; HQ with two B-frames
+  encoded 33 to 36 fps in both.
+- `EncodeLoopReport` figures (after only): the histogram counted every
+  encoded frame in all 30 after runs; frames over the one-frame budget
+  at 1080p LL were 0 to 144 per run, following NVENC's feed to packet
+  time under the other load. At 2160p HQ, 118 to 121 of about 350
+  frames, one per group of three, were over budget with both
+  definitions of the budget (one frame per drain at `c747743`, one per
+  packet the drain returned at `78e50d5`): under this load that encoder
+  took about 29 ms per picture, so each group exceeded even three
+  frame durations.
+
 ## Metrics
 
 - Process CPU percent (per-core and total), RSS / working set, GPU

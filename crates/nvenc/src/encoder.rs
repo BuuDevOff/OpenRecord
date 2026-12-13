@@ -9,10 +9,11 @@
 //!
 //! The hot path allocates nothing once warm (ADR-0050): the session reuses
 //! its call parameters, the timeline its lists, and packets are slices of
-//! two arenas used in turn, so the only copy of a payload is the one out
-//! of the locked bitstream. The inputs of pictures read by `drain` are
-//! unmapped in the next guard section (`feed` or `flush`), so each frame
-//! takes the context guard once and `drain` never waits for it.
+//! two arenas used in turn, so the encoder copies a payload once, out of
+//! the locked bitstream, without allocating. The inputs of pictures read
+//! by `drain` are unmapped in the next guard section (`feed` or `flush`),
+//! so each frame takes the context guard once and `drain` never waits for
+//! it.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]

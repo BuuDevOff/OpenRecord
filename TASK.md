@@ -193,6 +193,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 7.2a NVENC on Windows: loaded at run time from System32, NVIDIA driver 570 or newer (API 13.0); per-codec caps, presets and limits read from the driver; constraints in ADR-0018.
   - [ ] 7.2b AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox.
 - [ ] Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes, B-frames and encoder latency controls.
+  - [x] 7.3a The encoder's latency mode drives canvas pacing: `ZeroLatency` and `LowLatency` present each captured frame in the call that delivers it, `Balanced` and `HighQuality` keep the newest frame of a slot at one frame of latency; a source at the canvas rate fills one slot per frame at any phase (ADR-0050, proposed). Evidence: pacer unit tests (phases 0 to 75 % of a slot with ±0.5 ms jitter over 1000 frames: 0 superseded, 0 repeats) and the end-to-end bench in `docs/benchmarks.md`.
 - [ ] Implement audio codecs AAC, Opus, FLAC and PCM where container permits.
   - [x] 7.4a AAC-LC encoder and decoder through Windows Media Foundation: 44.1 and 48 kHz, mono, stereo and 5.1, encoder delay measured (ADR-0022).
   - [ ] 7.4b Opus, FLAC and PCM, and AAC off Windows.
@@ -317,7 +318,9 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 13.1c Windows GPU engine utilization (PDH GPU Engine, busiest engine, None while an instance is unrated) and process dedicated VRAM (DXGI, discrete adapters only), about 1.3 to 1.55 ms per sample. Evidence: the live test (VRAM 0 to 264 MiB for 256 MiB allocated; process GPU 17.5 to 19.9 % under a D3D11 load) and a cross-check against PDH (system GPU within 0.81 points).
   - [ ] 13.1d Linux GPU (for example DRM fdinfo) and macOS GPU figures.
   - [ ] 13.1e Encode and render latency, frame drops, audio underruns and network throughput.
+    - [x] 13.1e.1 Encode loop figures: feed-to-packet latency histogram (mean, p50/p95/p99, maximum) and frames over a one-frame budget in `EncodeLoopReport`, logged by the desktop with the pipeline counts (ADR-0050, proposed). Evidence: encode loop unit tests with a scripted session; printed by `encode_hot_path_bench`.
 - [ ] Implement bounded pools, texture reuse, zero-copy where supported, idle resource release and adaptive preview quality.
+  - [x] 13.2a NVENC encode path: `feed` and `drain` allocate nothing per frame once warm; the encoder copies each packet once, out of the locked bitstream into one of two reused 4 MiB arenas (ADR-0050, proposed). Evidence: `nvenc_alloc_live` on an RTX 3090 Ti, 300 warm 1080p frames of H.264 and HEVC with and without B-frames: 0 to 0.01 allocations per frame, none as large as a packet, against 3 per frame before.
 - [ ] Implement opt-in adaptive resource policy; never silently degrade recording quality without configured policy.
 - [ ] Implement graceful shutdown, crash logs with redaction, optional consent-based telemetry (off by default), safe mode and configuration recovery.
 - [ ] Threat-model capture, credentials, browser sources, chat, plugins, updates and local IPC; minimize privileges.
@@ -342,6 +345,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Define repeatable baseline against a specified OBS version with identical source, resolution, codec, bitrate/quality, hardware, driver and output settings.
 - [ ] Measure idle, preview-only, 1080p60, 1440p60, 4K60, mobile-only, dual canvas, multistream and simultaneous recording scenarios.
 - [ ] Record process RSS/working set, CPU, GPU engines, VRAM, frame time p50/p95/p99, dropped frames, audio underruns, encode latency and upload bandwidth.
+  - [x] 15.3a Permanent encode hot-path bench (`encode_hot_path_bench`, NVENC): convert, feed and drain p50/p95/p99 at a paced 60 fps, back-to-back throughput, encode thread CPU and allocations per frame, capture-to-muxer latency, canvas counters and dropped frames of a synthetic 60 fps capture, at 1080p, 1440p and 2160p; raw results and commands in `docs/benchmarks.md`.
 - [ ] Measure output quality using suitable objective metrics (VMAF/SSIM/PSNR) and visual review; compare at equal bitrate or equal quality explicitly.
 - [ ] Run repeated trials, record duration, variance, OS, hardware, driver, versions and raw results; distinguish process usage from system usage.
 - [ ] Proposed initial goals (not guarantees): stable 1080p60, no unbounded memory growth, no avoidable frame copies, no audio drift audible in long sessions, recovery of committed segments under tested faults. Set numerical budgets after baseline.
