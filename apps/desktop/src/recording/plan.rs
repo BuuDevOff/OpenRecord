@@ -1,0 +1,448 @@
+//! The pure parts of the Windows launcher (ADR-0027): the two video
+//! paths and their settings, the recording plan, what a stopped recording
+//! reports, and the sentences shown when something fails. No call here
+//! touches the system.
+
+use std::io;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCaptureSourceDescriptor};
+use openrecord_application::ports::compositor::CanvasFormat;
+use openrecord_application::ports::encoding::{
+    BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
+    VideoEncoderConfig,
+};
+use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::recorder::{LaunchError, RecordedFile};
+use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
+use openrecord_application::services::recording::{
+    RecordingError, RecordingPlan, RecordingReport, DEFAULT_REPEAT_AFTER,
+};
+use openrecord_domain::ids::RecordingSessionId;
+use openrecord_domain::recording::RecordingState;
+use openrecord_encoding::RAV1E_BACKEND_ID;
+use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat};
+use openrecord_nvenc::NVENC_BACKEND_ID;
+
+/// Frame rate of every recording's canvas.
+pub const FRAME_RATE: FrameRate = FrameRate::FPS_30;
+/// Frames between two keyframes: two seconds. Fragments end on keyframes,
+/// so this is also about the most a crash can lose (ADR-0013).
+pub const KEYFRAME_INTERVAL: u32 = 60;
+/// Captured frames that may wait for the canvas.
+const CAPTURE_QUEUE: usize = 8;
+/// Encoded packets that may wait for the muxer.
+const PACKET_QUEUE: usize = 64;
+/// How long a stop waits for the pipeline to drain before cancelling it.
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+/// NVENC constant quality (`targetQuality`), the encoder's middle ground.
+const NVENC_QUALITY: u8 = 23;
+/// rav1e constant quality, as in the live recording of `TASK.md` 8.1a.
+const RAV1E_QUALITY: u8 = 40;
+
+/// Why nothing can be recorded on this Windows build.
+pub const CAPTURE_UNSUPPORTED: &str = "Display capture needs a newer Windows.";
+/// Why a launch found no display.
+pub const NO_DISPLAY: &str = "No display to record.";
+/// Why a stop failed.
+pub const STOP_FAILED: &str = "A recording thread failed.";
+
+/// How a recording goes from the screen to the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VideoPath {
+    /// Capture textures, the Direct3D 11 compositor (NV12) and NVENC H.264
+    /// on one NVIDIA device: no frame leaves the GPU (ADR-0017, ADR-0018).
+    NvencH264,
+    /// Capture copied to the CPU, the CPU converter (I420) and rav1e AV1
+    /// (ADR-0009, ADR-0011).
+    SoftwareAv1,
+}
+
+impl VideoPath {
+    /// NVENC H.264 when the GPU offers it, the software encoder otherwise.
+    #[must_use]
+    pub const fn choose(nvenc_h264: bool) -> Self {
+        if nvenc_h264 {
+            Self::NvencH264
+        } else {
+            Self::SoftwareAv1
+        }
+    }
+
+    /// Width and height of the canvas. rav1e cannot keep 1080p in real
+    /// time (`docs/benchmarks.md`), so the software path records smaller.
+    #[must_use]
+    pub const fn size(self) -> (u32, u32) {
+        match self {
+            Self::NvencH264 => (1920, 1080),
+            Self::SoftwareAv1 => (640, 360),
+        }
+    }
+
+    /// What a recording will capture, in one sentence for the user.
+    #[must_use]
+    pub const fn setup(self) -> &'static str {
+        match self {
+            Self::NvencH264 => "Primary display, 1920×1080 at 30 fps, H.264 (NVENC).",
+            Self::SoftwareAv1 => "Primary display, 640×360 at 30 fps, AV1 (software).",
+        }
+    }
+
+    /// Short name, for logs.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NvencH264 => "nvenc-h264",
+            Self::SoftwareAv1 => "rav1e-av1",
+        }
+    }
+
+    /// The canvas the converter draws on and the encoder reads.
+    #[must_use]
+    pub const fn canvas(self) -> CanvasFormat {
+        let (width, height) = self.size();
+        CanvasFormat {
+            width,
+            height,
+            pixel_format: self.pixel_format(),
+            color_space: ColorSpace::BT709_SDR,
+        }
+    }
+
+    const fn pixel_format(self) -> PixelFormat {
+        match self {
+            Self::NvencH264 => PixelFormat::Nv12,
+            Self::SoftwareAv1 => PixelFormat::I420,
+        }
+    }
+
+    /// The encoder backend and its settings.
+    #[must_use]
+    pub fn encoder(self) -> (BackendId, VideoEncoderConfig) {
+        let (backend, codec, rate_control, preset) = match self {
+            Self::NvencH264 => (
+                NVENC_BACKEND_ID,
+                VideoCodec::H264,
+                RateControlMode::ConstantQuality {
+                    quality: NVENC_QUALITY,
+                },
+                QualityPreset::Balanced,
+            ),
+            Self::SoftwareAv1 => (
+                RAV1E_BACKEND_ID,
+                VideoCodec::Av1,
+                RateControlMode::ConstantQuality {
+                    quality: RAV1E_QUALITY,
+                },
+                QualityPreset::UltraFast,
+            ),
+        };
+        let canvas = self.canvas();
+        let config = VideoEncoderConfig {
+            codec,
+            input_pixel_format: canvas.pixel_format,
+            width: canvas.width,
+            height: canvas.height,
+            frame_rate: FRAME_RATE,
+            color_space: canvas.color_space,
+            rate_control,
+            gop: GopConfig {
+                keyframe_interval_frames: KEYFRAME_INTERVAL,
+                max_b_frames: 0,
+                scene_cut_detection: false,
+            },
+            preset,
+            latency: LatencyMode::LowLatency,
+        };
+        (BackendId::new(backend), config)
+    }
+}
+
+/// The plan of recording `id` of `source` along `path`: a constant 30 fps
+/// canvas, fragmented MP4, every fragment synced and journaled.
+#[must_use]
+pub fn plan(path: VideoPath, id: u64, source: VideoCaptureSourceDescriptor) -> RecordingPlan {
+    let (encoder_backend, encoder) = path.encoder();
+    RecordingPlan {
+        id: RecordingSessionId::from_raw(id),
+        // Logged by the pipeline: a fixed word, never the file name.
+        title: "recording".into(),
+        source,
+        capture: VideoCaptureConfig {
+            frame_rate: FRAME_RATE,
+            frame_queue_capacity: CAPTURE_QUEUE,
+            ..VideoCaptureConfig::default()
+        },
+        encoder_backend,
+        encoder,
+        repeat_after: Some(DEFAULT_REPEAT_AFTER),
+        sync_policy: SyncPolicy::EveryCheckpoint,
+        container: Container::FMp4,
+        packet_queue_capacity: PACKET_QUEUE,
+        drain_timeout: DRAIN_TIMEOUT,
+    }
+}
+
+/// Frames lost on the way: dropped at the capture queue, arrived after
+/// their canvas slot, or skipped by a busy encoder. Frames superseded by a
+/// newer one in the same slot are not lost: the screen changed faster than
+/// the canvas rate.
+#[must_use]
+pub fn lost_frames(report: &RecordingReport) -> u64 {
+    report
+        .capture
+        .frames_dropped
+        .saturating_add(report.canvas.pacing.frames_late)
+        .saturating_add(report.encode.frames_skipped_busy)
+}
+
+/// What the stopped recording `report` left in `path`, `on_disk` bytes
+/// long when the muxer could not say.
+#[must_use]
+pub fn recorded_file(path: PathBuf, report: &RecordingReport, on_disk: Option<u64>) -> RecordedFile {
+    let summary = match &report.mux.exit {
+        MuxLoopExit::Finished(summary) => Some(*summary),
+        MuxLoopExit::Cancelled(summary) => *summary,
+        MuxLoopExit::Failed(_) => None,
+    };
+    RecordedFile {
+        path,
+        recorded: report.recorded,
+        bytes: summary.map_or(on_disk.unwrap_or(0), |summary| summary.bytes_written),
+        frames: summary.map_or(report.mux.packets_written, |summary| summary.samples),
+        dropped: lost_frames(report),
+        complete: report.state == RecordingState::Stopped,
+    }
+}
+
+/// The launch error for a file or journal that could not be created. A
+/// name that is taken moves the recorder to the next one.
+#[must_use]
+pub fn create_failure(error: &io::Error) -> LaunchError {
+    let sentence = match error.kind() {
+        io::ErrorKind::AlreadyExists => return LaunchError::FileExists,
+        io::ErrorKind::PermissionDenied => "Open Record may not write to the recordings folder.",
+        io::ErrorKind::StorageFull => "The disk is full.",
+        _ => "The recording file could not be created.",
+    };
+    LaunchError::Failed(sentence.into())
+}
+
+/// The sentence for a pipeline that did not start. The error itself may
+/// carry device and source names, so it is not shown.
+#[must_use]
+pub fn start_failure(error: &RecordingError) -> &'static str {
+    match error {
+        RecordingError::Capture(_) => "The display could not be captured.",
+        RecordingError::Encoder(_) => "The video encoder could not start.",
+        RecordingError::Mux(_) => "The file could not be written.",
+        RecordingError::Thread(_) => "The recording threads could not start.",
+        RecordingError::InvalidPlan(_)
+        | RecordingError::Lifecycle(_)
+        | RecordingError::Audio(_) => "The recording settings are not valid.",
+    }
+}
+
+/// Which stage `error` comes from, for logs.
+#[must_use]
+pub fn failed_stage(error: &RecordingError) -> &'static str {
+    match error {
+        RecordingError::Capture(_) => "capture",
+        RecordingError::Encoder(_) => "encoder",
+        RecordingError::Mux(_) => "muxer",
+        RecordingError::Thread(_) => "thread",
+        RecordingError::InvalidPlan(_) => "plan",
+        RecordingError::Lifecycle(_) => "lifecycle",
+        RecordingError::Audio(_) => "audio",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::ports::capture::{
+        CaptureError, CaptureSourceId, VideoCaptureMetricsSnapshot, VideoSourceKind,
+    };
+    use openrecord_application::ports::muxing::{MuxError, MuxSummary};
+    use openrecord_application::services::canvas_loop::{
+        CanvasLoopExit, CanvasLoopReport, PacingStats,
+    };
+    use openrecord_application::services::encode_loop::{EncodeLoopExit, EncodeLoopReport};
+    use openrecord_application::services::mux_loop::{DurabilityStats, MuxLoopReport};
+
+    use super::*;
+
+    /// The status line's budget for fixed texts (see the UI's
+    /// `controls.rs`).
+    const STATUS_BUDGET: usize = 58;
+
+    fn display() -> VideoCaptureSourceDescriptor {
+        VideoCaptureSourceDescriptor {
+            id: CaptureSourceId::new("windows.display:test"),
+            kind: VideoSourceKind::Display,
+            display_name: "Test display".into(),
+            native_resolution: Some((3440, 1440)),
+            max_frame_rate: None,
+            supports_hdr: false,
+            has_audio: false,
+        }
+    }
+
+    fn report(state: RecordingState, exit: MuxLoopExit) -> RecordingReport {
+        RecordingReport {
+            state,
+            recorded: Duration::from_secs(5),
+            capture: VideoCaptureMetricsSnapshot {
+                frames_delivered: 140,
+                frames_dropped: 2,
+                ..VideoCaptureMetricsSnapshot::default()
+            },
+            events: Vec::new(),
+            canvas: CanvasLoopReport {
+                pacing: PacingStats {
+                    frames_in: 140,
+                    frames_presented: 120,
+                    frames_superseded: 17,
+                    frames_late: 3,
+                    repeats: 30,
+                    slots_skipped: 0,
+                },
+                exit: CanvasLoopExit::InputClosed,
+            },
+            encode: EncodeLoopReport {
+                frames_encoded: 150,
+                frames_skipped_busy: 1,
+                packets_forwarded: 150,
+                exit: EncodeLoopExit::InputClosed,
+            },
+            mux: MuxLoopReport {
+                packets_written: 150,
+                durability: DurabilityStats::default(),
+                exit,
+            },
+            audio: None,
+        }
+    }
+
+    const SUMMARY: MuxSummary = MuxSummary {
+        bytes_written: 123_456,
+        fragments: 3,
+        samples: 150,
+        duration: Duration::from_secs(5),
+    };
+
+    #[test]
+    fn nvenc_is_chosen_when_it_offers_h264() {
+        assert_eq!(VideoPath::choose(true), VideoPath::NvencH264);
+        assert_eq!(VideoPath::choose(false), VideoPath::SoftwareAv1);
+    }
+
+    #[test]
+    fn each_path_reads_the_canvas_its_converter_draws() {
+        for path in [VideoPath::NvencH264, VideoPath::SoftwareAv1] {
+            let canvas = path.canvas();
+            let (_, encoder) = path.encoder();
+            assert_eq!((encoder.width, encoder.height), path.size());
+            assert_eq!(encoder.input_pixel_format, canvas.pixel_format);
+            assert_eq!(encoder.color_space, canvas.color_space);
+            assert_eq!(encoder.frame_rate, FRAME_RATE);
+            assert_eq!(encoder.gop.max_b_frames, 0);
+        }
+        let (backend, nvenc) = VideoPath::NvencH264.encoder();
+        assert_eq!(backend.as_str(), NVENC_BACKEND_ID);
+        assert_eq!(nvenc.codec, VideoCodec::H264);
+        assert_eq!((nvenc.width, nvenc.height), (1920, 1080));
+        assert_eq!(nvenc.input_pixel_format, PixelFormat::Nv12);
+        let (backend, rav1e) = VideoPath::SoftwareAv1.encoder();
+        assert_eq!(backend.as_str(), RAV1E_BACKEND_ID);
+        assert_eq!(rav1e.codec, VideoCodec::Av1);
+        assert_eq!(rav1e.input_pixel_format, PixelFormat::I420);
+    }
+
+    #[test]
+    fn the_plan_journals_every_fragment_and_keeps_the_title_neutral() {
+        let plan = plan(VideoPath::NvencH264, 7, display());
+        assert_eq!(plan.id, RecordingSessionId::from_raw(7));
+        assert_eq!(plan.title, "recording");
+        assert_eq!(plan.sync_policy, SyncPolicy::EveryCheckpoint);
+        assert_eq!(plan.container, Container::FMp4);
+        assert_eq!(plan.repeat_after, Some(DEFAULT_REPEAT_AFTER));
+        assert_eq!(plan.capture.frame_rate, FRAME_RATE);
+        assert_eq!(plan.source.id.as_str(), "windows.display:test");
+    }
+
+    #[test]
+    fn setup_sentences_name_the_encoder_and_fit_the_status_line() {
+        assert!(VideoPath::NvencH264.setup().contains("H.264 (NVENC)"));
+        assert!(VideoPath::SoftwareAv1.setup().contains("AV1 (software)"));
+        for text in [
+            VideoPath::NvencH264.setup(),
+            VideoPath::SoftwareAv1.setup(),
+            CAPTURE_UNSUPPORTED,
+            NO_DISPLAY,
+            STOP_FAILED,
+        ] {
+            assert!(text.chars().count() <= STATUS_BUDGET, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_clean_stop_reports_the_muxers_counts_and_the_lost_frames() {
+        let file = recorded_file(
+            PathBuf::from("clip.mp4"),
+            &report(RecordingState::Stopped, MuxLoopExit::Finished(SUMMARY)),
+            Some(1),
+        );
+        assert_eq!(file.path, PathBuf::from("clip.mp4"));
+        assert_eq!(file.recorded, Duration::from_secs(5));
+        assert_eq!(file.bytes, 123_456);
+        assert_eq!(file.frames, 150);
+        // 2 at the queue, 3 late, 1 skipped by the encoder; the 17
+        // superseded frames are not lost.
+        assert_eq!(file.dropped, 6);
+        assert!(file.complete);
+    }
+
+    #[test]
+    fn a_failed_muxer_falls_back_to_the_file_on_disk() {
+        let failed = report(
+            RecordingState::Failed,
+            MuxLoopExit::Failed(MuxError::InvalidPacket("test".into())),
+        );
+        let file = recorded_file(PathBuf::from("clip.mp4"), &failed, Some(4_096));
+        assert_eq!(file.bytes, 4_096);
+        assert_eq!(file.frames, 150);
+        assert!(!file.complete);
+
+        let cancelled = report(RecordingState::Failed, MuxLoopExit::Cancelled(None));
+        let file = recorded_file(PathBuf::from("clip.mp4"), &cancelled, None);
+        assert_eq!(file.bytes, 0);
+        assert!(!file.complete);
+    }
+
+    #[test]
+    fn a_taken_name_is_not_a_failure() {
+        let taken = io::Error::from(io::ErrorKind::AlreadyExists);
+        assert_eq!(create_failure(&taken), LaunchError::FileExists);
+        let denied = io::Error::from(io::ErrorKind::PermissionDenied);
+        assert!(matches!(create_failure(&denied), LaunchError::Failed(_)));
+        let full = io::Error::from(io::ErrorKind::StorageFull);
+        assert_eq!(
+            create_failure(&full),
+            LaunchError::Failed("The disk is full.".into())
+        );
+    }
+
+    #[test]
+    fn start_failures_name_the_stage_without_the_error_text() {
+        let error = RecordingError::Capture(CaptureError::InitializationFailed(
+            r"\\.\DISPLAY1 (primary)".into(),
+        ));
+        assert_eq!(start_failure(&error), "The display could not be captured.");
+        assert!(!start_failure(&error).contains("DISPLAY"));
+        assert_eq!(failed_stage(&error), "capture");
+        let error = RecordingError::Thread("spawn".into());
+        assert_eq!(failed_stage(&error), "thread");
+        assert!(start_failure(&error).chars().count() <= STATUS_BUDGET);
+    }
+}

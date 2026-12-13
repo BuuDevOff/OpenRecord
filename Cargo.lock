@@ -3809,14 +3809,17 @@ dependencies = [
 name = "openrecord-desktop"
 version = "0.0.0"
 dependencies = [
+ "futures",
  "openrecord-application",
  "openrecord-audio",
  "openrecord-capture",
  "openrecord-compositor",
  "openrecord-domain",
  "openrecord-encoding",
+ "openrecord-gpu",
  "openrecord-media-core",
  "openrecord-muxing",
+ "openrecord-nvenc",
  "openrecord-platform",
  "openrecord-plugins",
  "openrecord-recovery",
