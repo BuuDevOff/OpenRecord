@@ -40,6 +40,47 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — The research, encoding and UI branches merged on one integration branch
+
+- Task / milestone: no new `TASK.md` item; the branches' own items are
+  unchanged except one renumbering (below).
+- Branch `wf/integration`, from `main` at `6d24f95`. Merge commits:
+  `9a14d02` (`wf/research-architecture`, no conflict), `e948f0a`
+  (`wf/encoding-output`), `85d935c` (`wf/ui-design-system`). The encoding
+  and UI branches forked at `7af8869`, 25 commits before `main`'s update
+  check, automatic releases and title bar fixes.
+- Conflicts and how they were resolved:
+  - `preferences.json`: `main` and the UI branch each made a format
+    version 3, one with `check_for_updates`, the other with the
+    appearance's `pointer_sheen`. The merged format is version 4 with
+    both. Versions 1 to 3 still read, with the check on and the pointer
+    light off, and are rewritten as version 4. New test: a version 3
+    file with the check off keeps it off and gains the pointer light
+    when saved as version 4. A version 5 file is refused.
+  - Tab bar: the UI branch rewrote it. Each tab keeps `main`'s
+    `occlude()`, so a press on a tab never starts a window move.
+  - `UiServices`: `main`'s window backdrop and updates next to the
+    branch's workspace store and shared destination service.
+  - `TASK.md` 11.7f: it stays `main`'s Updates page, and the UI
+    branch's Hotkeys page becomes 11.7g. 11.8d now names
+    `preferences.json` v4. The UI branch's entries below still say
+    11.7f and version 3, as they were on that branch.
+  - ADR index, progress log, `Cargo.lock`: both sides kept. The
+    treemap was generated again.
+- Found only when building the merged tree:
+  - The resolution had joined four lines of `preferences.rs` to the
+    next one (`80eb4c7`).
+  - `main`'s `Shell::new` takes the window. Seven tests from the UI
+    branch now pass it (`d88817e`). The window backdrop code itself is
+    `main`'s, untouched.
+- Gate on `d88817e` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo test
+  --workspace` 1755 passed, 0 failed, 31 ignored, architecture check
+  passed (25 crates), cargo deny advisories, bans, licenses and sources
+  ok.
+- Platform coverage: Windows 11 only. No live NVENC test or benchmark
+  was run on the merged tree, and the app was not opened.
+- Commit / PR: `wf/integration`, not merged into `main`, not pushed.
+
 ### 2026-12-13 — H.264 P6 and P7 gave no packet; what the AQ bits change
 
 - Task / milestone: `TASK.md` 7.3c (new). It is a defect of the 7.2a
