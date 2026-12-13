@@ -132,6 +132,20 @@ original only after a confirmation that says when the copy is partial.
     on that thread), `av1_fmp4`'s modelled power loss with syncs on that
     thread (the recoverable prefix was [0, 60] or [15, 60] samples, a
     subset of the checkpoints, ending at 60).
+  - Parameter sets: `cargo test -p openrecord-muxing --lib --
+    differs_from_the_record malformed_length_prefixed_packets_are_errors`
+    (3 passed): an in-band parameter set that differs from the
+    configuration record is still refused, in Annex B and in
+    length-prefixed packets, by `annexb` and through `Fmp4Writer`.
+  - Startup recovery: `git diff --stat 0a335a0..HEAD --
+    crates/recovery/tests/scan.rs crates/recovery/tests/repair.rs
+    apps/desktop/src/recovery.rs` is empty; `cargo test -p
+    openrecord-recovery --test scan --test repair` (11 and 18 passed)
+    and `cargo test -p openrecord-desktop -- recovery` (5 passed). In
+    `crates/recovery`, `src/journal.rs` gains `create_recording_file`
+    and `RecordingFile` (re-exported by `src/lib.rs`), and
+    `src/testing.rs` and `tests/support/mod.rs` only set the `framing`
+    field.
   - RTMP: `cargo test -p openrecord-streaming`: 82 unit tests and the
     integration suites (2, 18, 17, 3 and 1 tests) passed, including
     `length_prefixed_frames_go_out_as_annex_b_frames_do`,

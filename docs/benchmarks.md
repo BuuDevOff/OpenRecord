@@ -553,8 +553,10 @@ file syncs it every 100 ms.
 | The file opened again by path | 259.8 | n=29, mean 5.331, max 16.051 ms | n=104, mean 0.056, p99 0.260, max 0.273 ms | n=1878, mean 0.049, max 0.281 ms |
 
 Through a duplicate handle, a write that starts during a sync waits for
-it; through a handle opened again, it does not. `create_recording_file`
-therefore opens the file a second time for its syncs (ADR-0051).
+it; through a handle opened again, it did not in this run, with syncs
+of a few milliseconds. `create_recording_file` therefore opens the file
+a second time for its syncs (ADR-0051). With syncs of 200 ms or more,
+writes were still held (see "Slow writes" below).
 
 ### After: interleaved pairs
 
@@ -642,11 +644,12 @@ held those writes was not determined; writes that extend the file are
 one candidate, not tested. The maxima of up to 150 ms in the pairs above
 come from the build without this count, so their cause is not shown.
 
-Without syncs, no `write` call reached 1 ms in either run. The longest
-packet (3.6 to 6.0 ms into a file, 1.9 to 3.5 ms into memory; before,
-in run 3: 4.2 to 6.6 and 2.7 to 9.1 ms) is the one that ends a fragment
-and writes its 10 MB in about 121 calls; the bench does not add up the
-time spent inside those calls.
+Without syncs, no `write` call into a file reached 1 ms in either run;
+into memory, one call reached 1.2 ms (1080p, run 2). The longest packet
+(3.6 to 6.0 ms into a file, 1.9 to 3.5 ms into memory; before, in run
+3: 4.2 to 6.6 and 2.7 to 9.1 ms) is the one that ends a fragment and
+writes its 10 MB in about 121 calls; the bench does not add up the time
+spent inside those calls.
 
 `f_fragment_cadence`, two pairs (capture to durable is in ADR-0051,
 section 7; every after run reported `durability thread true` and 0

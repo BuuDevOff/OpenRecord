@@ -267,10 +267,11 @@ halves it again for twice the syncs. The default is
   about three fewer allocations per captured frame in `c_e2e` (5.15
   against 8.21 at 1080p60).
 - A sync through the second handle can still hold a `write` when the
-  sync is long. In a run where other processes made single syncs take
-  200 ms to 1.6 s, five of six mux loop runs had a `write` call of 172 to
-  193 ms overlapping a sync; in three it fell in a packet, which took
-  the mux thread up to 191 ms. In the next run, with syncs of 18 ms at
+  sync is long. In a run where single syncs took 200 ms to 1.6 s (why
+  they took that long was not determined), five of six mux loop runs had
+  a `write` call of 172 to 193 ms overlapping a sync; in three it fell
+  in a packet, which took the mux thread up to 191 ms. In the next run,
+  with syncs of 18 ms at
   most, the longest packet took 7.0 to 9.5 ms (12.3 to 44.7 ms before,
   in a run between the two). Why Windows held those writes was not
   determined; writes that extend the file are one candidate, not
