@@ -88,6 +88,8 @@ fn main() {
     let mut services = with_program_preview(services);
     // Nothing is probed until the Production tab first asks for the
     // status, on a background thread.
+    // The one place the recordings folder is named: the Record control
+    // writes there and the recovery scan reads it.
     let folder = recordings_folder();
     let outputs = Arc::new(recovery::OutputsInUse::default());
     let recorder = Arc::new(RecorderService::new(
