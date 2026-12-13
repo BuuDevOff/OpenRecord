@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::production::ProductionEvent;
+use super::recovery::RecoveryView;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::{marketplace, ProductionView, SettingsView};
@@ -66,6 +67,9 @@ pub struct Shell {
     logo: Arc<Image>,
     production: Entity<ProductionView>,
     settings_view: Entity<SettingsView>,
+    /// The notice of earlier recordings that need attention, above every
+    /// tab (ADR-0025).
+    recovery: Entity<RecoveryView>,
     /// Changes made to the settings, counted.
     edits: u64,
     /// The count of changes last saved.
@@ -124,6 +128,7 @@ impl Shell {
         Self {
             production,
             settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
+            recovery: cx.new(RecoveryView::new),
             settings,
             tab,
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
@@ -314,9 +319,17 @@ impl Render for Shell {
                     .px(px(spacing::L))
                     .pb(px(spacing::L))
                     .pt(px(spacing::S))
+                    // Docked above the tab, so it never covers the preview.
+                    .child(self.recovery.clone())
                     // A tab fades in as it rises into place when picked.
                     .child(motion::enter(
-                        div().size_full().flex().flex_col().child(content),
+                        div()
+                            .w_full()
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .child(content),
                         ("tab-content", self.tab.index()),
                     )),
             )

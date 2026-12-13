@@ -2,6 +2,7 @@
 
 mod marketplace;
 mod production;
+mod recovery;
 mod settings;
 mod shell;
 mod title_bar;
