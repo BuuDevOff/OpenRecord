@@ -1,10 +1,13 @@
 # Interface icons
 
-Small line icons of the Open Record UI, drawn by hand for this project
-on a 16-unit grid: 1.5-unit round strokes, or filled dots for `more`.
-Nothing was downloaded or copied. `crates/ui/src/assets.rs` compiles
-them in, and `crates/ui/src/components/icon.rs` draws them in the
-current text colour.
+Small icons of the Open Record UI, drawn by hand for this project on a
+16-unit grid: 1.5-unit round strokes, or filled shapes for `more`,
+`grip`, `record` and `stop`. Nothing was downloaded or copied.
+`crates/ui/src/assets.rs` compiles them in, and
+`crates/ui/src/components/icon.rs` draws them in the current text
+colour. Each file is a single `<svg>` with a `0 0 16 16` view box, no
+link, script or embedded image, and at most 1 KiB (checked by the
+`assets` tests).
 
 | File | Meaning |
 |---|---|
@@ -14,5 +17,27 @@ current text colour.
 | `lock-open.svg` | an item that is not locked |
 | `chevron.svg` | a group that can be expanded (turned 90° when it is) |
 | `more.svg` | a menu of more actions |
+| `record.svg` | start recording |
+| `stop.svg` | stop recording or streaming |
+| `live.svg` | go live, or a channel that is live |
+| `replay.svg` | save the replay buffer |
+| `screenshot.svg` | take a screenshot |
+| `mic.svg` | a microphone |
+| `mic-off.svg` | a muted microphone |
+| `speaker.svg` | an output or desktop audio |
+| `speaker-off.svg` | a muted output |
+| `settings.svg` | settings |
+| `plus.svg` | add an item |
+| `close.svg` | close or remove |
+| `check.svg` | done, or a chosen option |
+| `warning.svg` | a warning |
+| `info.svg` | information |
+| `fullscreen.svg` | show full screen |
+| `exit-fullscreen.svg` | leave full screen |
+| `sidebar-left.svg` | show or hide the left rail |
+| `sidebar-right.svg` | show or hide the right rail |
+| `mixer.svg` | the audio mixer |
+| `grip.svg` | a handle to drag a row or panel |
+| `layout.svg` | the workspace layout |
 
 Licence: the project's own licence.
