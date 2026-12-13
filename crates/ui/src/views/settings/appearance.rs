@@ -104,7 +104,8 @@ struct SwitchRow {
 const MOTIONS: [Motion; 2] = [Motion::Full, Motion::Reduced];
 
 /// What the Motion row says under its title.
-const MOTION_CAPTION: &str = "Reduced shows each change at once, without movement.";
+/// GPUI reads no system setting for motion, so the row says so.
+const MOTION_CAPTION: &str = "Reduced skips movement; the system setting is not read.";
 
 /// What the Layout row says under its title.
 const LAYOUT_CAPTION: &str = "Arranges the Production tab at once.";
