@@ -36,7 +36,8 @@ pub fn default_backend(clock: Arc<dyn MediaClock>) -> Arc<dyn AudioDeviceBackend
     }
     #[cfg(not(windows))]
     {
-        let _ = clock;
+        // No backend reads the clock here yet.
+        drop(clock);
         Arc::new(unsupported::UnsupportedBackend)
     }
 }
