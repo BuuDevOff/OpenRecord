@@ -16,7 +16,7 @@ use gpui::{
     Pixels, Render, Role, Stateful, StyleRefinement, Toggled, WeakEntity, Window,
 };
 
-use super::super::actions::PREVIEW_ONLY_ARIA;
+use super::super::actions::PREVIEW_ONLY;
 use super::super::{transport, ProductionView};
 use super::menu::MenuData;
 use crate::components::{focus_ring, icon_button, tooltip, IconName, GHOST_HEIGHT};
@@ -201,7 +201,7 @@ impl Render for LayoutBar {
                 cx,
             )
         });
-        let preview = preview.aria_keyshortcuts(PREVIEW_ONLY_ARIA);
+        let preview = preview.aria_keyshortcuts(PREVIEW_ONLY.aria);
         let compact = transport::is_compact(window.viewport_size().width);
         let menu_button = if let Some(menu) = menu {
             let bounds = Rc::clone(&self.menu_button);

@@ -5,7 +5,7 @@
 use gpui::{prelude::*, Context, Div, Role};
 use openrecord_application::ports::workspace::MixerDock;
 
-use super::actions::{aria_shortcut, MIXER_KEYS};
+use super::actions::MIXER;
 use super::layout::panel_header;
 use super::ProductionView;
 use crate::components::{empty_state, ghost_button, glass_panel};
@@ -40,7 +40,7 @@ pub(super) fn render(
                     "Hide the audio mixer"
                 })
                 .aria_expanded(!collapsed)
-                .aria_keyshortcuts(aria_shortcut(MIXER_KEYS))
+                .aria_keyshortcuts(MIXER.aria)
                 .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer(cx)))
                 .child(if collapsed { "Show" } else { "Hide" }),
         );

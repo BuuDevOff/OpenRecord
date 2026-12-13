@@ -14,10 +14,12 @@ use gpui::{
     Hsla, KeyDownEvent, SharedString, Stateful,
 };
 
+use super::icon::{icon, IconName};
 use super::panel::{halo, lift, rim};
 use crate::theme::{Palette, Shared};
 use crate::tokens::{
-    control, elevation, font_size, glow, line_height, px, radius, spacing, with_alpha, WHITE,
+    control, elevation, font_size, glow, icon_size, line_height, px, radius, spacing, with_alpha,
+    WHITE,
 };
 
 /// Button height: a large control.
@@ -48,6 +50,46 @@ pub fn button(
     disabled: bool,
     palette: &Palette,
 ) -> Stateful<Div> {
+    styled(id, kind, disabled, palette)
+        .px(px(spacing::L))
+        .child(label.into())
+}
+
+/// A square button showing the icon `glyph` alone, for a bar short of
+/// room. Its icon is its only content, so the caller gives it an
+/// accessible name and a tooltip naming it.
+pub fn icon_only_button(
+    id: impl Into<ElementId>,
+    glyph: IconName,
+    kind: ButtonKind,
+    disabled: bool,
+    palette: &Palette,
+) -> Stateful<Div> {
+    styled(id, kind, disabled, palette)
+        .w(px(HEIGHT))
+        .child(icon(
+            glyph,
+            icon_size::for_control(HEIGHT),
+            content_color(kind, palette),
+        ))
+}
+
+/// The colour of the text and the icons on a button of `kind`, at rest.
+pub fn content_color(kind: ButtonKind, palette: &Palette) -> Hsla {
+    match kind {
+        ButtonKind::Primary | ButtonKind::Danger => palette.shared.on_accent,
+        ButtonKind::Secondary => palette.text,
+        ButtonKind::Quiet => palette.text_muted,
+    }
+}
+
+/// A button of `kind` with nothing in it yet.
+fn styled(
+    id: impl Into<ElementId>,
+    kind: ButtonKind,
+    disabled: bool,
+    palette: &Palette,
+) -> Stateful<Div> {
     let base = div()
         .id(id)
         .flex()
@@ -56,13 +98,11 @@ pub fn button(
         .justify_center()
         .gap(px(spacing::XS))
         .h(px(HEIGHT))
-        .px(px(spacing::L))
         .rounded(px(radius::MD))
         .border_1()
         .text_size(px(font_size::BODY))
         .line_height(px(line_height::BODY))
-        .font_weight(FontWeight::MEDIUM)
-        .child(label.into());
+        .font_weight(FontWeight::MEDIUM);
     let shared = palette.shared;
     let styled = match kind {
         ButtonKind::Primary => lit(base, &Lit::accent(&shared), &shared, disabled),

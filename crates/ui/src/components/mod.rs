@@ -25,7 +25,7 @@ mod text_input;
 mod toggle;
 mod tooltip;
 
-pub use button::{button, ButtonKind};
+pub use button::{button, content_color, icon_only_button, ButtonKind};
 pub use empty_state::empty_state;
 pub use field::{field, FieldMessage};
 pub use focus_ring::{focus_ring, RING_ROOM};

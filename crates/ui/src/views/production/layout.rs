@@ -57,7 +57,7 @@ pub(super) fn render(
                     .left_0(),
             ),
         )
-        .child(transport::render(view, palette, compact, cx))
+        .child(transport::render(view, palette, compact, window, cx))
 }
 
 /// One splitter, ready to be placed once its pane's size is known.

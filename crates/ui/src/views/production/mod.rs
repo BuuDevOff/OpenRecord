@@ -27,6 +27,8 @@ mod scenes;
 mod stage;
 mod surfaces;
 mod transport;
+#[cfg(test)]
+mod transport_tests;
 mod workspace;
 
 use std::fmt;
@@ -41,7 +43,8 @@ use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 use openrecord_domain::ids::DestinationId;
 
 use self::actions::{
-    CloseDrawer, ToggleChat, ToggleMixer, TogglePerformance, TogglePreviewOnly, KEY_CONTEXT,
+    CloseDrawer, ToggleChat, ToggleMixer, TogglePerformance, TogglePreviewOnly, ToggleRecord,
+    KEY_CONTEXT,
 };
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
@@ -51,6 +54,7 @@ use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
 use self::scenes::ScenesRail;
 use self::stage::PreviewStage;
 use self::surfaces::{Drawer, Surfaces};
+use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
 use super::shell::Shell;
 use crate::services::UiServices;
@@ -132,6 +136,8 @@ pub struct ProductionView {
     record: RecordState,
     /// The transport control under the pointer.
     hint: Option<Hint>,
+    /// The transport bar's Tab stops.
+    transport: TransportFocus,
     /// Whether the window-dependent observers are installed.
     window_wired: bool,
     subscriptions: Vec<Subscription>,
@@ -192,6 +198,7 @@ impl ProductionView {
             camera: CameraState::default(),
             record: RecordState::default(),
             hint: None,
+            transport: TransportFocus::new(cx),
             window_wired: false,
             subscriptions: vec![appearance],
             #[cfg(debug_assertions)]
@@ -512,6 +519,11 @@ impl Render for ProductionView {
             .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
             .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {
                 view.toggle_preview_only(cx);
+            }))
+            .on_action(cx.listener(|view, _: &ToggleRecord, _, cx| {
+                if let Some(action) = view.record.shortcut_action() {
+                    view.run_record(action, cx);
+                }
             }))
             .on_action(cx.listener(Self::on_close_drawer))
             .on_mouse_down(

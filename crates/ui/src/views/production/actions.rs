@@ -6,6 +6,10 @@
 //! are chosen at compile time because `KeyBinding::new` parses static
 //! strings and only `KeyBinding::load` resolves `secondary-`
 //! (<https://docs.rs/gpui/0.3.0/gpui/struct.KeyBinding.html>).
+//!
+//! The labels a user reads and the `aria-keyshortcuts` values are written
+//! out as constants too, so drawing a control formats nothing; a test
+//! checks each one against its keystroke.
 
 use gpui::{actions, App, KeyBinding};
 
@@ -22,59 +26,78 @@ actions!(
         CloseDrawer,
         /// Show the preview alone, or the whole workspace again.
         TogglePreviewOnly,
+        /// Start recording, or stop the recording that runs.
+        ToggleRecord,
     ]
 );
 
 /// Key context set by the Production view's root element.
 pub const KEY_CONTEXT: &str = "Production";
 
+/// A shortcut of the tab: its GPUI keystroke, the label the user reads and
+/// its `aria-keyshortcuts` value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shortcut {
+    /// The keystroke in GPUI syntax, such as `"ctrl-shift-c"`.
+    pub keys: &'static str,
+    /// As the user reads it: `"Ctrl+Shift+C"`.
+    pub label: &'static str,
+    /// As `aria-keyshortcuts` reads it: `"Control+Shift+C"`.
+    pub aria: &'static str,
+}
+
+/// A Ctrl+Shift shortcut (Cmd+Shift on macOS) on `letter`, written out
+/// for each platform.
+macro_rules! secondary_shift {
+    ($lower:literal, $upper:literal) => {
+        if cfg!(target_os = "macos") {
+            Shortcut {
+                keys: concat!("cmd-shift-", $lower),
+                label: concat!("Cmd+Shift+", $upper),
+                aria: concat!("Meta+Shift+", $upper),
+            }
+        } else {
+            Shortcut {
+                keys: concat!("ctrl-shift-", $lower),
+                label: concat!("Ctrl+Shift+", $upper),
+                aria: concat!("Control+Shift+", $upper),
+            }
+        }
+    };
+}
+
 /// Opens or closes the chat drawer.
-#[cfg(target_os = "macos")]
-pub const CHAT_KEYS: &str = "cmd-shift-c";
-/// Opens or closes the chat drawer.
-#[cfg(not(target_os = "macos"))]
-pub const CHAT_KEYS: &str = "ctrl-shift-c";
-
+pub const CHAT: Shortcut = secondary_shift!("c", "C");
 /// Opens or closes the performance panel.
-#[cfg(target_os = "macos")]
-pub const PERFORMANCE_KEYS: &str = "cmd-shift-p";
-/// Opens or closes the performance panel.
-#[cfg(not(target_os = "macos"))]
-pub const PERFORMANCE_KEYS: &str = "ctrl-shift-p";
-
+pub const PERFORMANCE: Shortcut = secondary_shift!("p", "P");
 /// Collapses or expands the mixer.
-#[cfg(target_os = "macos")]
-pub const MIXER_KEYS: &str = "cmd-shift-m";
-/// Collapses or expands the mixer.
-#[cfg(not(target_os = "macos"))]
-pub const MIXER_KEYS: &str = "ctrl-shift-m";
-
+pub const MIXER: Shortcut = secondary_shift!("m", "M");
 /// Shows the preview alone, or the whole workspace again.
-#[cfg(target_os = "macos")]
-pub const PREVIEW_ONLY_KEYS: &str = "cmd-shift-f";
-/// Shows the preview alone, or the whole workspace again.
-#[cfg(not(target_os = "macos"))]
-pub const PREVIEW_ONLY_KEYS: &str = "ctrl-shift-f";
-/// [`PREVIEW_ONLY_KEYS`] as `aria-keyshortcuts` reads it, written out so
-/// that drawing the button formats nothing.
-#[cfg(target_os = "macos")]
-pub const PREVIEW_ONLY_ARIA: &str = "Meta+Shift+F";
-/// [`PREVIEW_ONLY_KEYS`] as `aria-keyshortcuts` reads it.
-#[cfg(not(target_os = "macos"))]
-pub const PREVIEW_ONLY_ARIA: &str = "Control+Shift+F";
-
+pub const PREVIEW_ONLY: Shortcut = secondary_shift!("f", "F");
+/// Starts recording, or stops the recording that runs. R is free in the
+/// tab: C, P, M and F are taken above.
+pub const RECORD: Shortcut = secondary_shift!("r", "R");
 /// Closes the open drawer, and leaves preview only.
-pub const CLOSE_KEYS: &str = "escape";
+pub const CLOSE: Shortcut = Shortcut {
+    keys: "escape",
+    label: "Esc",
+    aria: "Escape",
+};
 
-/// The five bindings of the Production tab.
-pub fn bindings() -> [KeyBinding; 5] {
+/// Every shortcut of the tab, in the order of [`bindings`].
+#[cfg(test)]
+pub const SHORTCUTS: [Shortcut; 6] = [CHAT, PERFORMANCE, MIXER, CLOSE, PREVIEW_ONLY, RECORD];
+
+/// The six bindings of the Production tab.
+pub fn bindings() -> [KeyBinding; 6] {
     let context = Some(KEY_CONTEXT);
     [
-        KeyBinding::new(CHAT_KEYS, ToggleChat, context),
-        KeyBinding::new(PERFORMANCE_KEYS, TogglePerformance, context),
-        KeyBinding::new(MIXER_KEYS, ToggleMixer, context),
-        KeyBinding::new(CLOSE_KEYS, CloseDrawer, context),
-        KeyBinding::new(PREVIEW_ONLY_KEYS, TogglePreviewOnly, context),
+        KeyBinding::new(CHAT.keys, ToggleChat, context),
+        KeyBinding::new(PERFORMANCE.keys, TogglePerformance, context),
+        KeyBinding::new(MIXER.keys, ToggleMixer, context),
+        KeyBinding::new(CLOSE.keys, CloseDrawer, context),
+        KeyBinding::new(PREVIEW_ONLY.keys, TogglePreviewOnly, context),
+        KeyBinding::new(RECORD.keys, ToggleRecord, context),
     ]
 }
 
@@ -84,8 +107,9 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 /// `keys` (GPUI syntax, such as `"ctrl-shift-c"`) as the user reads it:
-/// `"Ctrl+Shift+C"`.
-pub fn shortcut_label(keys: &str) -> String {
+/// `"Ctrl+Shift+C"`. Tests hold the written-out labels to it.
+#[cfg(test)]
+fn shortcut_label(keys: &str) -> String {
     join_keys(keys, |part| match part {
         "ctrl" => "Ctrl".to_owned(),
         "cmd" => "Cmd".to_owned(),
@@ -98,7 +122,8 @@ pub fn shortcut_label(keys: &str) -> String {
 
 /// `keys` (GPUI syntax) in the form of the ARIA `aria-keyshortcuts`
 /// property: `"Control+Shift+C"`.
-pub fn aria_shortcut(keys: &str) -> String {
+#[cfg(test)]
+fn aria_shortcut(keys: &str) -> String {
     join_keys(keys, |part| match part {
         "ctrl" => "Control".to_owned(),
         "cmd" => "Meta".to_owned(),
@@ -109,6 +134,7 @@ pub fn aria_shortcut(keys: &str) -> String {
     })
 }
 
+#[cfg(test)]
 fn join_keys(keys: &str, name: impl Fn(&str) -> String) -> String {
     keys.split('-').map(name).collect::<Vec<_>>().join("+")
 }
@@ -121,7 +147,31 @@ mod tests {
     fn every_binding_parses() {
         // `KeyBinding::new` panics on a malformed keystroke; building them
         // here catches that before the app starts.
-        assert_eq!(bindings().len(), 5);
+        assert_eq!(bindings().len(), SHORTCUTS.len());
+    }
+
+    #[test]
+    fn written_out_labels_match_their_keystrokes() {
+        for shortcut in SHORTCUTS {
+            assert_eq!(
+                shortcut.label,
+                shortcut_label(shortcut.keys),
+                "{shortcut:?}"
+            );
+            assert_eq!(shortcut.aria, aria_shortcut(shortcut.keys), "{shortcut:?}");
+        }
+    }
+
+    #[test]
+    fn no_two_shortcuts_share_a_keystroke() {
+        for (index, shortcut) in SHORTCUTS.iter().enumerate() {
+            assert!(
+                SHORTCUTS[index + 1..]
+                    .iter()
+                    .all(|other| other.keys != shortcut.keys),
+                "{shortcut:?}"
+            );
+        }
     }
 
     #[test]
@@ -141,10 +191,10 @@ mod tests {
         } else {
             "Ctrl+Shift+C"
         };
-        assert_eq!(shortcut_label(CHAT_KEYS), expected);
-        assert!(shortcut_label(PERFORMANCE_KEYS).ends_with("+Shift+P"));
-        assert!(shortcut_label(MIXER_KEYS).ends_with("+Shift+M"));
-        assert!(shortcut_label(PREVIEW_ONLY_KEYS).ends_with("+Shift+F"));
-        assert_eq!(aria_shortcut(PREVIEW_ONLY_KEYS), PREVIEW_ONLY_ARIA);
+        assert_eq!(shortcut_label(CHAT.keys), expected);
+        assert!(shortcut_label(PERFORMANCE.keys).ends_with("+Shift+P"));
+        assert!(shortcut_label(MIXER.keys).ends_with("+Shift+M"));
+        assert!(shortcut_label(PREVIEW_ONLY.keys).ends_with("+Shift+F"));
+        assert!(RECORD.label.ends_with("+Shift+R"));
     }
 }

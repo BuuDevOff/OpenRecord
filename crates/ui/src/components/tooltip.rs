@@ -1,4 +1,4 @@
-//! Tooltip: a short static text in a small glass bubble under a control.
+//! Tooltip: a short text in a small glass bubble under a control.
 //!
 //! It shows when the pointer rests on the control for
 //! [`motion::TOOLTIP_DELAY`](crate::tokens::motion::TOOLTIP_DELAY), and at
@@ -38,11 +38,13 @@ struct TooltipState {
 }
 
 /// `element` with a tooltip saying `text`. `key` names the tooltip's
-/// state, once per view; `focus` is the control's focus handle.
+/// state, once per view; `focus` is the control's focus handle. A static
+/// text, or one the caller keeps, costs no allocation: the bubble is
+/// built only while it shows.
 pub fn tooltip(
     element: Stateful<Div>,
     key: &'static str,
-    text: &'static str,
+    text: impl Into<SharedString>,
     focus: &FocusHandle,
     palette: &Palette,
     window: &mut Window,
@@ -71,7 +73,7 @@ pub fn tooltip(
             }
         });
     if visible {
-        element.child(bubble(text, palette))
+        element.child(bubble(text.into(), palette))
     } else {
         element
     }
@@ -120,7 +122,7 @@ fn dismiss(state: &gpui::Entity<TooltipState>, cx: &mut App) {
 }
 
 /// The bubble, centred under the control, kept inside the window.
-fn bubble(text: &'static str, palette: &Palette) -> Div {
+fn bubble(text: SharedString, palette: &Palette) -> Div {
     let bubble = div()
         .id("tooltip")
         .role(Role::Tooltip)
@@ -137,7 +139,7 @@ fn bubble(text: &'static str, palette: &Palette) -> Div {
         .line_height(px(line_height::LABEL))
         .text_color(palette.text)
         .whitespace_nowrap()
-        .child(SharedString::new_static(text));
+        .child(text);
     #[cfg(test)]
     let bubble = bubble.debug_selector(|| "tooltip".to_owned());
     div().absolute().top(gpui::relative(1.0)).left_0().child(

@@ -1,10 +1,24 @@
 //! Transport bar along the bottom of the Production tab (TASK.md 11.6):
-//! the output controls, a status line explaining them, the compact
-//! resource readout, the chat toggle and the layout buttons (ADR-0041).
+//! the output controls with their icons, the recording timer, a status
+//! line explaining the controls, the compact resource readout, the chat
+//! toggle and the layout buttons (ADR-0041).
+//!
+//! Every control is a Tab stop with the shared focus ring. A press keeps
+//! the focus where it is, as the layout buttons do. The disabled outputs
+//! (Go Live, Replay, Screenshot) say why in a tooltip, on hover after the
+//! delay and at once on keyboard focus, as well as in the status line.
+//! Drawing the bar builds no text: labels, hints and shortcuts are static
+//! or kept by the view, and the timer's text is made once a second while
+//! a recording runs (see [`super::record`]).
 
-use gpui::{div, prelude::*, Context, Div, Pixels, Role, SharedString, Stateful};
+use std::sync::{Arc, LazyLock};
 
-use super::actions::{aria_shortcut, CHAT_KEYS, PERFORMANCE_KEYS};
+use gpui::{
+    div, prelude::*, App, Context, Div, FocusHandle, FontFeatures, MouseButton, Pixels, Role,
+    SharedString, Stateful, Window,
+};
+
+use super::actions::{CHAT, PERFORMANCE, RECORD};
 use super::controls::{
     self, Availability, Hint, RecordControl, StatusLine, VirtualCameraControl, PIPELINE_WIRED,
     REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
@@ -12,9 +26,12 @@ use super::controls::{
 use super::surfaces::Drawer;
 use super::workspace::LayoutBar;
 use super::ProductionView;
-use crate::components::{button, ghost_button, glass_panel, stat, ButtonKind};
+use crate::components::{
+    button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button, stat,
+    tooltip, ButtonKind, IconName,
+};
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, spacing};
+use crate::tokens::{control, font_size, icon_size, line_height, px, radius, spacing};
 
 /// Width of a percentage figure in the compact readout. The widest one,
 /// "100 %", measured 29 px in Segoe UI at 11 px; the rest is room for
@@ -23,17 +40,49 @@ const PERCENT_SLOT: f32 = 36.0;
 /// Width of a byte figure in the compact readout. The widest one,
 /// "1023 MiB", measured 46 px in Segoe UI at 11 px.
 const BYTES_SLOT: f32 = 56.0;
-/// Diameter of the dot drawn on the Record button.
-const RECORD_DOT: f32 = 8.0;
+/// Diameter of the red dot that leads the recording timer.
+const TIMER_DOT: f32 = 6.0;
 
 /// Below this window width the transport bar is compact: the readout
 /// keeps CPU and RAM, and GPU and video memory stay in the Performance
 /// panel, so every control fits at the minimum window width.
 const COMPACT_BELOW: f32 = 1200.0;
 
+/// Tabular figures, so the timer's digits keep their width as they change.
+/// Built once: a feature list is shared, and cloning it allocates nothing.
+static TABULAR: LazyLock<FontFeatures> =
+    LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+
 /// Whether a window `width` wide gets the compact transport bar.
 pub(super) fn is_compact(width: Pixels) -> bool {
     width < px(COMPACT_BELOW)
+}
+
+/// The focus handles of the bar's controls, each a Tab stop.
+pub(super) struct TransportFocus {
+    pub(super) go_live: FocusHandle,
+    pub(super) record: FocusHandle,
+    pub(super) camera: FocusHandle,
+    pub(super) replay: FocusHandle,
+    pub(super) screenshot: FocusHandle,
+    pub(super) readout: FocusHandle,
+    pub(super) chat: FocusHandle,
+}
+
+impl TransportFocus {
+    /// A Tab stop for every control of the bar.
+    pub(super) fn new(cx: &App) -> Self {
+        let stop = || cx.focus_handle().tab_stop(true);
+        Self {
+            go_live: stop(),
+            record: stop(),
+            camera: stop(),
+            replay: stop(),
+            screenshot: stop(),
+            readout: stop(),
+            chat: stop(),
+        }
+    }
 }
 
 /// Render the transport bar.
@@ -41,62 +90,52 @@ pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
     compact: bool,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let go_live = controls::go_live(PIPELINE_WIRED, view.channels.enabled_count());
-    let record = RecordControl::from_status(view.record.status.as_ref(), view.record.pending);
+    let record = &view.record.shown;
     let camera =
         VirtualCameraControl::from_status(view.camera.status.as_ref(), view.camera.pending);
     let status: SharedString = StatusLine {
         hovered: view.hint,
         camera_error: view.camera.error.as_ref(),
         go_live: &go_live,
-        record: &record,
+        record,
         camera: &camera,
     }
     .text();
+    let focus = &view.transport;
 
+    let go_live_button = output_button(&GO_LIVE, &go_live, &focus.go_live, palette, window, cx);
+    let replay = Availability::blocked(REPLAY_UNWIRED);
+    let replay_button = output_button(&REPLAY, &replay, &focus.replay, palette, window, cx);
+    let screenshot = Availability::blocked(SCREENSHOT_UNWIRED);
+    let screenshot_button = output_button(
+        &SCREENSHOT,
+        &screenshot,
+        &focus.screenshot,
+        palette,
+        window,
+        cx,
+    );
     glass_panel(palette)
         .flex_none()
         .flex_row()
         .items_center()
         .gap(px(spacing::S))
-        .child(output_button(
-            button(
-                "go-live",
-                "Go Live",
-                ButtonKind::Primary,
-                go_live.is_blocked(),
-                palette,
-            ),
-            "Go Live",
-            &go_live,
-            Hint::GoLive,
-            cx,
-        ))
-        .child(record_button(&record, palette, cx))
+        .child(go_live_button)
+        .child(record_button(record, &focus.record, palette, window, cx))
+        .children(
+            record
+                .elapsed
+                .as_ref()
+                .map(|elapsed| timer(elapsed, palette)),
+        )
         .child(hairline(palette))
-        .child(camera_button(&camera, palette, cx))
-        .child(output_button(
-            button("replay", "Replay", ButtonKind::Secondary, true, palette),
-            "Replay",
-            &Availability::blocked(REPLAY_UNWIRED),
-            Hint::Replay,
-            cx,
-        ))
-        .child(output_button(
-            button(
-                "screenshot",
-                "Screenshot",
-                ButtonKind::Secondary,
-                true,
-                palette,
-            ),
-            "Screenshot",
-            &Availability::blocked(SCREENSHOT_UNWIRED),
-            Hint::Screenshot,
-            cx,
-        ))
+        .child(camera_button(&camera, &focus.camera, palette, window, cx))
+        .child(replay_button)
+        .child(screenshot_button)
         .child(hairline(palette))
         .child(
             div()
@@ -108,10 +147,11 @@ pub(super) fn render(
                 .text_color(palette.text_muted)
                 .role(Role::Status)
                 .aria_label(status.clone())
-                .child(status),
+                .child(status)
+                .debug_selector(|| "transport-status".to_owned()),
         )
-        .child(readout_button(view, palette, compact, cx))
-        .child(chat_button(view, palette, cx))
+        .child(readout_button(view, palette, compact, window, cx))
+        .child(chat_button(view, palette, window, cx))
         .child(hairline(palette))
         .child(
             view.workspace
@@ -121,54 +161,177 @@ pub(super) fn render(
         )
 }
 
-/// Accessibility, hover hint and (none yet) action of an output control.
-fn output_button(
+/// `element` as a Tab stop of the bar: it tracks `focus`, keeps the focus
+/// where it is when the pointer presses it, and draws the focus ring
+/// (around corners of `corner` px) while the keyboard moved the focus to
+/// it.
+fn reachable(
     element: Stateful<Div>,
-    label: &'static str,
-    availability: &Availability,
-    hint: Hint,
-    cx: &mut Context<'_, ProductionView>,
+    focus: &FocusHandle,
+    corner: f32,
+    palette: &Palette,
+    window: &Window,
 ) -> Stateful<Div> {
-    let element = element
-        .role(Role::Button)
-        .aria_label(label)
-        .on_hover(cx.listener(move |view, hovered: &bool, _, cx| view.hover(hint, *hovered, cx)));
-    match &availability.reason {
-        Some(reason) => element.aria_description(reason.clone()),
-        None => element,
+    let element =
+        element
+            .relative()
+            .track_focus(focus)
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            });
+    if focus.is_focused(window) && window.last_input_was_keyboard() {
+        element.child(focus_ring(corner, 1.0, palette))
+    } else {
+        element
     }
 }
 
-/// Record, or Stop and the time recorded while a recording runs
-/// (ADR-0027). The drawn dot leads the label; it turns square while
-/// recording, the usual stop sign.
-fn record_button(
-    record: &RecordControl,
+/// An output control with no action yet: its look.
+struct Output {
+    id: &'static str,
+    /// The box around the control that follows the pointer for the
+    /// status line: the control's own hover listener is the tooltip's.
+    area: &'static str,
+    label: &'static str,
+    glyph: IconName,
+    kind: ButtonKind,
+    /// It shows its icon alone: a secondary action, named by its tooltip.
+    icon_only: bool,
+    hint: Hint,
+    tooltip_key: &'static str,
+}
+
+const GO_LIVE: Output = Output {
+    id: "go-live",
+    area: "go-live-area",
+    label: "Go Live",
+    glyph: IconName::Live,
+    kind: ButtonKind::Primary,
+    icon_only: false,
+    hint: Hint::GoLive,
+    tooltip_key: "go-live-tip",
+};
+
+const REPLAY: Output = Output {
+    id: "replay",
+    area: "replay-area",
+    label: "Replay",
+    glyph: IconName::Replay,
+    kind: ButtonKind::Secondary,
+    icon_only: true,
+    hint: Hint::Replay,
+    tooltip_key: "replay-tip",
+};
+
+const SCREENSHOT: Output = Output {
+    id: "screenshot",
+    area: "screenshot-area",
+    label: "Screenshot",
+    glyph: IconName::Screenshot,
+    kind: ButtonKind::Secondary,
+    icon_only: true,
+    hint: Hint::Screenshot,
+    tooltip_key: "screenshot-tip",
+};
+
+/// An output control: its icon leading its label, or its icon alone.
+/// While it is disabled a tooltip says why, naming the control; it has no
+/// action yet either way.
+fn output_button(
+    output: &Output,
+    availability: &Availability,
+    focus: &FocusHandle,
     palette: &Palette,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
-    let mark = div().size(px(RECORD_DOT)).bg(palette.shared.on_accent);
-    let mark = if record.action == Some(controls::RecordAction::Stop) {
-        mark.rounded(px(1.0))
+    let hint = output.hint;
+    let disabled = availability.is_blocked();
+    let element = if output.icon_only {
+        icon_only_button(output.id, output.glyph, output.kind, disabled, palette)
     } else {
-        mark.rounded_full()
+        labelled(
+            button(output.id, output.label, output.kind, disabled, palette),
+            output.glyph,
+            output.kind,
+            palette,
+        )
+    }
+    .role(Role::Button)
+    .aria_label(output.label);
+    let element = reachable(element, focus, radius::MD, palette, window);
+    let element = match &availability.reason {
+        Some(reason) => {
+            let element = element.aria_description(reason.clone());
+            tooltip(
+                element,
+                output.tooltip_key,
+                reason.clone(),
+                focus,
+                palette,
+                window,
+                cx,
+            )
+        }
+        None => element,
     };
-    let element = button(
-        "record",
-        record.label.clone(),
+    div()
+        .id(output.area)
+        .flex_none()
+        .on_hover(cx.listener(move |view, hovered: &bool, _, cx| view.hover(hint, *hovered, cx)))
+        .child(element)
+}
+
+/// `element`, a button of `kind` with its label, with the icon `glyph`
+/// leading the label.
+fn labelled(
+    element: Stateful<Div>,
+    glyph: IconName,
+    kind: ButtonKind,
+    palette: &Palette,
+) -> Stateful<Div> {
+    element
+        // Reversed so the icon leads the label.
+        .flex_row_reverse()
+        .gap(px(spacing::XS + 2.0))
+        .child(icon(glyph, icon_size::MD, content_color(kind, palette)))
+}
+
+/// Record, or Stop while a recording runs (ADR-0027), with its shortcut.
+/// The icon leads the label: a dot, then the usual stop square.
+fn record_button(
+    record: &RecordControl,
+    focus: &FocusHandle,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let glyph = if record.elapsed.is_some() {
+        IconName::Stop
+    } else {
+        IconName::Record
+    };
+    let element = labelled(
+        button(
+            "record",
+            record.label.clone(),
+            ButtonKind::Primary,
+            record.is_blocked(),
+            palette,
+        ),
+        glyph,
         ButtonKind::Primary,
-        record.is_blocked(),
         palette,
     )
-    // Reversed so the drawn mark leads the label.
-    .flex_row_reverse()
-    .child(mark)
     .role(Role::Button)
     .aria_label(record.name)
     .aria_description(record.hint())
+    .aria_keyshortcuts(RECORD.aria)
     .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
         view.hover(Hint::Record, *hovered, cx);
     }));
+    let element = reachable(element, focus, radius::MD, palette, window);
     match record.action {
         Some(action) => {
             element.on_click(cx.listener(move |view, _, _, cx| view.run_record(action, cx)))
@@ -177,9 +340,48 @@ fn record_button(
     }
 }
 
+/// The time recorded, beside Record while a recording runs: a red dot and
+/// the time in tabular figures, so the digits do not shift as they count.
+fn timer(elapsed: &SharedString, palette: &Palette) -> Stateful<Div> {
+    let chip = div()
+        .id("record-timer")
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::XS + 2.0))
+        .h(px(control::SM))
+        .px(px(spacing::S))
+        .rounded(px(radius::SM))
+        .bg(palette.well)
+        .border_1()
+        .border_color(palette.control_border)
+        .role(Role::Timer)
+        .aria_label(elapsed.clone())
+        .child(
+            div()
+                .flex_none()
+                .size(px(TIMER_DOT))
+                .rounded_full()
+                .bg(palette.shared.danger),
+        )
+        .child(
+            div()
+                .text_size(px(font_size::LABEL))
+                .line_height(px(line_height::LABEL))
+                .text_color(palette.text)
+                .font_features(TABULAR.clone())
+                .child(elapsed.clone()),
+        );
+    #[cfg(test)]
+    let chip = chip.debug_selector(|| "record-timer".to_owned());
+    chip
+}
+
 fn camera_button(
     camera: &VirtualCameraControl,
+    focus: &FocusHandle,
     palette: &Palette,
+    window: &Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
     let element = button(
@@ -195,6 +397,7 @@ fn camera_button(
     .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
         view.hover(Hint::VirtualCamera, *hovered, cx);
     }));
+    let element = reachable(element, focus, radius::MD, palette, window);
     match camera.action {
         Some(action) => {
             element.on_click(cx.listener(move |view, _, _, cx| view.run_camera(action, cx)))
@@ -209,21 +412,19 @@ fn readout_button(
     view: &ProductionView,
     palette: &Palette,
     compact: bool,
+    window: &Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
     let open = view.surfaces.is_open(Drawer::Performance);
     let readout = &view.readout;
     let gpu = (!compact).then(|| stat("GPU", readout.process_gpu.clone(), PERCENT_SLOT, palette));
     let vram = (!compact).then(|| stat("VRAM", readout.process_vram.clone(), BYTES_SLOT, palette));
-    ghost_button("readout", open, false, palette)
+    let element = ghost_button("readout", open, false, palette)
         .gap(px(spacing::M))
         .role(Role::Button)
-        .aria_label(format!(
-            "Open Record uses CPU {}, GPU {}, memory {}, video memory {}. Shows details.",
-            readout.process_cpu, readout.process_gpu, readout.process_memory, readout.process_vram
-        ))
+        .aria_label(readout.label.clone())
         .aria_expanded(open)
-        .aria_keyshortcuts(aria_shortcut(PERFORMANCE_KEYS))
+        .aria_keyshortcuts(PERFORMANCE.aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Performance, cx)))
         .on_hover(
             cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Readout, *hovered, cx)),
@@ -241,23 +442,32 @@ fn readout_button(
             BYTES_SLOT,
             palette,
         ))
-        .children(vram)
+        .children(vram);
+    reachable(
+        element,
+        &view.transport.readout,
+        radius::SM,
+        palette,
+        window,
+    )
 }
 
 fn chat_button(
     view: &ProductionView,
     palette: &Palette,
+    window: &Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
     let open = view.surfaces.is_open(Drawer::Chat);
-    ghost_button("chat-toggle", open, false, palette)
+    let element = ghost_button("chat-toggle", open, false, palette)
         .role(Role::Button)
         .aria_label("Chat")
         .aria_expanded(open)
-        .aria_keyshortcuts(aria_shortcut(CHAT_KEYS))
+        .aria_keyshortcuts(CHAT.aria)
         .on_click(cx.listener(|view, _, _, cx| view.toggle_drawer(Drawer::Chat, cx)))
         .on_hover(cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Chat, *hovered, cx)))
-        .child("Chat")
+        .child("Chat");
+    reachable(element, &view.transport.chat, radius::SM, palette, window)
 }
 
 /// A 1 px vertical separator.

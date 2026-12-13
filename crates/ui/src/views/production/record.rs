@@ -6,18 +6,23 @@
 //! first read probes the hardware, on the background executor like every
 //! recorder call. Start and stop block (opening the encoder, draining the
 //! pipeline) and run there too; the control is disabled until they return.
+//!
+//! The control the transport bar draws is worked out when the status or
+//! the action in flight changes, not on every frame: the Production view
+//! renders with every preview frame, and the label and the timer are text
+//! built from the status.
 
 use std::sync::Arc;
 
 use gpui::Context;
 use openrecord_application::ports::recorder::RecorderStatus;
 
-use super::controls::RecordAction;
+use super::controls::{RecordAction, RecordControl};
 use super::ProductionView;
 use crate::services::UiServices;
 
 /// The recorder as the view knows it.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct RecordState {
     /// Last status read from the recorder; `None` until the first answer.
     pub status: Option<RecorderStatus>,
@@ -27,6 +32,19 @@ pub(super) struct RecordState {
     /// status read remembers this count, so a read made before or during a
     /// start or stop never replaces the status read after it.
     pub actions: u64,
+    /// The control for `status` and `pending`, kept up to date with them.
+    pub shown: RecordControl,
+}
+
+impl Default for RecordState {
+    fn default() -> Self {
+        Self {
+            status: None,
+            pending: None,
+            actions: 0,
+            shown: RecordControl::from_status(None, None),
+        }
+    }
 }
 
 impl RecordState {
@@ -38,6 +56,7 @@ impl RecordState {
         }
         self.actions += 1;
         self.pending = Some(action);
+        self.reshow();
         true
     }
 
@@ -47,6 +66,7 @@ impl RecordState {
         self.actions += 1;
         self.pending = None;
         self.status = Some(status);
+        self.reshow();
     }
 
     /// Apply `status`, read when the count was `actions`. Returns whether
@@ -56,7 +76,19 @@ impl RecordState {
             return false;
         }
         self.status = Some(status);
+        self.reshow();
         true
+    }
+
+    /// Work the control out again from `status` and `pending`.
+    fn reshow(&mut self) {
+        self.shown = RecordControl::from_status(self.status.as_ref(), self.pending);
+    }
+
+    /// What the Record shortcut does now: start, stop, or nothing while
+    /// the control is disabled.
+    pub fn shortcut_action(&self) -> Option<RecordAction> {
+        self.shown.action
     }
 }
 
@@ -153,5 +185,29 @@ mod tests {
         assert!(record.apply_refresh(after, recording(1)));
         assert!(record.apply_refresh(after, recording(2)));
         assert_eq!(record.status, Some(recording(2)));
+    }
+
+    #[test]
+    fn the_shown_control_follows_the_status_and_the_action_in_flight() {
+        let mut record = RecordState::default();
+        assert_eq!(record.shown, RecordControl::from_status(None, None));
+        assert_eq!(
+            record.shortcut_action(),
+            None,
+            "nothing to do before a status"
+        );
+        record.apply_refresh(0, ready());
+        assert_eq!(record.shortcut_action(), Some(RecordAction::Start));
+        record.begin(RecordAction::Start);
+        assert_eq!(record.shortcut_action(), None, "busy while starting");
+        record.finish(recording(0));
+        assert_eq!(record.shortcut_action(), Some(RecordAction::Stop));
+        let after = record.actions;
+        record.apply_refresh(after, recording(61));
+        assert_eq!(record.shown.elapsed.as_deref(), Some("1:01"));
+        assert_eq!(
+            record.shown,
+            RecordControl::from_status(record.status.as_ref(), record.pending)
+        );
     }
 }
