@@ -38,6 +38,81 @@ recovery yet.
 
 ## Entries
 
+### 2026-12-13 — The virtual camera installs itself and takes the user's name (ADR-0033, proposed)
+
+- Task / milestone: owner request of 2026-12-13 (no script: the camera
+  installs itself on the first click of Virtual camera, under a name the
+  user chooses); `TASK.md` 7.9d reworded, 7.9h added; ADR-0033 amends
+  ADR-0016's installation.
+- Implementation:
+  - `dfc288e`: the application's `CameraName` (trimmed, 1 to 64
+    characters, no control or bidirectional formatting characters), the
+    `VirtualCameraSetup` port and `VirtualCameraService` (install and
+    start, rename with a restart, remove, start under the saved name);
+    preferences version 3 keep the name. `crates/virtual-camera/src/setup`
+    holds the platform-independent install and removal (command line,
+    SID rules, PE check, registry and file layout of the old
+    `install.ps1`, allow-list merge, exit codes) against a `Machine`
+    trait; `windows/setup.rs` implements it over the registry and the
+    file system and relaunches the app with `ShellExecuteExW` `runas`
+    (`--vcam-install <SID>`, `--vcam-uninstall`); `main` runs that step
+    before anything else. Pressing Virtual camera while it is not
+    installed opens a dialog above the control (name, "Windows will ask
+    for permission once.", Install and Cancel). `xtask camera-source`
+    builds the DLL with `+crt-static` and copies it next to the app;
+    `install.ps1` and `uninstall.ps1` are deleted, `status.ps1` stays
+    read-only.
+  - `0005c31`: Settings > Virtual camera: the name with Save (a
+    running camera restarts), the install state, and "Remove the camera
+    component" behind Keep or Remove.
+- Verification:
+  - Gate at `0005c31` (Windows 11): fmt and clippy `-D warnings`
+    clean; architecture check passed (24 crates); `cargo deny check`
+    ok; treemap regenerated and up to date. `cargo test --workspace
+    --no-fail-fast`: 1508 passed, 1 failed, 22 ignored. The failure is
+    the 60 fps pacing check of `virtual-camera-source`'s `in_process`
+    test (average spacing 492958 for an interval of 166666, in 100 ns
+    units) while the machine was loaded; run alone it passed once and
+    failed once (379266). This change touches only a doc comment in that
+    crate. An earlier fail-fast run stopped on `streaming::lane`'s
+    `a_waiting_worker_wakes_for_a_packet_and_for_the_close` (20 ms
+    sleeps), which then passed 3 times out of 3 alone. The UI crate has
+    304 tests, the application crate 241, storage 102, the virtual camera
+    crate 101 plus 4 in `tests/scripts.rs`, xtask 40.
+  - New tests: the setup logic against a fake registry and file system
+    (command lines, SIDs, exit codes, PE checks, install order and
+    values, allow-list merge, an identical DLL not rewritten, a DLL in
+    use, missing or invalid components writing nothing, unsupported PC,
+    ARM64, groups refused, removal order and completeness, no registry
+    path followed); `WindowsCameraSetup` with a fake launcher (exact
+    arguments, availability checked before any prompt, exit code
+    mapping); the camera name, the service, preferences version 3, the
+    control's Setup state, the dialog's and the page's copy and logic,
+    `xtask camera-source` destinations, and the scripts test
+    (`status.ps1` read-only, the two scripts gone).
+  - `status.ps1` parses in PowerShell 7 and Windows PowerShell 5.1.
+- Not done or not verified:
+  - No UI check was done live: at the coordinator's request no app
+    window was opened. The dialog (opening above the control, the
+    prefilled and selected name, Install dimmed without a DLL, Cancel
+    and Escape, "Installing…") and the Settings page (Save, Keep or
+    Remove) were checked by unit tests of their logic and copy only,
+    never on screen.
+  - Never run here, by rule: the elevated step, the permission prompt,
+    any write under HKLM or HKCU, any copy into Program Files, and any
+    camera creation (`MFCreateVirtualCamera`). `SystemMachine` and
+    `ShellLauncher` have never been exercised.
+  - For the owner to test (ADR-0033, "Owner's test plan"): the real
+    installation and removal, the prompt and a declined prompt, Frame
+    Server loading the installed DLL, applications listing the camera
+    under the chosen name, renaming a running camera, and a second
+    account.
+  - `xtask camera-source` was unit-tested for its destinations only; the
+    build with `+crt-static` was not run in this change.
+  - Trust gap recorded in ADR-0033: the DLL next to a portable
+    executable is writable by the user, and the binaries are unsigned
+    (signing is an owner item).
+
 ### 2026-12-13 — Arranging items on the PC canvas (ADR-0029, proposed)
 
 - Task / milestone: owner request of 2026-12-13 to resize and arrange

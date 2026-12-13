@@ -37,6 +37,7 @@ supersede an earlier one; we never edit history.
 | [0027](0027-record-control-from-the-app.md) | Record control from the app | proposed |
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
 | [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
+| [0033](0033-virtual-camera-self-install.md) | The app installs its virtual camera component, and the user names the camera | proposed |
 
 ## Writing a new ADR
 

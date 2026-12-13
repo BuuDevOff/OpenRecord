@@ -13,6 +13,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- The virtual camera installs itself (ADR-0033, proposed): on Windows,
+  pressing Virtual camera while its component is not installed opens a
+  small dialog with the camera's name (prefilled with "Open Record") and
+  Install. Windows asks for permission once; Open Record then copies the
+  camera component from next to its executable into Program Files,
+  registers it, adds the account to the camera's allow-list and starts
+  the camera under that name. Settings > Virtual camera renames the
+  camera (a running camera restarts) and removes the component after a
+  confirmation. `cargo run -p xtask -- camera-source` builds the
+  component and puts it next to the app. Not yet tried on a real
+  machine: the permission prompt and the installation itself are for
+  the owner to test.
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift
@@ -277,7 +289,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Removed
 
-- N/A.
+- `tools/virtual-camera/install.ps1` and `uninstall.ps1`: the app
+  installs and removes the camera component itself (ADR-0033).
+  `status.ps1` stays as a read-only check.
 
 ### Fixed
 
