@@ -17,6 +17,7 @@ pub mod recorder;
 pub mod recovery;
 pub mod resources;
 pub mod scenes;
+pub mod startup_recovery;
 pub mod storage;
 pub mod streaming;
 pub mod virtual_camera;

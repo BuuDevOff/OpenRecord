@@ -16,9 +16,14 @@
 //!   the recording that only a passing validation made by the same
 //!   [`FileRecovery`] allows.
 //!
+//! The desktop app scans its recordings folder with one [`FileRecovery`]
+//! at startup and shows the report, with a confirmation before any
+//! removal (ADR-0031).
+//!
 //! Planned capabilities:
 //!
-//! - The recovery report UI and the scan at desktop startup.
+//! - Salvage past a damaged middle fragment, progress reporting for repair
+//!   and validation, and per-fragment content checksums (`TASK.md` 8.6e).
 //! - Configurable 15-second encoded packet buffer with an explicit memory
 //!   cap.
 //! - Disk-space monitoring and preallocated emergency reserve.
