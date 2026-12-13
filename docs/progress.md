@@ -40,6 +40,198 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Mux and write path: one-copy packets, reused fragment buffers, durability thread (ADR-0051, proposed)
+
+- Task / milestone: `TASK.md` 7.5e, 8.2c, 9.6b and 13.2b (sub-items of
+  7.5, 8.2, 9.6 and 13.2, added and ticked; their parent items keep
+  their state); ADR-0051.
+- Implementation (branch `wf/encoding-output`, from `0a335a0`):
+  - `f44d3ac`: the bench gains the mux loop run of `b_mux_throughput`,
+    `f_fragment_cadence` and `g_sync_while_writing`, committed first and
+    run before any change.
+  - `73b790a`: `PacketFraming` and `EncodedPacket::framing`; every
+    producer states its framing.
+  - `2eae49e`: the fMP4 writers store 4-byte length-prefixed (LP4)
+    samples as they arrive; RTMP frames each packet by its framing.
+  - `f80e9cc`: NVENC converts to LP4 in its readout copy; a pool of up
+    to 16 arenas.
+  - `e10ceba`: the fMP4 writers reuse their buffers and write each
+    fragment's headers with its small samples;
+    `tests/tests/fmp4_writer_allocations.rs`.
+  - `6eb8056`: the durability thread, `SyncWrite::sync_handle`,
+    `DataSync`, `create_recording_file`; the desktop records into one.
+  - `b2e8e07`: a panic on the durability thread is reported like a
+    failure; tests for a panic, a cancel, the multitrack loop and the
+    seven-track pipeline on that thread.
+  - `916402c`: the bench prints when the mux loop run calls `finish`.
+  - `f578659`: the RTMP chunk writer takes a message in parts, so
+    length-prefixed and AAC payloads go from the shared packet into
+    each destination's chunks with one copy.
+  - `5683cff`: the bench times `write` calls of 1 ms or more (during a
+    sync or not) and the NVENC readout's copy with and without its
+    conversion.
+  - The commit that adds this entry: ADR-0051 and its index line,
+    `docs/benchmarks.md`, `docs/architecture/threading.md`, `TASK.md`
+    and the treemap.
+  - Files outside the encoding and muxing crates:
+    `apps/desktop/src/recording/windows.rs` (one call:
+    `create_recording_file` instead of `create_durable_file`), and the
+    `framing` field added where packets are built in
+    `crates/application` (encode loop, audio encode hub, streaming lane,
+    queue and tests), `crates/audio-codecs/src/mf.rs`,
+    `crates/encoding`, `crates/recovery/src/testing.rs` and
+    `crates/recovery/tests/support/mod.rs` (only that field there).
+- Verification (Windows 11, AMD Ryzen 7 7800X3D, NVIDIA RTX 3090 Ti,
+  rustc 1.100.1; raw figures and commands in `docs/benchmarks.md`, "Mux
+  and write path"; logs under the worktree's `logs` folder, outside the
+  repository):
+  - Before, at `f44d3ac`'s bench on `0a335a0`'s sources:
+    `OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests
+    --test encode_hot_path_bench -- --ignored --nocapture
+    --test-threads=1 b_mux_throughput` (3 runs) and
+    `g_sync_while_writing`, then `f_fragment_cadence` and `c_e2e` once
+    with the binary later used as `bench-before.exe`.
+  - Writer allocations: `cargo test --release -p openrecord-tests --test
+    fmp4_writer_allocations -- --nocapture`, before (at `f80e9cc`, the
+    writer sources of that commit put back for the run) and after (at
+    `e10ceba`): `Fmp4Writer` 150 allocations in 1200 warm packets (0.125
+    per packet) before, 0 after; `Fmp4MultitrackWriter` 1520 (1.27 per
+    video packet) before, 0 after; the same output bytes (FNV-1a
+    `78bd54540b685737` and `ee48e203bd49544d`); `write` calls 1465 to
+    1451 and 2590 to 1462. The test runs in the gate and allows at most
+    0.05 per packet.
+  - Byte identity and decoding (live NVENC, RTX 3090 Ti), `cargo test
+    -p openrecord-tests --test nvenc_clips_live --test nvenc_records_fmp4
+    --test nvenc_alloc_live -- --nocapture` and `cargo test -p
+    openrecord-nvenc --test nvenc_live -- --nocapture`, at `5683cff`:
+    all passed (`write_fixtures` ignored as usual). `nvenc_clips_live`:
+    NVENC's packets are length-prefixed, and the same packets rewritten
+    with start codes give a byte-identical fMP4 file (H.264 and HEVC,
+    256×144 and 1920×1080, with and without B-frames); Media Foundation
+    decoded 60 pictures of each clip with bar edges within 0 px.
+    `nvenc_records_fmp4`: the encoder-side H.264 and HEVC records give
+    the same file from both framings. `nvenc_alloc_live`: at most 0.010
+    allocations per frame (3 in 300 frames); the HEVC case with two
+    B-frames and 64 packets held made one 4 MiB allocation, the size
+    of an arena (the pool adds one when none is free; not traced
+    further).
+  - Mux loop tests (`cargo test -p openrecord-application --lib
+    mux_loop multitrack_mux`): a gated sync shows each record after its
+    sync; with 50 ms syncs, 29 of 29 packets written while a sync ran
+    (median gap 0.8 to 1 µs, max 3 to 5 µs); the finish waits for the
+    last sync; a failed sync and a panic fail the loop with
+    `MuxError::Io` and journal nothing; a cancel syncs and journals its
+    last checkpoint without a final record; the multitrack loop journals
+    each checkpoint after a sync. The 16 tests ran 400 times in a loop
+    (100, then 300) without a failure. The earlier ordering tests on
+    the mux thread are unchanged and pass.
+  - Through the real file and journal: `recording_pipeline` (5 passed;
+    `a_recording_file_is_synced_and_journaled_on_the_durability_thread`:
+    5 checkpoints, 0 coalesced, 5 syncs), `av_multitrack_pipeline` (2
+    passed, 1 ignored; the seven-track recording reports its durability
+    on that thread), `av1_fmp4`'s modelled power loss with syncs on that
+    thread (the recoverable prefix was [0, 60] or [15, 60] samples, a
+    subset of the checkpoints, ending at 60).
+  - RTMP: `cargo test -p openrecord-streaming`: 82 unit tests and the
+    integration suites (2, 18, 17, 3 and 1 tests) passed, including
+    `length_prefixed_frames_go_out_as_annex_b_frames_do`,
+    `parts_give_the_chunks_of_their_concatenation` and the `nal` tests
+    for the ranges of length-prefixed packets.
+  - Interleaved pairs (other builds loaded the CPU at 50 to 99 %):
+    `bench-before.exe` (built at 15:44 from the bench sources that
+    became `f44d3ac`, on `0a335a0`) and `bench-after.exe` (built from
+    `916402c`), copied out of the target folder and run alternately with
+    `OPENRECORD_BENCH_RUNS=1 bench-<before|after>.exe <test> --ignored
+    --nocapture --test-threads=1`: two rounds of `b_mux_throughput` (3
+    runs each), `f_fragment_cadence` and `g_sync_while_writing`, the
+    order reversed in the second, then one pair of `a_direct_encode` and
+    `c_e2e`; every run exited 0. Mux thread cycles per packet in the
+    mux loop: 524 to 588 thousand before, 124 to 157 after at 1080p
+    (448 to 584 and 129 to 148 at 2160p); allocations in `write_packet`
+    3.13 per packet before, 0.01 after (counted from the first packet,
+    so the writer's buffers growing to size are included;
+    `fmp4_writer_allocations` counts 0 once warm); the mux thread's
+    p99 time per packet 0.13 to 0.35 ms before, 0.002 to 0.010 ms
+    after. Capture to durable is set by the fragment duration
+    (ADR-0051, section 7), and the syncs of real-time runs (2.5 to 12.6
+    ms mean) were inside the run-to-run spread of capture to muxer.
+  - Slow writes and the readout: `bench-after2.exe` (built from
+    `5683cff`), `OPENRECORD_BENCH_RUNS=1 bench-after2.exe
+    b_mux_throughput --ignored --nocapture --test-threads=1` twice, one
+    more run of `bench-before.exe` between them; all exited 0. With
+    syncs of 200 ms to 1.6 s (run 1), five of six mux loop runs had a
+    `write` call of 172 to 193 ms overlapping a sync on the durability
+    thread, three of them inside a packet (mux thread up to 191 ms on
+    it); with syncs of 18 ms at most (run 2), the longest such call took
+    3.3 to 6.2 ms and the longest packet 7.0 to 9.5 ms (12.3 to 44.7 ms
+    before). The whole mux loop ran at 1501 to 1924 MB/s in run 2 and
+    58 to 436 MB/s in run 1 (229 to 589 MB/s before). The conversion in
+    the readout adds 27 to 39 kcycles per packet of about 86 KB; readout
+    and mux thread together spend 177 to 224 kcycles per packet at
+    1080p after against 507 to 616 before (163 to 207 against 424 to
+    610 at 2160p).
+  - Changes between the build of `bench-after.exe` and `HEAD`: `git diff
+    --stat 916402c..5683cff` lists `crates/streaming/src/chunk.rs`,
+    `connection.rs`, `nal.rs` and `tests/tests/encode_hot_path_bench.rs`
+    only, so the earlier pairs measured the recording path of `HEAD`.
+  - Gates (`fmt`, `clippy --workspace --all-targets -D warnings`, `cargo
+    test --workspace`, architecture check, `cargo deny check`, treemap),
+    each on the working tree before its commit; fmt, clippy,
+    architecture and deny passed in every one:
+    - before `f44d3ac` and before `73b790a`: 1505 passed, 0 failed, 29
+      ignored.
+    - before `2eae49e`: 1472 passed, 1 failed. That gate stopped at the
+      first failing suite and its filter hid the failing test's name
+      (both fixed in the gate script afterwards); the failure is not
+      explained. The next gate, on the tree with `2eae49e` and
+      `f80e9cc`, passed: 1522 passed, 0 failed, 29 ignored.
+    - before `e10ceba`: first 1 failed (`an_idle_worker_ticks` in the
+      virtual camera crate, which this work does not touch), then, with
+      `--no-fail-fast`, 1523 passed and 3 failed:
+      `a_stalled_consumer_pushes_backpressure_to_the_capture_queue`
+      (`pipeline`),
+      `an_idle_source_still_reaches_the_file_in_complete_fragments`
+      (`recording_pipeline`) and `an_idle_worker_ticks`, with the CPU at
+      79 %; they passed on 3, 3 and 5 reruns. No single gate of that
+      tree passed in full.
+    - before `6eb8056`: 1531 passed, 2 failed
+      (`audio_never_runs_ahead_of_the_video` in `recording_audio`,
+      `rejections_are_fatal_until_the_destination_was_live` in
+      `streaming`, timing tests under load); the application's unit
+      tests then passed 5 times in a row.
+    - before `b2e8e07` and `916402c` (one gate on the tree that became
+      both; its header names `6eb8056`): 1536 passed, 0 failed, 29
+      ignored.
+    - before `f578659` and `5683cff` (one gate on both; header
+      `916402c`): 1536 passed, 1 failed
+      (`a_stalled_consumer_pushes_backpressure_to_the_capture_queue`,
+      CPU at 79 to 97 %); it passed 3 reruns.
+    - before the commit that adds this entry (all code commits above
+      included; header `5683cff`): 1537 passed, 0 failed, 29 ignored;
+      fmt, clippy, architecture, deny (advisories, bans, licenses,
+      sources) and the treemap check passed.
+- Not done: ADR-0051 and the 1 s fragment default it proposes await
+  the owner; the default stays 2 s. The live capture tests
+  (`wgc_recording_live`, `gpu_recording_live`) were not run and still
+  record through `create_durable_file`, so they cover the inline path
+  only; the desktop app was not launched. No real power cut was made:
+  the durability claims rest on the ordering tests, the modelled power
+  loss and Microsoft's documentation of `FlushFileBuffers`. The
+  durability thread ran on Windows only. Targets of this work not met
+  or not shown: `write_packet` at most 2 ms plus the operating
+  system's time (without syncs the longest packet, 3.6 to 6.0 ms, is
+  the one that writes a 10 MB fragment in about 121 calls, none of 1 ms
+  or more, whose total time the bench does not add up; with long syncs
+  Windows held single writes up to 193 ms); 900 MB/s through the mux
+  loop with syncs (reached with quick syncs only); a 2160p capture to
+  muxer maximum lower by the sync time (the encoder fell behind in
+  every 2160p run). Met: one payload copy (plus one per RTMP
+  destination, into its chunks), at most 0.05 allocations per packet
+  (0 once warm), and the mux thread's cycles per packet down by more
+  than 30 % (by at least 51 % with the readout's conversion counted).
+  The figures are from a machine loaded by other builds (CPU 50 to
+  99 %), in interleaved pairs, not from a quiet machine.
+
 ### 2026-12-13 — Encode hot path: bench, allocation-free NVENC readout, present-on-arrival pacing, encode figures (ADR-0050, proposed)
 
 - Task / milestone: `TASK.md` 7.3a, 13.1e.1, 13.2a and 15.3a (sub-items

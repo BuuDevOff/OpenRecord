@@ -486,6 +486,230 @@ at the capture queue behind it; the median was 5.1 ms.
   took about 29 ms per picture, so each group exceeded even three
   frame durations.
 
+## Mux and write path (ADR-0051)
+
+Measurements of the fMP4 writer, the mux loop and its syncs, with real
+NVENC packets and the synthetic capture of ADR-0050. Same machine and
+settings as "Encode hot path" above.
+
+- **Bench.** `tests/tests/encode_hot_path_bench.rs`, extended in
+  `f44d3ac`: `b_mux_throughput` encodes 1200 NVENC packets (1080p60
+  H.264 CQ 18, large packets, and 2160p60 HEVC CBR 40 Mb/s, both about
+  41 Mb/s) and writes them with `Fmp4Writer` (2 s fragments) into
+  memory, into a file, into a file synced after each fragment, then
+  through `run_mux_loop` into a recording file and journal synced at
+  every checkpoint, the packets queued up front (the mux thread's time
+  per packet is the gap between two `write_packet` starts).
+  `f_fragment_cadence` runs `c_e2e`'s 10 s recording at 1080p60 H.264 LL
+  and 2160p60 HEVC LL with 2 s, 1 s and 500 ms fragments.
+  `g_sync_while_writing` writes 128 KiB about every millisecond for 3 s
+  through one handle while another handle syncs the file every 100 ms.
+- **Allocations of the writers.** `tests/tests/fmp4_writer_allocations.rs`
+  (not ignored; runs in the gate): 1440 packets, the last 1200 counted
+  on the writing thread.
+
+### Writers: allocations and write calls
+
+`cargo test --release -p openrecord-tests --test fmp4_writer_allocations -- --nocapture`,
+before at `f80e9cc` (the writer sources of that commit put back for the
+run) and after at `e10ceba`:
+
+| Writer | Allocations before | After | `write` calls before | After | Output |
+|--------|--------------------|-------|----------------------|-------|--------|
+| `Fmp4Writer`, 1440 length-prefixed H.264 packets | 150 (0.125 per packet) | 0 | 1465 | 1451 | same bytes (FNV-1a `78bd54540b685737`) |
+| `Fmp4MultitrackWriter`, AV1 + AAC | 1520 (1.27 per video packet) | 0 | 2590 | 1462 | same bytes (FNV-1a `ee48e203bd49544d`) |
+
+### Before: `b_mux_throughput`, 3 runs
+
+`OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1 b_mux_throughput`
+with the bench of `f44d3ac` on the sources of `0a335a0` (log
+`p2-before-b-r1.log`). Ranges over the 3 runs:
+
+| Case | 1080p60 H.264 CQ 18 | 2160p60 HEVC CBR 40 Mb/s |
+|------|---------------------|--------------------------|
+| Memory | 904 to 1093 MB/s | 605 to 688 MB/s |
+| File, no sync | 789 to 968 MB/s | 451 to 554 MB/s |
+| File, sync per fragment | 573 to 664 MB/s (syncs mean 3.2 to 5.5 ms) | 140 to 150 MB/s (syncs mean 50.1 to 53.9 ms) |
+| Mux loop, synced at every checkpoint | 353 to 549 MB/s | 131 to 143 MB/s |
+| Mux thread, longest time on one packet | 12.6 to 85.1 ms | 85.7 to 102.8 ms |
+| Mux loop syncs, mean (max) | 4.1 to 11.5 ms (78.1) | 52.9 to 55.9 ms (97.3) |
+| Journal records, mean | 2.0 to 2.7 ms | 1.0 to 3.1 ms |
+| Allocations per packet | 3.13 (86,494 B) | 3.13 (85,990 B) |
+| `write` calls per packet | 1.02 | 1.02 |
+
+The longest packet on the mux thread is one sync plus one journal
+record: the mux thread waited for both.
+
+### Syncs through a second handle: `g_sync_while_writing`
+
+`cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1 g_sync_while_writing`
+(log `p2-g-sync-while-writing-r1.log`): 128 KiB written about every
+millisecond for 3 s through one handle while another handle of the same
+file syncs it every 100 ms.
+
+| Sync through | MB written | Syncs | Writes started during a sync | Other writes |
+|--------------|------------|-------|------------------------------|--------------|
+| `File::try_clone` (a duplicate handle) | 250.1 | n=29, mean 4.330, max 5.698 ms | n=28, mean 3.696, p99 5.254, max 5.254 ms | n=1880, mean 0.050, max 0.321 ms |
+| The file opened again by path | 259.8 | n=29, mean 5.331, max 16.051 ms | n=104, mean 0.056, p99 0.260, max 0.273 ms | n=1878, mean 0.049, max 0.281 ms |
+
+Through a duplicate handle, a write that starts during a sync waits for
+it; through a handle opened again, it does not. `create_recording_file`
+therefore opens the file a second time for its syncs (ADR-0051).
+
+### After: interleaved pairs
+
+Other builds and applications loaded the CPU (50 to 99 %) and the GPU
+during these runs, so before and after were compared in interleaved
+pairs, as for ADR-0050: `bench-before.exe` (built at 15:44 from the
+bench sources that became `f44d3ac`, on the sources of `0a335a0`) and
+`bench-after.exe` (built from `916402c`), both copied out of the target
+folder and run alternately by a script with
+`OPENRECORD_BENCH_RUNS=1 bench-<before|after>.exe <test> --ignored
+--nocapture --test-threads=1`: two rounds of `b_mux_throughput` (which
+always does at least 3 runs), `f_fragment_cadence` and
+`g_sync_while_writing`, the order reversed in the second round, then
+one pair of `a_direct_encode` and of `c_e2e`. Ranges over the 6 runs
+of each build (two rounds of 3):
+
+| 1080p60 H.264 CQ 18, 1200 packets | Before | After |
+|-----------------------------------|--------|-------|
+| Memory | 288 to 920 MB/s | 1008 to 6070 MB/s |
+| Writer CPU into memory | 387 to 493 kcycles/packet | 58 to 106 kcycles/packet |
+| File, no sync | 231 to 840 MB/s | 1142 to 2998 MB/s |
+| File, sync per fragment (same thread) | 221 to 416 MB/s | 300 to 566 MB/s |
+| Mux loop, whole run (with the wait for the last sync) | 207 to 406 MB/s | 432 to 976 MB/s |
+| Mux loop, until `finish` is called | (the same: the mux thread synced) | 561 to 2527 MB/s |
+| Mux thread CPU | 524 to 588 kcycles/packet | 124 to 157 kcycles/packet |
+| Mux thread per packet, p99 | 0.182 to 0.291 ms | 0.002 ms |
+| Mux thread per packet, max | 23.2 to 64.5 ms | 5.3 to 150.1 ms (see "Slow writes" below) |
+| Syncs in the mux loop (of 11 checkpoints) | 11 | 2 to 8 (3 to 9 coalesced) |
+| Allocations per packet | 3.13 (86,494 B) | 0.01 (16 B) |
+| `write` calls per packet | 1.02 | 1.01 |
+
+| 2160p60 HEVC CBR 40 Mb/s, 1200 packets | Before | After |
+|----------------------------------------|--------|-------|
+| Memory | 219 to 1094 MB/s | 841 to 3452 MB/s |
+| Writer CPU into memory | 312 to 476 kcycles/packet | 58 to 104 kcycles/packet |
+| File, no sync | 202 to 819 MB/s | 599 to 2021 MB/s |
+| File, sync per fragment (same thread) | 192 to 271 MB/s | 492 to 1330 MB/s |
+| Mux loop, whole run | 115 to 277 MB/s | 193 to 1841 MB/s |
+| Mux loop, until `finish` is called | (the same) | 562 to 2210 MB/s |
+| Mux thread CPU | 448 to 584 kcycles/packet | 129 to 148 kcycles/packet |
+| Mux thread per packet, max | 35.0 to 456.6 ms | 8.8 to 73.6 ms |
+| Syncs in the mux loop (of 11 checkpoints) | 11 | 1 to 7 (4 to 10 coalesced) |
+
+The packets are queued up front, so the mux loop runs far faster than
+real time and checkpoints pile up while a sync runs: they are coalesced,
+and fewer syncs run after than before. The mux loop figures therefore
+compare the same durability guarantee (the last checkpoint synced and
+journaled) but not the same number of syncs. The writer CPU moved, in
+part, to the NVENC readout, which now converts Annex B while it copies:
+see `a_direct_encode` below.
+
+### Slow writes: `bench-after2.exe`
+
+The bench of `916402c` could not say what the longest packets after
+were made of. `5683cff` adds to it: every `write` call of 1 ms or more
+is noted with its time span and whether a sync of the same file
+overlapped it, and `readout` (below). `bench-after2.exe`, built from
+`5683cff`, ran twice with `OPENRECORD_BENCH_RUNS=1 bench-after2.exe
+b_mux_throughput --ignored --nocapture --test-threads=1`, with one more
+run of `bench-before.exe` between them (logs
+`after2-b_mux_throughput-r1.log`, `ab-b_mux_throughput-before-r3.log`,
+`after2-b_mux_throughput-r2.log`; all exited 0). The disk's syncs were
+slow during the first and quick during the second. Ranges over the six
+mux loop runs of each (three at 1080p, three at 2160p):
+
+| Mux loop | After, run 1 | Before, run 3 | After, run 2 |
+|----------|--------------|---------------|--------------|
+| Syncs, mean (longest) | 59.2 to 592.0 ms (1582.2) | 4.1 to 25.6 ms (32.8) | 5.8 to 8.4 ms (18.0) |
+| Syncs (of 11 checkpoints) | 3 to 4 | 11 | 5 to 8 |
+| Longest `write` call | 4.7 to 192.8 ms | (not counted) | 3.3 to 6.2 ms |
+| Mux thread per packet, max | 4.4 to 191.2 ms | 12.3 to 44.7 ms | 7.0 to 9.5 ms |
+| Whole run | 58 to 436 MB/s | 229 to 589 MB/s | 1501 to 1924 MB/s |
+| Until `finish` is called | 474 to 3433 MB/s | (the same) | 1929 to 2714 MB/s |
+| Mux thread CPU | 113.0 to 131.1 kcycles/packet | 398.6 to 520.2 | 110.6 to 148.2 |
+
+In run 1, five of the six runs had a `write` call of 172 to 193 ms, and
+each overlapped a sync on the durability thread. In three it fell in a
+packet, which then took the mux thread 175 to 191 ms; in two it fell in
+`finish` (the last fragment), outside the per-packet times, which is
+why their maximum per packet is 4.4 ms. In run 2, with syncs of 18 ms at
+most, every `write` call of 1 ms or more overlapped a sync and the
+longest took 3.3 to 6.2 ms. So a sync through the second handle can
+still hold a write for most of its length when it is long. Why Windows
+held those writes was not determined; writes that extend the file are
+one candidate, not tested. The maxima of up to 150 ms in the pairs above
+come from the build without this count, so their cause is not shown.
+
+Without syncs, no `write` call reached 1 ms in either run. The longest
+packet (3.6 to 6.0 ms into a file, 1.9 to 3.5 ms into memory; before,
+in run 3: 4.2 to 6.6 and 2.7 to 9.1 ms) is the one that ends a fragment
+and writes its 10 MB in about 121 calls; the bench does not add up the
+time spent inside those calls.
+
+`f_fragment_cadence`, two pairs (capture to durable is in ADR-0051,
+section 7; every after run reported `durability thread true` and 0
+checkpoints coalesced):
+
+| Capture to packet written by the muxer, max | Before | After |
+|---------------------------------------------|--------|-------|
+| 1080p60 H.264 LL, 2 s / 1 s / 500 ms fragments | 14.3 / 28.0 / 33.9 and 10.6 / 12.0 / 7.2 ms | 15.3 / 19.3 / 21.9 and 100.9 / 16.1 / 20.1 ms |
+| 2160p60 HEVC LL, 2 s / 1 s / 500 ms fragments | 88.9 / 353.7 / 105.4 and 239.4 / 257.1 / 245.2 ms | 225.8 / 287.6 / 91.8 and 243.8 / 236.6 / 288.4 ms |
+| Mean sync, 1080p | 2.5 to 11.1 ms | 4.0 to 12.1 ms |
+| Mean sync, 2160p | 3.3 to 12.6 ms | 2.6 to 7.1 ms |
+
+At 2160p the encoder fell behind in every run (125 to 271 frames over
+budget), so capture to muxer is the encoder's backlog. At 1080p the
+syncs of a real-time recording took a few milliseconds, inside the
+run-to-run spread: these runs neither show nor rule out a lower maximum
+from moving them off the mux thread.
+
+`c_e2e`, one pair:
+
+| Case | Capture to muxer mean / p99 / max, before | After | Allocations per captured frame (whole process), before | After |
+|------|---------------------------------------------|-------|--------------------------------------------------------|-------|
+| 1080p60 H.264 LL, 2 s | 4.06 / 7.45 / 11.23 ms | 3.76 / 7.75 / 9.97 ms | 8.21 | 5.15 |
+| 1080p60 H.264 LL, 500 ms | 4.03 / 6.65 / 9.30 ms | 3.70 / 5.67 / 7.37 ms | 8.63 | 5.25 |
+| 1440p60 H.264 LL, 2 s | 5.60 / 8.86 / 10.67 ms | 5.42 / 7.15 / 10.00 ms | 8.25 | 5.14 |
+| 2160p60 HEVC LL, 2 s | 175.1 / 247.0 / 247.6 ms | 124.9 / 222.7 / 226.3 ms | 7.07 | 4.05 |
+| 2160p60 HEVC HQ B2, 2 s | 383.8 / 455.2 / 460.9 ms | 297.3 / 418.6 / 432.2 ms | 4.84 | 2.80 |
+
+The whole process makes about three fewer allocations per frame: the
+muxer's 3.13 per packet. `write` calls per encoded frame went from 1.02
+to 1.07 before to 1.00 to 1.04 after. The 2160p cases are encoder-bound
+in both builds (214 to 242 frames over budget for HEVC LL).
+
+`a_direct_encode`, one pair: `feed` + `drain` made 0.00 allocations per
+frame in both builds in all 9 cases; back-to-back rates were within the
+load's spread (after against before: 279.5 against 311.9 fps for 1080p
+H.264 LL, 221.1 against 180.0 for 1080p HEVC LL, 55.0 against 55.9 for
+2160p HEVC LL). The encode thread's CPU is read at a 15.6 ms timer
+resolution, too coarse to see the readout's conversion; `readout` in
+`b_mux_throughput` measures it below.
+
+### NVENC readout: the copy with and without the conversion
+
+`readout` in `b_mux_throughput` (from `5683cff`) rebuilds the 1200
+packets as Annex B, then copies them five times as they are and five
+times through `bitstream::annex_b_to_length_prefixed` into a `BytesMut`
+reserved with `length_prefixed_bound`, as the readout does (here from
+ordinary memory, not from a locked NVENC bitstream). Mean (median) per
+packet of about 86 KB, in the two runs of `bench-after2.exe` above:
+
+| Packets | Copy as it is | Copy converting to 4-byte lengths | Added by the conversion |
+|---------|---------------|-----------------------------------|-------------------------|
+| 1080p60 H.264 CQ 18 | 25.6 (26.1) and 27.9 (31.5) kcycles | 59.1 (64.8) and 66.9 (68.1) kcycles | 33.5 and 39.0 kcycles |
+| 2160p60 HEVC CBR 40 Mb/s | 24.8 (25.8) and 25.7 (27.9) kcycles | 58.6 (66.4) and 52.5 (60.4) kcycles | 33.8 and 26.8 kcycles |
+
+The encode thread spends 27 to 39 thousand more cycles per packet,
+while the mux thread went from 481 to 588 thousand to 118 to 157 at
+1080p and from 399 to 584 to 111 to 148 at 2160p. Readout and mux
+thread together, over every run above (`bench-after.exe` and
+`bench-after2.exe` after, `bench-before.exe` before): 177 to 224
+kcycles per packet at 1080p after against 507 to 616 before, and 163 to
+207 at 2160p against 424 to 610.
+
 ## Metrics
 
 - Process CPU percent (per-core and total), RSS / working set, GPU
