@@ -1,0 +1,129 @@
+//! Program preview ports (ADR-0028).
+//!
+//! The preview stage reads [`ProgramPreview`]: a status, start and stop,
+//! and the newest frame, which it never waits for. Behind it,
+//! [`crate::services::program_preview::ProgramPreviewService`] draws the
+//! active scene with a [`PreviewRenderer`] and the still images a
+//! [`StillImageLoader`] decodes. [`CaptureTargets`] lists what a capture
+//! source can point at, for the source's menu.
+
+use std::fmt;
+use std::path::Path;
+use std::sync::Arc;
+
+use openrecord_domain::ids::SourceId;
+use openrecord_domain::source::CaptureTarget;
+use openrecord_media_core::VideoFrame;
+
+use crate::ports::compositor::{CompositorError, Scene};
+
+/// One frame of the program as the preview shows it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct PreviewFrame {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Opaque BGRA8 rows, `width * 4` bytes each, top to bottom.
+    pub bgra: Arc<[u8]>,
+    /// Grows by one with every frame the preview publishes.
+    pub sequence: u64,
+}
+
+impl fmt::Debug for PreviewFrame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PreviewFrame")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("sequence", &self.sequence)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A source of the active scene that the preview does not draw, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotDrawn {
+    /// The source.
+    pub source: SourceId,
+    /// Why, in one sentence for the user.
+    pub reason: String,
+}
+
+/// What the preview is doing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PreviewStatus {
+    /// Nothing can be previewed in this build or on this computer.
+    Unavailable {
+        /// Why, in one sentence for the user.
+        reason: String,
+    },
+    /// Not running.
+    Stopped,
+    /// Running.
+    Running {
+        /// Sources of the active scene that are not drawn.
+        not_drawn: Vec<NotDrawn>,
+        /// Why the last frame could not be drawn, until one is.
+        problem: Option<String>,
+    },
+}
+
+/// The preview stage's port.
+pub trait ProgramPreview: Send + Sync {
+    /// What the preview is doing. Cheap: read under a short lock.
+    fn status(&self) -> PreviewStatus;
+
+    /// Run, drawing frames of `width` × `height` pixels, the size of the
+    /// canvas well on screen. Calling it again while running changes the
+    /// size. Returns at once: the work happens on the preview's thread.
+    fn start(&self, width: u32, height: u32);
+
+    /// Stop drawing and close every capture the preview opened. Returns
+    /// once they are closed.
+    fn stop(&self);
+
+    /// The newest frame, if one was drawn since the last start.
+    fn latest(&self) -> Option<Arc<PreviewFrame>>;
+}
+
+/// What capture sources can point at.
+pub trait CaptureTargets: Send + Sync {
+    /// The connected displays, in the capture adapter's order. May block
+    /// briefly: call it from a background executor.
+    ///
+    /// # Errors
+    ///
+    /// Why the displays could not be listed, in one sentence for the user.
+    fn displays(&self) -> Result<Vec<CaptureTarget>, String>;
+}
+
+/// Decodes still images for image sources.
+pub trait StillImageLoader: Send + Sync {
+    /// The image at `path` as a CPU frame in BGRA8 or RGBA8 with straight
+    /// alpha. Implementations refuse oversized files and images before
+    /// decoding them.
+    ///
+    /// # Errors
+    ///
+    /// Why the image cannot be shown, in one sentence for the user that
+    /// does not repeat the path.
+    fn load(&self, path: &Path) -> Result<VideoFrame, String>;
+}
+
+/// Draws a scene of layers into BGRA rows.
+pub trait PreviewRenderer: Send + Sync {
+    /// Draw `scene`, whose layers name `sources` (CPU BGRA8 or RGBA8
+    /// frames) by index, onto a `width` × `height` canvas. Returns opaque
+    /// BGRA8 rows, `width * 4` bytes each.
+    ///
+    /// # Errors
+    ///
+    /// A source or a layer the renderer cannot draw.
+    fn render(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError>;
+}

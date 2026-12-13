@@ -1,0 +1,509 @@
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use async_trait::async_trait;
+use crossbeam_channel::Sender;
+use openrecord_domain::canvas::Size;
+use openrecord_domain::source::{CaptureTarget, SourceKind, SourceKindTag};
+use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
+
+use super::*;
+use crate::errors::ApplicationError;
+use crate::ports::capture::{
+    CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
+    VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCaptureSession,
+    VideoCaptureSourceDescriptor, VideoSourceKind,
+};
+use crate::ports::compositor::{CompositorError, Scene};
+
+const DISPLAY_KEY: &str = "display:one";
+
+/// Records what it was asked to draw.
+#[derive(Default)]
+struct Renderer {
+    scenes: Mutex<Vec<(Scene, usize, u32, u32)>>,
+}
+
+impl Renderer {
+    fn count(&self) -> usize {
+        self.scenes.lock().unwrap().len()
+    }
+
+    fn last(&self) -> Option<(Scene, usize, u32, u32)> {
+        self.scenes.lock().unwrap().last().cloned()
+    }
+}
+
+impl PreviewRenderer for Renderer {
+    fn render(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError> {
+        self.scenes
+            .lock()
+            .unwrap()
+            .push((scene.clone(), sources.len(), width, height));
+        Ok(vec![0; (width * height * 4) as usize])
+    }
+}
+
+fn frame(width: u32, height: u32) -> VideoFrame {
+    VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width,
+        height,
+        stride: width * 4,
+        data: Arc::from(vec![0x40; (width * height * 4) as usize].into_boxed_slice()),
+        color_space: ColorSpace::SRGB,
+        pts: Timestamp::from_nanos(0),
+    }
+}
+
+/// Decodes `ok.png` as a 4 × 2 image and refuses anything else.
+#[derive(Default)]
+struct Images {
+    loads: AtomicUsize,
+}
+
+impl StillImageLoader for Images {
+    fn load(&self, path: &Path) -> Result<VideoFrame, String> {
+        self.loads.fetch_add(1, Ordering::SeqCst);
+        if path == Path::new("ok.png") {
+            Ok(frame(4, 2))
+        } else {
+            Err("This file is not an image.".into())
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Session {
+    descriptor: VideoCaptureSourceDescriptor,
+    stopped: Arc<AtomicBool>,
+}
+
+impl VideoCaptureSession for Session {
+    fn start(&mut self) -> Result<(), CaptureError> {
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), CaptureError> {
+        self.stopped.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn descriptor(&self) -> &VideoCaptureSourceDescriptor {
+        &self.descriptor
+    }
+
+    fn metrics(&self) -> VideoCaptureMetricsSnapshot {
+        VideoCaptureMetricsSnapshot::default()
+    }
+}
+
+/// What one open kept: its config, its frame sender, its stop flag.
+type OpenedCapture = (
+    VideoCaptureConfig,
+    Sender<CapturedVideoFrame>,
+    Arc<AtomicBool>,
+);
+
+/// One display and one window; opening keeps the frame sender.
+#[derive(Default)]
+struct Capture {
+    opened: Mutex<Vec<OpenedCapture>>,
+}
+
+impl Capture {
+    fn descriptor(id: &str, kind: VideoSourceKind) -> VideoCaptureSourceDescriptor {
+        VideoCaptureSourceDescriptor {
+            id: CaptureSourceId::new(id),
+            kind,
+            display_name: format!("{id} name"),
+            native_resolution: None,
+            max_frame_rate: None,
+            supports_hdr: false,
+            has_audio: false,
+        }
+    }
+
+    fn opened(&self) -> usize {
+        self.opened.lock().unwrap().len()
+    }
+
+    fn push(&self, width: u32, height: u32) {
+        let opened = self.opened.lock().unwrap();
+        let (_, sender, _) = opened.last().expect("a capture was opened");
+        sender
+            .send(CapturedVideoFrame {
+                frame: frame(width, height),
+                source: CaptureSourceId::new(DISPLAY_KEY),
+                capture_pts: Timestamp::from_nanos(0),
+                dropped_since_last: 0,
+            })
+            .unwrap();
+    }
+
+    fn stopped(&self) -> bool {
+        let opened = self.opened.lock().unwrap();
+        opened
+            .last()
+            .is_some_and(|(_, _, stopped)| stopped.load(Ordering::SeqCst))
+    }
+}
+
+#[async_trait]
+impl VideoCapturePort for Capture {
+    async fn enumerate(&self) -> Result<Vec<VideoCaptureSourceDescriptor>, ApplicationError> {
+        Ok(vec![
+            Self::descriptor(DISPLAY_KEY, VideoSourceKind::Display),
+            Self::descriptor("window:one", VideoSourceKind::Window),
+        ])
+    }
+
+    async fn permission_state(
+        &self,
+        _kind: PermissionKind,
+    ) -> Result<PermissionState, ApplicationError> {
+        Ok(PermissionState::Granted)
+    }
+
+    async fn open(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        let (frames_tx, frames) = crossbeam_channel::bounded(4);
+        let (_events_tx, events) = crossbeam_channel::bounded(4);
+        let stopped = Arc::new(AtomicBool::new(false));
+        self.opened
+            .lock()
+            .unwrap()
+            .push((config, frames_tx, Arc::clone(&stopped)));
+        Ok(VideoCaptureOpenResult {
+            session: Box::new(Session {
+                descriptor: source.clone(),
+                stopped,
+            }),
+            frames,
+            events,
+        })
+    }
+}
+
+struct Fixture {
+    scenes: Arc<SceneService>,
+    scene: openrecord_domain::ids::SceneId,
+    renderer: Arc<Renderer>,
+    images: Arc<Images>,
+    capture: Arc<Capture>,
+    preview: ProgramPreviewService,
+}
+
+fn fixture() -> Fixture {
+    let scenes = Arc::new(SceneService::in_memory());
+    let scene = scenes.add_scene(Some("Main")).unwrap();
+    scenes.set_active(scene).unwrap();
+    let renderer = Arc::new(Renderer::default());
+    let images = Arc::new(Images::default());
+    let capture = Arc::new(Capture::default());
+    let preview = ProgramPreviewService::new(
+        Arc::clone(&scenes),
+        PreviewPorts {
+            capture: Some(Arc::clone(&capture) as Arc<dyn VideoCapturePort>),
+            capture_unavailable: "No capture here.".into(),
+            images: Arc::clone(&images) as Arc<dyn StillImageLoader>,
+            renderer: Arc::clone(&renderer) as Arc<dyn PreviewRenderer>,
+        },
+        PreviewConfig {
+            frame_rate: FrameRate { num: 200, den: 1 },
+            ..PreviewConfig::DEFAULT
+        },
+    );
+    Fixture {
+        scenes,
+        scene,
+        renderer,
+        images,
+        capture,
+        preview,
+    }
+}
+
+/// Wait up to two seconds for `done`.
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !done() {
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn not_drawn(preview: &ProgramPreviewService) -> Vec<String> {
+    match preview.status() {
+        PreviewStatus::Running { not_drawn, .. } => {
+            not_drawn.into_iter().map(|entry| entry.reason).collect()
+        }
+        other => panic!("not running: {other:?}"),
+    }
+}
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-3
+}
+
+#[test]
+fn a_colour_fills_the_preview_and_a_still_scene_is_drawn_once() {
+    let f = fixture();
+    let (source, _) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for("a frame", || f.preview.latest().is_some());
+    let latest = f.preview.latest().unwrap();
+    assert_eq!((latest.width, latest.height), (192, 108));
+    assert_eq!(latest.bgra.len(), 192 * 108 * 4);
+    let (scene, sources, width, height) = f.renderer.last().unwrap();
+    assert_eq!((sources, width, height), (1, 192, 108));
+    let rect = scene.layers[0].rect;
+    assert!(close(rect.x, 0.0) && close(rect.y, 0.0));
+    assert!(
+        close(rect.width, 192.0) && close(rect.height, 108.0),
+        "{rect:?}"
+    );
+
+    // Nothing changes: nothing is drawn again.
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(f.renderer.count(), 1);
+    // An edit draws again.
+    f.scenes
+        .set_source_kind(
+            source,
+            SourceKind::Color {
+                rgba: 0xFF_00_00_FF,
+                size: Size::new(960, 540),
+            },
+            None,
+        )
+        .unwrap();
+    wait_for("a second frame", || f.renderer.count() >= 2);
+    let (scene, ..) = f.renderer.last().unwrap();
+    assert!(close(scene.layers[0].rect.width, 96.0));
+    f.preview.stop();
+}
+
+#[test]
+fn sources_without_a_target_and_kinds_not_drawn_yet_say_why() {
+    let f = fixture();
+    for tag in [
+        SourceKindTag::Display,
+        SourceKindTag::Image,
+        SourceKindTag::Text,
+        SourceKindTag::Window,
+    ] {
+        f.scenes
+            .add_source(f.scene, tag.default_kind(), None)
+            .unwrap();
+    }
+    f.preview.start(192, 108);
+    wait_for(
+        "the reasons",
+        || matches!(f.preview.status(), PreviewStatus::Running { ref not_drawn, .. } if not_drawn.len() == 4),
+    );
+    assert_eq!(
+        not_drawn(&f.preview),
+        [
+            "Choose a display.",
+            "Choose an image file.",
+            "Text is not drawn yet.",
+            "Window capture is not available yet.",
+        ]
+    );
+    assert_eq!(f.capture.opened(), 0);
+    f.preview.stop();
+}
+
+#[test]
+fn an_image_is_decoded_once_and_drawn_at_its_size() {
+    let f = fixture();
+    f.scenes
+        .add_source(
+            f.scene,
+            SourceKind::Image {
+                file: Some("ok.png".into()),
+            },
+            None,
+        )
+        .unwrap();
+    let (broken, _) = f
+        .scenes
+        .add_source(
+            f.scene,
+            SourceKind::Image {
+                file: Some("broken.png".into()),
+            },
+            None,
+        )
+        .unwrap();
+    f.preview.start(1920, 1080);
+    wait_for("the image", || {
+        f.renderer
+            .last()
+            .is_some_and(|(scene, ..)| scene.layers.len() == 1)
+    });
+    let (scene, ..) = f.renderer.last().unwrap();
+    let rect = scene.layers[0].rect;
+    assert!(
+        close(rect.width, 4.0) && close(rect.height, 2.0),
+        "{rect:?}"
+    );
+    wait_for("the failure", || {
+        matches!(f.preview.status(), PreviewStatus::Running { ref not_drawn, .. }
+            if not_drawn.iter().any(|entry| entry.source == broken))
+    });
+    assert_eq!(not_drawn(&f.preview), ["This file is not an image."]);
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(f.images.loads.load(Ordering::SeqCst), 2);
+    f.preview.stop();
+}
+
+#[test]
+fn a_display_is_captured_while_shown_and_closed_when_hidden() {
+    let f = fixture();
+    let (_, item) = f
+        .scenes
+        .add_source(
+            f.scene,
+            SourceKind::Display {
+                target: Some(CaptureTarget {
+                    key: DISPLAY_KEY.into(),
+                    label: "Display one".into(),
+                }),
+                cursor: false,
+            },
+            None,
+        )
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for("the capture", || f.capture.opened() == 1);
+    {
+        let opened = f.capture.opened.lock().unwrap();
+        assert!(
+            !opened[0].0.capture_cursor,
+            "the cursor setting is passed on"
+        );
+        assert_eq!(opened[0].0.frame_rate, FrameRate { num: 200, den: 1 });
+    }
+    f.capture.push(1920, 1080);
+    wait_for("the display layer", || {
+        f.renderer
+            .last()
+            .is_some_and(|(scene, ..)| scene.layers.len() == 1)
+    });
+    let (scene, ..) = f.renderer.last().unwrap();
+    assert!(close(scene.layers[0].rect.width, 192.0));
+
+    f.scenes.set_item_visible(f.scene, item, false).unwrap();
+    wait_for("the capture to close", || f.capture.stopped());
+    f.preview.stop();
+    assert_eq!(f.capture.opened(), 1);
+}
+
+#[test]
+fn stopping_closes_the_captures_and_forgets_the_frame() {
+    let f = fixture();
+    f.scenes
+        .add_source(
+            f.scene,
+            SourceKind::Display {
+                target: Some(CaptureTarget {
+                    key: DISPLAY_KEY.into(),
+                    label: "Display one".into(),
+                }),
+                cursor: true,
+            },
+            None,
+        )
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for("the capture", || f.capture.opened() == 1);
+    wait_for("a frame", || f.preview.latest().is_some());
+    f.preview.stop();
+    assert!(f.capture.stopped());
+    assert_eq!(f.preview.status(), PreviewStatus::Stopped);
+    assert!(f.preview.latest().is_none());
+    // Stopping twice is harmless, and the preview starts again.
+    f.preview.stop();
+    f.preview.start(192, 108);
+    wait_for("a second capture", || f.capture.opened() == 2);
+    f.preview.stop();
+}
+
+#[test]
+fn a_missing_display_says_so() {
+    let f = fixture();
+    f.scenes
+        .add_source(
+            f.scene,
+            SourceKind::Display {
+                target: Some(CaptureTarget {
+                    key: "display:gone".into(),
+                    label: "Gone".into(),
+                }),
+                cursor: true,
+            },
+            None,
+        )
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for(
+        "the reason",
+        || matches!(f.preview.status(), PreviewStatus::Running { ref not_drawn, .. } if !not_drawn.is_empty()),
+    );
+    assert_eq!(not_drawn(&f.preview), ["This display is not connected."]);
+    f.preview.stop();
+}
+
+#[test]
+fn displays_are_listed_without_windows() {
+    let f = fixture();
+    let displays = f.preview.displays().unwrap();
+    assert_eq!(
+        displays,
+        [CaptureTarget {
+            key: DISPLAY_KEY.into(),
+            label: format!("{DISPLAY_KEY} name"),
+        }]
+    );
+    let without = ProgramPreviewService::new(
+        Arc::clone(&f.scenes),
+        PreviewPorts {
+            capture: None,
+            capture_unavailable: "No capture here.".into(),
+            images: Arc::clone(&f.images) as Arc<dyn StillImageLoader>,
+            renderer: Arc::clone(&f.renderer) as Arc<dyn PreviewRenderer>,
+        },
+        PreviewConfig::DEFAULT,
+    );
+    assert_eq!(without.displays(), Err("No capture here.".to_owned()));
+}
+
+#[test]
+fn a_requested_size_fits_the_largest_preview() {
+    let max = Size::new(1920, 1080);
+    assert_eq!(fit(Size::new(640, 360), max), Size::new(640, 360));
+    assert_eq!(fit(Size::new(3840, 2160), max), Size::new(1920, 1080));
+    assert_eq!(fit(Size::new(3840, 1080), max), Size::new(1920, 540));
+    assert_eq!(fit(Size::new(0, 0), max), Size::new(2, 2));
+    assert!((scale_of(Size::new(960, 540), max) - 0.5).abs() < 1e-12);
+    assert_eq!(
+        frame_interval(FrameRate { num: 0, den: 1 }),
+        Duration::from_secs(1) / 30
+    );
+}

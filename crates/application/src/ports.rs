@@ -12,6 +12,7 @@ pub mod muxing;
 pub mod platform;
 pub mod plugins;
 pub mod preferences;
+pub mod program;
 pub mod recovery;
 pub mod resources;
 pub mod scenes;
