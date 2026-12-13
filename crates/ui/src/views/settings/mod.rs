@@ -22,6 +22,7 @@ mod destinations;
 mod info_pages;
 mod page;
 mod rail;
+mod recording;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 
@@ -34,6 +35,7 @@ pub use category::SettingsCategory;
 
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
+use self::recording::RecordingPage;
 use super::Shell;
 use crate::components::{motion, OnChange};
 use crate::theme::Appearance;
@@ -51,6 +53,8 @@ pub struct SettingsView {
     catalog: &'static [PlatformInfo],
     /// The Destinations page and its add and edit flow.
     destinations: DestinationsPage,
+    /// The Recording page: the recordings folder.
+    recording: RecordingPage,
     /// Focus handles of the page controls.
     focus: FocusPool,
     /// Where to move keyboard focus once the frame is drawn: state changes
@@ -76,6 +80,7 @@ impl SettingsView {
             rail_focus: cx.focus_handle().tab_stop(true),
             catalog: PLATFORMS,
             destinations: DestinationsPage::default(),
+            recording: RecordingPage::default(),
             focus: FocusPool::default(),
             pending_focus: None,
             visible_focus: None,
@@ -94,13 +99,17 @@ impl SettingsView {
 
     /// Show the page of `category`. Leaving the Destinations page closes
     /// its form, wiping the key typed into it; selecting Destinations
-    /// again keeps the form open.
+    /// again keeps the form open. Selecting Recording reads the folder
+    /// again.
     pub fn select(&mut self, category: SettingsCategory, cx: &mut Context<'_, Self>) {
         if self.category == category {
             return;
         }
         if category != SettingsCategory::Destinations {
             self.destinations.close(cx);
+        }
+        if category == SettingsCategory::Recording {
+            self.read_recording_folder(cx);
         }
         self.category = category;
         cx.notify();
@@ -135,6 +144,7 @@ impl Render for SettingsView {
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             SettingsCategory::Appearance => self.render_appearance(&palette, cx),
+            SettingsCategory::Recording => self.render_recording(&palette, cx),
             category => info_pages::render(
                 category,
                 info_pages::StorageNotes {

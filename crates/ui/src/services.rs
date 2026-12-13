@@ -9,13 +9,14 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    UnavailableProgramPreview, UnavailableRecorder, UnavailableResourceMonitor,
-    UnavailableSceneFiles, UnavailableVirtualCamera,
+    UnavailableProgramPreview, UnavailableRecorder, UnavailableRecordingsFolder,
+    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
+use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
@@ -105,6 +106,10 @@ pub struct UiServices {
     /// The Record control (ADR-0027). Its start and stop block, so the
     /// views call them on the background executor.
     pub recorder: Arc<dyn Recorder>,
+    /// The folder recordings go to, as the Recording page of Settings
+    /// shows and changes it. Choosing and resetting block on the disk, so
+    /// the page calls them on the background executor.
+    pub recordings_folder: Arc<dyn RecordingsFolderSettings>,
 }
 
 impl UiServices {
@@ -131,6 +136,7 @@ impl UiServices {
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
             )),
+            recordings_folder: Arc::new(UnavailableRecordingsFolder),
         }
     }
 }
