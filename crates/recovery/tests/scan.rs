@@ -17,7 +17,7 @@ use openrecord_application::ports::recovery::{
     RecoveryJournal, RecoveryPort, RecoveryProblem, RecoveryScan, SessionScan, SessionStatus,
     StopReason, TrackKind, UnrecoverableReason,
 };
-use openrecord_recovery::{crc32, FileRecovery, JournalHeader, JournalWriter, RecoveryConfig};
+use openrecord_recovery::{crc32, FileRecovery, JournalHeader, JournalWriter};
 use support::{fresh_dir, raw_header, record, record_with, scan, scan_unchanged, End, Recording};
 
 /// 45 frames, a keyframe every 15, 15 fragments of 3 frames (100 ms).
@@ -727,6 +727,8 @@ fn a_directory_that_cannot_be_read_is_an_error_naming_it_only() {
 #[test]
 fn a_locked_recording_does_not_fail_the_scan() {
     use std::os::windows::fs::OpenOptionsExt;
+
+    use openrecord_recovery::RecoveryConfig;
 
     let dir = fresh_dir("locked");
     clip("locked.mp4", End::Finalized).write(&dir, "locked.mp4");
