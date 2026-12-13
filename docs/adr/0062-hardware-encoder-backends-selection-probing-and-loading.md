@@ -422,7 +422,7 @@ project licence.
 
 ## References
 
-Pages read with WebFetch on 2026-12-13:
+Pages read with a web fetch on 2026-12-13:
 
 - Microsoft Learn, Hardware MFTs (updated 2025-03-11):
   <https://learn.microsoft.com/en-us/windows/win32/medfound/hardware-mfts>

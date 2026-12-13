@@ -397,7 +397,7 @@ this ADR changes the project licence.
 
 ## References
 
-Pages read with WebFetch on 2026-12-13:
+Pages read with a web fetch on 2026-12-13:
 
 - Microsoft, `MFCreateDXGIDeviceManager` (updated 2024-02-22):
   <https://learn.microsoft.com/en-us/windows/win32/api/mfapi/nf-mfapi-mfcreatedxgidevicemanager>
