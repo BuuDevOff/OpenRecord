@@ -9,181 +9,255 @@
 
 <p align="center"><em>Capture without compromise.</em></p>
 
-[![Status](https://img.shields.io/badge/status-pre--alpha-red)](docs/progress.md)
-[![License](https://img.shields.io/badge/license-Source%20Available%20(draft)-orange)](LICENSE)
-[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20Linux%20%7C%20macOS-blue)]()
-[![Language](https://img.shields.io/badge/language-Rust-dea584)]()
+<p align="center">
+  <a href="https://github.com/BuuDevOff/OpenRecord/actions/workflows/ci.yml"><img src="https://github.com/BuuDevOff/OpenRecord/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI" /></a>
+  <a href="https://github.com/BuuDevOff/OpenRecord/actions/workflows/deny.yml"><img src="https://github.com/BuuDevOff/OpenRecord/actions/workflows/deny.yml/badge.svg?branch=main" alt="cargo-deny" /></a>
+  <a href="https://github.com/BuuDevOff/OpenRecord/releases"><img src="https://img.shields.io/github/downloads/BuuDevOff/OpenRecord/total" alt="Downloads" /></a>
+  <a href="https://github.com/BuuDevOff/OpenRecord/commits/main"><img src="https://img.shields.io/github/commit-activity/t/BuuDevOff/OpenRecord" alt="Commits" /></a>
+  <a href="https://github.com/BuuDevOff/OpenRecord/graphs/contributors"><img src="https://img.shields.io/github/contributors/BuuDevOff/OpenRecord" alt="Contributors" /></a>
+  <br/>
+  <a href="docs/progress.md"><img src="https://img.shields.io/badge/status-pre--alpha-red" alt="Status: pre-alpha" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Source%20Available%20%28draft%29-orange" alt="License: Source Available (draft)" /></a>
+  <a href="#platforms"><img src="https://img.shields.io/badge/checked%20on-Windows%2011-blue" alt="Checked on Windows 11" /></a>
+  <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/rust-1.100.1-dea584" alt="Rust 1.100.1" /></a>
+</p>
 
 ---
 
-## Development status
+Open Record is a native streaming and recording application written in Rust,
+with [GPUI](https://github.com/zed-industries/gpui) for the user interface. No
+Electron, no Tauri, no web shell.
 
-**Open Record is in early pre-alpha scaffolding.**
+## Status
 
-Nothing in this repository is a shipping product yet. The current codebase is a
-documented roadmap, an architecture skeleton and a workspace layout. No capture,
-encoding, streaming, audio, recovery, UI or plugin feature is production-ready.
-There are no installers, no signed releases, no benchmarks, and no guarantees.
+**Pre-alpha: usable on Windows for the features below, not yet stable.** The
+app opens, arranges scenes, records the screen to MP4 and recovers recordings
+left by a crash. Settings files and interfaces can still change, and there
+are no releases or installers yet: build from source.
+Do not rely on it for recordings you cannot afford to lose.
 
-- Every item in [`TASK.md`](TASK.md) is a requirement, not a completed feature.
-- Progress, evidence and known limitations are tracked in [`docs/progress.md`](docs/progress.md).
-- Milestones are published only once their acceptance gates in `TASK.md` pass.
-- Any screenshots in this README are either textual mockups or explicitly labeled.
+- The app has been run and checked on **Windows 11 only**. Linux and macOS are
+  built and tested in CI, but the app has not been run on them.
+- Evidence for every feature (commits, tests, what was and was not checked) is
+  in [`docs/progress.md`](docs/progress.md). The roadmap is
+  [`TASK.md`](TASK.md): a ticked box has evidence, an open box is still a
+  requirement.
 
-Do not use Open Record in production. Do not record anything you are not willing
-to lose. Interfaces, data formats, configuration schemas, plugin ABI and license
-terms are all subject to change.
+## What works today
 
-## What Open Record aims to be
+On Windows 11, from a source build of `main`:
 
-A native, cross-platform streaming and recording application written in Rust
-with [GPUI](https://github.com/zed-industries/zed/tree/main/crates/gpui) for the
-user interface. The design goals are:
+- **Window and tabs.** A native GPUI window with its own title bar: logo,
+  pre-alpha label, the Production, Settings and Marketplace tabs and themed
+  window buttons.
+- **Glass appearance.** Dark Glass and Light Glass themes with window opacity,
+  background blur, glow, opaque mode and opaque canvases, in
+  Settings > Appearance; saved and restored at the next start.
+- **Scenes and sources.** Scene list and source tree with nested scenes,
+  groups, visibility and lock, rename, duplicate, reorder, context menus and
+  undo/redo; saved to `scenes.json`.
+- **Program preview.** The PC canvas draws the active scene's display sources
+  (choice of display, cursor on or off), image sources (PNG, JPEG, BMP, GIF or
+  WebP from a file dialog; only BMP and PNG tried so far) and color sources.
+- **Arranging sources on the canvas.** Click to select, drag to move, eight
+  resize handles, snapping with guides, arrow-key nudges, one undo step per
+  drag, and Fit, Stretch, Center and Reset in the item menu.
+- **Recording to MP4.** The Record button records the primary display, video
+  only, at 30 fps into a fragmented MP4 in `Videos\Open Record`, with the
+  NVIDIA hardware encoder (NVENC H.264, 1920×1080) when an NVIDIA GPU offers
+  it, otherwise software AV1 at 640×360.
+- **Recovery at startup.** The app scans its recordings folder at start; a
+  report lists recordings left by a crash, repairs one to a checked copy on
+  request, and removes an original only after a confirmation that says when
+  the copy is partial.
+- **Destinations.** Settings > Destinations adds, edits, switches and removes
+  streaming destinations from a catalog of 23 platforms plus a custom server,
+  with a masked stream key kept in the operating system's credential store
+  (not yet checked against the real store); Production lists them as
+  channels.
+- **Performance readout.** Process and system CPU, GPU, memory and video
+  memory in the transport bar and a Performance panel.
+- **Virtual camera status.** The camera control in Production reads the real
+  status of the Windows virtual camera (not installed, ready or running).
 
-- **Native by default.** No Electron, no Tauri, no embedded web shell for the
-  application UI. GPUI across Windows, Linux (Wayland/X11) and macOS.
-- **Professional capture and compositing pipeline.** GPU-first scene compositor,
-  shared capture resources across canvases, deterministic frame pacing and
-  honest handling of SDR/HDR, color spaces and platform permissions.
-- **Professional audio engine.** Real-time mixer with gain, fader, mute, solo,
-  pan, metering, buses, sends, routing matrix, independent recording and stream
-  tracks, and effect plugin hosting where licensing allows.
-- **Reliable recording with smart recovery.** Crash-resistant segmented or
-  fragmented recording, durable recovery journal, keyframe-aligned checkpoints,
-  configurable replay buffer and a startup recovery scanner. Never blindly
-  truncates arbitrary bytes.
-- **Multistream to configured destinations.** Twitch, YouTube, TikTok,
-  Instagram, Kick and custom RTMP/RTMPS/SRT/WHIP endpoints, with per-destination
-  encoder profiles, OAuth/PKCE where supported and bounded reconnect. Real
-  platform tests require authorized accounts and are tracked separately.
-- **Independent canvas modes.** PC-only, mobile-only, dual canvas, custom
-  aspect ratios (16:9, 9:16, 1:1, 4:5, ultrawide, custom), with shared capture
-  resources and independent layout/encoding per canvas.
-- **Native production workspace.** Preview-dominant layout, scene/source tree,
-  dockable audio mixer, compact destination list and bottom transport controls.
-  All advanced configuration lives in Settings; the production view stays
-  minimal.
-- **Global chat.** Unified chat view across providers (authorized APIs only),
-  per-message platform badge, filters, bounded history, destination selector
-  for outgoing messages and a native on-stream widget editor.
-- **Plugin architecture and marketplace.** Versioned manifest, capability
-  model, signed packages, sandboxed control-plane extensions (WASM candidate)
-  and isolated native processes for performance-critical plugins.
+### Not there yet
 
-## Repository layout
+- **Going live.** The RTMP/RTMPS client and multi-destination fan-out exist
+  and are tested against local servers only; Go Live in the app is disabled.
+- **Audio in the app.** The real-time audio engine, routing graph and
+  multitrack AAC output are tested on their own, but the app does not run
+  them: recordings have no sound, and there is no mixer or microphone.
+- **Recording the scene.** Record captures the display, not the composed
+  scene; no pause, splitting, or choice of folder or encoder.
+- **More sources and canvases.** Window, camera and text sources are not drawn;
+  the Mobile 9:16 canvas is empty; no rotation handles.
+- **Virtual camera output.** It needs a one-time administrator install
+  ([`tools/virtual-camera`](tools/virtual-camera/README.md)), has not been seen
+  in another application yet, and nothing feeds it frames.
+- **Linux and macOS.** No display capture or recording there yet.
+- Chat, alerts and widgets, plugins and the Marketplace (a placeholder tab),
+  replay buffer, screenshots, platform sign-in, releases and installers.
+
+See [`TASK.md`](TASK.md) for the full roadmap.
+
+## Goals
+
+Where Open Record is heading; these are aims, not features of today's build:
+
+- **Native everywhere.** GPUI on Windows, Linux (Wayland and X11) and macOS,
+  with no web shell for the application UI.
+- **GPU-first capture and compositing**, with capture shared across canvases
+  and honest handling of color spaces, SDR/HDR and platform permissions.
+- **A real-time audio engine** with mixer strips, buses, a routing matrix and
+  separate recording and stream tracks.
+- **Reliable recording** that survives crashes through a recovery journal and
+  a startup recovery scanner, and never truncates bytes blindly.
+- **Multistream** to Twitch, YouTube, TikTok, Instagram, Kick and custom
+  RTMP/RTMPS/SRT/WHIP endpoints, with a profile per destination.
+- **Independent PC and mobile canvases**, a global chat across platforms, and
+  sandboxed plugins with a marketplace.
+
+## Platforms
+
+| OS | App run and checked | CI: build, clippy, tests | Notes |
+|----|---------------------|--------------------------|-------|
+| Windows 11 | yes (one machine, NVIDIA RTX 3090 Ti) | yes | Display capture (Windows.Graphics.Capture) and NVENC in the app; WASAPI audio and AAC tested outside it |
+| Linux | no | yes (`ubuntu-latest`) | No window opened yet; display capture and recording not wired |
+| macOS | no | yes (`macos-latest`) | No window opened yet; display capture and recording not wired |
+
+## Build and run
+
+**Prerequisites**
+
+- Rust through [rustup](https://rustup.rs). [`rust-toolchain.toml`](rust-toolchain.toml)
+  pins Rust 1.100.1 (GPUI 0.3.0 needs it) with rustfmt and clippy; rustup
+  installs it on the first `cargo` command.
+- Linux only, the system packages CI installs to build GPUI and run the tests
+  (the app itself has not been run on Linux):
+  `build-essential libfontconfig-dev libwayland-dev libx11-xcb-dev
+  libxcb-randr0-dev libxcb-xfixes0-dev libxkbcommon-dev libxkbcommon-x11-dev
+  pkg-config`. CI also installs `ffmpeg`, used by the tests that decode the
+  files Open Record writes.
+- On Windows, for hardware encoding: an NVIDIA GPU with driver 570 or newer.
+  Without one, recording falls back to software AV1.
+
+**Run the app**
+
+```sh
+git clone https://github.com/BuuDevOff/OpenRecord.git
+cd OpenRecord
+cargo run -p openrecord-desktop --release
+```
+
+The binary is `openrecord` (`target/release/openrecord.exe` on Windows). Use a
+release build: in a debug build the software AV1 encoder falls behind and
+loses frames.
+
+Settings, destinations and scenes are versioned JSON files in
+`%LOCALAPPDATA%\OpenRecord` on Windows (`~/Library/Application Support/OpenRecord`
+on macOS, `~/.config/openrecord` on Linux). Stream keys are not stored in
+these files. Recordings go to `Open Record` in your Videos folder.
+
+**Checks** (the same gate as CI; `cargo deny` needs
+[cargo-deny](https://github.com/EmbarkStudios/cargo-deny)):
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p xtask -- check-architecture
+cargo deny check
+```
+
+## Measured so far
+
+Recorded in [`docs/progress.md`](docs/progress.md) and
+[`docs/benchmarks.md`](docs/benchmarks.md), on one Windows 11 machine with an
+NVIDIA RTX 3090 Ti, release builds:
+
+- **The app's recorder:** a 5 s live test of the Record button's recorder
+  wrote 150 frames at 30.0 fps, 0 lost, with NVENC H.264 at 1920×1080.
+- **GPU pipeline test (not the app):** NVENC H.264 and HEVC encoded a 1080p60
+  screen capture at 59.1 to 60.0 fps, 0 frames dropped, encode latency under
+  10 ms at p95. The screen was nearly static in the HEVC runs, so HEVC under
+  motion is not measured.
+
+No comparison with OBS or any other application has been run.
+
+## Architecture
+
+Hexagonal (ports and adapters), in one Cargo workspace:
+
+- `crates/domain` holds the pure model (no I/O, no platform APIs) and
+  `crates/application` the services and the ports they need.
+- Adapter crates implement those ports: capture, compositor, encoding, NVENC,
+  muxing, audio, streaming, recovery, storage, platform, virtual camera.
+- `crates/ui` is the only crate that uses GPUI; `apps/desktop` is the
+  composition root that wires adapters into the app.
+
+`cargo run -p xtask -- check-architecture` enforces these rules in CI. See
+[ADR-0002](docs/adr/0002-hexagonal-architecture.md),
+[ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
+[`docs/architecture/threading.md`](docs/architecture/threading.md) and the
+[ADR index](docs/adr/README.md). Most ADRs are accepted; ADR-0016, ADR-0023,
+ADR-0026 to ADR-0029 and ADR-0031 are still proposed.
 
 ```text
 /
-├── apps/
-│   └── desktop/              # GPUI application shell (composition root)
+├── apps/desktop/                  # The app (binary `openrecord`), composition root
 ├── crates/
-│   ├── domain/               # Pure domain entities and use cases
-│   ├── application/          # Application services and orchestration
-│   ├── media-core/           # Media clock, formats, frame ownership
-│   ├── capture/              # Platform capture adapters
-│   ├── compositor/           # GPU scene compositor
-│   ├── audio/                # Real-time audio engine and mixer
-│   ├── encoding/             # Encoder abstraction and bindings
-│   ├── muxing/               # Container muxing (MP4/fMP4, MKV, WebM, MOV)
-│   ├── streaming/            # RTMP/RTMPS/SRT/WHIP and destinations
-│   ├── recovery/             # Durable recovery journal and repair
-│   ├── storage/              # Settings, credential store, library
-│   ├── plugins/              # Plugin host, manifest and SDK surface
-│   ├── platform/             # OS integration (dialogs, notifications, perms)
-│   ├── ui/                   # GPUI views, widgets, themes, design tokens
-│   └── telemetry/            # Structured tracing, metrics, crash reports
-├── tests/                    # Integration and end-to-end harness
-├── benches/                  # Benchmark suites (Criterion)
-├── docs/
-│   ├── adr/                  # Architecture Decision Records
-│   ├── progress.md           # Per-task evidence log
-│   └── benchmarks.md         # Methodology and raw results
-├── .github/                  # Templates and workflows (placeholder)
-├── CODE_OF_CONDUCT.md
-├── CONTRIBUTING.md
-├── SECURITY.md
-├── CHANGELOG.md
-├── NOTICE
-├── AUTHORS
-├── LICENSE                   # Source Available draft, pending owner approval
-├── TASK.md                   # Master development checklist
-└── README.md
+│   ├── domain/                    # Pure domain model
+│   ├── application/               # Services and ports
+│   ├── media-core/                # Media clock, timestamps, formats, frames
+│   ├── gpu/                       # Shared Direct3D 11 device and texture pools
+│   ├── capture/                   # Display capture (Windows.Graphics.Capture)
+│   ├── compositor/                # CPU and Direct3D 11 compositors
+│   ├── encoding/                  # Encoder port and rav1e (software AV1)
+│   ├── nvenc/                     # NVENC H.264 and HEVC
+│   ├── muxing/                    # Fragmented MP4 writer
+│   ├── audio/                     # Real-time audio engine and routing graph
+│   ├── audio-devices/             # WASAPI devices
+│   ├── audio-codecs/              # Media Foundation AAC
+│   ├── streaming/                 # RTMP/RTMPS client and fan-out
+│   ├── recovery/                  # Recovery scanner, repair and validation
+│   ├── storage/                   # Settings files and credential store
+│   ├── platform/                  # OS integration and resource monitor
+│   ├── virtual-camera/            # Virtual camera backends
+│   ├── virtual-camera-source/     # Windows camera media source DLL
+│   ├── ui/                        # GPUI views, components and themes
+│   ├── plugins/                   # Placeholder (TASK.md section 12)
+│   └── telemetry/                 # Placeholder
+├── tests/                         # Workspace integration tests
+├── xtask/                         # Architecture check and progress treemap
+├── tools/virtual-camera/          # Virtual camera install scripts (Windows)
+├── docs/                          # ADRs, progress log, benchmarks, design
+└── TASK.md                        # Roadmap and checklist
 ```
-
-See [docs/adr/0003-cargo-workspace-layout.md](docs/adr/0003-cargo-workspace-layout.md)
-for the rationale.
-
-## Supported platforms
-
-First-class targets:
-
-| OS       | Status     | Notes                                                  |
-|----------|------------|--------------------------------------------------------|
-| Windows  | planned    | WGC/DXGI capture, WASAPI audio, NVENC/AMF/QSV encoders |
-| Linux    | planned    | PipeWire + xdg-desktop-portal (Wayland), X11 fallback  |
-| macOS    | planned    | ScreenCaptureKit, CoreAudio, VideoToolbox              |
-
-Platform-specific limitations (protected content, portals, driver
-requirements) will be documented explicitly as they are discovered. See
-[`docs/adr`](docs/adr) for platform decisions.
-
-## Building
-
-The Rust workspace is wired up but no crate ships functional features yet.
-With a current stable Rust toolchain installed:
-
-```sh
-cargo check --workspace
-```
-
-Build commands for the desktop app will appear once the GPUI shell is
-runnable. See [`docs/progress.md`](docs/progress.md) for the latest state.
 
 ## Progress
 
 ![Progress treemap of TASK.md: one tile per section, sized by its checklist items and coloured by the share checked](docs/progress/treemap.svg)
 
-One tile per [`TASK.md`](TASK.md) section, sized by its checklist items (sub-items included) and coloured by the share checked; regenerated with `cargo run -p xtask -- treemap`.
-
-## Roadmap
-
-The authoritative roadmap is [`TASK.md`](TASK.md). It is a dependency-ordered
-checklist. Every item is a requirement; nothing is implemented until its box
-is checked with evidence in `docs/progress.md`.
-
-High-level sequencing:
-
-1. Repository, governance and license foundation.
-2. Research, ADRs and Cargo workspace.
-3. Native platform foundation (GPUI shell, settings, localization).
-4. Capture, GPU compositor and frame pacing.
-5. Scenes, sources and multi-canvas.
-6. Professional audio engine.
-7. Encoding and media output.
-8. Recording and Smart Recovery.
-9. Multistream and accounts.
-10. Global chat and widgets.
-11. GPUI design system and workspace.
-12. Plugin architecture and marketplace.
-13. Performance, reliability and security hardening.
-14. Testing, CI/CD and packaging.
-15. Benchmarks against a specified OBS version.
-16. Documentation and release readiness.
+One tile per [`TASK.md`](TASK.md) section, sized by its checklist items
+(sub-items included) and coloured by the share checked; regenerated with
+`cargo run -p xtask -- treemap`.
 
 ## Contributing
 
-Open Record is a Source Available project. The license is a working draft
-awaiting owner and legal approval. Please read:
-
-- [CONTRIBUTING.md](CONTRIBUTING.md)
-- [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
-- [SECURITY.md](SECURITY.md) for coordinated vulnerability disclosure
-- [LICENSE](LICENSE) (draft)
-- [NOTICE](NOTICE) for third-party attribution requirements
+Please read [CONTRIBUTING.md](CONTRIBUTING.md) and the
+[Code of Conduct](CODE_OF_CONDUCT.md). Commits follow Conventional Commits,
+every change records its evidence in [`docs/progress.md`](docs/progress.md),
+and "compiles on three OSes" does not count as "works on three OSes".
 
 By submitting a pull request you agree that your contribution may be
 re-licensed under the final approved license. A CLA may be adopted before the
 first alpha release.
+
+### Contributors
+
+<a href="https://github.com/BuuDevOff/OpenRecord/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=BuuDevOff/OpenRecord" alt="Contributors to Open Record" />
+</a>
 
 ## Security
 
@@ -207,14 +281,10 @@ trademark policy are still open) and is not yet in force.
 
 ## Attribution
 
-Open Record builds on and is inspired by work in:
-
-- [Zed / GPUI](https://github.com/zed-industries/zed)
-- [OBS Studio](https://github.com/obsproject/obs-studio) (behavioral reference
-  only; its GPL-licensed code is not vendored or copied)
-- [FFmpeg](https://github.com/FFmpeg/FFmpeg)
-- [wgpu](https://github.com/gfx-rs/wgpu)
-- [CPAL](https://github.com/RustAudio/cpal)
-
-Third-party dependencies and their licenses will be tracked in
-[`NOTICE`](NOTICE) as they are adopted. A full SBOM will accompany releases.
+Open Record builds on [GPUI](https://github.com/zed-industries/gpui)
+(Apache-2.0), [windows-rs](https://github.com/microsoft/windows-rs) and
+[rav1e](https://github.com/xiph/rav1e). Its NVENC structure layouts are
+transcribed from the MIT crate [nvenc](https://github.com/AlsoSylv/nvenc).
+[OBS Studio](https://github.com/obsproject/obs-studio) is a behavioral
+reference only: none of its GPL-licensed code is copied. Third-party notices
+are in [`NOTICE`](NOTICE).
