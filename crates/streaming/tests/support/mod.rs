@@ -46,15 +46,22 @@ pub const AVCC_TWO_BYTE_LENGTHS: &[u8] = &[
 pub const AUDIO_SPECIFIC_CONFIG: &[u8] = &[0x11, 0x90];
 
 /// A loopback port that refuses connections while the returned socket
-/// lives: it is bound, so no other socket can be given the port, but it
-/// does not listen. (Releasing a port instead lets another server of the
-/// same test binary reuse it.)
+/// lives. On Linux and Windows the socket stays bound without listening,
+/// so no other socket can be given the port. macOS does not refuse a
+/// connection to a bound socket that does not listen: the attempt times
+/// out. There the port is released and the returned socket is unbound,
+/// so another server of the same test binary could in principle be given
+/// the port.
 pub fn closed_port() -> (Socket, u16) {
     let socket = Socket::new(Domain::IPV4, Type::STREAM, None).unwrap();
     socket
         .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
         .unwrap();
     let port = socket.local_addr().unwrap().as_socket().unwrap().port();
+    if cfg!(target_os = "macos") {
+        drop(socket);
+        return (Socket::new(Domain::IPV4, Type::STREAM, None).unwrap(), port);
+    }
     (socket, port)
 }
 

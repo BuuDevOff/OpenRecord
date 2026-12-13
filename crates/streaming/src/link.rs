@@ -578,13 +578,18 @@ mod tests {
     #[test]
     fn a_closed_port_is_refused() {
         // Bound but not listening: connections are refused, and no other
-        // socket of the test binary can be given the port meanwhile.
+        // socket of the test binary can be given the port meanwhile. macOS
+        // lets a connection to such a socket time out instead, so there
+        // the port is released before connecting.
         let closed =
             socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
         closed
             .bind(&SocketAddr::from(([127, 0, 0, 1], 0)).into())
             .unwrap();
         let port = closed.local_addr().unwrap().as_socket().unwrap().port();
+        if cfg!(target_os = "macos") {
+            drop(closed);
+        }
         // Windows retries a refused SYN on loopback for about two
         // seconds before it reports the refusal.
         let error = Link::open(
