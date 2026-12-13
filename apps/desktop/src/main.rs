@@ -7,19 +7,24 @@
 //!   credential store (ADR-0014), and the preferences file.
 //! - Wire the operating system's resource counters (ADR-0015).
 //! - Wire the platform's virtual camera backend (ADR-0016).
+//! - Build the stream fan-out service over the RTMP and RTMPS adapter
+//!   (ADR-0023). It stays idle: no UI control starts a stream yet.
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
 //! The remaining adapter wiring (media-core, capture, compositor, audio,
-//! encoding, muxing, streaming, recovery, plugins) lands in later ADRs.
+//! encoding, muxing, the stream controls and status, recovery, plugins)
+//! lands in later ADRs.
 //! See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
 
+use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_platform::SystemResourceMonitor;
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE};
 use openrecord_storage::{JsonDestinationRepository, JsonPreferencesStore, OsCredentialStore};
+use openrecord_streaming::{RtmpConfig, RtmpTransport};
 use openrecord_ui::{Persistence, UiServices};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -35,6 +40,12 @@ fn main() {
     let mut services = with_persistent_preferences(services);
     services.resources = Arc::new(SystemResourceMonitor::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
+    // Kept for the whole session. Nothing starts a stream yet: no UI
+    // control is wired to it (ADR-0023).
+    let _streaming = Arc::new(StreamingService::new(
+        Arc::new(RtmpTransport::new(RtmpConfig::default())),
+        StreamingConfig::default(),
+    ));
     openrecord_ui::run(services);
     info!("openrecord desktop exiting");
 }

@@ -1,15 +1,41 @@
 //! Open Record — streaming adapters.
 //!
-//! Planned transports: RTMP, RTMPS, SRT, WHIP. Providers: Twitch, YouTube,
-//! TikTok, Instagram, Kick and custom endpoints. OAuth/PKCE for providers
-//! where supported; manual stream keys where not. Secure credential
-//! storage is delegated to the storage adapter.
+//! Implemented: RTMP and RTMPS publishing ([`RtmpTransport`], ADR-0023),
+//! the driven [`PublishTransport`] port of `openrecord-application`. A
+//! connection runs on the caller's thread with standard sockets and no
+//! async runtime; queues, reconnects and status belong to the
+//! application's streaming service.
 //!
-//! See `TASK.md` section 9. No adapter is implemented yet.
+//! - **Wire format.** The simple RTMP 1.0 handshake, chunking with full
+//!   headers, the publishing command sequence of FFmpeg's client, FLV tags
+//!   for H.264 and AAC, and Enhanced RTMP v2 tags for HEVC and AV1.
+//! - **RTMPS.** rustls with the operating system's verifier; validation
+//!   cannot be turned off ([`TlsTrust`]).
+//! - **Secrets.** The stream key and the server URL path never reach a
+//!   log, an error or `Debug` output; only `scheme://host:port` does.
+//!
+//! SRT and WHIP are not implemented: their destinations fail with
+//! `StreamFailure::UnsupportedProtocol` (ADR-0023 records why).
+//!
+//! [`PublishTransport`]: openrecord_application::ports::streaming::PublishTransport
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-/// Placeholder for the streaming facade.
-#[derive(Debug, Default)]
-pub struct Streaming;
+mod amf0;
+mod av1;
+mod chunk;
+mod connection;
+mod endpoint;
+mod flv;
+mod handshake;
+mod link;
+mod message;
+mod nal;
+mod tls;
+mod transport;
+
+pub use connection::RtmpConnection;
+pub use endpoint::{Endpoint, Origin, RTMPS_DEFAULT_PORT, RTMP_DEFAULT_PORT};
+pub use tls::TlsTrust;
+pub use transport::{RtmpConfig, RtmpTransport, MAX_CHUNK_SIZE, MIN_CHUNK_SIZE};

@@ -102,3 +102,6 @@ jobs:
           # where ffmpeg is installed above; elsewhere they report the
           # decode check as skipped.
           OPENRECORD_REQUIRE_FFPROBE: ${{ runner.os == 'Linux' && '1' || '0' }}
+          # The RTMP receiver tests publish to `ffmpeg -listen 1` and decode
+          # the result with ffprobe (ADR-0023); elsewhere they are skipped.
+          OPENRECORD_REQUIRE_FFMPEG: ${{ runner.os == 'Linux' && '1' || '0' }}

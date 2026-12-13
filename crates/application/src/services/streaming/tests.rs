@@ -1,0 +1,1082 @@
+//! Service tests with a scripted transport: no sockets, exact delays.
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+
+use bytes::Bytes;
+use crossbeam_channel::RecvTimeoutError;
+use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::Protocol;
+use openrecord_media_core::{FrameRate, Timestamp};
+
+use super::*;
+use crate::ports::destinations::Secret;
+use crate::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
+use crate::ports::streaming::{
+    AudioTrackInfo, NalFraming, PublishConnection, PublishError, Track, TransportCaps,
+    VideoTrackInfo,
+};
+use crate::services::destinations::{DestinationError, PublishTarget};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+const CAPS: TransportCaps = TransportCaps {
+    video: &[VideoCodec::H264],
+    audio: &[AudioCodec::Aac],
+    max_audio_tracks: 1,
+};
+
+/// One connection attempt of a script.
+#[derive(Debug, Clone)]
+enum Step {
+    /// `connect` fails.
+    Fail(PublishError),
+    /// `connect` waits for the abort, then fails as the adapter does.
+    Hang,
+    /// `connect` succeeds.
+    Connect(Script),
+}
+
+/// How a scripted connection behaves.
+#[derive(Debug, Clone, Default)]
+struct Script {
+    /// Fail the send of the packet with this index, counted from 0.
+    fail_at: Option<(usize, PublishError)>,
+    /// Every send waits for the abort, then fails as the adapter does.
+    block: bool,
+    /// Every send takes this long.
+    send_delay: Duration,
+}
+
+/// What a connection saw, per destination.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Event {
+    /// A packet: connection number (from 1), track, dts in ms, keyframe.
+    Sent(usize, Track, i64, bool),
+    /// `finish` of connection `n`.
+    Finished(usize),
+    /// Connection `n` was dropped.
+    Dropped(usize),
+}
+
+#[derive(Debug, Default)]
+struct Mock {
+    scripts: Mutex<HashMap<u64, VecDeque<Step>>>,
+    connects: Mutex<HashMap<u64, usize>>,
+    events: Arc<Mutex<HashMap<u64, Vec<Event>>>>,
+}
+
+impl Mock {
+    fn script(&self, destination: u64, steps: Vec<Step>) {
+        self.scripts
+            .lock()
+            .unwrap()
+            .insert(destination, steps.into());
+    }
+
+    fn connects(&self, destination: u64) -> usize {
+        self.connects
+            .lock()
+            .unwrap()
+            .get(&destination)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    fn events(&self, destination: u64) -> Vec<Event> {
+        self.events
+            .lock()
+            .unwrap()
+            .get(&destination)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn sent(&self, destination: u64) -> Vec<(usize, Track, i64, bool)> {
+        self.events(destination)
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Sent(connection, track, ms, key) => Some((connection, track, ms, key)),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl PublishTransport for Mock {
+    fn capabilities(&self, protocol: Protocol) -> Option<TransportCaps> {
+        matches!(protocol, Protocol::Rtmp | Protocol::Rtmps).then_some(CAPS)
+    }
+
+    fn connect(
+        &self,
+        target: &PublishTarget,
+        _layout: &StreamLayout,
+        abort: &AbortSignal,
+    ) -> Result<Box<dyn PublishConnection>, PublishError> {
+        let destination = target.destination.get();
+        let number = {
+            let mut connects = self.connects.lock().unwrap();
+            let count = connects.entry(destination).or_default();
+            *count += 1;
+            *count
+        };
+        let step = self
+            .scripts
+            .lock()
+            .unwrap()
+            .get_mut(&destination)
+            .and_then(VecDeque::pop_front)
+            .unwrap_or(Step::Connect(Script::default()));
+        match step {
+            Step::Fail(error) => Err(error),
+            Step::Hang => {
+                let _ = abort.token().receiver().recv();
+                Err(PublishError::fatal(StreamFailure::ConnectionLost))
+            }
+            Step::Connect(script) => Ok(Box::new(MockConnection {
+                destination,
+                number,
+                script,
+                abort: abort.clone(),
+                sends: 0,
+                bytes: 0,
+                events: Arc::clone(&self.events),
+            })),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct MockConnection {
+    destination: u64,
+    number: usize,
+    script: Script,
+    abort: AbortSignal,
+    sends: usize,
+    bytes: u64,
+    events: Arc<Mutex<HashMap<u64, Vec<Event>>>>,
+}
+
+impl MockConnection {
+    fn record(&self, event: Event) {
+        self.events
+            .lock()
+            .unwrap()
+            .entry(self.destination)
+            .or_default()
+            .push(event);
+    }
+}
+
+impl PublishConnection for MockConnection {
+    fn send(&mut self, packet: &StreamPacket) -> Result<(), PublishError> {
+        let index = self.sends;
+        self.sends += 1;
+        if self.script.block {
+            let _ = self.abort.token().receiver().recv();
+            return Err(PublishError::fatal(StreamFailure::ConnectionLost));
+        }
+        if let Some((at, error)) = self.script.fail_at {
+            if index == at {
+                return Err(error);
+            }
+        }
+        if !self.script.send_delay.is_zero() {
+            std::thread::sleep(self.script.send_delay);
+        }
+        self.bytes += packet.packet.data.len() as u64;
+        self.record(Event::Sent(
+            self.number,
+            packet.track,
+            packet.packet.dts.ticks,
+            packet.packet.is_keyframe,
+        ));
+        Ok(())
+    }
+
+    fn service(&mut self) -> Result<(), PublishError> {
+        Ok(())
+    }
+
+    fn finish(self: Box<Self>) -> Result<(), PublishError> {
+        self.record(Event::Finished(self.number));
+        Ok(())
+    }
+
+    fn bytes_sent(&self) -> u64 {
+        self.bytes
+    }
+}
+
+impl Drop for MockConnection {
+    fn drop(&mut self) {
+        self.record(Event::Dropped(self.number));
+    }
+}
+
+// ----- fixtures ---------------------------------------------------------------
+
+fn layout(video: VideoCodec) -> StreamLayout {
+    StreamLayout {
+        video: VideoTrackInfo {
+            codec: video,
+            width: 640,
+            height: 360,
+            frame_rate: FrameRate::FPS_30,
+            bitrate_kbps: Some(2_000),
+            decoder_config: Bytes::from_static(&[1, 0x42, 0xC0, 0x1E, 0xFF, 0xE0]),
+            nal_framing: NalFraming::AnnexB,
+        },
+        audio: vec![AudioTrackInfo {
+            codec: AudioCodec::Aac,
+            sample_rate: 48_000,
+            channels: 2,
+            bitrate_kbps: 160,
+            decoder_config: Bytes::from_static(&[0x11, 0x90]),
+        }],
+    }
+}
+
+fn target(destination: u64, protocol: Protocol) -> ResolvedTarget {
+    (
+        DestinationId::from_raw(destination),
+        Ok(PublishTarget {
+            destination: DestinationId::from_raw(destination),
+            platform: PlatformId::custom(),
+            protocol,
+            server_url: format!("{}://127.0.0.1/app", protocol.scheme()),
+            stream_key: Some(Secret::new("sk_unit_test")),
+        }),
+    )
+}
+
+fn rtmp(destination: u64) -> ResolvedTarget {
+    target(destination, Protocol::Rtmp)
+}
+
+/// Millisecond backoff: 10, 20, 40 ms at most, 3 attempts.
+const FAST: ReconnectPolicy = ReconnectPolicy {
+    initial_delay: Duration::from_millis(10),
+    max_delay: Duration::from_millis(40),
+    max_attempts: 3,
+};
+
+fn config() -> StreamingConfig {
+    StreamingConfig {
+        reconnect: FAST,
+        stop_drain: Duration::from_millis(500),
+        status_interval: Duration::from_millis(50),
+        idle_interval: Duration::from_millis(10),
+        ..StreamingConfig::DEFAULT
+    }
+}
+
+fn service(mock: &Arc<Mock>, config: StreamingConfig, jitter: u16) -> StreamingService {
+    StreamingService::new(Arc::clone(mock) as Arc<dyn PublishTransport>, config)
+        .with_jitter(Arc::new(FixedJitter(jitter)))
+}
+
+fn packet(ms: i64, keyframe: bool, size: usize) -> EncodedPacket {
+    EncodedPacket {
+        video_codec: Some(VideoCodec::H264),
+        data: Bytes::from(vec![0; size]),
+        pts: Timestamp::new(ms, 1_000),
+        dts: Timestamp::new(ms, 1_000),
+        is_keyframe: keyframe,
+    }
+}
+
+fn frame(ms: i64, keyframe: bool) -> StreamPacket {
+    StreamPacket::video(packet(ms, keyframe, if keyframe { 2_000 } else { 200 }))
+}
+
+fn sound(ms: i64) -> StreamPacket {
+    let mut audio = packet(ms, true, 20);
+    audio.video_codec = None;
+    StreamPacket::audio(0, audio)
+}
+
+/// Statuses of `destination` from `receiver` until `done` holds for one,
+/// which is returned last; consecutive duplicates are skipped.
+fn statuses_until(
+    receiver: &Receiver<DestinationStatus>,
+    destination: u64,
+    done: impl Fn(&LinkStatus) -> bool,
+) -> Vec<LinkStatus> {
+    let deadline = Instant::now() + WAIT;
+    let mut seen: Vec<LinkStatus> = Vec::new();
+    loop {
+        match receiver.recv_deadline(deadline) {
+            Ok(status) if status.destination.get() == destination => {
+                if seen.last() != Some(&status.status) {
+                    seen.push(status.status);
+                }
+                if done(&status.status) {
+                    return seen;
+                }
+            }
+            Ok(_) => {}
+            Err(error) => {
+                panic!("destination {destination} never got there ({error}): {seen:?}")
+            }
+        }
+    }
+}
+
+/// Statuses of every destination from `receiver`, consecutive duplicates
+/// skipped, until `done` holds for the last status of each destination in
+/// `destinations`.
+fn all_until(
+    receiver: &Receiver<DestinationStatus>,
+    destinations: &[u64],
+    done: impl Fn(&LinkStatus) -> bool,
+) -> HashMap<u64, Vec<LinkStatus>> {
+    let deadline = Instant::now() + WAIT;
+    let mut seen: HashMap<u64, Vec<LinkStatus>> = HashMap::new();
+    while !destinations.iter().all(|destination| {
+        seen.get(destination)
+            .and_then(|statuses| statuses.last())
+            .is_some_and(&done)
+    }) {
+        let Ok(status) = receiver.recv_deadline(deadline) else {
+            panic!("the destinations never got there: {seen:?}");
+        };
+        let statuses = seen.entry(status.destination.get()).or_default();
+        if statuses.last() != Some(&status.status) {
+            statuses.push(status.status);
+        }
+    }
+    seen
+}
+
+fn is_live(status: &LinkStatus) -> bool {
+    matches!(status, LinkStatus::Live { .. })
+}
+
+fn is_failed(status: &LinkStatus) -> bool {
+    matches!(status, LinkStatus::Failed { .. })
+}
+
+/// Collapse Live updates, which differ by bitrate, into one entry.
+fn phases(statuses: &[LinkStatus]) -> Vec<LinkStatus> {
+    let mut phases: Vec<LinkStatus> = Vec::new();
+    for status in statuses {
+        let status = match status {
+            LinkStatus::Live { .. } => LinkStatus::Live {
+                bitrate_kbps: 0,
+                dropped_frames: 0,
+                congested: false,
+            },
+            other => *other,
+        };
+        if phases.last() != Some(&status) {
+            phases.push(status);
+        }
+    }
+    phases
+}
+
+const LIVE: LinkStatus = LinkStatus::Live {
+    bitrate_kbps: 0,
+    dropped_frames: 0,
+    congested: false,
+};
+
+fn status_of(report: &StreamReport, destination: u64) -> DestinationStatus {
+    *report
+        .destinations
+        .iter()
+        .find(|status| status.destination.get() == destination)
+        .unwrap()
+}
+
+/// Push frames `step_ms` apart, a keyframe every 10, with one audio
+/// packet per frame, pausing `pause` between frames, until `done` or the
+/// wait runs out. Returns the longest single push and the frames pushed.
+fn push_until(
+    session: &StreamSession,
+    step_ms: i64,
+    pause: Duration,
+    mut done: impl FnMut(usize) -> bool,
+) -> (Duration, usize) {
+    let deadline = Instant::now() + WAIT;
+    let mut slowest = Duration::ZERO;
+    let mut frames = 0;
+    while !done(frames) {
+        assert!(Instant::now() < deadline, "gave up after {frames} frames");
+        let ms = i64::try_from(frames).unwrap() * step_ms;
+        let started = Instant::now();
+        session.push(frame(ms, frames % 10 == 0));
+        session.push(sound(ms));
+        slowest = slowest.max(started.elapsed());
+        frames += 1;
+        std::thread::sleep(pause);
+    }
+    (slowest, frames)
+}
+
+// ----- reconnects and failures --------------------------------------------------
+
+#[test]
+fn refused_connections_back_off_with_exact_jitter_then_fail() {
+    for (jitter, delays) in [(0_u16, [5, 10, 20]), (u16::MAX, [10, 20, 40])] {
+        let mock = Arc::new(Mock::default());
+        let refused = Step::Fail(PublishError::retryable(StreamFailure::ConnectionRefused));
+        mock.script(1, vec![refused; 4]);
+        let service = service(&mock, config(), jitter);
+        let updates = service.subscribe();
+        let session = service
+            .start(vec![rtmp(1)], layout(VideoCodec::H264))
+            .unwrap();
+        let seen = statuses_until(&updates, 1, is_failed);
+        let reconnecting = |attempt, ms| LinkStatus::Reconnecting {
+            attempt,
+            next_delay: Duration::from_millis(ms),
+            reason: StreamFailure::ConnectionRefused,
+        };
+        assert_eq!(
+            seen,
+            [
+                LinkStatus::Connecting,
+                reconnecting(1, delays[0]),
+                reconnecting(2, delays[1]),
+                reconnecting(3, delays[2]),
+                LinkStatus::Failed {
+                    reason: StreamFailure::ConnectionRefused
+                },
+            ]
+        );
+        assert_eq!(mock.connects(1), 4, "one attempt, then three retries");
+        let report = session.stop();
+        assert_eq!(
+            status_of(&report, 1).status,
+            LinkStatus::Failed {
+                reason: StreamFailure::ConnectionRefused
+            }
+        );
+    }
+}
+
+#[test]
+fn rejections_are_fatal_until_the_destination_was_live() {
+    let mock = Arc::new(Mock::default());
+    let rejected = Step::Fail(PublishError::fatal(StreamFailure::Rejected));
+    // Rejected at once: a wrong key.
+    mock.script(1, vec![rejected.clone()]);
+    // Refused, then rejected: still never live, still a wrong key.
+    mock.script(
+        2,
+        vec![
+            Step::Fail(PublishError::retryable(StreamFailure::ConnectionRefused)),
+            rejected.clone(),
+        ],
+    );
+    // Live, lost, then rejected while the server still holds the stream
+    // name, then live again.
+    mock.script(
+        3,
+        vec![
+            Step::Connect(Script {
+                fail_at: Some((2, PublishError::retryable(StreamFailure::ConnectionLost))),
+                ..Script::default()
+            }),
+            rejected,
+        ],
+    );
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1), rtmp(2), rtmp(3)], layout(VideoCodec::H264))
+        .unwrap();
+    let mut live3 = 0;
+    push_until(&session, 33, Duration::from_millis(2), |_| {
+        let status = session.statuses()[2].status;
+        if is_live(&status) && session.statuses()[2].counters.reconnects == 1 {
+            live3 += 1;
+        }
+        live3 > 3
+    });
+    let report = session.stop();
+    assert_eq!(
+        status_of(&report, 1).status,
+        LinkStatus::Failed {
+            reason: StreamFailure::Rejected
+        }
+    );
+    assert_eq!(mock.connects(1), 1);
+    assert_eq!(
+        status_of(&report, 2).status,
+        LinkStatus::Failed {
+            reason: StreamFailure::Rejected
+        }
+    );
+    assert_eq!(mock.connects(2), 2);
+    assert_eq!(status_of(&report, 3).status, LinkStatus::Stopped);
+    assert_eq!(mock.connects(3), 3, "live, rejected, live again");
+    let seen = phases(&statuses_until(&updates, 3, |s| *s == LinkStatus::Stopped));
+    assert_eq!(
+        seen,
+        [
+            LinkStatus::Connecting,
+            LIVE,
+            LinkStatus::Reconnecting {
+                attempt: 1,
+                next_delay: Duration::from_millis(5),
+                reason: StreamFailure::ConnectionLost
+            },
+            LinkStatus::Reconnecting {
+                attempt: 2,
+                next_delay: Duration::from_millis(10),
+                reason: StreamFailure::Rejected
+            },
+            LIVE,
+            LinkStatus::Stopping,
+            LinkStatus::Stopped,
+        ]
+    );
+}
+
+#[test]
+fn certificate_failures_are_never_retried() {
+    let mock = Arc::new(Mock::default());
+    mock.script(
+        1,
+        vec![Step::Fail(PublishError::fatal(StreamFailure::Certificate))],
+    );
+    // Even when a transport calls it retryable.
+    mock.script(
+        2,
+        vec![Step::Fail(PublishError::retryable(
+            StreamFailure::Certificate,
+        ))],
+    );
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let session = service
+        .start(
+            vec![rtmp(1), target(2, Protocol::Rtmps)],
+            layout(VideoCodec::H264),
+        )
+        .unwrap();
+    let seen = all_until(&updates, &[1, 2], is_failed);
+    for destination in [1, 2] {
+        assert_eq!(
+            seen[&destination],
+            [
+                LinkStatus::Connecting,
+                LinkStatus::Failed {
+                    reason: StreamFailure::Certificate
+                }
+            ]
+        );
+        assert_eq!(mock.connects(destination), 1);
+    }
+    drop(session);
+}
+
+#[test]
+fn unusable_destinations_fail_without_connecting() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let resolved = vec![
+        (
+            DestinationId::from_raw(1),
+            Err(DestinationError::MissingStreamKey(DestinationId::from_raw(
+                1,
+            ))),
+        ),
+        target(2, Protocol::Srt),
+        target(3, Protocol::Whip),
+        rtmp(4),
+    ];
+    let session = service.start(resolved, layout(VideoCodec::H264)).unwrap();
+    let statuses = service.statuses();
+    let failed = |reason| LinkStatus::Failed { reason };
+    assert_eq!(statuses[0].status, failed(StreamFailure::NotConfigured));
+    assert_eq!(
+        statuses[1].status,
+        failed(StreamFailure::UnsupportedProtocol)
+    );
+    assert_eq!(
+        statuses[2].status,
+        failed(StreamFailure::UnsupportedProtocol)
+    );
+    let report = session.stop();
+    for destination in 1..=3 {
+        assert_eq!(mock.connects(destination), 0);
+        assert!(is_failed(&status_of(&report, destination).status));
+    }
+    assert_eq!(status_of(&report, 4).status, LinkStatus::Stopped);
+
+    // A codec the transport cannot carry fails every destination of it.
+    let session = service
+        .start(vec![rtmp(5)], layout(VideoCodec::Vp9))
+        .unwrap();
+    assert_eq!(
+        service.statuses()[0].status,
+        failed(StreamFailure::UnsupportedCodec)
+    );
+    let report = session.stop();
+    assert_eq!(mock.connects(5), 0);
+    assert_eq!(
+        report.destinations[0].status,
+        failed(StreamFailure::UnsupportedCodec)
+    );
+}
+
+#[test]
+fn invalid_starts_are_refused_before_anything_runs() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let mut broken = layout(VideoCodec::H264);
+    broken.video.width = 0;
+    assert!(matches!(
+        service.start(vec![rtmp(1)], broken),
+        Err(StreamingError::InvalidLayout(
+            LayoutProblem::EmptyVideoFrame
+        ))
+    ));
+    assert!(matches!(
+        service.start(vec![rtmp(1), rtmp(2), rtmp(1)], layout(VideoCodec::H264)),
+        Err(StreamingError::DuplicateDestination(id)) if id.get() == 1
+    ));
+    assert_eq!(mock.connects(1), 0);
+    assert!(!service.is_streaming());
+
+    let session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    assert!(service.is_streaming());
+    assert!(matches!(
+        service.start(vec![rtmp(2)], layout(VideoCodec::H264)),
+        Err(StreamingError::AlreadyStreaming)
+    ));
+    drop(session);
+    assert!(!service.is_streaming());
+    let again = service.start(vec![rtmp(2)], layout(VideoCodec::H264));
+    assert!(again.is_ok(), "a dropped session frees the service");
+}
+
+// ----- isolation, resume and stop -----------------------------------------------
+
+#[test]
+fn a_blocked_destination_never_holds_up_the_others() {
+    let mock = Arc::new(Mock::default());
+    mock.script(
+        1,
+        vec![Step::Connect(Script {
+            block: true,
+            ..Script::default()
+        })],
+    );
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1), rtmp(2), rtmp(3)], layout(VideoCodec::H264))
+        .unwrap();
+    all_until(&updates, &[1, 2, 3], is_live);
+    // 10 ms of media every 5 ms: a healthy worker would have to stall
+    // for about 350 ms before its queue reached the 700 ms threshold.
+    let (slowest, frames) = push_until(&session, 10, Duration::from_millis(5), |frames| {
+        frames == 200
+    });
+    eprintln!("slowest push with one destination blocked: {slowest:?}");
+    assert!(
+        slowest < Duration::from_millis(100),
+        "a push took {slowest:?}"
+    );
+    // The healthy destinations receive every packet.
+    for destination in [2, 3] {
+        let deadline = Instant::now() + WAIT;
+        while mock.sent(destination).len() < 2 * frames {
+            assert!(Instant::now() < deadline, "{destination} fell behind");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let sent = mock.sent(destination);
+        assert_eq!(sent.len(), 2 * frames);
+        assert_eq!(
+            sent.iter()
+                .filter(|(_, track, _, _)| *track == Track::Video)
+                .count(),
+            frames
+        );
+        let status = session.statuses()[usize::try_from(destination - 1).unwrap()];
+        assert_eq!(status.counters.dropped_frames(), 0);
+        assert_eq!(
+            status.counters.video_frames_sent,
+            u64::try_from(frames).unwrap()
+        );
+    }
+    // The blocked one dropped whole groups of pictures instead.
+    let blocked = session.statuses()[0];
+    assert!(blocked.counters.dropped_gop > 0, "{blocked:?}");
+    assert!(blocked.counters.congestion_events > 0);
+    assert!(matches!(
+        blocked.status,
+        LinkStatus::Live {
+            congested: true,
+            ..
+        }
+    ));
+    assert_eq!(mock.sent(1), []);
+
+    // Stop waits for the blocked send up to the drain time, then
+    // interrupts it; the others unpublish.
+    let started = Instant::now();
+    let report = session.stop();
+    let took = started.elapsed();
+    assert!(
+        took >= Duration::from_millis(500) && took < Duration::from_secs(5),
+        "{took:?}"
+    );
+    for destination in 1..=3 {
+        assert_eq!(status_of(&report, destination).status, LinkStatus::Stopped);
+    }
+    assert!(
+        !mock.events(1).contains(&Event::Finished(1)),
+        "an interrupted connection is not unpublished"
+    );
+    assert!(mock.events(1).contains(&Event::Dropped(1)));
+    for destination in [2, 3] {
+        assert!(mock.events(destination).contains(&Event::Finished(1)));
+    }
+}
+
+#[test]
+fn a_lost_connection_resumes_at_the_next_keyframe() {
+    let mock = Arc::new(Mock::default());
+    mock.script(
+        1,
+        vec![Step::Connect(Script {
+            fail_at: Some((5, PublishError::retryable(StreamFailure::ConnectionLost))),
+            ..Script::default()
+        })],
+    );
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    statuses_until(&updates, 1, is_live);
+    assert!(session.wants_keyframe(), "going live asks for a keyframe");
+    assert!(!session.wants_keyframe(), "reading clears the request");
+    push_until(&session, 33, Duration::from_millis(2), |_| {
+        mock.sent(1)
+            .iter()
+            .filter(|(connection, _, _, key)| *connection == 2 && *key)
+            .count()
+            >= 2
+    });
+    assert!(session.wants_keyframe(), "going live again asks again");
+    let report = session.stop();
+    let sent = mock.sent(1);
+    let first = |connection: usize| {
+        *sent
+            .iter()
+            .find(|(number, _, _, _)| *number == connection)
+            .unwrap()
+    };
+    assert!(first(1).3, "the first connection starts at a keyframe");
+    let second = first(2);
+    assert_eq!(second.1, Track::Video);
+    assert!(second.3, "the second connection starts at a keyframe");
+    assert_eq!(second.2 % 330, 0, "keyframes are every 10 frames of 33 ms");
+    let status = status_of(&report, 1);
+    assert_eq!(status.status, LinkStatus::Stopped);
+    assert_eq!(status.counters.reconnects, 1);
+    let video = sent
+        .iter()
+        .filter(|(_, track, _, _)| *track == Track::Video)
+        .count();
+    assert_eq!(
+        status.counters.video_frames_sent,
+        u64::try_from(video).unwrap()
+    );
+    let bytes: u64 = sent
+        .iter()
+        .map(|(_, track, _, key)| match (track, key) {
+            (Track::Video, true) => 2_000,
+            (Track::Video, false) => 200,
+            (Track::Audio(_), _) => 20,
+        })
+        .sum();
+    assert_eq!(
+        status.counters.bytes_sent, bytes,
+        "bytes add up over connections"
+    );
+    let seen = phases(&statuses_until(&updates, 1, |s| *s == LinkStatus::Stopped));
+    assert!(seen.contains(&LinkStatus::Reconnecting {
+        attempt: 1,
+        next_delay: Duration::from_millis(5),
+        reason: StreamFailure::ConnectionLost
+    }));
+}
+
+#[test]
+fn a_graceful_stop_sends_what_is_queued_then_unpublishes() {
+    let mock = Arc::new(Mock::default());
+    mock.script(
+        1,
+        vec![Step::Connect(Script {
+            send_delay: Duration::from_millis(5),
+            ..Script::default()
+        })],
+    );
+    // An unbounded drain: stop waits for the worker however long it
+    // takes, and must not overflow computing a deadline.
+    let service = service(
+        &mock,
+        StreamingConfig {
+            stop_drain: Duration::MAX,
+            ..config()
+        },
+        0,
+    );
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    statuses_until(&updates, 1, is_live);
+    // 40 packets, about 200 ms of sending, pushed at once: most of them
+    // are still queued when stop is called. One millisecond apart, they
+    // stay far below the drop thresholds.
+    for ms in 0..20 {
+        session.push(frame(ms, ms == 0));
+        session.push(sound(ms));
+    }
+    let report = session.stop();
+    let events = mock.events(1);
+    let sent = events
+        .iter()
+        .filter(|event| matches!(event, Event::Sent(..)))
+        .count();
+    assert_eq!(sent, 40);
+    assert_eq!(events[events.len() - 2], Event::Finished(1));
+    assert_eq!(status_of(&report, 1).status, LinkStatus::Stopped);
+    assert_eq!(status_of(&report, 1).counters.discarded_offline, 0);
+    let seen = phases(&statuses_until(&updates, 1, |s| *s == LinkStatus::Stopped));
+    assert_eq!(
+        seen[seen.len() - 2..],
+        [LinkStatus::Stopping, LinkStatus::Stopped]
+    );
+}
+
+#[test]
+fn abort_interrupts_a_blocked_send_and_a_hanging_connect() {
+    let mock = Arc::new(Mock::default());
+    mock.script(
+        1,
+        vec![Step::Connect(Script {
+            block: true,
+            ..Script::default()
+        })],
+    );
+    mock.script(2, vec![Step::Hang]);
+    let service = service(
+        &mock,
+        StreamingConfig {
+            stop_drain: Duration::from_secs(30),
+            ..config()
+        },
+        0,
+    );
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1), rtmp(2)], layout(VideoCodec::H264))
+        .unwrap();
+    statuses_until(&updates, 1, is_live);
+    session.push(frame(0, true));
+    let deadline = Instant::now() + WAIT;
+    while mock.connects(2) == 0 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let started = Instant::now();
+    let report = session.abort();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "abort took {took:?}");
+    assert_eq!(status_of(&report, 1).status, LinkStatus::Stopped);
+    assert_eq!(status_of(&report, 2).status, LinkStatus::Stopped);
+    assert_eq!(mock.events(1), [Event::Dropped(1)]);
+}
+
+#[test]
+fn a_stop_during_a_connection_attempt_or_a_backoff_is_immediate() {
+    let mock = Arc::new(Mock::default());
+    mock.script(1, vec![Step::Hang]);
+    mock.script(
+        2,
+        vec![Step::Fail(PublishError::retryable(StreamFailure::TimedOut))],
+    );
+    // A one-hour backoff.
+    let slow = StreamingConfig {
+        reconnect: ReconnectPolicy {
+            initial_delay: Duration::from_secs(3_600),
+            max_delay: Duration::from_secs(3_600),
+            max_attempts: 3,
+        },
+        stop_drain: Duration::from_secs(30),
+        ..config()
+    };
+    let service = service(&mock, slow, 0);
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1), rtmp(2)], layout(VideoCodec::H264))
+        .unwrap();
+    let seen = all_until(&updates, &[2], |status| {
+        matches!(status, LinkStatus::Reconnecting { .. })
+    });
+    assert_eq!(
+        seen[&2][1],
+        LinkStatus::Reconnecting {
+            attempt: 1,
+            next_delay: Duration::from_mins(30),
+            reason: StreamFailure::TimedOut
+        }
+    );
+    let deadline = Instant::now() + WAIT;
+    while mock.connects(1) == 0 {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let started = Instant::now();
+    let report = session.stop();
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(2), "stop took {took:?}");
+    assert_eq!(status_of(&report, 1).status, LinkStatus::Stopped);
+    assert_eq!(status_of(&report, 2).status, LinkStatus::Stopped);
+    assert_eq!(mock.connects(2), 1, "no attempt after the stop");
+}
+
+#[test]
+fn dropping_a_session_joins_its_workers() {
+    let mock = Arc::new(Mock::default());
+    mock.script(
+        1,
+        vec![Step::Connect(Script {
+            block: true,
+            ..Script::default()
+        })],
+    );
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    let sink = session.sink();
+    statuses_until(&updates, 1, is_live);
+    sink.push(frame(0, true));
+    drop(session);
+    // The worker ended and released its connection before `drop`
+    // returned.
+    assert_eq!(mock.events(1), [Event::Dropped(1)]);
+    assert_eq!(service.statuses()[0].status, LinkStatus::Stopped);
+    // A sink that outlives its session is harmless.
+    sink.push(frame(33, false));
+    assert_eq!(sink.destinations(), [DestinationId::from_raw(1)]);
+}
+
+// ----- status ---------------------------------------------------------------------
+
+#[test]
+fn statuses_report_live_bitrate_and_survive_the_session() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let before = service.subscribe();
+    assert_eq!(service.statuses(), []);
+    let session = service
+        .start(vec![rtmp(1), rtmp(2)], layout(VideoCodec::H264))
+        .unwrap();
+    assert_eq!(session.destinations().len(), 2);
+    let snapshot = service.statuses();
+    assert_eq!(snapshot.len(), 2);
+    assert_eq!(snapshot[0].destination.get(), 1);
+    assert_eq!(snapshot[1].destination.get(), 2);
+    let first = statuses_until(&before, 1, is_live);
+    assert_eq!(first[0], LinkStatus::Connecting);
+    push_until(&session, 10, Duration::from_millis(5), |frames| {
+        frames == 40
+    });
+    statuses_until(
+        &before,
+        1,
+        |status| matches!(status, LinkStatus::Live { bitrate_kbps, .. } if *bitrate_kbps > 0),
+    );
+
+    // A subscriber that went away does not stop the others.
+    let later = service.subscribe();
+    drop(before);
+    let report = session.stop();
+    let mut last = None;
+    while let Ok(status) = later.recv_timeout(Duration::from_millis(100)) {
+        if status.destination.get() == 2 {
+            last = Some(status.status);
+        }
+    }
+    assert_eq!(last, Some(LinkStatus::Stopped));
+    assert_eq!(service.statuses(), report.destinations);
+    assert!(report.destinations[0].counters.bytes_sent > 0);
+    assert!(matches!(
+        later.recv_timeout(Duration::from_millis(10)),
+        Err(RecvTimeoutError::Timeout)
+    ));
+
+    // The next start replaces them.
+    let session = service
+        .start(vec![rtmp(3)], layout(VideoCodec::H264))
+        .unwrap();
+    let ids: Vec<u64> = service
+        .statuses()
+        .iter()
+        .map(|status| status.destination.get())
+        .collect();
+    assert_eq!(ids, [3]);
+    drop(session);
+}
+
+#[test]
+fn packets_past_the_carried_tracks_and_invalid_ones_are_counted_apart() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let mut two_tracks = layout(VideoCodec::H264);
+    two_tracks.audio.push(two_tracks.audio[0].clone());
+    let session = service.start(vec![rtmp(1)], two_tracks).unwrap();
+    statuses_until(&updates, 1, is_live);
+    session.push(frame(0, true));
+    session.push(sound(0));
+    let mut second = sound(0);
+    second.track = Track::Audio(1);
+    session.push(second);
+    let mut unknown = sound(0);
+    unknown.track = Track::Audio(2);
+    session.push(unknown);
+    session.push(frame(-33, false));
+    let report = session.stop();
+    let status = status_of(&report, 1);
+    assert_eq!(status.counters.rejected, 2);
+    assert_eq!(status.counters.video_frames_sent, 1);
+    assert_eq!(status.counters.audio_packets_sent, 1);
+    assert_eq!(mock.sent(1).len(), 2);
+}
+
+#[test]
+fn debug_output_never_shows_a_key() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    let texts = [
+        format!("{service:?}"),
+        format!("{session:?}"),
+        format!("{:?}", session.sink()),
+    ];
+    for text in texts {
+        assert!(!text.contains("sk_unit_test"), "{text}");
+    }
+    let error = StreamingError::DuplicateDestination(DestinationId::from_raw(7));
+    assert_eq!(error.to_string(), "destination 7 appears twice");
+    drop(session);
+}

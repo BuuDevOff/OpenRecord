@@ -1,0 +1,428 @@
+//! What one destination shares between the producers, its worker and the
+//! status readers, and the hub that publishes every destination's status.
+//!
+//! Lock rules: a [`Lane`] has two mutexes, the queue and the link
+//! information, and no code path holds both, or a lane lock and a hub
+//! lock, at the same time. Producers only take the queue lock; the worker
+//! holds it only to pop or to wait on the condition variable, never while
+//! it sends.
+
+use std::fmt;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
+use openrecord_domain::ids::DestinationId;
+
+use super::queue::{PacketQueue, Pushed};
+use crate::ports::streaming::{DestinationStatus, LinkStatus, OutputCounters, StreamPacket};
+
+/// Capacity of each status subscription.
+pub(crate) const SUBSCRIPTION_CAPACITY: usize = 64;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Every critical section leaves its data consistent before anything
+    // in it can panic, so a poisoned lock is still usable.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The worker's side of a destination's status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LinkInfo {
+    pub status: LinkStatus,
+    pub bytes_sent: u64,
+    pub video_frames_sent: u64,
+    pub audio_packets_sent: u64,
+    pub reconnects: u64,
+}
+
+/// What the worker gets from [`Lane::next`].
+#[derive(Debug)]
+pub(crate) enum Next {
+    /// A packet to send; `closing` once the session is stopping.
+    Packet { packet: StreamPacket, closing: bool },
+    /// Nothing arrived before the timeout.
+    Idle,
+    /// The session is stopping and the queue is empty.
+    Drained,
+}
+
+/// One destination: its queue, its worker's status, and the condition
+/// variable the worker waits on.
+pub(crate) struct Lane {
+    destination: DestinationId,
+    queue: Mutex<PacketQueue>,
+    ready: Condvar,
+    link: Mutex<LinkInfo>,
+}
+
+impl fmt::Debug for Lane {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Lane")
+            .field("destination", &self.destination)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Lane {
+    pub(crate) fn new(destination: DestinationId, queue: PacketQueue, status: LinkStatus) -> Self {
+        Self {
+            destination,
+            queue: Mutex::new(queue),
+            ready: Condvar::new(),
+            link: Mutex::new(LinkInfo {
+                status,
+                bytes_sent: 0,
+                video_frames_sent: 0,
+                audio_packets_sent: 0,
+                reconnects: 0,
+            }),
+        }
+    }
+
+    pub(crate) fn destination(&self) -> DestinationId {
+        self.destination
+    }
+
+    /// Offer a packet to the queue. Never waits on the worker.
+    pub(crate) fn push(&self, packet: StreamPacket) -> Pushed {
+        let outcome = lock(&self.queue).push(packet);
+        if outcome == Pushed::Queued {
+            self.ready.notify_one();
+        }
+        outcome
+    }
+
+    /// The next packet, waiting at most `timeout`.
+    pub(crate) fn next(&self, timeout: Duration) -> Next {
+        let deadline = Instant::now().checked_add(timeout);
+        let mut queue = lock(&self.queue);
+        loop {
+            if let Some(packet) = queue.pop() {
+                return Next::Packet {
+                    packet,
+                    closing: queue.is_closed(),
+                };
+            }
+            if queue.is_closed() {
+                return Next::Drained;
+            }
+            let now = Instant::now();
+            let remaining = match deadline {
+                Some(deadline) if now >= deadline => return Next::Idle,
+                Some(deadline) => deadline - now,
+                // A timeout too long to represent: wait in long steps.
+                None => Duration::from_secs(3_600),
+            };
+            queue = self
+                .ready
+                .wait_timeout(queue, remaining)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Wait until the lane is closed or `timeout` passes; returns whether
+    /// it is closed.
+    pub(crate) fn wait_closed(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now().checked_add(timeout);
+        let mut queue = lock(&self.queue);
+        loop {
+            if queue.is_closed() {
+                return true;
+            }
+            let now = Instant::now();
+            let remaining = match deadline {
+                Some(deadline) if now >= deadline => return false,
+                Some(deadline) => deadline - now,
+                // A delay too long to represent: wait in long steps.
+                None => Duration::from_secs(3_600),
+            };
+            queue = self
+                .ready
+                .wait_timeout(queue, remaining)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Accept nothing more and wake the worker. With `discard`, what is
+    /// queued is dropped too. Returns whether the destination was live,
+    /// checked atomically with the close.
+    pub(crate) fn close(&self, discard: bool) -> bool {
+        let live = {
+            let mut queue = lock(&self.queue);
+            let live = queue.is_live();
+            queue.close();
+            if discard {
+                queue.go_offline();
+            }
+            live
+        };
+        self.ready.notify_all();
+        live
+    }
+
+    /// Whether [`Self::close`] was called.
+    pub(crate) fn is_closed(&self) -> bool {
+        lock(&self.queue).is_closed()
+    }
+
+    /// Open the queue for a new connection, unless the lane is closed;
+    /// returns whether it opened.
+    pub(crate) fn go_live(&self) -> bool {
+        let mut queue = lock(&self.queue);
+        if queue.is_closed() {
+            return false;
+        }
+        queue.go_live();
+        true
+    }
+
+    /// Discard what is queued and every packet until the next
+    /// [`Self::go_live`].
+    pub(crate) fn go_offline(&self) {
+        lock(&self.queue).go_offline();
+    }
+
+    /// Change the worker's side of the status.
+    pub(crate) fn update(&self, change: impl FnOnce(&mut LinkInfo)) {
+        change(&mut lock(&self.link));
+    }
+
+    /// The current status, with the queue's counters read now.
+    pub(crate) fn status(&self) -> DestinationStatus {
+        let info = *lock(&self.link);
+        let (queued, congested) = {
+            let queue = lock(&self.queue);
+            (queue.counters(), queue.congested())
+        };
+        let mut counters = OutputCounters {
+            bytes_sent: info.bytes_sent,
+            video_frames_sent: info.video_frames_sent,
+            audio_packets_sent: info.audio_packets_sent,
+            reconnects: info.reconnects,
+            ..OutputCounters::default()
+        };
+        queued.apply(&mut counters);
+        let status = match info.status {
+            LinkStatus::Live { bitrate_kbps, .. } => LinkStatus::Live {
+                bitrate_kbps,
+                dropped_frames: counters.dropped_frames(),
+                congested,
+            },
+            other => other,
+        };
+        DestinationStatus {
+            destination: self.destination,
+            status,
+            counters,
+        }
+    }
+}
+
+/// The status of every destination of the current or last stream, and
+/// the subscribers to its changes.
+#[derive(Default)]
+pub(crate) struct StatusHub {
+    lanes: Mutex<Vec<Arc<Lane>>>,
+    subscribers: Mutex<Vec<Sender<DestinationStatus>>>,
+}
+
+impl fmt::Debug for StatusHub {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StatusHub")
+            .field("destinations", &lock(&self.lanes).len())
+            .field("subscribers", &lock(&self.subscribers).len())
+            .finish()
+    }
+}
+
+impl StatusHub {
+    /// Show the destinations of a new stream from now on.
+    pub(crate) fn replace(&self, lanes: Vec<Arc<Lane>>) {
+        *lock(&self.lanes) = lanes;
+    }
+
+    /// The latest status of every destination, in order.
+    pub(crate) fn statuses(&self) -> Vec<DestinationStatus> {
+        let lanes = lock(&self.lanes).clone();
+        lanes.iter().map(|lane| lane.status()).collect()
+    }
+
+    /// A new bounded subscription.
+    pub(crate) fn subscribe(&self) -> Receiver<DestinationStatus> {
+        let (sender, receiver) = bounded(SUBSCRIPTION_CAPACITY);
+        lock(&self.subscribers).push(sender);
+        receiver
+    }
+
+    /// Send `status` to every subscriber that has room; forget the ones
+    /// that went away.
+    pub(crate) fn broadcast(&self, status: DestinationStatus) {
+        lock(&self.subscribers).retain(|subscriber| {
+            !matches!(
+                subscriber.try_send(status),
+                Err(TrySendError::Disconnected(_))
+            )
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use bytes::Bytes;
+    use openrecord_media_core::Timestamp;
+
+    use super::super::queue::CongestionPolicy;
+    use super::*;
+    use crate::ports::encoding::{EncodedPacket, VideoCodec};
+    use crate::ports::streaming::StreamFailure;
+
+    fn key(ms: i64) -> StreamPacket {
+        StreamPacket::video(EncodedPacket {
+            video_codec: Some(VideoCodec::H264),
+            data: Bytes::from_static(&[0; 50]),
+            pts: Timestamp::new(ms, 1_000),
+            dts: Timestamp::new(ms, 1_000),
+            is_keyframe: true,
+        })
+    }
+
+    fn lane() -> Lane {
+        Lane::new(
+            DestinationId::from_raw(4),
+            PacketQueue::new(CongestionPolicy::DEFAULT, 0, 0),
+            LinkStatus::Connecting,
+        )
+    }
+
+    #[test]
+    fn a_waiting_worker_wakes_for_a_packet_and_for_the_close() {
+        let lane = Arc::new(lane());
+        assert!(lane.go_live());
+        let worker = {
+            let lane = Arc::clone(&lane);
+            std::thread::spawn(move || {
+                // A timeout too long to add to an instant must not panic.
+                let first = lane.next(Duration::MAX);
+                let second = lane.next(Duration::from_secs(10));
+                (first, second)
+            })
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(lane.push(key(0)), Pushed::Queued);
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(lane.close(false), "the lane was live");
+        let (first, second) = worker.join().unwrap();
+        assert!(
+            matches!(first, Next::Packet { closing: false, .. }),
+            "{first:?}"
+        );
+        assert!(matches!(second, Next::Drained), "{second:?}");
+        assert!(matches!(lane.next(Duration::ZERO), Next::Drained));
+        assert!(!lane.go_live(), "a closed lane does not open again");
+    }
+
+    #[test]
+    fn idle_waits_time_out_and_closing_ends_a_backoff() {
+        let lane = Arc::new(lane());
+        let started = Instant::now();
+        assert!(matches!(lane.next(Duration::from_millis(30)), Next::Idle));
+        assert!(started.elapsed() >= Duration::from_millis(30));
+        assert!(!lane.wait_closed(Duration::from_millis(10)));
+
+        let waiter = {
+            let lane = Arc::clone(&lane);
+            std::thread::spawn(move || {
+                let started = Instant::now();
+                (lane.wait_closed(Duration::MAX), started.elapsed())
+            })
+        };
+        std::thread::sleep(Duration::from_millis(20));
+        assert!(!lane.close(false), "the lane was never live");
+        let (closed, elapsed) = waiter.join().unwrap();
+        assert!(closed);
+        assert!(elapsed < Duration::from_secs(5), "{elapsed:?}");
+        assert!(lane.is_closed());
+    }
+
+    #[test]
+    fn a_closing_packet_is_flagged_and_a_discarding_close_drops_the_queue() {
+        let lane = lane();
+        assert!(lane.go_live());
+        lane.push(key(0));
+        lane.push(key(33));
+        lane.close(false);
+        assert!(matches!(
+            lane.next(Duration::ZERO),
+            Next::Packet { closing: true, .. }
+        ));
+        lane.close(true);
+        assert!(matches!(lane.next(Duration::ZERO), Next::Drained));
+        assert_eq!(lane.status().counters.discarded_offline, 1);
+    }
+
+    #[test]
+    fn the_status_reads_the_queue_counters_now() {
+        let lane = lane();
+        lane.update(|info| {
+            info.status = LinkStatus::Live {
+                bitrate_kbps: 1_200,
+                dropped_frames: 0,
+                congested: false,
+            };
+            info.bytes_sent = 77;
+            info.video_frames_sent = 3;
+            info.reconnects = 1;
+        });
+        assert!(lane.go_live());
+        lane.push(key(0));
+        let status = lane.status();
+        assert_eq!(status.destination, DestinationId::from_raw(4));
+        assert_eq!(
+            status.status,
+            LinkStatus::Live {
+                bitrate_kbps: 1_200,
+                dropped_frames: 0,
+                congested: false
+            }
+        );
+        assert_eq!(status.counters.bytes_sent, 77);
+        assert_eq!(status.counters.video_frames_sent, 3);
+        assert_eq!(status.counters.reconnects, 1);
+        assert_eq!(status.counters.queued_bytes, 50);
+    }
+
+    #[test]
+    fn the_hub_keeps_order_and_feeds_subscribers_without_waiting() {
+        let hub = StatusHub::default();
+        assert_eq!(hub.statuses(), []);
+        let first = Arc::new(lane());
+        let second = Arc::new(Lane::new(
+            DestinationId::from_raw(9),
+            PacketQueue::new(CongestionPolicy::DEFAULT, 0, 0),
+            LinkStatus::Failed {
+                reason: StreamFailure::NotConfigured,
+            },
+        ));
+        hub.replace(vec![Arc::clone(&first), second]);
+        let ids: Vec<u64> = hub
+            .statuses()
+            .iter()
+            .map(|status| status.destination.get())
+            .collect();
+        assert_eq!(ids, [4, 9]);
+
+        let receiver = hub.subscribe();
+        let dropped = hub.subscribe();
+        drop(dropped);
+        // A full subscription loses updates; nothing blocks.
+        for _ in 0..SUBSCRIPTION_CAPACITY + 10 {
+            hub.broadcast(first.status());
+        }
+        assert_eq!(receiver.len(), SUBSCRIPTION_CAPACITY);
+        assert_eq!(lock(&hub.subscribers).len(), 1, "the dropped one is gone");
+        assert_eq!(receiver.recv().unwrap().destination.get(), 4);
+    }
+}
