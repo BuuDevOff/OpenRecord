@@ -42,6 +42,9 @@ pub struct AppearancePreferences {
     pub light: u8,
     /// Opaque surfaces instead of glass.
     pub opaque: bool,
+    /// Preview canvases drawn opaque, so the desktop never shows through
+    /// them, whatever the window opacity.
+    pub opaque_canvases: bool,
 }
 
 impl AppearancePreferences {
@@ -81,6 +84,7 @@ mod tests {
             glow: 20,
             light: 50,
             opaque: false,
+            opaque_canvases: true,
         };
         assert!(valid.is_valid());
         for invalid in [

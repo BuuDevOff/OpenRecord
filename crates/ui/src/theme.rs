@@ -121,6 +121,9 @@ pub struct ThemeSettings {
     /// "transparency off" setting automatically needs the platform adapter
     /// and is not wired yet; this switch is the manual fallback.
     pub opaque: bool,
+    /// Draw the preview canvases opaque, so the desktop never shows
+    /// through them whatever the window opacity. On by default.
+    pub opaque_canvases: bool,
 }
 
 impl Default for ThemeSettings {
@@ -133,6 +136,7 @@ impl Default for ThemeSettings {
             glow: Percent::new(20),
             light: Percent::new(50),
             opaque: false,
+            opaque_canvases: true,
         }
     }
 }
@@ -155,6 +159,7 @@ impl ThemeSettings {
             glow: Percent::new(saved.glow),
             light: Percent::new(saved.light),
             opaque: saved.opaque,
+            opaque_canvases: saved.opaque_canvases,
         }
     }
 
@@ -175,6 +180,7 @@ impl ThemeSettings {
             glow: self.glow.get(),
             light: self.light.get(),
             opaque: self.opaque,
+            opaque_canvases: self.opaque_canvases,
         }
     }
 }
@@ -285,66 +291,91 @@ impl ThemeSettings {
             meter_clip: with_alpha(tokens::METER_CLIP, 1.0),
         };
         match self.theme {
-            ThemeKind::DarkGlass => Palette {
-                // The veil is the tint itself: more blur makes the glass
-                // denser, never greyer.
-                window: over(tokens::TINT_950, frost, tokens::TINT_950, opacity),
-                panel: with_alpha(tokens::GRAPHITE_800, panel),
-                panel_strong: with_alpha(tokens::GRAPHITE_700, panel_strong),
-                border: with_alpha(tokens::WHITE, 0.10),
-                text: with_alpha(tokens::WHITE, 0.95),
-                text_muted: with_alpha(tokens::INK_300, 1.0),
-                text_faint: with_alpha(tokens::INK_400, 1.0),
-                error_text: with_alpha(tokens::METER_CLIP, 1.0),
-                accent_text: with_alpha(tokens::VIOLET_200, 1.0),
-                focus_ring: with_alpha(tokens::VIOLET_400, 1.0),
-                selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
-                track: with_alpha(tokens::WHITE, 0.12),
-                well: with_alpha(tokens::BLACK, 0.30),
-                well_shade: with_alpha(tokens::BLACK, 0.55),
-                raised: with_alpha(tokens::WHITE, 0.06),
-                raised_hover: with_alpha(tokens::WHITE, 0.10),
-                specular: with_alpha(tokens::WHITE, 0.05 + 0.14 * light),
-                sheen: with_alpha(tokens::WHITE, 0.07 * light),
-                edge: with_alpha(tokens::WHITE, 0.08),
-                knob_off: with_alpha(tokens::PEARL_500, 1.0),
-                lights: [
-                    with_alpha(tokens::VIOLET_600, 0.55 * light),
-                    with_alpha(tokens::INDIGO_600, 0.40 * light),
-                ],
-                shared,
-            },
-            ThemeKind::LightGlass => Palette {
-                window: over(tokens::WHITE, frost, tokens::MIST_100, opacity),
-                panel: with_alpha(tokens::WHITE, panel),
-                panel_strong: with_alpha(tokens::SNOW_100, panel_strong),
-                // A slate hairline: white edges vanish on white panels.
-                border: with_alpha(tokens::SLATE_900, 0.10),
-                text: with_alpha(tokens::SLATE_900, 1.0),
-                text_muted: with_alpha(tokens::SLATE_600, 1.0),
-                text_faint: with_alpha(tokens::SLATE_400, 1.0),
-                error_text: with_alpha(tokens::RED_700, 1.0),
-                accent_text: accent,
-                // The dark theme's lighter violet reaches only 2.6:1 on
-                // white.
-                focus_ring: accent,
-                selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
-                track: with_alpha(tokens::SLATE_900, 0.12),
-                well: with_alpha(tokens::SLATE_900, 0.07),
-                well_shade: with_alpha(tokens::SLATE_900, 0.18),
-                raised: with_alpha(tokens::WHITE, 0.85),
-                raised_hover: with_alpha(tokens::WHITE, 1.0),
-                specular: with_alpha(tokens::WHITE, 0.55 + 0.40 * light),
-                sheen: with_alpha(tokens::WHITE, 0.40 * light),
-                edge: with_alpha(tokens::WHITE, 0.60),
-                knob_off: with_alpha(tokens::WHITE, 1.0),
-                lights: [
-                    with_alpha(tokens::VIOLET_400, 0.45 * light),
-                    with_alpha(tokens::ORCHID_300, 0.40 * light),
-                ],
-                shared,
-            },
+            ThemeKind::DarkGlass => {
+                let well = with_alpha(tokens::BLACK, 0.30);
+                let (canvas, canvas_deep) = canvas_stops(self.opaque_canvases, well);
+                Palette {
+                    // The veil is the tint itself: more blur makes the glass
+                    // denser, never greyer.
+                    window: over(tokens::TINT_950, frost, tokens::TINT_950, opacity),
+                    panel: with_alpha(tokens::GRAPHITE_800, panel),
+                    panel_strong: with_alpha(tokens::GRAPHITE_700, panel_strong),
+                    border: with_alpha(tokens::WHITE, 0.10),
+                    text: with_alpha(tokens::WHITE, 0.95),
+                    text_muted: with_alpha(tokens::INK_300, 1.0),
+                    text_faint: with_alpha(tokens::INK_400, 1.0),
+                    error_text: with_alpha(tokens::METER_CLIP, 1.0),
+                    accent_text: with_alpha(tokens::VIOLET_200, 1.0),
+                    focus_ring: with_alpha(tokens::VIOLET_400, 1.0),
+                    selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
+                    track: with_alpha(tokens::WHITE, 0.12),
+                    well,
+                    well_shade: with_alpha(tokens::BLACK, 0.55),
+                    canvas,
+                    canvas_deep,
+                    raised: with_alpha(tokens::WHITE, 0.06),
+                    raised_hover: with_alpha(tokens::WHITE, 0.10),
+                    specular: with_alpha(tokens::WHITE, 0.05 + 0.14 * light),
+                    sheen: with_alpha(tokens::WHITE, 0.07 * light),
+                    edge: with_alpha(tokens::WHITE, 0.08),
+                    knob_off: with_alpha(tokens::PEARL_500, 1.0),
+                    lights: [
+                        with_alpha(tokens::VIOLET_600, 0.55 * light),
+                        with_alpha(tokens::INDIGO_600, 0.40 * light),
+                    ],
+                    shared,
+                }
+            }
+            ThemeKind::LightGlass => {
+                let well = with_alpha(tokens::SLATE_900, 0.07);
+                let (canvas, canvas_deep) = canvas_stops(self.opaque_canvases, well);
+                Palette {
+                    window: over(tokens::WHITE, frost, tokens::MIST_100, opacity),
+                    panel: with_alpha(tokens::WHITE, panel),
+                    panel_strong: with_alpha(tokens::SNOW_100, panel_strong),
+                    // A slate hairline: white edges vanish on white panels.
+                    border: with_alpha(tokens::SLATE_900, 0.10),
+                    text: with_alpha(tokens::SLATE_900, 1.0),
+                    text_muted: with_alpha(tokens::SLATE_600, 1.0),
+                    text_faint: with_alpha(tokens::SLATE_400, 1.0),
+                    error_text: with_alpha(tokens::RED_700, 1.0),
+                    accent_text: accent,
+                    // The dark theme's lighter violet reaches only 2.6:1 on
+                    // white.
+                    focus_ring: accent,
+                    selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
+                    track: with_alpha(tokens::SLATE_900, 0.12),
+                    well,
+                    well_shade: with_alpha(tokens::SLATE_900, 0.18),
+                    canvas,
+                    canvas_deep,
+                    raised: with_alpha(tokens::WHITE, 0.85),
+                    raised_hover: with_alpha(tokens::WHITE, 1.0),
+                    specular: with_alpha(tokens::WHITE, 0.55 + 0.40 * light),
+                    sheen: with_alpha(tokens::WHITE, 0.40 * light),
+                    edge: with_alpha(tokens::WHITE, 0.60),
+                    knob_off: with_alpha(tokens::WHITE, 1.0),
+                    lights: [
+                        with_alpha(tokens::VIOLET_400, 0.45 * light),
+                        with_alpha(tokens::ORCHID_300, 0.40 * light),
+                    ],
+                    shared,
+                }
+            }
         }
+    }
+}
+
+/// The two stops of a preview canvas: the program's black when `opaque`,
+/// in both themes; otherwise the theme's `well`, deepening towards ink.
+fn canvas_stops(opaque: bool, well: Hsla) -> (Hsla, Hsla) {
+    if opaque {
+        (
+            with_alpha(tokens::TINT_950, 1.0),
+            with_alpha(tokens::BLACK, 1.0),
+        )
+    } else {
+        (well, with_alpha(tokens::INK_950, well.a * 1.6))
     }
 }
 
@@ -431,6 +462,10 @@ pub struct Palette {
     pub well: Hsla,
     /// Inner shade along the top of a well.
     pub well_shade: Hsla,
+    /// Top-left stop of a preview canvas, under the program.
+    pub canvas: Hsla,
+    /// Bottom-right stop of a preview canvas, deeper towards ink.
+    pub canvas_deep: Hsla,
     /// Raised glass: secondary buttons and chips.
     pub raised: Hsla,
     /// Raised glass under the pointer.
@@ -473,6 +508,7 @@ mod tests {
             glow: Percent::new(35),
             light: Percent::new(100),
             opaque: true,
+            opaque_canvases: false,
         };
         for each in [settings, ThemeSettings::default()] {
             let saved = each.to_preferences();
@@ -587,6 +623,34 @@ mod tests {
             (channel(rgba.r), channel(rgba.g), channel(rgba.b)),
             (10.0, 8.0, 10.0)
         );
+    }
+
+    #[test]
+    fn canvases_are_opaque_by_default_and_follow_their_switch() {
+        for theme in ThemeKind::ALL {
+            let at = |opaque_canvases| {
+                ThemeSettings {
+                    theme,
+                    window_opacity: Percent::new(20),
+                    opaque_canvases,
+                    ..ThemeSettings::default()
+                }
+                .palette()
+            };
+            assert!(ThemeSettings::default().opaque_canvases);
+            let solid = at(true);
+            assert!((solid.canvas.a - 1.0).abs() < f32::EPSILON, "{theme:?}");
+            assert!(
+                (solid.canvas_deep.a - 1.0).abs() < f32::EPSILON,
+                "{theme:?}"
+            );
+            let glass = at(false);
+            assert!(
+                glass.canvas.a < 1.0 && glass.canvas_deep.a < 1.0,
+                "{theme:?}"
+            );
+            assert_eq!(glass.canvas, glass.well);
+        }
     }
 
     #[test]

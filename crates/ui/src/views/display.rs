@@ -161,21 +161,46 @@ fn glass_section(shell: &Shell, palette: &Palette, cx: &mut Context<'_, Shell>) 
             slider("glow", settings.glow, &shell.glow_focus, palette, &on_glow),
             palette,
         ))
-        .child(setting_row(
-            "Opaque mode",
+        .child(switch_row(
+            ("Opaque mode", "opaque"),
             "Solid surfaces instead of glass. Automatic detection of the system \
              transparency setting is not wired yet.",
-            toggle("opaque", settings.opaque, palette)
-                .on_click(cx.listener(|shell, _, window, cx| {
-                    shell.update_settings(
-                        |settings| settings.opaque = !settings.opaque,
-                        window,
-                        cx,
-                    );
-                }))
-                .into_any_element(),
+            settings.opaque,
+            |settings| settings.opaque = !settings.opaque,
             palette,
+            cx,
         ))
+        .child(switch_row(
+            ("Opaque canvases", "opaque-canvases"),
+            "The preview canvases stay solid, so the desktop never shows \
+             through them. Turn off to see through them like the rest.",
+            settings.opaque_canvases,
+            |settings| settings.opaque_canvases = !settings.opaque_canvases,
+            palette,
+            cx,
+        ))
+}
+
+/// A setting row with a switch, `(title, id)`, that is `on` and calls
+/// `flip` on the settings when pressed.
+fn switch_row(
+    (title, id): (&'static str, &'static str),
+    description: &str,
+    on: bool,
+    flip: fn(&mut ThemeSettings),
+    palette: &Palette,
+    cx: &mut Context<'_, Shell>,
+) -> Div {
+    setting_row(
+        title,
+        description,
+        toggle(id, on, palette)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.update_settings(flip, window, cx);
+            }))
+            .into_any_element(),
+        palette,
+    )
 }
 
 fn setting_row(title: &str, description: &str, control: AnyElement, palette: &Palette) -> Div {

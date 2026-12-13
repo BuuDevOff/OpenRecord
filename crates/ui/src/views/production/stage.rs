@@ -14,7 +14,7 @@ use gpui::{
 use super::layout::{header_meta, panel_header};
 use crate::components::glass_panel;
 use crate::theme::Palette;
-use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
+use crate::tokens::{font_size, px, radius, spacing};
 
 /// Width over height of the PC canvas.
 const PC_ASPECT: f32 = 16.0 / 9.0;
@@ -76,9 +76,9 @@ fn canvases(size: Size<Pixels>, palette: &Palette) -> Div {
 }
 
 /// An empty canvas well `height` pixels tall, labelled in its corner. The
-/// well deepens towards ink along the diagonal.
+/// well deepens towards ink along the diagonal; it is opaque unless the
+/// user turned opaque canvases off in Display.
 fn canvas(label: &'static str, aspect: f32, height: f32, palette: &Palette) -> Div {
-    let deeper = with_alpha(tokens::INK_950, palette.well.a * 1.6);
     div()
         .relative()
         .flex_none()
@@ -89,8 +89,8 @@ fn canvas(label: &'static str, aspect: f32, height: f32, palette: &Palette) -> D
         .border_color(palette.border)
         .bg(linear_gradient(
             135.0,
-            linear_color_stop(palette.well, 0.0),
-            linear_color_stop(deeper, 1.0),
+            linear_color_stop(palette.canvas, 0.0),
+            linear_color_stop(palette.canvas_deep, 1.0),
         ))
         .shadow(vec![BoxShadow::new(px(0.0), px(1.0), palette.well_shade)
             .blur_radius(px(3.0))
