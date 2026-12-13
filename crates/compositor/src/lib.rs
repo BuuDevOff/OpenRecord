@@ -13,6 +13,8 @@
 //! - [`CpuPreviewRenderer`] (ADR-0028): the program preview drawn on the
 //!   CPU, and [`TimedPreviewRenderer`], which measures any preview
 //!   renderer (ADR-0030).
+//! - `D3d11PreviewRenderer` (Windows, ADR-0030): the program preview drawn
+//!   on the Direct3D 11 device, read back at the preview's size only.
 //!
 //! GPU compositing on Linux and macOS, masks, chroma key and color
 //! correction are later work (`TASK.md` section 4).
@@ -24,6 +26,8 @@ mod cpu;
 mod cpu_scene;
 #[cfg(windows)]
 mod d3d11;
+#[cfg(windows)]
+mod d3d11_preview;
 mod preview;
 mod preview_timing;
 mod scene;
@@ -33,7 +37,9 @@ pub use cpu_scene::CpuSceneCompositor;
 #[cfg(windows)]
 pub use d3d11::{D3d11Compositor, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES};
 #[cfg(windows)]
-pub use openrecord_gpu::d3d11::GpuPassTimes;
+pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
+#[cfg(windows)]
+pub use openrecord_gpu::d3d11::{GpuPassTimes, PreviewStats, PreviewTicket, ReadWait};
 pub use preview::CpuPreviewRenderer;
 pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer, SUMMARY_PERIOD};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
