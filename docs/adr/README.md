@@ -40,6 +40,7 @@ supersede an earlier one; we never edit history.
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
 | [0050](0050-encode-hot-path-pacing-readout-and-metrics.md) | Encode hot path: present-on-arrival pacing, allocation-free NVENC readout and encode metrics | proposed |
 | [0051](0051-one-copy-packets-and-asynchronous-durability.md) | One-copy packets, reused fragment buffers and asynchronous durability | proposed |
+| [0052](0052-adaptive-quantization-in-the-nvenc-mapping.md) | Adaptive quantization in the NVENC mapping | proposed |
 
 ## Writing a new ADR
 
