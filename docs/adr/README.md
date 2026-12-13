@@ -39,6 +39,8 @@ supersede an earlier one; we never edit history.
 | [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
 | [0032](0032-keeping-the-blur-through-maximize-and-restore.md) | Keeping the blur through maximize and restore | proposed |
+| [0035](0035-automatic-releases-from-the-workspace-version.md) | Automatic releases from the workspace version | proposed |
+| [0036](0036-update-check-against-github-releases.md) | Update check against the GitHub releases | proposed |
 | [0060](0060-graphics-backend-per-platform.md) | Graphics backend per platform | proposed |
 | [0061](0061-media-pipeline-canvases-scene-compositor-and-output-fan-out.md) | Media pipeline: canvases, scene compositor and output fan-out | proposed |
 | [0062](0062-hardware-encoder-backends-selection-probing-and-loading.md) | Hardware encoder backends: selection, probing and loading | proposed |

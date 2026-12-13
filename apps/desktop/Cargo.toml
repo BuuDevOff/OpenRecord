@@ -33,6 +33,7 @@ openrecord-storage.workspace = true
 openrecord-streaming.workspace = true
 openrecord-telemetry.workspace = true
 openrecord-ui.workspace = true
+openrecord-updates.workspace = true
 openrecord-virtual-camera.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -44,6 +45,11 @@ tracing-subscriber.workspace = true
 openrecord-gpu.workspace = true
 openrecord-nvenc.workspace = true
 futures.workspace = true
+
+# The program's icon and version information on Windows (build.rs,
+# ADR-0035).
+[build-dependencies]
+winresource.workspace = true
 
 [lints]
 workspace = true

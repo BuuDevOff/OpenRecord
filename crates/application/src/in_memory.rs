@@ -110,6 +110,8 @@ impl CredentialStore for InMemoryCredentialStore {
 #[derive(Debug, Default)]
 pub struct InMemoryPreferencesStore {
     appearance: Mutex<Option<AppearancePreferences>>,
+    /// `None` until the user changes it: on.
+    checks_for_updates: Mutex<Option<bool>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
@@ -124,6 +126,19 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.appearance.lock().map_err(|_| poisoned())? = Some(appearance);
+        Ok(())
+    }
+
+    fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+        Ok(self
+            .checks_for_updates
+            .lock()
+            .map_err(|_| poisoned())?
+            .unwrap_or(true))
+    }
+
+    fn save_checks_for_updates(&self, on: bool) -> Result<(), ApplicationError> {
+        *self.checks_for_updates.lock().map_err(|_| poisoned())? = Some(on);
         Ok(())
     }
 }

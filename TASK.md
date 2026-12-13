@@ -313,6 +313,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 11.7c Destinations page: list with platform badge, protocol and server, an on/off switch, edit, and removal confirmed inline; a two-step add flow (searchable, category-filtered platform picker over the real catalog; form with protocol, server choice, validated address and masked key); writes through the destination repository (`destinations.json`) and the credential store with rollback. Seen on screen with the real catalog (picker and Twitch form); live keyboard activation, IME and a real OS-store write not verified.
   - [x] 11.7d Accounts page listing the platforms that offer sign-in, with Connect disabled and the reason shown; "Use a stream key" opens the Destinations form.
   - [ ] 11.7e Shell integration: done for `select(Destinations)` from Production, `leave()` when the Settings tab is hidden, and a debug start hook (`OPENRECORD_UI_START`); the appearance settings are persisted (3.4b); routing writes through `DestinationService` (9.1b) and off the UI thread remains.
+  - [ ] 11.7f Updates page and update notice (ADR-0036): running version, the switch for the check at startup saved in `preferences.json` (format 3), Check now, the last result, and a notice above every tab with What's new, Update (Windows: download, SHA-256 check, installer, relaunch) or Download, and Hide; nothing downloads or starts while a recording runs. Unit-tested; not seen on screen (no window opened), and the check never runs in a debug build or at version 0.0.0, so an update has not been offered or installed for real.
 - [ ] Implement Display settings for themes, layout, preview quality, UI scaling and animation preferences.
   - [x] 11.8a Display tab: theme, window opacity, background blur, glow intensity and opaque mode, applied live to the running window.
   - [x] 11.8b Appearance page in Settings (replacing the Display tab, 11.1a): theme cards, sliders by 1 % that glide to the value, blur material, opaque mode and opaque canvases, one short caption each; the page scrolls when the window is short. Motion that answers an action: tab and settings page entrances, growing underline and streak, sliding switches, new scene and source rows sliding in; each plays once. Seen on Windows 11; animation preferences beyond the system's reduced-motion setting not done.
@@ -353,8 +354,12 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Add GPU/audio hardware test plan; distinguish mocked CI tests from real hardware tests.
 - [ ] Add long-duration soak tests, resource leak tests, multi-output failure isolation, recovery fault injection and upgrade/migration tests.
 - [ ] Configure release packaging: Windows installer, macOS app/DMG, Linux AppImage/Flatpak or distribution packages; validate permissions and dependencies.
+  - [x] 14.6a Release workflow (ADR-0035) builds a Windows installer (Inno Setup, current user, Start menu shortcut, uninstaller), a macOS disk image and a Linux AppImage, and checks each on its CI runner: silent install and uninstall on Windows, mount and signature on macOS, extraction and `ldd` on Linux. Dry run 49133207770 on `c214048` green; never installed on a user's machine.
+  - [ ] 14.6b Flatpak or distribution packages; permissions and dependencies validated on real systems.
 - [ ] Implement signing/notarization where credentials exist; record blockers rather than claiming unsigned builds are signed.
 - [ ] Generate release notes, checksums, SBOM and artifacts; test clean install, upgrade, uninstall and rollback.
+  - [x] 14.8a Release notes from the `CHANGELOG.md` section, `SHA256SUMS.txt` and the per-platform files made by the release workflow; dry run 49129789674 on `1367f47` green, publishing skipped as designed.
+  - [ ] 14.8b SBOM; upgrade and rollback from one published release to the next (needs two published releases; the in-app update path of ADR-0036 is one of them).
 
 ## 15. Benchmarks and acceptance
 - [ ] Define repeatable baseline against a specified OBS version with identical source, resolution, codec, bitrate/quality, hardware, driver and output settings.

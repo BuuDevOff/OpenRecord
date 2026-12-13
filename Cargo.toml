@@ -23,6 +23,7 @@ members = [
     "crates/telemetry",
     "crates/virtual-camera",
     "crates/virtual-camera-source",
+    "crates/updates",
     "tests",
     "xtask",
 ]
@@ -60,6 +61,7 @@ openrecord-platform = { path = "crates/platform" }
 openrecord-ui = { path = "crates/ui" }
 openrecord-telemetry = { path = "crates/telemetry" }
 openrecord-virtual-camera = { path = "crates/virtual-camera" }
+openrecord-updates = { path = "crates/updates" }
 
 # Third-party dependencies in use today. Additional libraries (tokio,
 # bytes, parking_lot, crossbeam-channel, …) are added to this block when
@@ -90,6 +92,16 @@ rubato = { version = "5.1", default-features = false }
 # GPUI (ADR-0028). Already in the build through GPUI; each crate lists the
 # formats it decodes.
 image = { version = "0.25", default-features = false }
+# Build-time only (MIT): compiles the icon and version resource into the
+# Windows executable (ADR-0035). The `toml` feature, which reads
+# `package.metadata`, is off.
+winresource = { version = "0.1.34", default-features = false }
+# The update check (ADR-0036): HTTPS requests to the GitHub API and the
+# release files. No default features: no aws-lc-rs, no bundled root
+# certificates, no gzip; the crypto provider is ring, as for RTMPS
+# (ADR-0023), and servers are verified with the operating system's trust
+# store.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

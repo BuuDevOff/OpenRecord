@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Open Record
+Comment=Record and stream your screen
+Exec=openrecord
+Icon=openrecord
+Terminal=false
+Categories=AudioVideo;Video;Recorder;

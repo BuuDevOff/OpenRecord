@@ -40,6 +40,139 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Update check against the GitHub releases (ADR-0036, proposed)
+
+- Task / milestone: owner request (automatic updates that check the
+  GitHub releases); `TASK.md` 11.7f (left open), 14.8b (left open).
+- Implementation (branch `feat/update-check`, commits listed in the
+  docs commit's parent chain):
+  - `openrecord_domain::version`: strict SemVer 2.0 parsing and
+    precedence; `offered_update` (a pre-release is offered only to a
+    pre-release build; GitHub's pre-release flag is ignored).
+  - `ports::updates` and `services::updates`: `ReleaseFeed`,
+    `UpdateInstaller` in two steps (prepare, launch), `UpdateCheck`,
+    `install_update`, which asks the recorder before the download and
+    again before the installer starts.
+  - `preferences.json` format 3 with `check_for_updates` (on by
+    default; versions 1 and 2 read as on).
+  - New adapter crate `openrecord-updates`: `GithubReleases` (one
+    unauthenticated `GET` of `/releases?per_page=100`, fixed user agent,
+    HTTPS only, 8 MiB cap) and `DownloadingInstaller` (checksums first,
+    streamed download with SHA-256, `.part` removed on mismatch, Inno
+    Setup started with `/SILENT /SUPPRESSMSGBOXES /NORESTART
+    /RELAUNCH=1`). `ureq` 3.6 on the workspace's rustls, ring and
+    platform verifier.
+  - UI: update notice docked above every tab; Settings > Updates page
+    replacing the information page; Privacy page names the connection.
+  - Desktop: a release build at a version other than 0.0.0 checks; Windows
+    x64 installs, other platforms open the release page.
+  - `openrecord.iss`: `/RELAUNCH=1` starts Open Record again after a
+    silent install, as the original user, outside the post-install
+    checkboxes.
+- Tests and actual results (Windows 11):
+  - New unit tests: version parsing and precedence, the offered-update
+    rules, the check (installer and checksums found or missing), the
+    two-step install (no download while recording; a recording started
+    during the download keeps the installer from starting; a failed check
+    starts nothing), preferences format 3, the GitHub list parser
+    (drafts and non-SemVer tags skipped, error status, plain HTTP
+    refused, no authorization or cookie header sent), the checksum
+    lines, and the installer on a loopback HTTP server (through a
+    redirect, mismatch removed and not started, no checksum line means
+    no download, 404, names that could leave the folder refused).
+  - The real API, once, by hand
+    (`cargo test -p openrecord-updates the_real_list -- --ignored`):
+    HTTPS through the platform verifier succeeded and returned 0
+    published releases in 0.42 s. That proves the TLS setup and the
+    response handling, not the parsing of a real release: nothing is
+    published yet.
+  - Gate on the final tree (Windows 11): `cargo fmt --check`, `cargo
+    clippy --workspace --all-targets -D warnings`, `cargo test
+    --workspace` 1,536 passed, 0 failed, 23 ignored, `xtask
+    check-architecture` (25 crates), cargo-deny and `xtask treemap
+    --check` all passed. The checksum test from the workflow's
+    `SHA256SUMS.txt` was added during that run and passed afterwards
+    with the rest of `openrecord-updates` (13 passed, 1 ignored: the
+    network test).
+  - Timing tests that failed while other builds ran on the machine and
+    passed 5 of 5 alone (not caused by this work, not fixed here):
+    `crates/application/src/services/streaming/lane.rs:318`
+    (`a_waiting_worker_wakes_for_a_packet_and_for_the_close`, twice) and
+    `crates/application/src/services/recording_audio.rs:1076`
+    (`blocks_beyond_the_hold_limit_are_dropped_while_waiting`, once).
+    Both sleep 20 ms and expect another thread to have run by then.
+- Platforms verified / not verified: no window was opened, so the notice
+  and the page were not seen on screen. No update was offered, downloaded
+  or installed for real: that needs two published releases. The
+  installer's `/RELAUNCH=1` entry compiles in CI (`ISCC`), but no CI step
+  passes it.
+- Known limitations / blockers: nothing is signed, so the checksum proves
+  integrity, not origin; macOS and Linux update from the release page;
+  publishing a release is the owner's decision.
+- Commit / PR: COMMITS_UPDATE
+
+### 2026-12-13 — Automatic releases, the program icon and installers (ADR-0035, proposed)
+
+- Task / milestone: owner requests (automatic releases with a build per
+  platform, the logo on the program, one file to install per platform);
+  `TASK.md` 14.6a, 14.8a.
+- Implementation (pushed to `main`): `e5a618f`, `58a8bd1`, `010514b`,
+  `b79e51a` (release workflow, plan from the workspace version, notices,
+  archives, checksums, publishing by draft then release); `9e97aad`,
+  `70eeee4`, `1367f47` (icon embedded in `openrecord.exe`, `Open
+  Record.app`, Linux desktop entry); `9f8f539`, `b9bae98`, `c214048`
+  (no console window in a Windows release build; Inno Setup installer,
+  macOS disk image, Linux AppImage, each checked on its runner).
+- Tests and actual results:
+  - Run 49127711390 (`b79e51a`, by hand): every job green; the Windows
+    build succeeded on `C:` after one failure with os error 433 on `D:`
+    in an earlier run (cause unknown).
+  - Run 49128699890 (after `ci` passed on `b79e51a`): Plan logged "The
+    workspace version is 0.0.0: nothing to release."; build and publish
+    skipped. The workflow is inert until the version changes.
+  - Run 49129789674 (`1367f47`, by hand): every job green, Publish
+    skipped. The macOS archive holds `Open Record.app` with
+    `_CodeSignature`; its log shows `Info.plist: OK`, "valid on disk" and
+    "satisfies its Designated Requirement".
+  - Run 49133207770 (`c214048`, by hand): every job green, Publish
+    skipped. Windows: `file` reports `openrecord.exe` as "PE32+
+    executable for MS Windows 6.00 (GUI)", so no console window; the
+    setup (7,379,140 bytes) installed silently for the current user, the
+    program, `LICENSE`, `THIRD-PARTY-NOTICES.html` and the Start menu
+    shortcut were found, and it uninstalled ("Installed, checked and
+    uninstalled."). macOS: the disk image was created and the app inside
+    the mounted image is "valid on disk" and "satisfies its Designated
+    Requirement". Linux: `appimagetool`, the runtime and its license
+    matched their pinned SHA-256, the AppImage extracted, and `ldd` lists
+    only system libraries (xcb, xkbcommon, libc, libm, libgcc). The
+    package job wrote `SHA256SUMS.txt` with five lines of bare file
+    names; it is a test fixture of `crates/updates` (ADR-0036).
+  - `tests/tests/av_multitrack_pipeline.rs:933`
+    (`engine_tracks_are_recorded_next_to_the_video`) failed on Ubuntu in
+    `ci` on `1367f47` (run 49129790602: 15 clicks where 14 were expected,
+    the extra one at sample 71998, the last position the detector can
+    report) and again on `c214048` (run 49133208345: the extra one at
+    sample 1, the first position). Windows and macOS were green both
+    times, and each re-run of the failed job was green. The engine reported every device
+    served on time, and `pcm_track` pads nothing, so the second
+    difference jumps at the first or last sample of a track: either the
+    detector reads a step at the window's edge as a click, or a track
+    starts or ends one sample off. Not investigated here.
+  - Local gate on the installer commits: tests 1,502 passed, 1 failed,
+    22 ignored; the failure was the known virtual camera timing check
+    (`crates/virtual-camera-source/tests/in_process.rs:733`), which
+    passed 3 of 3 alone.
+- Platforms verified / not verified: the installers ran only on CI
+  runners; none was run on a user's machine, and the windowed release
+  build was not started locally. The macOS and Linux programs were never
+  run as apps.
+- Known limitations / blockers: nothing is signed or notarized; the
+  AppImage runtime links libfuse (LGPL-2.1) statically and needs the
+  owner's approval before a release ships it; the first release needs a
+  version bump, which is the owner's decision; a Windows release build
+  writes no log until logs go to a file.
+- Commit / PR: as above.
+
 ### 2026-12-13 — Review fixes on the research and architecture branch
 
 - Task / milestone: review of `wf/research-architecture`, `TASK.md`

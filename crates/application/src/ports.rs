@@ -25,6 +25,7 @@ pub mod startup_recovery;
 pub mod storage;
 pub mod streaming;
 pub mod system_permissions;
+pub mod updates;
 pub mod virtual_camera;
 pub mod volume_space;
 pub mod window_backdrop;

@@ -1,0 +1,33 @@
+# cargo-about configuration for THIRD-PARTY-NOTICES.html, the licenses of
+# the dependencies linked into the released `openrecord` program
+# (.github/workflows/release.yml, ADR-0035).
+
+# The same licenses as the allow-list in deny.toml.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "MPL-2.0",
+]
+
+# The targets the release workflow builds.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+]
+
+# Build scripts, proc macros used only at build time and test tools are not
+# shipped in the program.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Our own crates are `publish = false` and carry the draft Open Record
+# license, which LICENSE and NOTICE already cover.
+private = { ignore = true }

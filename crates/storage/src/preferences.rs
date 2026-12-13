@@ -17,12 +17,13 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 2:
+//! Format, version 3:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 2,
+//!   "version": 3,
+//!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
 //!     "window_opacity": 70,
@@ -36,8 +37,9 @@
 //! }
 //! ```
 //!
-//! Version 1 is the same without `opaque_canvases`, which then reads as
-//! `true`, its default; it is read and rewritten as version 2.
+//! Version 2 is the same without `check_for_updates`, and version 1 also
+//! without `opaque_canvases`; both missing fields read as `true`, their
+//! default. Older versions are read and rewritten as version 3.
 //!
 //! `appearance` is `null` until the user changes it. Unknown fields are
 //! ignored when reading and lost when the file is written again: a change
@@ -62,7 +64,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -116,7 +118,23 @@ pub struct OpenedPreferences {
 /// The user's preferences, kept in a JSON file.
 pub struct JsonPreferencesStore {
     path: PathBuf,
-    appearance: Mutex<Option<AppearancePreferences>>,
+    saved: Mutex<Saved>,
+}
+
+/// What the file holds, once read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Saved {
+    appearance: Option<AppearancePreferences>,
+    checks_for_updates: bool,
+}
+
+impl Default for Saved {
+    fn default() -> Self {
+        Self {
+            appearance: None,
+            checks_for_updates: true,
+        }
+    }
 }
 
 impl fmt::Debug for JsonPreferencesStore {
@@ -136,9 +154,9 @@ impl JsonPreferencesStore {
             path: path.to_path_buf(),
             source,
         })?;
-        let (appearance, set_aside_to) = match fs::read(&path) {
+        let (saved, set_aside_to) = match fs::read(&path) {
             Ok(bytes) => match decode(&bytes) {
-                Ok(appearance) => (appearance, None),
+                Ok(saved) => (saved, None),
                 Err(DecodeError::Newer(found)) => {
                     return Err(PreferencesFileError::NewerSchema {
                         path,
@@ -147,17 +165,17 @@ impl JsonPreferencesStore {
                     })
                 }
                 Err(DecodeError::Corrupt) => match set_aside(&path, unix_seconds()) {
-                    Ok(aside) => (None, Some(aside)),
+                    Ok(aside) => (Saved::default(), Some(aside)),
                     Err(source) => return Err(PreferencesFileError::Corrupt { path, source }),
                 },
             },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (Saved::default(), None),
             Err(source) => return Err(PreferencesFileError::Io { path, source }),
         };
         Ok(OpenedPreferences {
             store: Self {
                 path,
-                appearance: Mutex::new(appearance),
+                saved: Mutex::new(saved),
             },
             set_aside: set_aside_to,
         })
@@ -168,18 +186,30 @@ impl JsonPreferencesStore {
         &self.path
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<AppearancePreferences>> {
+    fn lock(&self) -> MutexGuard<'_, Saved> {
         // Memory changes only after a successful write, so a panic while
         // the lock was held left memory consistent with the file.
-        self.appearance
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.saved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Write `next` and keep it in memory once it reached the disk.
+    fn write(&self, current: &mut Saved, next: Saved) -> Result<(), ApplicationError> {
+        let io_error = |source| PreferencesFileError::Io {
+            path: self.path.clone(),
+            source,
+        };
+        let adapter = |error: PreferencesFileError| ApplicationError::Adapter(error.to_string());
+        let bytes = encode(next).map_err(|error| adapter(io_error(io::Error::other(error))))?;
+        create_private_dir_all(parent_dir(&self.path)).map_err(|e| adapter(io_error(e)))?;
+        write_atomic(&self.path, &bytes).map_err(|e| adapter(io_error(e)))?;
+        *current = next;
+        Ok(())
     }
 }
 
 impl PreferencesStore for JsonPreferencesStore {
     fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
-        Ok(*self.lock())
+        Ok(self.lock().appearance)
     }
 
     fn save_appearance(&self, appearance: AppearancePreferences) -> Result<(), ApplicationError> {
@@ -189,17 +219,24 @@ impl PreferencesStore for JsonPreferencesStore {
             ));
         }
         let mut current = self.lock();
-        let io_error = |source| PreferencesFileError::Io {
-            path: self.path.clone(),
-            source,
+        let next = Saved {
+            appearance: Some(appearance),
+            ..*current
         };
-        let adapter = |error: PreferencesFileError| ApplicationError::Adapter(error.to_string());
-        let bytes =
-            encode(Some(appearance)).map_err(|error| adapter(io_error(io::Error::other(error))))?;
-        create_private_dir_all(parent_dir(&self.path)).map_err(|e| adapter(io_error(e)))?;
-        write_atomic(&self.path, &bytes).map_err(|e| adapter(io_error(e)))?;
-        *current = Some(appearance);
-        Ok(())
+        self.write(&mut current, next)
+    }
+
+    fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+        Ok(self.lock().checks_for_updates)
+    }
+
+    fn save_checks_for_updates(&self, on: bool) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            checks_for_updates: on,
+            ..*current
+        };
+        self.write(&mut current, next)
     }
 }
 
@@ -219,11 +256,15 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 and 2: version 1 has no `opaque_canvases`.
+/// Versions 1 to 3: version 1 has no `opaque_canvases`, versions 1 and 2
+/// no `check_for_updates`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
     version: u64,
+    /// Missing before version 3.
+    #[serde(default = "on")]
+    check_for_updates: bool,
     #[serde(default)]
     appearance: Option<StoredAppearance>,
 }
@@ -238,16 +279,17 @@ struct StoredAppearance {
     light: u8,
     opaque: bool,
     /// Missing in version 1.
-    #[serde(default = "opaque_canvases_default")]
+    #[serde(default = "on")]
     opaque_canvases: bool,
 }
 
-/// Canvases are opaque unless the user turned that off.
-fn opaque_canvases_default() -> bool {
+/// The default of the switches a version added: canvases are opaque, and
+/// Open Record looks for updates, unless the user turned that off.
+fn on() -> bool {
     true
 }
 
-fn decode(bytes: &[u8]) -> Result<Option<AppearancePreferences>, DecodeError> {
+fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
     if envelope.format != FORMAT {
         return Err(DecodeError::Corrupt);
@@ -258,8 +300,12 @@ fn decode(bytes: &[u8]) -> Result<Option<AppearancePreferences>, DecodeError> {
         _ => return Err(DecodeError::Corrupt),
     }
     let file: File = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
+    let checks_for_updates = file.check_for_updates;
     let Some(stored) = file.appearance else {
-        return Ok(None);
+        return Ok(Saved {
+            appearance: None,
+            checks_for_updates,
+        });
     };
     let theme = match stored.theme.as_str() {
         "dark" => AppearanceTheme::Dark,
@@ -284,15 +330,19 @@ fn decode(bytes: &[u8]) -> Result<Option<AppearancePreferences>, DecodeError> {
     if !appearance.is_valid() {
         return Err(DecodeError::Corrupt);
     }
-    Ok(Some(appearance))
+    Ok(Saved {
+        appearance: Some(appearance),
+        checks_for_updates,
+    })
 }
 
 /// Serialise the preferences: pretty-printed, with a final newline.
-fn encode(appearance: Option<AppearancePreferences>) -> serde_json::Result<Vec<u8>> {
+fn encode(saved: Saved) -> serde_json::Result<Vec<u8>> {
     let file = File {
         format: FORMAT.to_owned(),
         version: VERSION,
-        appearance: appearance.map(|appearance| StoredAppearance {
+        check_for_updates: saved.checks_for_updates,
+        appearance: saved.appearance.map(|appearance| StoredAppearance {
             theme: match appearance.theme {
                 AppearanceTheme::Dark => "dark",
                 AppearanceTheme::Light => "light",
@@ -370,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_2() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_3() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -382,10 +432,33 @@ mod tests {
         let read = store.appearance().unwrap().expect("an appearance");
         assert!(read.opaque_canvases);
         assert_eq!((read.window_opacity, read.light), (40, 60));
+        assert!(store.checks_for_updates().unwrap());
         store.save_appearance(read).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
         assert!(text.contains("\"opaque_canvases\": true"), "{text}");
+        assert!(text.contains("\"check_for_updates\": true"), "{text}");
+    }
+
+    #[test]
+    fn the_update_check_is_on_until_turned_off_and_is_kept_apart_from_the_appearance() {
+        let dir = TempDir::new("prefs-updates");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":2,"appearance":null}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert!(store.checks_for_updates().unwrap());
+        store.save_checks_for_updates(false).unwrap();
+        store.save_appearance(sample()).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        store.save_checks_for_updates(true).unwrap();
+        assert!(open(&path).checks_for_updates().unwrap());
     }
 
     #[test]
@@ -426,12 +499,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":3,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":4,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (3, VERSION)),
+            }) => assert_eq!((found, supported), (4, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);

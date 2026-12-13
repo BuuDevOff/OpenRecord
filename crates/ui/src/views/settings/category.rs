@@ -90,7 +90,7 @@ impl SettingsCategory {
             Self::Hotkeys => "Global and in-app shortcuts.",
             Self::Advanced => "Threads, GPU and diagnostics.",
             Self::Privacy => "Telemetry and data retention.",
-            Self::Updates => "Release channel and signed updates.",
+            Self::Updates => "Looking for a newer version of Open Record.",
         }
     }
 

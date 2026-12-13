@@ -14,6 +14,7 @@ use super::production::ProductionEvent;
 use super::recovery::RecoveryView;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
+use super::update::{UpdateHandle, UpdateView};
 use super::{marketplace, ProductionView, SettingsView};
 use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
@@ -71,6 +72,8 @@ pub struct Shell {
     /// The notice of earlier recordings that need attention, above every
     /// tab (ADR-0025).
     recovery: Entity<RecoveryView>,
+    /// The notice of a newer version, above every tab (ADR-0036).
+    update: Entity<UpdateView>,
     /// Changes made to the settings, counted.
     edits: u64,
     /// The count of changes last saved.
@@ -136,9 +139,13 @@ impl Shell {
             async {}
         })
         .detach();
+        // Before the Settings view, whose Updates page reads it.
+        let update = cx.new(UpdateView::new);
+        cx.set_global(UpdateHandle(update.clone()));
         let shell = cx.weak_entity();
         Self {
             production,
+            update,
             settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
             recovery: cx.new(RecoveryView::new),
             settings,
@@ -352,6 +359,7 @@ impl Render for Shell {
                     .pt(px(spacing::S))
                     // Docked above the tab, so it never covers the preview.
                     .child(self.recovery.clone())
+                    .child(self.update.clone())
                     // A tab fades in as it rises into place when picked.
                     .child(motion::enter(
                         div()
