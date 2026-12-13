@@ -8,6 +8,8 @@ mod empty_state;
 mod field;
 mod focus_ring;
 mod ghost_button;
+#[cfg(test)]
+mod headless;
 mod icon;
 mod menu;
 pub mod motion;
@@ -36,7 +38,7 @@ pub use stat::{stat, stat_row};
 pub use status_pill::{status_dot, status_pill, StatusTone};
 pub use tab_bar::tab_bar;
 pub use text_input::{FieldState, TextInput, TextInputEvent, FIELD_HEIGHT};
-pub use toggle::toggle;
+pub use toggle::{toggle, SWITCH_RADIUS};
 
 use std::rc::Rc;
 

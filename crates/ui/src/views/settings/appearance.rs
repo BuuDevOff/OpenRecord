@@ -10,15 +10,13 @@ use gpui::{
 use super::page::{column, error_note, page_header};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    glass_panel, rim, section_header, segmented, sheen, slider, toggle, OnChange,
+    glass_panel, rim, section_header, segmented, sheen, slider, toggle, OnChange, SWITCH_RADIUS,
 };
 use crate::services::{Persistence, UiServices};
 use crate::theme::{Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings};
-use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
+use crate::tokens::{self, font_size, line_height, px, radius, spacing, with_alpha};
 use crate::views::Shell;
 
-/// Corner radius of a switch: half its height.
-const SWITCH_RADIUS: f32 = 11.0;
 /// Narrowest the label column of a row gets before the control wraps
 /// under it.
 const LABEL_MIN: f32 = 180.0;
@@ -200,7 +198,16 @@ impl SettingsView {
                 cx,
             );
             let on_change = self.edit(row.set);
-            let control = slider(row.id, (row.get)(&settings), &focus, palette, &on_change);
+            let ringed = self.visible_focus.as_ref() == Some(&focus);
+            let control = slider(
+                row.id,
+                (row.get)(&settings),
+                &focus,
+                ringed,
+                palette,
+                &on_change,
+                cx,
+            );
             section = section.child(setting_row(row.title, row.caption, control, palette));
             if row.id == "blur" {
                 section = section.child(self.material_row(settings, palette, cx));
@@ -291,7 +298,12 @@ impl SettingsView {
 
 /// A row with a label on the left and `control` on its right, which moves
 /// under the label when the page is too narrow for both.
-fn setting_row(title: &str, caption: &str, control: AnyElement, palette: &Palette) -> Div {
+fn setting_row(
+    title: &'static str,
+    caption: &'static str,
+    control: AnyElement,
+    palette: &Palette,
+) -> Div {
     div()
         .flex()
         .flex_wrap()
@@ -309,22 +321,24 @@ fn setting_row(title: &str, caption: &str, control: AnyElement, palette: &Palett
         )
 }
 
-/// The title of a setting and its one-line caption.
-fn label(title: &str, caption: &str, palette: &Palette) -> Div {
+/// The title of a setting and its one-line caption. Both are static, so
+/// drawing them allocates no text.
+fn label(title: &'static str, caption: &'static str, palette: &Palette) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap(px(2.0))
         .child(
             div()
                 .font_weight(FontWeight::MEDIUM)
-                .child(title.to_owned()),
+                .line_height(px(line_height::BODY))
+                .child(SharedString::new_static(title)),
         )
         .child(
             div()
                 .text_size(px(font_size::CAPTION))
+                .line_height(px(line_height::CAPTION))
                 .text_color(palette.text_faint)
-                .child(caption.to_owned()),
+                .child(SharedString::new_static(caption)),
         )
 }
 

@@ -12,7 +12,9 @@ use openrecord_domain::stream::Destination;
 use super::catalog::{find_in, UNKNOWN_PLATFORM};
 use super::form::{automatic_endpoint, protocol_label};
 use super::{current_persistence_note, services, Flow, NO_STORAGE};
-use crate::components::{button, glass_panel, platform_badge, section_header, toggle, ButtonKind};
+use crate::components::{
+    button, glass_panel, platform_badge, section_header, toggle, ButtonKind, SWITCH_RADIUS,
+};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
@@ -22,8 +24,6 @@ use crate::views::settings::{SettingsCategory, SettingsView};
 const ROW_HEIGHT: f32 = 56.0;
 /// Side of the platform badge in a row.
 const BADGE: f32 = 32.0;
-/// Corner radius of the on/off switch: it is 22 px high and fully round.
-const SWITCH_RADIUS: f32 = 11.0;
 
 /// The server a destination streams to, as the list shows it.
 fn server_text(platform: &PlatformInfo, destination: &Destination) -> String {
