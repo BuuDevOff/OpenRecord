@@ -293,18 +293,21 @@ impl PendingAudioStream for FakePending {
         self: Box<Self>,
         sink: Box<dyn AudioInputSink>,
     ) -> Result<Box<dyn AudioStreamHandle>, AudioDeviceError> {
-        let stream = FakeStream {
-            shared: Arc::new(StreamShared {
-                endpoint: self.endpoint.clone(),
-                mode: self.mode,
-                format: self.format,
-                sink: Mutex::new(Some(sink)),
-                ended: AtomicBool::new(false),
-                stopped: AtomicBool::new(false),
-                packets: AtomicU64::new(0),
-                frames: AtomicU64::new(0),
-            }),
-        };
+        let shared = Arc::new(StreamShared {
+            endpoint: self.endpoint.clone(),
+            mode: self.mode,
+            format: self.format,
+            sink: Mutex::new(Some(sink)),
+            ended: AtomicBool::new(false),
+            stopped: AtomicBool::new(false),
+            packets: AtomicU64::new(0),
+            frames: AtomicU64::new(0),
+        });
+        // Lock the sink once here, on the control side. Where std builds
+        // its mutex on pthreads (macOS), the first lock allocates it, and
+        // `push`, which plays the device thread, must not allocate.
+        drop(shared.sink.lock().unwrap_or_else(PoisonError::into_inner));
+        let stream = FakeStream { shared };
         self.backend.lock().streams.push(stream.clone());
         Ok(Box::new(FakeHandle { stream }))
     }
@@ -366,7 +369,8 @@ impl FakeStream {
     }
 
     /// Deliver `packet` to the sink, as the device thread would. Ignored
-    /// once the stream ended or stopped. Does not allocate.
+    /// once the stream ended or stopped. Does not allocate: the sink's
+    /// mutex was first locked when the stream started.
     pub fn push(&self, packet: InputPacket<'_>) {
         if !self.is_running() {
             return;
