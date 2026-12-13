@@ -157,8 +157,9 @@ struct Dragging {
     /// Where the pointer went last, and whether Shift was held, not yet
     /// applied: edits are made at most once a frame.
     pending: Option<(PointF, bool)>,
-    /// Whether the next frame applies `pending`.
-    scheduled: bool,
+    /// Whether an edit was made since the last frame began: moves wait
+    /// for the next frame.
+    waiting: bool,
     /// How near a line must come to snap, in canvas pixels.
     snap: f64,
     guides: Vec<Guide>,
@@ -279,7 +280,7 @@ impl PreviewStage {
                         gesture: service.begin_gesture(),
                         applied: false,
                         pending: None,
-                        scheduled: false,
+                        waiting: false,
                         snap,
                         guides: Vec::new(),
                         cursor: overlay::drag_cursor(start, action),
@@ -295,8 +296,9 @@ impl PreviewStage {
         self.request_redraw(cx);
     }
 
-    /// The pointer moved to `at` during a drag; the edit waits for the
-    /// next frame.
+    /// The pointer moved to `at` during a drag. The first move after a
+    /// frame is applied at once; the moves after it wait for the next
+    /// frame, so that edits are made at most once a frame.
     fn drag_to(
         &mut self,
         at: PointF,
@@ -311,15 +313,28 @@ impl PreviewStage {
             latency.moved(Instant::now());
         }
         drag.pending = Some((at, shift));
-        if !drag.scheduled {
-            drag.scheduled = true;
-            cx.on_next_frame(window, |stage, _, cx| {
-                if let Some(drag) = stage.drag.as_mut() {
-                    drag.scheduled = false;
-                }
-                stage.apply_drag(cx);
-            });
+        if drag.waiting {
+            return;
         }
+        drag.waiting = true;
+        self.apply_drag(cx);
+        Self::after_frame(window, cx);
+    }
+
+    /// At the next frame, make the edit of the move that waited for it and
+    /// wait again; with none, let the next move be applied at once.
+    fn after_frame(window: &mut Window, cx: &mut Context<'_, Self>) {
+        cx.on_next_frame(window, |stage, window, cx| {
+            let Some(drag) = stage.drag.as_mut() else {
+                return;
+            };
+            if drag.pending.is_none() {
+                drag.waiting = false;
+                return;
+            }
+            stage.apply_drag(cx);
+            Self::after_frame(window, cx);
+        });
     }
 
     /// Make the edit of the drag's last pointer position, if it changes
