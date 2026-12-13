@@ -305,7 +305,10 @@ impl Render for Shell {
         let tabs = tab_bar(&labels, self.tab.index(), &palette, &on_tab);
 
         let large = window.is_maximized() || window.is_fullscreen();
-        let settle = self.settle.note(large, Instant::now(), cx.reduce_motion());
+        // Nothing settles where the compositor animates the change itself:
+        // on Windows while the backdrop is opaque or clear.
+        let hold = cx.reduce_motion() || self.resize_animation == Some(true);
+        let settle = self.settle.note(large, Instant::now(), hold);
         if settle.is_some() {
             window.request_animation_frame();
         }
@@ -363,8 +366,14 @@ impl Render for Shell {
             );
         // The surface settles, scaled up into place, after a maximize or a
         // restore. The wrapper stays when settled, so the tree never changes.
+        // Around a blurred surface the margin is the bare glass; around an
+        // opaque one it takes the window's colour, as the system would
+        // otherwise show the desktop through pixels the app does not paint.
+        let margin = (self.settings.background_appearance() == WindowBackgroundAppearance::Opaque)
+            .then_some(palette.window);
         div()
             .size_full()
+            .when_some(margin, Styled::bg)
             .px(viewport.width * ((1.0 - scale) / 2.0))
             .py(viewport.height * ((1.0 - scale) / 2.0))
             .child(surface.opacity(opacity))

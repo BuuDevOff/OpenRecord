@@ -70,9 +70,10 @@ pub fn settle_look(elapsed: Duration) -> Option<(f32, f32)> {
 
 /// The window content settling, scaled up into place, each time the window
 /// is maximized, restored, or enters or leaves full screen, whether by its
-/// button or by a double-click on the title bar. The app draws it: on
-/// Windows the compositor's own animation is off while the backdrop is
-/// blurred, as the compositor drops the blur while it animates (ADR-0032).
+/// button or by a double-click on the title bar. The app draws it where the
+/// compositor does not animate the change itself: on Windows that animation
+/// is off while the backdrop is blurred, as the compositor drops the blur
+/// while it animates (ADR-0032).
 /// GPUI has no scale transform for a tree of elements, so the content is
 /// inset by the share it lacks; the tree stays the same, so no element state
 /// is lost.
@@ -88,9 +89,10 @@ impl ResizeSettle {
     /// Note whether the window is `large` (maximized or full screen), drawn
     /// at `now`, and return the content's scale and opacity while it
     /// settles; `None` when settled. The first call only notes the window's
-    /// state, and nothing settles under `reduce_motion`.
-    pub fn note(&mut self, large: bool, now: Instant, reduce_motion: bool) -> Option<(f32, f32)> {
-        if self.large.is_some_and(|was| was != large) && !reduce_motion {
+    /// state, and a change made while `hold` is set does not settle: under
+    /// reduced motion, or while the compositor animates the change itself.
+    pub fn note(&mut self, large: bool, now: Instant, hold: bool) -> Option<(f32, f32)> {
+        if self.large.is_some_and(|was| was != large) && !hold {
             self.since = Some(now);
         }
         self.large = Some(large);
@@ -188,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn nothing_settles_under_reduced_motion() {
+    fn nothing_settles_while_held() {
         let mut settle = ResizeSettle::default();
         let start = Instant::now();
         settle.note(false, start, true);
