@@ -65,6 +65,9 @@ recovery yet.
   - `0005c31`: Settings > Virtual camera: the name with Save (a
     running camera restarts), the install state, and "Remove the camera
     component" behind Keep or Remove.
+  - `eaea9fa`: tests that a start right after the install step reads the
+    installation again (the status may be cached for 1 s), and that the
+    real DLLs meet the component check.
 - Verification:
   - Gate at `0005c31` (Windows 11): fmt and clippy `-D warnings`
     clean; architecture check passed (24 crates); `cargo deny check`
@@ -72,13 +75,26 @@ recovery yet.
     --no-fail-fast`: 1508 passed, 1 failed, 22 ignored. The failure is
     the 60 fps pacing check of `virtual-camera-source`'s `in_process`
     test (average spacing 492958 for an interval of 166666, in 100 ns
-    units) while the machine was loaded; run alone it passed once and
-    failed once (379266). This change touches only a doc comment in that
-    crate. An earlier fail-fast run stopped on `streaming::lane`'s
+    units) while the machine was loaded. Run alone afterwards it passed
+    6 times out of 7 (the failure: 379266), the last 5 in a row. The
+    source DLL is affected by this change only through
+    `crates/virtual-camera/src/shared/ids.rs`, compiled into it by
+    `#[path]`: `FRIENDLY_NAME` removed, `COMPONENT_FILE_NAME`,
+    `SOURCE_DESCRIPTION`, `CLASS_KEY` and `VENDOR_KEY` added, doc
+    comments; plus a doc comment in its `exports.rs`. None of it is on
+    the pacing path. An earlier fail-fast run stopped on `streaming::lane`'s
     `a_waiting_worker_wakes_for_a_packet_and_for_the_close` (20 ms
     sleeps), which then passed 3 times out of 3 alone. The UI crate has
     304 tests, the application crate 241, storage 102, the virtual camera
-    crate 101 plus 4 in `tests/scripts.rs`, xtask 40.
+    crate 101 plus 4 in `tests/scripts.rs`, xtask 40; `eaea9fa` adds 2 to
+    the virtual camera crate (103 passed, clippy clean).
+  - `cargo run -p xtask -- camera-source` ran: a release build with
+    `+crt-static` in `target/camera-source`, copied into `target/debug`
+    (285184 bytes). With `OPENRECORD_STATIC_CAMERA_SOURCE_DLL` naming that
+    file and `OPENRECORD_DYNAMIC_CAMERA_SOURCE_DLL` a debug build of the
+    source, the component check accepted the first and refused the
+    second as needing the Visual C++ runtime; fed the debug build as the
+    static one, the test failed as expected.
   - New tests: the setup logic against a fake registry and file system
     (command lines, SIDs, exit codes, PE checks, install order and
     values, allow-list merge, an identical DLL not rewritten, a DLL in
@@ -107,8 +123,9 @@ recovery yet.
     Server loading the installed DLL, applications listing the camera
     under the chosen name, renaming a running camera, and a second
     account.
-  - `xtask camera-source` was unit-tested for its destinations only; the
-    build with `+crt-static` was not run in this change.
+  - Linux and macOS: the `cfg(not(windows))` paths (`run_setup_step`,
+    `platform_camera_setup`, `loopback.rs`) were re-read, not compiled:
+    only the Windows target is installed here. CI builds them.
   - Trust gap recorded in ADR-0033: the DLL next to a portable
     executable is writable by the user, and the binaries are unsigned
     (signing is an owner item).
