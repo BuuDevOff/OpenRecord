@@ -50,7 +50,7 @@ use openrecord_application::services::scene::{SaveState, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::CpuPreviewRenderer;
-use openrecord_platform::SystemResourceMonitor;
+use openrecord_platform::{SystemResourceMonitor, SystemWindowBackdrop};
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
 use openrecord_storage::{
     JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonDestinationRepository,
@@ -99,6 +99,7 @@ fn main() {
     services.recorder = Arc::clone(&recorder) as _;
     services.recovery = recovery::start(folder.path(), outputs);
     services.resources = Arc::new(SystemResourceMonitor::new());
+    services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     // Kept for the whole session. Nothing starts a stream yet: no UI
     // control is wired to it (ADR-0023).

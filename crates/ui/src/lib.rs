@@ -16,6 +16,7 @@
 
 mod app;
 mod assets;
+mod backdrop;
 mod components;
 mod services;
 mod theme;

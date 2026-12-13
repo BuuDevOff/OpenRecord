@@ -15,6 +15,7 @@ use super::recovery::RecoveryView;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::{marketplace, ProductionView, SettingsView};
+use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -78,6 +79,9 @@ pub struct Shell {
     save_task: Option<Task<()>>,
     /// Why the settings could not be read or saved, for the Appearance page.
     preferences_error: Option<String>,
+    /// Whether the compositor animates the window's size changes, as it
+    /// last took it (ADR-0032).
+    resize_animation: Option<bool>,
 }
 
 impl fmt::Debug for Shell {
@@ -90,9 +94,15 @@ impl fmt::Debug for Shell {
 }
 
 impl Shell {
-    /// A shell showing the Production tab with `settings`.
-    pub fn new(settings: ThemeSettings, cx: &mut Context<'_, Self>) -> Self {
+    /// A shell showing the Production tab with `settings`, in `window`.
+    pub fn new(settings: ThemeSettings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         cx.set_global(Appearance { settings });
+        let resize_animation = backdrop::sync(
+            backdrop::native_window(window),
+            &*backdrop::port(cx),
+            None,
+            backdrop::animate_resizes(settings),
+        );
         let production = cx.new(ProductionView::new);
         cx.subscribe(&production, |shell, _, event, cx| match event {
             ProductionEvent::OpenDestinationSettings => {
@@ -136,6 +146,7 @@ impl Shell {
             saved_edits: 0,
             save_task: None,
             preferences_error: None,
+            resize_animation,
         }
     }
 
@@ -248,6 +259,12 @@ impl Shell {
             }
             window.set_background_appearance(after);
         }
+        self.resize_animation = backdrop::sync(
+            backdrop::native_window(window),
+            &*backdrop::port(cx),
+            self.resize_animation,
+            backdrop::animate_resizes(self.settings),
+        );
         cx.notify();
     }
 
