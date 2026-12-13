@@ -3,12 +3,13 @@
 //! or hidden) and a lock; the selection may hold several items.
 
 use std::any::Any;
+use std::collections::HashSet;
 
 use gpui::{
     div, prelude::*, Anchor, AnyElement, ClickEvent, Context, Div, FontWeight, KeyDownEvent,
     MouseButton, MouseDownEvent, Role, SharedString, Stateful, Window,
 };
-use openrecord_domain::ids::SceneItemId;
+use openrecord_domain::ids::{SceneId, SceneItemId};
 use openrecord_domain::scene::Scene;
 
 use super::menus::MenuKind;
@@ -16,6 +17,7 @@ use super::model::{can_drop_item, removal_question_after, source_rows, step, Row
 use super::scene_list::count_label;
 use super::widgets::{flag_button, streak, DragPreview, ICON, ROW_GAP, SOURCE_ROW_HEIGHT};
 use super::{Pane, Removal, RenameTarget, ScenesRail};
+use crate::components::motion;
 use crate::components::{
     chevron, empty_state, focus_ring, ghost_button, glass_panel, IconName, RING_ROOM,
 };
@@ -45,12 +47,23 @@ impl ScenesRail {
     pub(super) fn sources_panel(
         &mut self,
         palette: &Palette,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let rows = self
             .active_scene()
             .map(|scene| source_rows(&self.snapshot, scene, &self.collapsed, &self.selection));
+        // An item just added, or shown by opening its group, slides in.
+        // Each scene keeps its own list, so switching scenes slides nothing.
+        let arriving = motion::arrivals(
+            (
+                "source-arrivals",
+                self.active.map_or(0, SceneId::get),
+            ),
+            rows.iter().flatten().map(|row| row.item.get()),
+            window,
+            cx,
+        );
         let scene_name = self.active_scene().map(|scene| scene.name.clone());
         let mut header = panel_header("Sources", palette);
         if let Some(rows) = rows.as_ref().filter(|rows| !rows.is_empty()) {
@@ -65,7 +78,7 @@ impl ScenesRail {
         }
         let body = match (rows, scene_name) {
             (Some(rows), Some(scene_name)) if !rows.is_empty() => self
-                .tree(&rows, &scene_name, palette, cx)
+                .tree(&rows, &scene_name, &arriving, palette, cx)
                 .into_any_element(),
             (Some(_), _) => div()
                 .flex_1()
@@ -119,6 +132,7 @@ impl ScenesRail {
         &self,
         rows: &[SourceRow],
         scene_name: &str,
+        arriving: &HashSet<u64>,
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
@@ -146,7 +160,13 @@ impl ScenesRail {
         };
         for row in rows {
             let is_cursor = cursor == Some(row.item);
-            tree = tree.child(self.source_row(row, is_cursor, ringed && is_cursor, palette, cx));
+            let element = self.source_row(row, is_cursor, ringed && is_cursor, palette, cx);
+            let key = row.item.get();
+            tree = if arriving.contains(&key) {
+                tree.child(motion::arrive(element, ("source-arrive", key)))
+            } else {
+                tree.child(element)
+            };
             if let Some((at, items)) = &removal_row {
                 if *at == row.item {
                     let question = self.items_question(items);

@@ -1,16 +1,17 @@
 //! Native tab bar.
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, BoxShadow, Div, ElementId, FontWeight,
-    Hsla, SharedString,
+    div, linear_color_stop, linear_gradient, prelude::*, relative, AnimationExt, BoxShadow, Div,
+    ElementId, FontWeight, Hsla, SharedString,
 };
 
-use super::OnChange;
+use super::{motion, OnChange};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
 
 /// A row of tabs. Under the active one runs a streak of violet light,
-/// brightest at its centre. Picking a tab calls `on_select` with its index.
+/// brightest at its centre, which grows out from the centre when the tab
+/// is picked. Picking a tab calls `on_select` with its index.
 pub fn tab_bar(
     labels: &[SharedString],
     active: usize,
@@ -23,8 +24,14 @@ pub fn tab_bar(
         let is_active = index == active;
         let underline = if is_active {
             streak(palette)
+                .with_animation(
+                    ("tab-streak", index),
+                    motion::entrance(motion::ENTER),
+                    |streak, at| streak.w(relative(at)),
+                )
+                .into_any_element()
         } else {
-            div().h(px(2.0)).w_full()
+            div().h(px(2.0)).w_full().into_any_element()
         };
         let hover = palette.text;
         let tab = div()

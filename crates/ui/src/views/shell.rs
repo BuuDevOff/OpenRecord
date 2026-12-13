@@ -14,7 +14,7 @@ use super::production::ProductionEvent;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::{marketplace, ProductionView, SettingsView};
-use crate::components::{tab_bar, OnChange};
+use crate::components::{motion, tab_bar, OnChange};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
 use crate::tokens::{font_size, px, spacing};
@@ -314,7 +314,11 @@ impl Render for Shell {
                     .px(px(spacing::L))
                     .pb(px(spacing::L))
                     .pt(px(spacing::S))
-                    .child(content),
+                    // A tab fades in as it rises into place when picked.
+                    .child(motion::enter(
+                        div().size_full().flex().flex_col().child(content),
+                        ("tab-content", self.tab.index()),
+                    )),
             )
     }
 }

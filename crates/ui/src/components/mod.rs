@@ -10,6 +10,7 @@ mod focus_ring;
 mod ghost_button;
 mod icon;
 mod menu;
+pub mod motion;
 mod panel;
 mod platform_badge;
 mod segmented;

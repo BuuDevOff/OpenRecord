@@ -16,6 +16,7 @@ use super::model::{
 };
 use super::widgets::{caption, error_line, streak, DragPreview, ROW_GAP, SCENE_ROW_HEIGHT};
 use super::{Pane, Removal, RenameTarget, ScenesRail};
+use crate::components::motion;
 use crate::components::{
     button, empty_state, focus_ring, ghost_button, glass_panel, icon, ButtonKind, IconName,
     FIELD_HEIGHT, GHOST_HEIGHT, RING_ROOM,
@@ -55,10 +56,17 @@ impl ScenesRail {
     pub(super) fn scenes_panel(
         &mut self,
         palette: &Palette,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Div {
         let rows = scene_rows(&self.snapshot, self.active);
+        // A scene just created slides into the list.
+        let arriving = motion::arrivals(
+            "scene-arrivals",
+            rows.iter().map(|row| row.id.get()),
+            window,
+            cx,
+        );
         let mut header = panel_header("Scenes", palette);
         if !rows.is_empty() {
             header = header.child(header_meta(
@@ -108,7 +116,13 @@ impl ScenesRail {
             .on_key_down(cx.listener(Self::on_scene_list_key));
         let count = rows.len();
         for (index, row) in rows.iter().enumerate() {
-            list = list.child(self.scene_row(row, index, count, ringed, palette, cx));
+            let element = self.scene_row(row, index, count, ringed, palette, cx);
+            let key = row.id.get();
+            list = if arriving.contains(&key) {
+                list.child(motion::arrive(element, ("scene-arrive", key)))
+            } else {
+                list.child(element)
+            };
             if self.removal == Some(Removal::Scene(row.id)) {
                 let question =
                     scene_removal_question(&row.name, host_count(&self.snapshot, row.id));

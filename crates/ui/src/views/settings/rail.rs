@@ -4,13 +4,13 @@
 //! move through the categories and Home and End jump to the ends.
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, BoxShadow, Div, ElementId, FocusHandle,
-    FontWeight, Hsla, KeyDownEvent, Role,
+    div, linear_color_stop, linear_gradient, prelude::*, AnimationExt, BoxShadow, Div, ElementId,
+    FocusHandle, FontWeight, Hsla, KeyDownEvent, Role,
 };
 
 use super::category::SettingsCategory;
 use super::page::{focus_ring, CONTROL_BORDER};
-use crate::components::{glass_panel, OnChange};
+use crate::components::{glass_panel, motion, OnChange};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -99,14 +99,31 @@ fn row(
         .on_click(move |_, window, cx| on_select(category, window, cx))
         .child(category.label());
     if is_selected {
-        row.bg(palette.selected)
-            .text_color(palette.text)
-            .child(streak(palette))
+        // The highlight fades in and the streak grows from its middle when
+        // the category is picked.
+        let selected = palette.selected;
+        let streak = streak(palette).with_animation(
+            ("settings-streak", category.index()),
+            motion::entrance(motion::ENTER),
+            |streak, at| {
+                let inset = STREAK_INSET + (1.0 - at) * (ROW_HEIGHT / 2.0 - STREAK_INSET);
+                streak.top(px(inset)).bottom(px(inset))
+            },
+        );
+        row.text_color(palette.text)
+            .child(streak)
+            .with_animation(
+                ("settings-pick", category.index()),
+                motion::entrance(motion::ENTER),
+                move |row, at| row.bg(selected.opacity(at)),
+            )
+            .into_any_element()
     } else {
         let (text, hover) = (palette.text, palette.raised);
         row.cursor_pointer()
             .text_color(palette.text_muted)
             .hover(move |style| style.text_color(text).bg(hover))
+            .into_any_element()
     }
 }
 

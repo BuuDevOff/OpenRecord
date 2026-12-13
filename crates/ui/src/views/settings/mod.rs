@@ -35,7 +35,7 @@ pub use category::SettingsCategory;
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
 use super::Shell;
-use crate::components::OnChange;
+use crate::components::{motion, OnChange};
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
 
@@ -185,6 +185,9 @@ impl Render for SettingsView {
                 &palette,
                 &on_select,
             ))
-            .child(scroller.child(page))
+            .child(scroller.child(motion::enter(
+                div().w_full().child(page),
+                ("settings-page", self.category.index()),
+            )))
     }
 }
