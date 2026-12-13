@@ -13,6 +13,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Progress treemap of `TASK.md` in `docs/progress/treemap.svg`, shown in
+  the README: one tile per section, sized by its checklist items
+  (sub-items included) and coloured by the share checked.
+  `cargo run -p xtask -- treemap` writes it, and `treemap --check` fails
+  when it no longer matches `TASK.md`.
 - Real-time audio engine on Windows (ADR-0019 to ADR-0022): WASAPI
   loopback capture of output devices, drift-corrected A/V sync, a
   routing graph (six tracks by default, buses, pre- and post-fader

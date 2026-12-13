@@ -1,25 +1,54 @@
 //! Open Record repository automation.
 //!
-//! Usage: `cargo run -p xtask -- check-architecture`
+//! Usage:
+//!
+//! - `cargo run -p xtask -- check-architecture`
+//! - `cargo run -p xtask -- treemap [--check]`
 
 #![forbid(unsafe_code)]
 
 mod architecture;
 mod metadata;
+mod treemap;
 
-use std::path::Path;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+const USAGE: &str = "\
+usage: cargo run -p xtask -- <command>
+
+commands:
+  check-architecture  check the crate layering (ADR-0002, ADR-0004)
+  treemap             write docs/progress/treemap.svg from TASK.md
+  treemap --check     fail if docs/progress/treemap.svg is out of date";
+
 fn main() -> ExitCode {
-    if std::env::args().nth(1).as_deref() == Some("check-architecture") {
-        return check_architecture();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["check-architecture"] => check_architecture(),
+        ["treemap"] => treemap(false),
+        ["treemap", "--check"] => treemap(true),
+        _ => {
+            eprintln!("{USAGE}");
+            ExitCode::from(2)
+        }
     }
-    eprintln!("usage: cargo run -p xtask -- check-architecture");
-    ExitCode::from(2)
+}
+
+/// The repository root, one level above this crate.
+fn repository_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
 fn check_architecture() -> ExitCode {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml");
+    let manifest = repository_root().join("Cargo.toml");
     let packages = match metadata::load_workspace(&manifest) {
         Ok(packages) => packages,
         Err(error) => {
@@ -45,4 +74,75 @@ fn check_architecture() -> ExitCode {
         violations.len()
     );
     ExitCode::FAILURE
+}
+
+/// Write the progress treemap, or with `check` only compare it with the
+/// committed file.
+fn treemap(check: bool) -> ExitCode {
+    let root = repository_root();
+    let task_md = match fs::read_to_string(root.join("TASK.md")) {
+        Ok(text) => text,
+        Err(error) => {
+            eprintln!("error: cannot read TASK.md: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let sections = treemap::parse(&task_md);
+    let svg = treemap::render(&sections);
+    let output = root.join(treemap::OUTPUT);
+    if check {
+        return check_treemap(&output, &svg);
+    }
+
+    let written = output
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&output, &svg));
+    if let Err(error) = written {
+        eprintln!("error: cannot write {}: {error}", treemap::OUTPUT);
+        return ExitCode::FAILURE;
+    }
+
+    for section in &sections {
+        println!(
+            "{:>4}/{:<4} {:>3} %  {}",
+            section.done,
+            section.total,
+            section.permille() / 10,
+            section.title()
+        );
+    }
+    let done: u32 = sections.iter().map(|section| section.done).sum();
+    let total: u32 = sections.iter().map(|section| section.total).sum();
+    let overall = treemap::permille(done, total);
+    println!(
+        "wrote {}: {done} of {total} checklist items done ({}.{} %)",
+        treemap::OUTPUT,
+        overall / 10,
+        overall % 10
+    );
+    ExitCode::SUCCESS
+}
+
+fn check_treemap(output: &Path, svg: &str) -> ExitCode {
+    let regenerate = "run `cargo run -p xtask -- treemap` and commit the result";
+    match fs::read_to_string(output) {
+        // Tolerate a CRLF checkout; `.gitattributes` asks for LF.
+        Ok(committed) if committed.replace("\r\n", "\n") == svg => {
+            println!("{} is up to date with TASK.md", treemap::OUTPUT);
+            ExitCode::SUCCESS
+        }
+        Ok(_) => {
+            eprintln!("{} is out of date; {regenerate}", treemap::OUTPUT);
+            ExitCode::FAILURE
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            eprintln!("{} is missing; {regenerate}", treemap::OUTPUT);
+            ExitCode::FAILURE
+        }
+        Err(error) => {
+            eprintln!("error: cannot read {}: {error}", treemap::OUTPUT);
+            ExitCode::FAILURE
+        }
+    }
 }

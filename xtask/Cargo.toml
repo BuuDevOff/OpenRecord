@@ -1,6 +1,6 @@
 [package]
 name = "xtask"
-description = "Repository automation for Open Record (architecture checks)."
+description = "Repository automation for Open Record (architecture checks, progress treemap)."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
