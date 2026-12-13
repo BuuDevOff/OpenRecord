@@ -12,7 +12,10 @@
 //!   and 2160p (`LowLatency` CBR and `HighQuality` constant quality with
 //!   two B-frames).
 //! - `b_mux_throughput`: 1200 real NVENC packets written by `Fmp4Writer`
-//!   to memory, to a file, and to a file synced after every fragment.
+//!   to memory, to a file, to a file synced after every fragment, and
+//!   through `run_mux_loop` into a durable file and journal synced at
+//!   every checkpoint (the mux thread's time per packet). CPU is counted
+//!   in thread cycles.
 //! - `c_e2e`: a synthetic 60 fps GPU capture through `Recording::start`
 //!   (canvas, compositor, NVENC, muxer, durable file and journal synced at
 //!   every checkpoint) for 10 s: capture to packet in the muxer, capture
@@ -21,6 +24,11 @@
 //! - `d_depth`: throughput when up to 1, 2, 3 or 5 frames are fed before
 //!   draining.
 //! - `e_e2e_short`: `c_e2e` for 1080p and 1440p only.
+//! - `f_fragment_cadence`: `c_e2e` at 1080p H.264 and 2160p HEVC with
+//!   fragments of 2 s, 1 s and 500 ms (ADR-0051).
+//! - `g_sync_while_writing`: how long writes take while another handle
+//!   of the same file syncs it, for a cloned handle and for one opened
+//!   again by path (no GPU needed).
 //!
 //! Needs an NVIDIA GPU with NVENC (prints SKIPPED otherwise). Run
 //! optimized, one test at a time; `OPENRECORD_BENCH_RUNS` repeats each
@@ -51,6 +59,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Sender};
 use futures::executor::block_on;
+use openrecord_application::cancellation::cancellation_pair;
 use openrecord_application::ports::capture::{
     CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
     PermissionState, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
@@ -66,7 +75,9 @@ use openrecord_application::ports::muxing::{
     Checkpoint, Container, ContainerWriter, MuxError, MuxSink, MuxSummary, MuxingPort, SyncWrite,
     TrackConfig, TrackIndex, VideoTrackConfig,
 };
-use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
+use openrecord_application::services::mux_loop::{
+    run_mux_loop, Durability, MuxLoopExit, SyncPolicy,
+};
 use openrecord_application::services::recording::{
     Recording, RecordingOutput, RecordingPlan, DEFAULT_REPEAT_AFTER,
 };
@@ -87,6 +98,7 @@ use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, GetProcessTimes, GetThreadTimes,
 };
+use windows::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 
 // ---------------------------------------------------------------------------
 // Counting allocator
@@ -211,6 +223,18 @@ fn thread_cpu() -> Duration {
     }
     .expect("GetThreadTimes");
     Duration::from_nanos((filetime(times[2]) + filetime(times[3])) * 100)
+}
+
+/// CPU cycles charged to the calling thread so far. Precise, unlike
+/// `GetThreadTimes`, which advances by whole clock ticks (15.6 ms by
+/// default).
+fn thread_cycles() -> u64 {
+    let mut cycles = 0;
+    // SAFETY: the pseudo-handle of the current thread and a valid
+    // out-parameter.
+    unsafe { QueryThreadCycleTime(GetCurrentThread(), &raw mut cycles) }
+        .expect("QueryThreadCycleTime");
+    cycles
 }
 
 /// CPU time (kernel and user) of this process so far.
@@ -748,6 +772,7 @@ fn mux_run<S: SyncWrite + 'static>(
     let mut times = Vec::with_capacity(packets.len());
     let (count_before, bytes_before) = heap();
     let cpu_before = thread_cpu();
+    let cycles_before = thread_cycles();
     let started = Instant::now();
     let mut committed = 0;
     for packet in packets {
@@ -767,6 +792,7 @@ fn mux_run<S: SyncWrite + 'static>(
         writer.sync().expect("sync");
     }
     let wall = started.elapsed();
+    let cycles = thread_cycles().saturating_sub(cycles_before);
     let cpu = thread_cpu().saturating_sub(cpu_before);
     let (count_after, bytes_after) = heap();
     let log = log.lock().unwrap();
@@ -779,13 +805,14 @@ fn mux_run<S: SyncWrite + 'static>(
     };
     println!(
         "  {label}: {} packets, {megabytes:.2} MB, {} fragments in {:.3} ms = {:.0} MB/s; CPU \
-         {:.3} ms; write_packet {}; write() calls {} ({:.2}/packet); allocations {:.2}/packet \
-         ({:.0} B/packet){syncs}",
+         {:.3} ms, {:.1} kcycles/packet; write_packet {}; write() calls {} ({:.2}/packet); \
+         allocations {:.2}/packet ({:.0} B/packet){syncs}",
         packets.len(),
         summary.fragments,
         ms(wall),
         megabytes / wall.as_secs_f64(),
         ms(cpu),
+        float(cycles) / count / 1e3,
         show(&times),
         log.writes,
         float(log.writes) / count,
@@ -793,6 +820,107 @@ fn mux_run<S: SyncWrite + 'static>(
         float(bytes_after - bytes_before) / count,
     );
     summary
+}
+
+/// The writer of a mux loop, noting when each `write_packet` starts: with
+/// every packet queued up front, the gap between two starts is the mux
+/// thread's whole time for a packet (writing, checkpoint, sync, journal).
+struct LoopTimer {
+    inner: Box<dyn ContainerWriter>,
+    starts: Arc<Mutex<Vec<Instant>>>,
+}
+
+impl std::fmt::Debug for LoopTimer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LoopTimer")
+    }
+}
+
+impl ContainerWriter for LoopTimer {
+    fn write_packet(&mut self, track: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError> {
+        self.starts.lock().unwrap().push(Instant::now());
+        self.inner.write_packet(track, packet)
+    }
+
+    fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+        self.starts.lock().unwrap().push(Instant::now());
+        self.inner.finish()
+    }
+
+    fn checkpoint(&self) -> Checkpoint {
+        self.inner.checkpoint()
+    }
+
+    fn sync(&mut self) -> Result<(), MuxError> {
+        self.inner.sync()
+    }
+}
+
+/// `packets` through `run_mux_loop` into a durable file with its journal,
+/// synced at every checkpoint, as a recording does.
+fn mux_loop_run(label: &str, path: &Path, packets: &[EncodedPacket], track: VideoTrackConfig) {
+    let _ = std::fs::remove_file(journal_path_for(path));
+    let log = Arc::new(Mutex::new(SinkLog::default()));
+    let sink = CountingSink {
+        inner: create_durable_file(path).expect("create"),
+        log: Arc::clone(&log),
+        sync: true,
+    };
+    let journal = create_journal_file(
+        path,
+        &JournalHeader {
+            session: 1,
+            media: "bench_mux_loop.mp4".into(),
+            container: "fmp4".into(),
+        },
+    )
+    .expect("journal");
+    let writer = Fmp4Writer::new(sink, track, Duration::from_secs(2)).expect("writer");
+    let starts = Arc::new(Mutex::new(Vec::with_capacity(packets.len() + 1)));
+    let timer = LoopTimer {
+        inner: Box::new(writer),
+        starts: Arc::clone(&starts),
+    };
+    let (tx, rx) = crossbeam_channel::unbounded();
+    for packet in packets {
+        tx.send(packet.clone()).expect("queue");
+    }
+    drop(tx);
+    let (_canceller, token) = cancellation_pair();
+    let durability = Durability {
+        policy: SyncPolicy::EveryCheckpoint,
+        journal: Some(Box::new(journal)),
+    };
+    let cycles_before = thread_cycles();
+    let started = Instant::now();
+    let report = run_mux_loop(Box::new(timer), 0, &rx, durability, &token);
+    let wall = started.elapsed();
+    let cycles = thread_cycles().saturating_sub(cycles_before);
+    let MuxLoopExit::Finished(summary) = report.exit else {
+        panic!("{:?}", report.exit)
+    };
+    let starts = starts.lock().unwrap();
+    let gaps: Vec<Duration> = starts.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let log = log.lock().unwrap();
+    let durability = report.durability;
+    let megabytes = float(summary.bytes_written) / 1e6;
+    println!(
+        "  {label}: {} packets, {megabytes:.2} MB in {:.3} ms = {:.0} MB/s; mux thread {:.1} \
+         kcycles/packet; mux thread per packet {}; syncs {} {}; journal records {} (mean {:.3} \
+         ms, max {:.3} ms)",
+        report.packets_written,
+        ms(wall),
+        megabytes / wall.as_secs_f64(),
+        float(cycles) / float_len(packets.len()) / 1e3,
+        show(&gaps),
+        log.syncs.len(),
+        show(&log.syncs),
+        durability.journal_records,
+        ms(durability.journal_total) / float(durability.journal_records.max(1)),
+        ms(durability.journal_max),
+    );
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(journal_path_for(path));
 }
 
 #[test]
@@ -885,6 +1013,14 @@ fn b_mux_throughput() {
                 true,
             );
             let _ = std::fs::remove_file(&path);
+
+            let track_config = track(&case, codec_config.clone());
+            mux_loop_run(
+                &format!("run {run} mux loop, file and journal synced at every checkpoint"),
+                &path,
+                &packets,
+                track_config,
+            );
         }
     }
 }
@@ -1525,6 +1661,104 @@ fn e_e2e_short() {
             let sources = cache.get(&device, case.source);
             e2e(&device, sources, case, 10, Duration::from_secs(2));
         }
+    }
+}
+
+#[test]
+#[ignore = "benchmark: needs an NVIDIA GPU; run in release by name, see the module docs"]
+fn f_fragment_cadence() {
+    let Some((device, _backend)) = nvidia() else {
+        return;
+    };
+    let all = cases();
+    let mut cache = SourceCache::default();
+    for run in 1..=runs() {
+        println!("\n#### f_fragment_cadence run {run}");
+        print_gpu_load();
+        for case in [&all[0], &all[7]] {
+            let sources = cache.get(&device, case.source);
+            for fragment in [
+                Duration::from_secs(2),
+                Duration::from_secs(1),
+                Duration::from_millis(500),
+            ] {
+                e2e(&device, sources.clone(), case, 10, fragment);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// g. Writes while another handle of the file syncs
+// ---------------------------------------------------------------------------
+
+/// Write 128 KiB about every millisecond for 3 s through one handle while
+/// `second` syncs the file every 100 ms on another thread, and compare the
+/// writes that started during a sync with the others: a write that waits
+/// for the sync takes about as long as the sync.
+fn writes_during_syncs(label: &str, path: &Path, mut file: std::fs::File, second: std::fs::File) {
+    let stop = Arc::new(AtomicBool::new(false));
+    let syncer = std::thread::spawn({
+        let stop = Arc::clone(&stop);
+        move || {
+            let mut syncs = Vec::with_capacity(64);
+            while !stop.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+                let started = Instant::now();
+                second.sync_data().expect("sync");
+                syncs.push((started, started.elapsed()));
+            }
+            syncs
+        }
+    });
+    let chunk = vec![0x5A_u8; 128 * 1024];
+    let mut writes = Vec::with_capacity(4096);
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(3) {
+        let at = Instant::now();
+        file.write_all(&chunk).expect("write");
+        writes.push((at, at.elapsed()));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    stop.store(true, Ordering::Relaxed);
+    let syncs = syncer.join().expect("syncer");
+    let during_sync = |at: Instant| {
+        syncs
+            .iter()
+            .any(|(start, took)| at >= *start && at < *start + *took)
+    };
+    let (during, outside): (Vec<_>, Vec<_>) = writes.iter().partition(|(at, _)| during_sync(*at));
+    let during: Vec<Duration> = during.iter().map(|(_, took)| *took).collect();
+    let outside: Vec<Duration> = outside.iter().map(|(_, took)| *took).collect();
+    let costs: Vec<Duration> = syncs.iter().map(|(_, took)| *took).collect();
+    println!(
+        "  {label}: {} MB written; syncs {}; writes started during a sync {}; other writes {}",
+        float_len(writes.len() * chunk.len()) / 1e6,
+        show(&costs),
+        show(&during),
+        show(&outside)
+    );
+    drop(file);
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+#[ignore = "benchmark: writes about 400 MB to the target folder; run in release by name"]
+fn g_sync_while_writing() {
+    for run in 1..=runs() {
+        println!("\n#### g_sync_while_writing run {run}");
+        let path = scratch("bench_sync_clone.bin");
+        let file = create_durable_file(&path).expect("create");
+        let clone = file.try_clone().expect("clone");
+        writes_during_syncs("sync through a cloned handle", &path, file, clone);
+
+        let path = scratch("bench_sync_reopened.bin");
+        let file = create_durable_file(&path).expect("create");
+        let reopened = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .expect("reopen");
+        writes_during_syncs("sync through a handle opened again", &path, file, reopened);
     }
 }
 
