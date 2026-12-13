@@ -201,7 +201,7 @@ Appearance page: SettingsView render() 348.0 allocations, 103288.0 bytes per ren
 ### After the redesigned controls
 
 The same command on the redesigned controls (`TASK.md` 11.3, 11.3b),
-2026-12-13, commit b9545af, debug build:
+2026-12-13, commit e39e569, debug build:
 `cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`.
 
 ```text
@@ -214,9 +214,9 @@ renders per view                                      Shell ProductionView     S
 (f) 20 slider drag steps, one frame apart                39              0              0              0             39             39
 allocations inside render() (element tree only: no layout, paint or child views), mean of 200 frames on Production:
   Shell          59.0 allocations, 24476.0 bytes per render
-  ProductionView 150.0 allocations, 40109.0 bytes per render
-allocations per frame (whole window), median of 200: 705 allocations, 135561 bytes
-frame time over 200 frames (layout + element tree only, NoopTextSystem): median 2.908 ms, p95 4.106 ms
+  ProductionView 145.0 allocations, 39789.0 bytes per render
+allocations per frame (whole window), median of 200: 695 allocations, 134921 bytes
+frame time over 200 frames (layout + element tree only, NoopTextSystem): median 3.558 ms, p95 4.174 ms
 Appearance page: SettingsView render() 308.0 allocations, 104460.0 bytes per render (mean of 50)
   one slider key step (+1 s), whole window: 9954 allocations, 2143294 bytes; 16 frame callbacks
   frame callbacks in the next 1 s (springs settled): 0; in 1 s after a key step with reduce motion: 0
@@ -236,19 +236,21 @@ Appearance page: SettingsView render() 308.0 allocations, 104460.0 bytes per ren
 - **Drag:** still 2 renders per step of `Shell`, `SettingsView` and
   `RecoveryView` and none of the Production views; the value bubble
   adds no render (it reads GPUI's drag state while drawing).
-- **Production got dearer:** `ProductionView` 139 to 150 allocations
-  per render, the whole frame 661 to 705. GPUI builds the hover and
+- **Production got dearer:** `ProductionView` 139 to 145 allocations
+  per render, the whole frame 661 to 695. GPUI builds the hover and
   pressed styles of every button on each render (a boxed style each)
   and registers two mouse listeners per pressed style at paint; a
-  disabled button adds its two guards; the scene rail's tooltip adds its
+  disabled button adds its key guard; the scene rail's tooltip adds its
   element state and two listeners. Shell: 57 to 59 (the tab bar's focus
   and keys, less the vector of tab labels it no longer collects). Since
   the Production views render with every preview frame (row b), this is
-  paid per preview frame; row (b) itself is unchanged.
+  paid per preview frame; row (b) itself is unchanged. (At b9545af,
+  before the disabled buttons dropped their pointer guard:
+  `ProductionView` 150, whole frame 705.)
 - **Tab switch (d):** one more render of each Production view: pressing
   the Settings tab now focuses the tab bar on the mouse down (it is a
   Tab stop), and that frame is drawn before the click switches tabs.
-- Frame-time medians ranged from 2.745 to 3.122 ms over the runs of this
+- Frame-time medians ranged from 2.745 to 3.558 ms over the runs of this
   session with no code change between some of them; they are layout and
   element-tree time with no text shaping, not paint, and too noisy here
   to compare the trees.

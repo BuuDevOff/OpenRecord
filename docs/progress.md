@@ -73,13 +73,20 @@ original only after a confirmation that says when the copy is partial.
   - `9da6463`: tooltip component, on the scene rail's More button.
   - `b9545af`: hover and pressed states that change the fill only, to
     save shadow lists on every render.
+  - `e39e569`: Tab and Shift+Tab leave the tab bar (it trapped the
+    keyboard: the views that move the focus with Tab are below the
+    title bar); disabled buttons no longer stop pointer presses in the
+    capture phase, which kept them from the menus' "pressed outside"
+    handlers; keyboard tests for the switch and the icon button.
 - Tests and actual results (Windows 11 Pro 10.0.26300, AMD Ryzen 7
   7800X3D, debug build):
   - Gate (`cargo fmt --all -- --check`, `cargo clippy --workspace
     --all-targets -- -D warnings`, `cargo test --workspace`, `cargo run
-    -q -p xtask -- check-architecture`, `cargo deny check`) before each
-    commit; the last, on `b9545af` with this entry's documents:
-    `tests: 1523 passed, 0 failed, 22 ignored`, every step exit 0;
+    -q -p xtask -- check-architecture`, `cargo deny check`) on the tree
+    of each commit, except `71b8f6f`, `9da6463` and `b9545af`: those
+    three were gated once together, on the tree of `b9545af`, then
+    committed one after the other. The last gate, on `e39e569`'s tree:
+    `tests: 1527 passed, 0 failed, 22 ignored`, every step exit 0;
     `cargo run -q -p xtask -- treemap --check`: up to date.
   - `cargo test -p openrecord-ui --lib -- theme::tests::contrast_sweep
     --nocapture`: lowest ratios over 517 backdrops, Dark on `panel`:
@@ -92,23 +99,25 @@ original only after a confirmation that says when the copy is partial.
     segmented options, icon buttons and tabs at their token heights and
     at least 24 x 24 px; ArrowRight on the segmented control reports
     once, Home and End jump to the ends; tab bar Right then Enter opens
-    the next tab; Enter and Space click an enabled button once each, a
-    disabled one ignores them and the pointer (that test fails with the
-    Enter guard removed, checked once); tooltip shown on keyboard focus
+    the next tab, Tab and Shift+Tab leave it (that test fails without
+    the fix, checked once); Enter and Space click an enabled button
+    once each, a focused disabled one ignores them (that test fails with
+    the guard removed, checked once); Enter and Space flip a focused
+    switch; Enter clicks a focused icon button; tooltip shown on keyboard focus
     and after the 500 ms hover delay, hidden by Escape; springs ask for
     no frame once settled and none with reduced motion.
   - `grep -c "format!"` over `slider.rs`, `toggle.rs`, `segmented.rs`,
     `tab_bar.rs`, `tooltip.rs` and `button.rs`: 0 in each.
   - `cargo test -p openrecord-tests --test ui_render_cost --
-    --nocapture` at `b9545af`: Appearance page 308 allocations per
+    --nocapture` at `e39e569`: Appearance page 308 allocations per
     `SettingsView` render (348 before); slider key step 9954
     allocations in the whole window (10356 before), 16 frame callbacks;
     0 frame callbacks in the second after the springs settle and 0 with
     reduced motion; 2 renders per drag step of `Shell`, `SettingsView`
     and `RecoveryView`, none of the Production views. `ProductionView`
-    rose from 139 to 150 allocations per render and the whole frame
-    from 661 to 705 (hover and pressed styles, disabled-button guards,
-    the tooltip). Full table and reasons in `docs/benchmarks.md`.
+    rose from 139 to 145 allocations per render and the whole frame
+    from 661 to 695 (hover and pressed styles, disabled-button key
+    guards, the tooltip). Full table and reasons in `docs/benchmarks.md`.
 - Platforms verified: Windows 11, headless only. Not verified: a real
   window (no capture of the new controls was taken), Linux and macOS,
   other scales, screen readers.
@@ -122,6 +131,10 @@ original only after a confirmation that says when the copy is partial.
     controls' per-render cost is paid per frame; a tab click draws one
     extra frame because the tab bar takes the focus on mouse down.
   - The text field still shows focus by its border colour (11.3b.2).
+  - `RecoveryView`, a sibling of the Settings page, renders with every
+    slider drag step because the shell renders it as an uncached child
+    view; only `SettingsView` and its ancestors should.
+  - The tab bar's 40 px height is a constant of its own, not a token.
 - Commit / PR: see the implementation list; not pushed.
 
 ### 2026-12-13 — Interface icons and one focus ring

@@ -112,7 +112,8 @@ sliders, switches and buttons.
     glass with the control outline. Quiet: no fill until the pointer is
     over it (Cancel). Icon button: a 28 px square quiet button with a
     16 px icon, an accessible name and a tooltip. Disabled: 45 %
-    opacity; presses and Enter or Space never reach its click handler.
+    opacity; Enter and Space never click it, even focused, and callers
+    give it no click handler.
   - *Switch.* A 44 × 24 px track and an 18 px pearl knob with a specular
     highlight, 3 px from every edge (20 px of travel), on the snap
     spring. Off: a sunken well with the control outline. On: violet 700
@@ -132,7 +133,8 @@ sliders, switches and buttons.
     each option keeps the width of its label. One Tab stop: Left and Up,
     Right and Down, Home and End.
   - *Tab bar.* One Tab stop: Left and Right (round the ends), Home and
-    End move a ringed cursor; Enter or Space opens the tab under it.
+    End move a ringed cursor; Enter or Space opens the tab under it; Tab
+    and Shift+Tab leave it.
   - *Tooltip.* A 24 px bubble (`panel_strong`, the control outline, the
     overlay shadow of 6 px down and 16 px blur at 45 %, 12 px text), 6 px
     under its control. It shows after the pointer rests 500 ms, at once
