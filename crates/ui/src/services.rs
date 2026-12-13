@@ -13,6 +13,7 @@ use openrecord_application::in_memory::{
     UnavailableSceneFiles, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
+use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
@@ -105,6 +106,9 @@ pub struct UiServices {
     /// The Record control (ADR-0027). Its start and stop block, so the
     /// views call them on the background executor.
     pub recorder: Arc<dyn Recorder>,
+    /// Whether parts of the window can be seen (ADR-0034), through
+    /// `crate::exposure::Exposed`.
+    pub exposure: Arc<dyn ExposureTracker>,
 }
 
 impl UiServices {
@@ -131,6 +135,7 @@ impl UiServices {
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
             )),
+            exposure: Arc::new(UnknownExposure),
         }
     }
 }

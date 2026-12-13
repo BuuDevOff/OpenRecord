@@ -17,6 +17,7 @@
 mod app;
 mod assets;
 mod components;
+mod exposure;
 mod services;
 mod theme;
 mod tokens;
