@@ -19,6 +19,7 @@ mod category;
 #[cfg(debug_assertions)]
 mod debug_start;
 mod destinations;
+mod hotkeys;
 mod info_pages;
 mod page;
 mod rail;
@@ -133,6 +134,7 @@ impl Render for SettingsView {
             let _ = this.update(cx, |view, cx| view.select(category, cx));
         });
         let page = match self.category {
+            SettingsCategory::Hotkeys => hotkeys::render(&palette).into_any_element(),
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             SettingsCategory::Appearance => self.render_appearance(&palette, cx),

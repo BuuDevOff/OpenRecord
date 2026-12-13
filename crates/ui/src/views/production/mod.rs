@@ -18,6 +18,7 @@ mod controls;
 #[cfg(debug_assertions)]
 mod demo;
 mod drawers;
+pub(super) mod hotkeys;
 mod layout;
 mod light;
 mod mixer;

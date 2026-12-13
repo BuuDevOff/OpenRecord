@@ -124,4 +124,26 @@ mod tests {
         assert!((NUDGE - 1.0).abs() < f64::EPSILON);
         assert!((NUDGE_FAR - 10.0).abs() < f64::EPSILON);
     }
+
+    #[test]
+    fn the_hotkeys_page_has_a_row_for_each_binding() {
+        use crate::views::production::scenes::keys::shortcut_label;
+
+        let [_, _, preview] = crate::views::production::hotkeys::groups();
+        // Two rows for the eight arrow bindings, then Escape, undo and redo.
+        assert_eq!(
+            bindings().len(),
+            4 + 4 + 1 + UNDO_KEYS.len() + REDO_KEYS.len()
+        );
+        let keys: Vec<&[String]> = preview.hotkeys.iter().map(|row| &row.keys[..]).collect();
+        let labels = |table: &[&str]| -> Vec<String> {
+            table.iter().map(|keys| shortcut_label(keys)).collect()
+        };
+        assert_eq!(keys.len(), 5);
+        assert_eq!(keys[0], ["Arrow keys"]);
+        assert_eq!(keys[1], ["Shift+Arrow keys"]);
+        assert_eq!(keys[2], labels(UNDO_KEYS));
+        assert_eq!(keys[3], labels(REDO_KEYS));
+        assert_eq!(keys[4], ["Esc"]);
+    }
 }
