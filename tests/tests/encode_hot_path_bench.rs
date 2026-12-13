@@ -940,16 +940,23 @@ fn mux_loop_run(label: &str, path: &Path, packets: &[EncodedPacket], track: Vide
     };
     let starts = starts.lock().unwrap();
     let gaps: Vec<Duration> = starts.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    // The last start is the finish call: every packet written by then.
+    let to_finish = starts
+        .last()
+        .map_or(wall, |at| at.saturating_duration_since(started));
     let log = log.lock().unwrap();
     let durability = report.durability;
     let megabytes = float(summary.bytes_written) / 1e6;
     println!(
-        "  {label}: {} packets, {megabytes:.2} MB in {:.3} ms = {:.0} MB/s; mux thread {:.1} \
-         kcycles/packet; mux thread per packet {}; syncs {} {}; journal records {} (mean {:.3} \
-         ms, max {:.3} ms); checkpoints {} ({} coalesced); durability thread {}",
+        "  {label}: {} packets, {megabytes:.2} MB in {:.3} ms = {:.0} MB/s (finish called after \
+         {:.3} ms = {:.0} MB/s); mux thread {:.1} kcycles/packet; mux thread per packet {}; syncs \
+         {} {}; journal records {} (mean {:.3} ms, max {:.3} ms); checkpoints {} ({} \
+         coalesced); durability thread {}",
         report.packets_written,
         ms(wall),
         megabytes / wall.as_secs_f64(),
+        ms(to_finish),
+        megabytes / to_finish.as_secs_f64(),
         float(cycles) / float_len(packets.len()) / 1e3,
         show(&gaps),
         log.syncs.len(),
