@@ -8,6 +8,7 @@ pub mod capture;
 pub mod compositor;
 pub mod destinations;
 pub mod encoding;
+pub mod exposure;
 pub mod muxing;
 pub mod platform;
 pub mod plugins;
