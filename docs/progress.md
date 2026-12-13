@@ -38,6 +38,110 @@ recovery yet.
 
 ## Entries
 
+### 2026-12-13 — Render only what can be seen: exposure tracking (ADR-0034, proposed)
+
+- Task / milestone: owner request of 2026-12-13: do not render the preview
+  when the scene cannot be seen, including a window on another screen that
+  sits under other windows. `TASK.md` 13.2a to 13.2c; ADR-0034.
+- Implementation (branch `feat/preview-exposure`):
+  - `9dc2061`: the `ports::exposure` port. It holds `ExposureTracker`,
+    `ExposureWatch` (a client-area region in physical pixels, its newest
+    `Exposure`, a coalescing change stream), `UnknownExposure` and
+    `ManualExposureTracker`.
+  - `09435a1`: `SystemExposureTracker` in `openrecord-platform`.
+    - Pure modules for rectangle arithmetic, what covers, and when to
+      check.
+    - A Windows thread with out-of-context WinEvent hooks, and display
+      state and session notifications.
+    - Linux and macOS answer `Unknown`.
+  - `3ef3ebe`: the UI bridge `Exposed` (`crates/ui/src/exposure.rs`) and
+    the `UiServices::exposure` field, `Unknown` by default.
+  - `1c19b5a`: resource sampling in Production uses `Exposed` over the
+    whole tab.
+  - `e0796cc`: the desktop app wires `SystemExposureTracker`.
+  - `7fc4629`: the `exposure_probe` example, and a count of display state
+    reports in the tracker's stop log.
+  - `f0cbfab`: the bridge's watch and answer move into a GPUI-free part,
+    tested with `ManualExposureTracker`.
+  - `3148c71`: a reorder reported on the desktop window counts as a
+    change, whatever its object id (not verified live).
+- Verification:
+  - Gate at `3148c71` (Windows 11):
+    - fmt and clippy `-D warnings` are clean.
+    - `cargo test --workspace --no-fail-fast`: 1520 passed, 0 failed, 23
+      ignored. The UI crate has 305 tests.
+    - The architecture check passed (24 crates). `cargo deny check` is ok.
+    - In the first full run, one timing test failed under load:
+      `a_stalled_consumer_pushes_backpressure_to_the_capture_queue` in
+      `tests/pipeline.rs`, which this branch does not touch. It then
+      passed 5 times out of 5 on its own, and in the full rerun above.
+  - New tests:
+    - port: 11;
+    - platform: 39 (region, occlusion, schedule), with partial cover,
+      several windows, several displays and negative coordinates;
+    - UI bridge: 12. Six are for the logical to physical conversion. Six
+      use a manual tracker: the first layout watches the probe's region,
+      later layouts move it, a window without a native handle stays
+      Unknown, every change asks for a redraw (covered, then uncovered),
+      and dropping the bridge ends the watch. The GPUI glue is not tested:
+      the task applying changes, the notify and the observer.
+  - **Live check** on Windows 11, debug builds of the tracker as committed
+    in `7fc4629`. One instance of the app was started with a scratch
+    configuration folder. The probe example
+    watched the middle half of its client area (720×450 of 1440×900 px)
+    and covered it only with windows the probe created. Times are from
+    the probe's action to the change reaching the subscriber:
+    - Covered half: stayed Visible for 500 ms.
+    - Covered fully: Covered in 2.0 ms.
+    - Cover moved away: Visible in 1.8 ms.
+    - Covered again: Covered in 3.5 ms.
+    - Cover hidden: Visible in 2.0 ms.
+    - One window over the left half stayed Visible. A second window over
+      the right half gave Covered in 3.1 ms. Moving it away gave Visible
+      in 2.0 ms.
+    - Instance minimised: Minimized in 13.5 ms. Restored: Visible in
+      1.8 ms.
+    - The app's own tracker logged Minimized and Visible at the same
+      moments. So the Production tab's bridge watches its region in the
+      running app.
+    - Tracker log at stop: 45 checks, 10 changes, slowest check 1898 µs,
+      848 window events of which 98 were about top-level windows, and 1
+      display state report (the one Windows sends at registration).
+  - **Not detected:** a cover raised in Z order with `SetWindowPos`, not
+    moved, shown or activated. No event the tracker counted arrived. The
+    region stayed Visible until an unrelated event 2.3 s later. In two
+    diagnostic runs, a single check made 1.2 to 1.5 ms after the raise
+    answered Covered.
+    The answer is right; only the trigger is missing (ADR-0034, "What is
+    not detected"). The filter then dropped every event not about a whole
+    window, so a reorder reported on the desktop window would have been
+    ignored. `3148c71` now counts it. Open question for the next live run:
+    log the event and object ids received on the desktop window during
+    such a raise.
+  - A second run gave inconsistent results and is not used. Someone was
+    using the desktop at the time, and the instance was minimised and
+    closed outside the probe. In it one uncover took 195 ms, which cannot
+    be attributed. The claim that becoming visible is not delayed rests
+    on the first run and on the schedule's unit tests.
+  - Cost: the slowest check in the first run was 1898 µs (debug, 45
+    checks in the tracker's loop). That does not meet the target of well
+    under 1 ms, and no release figure was measured.
+- **Live checks not done.** The owner asked to stop opening windows on the
+  screen, so these were not run:
+  - the probe's `cost` mode, which times one check in debug and release;
+    the release cost is not measured;
+  - the committed version of the example: it was never run in its final
+    form. It now raises the instance to the top first, prints a single
+    check after the Z order step and reports changes that come after a
+    step. The steps and covers are those of the first run;
+  - sampling stopping while the Production tab is covered, and resuming
+    when it is uncovered;
+  - the reorder event now counted on the desktop window (`3148c71`);
+  - a display turned off and a locked session (never planned live; fakes
+    only).
+- **Not verified:** Linux and macOS compile only on CI; only the Windows
+  target is installed here.
+
 ### 2026-12-13 — Arranging items on the PC canvas (ADR-0029, proposed)
 
 - Task / milestone: owner request of 2026-12-13 to resize and arrange

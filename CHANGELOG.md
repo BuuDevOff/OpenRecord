@@ -13,6 +13,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Exposure tracking (ADR-0034, proposed): on Windows, the app knows
+  whether a part of its window can be seen. It counts as hidden when
+  opaque windows cover all of it, or when the window is minimised or on
+  another virtual desktop. It also counts as hidden when the displays are
+  off or the session is locked. When unsure, it counts as visible.
+  Resource sampling in Production is gated on it over the whole tab (not
+  yet checked live while covered). The preview canvas can stop the same
+  way, through `crates/ui/src/exposure.rs`. On macOS and Linux nothing
+  changes.
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift
