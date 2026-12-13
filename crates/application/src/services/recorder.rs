@@ -1,0 +1,563 @@
+//! The recorder use case behind the Record control (ADR-0027).
+//!
+//! [`RecorderService`] keeps one recording at a time through
+//! `Ready → Starting → Recording → Stopping → Ready`, names each file after
+//! the local time it starts (`Open Record 2026-12-13 14-05-09.mp4`, then
+//! ` (2)`, ` (3)` … when that name is taken) and leaves the pipeline to the
+//! composition root's [`RecordingLauncher`]. The lock is never held while
+//! the launcher opens or drains a pipeline, so the status stays readable
+//! during both.
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+
+use tracing::{info, warn};
+
+use crate::ports::recorder::{
+    LaunchError, LaunchedRecording, LocalTime, RecordedFile, Recorder, RecorderError,
+    RecorderStatus, RecordingFolder, RecordingLauncher,
+};
+
+/// The highest number tried after a taken name (` (2)` up to this).
+pub const NAME_ATTEMPTS: u32 = 99;
+
+/// What the status says after a recording that did not finish cleanly.
+pub const INCOMPLETE: &str =
+    "The recording ended with an error; the file keeps what was written before it.";
+
+/// The file name of a recording started at `time`. `attempt` 1 is the plain
+/// name; later attempts add ` (attempt)`.
+#[must_use]
+pub fn recording_file_name(time: LocalTime, attempt: u32) -> String {
+    let base = format!(
+        "Open Record {:04}-{:02}-{:02} {:02}-{:02}-{:02}",
+        time.year, time.month, time.day, time.hour, time.minute, time.second
+    );
+    if attempt <= 1 {
+        format!("{base}.mp4")
+    } else {
+        format!("{base} ({attempt}).mp4")
+    }
+}
+
+enum State {
+    Idle {
+        last: Option<RecordedFile>,
+        problem: Option<String>,
+    },
+    Starting {
+        last: Option<RecordedFile>,
+    },
+    Recording {
+        path: PathBuf,
+        run: Box<dyn LaunchedRecording>,
+    },
+    Stopping {
+        path: PathBuf,
+    },
+}
+
+/// The Record control's use case: one recording at a time, named after
+/// the local time it starts.
+pub struct RecorderService {
+    launcher: Arc<dyn RecordingLauncher>,
+    folder: Arc<dyn RecordingFolder>,
+    setup: OnceLock<Result<String, String>>,
+    state: Mutex<State>,
+}
+
+impl std::fmt::Debug for RecorderService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RecorderService")
+            .field("setup", &self.setup.get())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecorderService {
+    /// A recorder that records with `launcher` into `folder`. Nothing is
+    /// probed until the first status, start or stop.
+    #[must_use]
+    pub fn new(launcher: Arc<dyn RecordingLauncher>, folder: Arc<dyn RecordingFolder>) -> Self {
+        Self {
+            launcher,
+            folder,
+            setup: OnceLock::new(),
+            state: Mutex::new(State::Idle {
+                last: None,
+                problem: None,
+            }),
+        }
+    }
+
+    /// What the launcher records with, probed once.
+    fn setup(&self) -> &Result<String, String> {
+        self.setup.get_or_init(|| self.launcher.setup())
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // Every transition below leaves a valid state before anything that
+        // can panic, so a poisoned lock still holds one.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Launch into the first free name for the current local time.
+    fn launch(&self) -> Result<(PathBuf, Box<dyn LaunchedRecording>), RecorderError> {
+        let directory = self.folder.directory().map_err(RecorderError::Failed)?;
+        let time = self.folder.local_time();
+        for attempt in 1..=NAME_ATTEMPTS {
+            let path = directory.join(recording_file_name(time, attempt));
+            match self.launcher.launch(&path) {
+                Ok(run) => return Ok((path, run)),
+                Err(LaunchError::FileExists) => {}
+                Err(LaunchError::Failed(reason)) => return Err(RecorderError::Failed(reason)),
+            }
+        }
+        Err(RecorderError::Failed(format!(
+            "Every name for a recording started at this second is taken in {}.",
+            directory.display()
+        )))
+    }
+}
+
+impl Recorder for RecorderService {
+    fn status(&self) -> RecorderStatus {
+        // Probed before the lock, so a first, slow probe never holds it.
+        let setup = self.setup();
+        let state = self.lock();
+        match &*state {
+            State::Idle { last, problem } => match setup {
+                Ok(setup) => RecorderStatus::Ready {
+                    setup: setup.clone(),
+                    last: last.clone(),
+                    problem: problem.clone(),
+                },
+                Err(reason) => RecorderStatus::Unavailable {
+                    reason: reason.clone(),
+                },
+            },
+            State::Starting { .. } => RecorderStatus::Starting,
+            State::Recording { path, run } => RecorderStatus::Recording {
+                path: path.clone(),
+                recorded: run.recorded(),
+            },
+            State::Stopping { path } => RecorderStatus::Stopping { path: path.clone() },
+        }
+    }
+
+    fn start(&self) -> Result<PathBuf, RecorderError> {
+        if let Err(reason) = self.setup() {
+            return Err(RecorderError::Unavailable(reason.clone()));
+        }
+        {
+            let mut state = self.lock();
+            let State::Idle { last, .. } = &mut *state else {
+                return Err(RecorderError::Busy);
+            };
+            let last = last.take();
+            *state = State::Starting { last };
+        }
+        let launched = self.launch();
+        let mut state = self.lock();
+        let last = match &mut *state {
+            State::Starting { last } => last.take(),
+            _ => None,
+        };
+        match launched {
+            Ok((path, run)) => {
+                info!(path = %path.display(), "recording started");
+                *state = State::Recording {
+                    path: path.clone(),
+                    run,
+                };
+                Ok(path)
+            }
+            Err(error) => {
+                warn!(%error, "the recording could not start");
+                *state = State::Idle {
+                    last,
+                    problem: Some(format!("Could not start recording: {error}")),
+                };
+                Err(error)
+            }
+        }
+    }
+
+    fn stop(&self) -> Result<RecordedFile, RecorderError> {
+        let (path, run) = {
+            let mut state = self.lock();
+            match &*state {
+                State::Recording { .. } => {}
+                State::Idle { .. } => return Err(RecorderError::NotRecording),
+                State::Starting { .. } | State::Stopping { .. } => return Err(RecorderError::Busy),
+            }
+            let placeholder = State::Stopping {
+                path: PathBuf::new(),
+            };
+            let State::Recording { path, run } = std::mem::replace(&mut *state, placeholder) else {
+                unreachable!("checked above while holding the lock");
+            };
+            *state = State::Stopping { path: path.clone() };
+            (path, run)
+        };
+        let stopped = run.stop();
+        let mut state = self.lock();
+        match stopped {
+            Ok(file) => {
+                info!(
+                    path = %file.path.display(),
+                    recorded_ms = file.recorded.as_millis(),
+                    bytes = file.bytes,
+                    frames = file.frames,
+                    dropped = file.dropped,
+                    complete = file.complete,
+                    "recording stopped"
+                );
+                *state = State::Idle {
+                    problem: (!file.complete).then(|| INCOMPLETE.to_owned()),
+                    last: Some(file.clone()),
+                };
+                Ok(file)
+            }
+            Err(reason) => {
+                warn!(path = %path.display(), %reason, "the recording did not stop cleanly");
+                *state = State::Idle {
+                    last: None,
+                    problem: Some(format!("Could not stop recording: {reason}")),
+                };
+                Err(RecorderError::Failed(reason))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::path::Path;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use super::*;
+
+    const TIME: LocalTime = LocalTime {
+        year: 2026,
+        month: 3,
+        day: 7,
+        hour: 9,
+        minute: 5,
+        second: 1,
+    };
+
+    struct Folder(Result<PathBuf, String>);
+
+    impl RecordingFolder for Folder {
+        fn directory(&self) -> Result<PathBuf, String> {
+            self.0.clone()
+        }
+
+        fn local_time(&self) -> LocalTime {
+            TIME
+        }
+    }
+
+    fn folder() -> Arc<Folder> {
+        Arc::new(Folder(Ok(PathBuf::from("videos"))))
+    }
+
+    struct Run {
+        path: PathBuf,
+        stop: Result<bool, String>,
+    }
+
+    impl LaunchedRecording for Run {
+        fn recorded(&self) -> Duration {
+            Duration::from_secs(3)
+        }
+
+        fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+            let complete = self.stop?;
+            Ok(RecordedFile {
+                path: self.path,
+                recorded: Duration::from_secs(3),
+                bytes: 1000,
+                frames: 180,
+                dropped: 0,
+                complete,
+            })
+        }
+    }
+
+    /// A launcher whose files exist when their name is in `taken`.
+    struct Launcher {
+        setup: Result<String, String>,
+        setups: AtomicUsize,
+        taken: HashSet<PathBuf>,
+        fail: Option<String>,
+        stop: Result<bool, String>,
+        /// When set, `launch` waits for a message before returning.
+        gate: Option<Mutex<mpsc::Receiver<()>>>,
+    }
+
+    impl Launcher {
+        fn ready() -> Self {
+            Self {
+                setup: Ok("Primary display".into()),
+                setups: AtomicUsize::new(0),
+                taken: HashSet::new(),
+                fail: None,
+                stop: Ok(true),
+                gate: None,
+            }
+        }
+    }
+
+    impl RecordingLauncher for Launcher {
+        fn setup(&self) -> Result<String, String> {
+            self.setups.fetch_add(1, Ordering::SeqCst);
+            self.setup.clone()
+        }
+
+        fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            if let Some(gate) = &self.gate {
+                gate.lock().unwrap().recv().unwrap();
+            }
+            if self.taken.contains(path) {
+                return Err(LaunchError::FileExists);
+            }
+            if let Some(reason) = &self.fail {
+                return Err(LaunchError::Failed(reason.clone()));
+            }
+            Ok(Box::new(Run {
+                path: path.to_owned(),
+                stop: self.stop.clone(),
+            }))
+        }
+    }
+
+    fn recorder(launcher: Launcher) -> RecorderService {
+        RecorderService::new(Arc::new(launcher), folder())
+    }
+
+    fn named(name: &str) -> PathBuf {
+        Path::new("videos").join(name)
+    }
+
+    #[test]
+    fn file_names_follow_the_local_time_then_count() {
+        assert_eq!(
+            recording_file_name(TIME, 1),
+            "Open Record 2026-03-07 09-05-01.mp4"
+        );
+        assert_eq!(
+            recording_file_name(TIME, 2),
+            "Open Record 2026-03-07 09-05-01 (2).mp4"
+        );
+    }
+
+    #[test]
+    fn a_recording_starts_reports_its_time_and_stops_into_the_last_file() {
+        let recorder = recorder(Launcher::ready());
+        assert_eq!(
+            recorder.status(),
+            RecorderStatus::Ready {
+                setup: "Primary display".into(),
+                last: None,
+                problem: None,
+            }
+        );
+        let path = recorder.start().unwrap();
+        assert_eq!(path, named("Open Record 2026-03-07 09-05-01.mp4"));
+        assert_eq!(
+            recorder.status(),
+            RecorderStatus::Recording {
+                path: path.clone(),
+                recorded: Duration::from_secs(3),
+            }
+        );
+        let file = recorder.stop().unwrap();
+        assert_eq!(file.path, path);
+        let RecorderStatus::Ready { last, problem, .. } = recorder.status() else {
+            panic!("not ready");
+        };
+        assert_eq!(last, Some(file));
+        assert_eq!(problem, None);
+    }
+
+    #[test]
+    fn an_unavailable_setup_is_reported_and_probed_once() {
+        let launcher = Arc::new(Launcher {
+            setup: Err("No display capture here.".into()),
+            ..Launcher::ready()
+        });
+        let recorder = RecorderService::new(launcher.clone(), folder());
+        let unavailable = RecorderStatus::Unavailable {
+            reason: "No display capture here.".into(),
+        };
+        assert_eq!(recorder.status(), unavailable);
+        assert_eq!(
+            recorder.start(),
+            Err(RecorderError::Unavailable(
+                "No display capture here.".into()
+            ))
+        );
+        assert_eq!(recorder.status(), unavailable);
+        assert_eq!(launcher.setups.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn one_recording_at_a_time() {
+        let recorder = recorder(Launcher::ready());
+        assert_eq!(recorder.stop(), Err(RecorderError::NotRecording));
+        recorder.start().unwrap();
+        assert_eq!(recorder.start(), Err(RecorderError::Busy));
+        recorder.stop().unwrap();
+        assert_eq!(recorder.stop(), Err(RecorderError::NotRecording));
+    }
+
+    #[test]
+    fn a_taken_name_moves_to_the_next_number() {
+        let mut launcher = Launcher::ready();
+        launcher
+            .taken
+            .insert(named("Open Record 2026-03-07 09-05-01.mp4"));
+        launcher
+            .taken
+            .insert(named("Open Record 2026-03-07 09-05-01 (2).mp4"));
+        let recorder = recorder(launcher);
+        assert_eq!(
+            recorder.start().unwrap(),
+            named("Open Record 2026-03-07 09-05-01 (3).mp4")
+        );
+    }
+
+    #[test]
+    fn when_every_name_is_taken_nothing_starts() {
+        let mut launcher = Launcher::ready();
+        for attempt in 1..=NAME_ATTEMPTS {
+            launcher
+                .taken
+                .insert(named(&recording_file_name(TIME, attempt)));
+        }
+        let recorder = recorder(launcher);
+        assert!(matches!(recorder.start(), Err(RecorderError::Failed(_))));
+        assert!(matches!(
+            recorder.status(),
+            RecorderStatus::Ready {
+                problem: Some(_),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_failed_start_is_shown_until_the_next_start_and_keeps_the_last_file() {
+        let recorder = recorder(Launcher::ready());
+        recorder.start().unwrap();
+        let first = recorder.stop().unwrap();
+        let failing = RecorderService::new(
+            Arc::new(Launcher {
+                fail: Some("The encoder could not open.".into()),
+                ..Launcher::ready()
+            }),
+            folder(),
+        );
+        // The same transitions on a recorder whose launcher fails.
+        *failing.lock() = State::Idle {
+            last: Some(first.clone()),
+            problem: None,
+        };
+        assert_eq!(
+            failing.start(),
+            Err(RecorderError::Failed("The encoder could not open.".into()))
+        );
+        assert_eq!(
+            failing.status(),
+            RecorderStatus::Ready {
+                setup: "Primary display".into(),
+                last: Some(first),
+                problem: Some("Could not start recording: The encoder could not open.".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn no_directory_means_no_recording() {
+        let recorder = RecorderService::new(
+            Arc::new(Launcher::ready()),
+            Arc::new(Folder(Err("The Videos folder is missing.".into()))),
+        );
+        assert_eq!(
+            recorder.start(),
+            Err(RecorderError::Failed(
+                "The Videos folder is missing.".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn an_incomplete_recording_is_kept_and_explained() {
+        let recorder = recorder(Launcher {
+            stop: Ok(false),
+            ..Launcher::ready()
+        });
+        recorder.start().unwrap();
+        let file = recorder.stop().unwrap();
+        assert!(!file.complete);
+        assert_eq!(
+            recorder.status(),
+            RecorderStatus::Ready {
+                setup: "Primary display".into(),
+                last: Some(file),
+                problem: Some(INCOMPLETE.into()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_failed_stop_is_reported() {
+        let recorder = recorder(Launcher {
+            stop: Err("The muxer thread panicked.".into()),
+            ..Launcher::ready()
+        });
+        recorder.start().unwrap();
+        assert_eq!(
+            recorder.stop(),
+            Err(RecorderError::Failed("The muxer thread panicked.".into()))
+        );
+        assert!(matches!(
+            recorder.status(),
+            RecorderStatus::Ready {
+                problem: Some(problem),
+                ..
+            } if problem.contains("muxer thread panicked")
+        ));
+    }
+
+    #[test]
+    fn the_status_reads_starting_while_the_launcher_opens() {
+        let (open, gate) = mpsc::channel();
+        let recorder = Arc::new(recorder(Launcher {
+            gate: Some(Mutex::new(gate)),
+            ..Launcher::ready()
+        }));
+        // Probe the setup first, as the UI does.
+        assert!(matches!(recorder.status(), RecorderStatus::Ready { .. }));
+        let starting = {
+            let recorder = Arc::clone(&recorder);
+            std::thread::spawn(move || recorder.start())
+        };
+        while recorder.status() != RecorderStatus::Starting {
+            std::thread::yield_now();
+        }
+        assert_eq!(recorder.start(), Err(RecorderError::Busy));
+        assert_eq!(recorder.stop(), Err(RecorderError::Busy));
+        open.send(()).unwrap();
+        starting.join().unwrap().unwrap();
+        assert!(matches!(
+            recorder.status(),
+            RecorderStatus::Recording { .. }
+        ));
+    }
+}

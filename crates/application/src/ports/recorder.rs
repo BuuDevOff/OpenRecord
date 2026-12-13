@@ -1,0 +1,174 @@
+//! Recorder ports: what the Record control of the desktop application
+//! drives, and what the composition root provides to it (ADR-0027).
+//!
+//! The UI sees [`Recorder`]: a status it can show and two blocking calls,
+//! start and stop, that it runs on the background executor. Behind it,
+//! [`crate::services::recorder::RecorderService`] keeps the lifecycle and
+//! names the files; the composition root supplies a [`RecordingLauncher`]
+//! (which source, encoder and container this build records with) and a
+//! [`RecordingFolder`] (where files go and what time it is there).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use thiserror::Error;
+
+/// What one recording left on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedFile {
+    /// The recording.
+    pub path: PathBuf,
+    /// Time recorded, on the media clock.
+    pub recorded: Duration,
+    /// Bytes written to the file.
+    pub bytes: u64,
+    /// Video frames written.
+    pub frames: u64,
+    /// Frames the source delivered that the pipeline could not take.
+    pub dropped: u64,
+    /// Whether the pipeline finished cleanly. When it did not, the file
+    /// holds the fragments written before the failure, and its journal lets
+    /// the recovery scanner repair it (ADR-0025).
+    pub complete: bool,
+}
+
+/// What the Record control can show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecorderStatus {
+    /// Nothing can be recorded in this build or on this computer.
+    Unavailable {
+        /// Why, in one sentence for the user.
+        reason: String,
+    },
+    /// Ready to start.
+    Ready {
+        /// What a recording will capture, in one sentence for the user.
+        setup: String,
+        /// The last recording of this session.
+        last: Option<RecordedFile>,
+        /// Why the last start or stop failed, until the next one.
+        problem: Option<String>,
+    },
+    /// Opening the source, the encoder and the file.
+    Starting,
+    /// Recording.
+    Recording {
+        /// The file being written.
+        path: PathBuf,
+        /// Time recorded so far.
+        recorded: Duration,
+    },
+    /// Draining the pipeline and closing the file.
+    Stopping {
+        /// The file being closed.
+        path: PathBuf,
+    },
+}
+
+/// Errors of [`Recorder`].
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RecorderError {
+    /// Nothing can be recorded here.
+    #[error("{0}")]
+    Unavailable(String),
+    /// A start or stop is already in progress, or a recording runs.
+    #[error("a recording is already starting, running or stopping")]
+    Busy,
+    /// Stop was asked while nothing was recording.
+    #[error("nothing is being recorded")]
+    NotRecording,
+    /// The recording could not be started, or ended with an error.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// The Record control's port.
+///
+/// `start` and `stop` block (opening the encoder, draining the pipeline),
+/// so callers on a UI thread run them on a background executor.
+pub trait Recorder: Send + Sync {
+    /// The current status. Cheap enough to poll a few times a second.
+    fn status(&self) -> RecorderStatus;
+
+    /// Start recording into a new file. Returns its path.
+    fn start(&self) -> Result<PathBuf, RecorderError>;
+
+    /// Stop the recording and close its file.
+    fn stop(&self) -> Result<RecordedFile, RecorderError>;
+}
+
+/// Why a launch failed.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum LaunchError {
+    /// The file already exists; nothing was written.
+    #[error("the file already exists")]
+    FileExists,
+    /// Anything else, in one sentence for the user. Whatever the launch
+    /// created is removed.
+    #[error("{0}")]
+    Failed(String),
+}
+
+/// A recording the launcher started.
+pub trait LaunchedRecording: Send {
+    /// Time recorded so far.
+    fn recorded(&self) -> Duration;
+
+    /// Stop it, drain the pipeline and close the file.
+    ///
+    /// # Errors
+    ///
+    /// A sentence for the user when the pipeline could not be stopped.
+    fn stop(self: Box<Self>) -> Result<RecordedFile, String>;
+}
+
+/// What a build records with: the source, the encoder and the container,
+/// chosen by the composition root.
+pub trait RecordingLauncher: Send + Sync {
+    /// What a recording will capture, or why nothing can be recorded. May
+    /// probe the hardware, so it is called once and remembered.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing can be recorded, in one sentence for the user.
+    fn setup(&self) -> Result<String, String>;
+
+    /// Start a recording written to `path`, a new file, with its recovery
+    /// journal next to it. Blocks while the capture and the encoder open.
+    ///
+    /// # Errors
+    ///
+    /// [`LaunchError::FileExists`] when `path` exists; otherwise
+    /// [`LaunchError::Failed`].
+    fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError>;
+}
+
+/// A local date and time, to the second.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LocalTime {
+    /// Year, such as 2026.
+    pub year: i16,
+    /// Month, 1 to 12.
+    pub month: u8,
+    /// Day of the month, 1 to 31.
+    pub day: u8,
+    /// Hour, 0 to 23.
+    pub hour: u8,
+    /// Minute, 0 to 59.
+    pub minute: u8,
+    /// Second, 0 to 59.
+    pub second: u8,
+}
+
+/// Where recordings are written.
+pub trait RecordingFolder: Send + Sync {
+    /// The directory for new recordings, created if it is missing.
+    ///
+    /// # Errors
+    ///
+    /// Why there is no usable directory, in one sentence for the user.
+    fn directory(&self) -> Result<PathBuf, String>;
+
+    /// The local date and time, for file names.
+    fn local_time(&self) -> LocalTime;
+}
