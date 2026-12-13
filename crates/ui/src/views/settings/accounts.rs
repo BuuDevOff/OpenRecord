@@ -48,7 +48,7 @@ impl SettingsView {
             panel.child(
                 div()
                     .text_color(palette.text_muted)
-                    .child("No platform in the catalog offers sign-in yet."),
+                    .child("No platform offers sign-in yet."),
             )
         } else {
             let mut rows = div()
@@ -65,10 +65,7 @@ impl SettingsView {
         };
         column()
             .child(page_header(category.label(), category.summary(), palette))
-            .child(note(
-                "Open Record does not sign in to any platform yet.",
-                palette,
-            ))
+            .child(note("Sign-in is not available yet.", palette))
             .child(panel)
             .into_any_element()
     }
@@ -88,7 +85,7 @@ impl SettingsView {
             palette,
         )
         .aria_label(format!("Connect {}", platform.name))
-        .aria_description("OAuth sign-in is not available yet");
+        .aria_description("Sign-in not available yet");
         let mut actions = div().flex().items_center().gap(px(spacing::S));
         if platform.auth == AuthMethod::OAuthOrStreamKey {
             let focus = self.focus.get(
@@ -168,7 +165,7 @@ impl SettingsView {
                         div()
                             .text_size(px(font_size::CAPTION))
                             .text_color(palette.text_faint)
-                            .child("OAuth sign-in is not available yet"),
+                            .child("Sign-in not available yet"),
                     ),
             )
     }

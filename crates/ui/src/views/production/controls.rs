@@ -17,20 +17,20 @@ use crate::components::ButtonKind;
 pub const PIPELINE_WIRED: bool = false;
 
 /// What the status line shows when nothing is hovered.
-pub const IDLE_STATUS: &str = "Live, recording, replay and screenshots are not wired yet.";
+pub const IDLE_STATUS: &str = "Live, recording, replay, screenshots: not available yet.";
 
 /// Why Go Live is unavailable before the pipeline is wired.
-pub const GO_LIVE_UNWIRED: &str = "Streaming is not wired to the app yet.";
+pub const GO_LIVE_UNWIRED: &str = "Streaming is not available yet.";
 /// Why Go Live is unavailable with every channel switched off.
-pub const GO_LIVE_NO_CHANNEL: &str = "Turn on at least one channel.";
+pub const GO_LIVE_NO_CHANNEL: &str = "Turn on a channel first.";
 /// Why Record is unavailable.
-pub const RECORD_UNWIRED: &str = "Recording from the app is not wired yet.";
+pub const RECORD_UNWIRED: &str = "Recording is not available yet.";
 /// Why Replay is unavailable.
-pub const REPLAY_UNWIRED: &str = "Needs the replay buffer, not built yet.";
+pub const REPLAY_UNWIRED: &str = "Replay is not available yet.";
 /// Why Screenshot is unavailable.
-pub const SCREENSHOT_UNWIRED: &str = "Needs the scene compositor, not built yet.";
+pub const SCREENSHOT_UNWIRED: &str = "Screenshots are not available yet.";
 /// What starting the virtual camera does.
-const CAMERA_START: &str = "Start the virtual camera, a webcam other apps can use.";
+const CAMERA_START: &str = "Start a webcam other apps can use.";
 
 /// Whether a control can be used, and if not, why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,8 +199,8 @@ impl StatusLine<'_> {
                 .unwrap_or_else(|| IDLE_STATUS.into());
         };
         match hovered {
-            Hint::GoLive => reason_or(self.go_live, "Go live on every channel switched on."),
-            Hint::Record => reason_or(self.record, "Record the program to disk."),
+            Hint::GoLive => reason_or(self.go_live, "Go live on the channels that are on."),
+            Hint::Record => reason_or(self.record, "Record to disk."),
             Hint::VirtualCamera => self.camera.hint(),
             Hint::Replay => REPLAY_UNWIRED.into(),
             Hint::Screenshot => SCREENSHOT_UNWIRED.into(),
@@ -209,9 +209,7 @@ impl StatusLine<'_> {
                 shortcut_label(PERFORMANCE_KEYS)
             )
             .into(),
-            Hint::Chat => {
-                format!("Chat from your channels ({}).", shortcut_label(CHAT_KEYS)).into()
-            }
+            Hint::Chat => format!("Show or hide chat ({}).", shortcut_label(CHAT_KEYS)).into(),
         }
     }
 }
@@ -229,8 +227,8 @@ mod tests {
 
     /// Longest fixed text the status line may show, in characters, a proxy
     /// for its width. In the smallest window checked, 1280×720, the status
-    /// line is 288 px wide; the idle text, 58 characters, takes 274 px in
-    /// Segoe UI at 11 px (both measured on Windows at 100 %). Longer texts
+    /// line is 288 px wide; an earlier idle text, 58 characters, took 274 px
+    /// in Segoe UI at 11 px (both measured on Windows at 100 %). Longer texts
     /// were cut off there, and the status line is the only place a
     /// disabled control's reason is visible. Reasons that come from a port
     /// or an error are not covered.

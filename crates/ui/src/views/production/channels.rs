@@ -213,7 +213,7 @@ impl ChannelList {
                 changed
             }
             Err(error) => {
-                let message: SharedString = format!("Could not load your channels: {error}").into();
+                let message: SharedString = format!("Could not load channels: {error}").into();
                 let changed = self.load_error.as_ref() != Some(&message);
                 self.load_error = Some(message);
                 changed
@@ -248,7 +248,7 @@ impl ChannelList {
             if let Some(destination) = self.destinations.iter_mut().find(|d| d.id == id) {
                 destination.enabled = !destination.enabled;
             }
-            self.save_error = Some(format!("Could not save the change: {error}").into());
+            self.save_error = Some(format!("Not saved: {error}").into());
         }
     }
 }
@@ -292,7 +292,7 @@ pub(super) fn render(
 
     if !list.is_loaded() {
         if list.errors().next().is_none() {
-            panel = panel.child(caption("Loading your channels…", palette));
+            panel = panel.child(caption("Loading channels…", palette));
         }
         return panel;
     }
@@ -314,7 +314,7 @@ pub(super) fn render(
     }
     panel
         .child(caption(
-            "A channel switched on goes live with the next stream.",
+            "Channels switched on go live with the stream.",
             palette,
         ))
         .child(scroller)
@@ -324,7 +324,7 @@ pub(super) fn render(
 fn empty(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
     empty_state(
         "No channels yet",
-        "Add the channels you stream to. Each one gets a switch here to take it live.",
+        "Add the channels you stream to.",
         palette,
     )
     .child(
@@ -625,7 +625,7 @@ mod tests {
         list.begin_toggle(id);
         list.finish_toggle(id, Err("disk full".into()));
         let errors: Vec<_> = list.errors().cloned().collect();
-        assert_eq!(errors, ["Could not save the change: disk full"]);
+        assert_eq!(errors, ["Not saved: disk full"]);
         assert!(!list.rows()[0].enabled);
         assert_eq!(list.enabled_count(), 0);
         // The reload agrees, so nothing shown changes.
@@ -683,7 +683,7 @@ mod tests {
         assert!(list.apply_reload(sequence, Err("locked".into())));
         assert!(!list.is_loaded());
         let errors: Vec<_> = list.errors().cloned().collect();
-        assert_eq!(errors, ["Could not load your channels: locked"]);
+        assert_eq!(errors, ["Could not load channels: locked"]);
         let sequence = list.begin_reload();
         assert!(list.apply_reload(sequence, Ok(Vec::new())));
         assert_eq!(list.errors().count(), 0);

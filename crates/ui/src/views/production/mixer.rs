@@ -35,7 +35,7 @@ pub(super) fn render(
     } else {
         panel.child(empty_state(
             "No audio sources",
-            "The audio engine is not wired yet.",
+            "Audio is not available yet.",
             palette,
         ))
     }

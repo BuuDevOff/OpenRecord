@@ -510,7 +510,7 @@ pub fn nest_choices(collection: &SceneCollection, host: SceneId) -> Vec<NestChoi
             blocked: match collection.can_nest(host, scene.id) {
                 Ok(()) => None,
                 Err(SceneError::Cycle) => Some("Contains this scene"),
-                Err(SceneError::NestingTooDeep) => Some("Would nest scenes too deep"),
+                Err(SceneError::NestingTooDeep) => Some("Would nest too deep"),
                 Err(_) => Some("Cannot be placed here"),
             },
         })
@@ -522,10 +522,10 @@ pub fn nest_choices(collection: &SceneCollection, host: SceneId) -> Vec<NestChoi
 pub fn scene_removal_question(name: &str, hosts: usize) -> String {
     let placed = match hosts {
         0 => String::new(),
-        1 => " It is placed in 1 other scene; that placement goes too.".to_owned(),
-        count => format!(" It is placed in {count} other scenes; those placements go too."),
+        1 => " Also removed from 1 other scene.".to_owned(),
+        count => format!(" Also removed from {count} other scenes."),
     };
-    format!("Remove “{name}”?{placed} Undo brings it back.")
+    format!("Remove “{name}”?{placed} You can undo.")
 }
 
 /// The question asked before items are removed.
@@ -556,7 +556,7 @@ pub fn item_removal_question(
         (_, 1) => " and 1 grouped item".to_owned(),
         (_, count) => format!(" and {count} grouped items"),
     };
-    format!("Remove {what}{with}? A source no other item uses goes too. Undo brings it back.")
+    format!("Remove {what}{with}? Sources used nowhere else go too. You can undo.")
 }
 
 /// Whether the rail schedules a save after the service reported a
@@ -572,21 +572,21 @@ pub fn save_due(changed: bool, persistence: ScenePersistence, save: &SaveState) 
 /// content, so the fallback can repeat them.
 pub fn describe(error: &SceneError) -> String {
     match error {
-        SceneError::DuplicateSceneName => "Another scene already has this name.".to_owned(),
+        SceneError::DuplicateSceneName => "Another scene has this name.".to_owned(),
         SceneError::InvalidName(NameProblem::Empty) => "Enter a name.".to_owned(),
         SceneError::InvalidName(NameProblem::TooLong) => {
-            format!("Names are at most {MAX_NAME_CHARS} characters.")
+            format!("Use at most {MAX_NAME_CHARS} characters.")
         }
         SceneError::InvalidName(NameProblem::ControlCharacter | NameProblem::Untrimmed) => {
-            "Names cannot contain control characters.".to_owned()
+            "Remove control characters.".to_owned()
         }
         SceneError::Cycle => "A scene cannot contain itself.".to_owned(),
         SceneError::NestingTooDeep => {
-            format!("Scenes cannot nest more than {MAX_NESTING_DEPTH} deep.")
+            format!("Scenes nest at most {MAX_NESTING_DEPTH} deep.")
         }
-        SceneError::GroupInGroup => "A group cannot go inside a group.".to_owned(),
+        SceneError::GroupInGroup => "Groups cannot go in groups.".to_owned(),
         SceneError::GroupNotUniform => {
-            "This group is stretched unevenly, so its items cannot leave it in place.".to_owned()
+            "Items cannot move in or out of an unevenly stretched group.".to_owned()
         }
         SceneError::Locked => "The item is locked.".to_owned(),
         other => {

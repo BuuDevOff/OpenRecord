@@ -178,8 +178,7 @@ fn readout_button(
         .gap(px(spacing::M))
         .role(Role::Button)
         .aria_label(format!(
-            "Open Record resource use: CPU {}, GPU {}, memory {}, video memory {}. \
-             Opens the performance panel.",
+            "Open Record uses CPU {}, GPU {}, memory {}, video memory {}. Shows details.",
             readout.process_cpu, readout.process_gpu, readout.process_memory, readout.process_vram
         ))
         .aria_expanded(open)

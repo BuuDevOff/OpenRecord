@@ -71,8 +71,7 @@ impl ScenesRail {
                 .flex_1()
                 .child(empty_state(
                     "No sources in this scene",
-                    "Add a display, a window, a camera, an image, a color, text or another \
-                     scene.",
+                    "Add a source or another scene.",
                     palette,
                 ))
                 .into_any_element(),
@@ -80,7 +79,7 @@ impl ScenesRail {
                 .flex_1()
                 .child(empty_state(
                     "No scene selected",
-                    "Add a scene, then add sources to it.",
+                    "Add a scene first.",
                     palette,
                 ))
                 .into_any_element(),

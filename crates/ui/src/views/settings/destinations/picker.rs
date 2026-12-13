@@ -75,7 +75,7 @@ impl SettingsView {
         }
         if shown.iter().any(|platform| !is_selectable(platform)) {
             panel = panel.child(note(
-                "Dimmed platforms only offer sign-in, which is not available yet.",
+                "Dimmed platforms are sign-in only. Not available yet.",
                 palette,
             ));
         }
@@ -95,11 +95,7 @@ impl SettingsView {
         }
         column()
             .child(header_with_action(
-                page_header(
-                    "Add a destination",
-                    "Choose the platform you stream to.",
-                    palette,
-                ),
+                page_header("Add a destination", "Pick your platform.", palette),
                 cancel,
             ))
             .child(panel.child(grid))
@@ -154,7 +150,7 @@ impl SettingsView {
             );
         if !selectable {
             return tile
-                .aria_description("Only offers sign-in, which is not available yet.")
+                .aria_description("Sign-in only. Not available yet.")
                 .opacity(DISABLED_OPACITY);
         }
         let focus = self.focus.get(
@@ -237,11 +233,7 @@ fn result_caption(
         .filter(|platform| category.is_none_or(|category| platform.category == category))
         .count();
     if platform_count(catalog) == 0 {
-        return Some(
-            "The platform catalog is not filled in yet. Add a custom server with the address \
-             and key your platform gives you."
-                .to_owned(),
-        );
+        return Some("No platforms listed yet. Use a custom server.".to_owned());
     }
     if query.is_empty() {
         return None;
@@ -249,7 +241,7 @@ fn result_caption(
     // The custom server is always shown and never counted.
     let matched = shown.iter().filter(|platform| !is_custom(platform)).count();
     Some(if matched == 0 {
-        format!("No platform matches “{query}”. Check the spelling, or use a custom server.")
+        format!("No platform matches “{query}”. Try a custom server.")
     } else {
         format!("{matched} of {in_scope} platforms match “{query}”.")
     })
@@ -278,7 +270,7 @@ mod tests {
         let shown = visible(CATALOG, "zzz", None);
         assert_eq!(
             result_caption("zzz", &shown, CATALOG, None).as_deref(),
-            Some("No platform matches “zzz”. Check the spelling, or use a custom server.")
+            Some("No platform matches “zzz”. Try a custom server.")
         );
         assert_eq!(
             result_caption("", &visible(CATALOG, "", None), CATALOG, None),
@@ -289,7 +281,9 @@ mod tests {
     #[test]
     fn an_empty_catalog_says_so() {
         let only_custom = &PLATFORMS[PLATFORMS.len() - 1..];
-        assert!(result_caption("", &visible(only_custom, "", None), only_custom, None)
-            .is_some_and(|caption| caption.starts_with("The platform catalog is not filled in")));
+        assert!(
+            result_caption("", &visible(only_custom, "", None), only_custom, None)
+                .is_some_and(|caption| caption.starts_with("No platforms listed yet"))
+        );
     }
 }

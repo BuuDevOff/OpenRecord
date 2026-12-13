@@ -39,14 +39,11 @@ fn key_help(model: &FormModel) -> String {
     let editing = matches!(model.mode, FormMode::Edit(_));
     let custom = is_custom(&model.platform);
     match (editing, model.key_saved, custom) {
-        (true, true, _) => "A key is saved; leave empty to keep it.".to_owned(),
-        (true, false, true) => {
-            "No key is saved. Leave empty if your server does not use one.".to_owned()
-        }
-        (false, _, true) => "Leave empty if your server does not use a key.".to_owned(),
+        (true, true, _) => "Leave empty to keep the saved key.".to_owned(),
+        (true, false, true) => "No key saved. Optional.".to_owned(),
+        (false, _, true) => "Optional.".to_owned(),
         _ => format!(
-            "From your {} dashboard. Hidden until you press Show, and never copied to the \
-             clipboard.",
+            "From your {} dashboard. Never copied to the clipboard.",
             model.platform.name
         ),
     }
@@ -61,12 +58,11 @@ fn url_help(model: &FormModel) -> String {
         .any(|endpoint| endpoint.protocol == model.protocol && endpoint.url.is_empty());
     if per_account && !is_custom(&model.platform) {
         format!(
-            "{} gives every account its own server: copy it from your dashboard, without \
-             the stream key.",
+            "From your {} dashboard, without the stream key.",
             model.platform.name
         )
     } else {
-        "Server only, without the stream key.".to_owned()
+        "Without the stream key.".to_owned()
     }
 }
 
@@ -103,9 +99,9 @@ impl SettingsView {
                 "Edit destination"
             },
             if adding {
-                "Name the channel, then give its server and key."
+                "Set the channel, server and key."
             } else {
-                "Change the channel, its server or its key."
+                "Change the channel, server or key."
             },
             palette,
         );
@@ -154,7 +150,7 @@ impl SettingsView {
                 channel,
                 FieldMessage::error_or_help(
                     errors.channel.clone(),
-                    "Shown in Production and in your list of destinations.",
+                    "The name shown in Production.",
                 ),
                 palette,
             ))
@@ -167,10 +163,7 @@ impl SettingsView {
         panel = panel.child(self.server_field(&model, url, palette, cx));
         panel = match model.key_need() {
             KeyNeed::NotUsed => panel.child(note(
-                format!(
-                    "{} only offers sign-in, which is not available yet.",
-                    platform.name
-                ),
+                format!("{} is sign-in only. Not available yet.", platform.name),
                 palette,
             )),
             KeyNeed::Required | KeyNeed::Optional => panel.child(field(

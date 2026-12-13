@@ -454,18 +454,17 @@ fn nest_choices_skip_the_host_and_block_cycles() {
 fn removal_questions_name_what_goes() {
     assert_eq!(
         scene_removal_question("Intro", 0),
-        "Remove “Intro”? Undo brings it back."
+        "Remove “Intro”? You can undo."
     );
     assert_eq!(
         scene_removal_question("Overlay", 2),
-        "Remove “Overlay”? It is placed in 2 other scenes; those placements go too. \
-         Undo brings it back."
+        "Remove “Overlay”? Also removed from 2 other scenes. You can undo."
     );
-    assert!(scene_removal_question("Overlay", 1).contains("1 other scene;"));
+    assert!(scene_removal_question("Overlay", 1).contains("1 other scene."));
     let (service, scene, items) = scene_with(&["A", "B", "C"]);
     let main = scene_of(&service, scene);
     let question = |ids: &[SceneItemId]| item_removal_question(&service.snapshot(), &main, ids);
-    assert!(question(&items[..1]).starts_with("Remove “A”? A source"));
+    assert!(question(&items[..1]).starts_with("Remove “A”? Sources"));
     assert!(question(&items[..2]).starts_with("Remove 2 items?"));
     let group = service.group_items(scene, &items[..2]).unwrap();
     let main = scene_of(&service, scene);
@@ -479,7 +478,7 @@ fn removal_questions_name_what_goes() {
 fn refusals_read_as_sentences() {
     assert_eq!(
         describe(&SceneError::DuplicateSceneName),
-        "Another scene already has this name."
+        "Another scene has this name."
     );
     assert_eq!(
         describe(&SceneError::InvalidName(NameProblem::Empty)),

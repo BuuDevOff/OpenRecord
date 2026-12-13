@@ -46,12 +46,12 @@ pub fn render(palette: &Palette) -> AnyElement {
         .child(
             glass_panel(palette)
                 .max_w(px(640.0))
-                .child(section_header("Not implemented yet", None, palette))
-                .child(div().text_color(palette.text_muted).child(
-                    "Browsing, installing and updating plugins needs the plugin host, \
-                     signed packages and a trusted registry (TASK.md section 12). \
-                     Nothing is downloaded or installed from this tab today.",
-                ))
+                .child(section_header("Not available yet", None, palette))
+                .child(
+                    div()
+                        .text_color(palette.text_muted)
+                        .child("Nothing can be browsed or installed yet."),
+                )
                 .child(
                     div()
                         .p(px(spacing::S))
@@ -59,7 +59,7 @@ pub fn render(palette: &Palette) -> AnyElement {
                         .bg(palette.panel_strong)
                         .text_size(px(font_size::CAPTION))
                         .text_color(palette.text_faint)
-                        .child("Plugins will run sandboxed and declare their permissions."),
+                        .child("Plugins will run sandboxed, with declared permissions."),
                 ),
         )
         .into_any_element()

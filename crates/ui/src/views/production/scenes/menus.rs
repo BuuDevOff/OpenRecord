@@ -192,7 +192,7 @@ pub(super) fn item_menu(
         let blocked = if can_group(scene, selection) {
             None
         } else {
-            Some("Select items that are not in a group".to_owned())
+            Some("Select items outside groups".to_owned())
         };
         let label = if selection.len() > 1 {
             format!("Group {} items", selection.len())
@@ -254,10 +254,7 @@ pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Ve
         }));
     }
     lines.push(MenuLine::Separator);
-    lines.push(MenuLine::Caption(
-        "Saved in the scene. Nothing is captured or drawn until the scene compositor is \
-         wired; choosing a display, window or device comes later.",
-    ));
+    lines.push(MenuLine::Caption("Saved in the scene."));
     lines
 }
 
@@ -358,7 +355,7 @@ impl ScenesRail {
                     self.snapshot
                         .scenes()
                         .is_empty()
-                        .then(|| "There are no scenes to export".to_owned())
+                        .then(|| "No scenes to export".to_owned())
                 });
                 more_menu(self.undo, self.redo, unavailable, export)
             }

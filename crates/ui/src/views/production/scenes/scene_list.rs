@@ -78,8 +78,7 @@ impl ScenesRail {
         if let SaveState::Failed(reason) = &self.save {
             panel = panel.child(error_line(
                 format!(
-                    "Could not save your scenes: {}. They stay in memory, and the next change \
-                     tries again.",
+                    "Scenes not saved: {}. Your next change retries.",
                     plain_error(reason)
                 ),
                 palette,
@@ -120,12 +119,7 @@ impl ScenesRail {
     }
 
     fn no_scenes(palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
-        empty_state(
-            "No scenes yet",
-            "A scene arranges sources for the stream and the recording.",
-            palette,
-        )
-        .child(
+        empty_state("No scenes yet", "A scene arranges your sources.", palette).child(
             div().pt(px(spacing::S)).child(
                 button(
                     "scene-rail-first-scene",
@@ -393,11 +387,7 @@ impl ScenesRail {
 
     /// The faint note on where scenes are kept, when they are not saved.
     pub(super) fn memory_note(&self, palette: &Palette) -> Option<Div> {
-        (self.scenes.persistence == crate::services::ScenePersistence::Memory).then(|| {
-            caption(
-                "Scenes are kept in memory and lost when Open Record closes.",
-                palette,
-            )
-        })
+        (self.scenes.persistence == crate::services::ScenePersistence::Memory)
+            .then(|| caption("Scenes are lost when Open Record closes.", palette))
     }
 }

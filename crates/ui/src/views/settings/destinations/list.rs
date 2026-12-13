@@ -84,7 +84,7 @@ impl SettingsView {
             Some(Err(error)) => {
                 return page.child(header).child(error_note(
                     "destinations-error",
-                    format!("Open Record could not read your destinations: {error}."),
+                    format!("Could not read your destinations: {error}."),
                     palette,
                 ));
             }
@@ -106,7 +106,7 @@ impl SettingsView {
                 .child(
                     div()
                         .text_color(palette.text_muted)
-                        .child("No destinations yet. Add the channels you stream to."),
+                        .child("No destinations yet."),
                 )
                 .child(div().flex().child(self.add_button(palette, cx)))
         } else {
@@ -326,7 +326,7 @@ impl SettingsView {
                     .flex_1()
                     .min_w_0()
                     .child(format!(
-                        "Remove {} from {}? Any key saved for it is deleted too.",
+                        "Remove {} from {}? Any saved key is deleted too.",
                         destination.channel, platform.name
                     )),
             )

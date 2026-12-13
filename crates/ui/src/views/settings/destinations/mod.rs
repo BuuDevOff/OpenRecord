@@ -37,13 +37,10 @@ use crate::services::{Persistence, UiServices};
 /// what the composition root wired ([`UiServices::persistence`]).
 pub(super) fn persistence_note(persistence: Persistence) -> &'static str {
     match persistence {
-        Persistence::Memory => {
-            "In this session, destinations and stream keys are kept in memory and are lost \
-             when Open Record closes."
-        }
+        Persistence::Memory => "Destinations and stream keys are lost when Open Record closes.",
         Persistence::Saved => {
-            "Destinations are saved in your Open Record settings folder, and stream keys in \
-             the operating system's credential store."
+            "Destinations are saved in your settings folder, stream keys in the system \
+             credential store."
         }
     }
 }
@@ -248,9 +245,8 @@ impl SettingsView {
         let destination = match services.destinations.list() {
             Ok(list) => list.into_iter().find(|destination| destination.id == id),
             Err(error) => {
-                self.destinations.notice = Some(format!(
-                    "Open Record could not read this destination: {error}."
-                ));
+                self.destinations.notice =
+                    Some(format!("Could not read this destination: {error}."));
                 cx.notify();
                 return;
             }
@@ -281,7 +277,7 @@ impl SettingsView {
         let protocol = model.protocol;
         let channel = cx.new(|cx| {
             TextInput::plain(
-                "The name you want to see in Production",
+                "Name shown in Production",
                 "Channel",
                 CHANNEL_FIELD_BYTES,
                 cx,
@@ -466,7 +462,7 @@ impl SettingsView {
         match outcome {
             Ok(()) => self.close_destination_flow(cx),
             Err(error) => self.form_failed(
-                format!("Open Record could not save this destination: {error}."),
+                format!("Could not save this destination: {error}."),
                 key_taken,
                 cx,
             ),
@@ -503,9 +499,7 @@ impl SettingsView {
         });
         self.destinations.notice = match result {
             None => Some(NO_STORAGE.to_owned()),
-            Some(Err(error)) => Some(format!(
-                "Open Record could not change this destination: {error}."
-            )),
+            Some(Err(error)) => Some(format!("Could not change this destination: {error}.")),
             Some(Ok(())) => None,
         };
         cx.notify();
@@ -540,9 +534,7 @@ impl SettingsView {
         self.destinations.confirm_remove = None;
         self.destinations.notice = match result {
             None => Some(NO_STORAGE.to_owned()),
-            Some(Err(error)) => Some(format!(
-                "Open Record could not remove this destination: {error}."
-            )),
+            Some(Err(error)) => Some(format!("Could not remove this destination: {error}.")),
             Some(Ok(())) => None,
         };
         self.pending_focus = Some(self.focus.get("add-destination", 0, cx));

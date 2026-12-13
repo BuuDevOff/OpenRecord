@@ -131,7 +131,7 @@ impl ScenesRail {
 
 /// What the rail says when the file dialog for `verb` could not be shown.
 fn dialog_failure(verb: &str) -> String {
-    format!("Could not {verb} scenes: the system file dialog did not open.")
+    format!("Could not {verb} scenes: the file dialog did not open.")
 }
 
 #[cfg(test)]
@@ -151,7 +151,7 @@ mod tests {
     fn a_dialog_that_did_not_open_is_said_plainly() {
         assert_eq!(
             dialog_failure("import"),
-            "Could not import scenes: the system file dialog did not open."
+            "Could not import scenes: the file dialog did not open."
         );
     }
 }

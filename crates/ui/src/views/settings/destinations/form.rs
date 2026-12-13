@@ -26,7 +26,7 @@ pub(in crate::views::settings) const KEY_MAX_LEN: usize = 1024;
 
 /// The message shown when a server address carries what looks like a
 /// secret: the address is stored and shown in clear.
-const SECRET_IN_URL: &str = "Put secrets in the key field, not in the server address.";
+const SECRET_IN_URL: &str = "Put secrets in the key field, not here.";
 
 /// Every protocol, in the order the custom server offers them.
 pub(in crate::views::settings) const ALL_PROTOCOLS: [Protocol; 4] = [
@@ -420,7 +420,7 @@ impl FormModel {
                 None
             },
             key: if self.key_cleared && key.is_empty() {
-                Some("Paste the key again: it was cleared when saving failed.".to_owned())
+                Some("Saving failed. Paste the key again.".to_owned())
             } else {
                 key_error(key, self.key_need(), self.protocol)
             },
@@ -459,7 +459,7 @@ pub(in crate::views::settings) fn channel_error(
 ) -> Option<String> {
     let channel = channel.trim();
     if channel.is_empty() {
-        return Some("Enter the channel name you want to see in Production.".to_owned());
+        return Some("Enter a channel name.".to_owned());
     }
     if channel.chars().count() > CHANNEL_MAX_CHARS {
         return Some(format!("Use at most {CHANNEL_MAX_CHARS} characters."));
@@ -468,7 +468,7 @@ pub(in crate::views::settings) fn channel_error(
         .chars()
         .any(|ch| ch.is_control() || is_bidi_control(ch))
     {
-        return Some("Remove the control characters from the channel name.".to_owned());
+        return Some("Remove control characters.".to_owned());
     }
     let lower = channel.to_lowercase();
     let taken = existing.iter().any(|destination| {
@@ -476,7 +476,7 @@ pub(in crate::views::settings) fn channel_error(
             && destination.platform == *platform_id
             && destination.channel.trim().to_lowercase() == lower
     });
-    taken.then(|| format!("This channel is already set up for {platform_name}."))
+    taken.then(|| format!("Already set up for {platform_name}."))
 }
 
 /// What is wrong with the server address `url` for `protocol`, if
@@ -486,24 +486,18 @@ pub(in crate::views::settings) fn url_error(url: &str, protocol: Protocol) -> Op
     let expected = scheme(protocol);
     if url.is_empty() {
         return Some(format!(
-            "Enter the server address, for example {}.",
+            "Enter a server address, like {}.",
             example_url(protocol)
         ));
     }
     if url.len() > URL_MAX_LEN {
-        return Some(format!(
-            "This address is too long: use at most {URL_MAX_LEN} characters."
-        ));
+        return Some(format!("Too long: use at most {URL_MAX_LEN} characters."));
     }
     if url.chars().any(char::is_whitespace) {
-        return Some("Remove the spaces from the server address.".to_owned());
+        return Some("Remove the spaces.".to_owned());
     }
     if !url.chars().all(|ch| ch.is_ascii_graphic()) {
-        return Some(
-            "Use the plain ASCII form of the address; write international names in \
-             punycode (xn--)."
-                .to_owned(),
-        );
+        return Some("Use ASCII only. Write international names in punycode (xn--).".to_owned());
     }
     let Some((written, rest)) = url.split_once("://") else {
         return Some(format!("Start the address with {expected}://."));
@@ -531,11 +525,11 @@ fn scheme_message(written: &str, protocol: Protocol) -> String {
     let expected = scheme(protocol);
     if protocol == Protocol::Whip && written == "http" {
         // RFC 9725 section 4.1: "HTTPS SHALL be used".
-        return "WHIP needs a secure address: use https://.".to_owned();
+        return "WHIP needs https://.".to_owned();
     }
     match protocol_for_scheme(written) {
         Some(other) => format!(
-            "This address starts with {written}://. Choose {}, or use an {expected}:// address.",
+            "Starts with {written}://. Choose {} or use {expected}://.",
             protocol_label(other)
         ),
         None => format!(
@@ -549,13 +543,11 @@ fn scheme_message(written: &str, protocol: Protocol) -> String {
 fn authority_error(authority: &str, protocol: Protocol) -> Option<String> {
     let port = if let Some(bracketed) = authority.strip_prefix('[') {
         let Some((inside, after)) = bracketed.split_once(']') else {
-            return Some("Close the IPv6 address with ], for example [2001:db8::1].".to_owned());
+            return Some("Close the IPv6 address with ], like [2001:db8::1].".to_owned());
         };
         let is_ipv6 = |ch: char| ch.is_ascii_hexdigit() || ch == ':' || ch == '.';
         if inside.is_empty() || !inside.chars().all(is_ipv6) {
-            return Some(
-                "Write the IPv6 address in brackets, for example [2001:db8::1].".to_owned(),
-            );
+            return Some("Write the IPv6 address like [2001:db8::1].".to_owned());
         }
         match after.strip_prefix(':') {
             Some(port) => Some(port),
@@ -576,7 +568,7 @@ fn authority_error(authority: &str, protocol: Protocol) -> Option<String> {
         let is_host = |ch: char| ch.is_ascii_alphanumeric() || ch == '-' || ch == '.';
         if !host.chars().all(is_host) {
             return Some(
-                "The server name can only contain letters, digits, dots and hyphens.".to_owned(),
+                "Use only letters, digits, dots and hyphens in the server name.".to_owned(),
             );
         }
         port
@@ -584,7 +576,7 @@ fn authority_error(authority: &str, protocol: Protocol) -> Option<String> {
     match port {
         Some(port) if !is_valid_port(port) => Some("Use a port between 1 and 65535.".to_owned()),
         None if protocol == Protocol::Srt => Some(format!(
-            "SRT needs a port, for example {}.",
+            "SRT needs a port, like {}.",
             example_url(Protocol::Srt)
         )),
         _ => None,
@@ -631,28 +623,20 @@ pub(in crate::views::settings) fn key_error(
         return (need == KeyNeed::Required).then(|| message.to_owned());
     }
     if key.len() > KEY_MAX_LEN {
-        return Some(format!(
-            "This key is too long: use at most {KEY_MAX_LEN} characters."
-        ));
+        return Some(format!("Too long: use at most {KEY_MAX_LEN} characters."));
     }
     if key.chars().any(char::is_whitespace) {
         return Some(
             match protocol {
-                Protocol::Rtmp | Protocol::Rtmps => {
-                    "Stream keys have no spaces. Check that you pasted only the key."
-                }
-                Protocol::Srt => {
-                    "Stream IDs and keys have no spaces. Check that you pasted only the key."
-                }
-                Protocol::Whip => {
-                    "Bearer tokens have no spaces. Check that you pasted only the token."
-                }
+                Protocol::Rtmp | Protocol::Rtmps => "Remove the spaces. Paste only the key.",
+                Protocol::Srt => "Remove the spaces. Paste only the ID or key.",
+                Protocol::Whip => "Remove the spaces. Paste only the token.",
             }
             .to_owned(),
         );
     }
     if key.chars().any(|ch| ch.is_control() || is_bidi_control(ch)) {
-        return Some("Remove the control characters from the key.".to_owned());
+        return Some("Remove control characters.".to_owned());
     }
     None
 }
@@ -685,10 +669,7 @@ mod tests {
     fn a_channel_is_required_and_trimmed() {
         let mut form = FormModel::add(entry("test-01"));
         let errors = form.validate("   ", "", "key", &[]).unwrap_err();
-        assert_eq!(
-            errors.channel.as_deref(),
-            Some("Enter the channel name you want to see in Production.")
-        );
+        assert_eq!(errors.channel.as_deref(), Some("Enter a channel name."));
         let valid = form.validate("  nova_plays  ", "", "key", &[]).unwrap();
         assert_eq!(valid.channel, "nova_plays");
     }
@@ -711,7 +692,7 @@ mod tests {
         for bad in ["a\u{0007}b", "evil\u{202E}gpj", "x\u{2066}y", "tab\tbed"] {
             assert_eq!(
                 channel_error(bad, &id, "P", &[], None).as_deref(),
-                Some("Remove the control characters from the channel name."),
+                Some("Remove control characters."),
                 "{bad:?}"
             );
         }
@@ -731,7 +712,7 @@ mod tests {
         let id = PlatformId::new("test-01");
         assert_eq!(
             channel_error(" nova_plays ", &id, "Test Platform 01", &existing, None).as_deref(),
-            Some("This channel is already set up for Test Platform 01.")
+            Some("Already set up for Test Platform 01.")
         );
         // Another platform may use the same name.
         assert_eq!(
@@ -773,27 +754,27 @@ mod tests {
     fn a_scheme_of_another_protocol_names_both_ways_out() {
         assert_eq!(
             url_error("rtmps://live.example.com/app", Protocol::Rtmp).as_deref(),
-            Some("This address starts with rtmps://. Choose RTMPS, or use an rtmp:// address.")
+            Some("Starts with rtmps://. Choose RTMPS or use rtmp://.")
         );
         assert_eq!(
             url_error("rtmp://live.example.com/app", Protocol::Rtmps).as_deref(),
-            Some("This address starts with rtmp://. Choose RTMP, or use an rtmps:// address.")
+            Some("Starts with rtmp://. Choose RTMP or use rtmps://.")
         );
         assert_eq!(
             url_error("rtmp://live.example.com/app", Protocol::Srt).as_deref(),
-            Some("This address starts with rtmp://. Choose RTMP, or use an srt:// address.")
+            Some("Starts with rtmp://. Choose RTMP or use srt://.")
         );
         assert_eq!(
             url_error("srt://srt.example.com:9000", Protocol::Rtmps).as_deref(),
-            Some("This address starts with srt://. Choose SRT, or use an rtmps:// address.")
+            Some("Starts with srt://. Choose SRT or use rtmps://.")
         );
         assert_eq!(
             url_error("https://whip.example.com/x", Protocol::Rtmp).as_deref(),
-            Some("This address starts with https://. Choose WHIP, or use an rtmp:// address.")
+            Some("Starts with https://. Choose WHIP or use rtmp://.")
         );
         assert_eq!(
             url_error("srt://srt.example.com:9000", Protocol::Whip).as_deref(),
-            Some("This address starts with srt://. Choose SRT, or use an https:// address.")
+            Some("Starts with srt://. Choose SRT or use https://.")
         );
     }
 
@@ -801,7 +782,7 @@ mod tests {
     fn whip_requires_https() {
         assert_eq!(
             url_error("http://whip.example.com/endpoint", Protocol::Whip).as_deref(),
-            Some("WHIP needs a secure address: use https://.")
+            Some("WHIP needs https://.")
         );
     }
 
@@ -825,7 +806,7 @@ mod tests {
     fn an_address_is_required_when_typed_in() {
         assert_eq!(
             url_error("  ", Protocol::Srt).as_deref(),
-            Some("Enter the server address, for example srt://ingest.example.com:9000.")
+            Some("Enter a server address, like srt://ingest.example.com:9000.")
         );
     }
 
@@ -841,7 +822,7 @@ mod tests {
         );
         assert_eq!(
             url_error("rtmp://live_example!.com/app", Protocol::Rtmp).as_deref(),
-            Some("The server name can only contain letters, digits, dots and hyphens.")
+            Some("Use only letters, digits, dots and hyphens in the server name.")
         );
         for port in ["0", "65536", "", "12a", "99999999999"] {
             assert_eq!(
@@ -870,17 +851,17 @@ mod tests {
     fn srt_needs_a_port() {
         assert_eq!(
             url_error("srt://srt.example.com", Protocol::Srt).as_deref(),
-            Some("SRT needs a port, for example srt://ingest.example.com:9000.")
+            Some("SRT needs a port, like srt://ingest.example.com:9000.")
         );
         assert_eq!(
             url_error("srt://[2001:db8::1]", Protocol::Srt).as_deref(),
-            Some("SRT needs a port, for example srt://ingest.example.com:9000.")
+            Some("SRT needs a port, like srt://ingest.example.com:9000.")
         );
     }
 
     #[test]
     fn secrets_are_kept_out_of_addresses() {
-        let expected = Some("Put secrets in the key field, not in the server address.");
+        let expected = Some("Put secrets in the key field, not here.");
         for (protocol, url) in [
             (Protocol::Rtmp, "rtmp://user:pass@live.example.com/app"),
             (Protocol::Whip, "https://token@whip.example.com/x"),
@@ -907,19 +888,16 @@ mod tests {
     fn addresses_are_plain_ascii_without_spaces_and_bounded() {
         assert_eq!(
             url_error("rtmp://live.example.com/my app", Protocol::Rtmp).as_deref(),
-            Some("Remove the spaces from the server address.")
+            Some("Remove the spaces.")
         );
         assert_eq!(
             url_error("rtmp://bücher.example/app", Protocol::Rtmp).as_deref(),
-            Some(
-                "Use the plain ASCII form of the address; write international names in \
-                 punycode (xn--)."
-            )
+            Some("Use ASCII only. Write international names in punycode (xn--).")
         );
         let long = format!("rtmp://live.example.com/{}", "a".repeat(URL_MAX_LEN));
         assert_eq!(
             url_error(&long, Protocol::Rtmp).as_deref(),
-            Some("This address is too long: use at most 2048 characters.")
+            Some("Too long: use at most 2048 characters.")
         );
         // Surrounding spaces from a paste are trimmed, not refused.
         assert_eq!(
@@ -974,15 +952,15 @@ mod tests {
     fn keys_have_no_spaces_and_a_bounded_length() {
         assert_eq!(
             key_error("live_123 abc", KeyNeed::Required, Protocol::Rtmps).as_deref(),
-            Some("Stream keys have no spaces. Check that you pasted only the key.")
+            Some("Remove the spaces. Paste only the key.")
         );
         assert_eq!(
             key_error(" live", KeyNeed::Optional, Protocol::Whip).as_deref(),
-            Some("Bearer tokens have no spaces. Check that you pasted only the token.")
+            Some("Remove the spaces. Paste only the token.")
         );
         assert_eq!(
             key_error("a\u{202E}b", KeyNeed::Optional, Protocol::Rtmp).as_deref(),
-            Some("Remove the control characters from the key.")
+            Some("Remove control characters.")
         );
         assert_eq!(
             key_error(&"k".repeat(KEY_MAX_LEN), KeyNeed::Required, Protocol::Rtmp),
@@ -995,7 +973,7 @@ mod tests {
                 Protocol::Rtmp
             )
             .as_deref(),
-            Some("This key is too long: use at most 1024 characters.")
+            Some("Too long: use at most 1024 characters.")
         );
     }
 
@@ -1010,7 +988,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             errors.key.as_deref(),
-            Some("Paste the key again: it was cleared when saving failed.")
+            Some("Saving failed. Paste the key again.")
         );
     }
 

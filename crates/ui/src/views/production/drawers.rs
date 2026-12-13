@@ -27,11 +27,7 @@ pub(super) fn chat(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> D
             cx,
         )))
         // Under the header, like every other empty panel.
-        .child(empty_state(
-            "Chat is not connected",
-            "Messages from your channels will appear here once chat is supported.",
-            palette,
-        ))
+        .child(empty_state("No chat yet", "Not available yet.", palette))
 }
 
 /// Render the performance panel.
@@ -80,8 +76,7 @@ pub(super) fn performance(
         )
         .child(output_section(palette))
         .child(caption(
-            "Sampled every second while this tab is visible. A dash means not measured on this \
-             system.",
+            "Updated every second. A dash means not measured.",
             palette,
         ));
 
@@ -90,7 +85,7 @@ pub(super) fn performance(
         .min_h(px(0.0))
         .child(panel_header("Performance", palette).child(close_button(
             "performance-close",
-            "Close the performance panel",
+            "Close performance",
             palette,
             cx,
         )))
@@ -107,7 +102,11 @@ fn output_section(palette: &Palette) -> Div {
             .justify_between()
             .h(px(SECTION_TITLE))
             .child(section_title("Output", palette))
-            .child(status_pill("Not wired yet", StatusTone::Neutral, palette)),
+            .child(status_pill(
+                "Not available yet",
+                StatusTone::Neutral,
+                palette,
+            )),
     );
     for label in [
         "Dropped frames",

@@ -35,7 +35,7 @@ impl fmt::Debug for Ports<'_> {
     }
 }
 
-/// Why a write failed. Its text follows "could not save this
+/// Why a write failed. Its text follows "Could not save this
 /// destination:" and never contains a key.
 #[derive(Debug)]
 pub(in crate::views::settings) enum StoreError {
@@ -61,10 +61,10 @@ impl fmt::Display for StoreError {
             Self::Port(error) => write!(f, "{error}"),
             Self::RollbackFailed { save, rollback } => write!(
                 f,
-                "{save}; the stream key saved for it could not be deleted either: {rollback}"
+                "{save}; its stream key could not be deleted either: {rollback}"
             ),
-            Self::Missing => f.write_str("it was removed in the meantime"),
-            Self::OutOfIds => f.write_str("no destination identifier is left"),
+            Self::Missing => f.write_str("it was removed meanwhile"),
+            Self::OutOfIds => f.write_str("no destination IDs left"),
         }
     }
 }
@@ -442,8 +442,8 @@ mod tests {
         assert!(matches!(error, StoreError::RollbackFailed { .. }));
         assert_eq!(
             error.to_string(),
-            "adapter failure: disk full; the stream key saved for it could not be deleted \
-             either: adapter failure: disk full"
+            "adapter failure: disk full; its stream key could not be deleted either: \
+             adapter failure: disk full"
         );
         assert!(!format!("{error:?}").contains(MARKER));
     }
