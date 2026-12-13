@@ -66,6 +66,37 @@ overhead in the area filter; a separable two-pass filter is the obvious
 next step. Throughput under continuous full-screen motion is not
 measured yet.
 
+## Program preview (ADR-0028)
+
+Whole-app measurement, not a scenario result, taken on 2026-12-13:
+Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
+processors), NVIDIA RTX 3090 Ti. The app ran with a scratch config
+folder holding one scene: the primary display (3440×1440, 99 Hz) fitted
+to the canvas, a 400×300 BMP and a 400×300 color patch. The window was
+1456×939 at 100 % scale, so the PC canvas well was 614×345 logical
+pixels. Process CPU comes from
+`TotalProcessorTime` over 20 s, after 8 s of warm-up; memory is the
+working set and private bytes at the end. The app was on the display it
+captured, so the preview kept changing. One run each, not repeated.
+
+| Build | What was shown | Process CPU | Working set / private bytes |
+|-------|----------------|-------------|-----------------------------|
+| release | the scene, display live | 37.3 % of one core (2.3 % of the machine) | 125 / 148 MiB |
+| release | the scene with the display item hidden (drawn once) | 1.6 % of one core | 75 / 87 MiB |
+| debug (compositor and image decoders optimized) | the scene, display live | 50.0 % of one core | 183 / 184 MiB |
+| debug | the Settings tab, no preview (window 1550×830) | 57.2 % of one core | 157 / 172 MiB |
+
+The debug app costs about half a core with or without the preview, so
+its figures say nothing about the preview. The release pair does: a live
+3440×1440 display costs about 36 % of one core. Most of it is the read
+back of every captured frame (5.5 ms per 3440×1440 frame, see above) and
+the composition. The CPU renderer draws the fitted display in 5.1 ms at
+640×360, 22.1 ms at 1280×720 and 41.4 ms at 1920×1080 (release,
+`cargo test --release -p openrecord-compositor --lib -- --ignored --nocapture render_time`).
+A preview larger than about 1280×720 therefore cannot keep 30 frames a
+second on the CPU; the Direct3D 11 output that ADR-0028 lists as a
+follow-up removes both the full read back and the CPU composition.
+
 ## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
 
 Whole-pipeline measurement, not a scenario result: it records whatever

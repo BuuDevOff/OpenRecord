@@ -30,9 +30,17 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Scenes and sources in Production (ADR-0026, proposed): a scene
   collection saved in `scenes.json`, with nested scenes, groups,
   visibility, lock, duplicate, rename, reorder, undo and redo, import
-  and export of scene files, context menus and per-OS shortcuts. Adding
-  a source only records it: nothing is captured or drawn yet. Seen on
+  and export of scene files, context menus and per-OS shortcuts. Seen on
   Windows 11 only.
+- Program preview (ADR-0028, proposed): the PC canvas in Production
+  shows the active scene, drawn on the CPU at the canvas's size while it
+  is on screen. Display sources capture the display chosen in their menu
+  (with or without the cursor), image sources show a PNG, JPEG, BMP, GIF
+  or WebP file chosen in a file dialog, and color sources fill with one
+  of six colors; any item but a group can be fitted to the canvas.
+  Window, video device and text sources are not drawn yet, and the
+  preview says so. Display capture works on Windows only; seen on
+  Windows 11.
 - Smart Recovery scanner and repair (ADR-0025): recordings left by a
   crash are found and classified against their journal without being
   modified. Each can be copied to `<name>.recovered.mp4` (its complete

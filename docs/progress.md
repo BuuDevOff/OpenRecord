@@ -29,11 +29,82 @@ Windows) mixes routed tracks that are encoded to AAC and written next
 to an AV1 video track. An RTMP/RTMPS client publishes to several
 destinations with per-destination congestion control. The desktop app
 shows the Glass UI shell (Windows verified) with the Production
-workspace, the scenes rail and the settings pages; it does not drive
-recording, audio, streaming or recovery yet.
+workspace, the scenes rail and the settings pages, and draws the active
+scene's display, image and color sources in the PC preview (display
+capture on Windows only); it does not drive recording, audio, streaming
+or recovery yet.
 
 ## Entries
 
+### 2026-12-13 — Program preview: display, image and color sources (ADR-0028, proposed)
+
+- Task / milestone: owner request of 2026-12-13 to make the sources
+  work; `TASK.md` 5.2 (sources); ADR-0028.
+- Implementation:
+  - `43b54db`, `79835d2`: `ProgramPreviewService` in the application
+    layer. One worker composes the active scene at most 30 times a
+    second while the preview is shown, opens and closes captures as the
+    scene changes and keeps the newest frame; a still scene is drawn
+    once. A start during a stop waits for it.
+  - `d94e3d7`, `4d9770b`, `d7db823`: `CpuPreviewRenderer` (the scene
+    compositors' geometry; four taps when shrinking, bilinear otherwise)
+    and `ImageFileLoader` (PNG, JPEG, BMP, GIF, WebP only; at most
+    64 MiB, 16384 pixels a side and 100 megapixels, checked from the
+    header before decoding). The dev profile optimizes the compositor
+    and the image decoders.
+  - `394061f`: the PC canvas shows the frame as a GPUI image at the
+    canvas's size in physical pixels. The stage polls on the background
+    executor and stops the preview when the window is hidden or the
+    stage leaves the screen (no redraw for 500 ms).
+  - `0341eba`: the item menu holds the source's settings: the displays
+    (listed when the menu opens) and the cursor, a file dialog for
+    images, six colors, and Fit to canvas.
+  - `3bf29cc`: the desktop app wires Windows display capture, the image
+    loader and the CPU renderer. Elsewhere, display sources say capture
+    is not available on this system yet.
+- Verification:
+  - Gate at `d7db823` (Windows 11): fmt and clippy `-D warnings` clean;
+    `cargo test --workspace` 1358 passed, 0 failed, 20 ignored;
+    architecture check passed (24 crates); `cargo deny check` ok. The
+    Add menu's caption was shortened afterwards; the UI crate's 246
+    tests and its clippy were run again, clean.
+  - New tests: renderer footprint and quarter turn; loader decode, size
+    and pixel limits before decoding, folders, and formats outside the
+    list (PPM, text); preview stop/start race; the stage's show gate (4)
+    and stage (7); source settings lines and Fit to canvas (3).
+  - Live check, Windows 11, release build, scratch config folder; input
+    posted to the app's own window only; window captures kept outside
+    the repository and read by pixel counts. Scene: the primary display
+    (3440×1440) fitted, a 400×300 BMP of four colored quadrants, and a
+    400×300 chroma green patch.
+    - The patch drew as a 128×96 block (the well's scale is 0.32) and
+      the four quadrants appeared. The display area held 3,410 distinct
+      colors, and a 22×16 copy of the patch showed the capture holding
+      the app itself. With the display item hidden, that area held 6
+      colors.
+    - Item menus: the display menu listed three displays and the cursor
+      switch; choosing the second saved `DISPLAY2` and the copy of the
+      patch disappeared. White turned the patch white (12,164 white
+      pixels, no green left). Fit to canvas drew the picture centered,
+      about 459×344.
+    - Settings tab and back: 61 → 50 → 62 threads (capture closed, then
+      opened again), and the display drew again (3,929 colors with the
+      picture hidden).
+    - Cost (`docs/benchmarks.md`): release, display live, 37.3 % of one
+      core and 125 MiB working set; display hidden, 1.6 % and 75 MiB.
+      The CPU renderer draws a fitted 3440×1440 display in 5.1 ms at
+      640×360 and 41.4 ms at 1920×1080.
+- Not done:
+  - Linux and macOS were not run locally; CI builds and tests them.
+    Display capture there is not wired.
+  - "Choose image…" (the system file dialog) was not driven; the image
+    came from the seeded scene file.
+  - Window, video device and text sources are not drawn, the Mobile
+    canvas stays empty, and there are no transform handles.
+  - The preview is composed on the CPU, which cannot hold 30 frames a
+    second above about 1280×720; Direct3D 11 output is a follow-up.
+  - The debug app uses about half a core with or without the preview;
+    not investigated.
 ### 2026-12-13 — Black-tinted Dark Glass and opaque preview canvases
 
 - Task / milestone: owner requests of 2026-12-13 for the Glass UI
