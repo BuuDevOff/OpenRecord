@@ -40,6 +40,135 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — H.264 P6 and P7 gave no packet; what the AQ bits change
+
+- Task / milestone: `TASK.md` 7.3c (new). It is a defect of the 7.2a
+  NVENC backend, found by a 7.3 test.
+- Found: the A/B test of ADR-0052 opened H.264 with `QualityPreset::HighQuality`
+  (P6) and `LatencyMode::HighQuality`. `feed` returned `EncoderBusy` at
+  the fourth picture and no packet came out. The same happened with AQ
+  off, so AQ was not the cause. Reading the preset back from the driver
+  (temporary print in `open`, removed) showed the cause. For H.264, P6
+  and P7 with high-quality tuning set `enableLookahead` (`0x20`) with a
+  depth of 16 and 28 pictures. The encoder has `1 + B + 2` bitstream
+  buffers. No other preset sets any rate-control bit: P1, P3, P4, P6 and
+  P7, each with the three tunings, for H.264 and HEVC; the
+  ultra-low-latency tuning sets quarter-resolution multi-pass.
+- Implementation (branch `wf/encoding-output`):
+  - `dc04f6e`: the mapping clears the lookahead bit and depth, and
+    `NvencEncoder::open_adjusted` (hidden) lets tests change the mapped
+    settings.
+  - `37c079c`: the multitrack writer clears its origins when the codec
+    refuses the first video packet. Before, the next packet wrote a
+    fragment with no `moov`.
+  - `e889e84`: three live checks; `8f4e1a7`: the AQ cost bench.
+  - `076ad91`: ADR-0052 and ADR-0053 updated.
+- Tests (Windows 11, RTX 3090 Ti, driver API 13.0):
+  - `cargo test -q -p openrecord-nvenc --lib`: `44 passed`. The AQ test
+    now also checks that a preset's lookahead over 16 pictures is
+    cleared.
+  - `cargo test -q -p openrecord-muxing`: `55 passed` (new: a refused
+    first picture, then a good one, gives `ftyp moov moof mdat`).
+  - `cargo test -q -p openrecord-tests --test nvenc_clips_live -- --nocapture`:
+    `5 passed; 1 ignored`.
+    - `every_preset_and_latency_gives_every_packet`: 70 cases (two
+      codecs, five presets, four latency modes, 0 and 2 B-frames, no
+      B-frames at zero latency). Each gives 12 packets for 12 pictures.
+    - `adaptive_quantization_changes_the_stream`: 30 pictures at
+      640 x 360, noise on the left half and a gradient on the right.
+      Under low-latency CBR, H.264 gives 280292 bytes with spatial AQ
+      and 293993 without; HEVC gives 281220 and 293988. Under
+      high-quality constant quality, HEVC gives 421276 bytes with
+      temporal AQ and 421611 without. H.264 gives the same 974940-byte
+      stream either way.
+    - In the NVENC and AAC files, the first sample of each track is
+      presented at 0 ns, computed from the file alone (decoding time
+      plus composition offset, less the edit).
+  - Release builds, with another process holding the GPU at 100 %
+    (nvidia-smi; not one I started, so not stopped):
+    - `encode_hot_path_bench a_direct_encode`: every case slower than
+      the recorded baseline. 1080p H.264 low latency ran at 157 fps
+      back to back, against 280 to 375; 2160p HEVC low latency at 47.8,
+      against 55 to 61.5. With the GPU busy, this run cannot separate
+      AQ from load.
+    - `h_aq_cost` (new, `8f4e1a7`) alternates AQ on and off, three
+      rounds each, so both see the same load. Back-to-back fps with AQ,
+      then without:
+      - 1080p H.264 low latency: 172.7, 176.4, 173.0 against 254.2,
+        257.7, 257.8 (AQ costs about a third of the throughput; still
+        nearly three times 60 fps).
+      - 2160p H.264 low latency: 82.5, 107.1, 106.8 against 94.9,
+        109.2, 108.8.
+      - 2160p HEVC low latency: 57.7 to 57.9 against 58.8 to 58.9
+        (about 2 %; under 60 fps either way under this load).
+      - 2160p HEVC high quality with 2 B-frames: 44.2 to 44.3 either
+        way.
+    - The CBR overshoot of 1080p H.264 on the synthetic sources is
+      unchanged: 18207 kb/s for 12000 (+52 %, +51 % before). 1440p
+      H.264 is +12 %, 2160p +3 %, and HEVC +1.9 to +3.4 %.
+  - Gate on `8f4e1a7` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1547 passed, 0 failed, 30 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11 with one NVIDIA GPU and one driver.
+- Limitations:
+  - H.264 P6 and P7 with high-quality tuning lose the lookahead the
+    driver gives them. Lookahead returns only as an explicit setting,
+    once the encoder and the compositor can hold that many pictures.
+  - On this driver, temporal AQ does not change H.264 output while
+    lookahead is off.
+  - No PSNR or SSIM measurement: the quality effect of AQ is not known,
+    while its throughput cost is (above). The 1080p H.264 CBR overshoot
+    is still unexplained.
+- Commit / PR: `37c079c`, `dc04f6e`, `e889e84`, `076ad91`, `8f4e1a7` on
+  `wf/encoding-output`, not merged.
+
+### 2026-12-13 — H.264 and HEVC next to audio in fragmented MP4
+
+- Task / milestone: `TASK.md` 7.5f (new): NVENC video and AAC tracks
+  in one fragmented MP4, the "audio tracks next to H.264 or HEVC" part
+  of 7.5b.
+- Implementation (branch `wf/encoding-output`):
+  - `8c12745`: the multitrack writer takes AV1, H.264 or HEVC through
+    the single-track writer's codec handling (sample entries, record
+    checks, length-prefixed or Annex B packets). With B-frames, the
+    video edit list starts at the first picture and each audio edit list
+    starts as much later than its priming.
+  - `9739ecb`: a live test writes NVENC clips next to Media Foundation
+    AAC in one file and decodes them.
+  - `8763fc3`: ADR-0053 (proposed) amends the track table of ADR-0022.
+- Tests (Windows 11, RTX 3090 Ti):
+  - `cargo test -q -p openrecord-muxing`: `54 passed` (three new: H.264
+    with two B-frames and AAC, with the video edit at 2 ticks, the audio
+    edit at 1024 + 3200 samples, the composition offsets and the display
+    order; HEVC without B-frames and no video edit; VP9 and a missing
+    record refused).
+  - `cargo test -q -p openrecord-tests --test nvenc_clips_live -- --nocapture`:
+    `3 passed; 1 ignored`. `nvenc_video_and_aac_share_one_file`: H.264
+    and HEVC at 640 x 360, with 0 and 2 B-frames, each next to 94 AAC
+    packets of a 2 s tone. The in-repo reader finds both tracks with
+    every packet (60 pictures, 94 audio samples). With 2 B-frames the
+    video edit is 2 ticks and the audio edit 3200 samples (Media
+    Foundation's AAC encoder reports 0 priming); without B-frames
+    neither track has one. Media Foundation decodes 60 pictures from each
+    file, every bar edge within 0 px, the first picture at 0.
+  - Gate on `8f4e1a7` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1547 passed, 0 failed, 30 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11 with Media Foundation. ffprobe is not
+  installed here; the Linux CI job was not run (it needs a push).
+- Limitations:
+  - The audio track was read back by the in-repo reader only: the Media
+    Foundation helper decodes the video stream, so no audio was decoded
+    from these files. A/V start is checked from the file alone (entry
+    "H.264 P6 and P7 gave no packet"), not on decode.
+  - No recording through `Recording::start` with NVENC and audio was run.
+  - Classic MP4, MOV, MKV and WebM, and the codec and container matrix,
+    are still to do (7.5b).
+- Commit / PR: `8c12745`, `9739ecb`, `8763fc3` on `wf/encoding-output`,
+  not merged.
+
 ### 2026-12-13 — Adaptive quantization in the NVENC mapping
 
 - Task / milestone: `TASK.md` 7.3b (new): adaptive quantization chosen
