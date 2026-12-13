@@ -9,10 +9,12 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableVirtualCamera,
+    UnavailableProgramPreview, UnavailableResourceMonitor, UnavailableSceneFiles,
+    UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
@@ -95,6 +97,10 @@ pub struct UiServices {
     pub virtual_camera: Arc<dyn VirtualCameraPort>,
     /// The scene collection and its files.
     pub scenes: SceneServices,
+    /// The active scene drawn for the preview stage (ADR-0028).
+    pub preview: Arc<dyn ProgramPreview>,
+    /// What capture sources can point at, for the source menu.
+    pub capture_targets: Arc<dyn CaptureTargets>,
 }
 
 impl UiServices {
@@ -102,6 +108,9 @@ impl UiServices {
     /// development and tests; nothing is persisted.
     #[must_use]
     pub fn in_memory() -> Self {
+        let preview = Arc::new(UnavailableProgramPreview::new(
+            "The preview is not available in this build.",
+        ));
         Self {
             destinations: Arc::new(InMemoryDestinationRepository::default()),
             credentials: Arc::new(InMemoryCredentialStore::default()),
@@ -113,6 +122,8 @@ impl UiServices {
                 "The virtual camera is not available in this build yet.",
             )),
             scenes: SceneServices::in_memory(),
+            preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
+            capture_targets: preview,
         }
     }
 }

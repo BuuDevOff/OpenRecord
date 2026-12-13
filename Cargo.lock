@@ -4006,6 +4006,7 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "image",
  "openrecord-application",
  "openrecord-domain",
  "unicode-segmentation",
