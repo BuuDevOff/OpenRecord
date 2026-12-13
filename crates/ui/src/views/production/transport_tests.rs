@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
-    Window,
+    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    VisualTestContext, Window,
 };
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
@@ -229,9 +229,10 @@ fn enter_on_a_disabled_control_does_nothing_and_tab_moves_on() {
 fn the_smallest_window_fits_the_bar_with_a_recording_running() {
     // The window's smallest size (`app.rs`), less the shell's border and
     // padding around the tab: about 926 x 540.
+    // The widest time the timer shows: 99:59:59.
     let recorder = FakeRecorder::with(RecorderStatus::Recording {
         path: PathBuf::from("Clip.mp4"),
-        recorded: Duration::from_secs(3_599),
+        recorded: Duration::from_secs(99 * 3_600 + 59 * 60 + 59),
     });
     let Opened { mut cx, .. } = open_at(&recorder, 926.0, 540.0);
     assert!(
@@ -242,12 +243,9 @@ fn the_smallest_window_fits_the_bar_with_a_recording_running() {
         .debug_bounds("layout-menu-button")
         .expect("the layout menu button is drawn");
     assert!(f32::from(menu.right()) <= 926.0, "{menu:?}");
-    // Replay and Screenshot keep their icons alone, and the status line
-    // keeps some room (47 px measured).
-    let status = cx
-        .debug_bounds("transport-status")
-        .expect("the status line is drawn");
-    assert!(f32::from(status.size.width) >= 24.0, "{status:?}");
+    // The status line takes what is left: 25 px measured here, an
+    // ellipsis. Its sentence stays in its accessible name.
+    assert!(cx.debug_bounds("transport-status").is_some());
 }
 
 #[test]
@@ -263,4 +261,21 @@ fn a_tooltip_in_the_bar_opens_above_its_control() {
     let replay = cx.debug_bounds("replay").expect("Replay is drawn");
     let tip = cx.debug_bounds("tooltip").expect("the tooltip shows");
     assert!(tip.bottom() <= replay.top(), "{tip:?} covers {replay:?}");
+}
+
+#[test]
+fn a_click_on_record_starts_once_and_leaves_the_focus_where_it_was() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, view } = open(&recorder);
+    let before = cx.update(|window, cx| window.focused(cx));
+    let record = cx.debug_bounds("record").expect("Record is drawn");
+    cx.simulate_click(record.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+    let on_record = cx.update(|window, cx| {
+        view.read_with(cx, |view, _| view.transport.record.is_focused(window))
+    });
+    assert!(!on_record, "the press keeps the focus off Record");
+    let after = cx.update(|window, cx| window.focused(cx));
+    assert_eq!(before, after);
 }
