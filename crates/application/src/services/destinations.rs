@@ -682,7 +682,31 @@ impl DestinationService {
         draft: &DestinationDraft,
         stream_key: StreamKeyChange,
     ) -> Result<(), DestinationError> {
-        let checked = validate_draft(draft)?;
+        self.replace(id, draft, stream_key, false)
+    }
+
+    /// [`Self::update`], except that destination `id` stays enabled or
+    /// disabled as it is stored when the edit is made: `draft.enabled` is
+    /// not used. A switch flipped elsewhere while the user edited the other
+    /// fields is kept, since the read and the write happen under the
+    /// service lock.
+    pub fn edit(
+        &self,
+        id: DestinationId,
+        draft: &DestinationDraft,
+        stream_key: StreamKeyChange,
+    ) -> Result<(), DestinationError> {
+        self.replace(id, draft, stream_key, true)
+    }
+
+    fn replace(
+        &self,
+        id: DestinationId,
+        draft: &DestinationDraft,
+        stream_key: StreamKeyChange,
+        keep_enabled: bool,
+    ) -> Result<(), DestinationError> {
+        let mut checked = validate_draft(draft)?;
         let stream_key = match stream_key {
             StreamKeyChange::Replace(key) => StreamKeyChange::Replace(
                 validate_stream_key(key).map_err(DestinationError::InvalidStreamKey)?,
@@ -691,7 +715,10 @@ impl DestinationService {
         };
 
         let _guard = self.lock();
-        self.find(id)?;
+        let current = self.find(id)?;
+        if keep_enabled {
+            checked.enabled = current.enabled;
+        }
         let key = credential(id, CredentialKind::StreamKey);
         match &stream_key {
             StreamKeyChange::Keep => Ok(()),
@@ -1300,6 +1327,53 @@ mod tests {
         assert!(matches!(
             f.service
                 .update(DestinationId::from_raw(99), &renamed, StreamKeyChange::Keep),
+            Err(DestinationError::NotFound(_))
+        ));
+    }
+
+    #[test]
+    fn edit_keeps_whether_the_destination_is_enabled_as_stored() {
+        let f = fixture();
+        let id = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        // Switched off elsewhere while the form, which saw it on, was open.
+        f.service.set_enabled(id, false).unwrap();
+
+        let mut renamed = twitch();
+        renamed.channel = "renamed".into();
+        assert!(renamed.enabled);
+        f.service.edit(id, &renamed, StreamKeyChange::Keep).unwrap();
+        let saved = &f.service.list().unwrap()[0];
+        assert_eq!(saved.channel, "renamed");
+        assert!(!saved.enabled);
+        assert!(f.service.has_stream_key(id).unwrap());
+
+        // And the other way round.
+        f.service.set_enabled(id, true).unwrap();
+        renamed.enabled = false;
+        f.service
+            .edit(id, &renamed, StreamKeyChange::Replace(Secret::new("other")))
+            .unwrap();
+        assert!(f.service.list().unwrap()[0].enabled);
+        assert_eq!(
+            f.credentials
+                .load(stream_key(id))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "other"
+        );
+
+        // A draft or a key that fails the checks changes nothing.
+        let mut nameless = renamed.clone();
+        nameless.channel = " ".into();
+        assert!(matches!(
+            f.service.edit(id, &nameless, StreamKeyChange::Remove),
+            Err(DestinationError::InvalidChannel(_))
+        ));
+        assert!(f.service.has_stream_key(id).unwrap());
+        assert!(matches!(
+            f.service
+                .edit(DestinationId::from_raw(99), &renamed, StreamKeyChange::Keep),
             Err(DestinationError::NotFound(_))
         ));
     }
