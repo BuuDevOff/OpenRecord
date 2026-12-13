@@ -31,6 +31,9 @@
 //! - `g_sync_while_writing`: how long writes take while another handle
 //!   of the same file syncs it, for a cloned handle and for one opened
 //!   again by path (no GPU needed).
+//! - `h_aq_cost`: back-to-back throughput with the mapping's adaptive
+//!   quantization and with it off (ADR-0052), in alternation, for the
+//!   1080p H.264 and 2160p cases, so that both see the same GPU load.
 //!
 //! Needs an NVIDIA GPU with NVENC (prints SKIPPED otherwise). Run
 //! optimized, one test at a time; `OPENRECORD_BENCH_RUNS` repeats each
@@ -92,7 +95,8 @@ use openrecord_media_core::{
     SystemMediaClock, Timestamp, VideoFrame,
 };
 use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer, Muxer};
-use openrecord_nvenc::{bitstream, NvencBackend, NVENC_BACKEND_ID};
+use openrecord_nvenc::config::Aq;
+use openrecord_nvenc::{bitstream, NvencBackend, NvencEncoder, NVENC_BACKEND_ID};
 use openrecord_recovery::{
     create_durable_file, create_journal_file, create_recording_file, journal_path_for,
     JournalHeader, RecordingFile,
@@ -680,6 +684,70 @@ fn a_direct_encode() {
             direct_case(&device, &backend, &case, &sources);
         }
     }
+}
+
+#[test]
+#[ignore = "benchmark: needs an NVIDIA GPU; run in release by name, see the module docs"]
+fn h_aq_cost() {
+    const ROUNDS: usize = 6;
+    const TIMED: u32 = 300;
+    let Some((device, _backend)) = nvidia() else {
+        return;
+    };
+    print_gpu_load();
+    let mut cache = SourceCache::default();
+    let chosen = cases()
+        .into_iter()
+        .filter(|case| case.canvas == P2160 || case.label.starts_with("1080p60 H264"));
+    for case in chosen {
+        let sources = cache.get(&device, case.source);
+        let mut rates = [Vec::new(), Vec::new()];
+        for round in 0..ROUNDS {
+            let aq_on = round % 2 == 0;
+            let encoder = NvencEncoder::open_adjusted(&device, config(&case), 0, |settings| {
+                if !aq_on {
+                    settings.aq = Aq {
+                        spatial: false,
+                        temporal: false,
+                    };
+                }
+            })
+            .unwrap_or_else(|error| panic!("{}: {error}", case.label));
+            let mut run = Direct {
+                sources: &sources,
+                case: &case,
+                compositor: D3d11Compositor::new(Arc::clone(&device), canvas(case.canvas))
+                    .expect("compositor"),
+                encoder: Box::new(encoder),
+                packets: Vec::with_capacity(16),
+                index: 0,
+            };
+            for _ in 0..WARM_UP {
+                run.step();
+            }
+            let started = Instant::now();
+            for _ in 0..TIMED {
+                run.step();
+            }
+            rates[usize::from(!aq_on)].push(f64::from(TIMED) / started.elapsed().as_secs_f64());
+            run.packets.clear();
+            run.encoder.flush(&mut run.packets).expect("flush");
+        }
+        let show = |rates: &[f64]| {
+            rates
+                .iter()
+                .map(|rate| format!("{rate:.1}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        println!(
+            "{}: back-to-back fps with AQ [{}], without [{}]",
+            case.label,
+            show(&rates[0]),
+            show(&rates[1])
+        );
+    }
+    print_gpu_load();
 }
 
 // ---------------------------------------------------------------------------
