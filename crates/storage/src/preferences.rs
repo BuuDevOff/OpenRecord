@@ -23,7 +23,8 @@
 //! {
 //!   "format": "openrecord.preferences",
 //!   "version": 4,
-//!   "check_for_updates": true,//!   "appearance": {
+//!   "check_for_updates": true,
+//!   "appearance": {
 //!     "theme": "dark",
 //!     "window_opacity": 70,
 //!     "blur": 60,
@@ -40,7 +41,8 @@
 //! Version 3 is the same without `pointer_sheen`, which then reads as
 //! `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 4.//!
+//! versions are read and rewritten as version 4.
+//!
 //! `appearance` is `null` until the user changes it. Unknown fields are
 //! ignored when reading and lost when the file is written again: a change
 //! that adds a field must therefore raise `version`.
@@ -257,7 +259,8 @@ struct Envelope {
 }
 
 /// Versions 1 to 4: version 1 has no `opaque_canvases`, versions 1 and 2
-/// no `check_for_updates`, and versions 1 to 3 no `pointer_sheen`.#[derive(Serialize, Deserialize)]
+/// no `check_for_updates`, and versions 1 to 3 no `pointer_sheen`.
+#[derive(Serialize, Deserialize)]
 struct File {
     format: String,
     version: u64,
@@ -493,7 +496,8 @@ mod tests {
         assert!(text.contains("\"pointer_sheen\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
         drop(store);
-        assert!(open(&path).appearance().unwrap().unwrap().pointer_sheen);    }
+        assert!(open(&path).appearance().unwrap().unwrap().pointer_sheen);
+    }
 
     #[test]
     fn a_null_appearance_means_nothing_is_saved() {
