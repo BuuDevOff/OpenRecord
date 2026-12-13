@@ -20,6 +20,7 @@ mod keys;
 mod menus;
 mod model;
 mod scene_list;
+mod source_settings;
 mod source_tree;
 mod widgets;
 
@@ -43,6 +44,7 @@ use self::keys::{
 };
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
+use self::source_settings::Displays;
 use super::layout::LEFT_RAIL;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::services::{SceneServices, UiServices};
@@ -137,6 +139,10 @@ pub struct ScenesRail {
     /// The press that last closed a menu, so the button that opened it
     /// does not reopen it on the same press.
     dismissed: Option<(MenuKind, Point<Pixels>)>,
+    /// The displays a display source's menu lists.
+    displays: Displays,
+    /// The listing of the displays in flight.
+    displays_task: Option<Task<()>>,
     /// The last refused edit or failed file operation.
     notice: Option<(Pane, SharedString)>,
     focus: RailFocus,
@@ -200,6 +206,8 @@ impl ScenesRail {
             removal: None,
             menu: None,
             dismissed: None,
+            displays: Displays::default(),
+            displays_task: None,
             notice: None,
             focus: RailFocus::new(cx),
             pending_focus: None,
@@ -770,6 +778,7 @@ impl ScenesRail {
             return_focus,
         });
         self.pending_focus = Some(self.focus.menu.clone());
+        self.refresh_displays_for(kind, cx);
         cx.notify();
     }
 
@@ -882,6 +891,11 @@ impl ScenesRail {
             Command::Ungroup(group) => self.ungroup(group, cx),
             Command::MoveItem(item, up) => self.move_item(item, up, cx),
             Command::RemoveItems => self.ask_remove_items(cx),
+            Command::ChooseDisplay(source, index) => self.choose_display(source, index, cx),
+            Command::SetCursor(source, cursor) => self.set_cursor(source, cursor, cx),
+            Command::ChooseImage(source) => self.choose_image(source, cx),
+            Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
+            Command::FitToCanvas(item) => self.fit_item(item, cx),
         }
         cx.notify();
     }

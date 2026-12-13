@@ -11,12 +11,13 @@ use gpui::{
     KeyDownEvent, Pixels, Point, SharedString,
 };
 use openrecord_application::services::scene::EditLabel;
-use openrecord_domain::ids::{SceneId, SceneItemId};
-use openrecord_domain::scene::{Scene, SceneCollection};
+use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
+use openrecord_domain::scene::{ItemContent, Scene, SceneCollection};
 use openrecord_domain::source::SourceKindTag;
 
 use super::keys;
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
+use super::source_settings::{settings_lines, Displays};
 use super::ScenesRail;
 use crate::components::{
     menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
@@ -83,6 +84,12 @@ pub(super) enum Command {
     Ungroup(SceneItemId),
     MoveItem(SceneItemId, bool),
     RemoveItems,
+    /// Capture display number `usize` of the list shown.
+    ChooseDisplay(SourceId, usize),
+    SetCursor(SourceId, bool),
+    ChooseImage(SourceId),
+    SetColor(SourceId, u32),
+    FitToCanvas(SceneItemId),
 }
 
 /// One entry.
@@ -91,6 +98,8 @@ pub(super) struct MenuEntry {
     pub(super) label: String,
     /// Its keys on this platform, if it has any.
     pub(super) keys: &'static [&'static str],
+    /// A word where keys go, such as "In use".
+    pub(super) hint: Option<&'static str>,
     /// Why it is unavailable.
     pub(super) disabled: Option<String>,
     pub(super) command: Command,
@@ -102,16 +111,15 @@ pub(super) enum MenuLine {
     Entry(MenuEntry),
     Separator,
     Section(&'static str),
-    Caption(&'static str),
+    Caption(String),
 }
 
-fn entry(label: impl Into<String>, keys: &'static [&'static str], command: Command) -> MenuLine {
-    MenuLine::Entry(MenuEntry {
-        label: label.into(),
-        keys,
-        disabled: None,
-        command,
-    })
+pub(super) fn entry(
+    label: impl Into<String>,
+    keys: &'static [&'static str],
+    command: Command,
+) -> MenuLine {
+    entry_unless(label, keys, command, None)
 }
 
 fn entry_unless(
@@ -123,9 +131,18 @@ fn entry_unless(
     MenuLine::Entry(MenuEntry {
         label: label.into(),
         keys,
+        hint: None,
         disabled: blocked,
         command,
     })
+}
+
+/// `line` with `hint` shown where keys go, if it is an entry.
+pub(super) fn hinted(line: MenuLine, hint: Option<&'static str>) -> MenuLine {
+    match line {
+        MenuLine::Entry(entry) => MenuLine::Entry(MenuEntry { hint, ..entry }),
+        other => other,
+    }
 }
 
 /// The context menu of `scene`.
@@ -158,16 +175,20 @@ pub(super) fn scene_menu(collection: &SceneCollection, scene: SceneId) -> Vec<Me
     ]
 }
 
-/// The context menu of `item` in `scene`, with `selection` selected.
+/// The context menu of `item` in `scene`, with `selection` selected: its
+/// source's settings first, with `displays` for a display source.
 pub(super) fn item_menu(
+    collection: &SceneCollection,
     scene: &Scene,
     item: SceneItemId,
     selection: &[SceneItemId],
+    displays: &Displays,
 ) -> Vec<MenuLine> {
     let Some(found) = scene.item(item) else {
         return Vec::new();
     };
-    let mut lines = vec![
+    let mut lines = settings_lines(collection, found, displays);
+    lines.extend([
         entry("Rename", keys::RENAME_KEYS, Command::RenameItem(item)),
         entry(
             "Duplicate",
@@ -184,8 +205,17 @@ pub(super) fn item_menu(
             &[],
             Command::SetLocked(item, !found.locked),
         ),
-        MenuLine::Separator,
-    ];
+    ]);
+    // Groups cannot have bounds.
+    if !matches!(found.content, ItemContent::Group(_)) {
+        lines.push(entry_unless(
+            "Fit to canvas",
+            &[],
+            Command::FitToCanvas(item),
+            found.locked.then(|| "Unlock it first".to_owned()),
+        ));
+    }
+    lines.push(MenuLine::Separator);
     if let Some(group) = group_to_ungroup(scene, &[item]) {
         lines.push(entry("Ungroup", &[], Command::Ungroup(group)));
     } else {
@@ -255,8 +285,7 @@ pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Ve
     }
     lines.push(MenuLine::Separator);
     lines.push(MenuLine::Caption(
-        "Saved in the scene. Nothing is captured or drawn until the scene compositor is \
-         wired; choosing a display, window or device comes later.",
+        "Display, Image and Color show in the preview. The others come later.".into(),
     ));
     lines
 }
@@ -345,9 +374,15 @@ impl ScenesRail {
     pub(super) fn menu_lines(&self, kind: MenuKind) -> Vec<MenuLine> {
         match kind {
             MenuKind::Scene(scene) => scene_menu(&self.snapshot, scene),
-            MenuKind::Item(item) => self
-                .active_scene()
-                .map_or_default(|scene| item_menu(scene, item, self.selection.items())),
+            MenuKind::Item(item) => self.active_scene().map_or_default(|scene| {
+                item_menu(
+                    &self.snapshot,
+                    scene,
+                    item,
+                    self.selection.items(),
+                    &self.displays,
+                )
+            }),
             MenuKind::AddSource => self
                 .active
                 .map_or_default(|host| add_source_menu(&self.snapshot, host)),
@@ -451,7 +486,9 @@ impl ScenesRail {
                 MenuLine::Entry(entry) => {
                     let look = MenuItemLook {
                         label: entry.label.clone().into(),
-                        shortcut: keys::label(entry.keys).map(Into::into),
+                        shortcut: keys::label(entry.keys)
+                            .map(Into::into)
+                            .or_else(|| entry.hint.map(Into::into)),
                         disabled: entry.disabled.clone().map(Into::into),
                         highlighted: open.highlighted == Some(index),
                     };
@@ -610,17 +647,22 @@ mod tests {
         let (a, b) = (add("A"), add("B"));
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
-        let lines = item_menu(main, a, &[a, b]);
+        let displays = Displays::Loading;
+        let lines = item_menu(&snapshot, main, a, &[a, b], &displays);
         assert!(entries(&lines).contains(&("Group 2 items".to_owned(), true)));
         assert!(entries(&lines).contains(&("Remove 2 items…".to_owned(), true)));
 
         let group = service.group_items(scene, &[a, b]).unwrap();
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
-        let lines = item_menu(main, group, &[group]);
+        let lines = item_menu(&snapshot, main, group, &[group], &displays);
         assert!(entries(&lines).contains(&("Ungroup".to_owned(), true)));
-        let lines = item_menu(main, a, &[a]);
+        assert!(!entries(&lines)
+            .iter()
+            .any(|(label, _)| label == "Fit to canvas"));
+        let lines = item_menu(&snapshot, main, a, &[a], &displays);
         assert!(entries(&lines).contains(&("Group".to_owned(), false)));
+        assert!(entries(&lines).contains(&("Fit to canvas".to_owned(), true)));
     }
 
     #[test]
