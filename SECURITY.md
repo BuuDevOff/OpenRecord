@@ -2,11 +2,12 @@
 
 ## Project status
 
-Open Record is in **pre-alpha scaffolding**. It is not yet a shipping
-product. There are no signed releases. There is no production deployment.
-There is no installed user base to coordinate with. This policy is in place
-early so that any future security research — on the current skeleton and on
-future alpha/beta builds — has a clear reporting channel from day one.
+Open Record is **pre-alpha**: the Windows app records, previews and recovers
+recordings from a source build of `main`, but it is not yet a shipping
+product. There are no releases, signed or not. There is no production
+deployment and no installed user base to coordinate with. This policy is in
+place early so that security research on `main` and on future alpha/beta
+builds has a clear reporting channel from day one.
 
 ## Supported versions
 
