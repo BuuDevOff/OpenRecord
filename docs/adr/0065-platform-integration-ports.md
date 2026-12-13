@@ -10,8 +10,9 @@
   (resource monitoring, whose `unsafe` rule for `openrecord-platform`
   this ADR reuses); ADR-0027 and the unmerged branch
   `feat/recordings-folder` (Show in folder, commits `9160ca9` and
-  `8fc904f`); the unmerged ADR-0034 on `feat/preview-exposure` (commit
-  `aee48b3`); ADR-0063 (storage); ADR-0064 (plugin capabilities).
+  `8fc904f`); ADR-0032 (window backdrop port); the unmerged ADR-0034
+  on `feat/preview-exposure` (commit `aee48b3`); ADR-0063 (storage);
+  ADR-0064 (plugin capabilities).
 - **Supersedes / superseded by:** none
 
 ## Context
@@ -19,7 +20,13 @@
 `TASK.md` 2.6c.2 asks for the platform ports. The application layer
 holds one stub, `ports::platform::PlatformPort`, with a single async
 `notify(title, body)` that nothing implements or calls. The stub is
-left unchanged here: its removal is the owner's decision.
+left unchanged here: its removal is the owner's decision. Since `main`
+was merged into this branch, the application layer also holds
+`ports::window_backdrop` (ADR-0032, proposed):
+`WindowBackdrop::animate_resizes`, implemented by `SystemWindowBackdrop`
+in `openrecord-platform`, turns the compositor's resize animation off so
+that the window keeps its blur through maximize and restore. The ports
+of this ADR sit beside both and change neither.
 
 Before adding ports, this ADR establishes what GPUI 0.3.0 already gives
 the UI. `Cargo.lock` pins `gpui` 0.3.0, `gpui_platform_windows` 0.3.0,
@@ -145,6 +152,10 @@ run on other threads (`docs/architecture/threading.md`).
   seen, including a display that is off and a locked session, through
   `RegisterPowerSettingNotification` and
   `WTSRegisterSessionNotification`. This ADR does not duplicate it.
+- **Window backdrop.** ADR-0032 (proposed, on `main`) adds
+  `ports::window_backdrop` and its Windows adapter,
+  `SystemWindowBackdrop`, in `openrecord-platform`. This ADR does not
+  touch it.
 - **Show in folder.** The unmerged `feat/recordings-folder` (`9160ca9`)
   shows a recording in the file manager from the UI:
   `crates/ui/src/views/production/record.rs` checks that the file is
@@ -179,7 +190,7 @@ the user starts from the window stays in `crates/ui`, on GPUI.
 ### Four new ports
 
 Each lives in its own module of `crates/application/src/ports/`, beside
-the unchanged `platform.rs`. Each trait is `Send + Sync` and
+the unchanged `platform.rs` and `window_backdrop.rs`. Each trait is `Send + Sync` and
 synchronous, like the ports of ADR-0014 and ADR-0025. Each error is a
 small enum whose `Display` is one plain sentence without a path or an
 operating-system message; adapters log error codes as numbers. The
