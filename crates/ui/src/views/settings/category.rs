@@ -6,6 +6,8 @@ pub enum SettingsCategory {
     /// Language and startup.
     #[default]
     General,
+    /// Theme, glass and preview canvases.
+    Appearance,
     /// Platform accounts the user signs in to.
     Accounts,
     /// The channels Open Record streams to.
@@ -32,8 +34,9 @@ pub enum SettingsCategory {
 
 impl SettingsCategory {
     /// Every category, in rail order.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::General,
+        Self::Appearance,
         Self::Accounts,
         Self::Destinations,
         Self::Output,
@@ -57,6 +60,7 @@ impl SettingsCategory {
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Appearance => "Appearance",
             Self::Accounts => "Accounts",
             Self::Destinations => "Destinations",
             Self::Output => "Output",
@@ -75,8 +79,9 @@ impl SettingsCategory {
     pub fn summary(self) -> &'static str {
         match self {
             Self::General => "Language and startup.",
-            Self::Accounts => "Platform accounts Open Record signs in to.",
-            Self::Destinations => "Channels you stream to, with their servers and keys.",
+            Self::Appearance => "Theme, glass and preview canvases.",
+            Self::Accounts => "Platform accounts you sign in to.",
+            Self::Destinations => "Where you stream, with servers and keys.",
             Self::Output => "Encoders, bitrate and keyframes.",
             Self::Recording => "Containers, file names, folders and splitting.",
             Self::Recovery => "Replay buffer, disk reserve and recovery journal.",
@@ -94,6 +99,7 @@ impl SettingsCategory {
     pub fn slug(self) -> &'static str {
         match self {
             Self::General => "general",
+            Self::Appearance => "appearance",
             Self::Accounts => "accounts",
             Self::Destinations => "destinations",
             Self::Output => "output",
@@ -148,12 +154,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn twelve_categories_in_rail_order() {
+    fn thirteen_categories_in_rail_order() {
         let labels: Vec<&str> = SettingsCategory::ALL.iter().map(|c| c.label()).collect();
         assert_eq!(
             labels,
             [
                 "General",
+                "Appearance",
                 "Accounts",
                 "Destinations",
                 "Output",
@@ -207,7 +214,14 @@ mod tests {
 
     #[test]
     fn next_and_prev_walk_the_rail_and_stop_at_its_ends() {
-        assert_eq!(SettingsCategory::General.next(), SettingsCategory::Accounts);
+        assert_eq!(
+            SettingsCategory::General.next(),
+            SettingsCategory::Appearance
+        );
+        assert_eq!(
+            SettingsCategory::Accounts.prev(),
+            SettingsCategory::Appearance
+        );
         assert_eq!(SettingsCategory::Audio.prev(), SettingsCategory::Video);
         assert_eq!(SettingsCategory::FIRST.prev(), SettingsCategory::FIRST);
         assert_eq!(SettingsCategory::LAST.next(), SettingsCategory::LAST);

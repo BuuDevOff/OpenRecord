@@ -2,7 +2,8 @@
 //!
 //! The native application shell: the black and violet Glass UI
 //! (`docs/design/visual-direction.md`), design tokens, reusable
-//! components, and the Production, Settings, Display and Marketplace tabs.
+//! components, the title bar, and the Production, Settings and
+//! Marketplace tabs.
 //!
 //! This crate owns the GPUI event loop ([`run`]), because GPUI has to drive
 //! the app. It depends on application ports and pure domain types only,

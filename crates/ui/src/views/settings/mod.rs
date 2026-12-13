@@ -1,20 +1,20 @@
-//! Settings tab: advanced configuration, away from the production view
-//! (TASK.md 11.7).
+//! Settings tab: configuration, away from the production view (TASK.md
+//! 11.7), with the appearance settings on their own page (11.8).
 //!
 //! [`SettingsView`] is its own GPUI entity so that it can hold its own
 //! state (selected category, forms) without touching the shell. It reads
-//! the appearance and the services from GPUI globals.
+//! the appearance and the services from GPUI globals, and edits the
+//! appearance through the shell, which owns it.
 //!
 //! A rail of [`SettingsCategory`] entries runs down the left; the page of
 //! the selected category fills the rest and scrolls on its own. Other
 //! views open a category with [`SettingsView::select`].
 //! [`SettingsView::leave`] closes an open form and wipes the key typed
-//! into it; the shell is meant to call it when it hides the tab, but does
-//! not yet, so until then a form stays open (its key kept in its field)
-//! while another tab is shown. Tab and Shift+Tab move between the
-//! controls of the tab once focus is inside it.
+//! into it; the shell calls it when it hides the tab. Tab and Shift+Tab
+//! move between the controls of the tab once focus is inside it.
 
 mod accounts;
+mod appearance;
 mod category;
 #[cfg(debug_assertions)]
 mod debug_start;
@@ -27,14 +27,14 @@ mod test_catalog;
 
 use std::rc::Rc;
 
-use gpui::{div, prelude::*, Context, FocusHandle, KeyDownEvent, Render, Window};
+use gpui::{div, prelude::*, Context, FocusHandle, KeyDownEvent, Render, WeakEntity, Window};
 use openrecord_domain::platform::{PlatformInfo, PLATFORMS};
 
 pub use category::SettingsCategory;
 
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
-use super::display;
+use super::Shell;
 use crate::components::OnChange;
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
@@ -43,6 +43,8 @@ use crate::tokens::{px, spacing};
 #[derive(Debug)]
 pub struct SettingsView {
     category: SettingsCategory,
+    /// The shell, which owns the appearance settings.
+    shell: WeakEntity<Shell>,
     /// Focus of the category rail, a tab stop.
     rail_focus: FocusHandle,
     /// The platform catalog the pages offer.
@@ -64,12 +66,13 @@ pub struct SettingsView {
 
 impl SettingsView {
     /// A Settings view on its first category that redraws when the
-    /// appearance changes.
-    pub fn new(cx: &mut Context<'_, Self>) -> Self {
+    /// appearance changes. It edits the appearance through `shell`.
+    pub fn new(shell: WeakEntity<Shell>, cx: &mut Context<'_, Self>) -> Self {
         cx.observe_global::<Appearance>(|_, cx| cx.notify())
             .detach();
         let view = Self {
             category: SettingsCategory::default(),
+            shell,
             rail_focus: cx.focus_handle().tab_stop(true),
             catalog: PLATFORMS,
             destinations: DestinationsPage::default(),
@@ -131,11 +134,12 @@ impl Render for SettingsView {
         let page = match self.category {
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
+            SettingsCategory::Appearance => self.render_appearance(&palette, cx),
             category => info_pages::render(
                 category,
                 info_pages::StorageNotes {
                     destinations: destinations::current_persistence_note(cx),
-                    appearance: display::saving_note(display::preferences_persistence(cx)),
+                    appearance: appearance::saving_note(appearance::preferences_persistence(cx)),
                 },
                 &palette,
             )

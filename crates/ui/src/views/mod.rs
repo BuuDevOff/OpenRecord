@@ -1,10 +1,10 @@
 //! Views: the shell and one module per tab.
 
-mod display;
 mod marketplace;
 mod production;
 mod settings;
 mod shell;
+mod title_bar;
 
 pub use production::ProductionView;
 pub use settings::SettingsView;

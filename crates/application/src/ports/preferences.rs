@@ -1,8 +1,8 @@
 //! The user's preferences that outlive a session (`TASK.md` 3.4, 11.7e).
 //!
-//! Only the window's appearance for now: what the Display tab edits. The
-//! types are plain data, so that the storage adapter can validate and
-//! version them without knowing the UI's theme types.
+//! Only the window's appearance for now: what the Appearance page of
+//! Settings edits. The types are plain data, so that the storage adapter
+//! can validate and version them without knowing the UI's theme types.
 
 use crate::errors::ApplicationError;
 

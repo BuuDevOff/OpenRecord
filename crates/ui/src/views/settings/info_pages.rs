@@ -20,104 +20,83 @@ struct InfoPage {
 
 /// The editing keys of text fields, as `components/text_input/keys.rs`
 /// maps them on Windows and Linux.
-const TEXT_KEYS: &str = "Text fields: Left and Right move by character, and by word with \
-     Ctrl; Shift extends the selection; Home and End go to the ends; Backspace and Delete \
-     erase a character, or a word with Ctrl; Ctrl+A, Ctrl+C, Ctrl+X and Ctrl+V select all, \
-     copy, cut and paste; Enter confirms and Escape cancels.";
+const TEXT_KEYS: &str = "Text fields: Ctrl+arrows move by word; Ctrl+A, C, X and V select, copy, \
+     cut and paste; Enter confirms, Escape cancels.";
 /// The same on macOS.
-const TEXT_KEYS_MAC: &str = "Text fields: Left and Right move by character, by word with \
-     Option and to the ends with Command; Shift extends the selection; Delete erases a \
-     character, a word with Option, or to the start with Command; Command+A, Command+C, \
-     Command+X and Command+V select all, copy, cut and paste; Return confirms and Escape \
-     cancels.";
+const TEXT_KEYS_MAC: &str = "Text fields: Option+arrows move by word; Command+A, C, X and V \
+     select, copy, cut and paste; Return confirms, Escape cancels.";
+/// The slider keys, as `components/slider.rs` maps them.
+const SLIDER_KEYS: &str =
+    "Sliders: arrows move by 1 %, Page Up and Page Down by 10 %, Home and End to the ends.";
+/// The keys of the Settings tab.
+const SETTINGS_KEYS: &str =
+    "Settings: Up and Down change page in the list; Tab and Shift+Tab move between controls.";
 
 /// The page of `category`, if it is one of the informational pages.
 fn info(category: SettingsCategory) -> Option<InfoPage> {
     let page = match category {
-        SettingsCategory::Accounts | SettingsCategory::Destinations => return None,
+        SettingsCategory::Accounts
+        | SettingsCategory::Destinations
+        | SettingsCategory::Appearance => return None,
         SettingsCategory::General => InfoPage {
             now: &[
-                "Open Record is available in English only for now.",
-                "Theme, window opacity, blur, ambient light and glow are in the Display tab.",
+                "English only for now.",
+                "Theme and glass are under Appearance.",
             ],
-            later: &["Language and startup behaviour."],
+            later: &["Language and startup."],
         },
         SettingsCategory::Output => InfoPage {
-            now: &["Encoder, bitrate and keyframe settings cannot be changed from the app yet."],
-            later: &[
-                "Video and audio encoders, rate control, bitrate and keyframe interval, once \
-                 the app drives the encoding pipeline.",
-            ],
+            now: &["Encoder settings are not in the app yet."],
+            later: &["Encoders, rate control, bitrate and keyframes."],
         },
         SettingsCategory::Recording => InfoPage {
-            now: &[
-                "The app cannot record yet: the recording pipeline is not connected to \
-                    the interface.",
-            ],
-            later: &["Containers, file names, folders and splitting of long recordings."],
+            now: &["Recording from the app is not available yet."],
+            later: &["Containers, file names, folders and splitting."],
         },
         SettingsCategory::Recovery => InfoPage {
-            now: &["There are no recovery options yet."],
-            later: &["Replay buffer, disk space reserve and the recovery journal."],
+            now: &["No recovery options yet."],
+            later: &["Replay buffer, disk reserve and recovery journal."],
         },
         SettingsCategory::Video => InfoPage {
-            now: &["The interface is not connected to video capture yet."],
+            now: &["Video settings are not in the app yet."],
             later: &["Canvases, resolutions, frame rates and colour."],
         },
         SettingsCategory::Audio => InfoPage {
-            now: &["Open Record does not capture or mix audio yet."],
-            later: &["Devices, tracks, routing and monitoring arrive with the audio engine."],
+            now: &["No audio capture or mixing yet."],
+            later: &["Devices, tracks, routing and monitoring."],
         },
         SettingsCategory::Hotkeys => InfoPage {
             now: if cfg!(target_os = "macos") {
                 &[
-                    "Production: Command+Shift+C shows or hides the chat, Command+Shift+P the \
-                     performance panel, and Command+Shift+M collapses or expands the mixer; \
-                     Escape closes an open panel.",
+                    "Production: Command+Shift+C chat, Command+Shift+P performance, \
+                     Command+Shift+M mixer; Escape closes a panel.",
                     TEXT_KEYS_MAC,
-                    "Stream key fields never copy or cut their value.",
-                    "Sliders in the Display tab, once clicked: Left and Down lower the value \
-                     by 5 %, Right and Up raise it; Page Up and Page Down move by 20 %; Home \
-                     and End go to 0 and 100 %.",
-                    "Settings categories, once the list has focus: Up and Down move between \
-                     categories; Home and End go to the first and the last.",
-                    "Once a control of the Settings tab has focus, Tab and Shift+Tab move \
-                     between its controls.",
+                    "Stream keys are never copied or cut.",
+                    SLIDER_KEYS,
+                    SETTINGS_KEYS,
                 ]
             } else {
                 &[
-                    "Production: Ctrl+Shift+C shows or hides the chat, Ctrl+Shift+P the \
-                     performance panel, and Ctrl+Shift+M collapses or expands the mixer; \
-                     Escape closes an open panel.",
+                    "Production: Ctrl+Shift+C chat, Ctrl+Shift+P performance, Ctrl+Shift+M \
+                     mixer; Escape closes a panel.",
                     TEXT_KEYS,
-                    "Stream key fields never copy or cut their value.",
-                    "Sliders in the Display tab, once clicked: Left and Down lower the value \
-                     by 5 %, Right and Up raise it; Page Up and Page Down move by 20 %; Home \
-                     and End go to 0 and 100 %.",
-                    "Settings categories, once the list has focus: Up and Down move between \
-                     categories; Home and End go to the first and the last.",
-                    "Once a control of the Settings tab has focus, Tab and Shift+Tab move \
-                     between its controls.",
+                    "Stream keys are never copied or cut.",
+                    SLIDER_KEYS,
+                    SETTINGS_KEYS,
                 ]
             },
-            later: &["Global hotkeys, and changing any shortcut."],
+            later: &["Global hotkeys and custom shortcuts."],
         },
         SettingsCategory::Advanced => InfoPage {
-            now: &[
-                "Logs are written to standard output. The RUST_LOG environment variable sets \
-                 their level; without it, Open Record logs at info level, and its own \
-                 modules at debug level.",
-            ],
-            later: &["Thread, GPU and diagnostics settings."],
+            now: &["Logs go to standard output; RUST_LOG sets their level."],
+            later: &["Threads, GPU and diagnostics."],
         },
         SettingsCategory::Privacy => InfoPage {
             now: &[
-                "This build collects no telemetry, and Open Record's own code opens no \
-                 network connection.",
-                "Stream keys stay hidden until you press Show, and are never copied to the \
-                 clipboard.",
+                "Collects no telemetry and opens no network connection of its own.",
+                "Stream keys stay hidden until you press Show and are never copied.",
             ],
-            later: &["Opt-in crash reports, and how long data is kept."],
+            later: &["Opt-in crash reports and data retention."],
         },
         SettingsCategory::Updates => InfoPage {
             now: &["This build does not check for updates."],
@@ -126,14 +105,13 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
     };
     Some(page)
 }
-
 /// What the pages say about where data is kept, following the adapters
 /// the composition root wired.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct StorageNotes {
     /// Where destinations and stream keys are kept (Privacy page).
     pub destinations: &'static str,
-    /// What happens to the display settings (General page).
+    /// What happens to the appearance settings (General page).
     pub appearance: &'static str,
 }
 
@@ -174,7 +152,9 @@ mod tests {
         for category in SettingsCategory::ALL {
             let has_own_view = matches!(
                 category,
-                SettingsCategory::Accounts | SettingsCategory::Destinations
+                SettingsCategory::Accounts
+                    | SettingsCategory::Destinations
+                    | SettingsCategory::Appearance
             );
             match info(category) {
                 None => assert!(has_own_view, "{category:?} has no page"),
@@ -193,7 +173,7 @@ mod tests {
     #[test]
     fn the_general_and_privacy_pages_say_where_data_is_kept() {
         use crate::services::Persistence;
-        use crate::views::display::saving_note;
+        use crate::views::settings::appearance::saving_note;
         use crate::views::settings::destinations::persistence_note;
 
         for persistence in [Persistence::Memory, Persistence::Saved] {
@@ -219,16 +199,13 @@ mod tests {
         }
         assert!(persistence_note(Persistence::Memory).contains("lost when Open Record closes"));
         assert!(!persistence_note(Persistence::Saved).contains("lost"));
-        assert!(saving_note(Persistence::Memory).contains("return to their defaults"));
+        assert!(saving_note(Persistence::Memory).contains("reset when Open Record closes"));
         assert!(saving_note(Persistence::Saved).contains("saved"));
     }
 
     #[test]
     fn the_audio_page_promises_no_controls_yet() {
         let audio = info(SettingsCategory::Audio).unwrap();
-        assert_eq!(
-            audio.later,
-            ["Devices, tracks, routing and monitoring arrive with the audio engine."]
-        );
+        assert_eq!(audio.later, ["Devices, tracks, routing and monitoring."]);
     }
 }

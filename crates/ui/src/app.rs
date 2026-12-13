@@ -1,12 +1,19 @@
 //! Application entry point: opens the main window.
 
-use gpui::{prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions};
+use gpui::{
+    point, prelude::*, px, size, App, Bounds, TitlebarOptions, WindowBounds, WindowOptions,
+};
 use gpui_platform::application;
 
 use crate::assets::Assets;
 use crate::services::UiServices;
 use crate::theme::ThemeSettings;
 use crate::views::Shell;
+
+/// The smallest window the layout is drawn for, in logical pixels.
+const MIN_WIDTH: f32 = 960.0;
+/// The smallest window height.
+const MIN_HEIGHT: f32 = 600.0;
 
 /// Run the Open Record GPUI event loop until the main window closes.
 ///
@@ -27,11 +34,15 @@ pub fn run(services: UiServices) {
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
+            // The app draws its own title bar (`views/title_bar.rs`); the
+            // title still names the window in the taskbar and switchers.
             titlebar: Some(TitlebarOptions {
                 title: Some("Open Record".into()),
-                appears_transparent: false,
-                ..Default::default()
+                appears_transparent: true,
+                // Centres the macOS traffic lights in the bar.
+                traffic_light_position: Some(point(px(14.0), px(15.0))),
             }),
+            window_min_size: Some(size(px(MIN_WIDTH), px(MIN_HEIGHT))),
             window_background: settings.background_appearance(),
             ..Default::default()
         };
@@ -41,8 +52,7 @@ pub fn run(services: UiServices) {
                 let mut shell = Shell::new(settings, cx);
                 if let Some(error) = load_error {
                     shell.report_preferences_error(format!(
-                        "Open Record could not read your saved display settings, so it \
-                         uses the defaults: {error}."
+                        "Could not read the saved appearance, so defaults are used: {error}."
                     ));
                 }
                 shell

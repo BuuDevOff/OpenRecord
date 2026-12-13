@@ -1,0 +1,440 @@
+//! The Appearance page of the Settings tab: theme and glass, applied live
+//! (TASK.md 11.2, 11.8). The shell owns the settings; the page reads them
+//! from the [`Appearance`] global and edits them through the shell.
+
+use gpui::{
+    div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App, BoxShadow, Context, Div,
+    ElementId, FontWeight, Role, SharedString, Stateful, Toggled,
+};
+
+use super::page::{column, error_note, page_header};
+use super::{SettingsCategory, SettingsView};
+use crate::components::{
+    glass_panel, rim, section_header, segmented, sheen, slider, toggle, OnChange,
+};
+use crate::services::{Persistence, UiServices};
+use crate::theme::{Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings};
+use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
+use crate::views::Shell;
+
+/// Corner radius of a switch: half its height.
+const SWITCH_RADIUS: f32 = 11.0;
+/// Narrowest the label column of a row gets before the control wraps
+/// under it.
+const LABEL_MIN: f32 = 180.0;
+/// Narrowest a slider or a segmented control gets.
+const CONTROL_MIN: f32 = 240.0;
+/// Widest a slider or a segmented control gets.
+const CONTROL_MAX: f32 = 420.0;
+
+/// Where the composition root keeps the appearance settings.
+pub(super) fn preferences_persistence(cx: &App) -> Persistence {
+    cx.try_global::<UiServices>()
+        .map_or(Persistence::Memory, |services| {
+            services.preferences_persistence
+        })
+}
+
+/// What happens to a change, said under the page title and on the
+/// General page.
+pub(super) fn saving_note(persistence: Persistence) -> &'static str {
+    match persistence {
+        Persistence::Saved => "Changes apply live and are saved.",
+        Persistence::Memory => "Changes apply live and reset when Open Record closes.",
+    }
+}
+
+/// A slider of the page: its focus name, label, caption and the setting
+/// it edits.
+struct SliderRow {
+    id: &'static str,
+    title: &'static str,
+    caption: &'static str,
+    get: fn(&ThemeSettings) -> Percent,
+    set: fn(&mut ThemeSettings, Percent),
+}
+
+/// The sliders, in page order.
+const SLIDERS: [SliderRow; 4] = [
+    SliderRow {
+        id: "opacity",
+        title: "Window opacity",
+        caption: "How much of the desktop shows through.",
+        get: |settings| settings.window_opacity,
+        set: |settings, value| settings.window_opacity = value,
+    },
+    SliderRow {
+        id: "blur",
+        title: "Background blur",
+        caption: "Blurs what is behind the window.",
+        get: |settings| settings.blur,
+        set: |settings, value| settings.blur = value,
+    },
+    SliderRow {
+        id: "light",
+        title: "Ambient light",
+        caption: "Coloured light and edge reflections.",
+        get: |settings| settings.light,
+        set: |settings, value| settings.light = value,
+    },
+    SliderRow {
+        id: "glow",
+        title: "Glow",
+        caption: "Halo around active controls.",
+        get: |settings| settings.glow,
+        set: |settings, value| settings.glow = value,
+    },
+];
+
+/// A switch of the page: its focus name, label, caption and the setting
+/// it flips.
+struct SwitchRow {
+    id: &'static str,
+    title: &'static str,
+    caption: &'static str,
+    get: fn(&ThemeSettings) -> bool,
+    flip: fn(&mut ThemeSettings),
+}
+
+/// The switches, in page order.
+const SWITCHES: [SwitchRow; 2] = [
+    SwitchRow {
+        id: "opaque",
+        title: "Opaque mode",
+        caption: "Solid surfaces instead of glass.",
+        get: |settings| settings.opaque,
+        flip: |settings| settings.opaque = !settings.opaque,
+    },
+    SwitchRow {
+        id: "opaque-canvases",
+        title: "Opaque canvases",
+        caption: "Previews never show the desktop.",
+        get: |settings| settings.opaque_canvases,
+        flip: |settings| settings.opaque_canvases = !settings.opaque_canvases,
+    },
+];
+
+impl SettingsView {
+    /// The Appearance page.
+    pub(super) fn render_appearance(
+        &mut self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> AnyElement {
+        let settings = cx.global::<Appearance>().settings;
+        let category = SettingsCategory::Appearance;
+        let error = self
+            .shell
+            .upgrade()
+            .and_then(|shell| shell.read(cx).preferences_error().map(str::to_owned));
+        column()
+            .child(page_header(
+                category.label(),
+                saving_note(preferences_persistence(cx)),
+                palette,
+            ))
+            .children(
+                error.map(|error| {
+                    error_note("appearance-error", SharedString::from(error), palette)
+                }),
+            )
+            .child(self.theme_section(settings, palette, cx))
+            .child(self.glass_section(settings, palette, cx))
+            .into_any_element()
+    }
+
+    /// A callback applying `apply` to the appearance settings.
+    fn edit<T: 'static>(&self, apply: impl Fn(&mut ThemeSettings, T) + 'static) -> OnChange<T> {
+        Shell::settings_callback(self.shell.clone(), apply)
+    }
+
+    /// The theme cards, side by side while they fit.
+    fn theme_section(
+        &mut self,
+        settings: ThemeSettings,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let mut cards = div().flex().flex_wrap().gap(px(spacing::M));
+        for kind in ThemeKind::ALL {
+            let focus = self.focus.get(
+                "appearance-theme",
+                u64::try_from(kind.index()).unwrap_or(u64::MAX),
+                cx,
+            );
+            let pick = self.edit(move |settings, ()| settings.theme = kind);
+            let card = self
+                .focusable(
+                    theme_card(kind, settings, palette),
+                    &focus,
+                    radius::LG,
+                    palette,
+                )
+                .role(Role::RadioButton)
+                .aria_label(kind.label())
+                .aria_toggled(if settings.theme == kind {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .on_click(move |_, window, cx| pick((), window, cx));
+            cards = cards.child(card);
+        }
+        glass_panel(palette)
+            .child(section_header("Theme", None, palette))
+            .child(cards)
+    }
+
+    /// The glass settings: sliders, the blur material and the switches.
+    fn glass_section(
+        &mut self,
+        settings: ThemeSettings,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let mut section = glass_panel(palette).child(section_header("Glass", None, palette));
+        for (index, row) in SLIDERS.iter().enumerate() {
+            let focus = self.focus.get(
+                "appearance-slider",
+                u64::try_from(index).unwrap_or(u64::MAX),
+                cx,
+            );
+            let on_change = self.edit(row.set);
+            let control = slider(row.id, (row.get)(&settings), &focus, palette, &on_change);
+            section = section.child(setting_row(row.title, row.caption, control, palette));
+            if row.id == "blur" {
+                section = section.child(self.material_row(settings, palette, cx));
+            }
+        }
+        for (index, row) in SWITCHES.iter().enumerate() {
+            section = section.child(self.switch_row(row, index, settings, palette, cx));
+        }
+        section
+    }
+
+    /// The blur material, a choice between Acrylic and Mica.
+    fn material_row(
+        &mut self,
+        settings: ThemeSettings,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let labels: Vec<SharedString> = BlurMaterial::ALL
+            .iter()
+            .map(|material| material.label().into())
+            .collect();
+        let selected = BlurMaterial::ALL
+            .iter()
+            .position(|material| *material == settings.material)
+            .unwrap_or_default();
+        let on_select: OnChange<usize> = self.edit(|settings, index: usize| {
+            if let Some(material) = BlurMaterial::ALL.get(index) {
+                settings.material = *material;
+            }
+        });
+        let focus = self.focus.get("appearance-material", 0, cx);
+        let choices = segmented("material", &labels, selected, palette, &on_select);
+        let group = self.choice_group(
+            "appearance-material",
+            choices,
+            (selected, labels.len()),
+            &focus,
+            palette,
+            on_select,
+        );
+        setting_row(
+            "Blur material",
+            "Acrylic blurs windows; Mica tints from the wallpaper.",
+            group.into_any_element(),
+            palette,
+        )
+    }
+
+    /// One switch row.
+    fn switch_row(
+        &mut self,
+        row: &SwitchRow,
+        index: usize,
+        settings: ThemeSettings,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let on = (row.get)(&settings);
+        let focus = self.focus.get(
+            "appearance-switch",
+            u64::try_from(index).unwrap_or(u64::MAX),
+            cx,
+        );
+        let flip = row.flip;
+        let on_flip = self.edit(move |settings, ()| flip(settings));
+        let switch = self
+            .focusable(
+                toggle(row.id, on, palette)
+                    .role(Role::Switch)
+                    .aria_label(row.title)
+                    .aria_toggled(if on { Toggled::True } else { Toggled::False }),
+                &focus,
+                SWITCH_RADIUS,
+                palette,
+            )
+            .on_click(move |_, window, cx| on_flip((), window, cx));
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(spacing::L))
+            .py(px(spacing::XS))
+            .child(label(row.title, row.caption, palette).flex_1().min_w_0())
+            .child(switch)
+    }
+}
+
+/// A row with a label on the left and `control` on its right, which moves
+/// under the label when the page is too narrow for both.
+fn setting_row(title: &str, caption: &str, control: AnyElement, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_x(px(spacing::L))
+        .gap_y(px(spacing::S))
+        .py(px(spacing::XS))
+        .child(label(title, caption, palette).flex_1().min_w(px(LABEL_MIN)))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(CONTROL_MIN))
+                .max_w(px(CONTROL_MAX))
+                .child(control),
+        )
+}
+
+/// The title of a setting and its one-line caption.
+fn label(title: &str, caption: &str, palette: &Palette) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(2.0))
+        .child(
+            div()
+                .font_weight(FontWeight::MEDIUM)
+                .child(title.to_owned()),
+        )
+        .child(
+            div()
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.text_faint)
+                .child(caption.to_owned()),
+        )
+}
+
+/// A clickable preview of `kind` drawn with the current glass settings.
+fn theme_card(kind: ThemeKind, current: ThemeSettings, palette: &Palette) -> Stateful<Div> {
+    let preview = ThemeSettings {
+        theme: kind,
+        ..current
+    }
+    .palette();
+    let selected = current.theme == kind;
+    let swatch =
+        div()
+            .w(px(200.0))
+            .h(px(100.0))
+            .p(px(spacing::S))
+            .rounded(px(radius::MD))
+            .bg(linear_gradient(
+                135.0,
+                linear_color_stop(with_alpha(tokens::INDIGO_600, 1.0), 0.0),
+                linear_color_stop(with_alpha(tokens::VIOLET_400, 1.0), 1.0),
+            ))
+            .child(
+                div()
+                    .relative()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(spacing::XS))
+                    .p(px(spacing::S))
+                    .rounded(px(radius::SM))
+                    .bg(preview.window)
+                    .border_1()
+                    .border_color(preview.border)
+                    .shadow(vec![rim(preview.specular)])
+                    .child(sheen(preview.sheen, radius::SM))
+                    .child(div().h(px(8.0)).w(px(90.0)).rounded_full().bg(preview.text))
+                    .child(
+                        div()
+                            .h(px(8.0))
+                            .w(px(120.0))
+                            .rounded_full()
+                            .bg(preview.text_muted),
+                    )
+                    .child(div().h(px(14.0)).w(px(60.0)).rounded(px(radius::SM)).bg(
+                        linear_gradient(
+                            180.0,
+                            linear_color_stop(preview.shared.accent_top, 0.0),
+                            linear_color_stop(preview.shared.accent_bottom, 1.0),
+                        ),
+                    )),
+            );
+    let card = div()
+        .id(ElementId::from(("theme", kind.index())))
+        .flex()
+        .flex_col()
+        .gap(px(spacing::S))
+        .p(px(spacing::S))
+        .rounded(px(radius::LG))
+        .cursor_pointer()
+        .border_2()
+        .child(swatch)
+        .child(div().font_weight(FontWeight::MEDIUM).child(kind.label()));
+    if selected {
+        card.border_color(palette.shared.accent)
+            .shadow(vec![BoxShadow::new(px(0.0), px(0.0), palette.shared.glow)
+                .blur_radius(palette.shared.glow_radius)])
+    } else {
+        let hover = palette.text_faint;
+        card.border_color(palette.border)
+            .hover(move |style| style.border_color(hover))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_row_edits_its_own_setting() {
+        for row in &SLIDERS {
+            let mut settings = ThemeSettings::default();
+            let value = Percent::new(37);
+            (row.set)(&mut settings, value);
+            assert_eq!((row.get)(&settings), value, "{}", row.id);
+            assert_ne!(
+                (row.get)(&ThemeSettings::default()),
+                value,
+                "{} starts elsewhere",
+                row.id
+            );
+        }
+        for row in &SWITCHES {
+            let mut settings = ThemeSettings::default();
+            let before = (row.get)(&settings);
+            (row.flip)(&mut settings);
+            assert_eq!((row.get)(&settings), !before, "{}", row.id);
+        }
+    }
+
+    #[test]
+    fn captions_are_one_short_sentence() {
+        let captions = SLIDERS
+            .iter()
+            .map(|row| row.caption)
+            .chain(SWITCHES.iter().map(|row| row.caption));
+        for caption in captions {
+            assert!(caption.len() <= 60, "{caption}");
+            assert!(caption.ends_with('.'), "{caption}");
+            assert_eq!(caption.matches(". ").count(), 0, "{caption}");
+        }
+    }
+}

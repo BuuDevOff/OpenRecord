@@ -1,0 +1,209 @@
+//! The title bar of the window, drawn by the app in its theme (owner
+//! request, 2026-12-13): the brand, the tabs and, on Windows, the
+//! minimize, maximize and close buttons.
+//!
+//! On Windows the bar marks its areas for the system hit test with
+//! [`WindowControlArea`]: the system then drags the window, snaps it,
+//! maximizes it on a double-click and runs the three buttons, as it does
+//! for its own caption. The buttons take no listener: GPUI hands a press
+//! to the app first, and a listener that stopped it would keep the system
+//! from acting. On macOS the system keeps its traffic lights, the bar
+//! leaves room for them and moves the window itself. On Linux the
+//! compositor keeps its own title bar for now; drawing the decorations
+//! there (with their resize edges) is not done.
+
+use std::sync::{Arc, OnceLock};
+
+use gpui::{
+    div, img, prelude::*, App, Div, FontWeight, Hsla, Image, MouseButton, Stateful, Window,
+    WindowControlArea,
+};
+
+use crate::theme::Palette;
+use crate::tokens::{self, font_size, px, radius, spacing, with_alpha};
+
+/// Height of the bar, in logical pixels.
+pub const HEIGHT: f32 = 44.0;
+/// Width of a window button, as on Windows 11.
+const BUTTON_WIDTH: f32 = 46.0;
+/// Room the macOS traffic lights take on the left.
+const TRAFFIC_LIGHTS: f32 = 78.0;
+/// Below this window width the bar shows the logo alone.
+const COMPACT_BELOW: f32 = 760.0;
+/// Size of the button glyphs.
+const GLYPH_SIZE: f32 = 10.0;
+
+/// The glyphs of the window buttons, in the Windows icon font.
+const MINIMIZE: &str = "\u{E921}";
+const MAXIMIZE: &str = "\u{E922}";
+const RESTORE: &str = "\u{E923}";
+const CLOSE: &str = "\u{E8BB}";
+
+/// Whether the bar draws the window buttons: on Windows only (see the
+/// module documentation).
+fn draws_buttons() -> bool {
+    cfg!(target_os = "windows")
+}
+
+/// The bar: the brand around `logo` on the left, `tabs` on the right
+/// before the window buttons.
+pub fn title_bar(
+    logo: &Arc<Image>,
+    tabs: impl IntoElement,
+    palette: &Palette,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let compact = window.viewport_size().width < px(COMPACT_BELOW);
+    let mut brand = div()
+        .flex()
+        .items_center()
+        .gap(px(spacing::S))
+        .child(img(Arc::clone(logo)).flex_none().size(px(22.0)));
+    if !compact {
+        brand = brand
+            .child(
+                div()
+                    .text_size(px(font_size::TITLE))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("Open Record"),
+            )
+            .child(
+                div()
+                    .px(px(6.0))
+                    .rounded(px(radius::SM))
+                    .border_1()
+                    .border_color(palette.border)
+                    .text_size(px(font_size::CAPTION))
+                    .text_color(palette.accent_text)
+                    .child("pre-alpha"),
+            );
+    }
+    let left = if cfg!(target_os = "macos") {
+        TRAFFIC_LIGHTS
+    } else {
+        spacing::L
+    };
+    let mut bar = div()
+        .id("title-bar")
+        .flex_none()
+        .h(px(HEIGHT))
+        .flex()
+        .items_center()
+        .child(
+            drag_area("title-brand")
+                .h_full()
+                .pl(px(left))
+                .pr(px(spacing::XL))
+                .flex()
+                .items_center()
+                .child(brand),
+        )
+        .child(drag_area("title-space").flex_1().h_full())
+        .child(div().flex_none().h_full().flex().items_end().child(tabs));
+    if draws_buttons() {
+        bar = bar
+            .child(drag_area("title-gap").w(px(spacing::M)).h_full())
+            .child(window_buttons(palette, window, cx));
+    } else {
+        bar = bar.child(div().w(px(spacing::L)));
+    }
+    bar
+}
+
+/// An empty area of the bar that moves the window.
+fn drag_area(id: &'static str) -> Stateful<Div> {
+    let area = div().id(id).window_control_area(WindowControlArea::Drag);
+    if !cfg!(target_os = "macos") {
+        return area;
+    }
+    area.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count >= 2 {
+            window.titlebar_double_click();
+        } else {
+            window.start_window_move();
+        }
+    })
+}
+
+/// Minimize, maximize or restore, and close, flush with the top right
+/// corner so that a pointer thrown there lands on Close.
+fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
+    let font = icon_font(cx);
+    let maximize = if window.is_maximized() {
+        RESTORE
+    } else {
+        MAXIMIZE
+    };
+    let close_hover = with_alpha(tokens::CLOSE_RED, 1.0);
+    let white = with_alpha(tokens::WHITE, 1.0);
+    div()
+        .flex_none()
+        .h_full()
+        .flex()
+        .child(window_button(
+            ("minimize", WindowControlArea::Min),
+            MINIMIZE,
+            font,
+            (palette.raised, palette.text),
+            palette,
+        ))
+        .child(window_button(
+            ("maximize", WindowControlArea::Max),
+            maximize,
+            font,
+            (palette.raised, palette.text),
+            palette,
+        ))
+        .child(window_button(
+            ("close", WindowControlArea::Close),
+            CLOSE,
+            font,
+            (close_hover, white),
+            palette,
+        ))
+}
+
+/// One window button: `glyph` in the icon font, `hover` its background
+/// and glyph colours under the pointer.
+fn window_button(
+    (id, area): (&'static str, WindowControlArea),
+    glyph: &'static str,
+    font: &'static str,
+    (hover_bg, hover_text): (Hsla, Hsla),
+    palette: &Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .window_control_area(area)
+        .occlude()
+        .w(px(BUTTON_WIDTH))
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .font_family(font)
+        .text_size(px(GLYPH_SIZE))
+        .text_color(palette.text_muted)
+        .hover(move |style| style.bg(hover_bg).text_color(hover_text))
+        .child(glyph)
+}
+
+/// The system font holding the window button glyphs: Segoe Fluent Icons
+/// on Windows 11, Segoe MDL2 Assets on Windows 10.
+fn icon_font(cx: &App) -> &'static str {
+    static FONT: OnceLock<&'static str> = OnceLock::new();
+    FONT.get_or_init(|| {
+        let fluent = "Segoe Fluent Icons";
+        if cx
+            .text_system()
+            .all_font_names()
+            .iter()
+            .any(|name| name == fluent)
+        {
+            fluent
+        } else {
+            "Segoe MDL2 Assets"
+        }
+    })
+}

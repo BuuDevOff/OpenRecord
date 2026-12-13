@@ -1,4 +1,4 @@
-//! Root view: brand header, tab bar and the active tab.
+//! Root view: the title bar with the tabs, and the active tab.
 
 use std::fmt;
 use std::rc::Rc;
@@ -6,17 +6,18 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, img, prelude::*, App, BoxShadow, Context, Div, Entity, FocusHandle, FontWeight, Hsla,
-    Image, ImageFormat, Render, SharedString, Task, Window, WindowBackgroundAppearance,
+    div, prelude::*, App, BoxShadow, Context, Div, Entity, Hsla, Image, ImageFormat, Render,
+    SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
 };
 
 use super::production::ProductionEvent;
 use super::settings::SettingsCategory;
-use super::{display, marketplace, ProductionView, SettingsView};
+use super::title_bar::title_bar;
+use super::{marketplace, ProductionView, SettingsView};
 use crate::components::{tab_bar, OnChange};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
-use crate::tokens::{font_size, px, radius, spacing};
+use crate::tokens::{font_size, px, spacing};
 
 const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
 
@@ -24,36 +25,37 @@ const LOGO_PNG: &[u8] = include_bytes!("../../assets/logo-96.png");
 /// that dragging a slider writes the file once, not at every step.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 
-/// Top-level tabs (TASK.md 11.1).
+/// Top-level tabs (TASK.md 11.1). The appearance settings, once a tab of
+/// their own, are a page of Settings (owner request, 2026-12-13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     /// The production workspace.
     Production,
-    /// Advanced configuration.
+    /// Configuration, appearance included.
     Settings,
-    /// Themes and appearance.
-    Display,
     /// Plugins.
     Marketplace,
 }
 
 impl Tab {
     /// Every tab, in display order.
-    pub const ALL: [Self; 4] = [
-        Self::Production,
-        Self::Settings,
-        Self::Display,
-        Self::Marketplace,
-    ];
+    pub const ALL: [Self; 3] = [Self::Production, Self::Settings, Self::Marketplace];
 
     /// User-facing name.
     pub fn label(self) -> &'static str {
         match self {
             Self::Production => "Production",
             Self::Settings => "Settings",
-            Self::Display => "Display",
             Self::Marketplace => "Marketplace",
         }
+    }
+
+    /// Position in [`Tab::ALL`].
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|tab| *tab == self)
+            .unwrap_or_default()
     }
 }
 
@@ -61,10 +63,6 @@ impl Tab {
 pub struct Shell {
     settings: ThemeSettings,
     tab: Tab,
-    pub(super) opacity_focus: FocusHandle,
-    pub(super) glow_focus: FocusHandle,
-    pub(super) blur_focus: FocusHandle,
-    pub(super) light_focus: FocusHandle,
     logo: Arc<Image>,
     production: Entity<ProductionView>,
     settings_view: Entity<SettingsView>,
@@ -74,7 +72,7 @@ pub struct Shell {
     saved_edits: u64,
     /// The delayed save of the latest change; a new change replaces it.
     save_task: Option<Task<()>>,
-    /// Why the settings could not be read or saved, for the Display tab.
+    /// Why the settings could not be read or saved, for the Appearance page.
     preferences_error: Option<String>,
 }
 
@@ -122,15 +120,12 @@ impl Shell {
             async {}
         })
         .detach();
+        let shell = cx.weak_entity();
         Self {
             production,
-            settings_view: cx.new(SettingsView::new),
+            settings_view: cx.new(|cx| SettingsView::new(shell, cx)),
             settings,
             tab,
-            opacity_focus: cx.focus_handle(),
-            glow_focus: cx.focus_handle(),
-            blur_focus: cx.focus_handle(),
-            light_focus: cx.focus_handle(),
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
             edits: 0,
             saved_edits: 0,
@@ -150,7 +145,7 @@ impl Shell {
         self.preferences_error.as_deref()
     }
 
-    /// Show `message` in the Display tab until the next successful save.
+    /// Show `message` on the Appearance page until the next successful save.
     pub(crate) fn report_preferences_error(&mut self, message: String) {
         self.preferences_error = Some(message);
     }
@@ -197,9 +192,8 @@ impl Shell {
                         shell.preferences_error = None;
                     }
                     Err(error) => {
-                        shell.preferences_error = Some(format!(
-                            "Open Record could not save your display settings: {error}."
-                        ));
+                        shell.preferences_error =
+                            Some(format!("Could not save the appearance settings: {error}."));
                     }
                 }
                 cx.notify();
@@ -252,12 +246,12 @@ impl Shell {
         cx.notify();
     }
 
-    /// A component callback that applies `apply` to this shell's settings.
+    /// A component callback that applies `apply` to the settings of the
+    /// shell `this`.
     pub(super) fn settings_callback<T: 'static>(
-        cx: &mut Context<'_, Self>,
+        this: WeakEntity<Self>,
         apply: impl Fn(&mut ThemeSettings, T) + 'static,
     ) -> OnChange<T> {
-        let this = cx.entity().downgrade();
         let apply = Rc::new(apply);
         Rc::new(move |value: T, window: &mut Window, cx: &mut App| {
             let apply = Rc::clone(&apply);
@@ -270,13 +264,9 @@ impl Shell {
 }
 
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let palette = self.settings.palette();
         let labels: Vec<SharedString> = Tab::ALL.iter().map(|tab| tab.label().into()).collect();
-        let active = Tab::ALL
-            .iter()
-            .position(|tab| *tab == self.tab)
-            .unwrap_or_default();
         let this = cx.entity().downgrade();
         let on_tab: OnChange<usize> = Rc::new(move |index, _window, cx| {
             let _ = this.update(cx, |shell, cx| shell.select_tab(Tab::ALL[index], cx));
@@ -285,41 +275,9 @@ impl Render for Shell {
         let content = match self.tab {
             Tab::Production => self.production.clone().into_any_element(),
             Tab::Settings => self.settings_view.clone().into_any_element(),
-            Tab::Display => display::render(self, &palette, cx),
             Tab::Marketplace => marketplace::render(&palette),
         };
-
-        let header = div()
-            .flex()
-            .items_center()
-            .gap(px(spacing::L))
-            .px(px(spacing::L))
-            .pt(px(spacing::S))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(spacing::S))
-                    .child(img(Arc::clone(&self.logo)).size(px(26.0)))
-                    .child(
-                        div()
-                            .text_size(px(font_size::TITLE))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Open Record"),
-                    )
-                    .child(
-                        div()
-                            .px(px(6.0))
-                            .rounded(px(radius::SM))
-                            .border_1()
-                            .border_color(palette.border)
-                            .text_size(px(font_size::CAPTION))
-                            .text_color(palette.accent_text)
-                            .child("pre-alpha"),
-                    ),
-            )
-            .child(div().flex_1())
-            .child(tab_bar(&labels, active, &palette, &on_tab));
+        let tabs = tab_bar(&labels, self.tab.index(), &palette, &on_tab);
 
         let [violet, indigo] = palette.lights;
         div()
@@ -345,19 +303,21 @@ impl Render for Shell {
                     .bottom(px(-220.0))
                     .right(px(-180.0)),
             )
-            .child(header)
+            .child(title_bar(&self.logo, tabs, &palette, window, cx))
             .child(
                 div()
                     .flex_1()
+                    .min_h_0()
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .p(px(spacing::L))
+                    .px(px(spacing::L))
+                    .pb(px(spacing::L))
+                    .pt(px(spacing::S))
                     .child(content),
             )
     }
 }
-
 /// A soft coloured light: the blurred shadow of an ellipse that draws
 /// nothing itself. The caller positions it.
 fn light(color: Hsla, width: f32, height: f32, blur: f32) -> Div {

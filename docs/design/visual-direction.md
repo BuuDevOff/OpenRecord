@@ -23,7 +23,7 @@ it must follow it or record why it cannot.
   a brand color; it stays a functional signal only (errors, audio
   clipping).
 
-## User settings (Display tab)
+## User settings (Settings, Appearance page)
 
 | Setting | Range | Applies to |
 |---|---|---|

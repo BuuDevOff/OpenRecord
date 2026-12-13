@@ -24,7 +24,7 @@
 //!     form and validates it once, as a press of Save would, without
 //!     saving.
 //! - `OPENRECORD_UI_THEME`: a comma-separated list of `dark` or `light`,
-//!   and `opaque`, applied through the shell as the Display tab does.
+//!   and `opaque`, applied through the shell as the Appearance page does.
 //! - `OPENRECORD_UI_FOCUS`: what has keyboard focus once the page is
 //!   drawn: `rail`, `search`, `channel`, `url`, `key`, or `<kind>/<n>`
 //!   naming a control of the pages by its focus handle, such as
