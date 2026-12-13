@@ -1,0 +1,539 @@
+//! Validate a repaired copy, and discard a recording after a passing
+//! validation (ADR-0025).
+//!
+//! A copy passes when it is whole (it ends right after its last complete
+//! fragment), its length is a fragment boundary of the recording, it holds
+//! the same fragments, samples and durations per track as the recording
+//! up to that boundary, and it equals the recording's first bytes byte for
+//! byte. A recording kept as it is ("in place") passes when it is whole
+//! and holds what its scan found. Either is refused when the recording or
+//! its journal no longer has the length and modification time its scan
+//! saw.
+//!
+//! A passing validation is recorded in memory with the lengths and
+//! modification times of the recording, its journal and the checked file.
+//! A discard is allowed only from such a record, made by the same
+//! [`FileRecovery`](crate::FileRecovery) in this process, while all three
+//! are unchanged and neither the recording nor its journal changed
+//! recently. It removes the journal first, then the recording (only the
+//! journal in place), and keeps the checked file.
+
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use openrecord_application::cancellation::CancellationToken;
+use openrecord_application::ports::recovery::{
+    display_name, Content, Discarded, FileFingerprint, RecoveryError, SessionScan, StopReason,
+    Validation, ValidationMismatch,
+};
+
+use crate::journal::{journal_path_for, sync_parent};
+use crate::naming::output_of;
+use crate::repair::{cancelled, split_media, CHUNK};
+use crate::scanner::is_recent;
+use crate::walk::{walk, Keep, Stop, Walk, WalkLimits, WalkOutcome};
+
+/// A passing validation, as recorded for a later discard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Validated {
+    output: PathBuf,
+    in_place: bool,
+    media: FileFingerprint,
+    /// `None`: the recording had no journal.
+    journal: Option<FileFingerprint>,
+    checked: FileFingerprint,
+}
+
+/// Passing validations by recording.
+#[derive(Debug, Default)]
+pub(crate) struct Registry {
+    validated: Mutex<HashMap<PathBuf, Validated>>,
+}
+
+impl Registry {
+    fn with<T>(&self, work: impl FnOnce(&mut HashMap<PathBuf, Validated>) -> T) -> T {
+        // A panic while holding the lock leaves a map that is still
+        // consistent: every change is a single insert or remove.
+        work(
+            &mut self
+                .validated
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        )
+    }
+}
+
+fn fingerprint(file: &File) -> io::Result<FileFingerprint> {
+    let metadata = file.metadata()?;
+    Ok(FileFingerprint {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+    })
+}
+
+/// The fingerprint of the file at `path`, `None` when it does not exist.
+fn fingerprint_at(path: &Path) -> Result<Option<FileFingerprint>, RecoveryError> {
+    match File::open(path) {
+        Ok(file) => fingerprint(&file)
+            .map(Some)
+            .map_err(|error| RecoveryError::io(path, &error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(RecoveryError::io(path, &error)),
+    }
+}
+
+fn stop_reason(stop: &Stop) -> StopReason {
+    match stop {
+        Stop::EndOfFile => StopReason::EndOfFile,
+        Stop::Cut { .. } => StopReason::Cut,
+        Stop::Damaged { fragment, defect } => StopReason::Damaged {
+            fragment: *fragment,
+            defect: *defect,
+        },
+        Stop::Unwritten => StopReason::Unwritten,
+    }
+}
+
+/// Whether `a` and `b` name the same directory.
+fn same_directory(a: &Path, b: &Path) -> bool {
+    a == b || matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
+}
+
+/// What differs between what was expected and what was found.
+fn compare(expected: &Content, found: &Content) -> Vec<ValidationMismatch> {
+    let mut mismatches = Vec::new();
+    if expected.bytes != found.bytes {
+        mismatches.push(ValidationMismatch::Length {
+            expected: expected.bytes,
+            found: found.bytes,
+        });
+    }
+    if expected.fragments != found.fragments {
+        mismatches.push(ValidationMismatch::Fragments {
+            expected: expected.fragments,
+            found: found.fragments,
+        });
+    }
+    let same_tracks = expected.tracks.len() == found.tracks.len()
+        && expected.tracks.iter().zip(&found.tracks).all(|(a, b)| {
+            (a.track_id, a.kind, a.codec.as_str()) == (b.track_id, b.kind, b.codec.as_str())
+        });
+    if !same_tracks {
+        mismatches.push(ValidationMismatch::Tracks);
+        return mismatches;
+    }
+    for (expected, found) in expected.tracks.iter().zip(&found.tracks) {
+        if expected.samples != found.samples {
+            mismatches.push(ValidationMismatch::TrackSamples {
+                track_id: expected.track_id,
+                expected: expected.samples,
+                found: found.samples,
+            });
+        }
+        if expected.duration != found.duration {
+            mismatches.push(ValidationMismatch::TrackDuration {
+                track_id: expected.track_id,
+                expected: expected.duration,
+                found: found.duration,
+            });
+        }
+    }
+    mismatches
+}
+
+/// The offset of the first byte where the first `len` bytes of `a` and
+/// `b` differ, or where one of them ends early.
+fn first_difference(
+    a: (&mut File, &Path),
+    b: (&mut File, &Path),
+    len: u64,
+    cancel: &CancellationToken,
+) -> Result<Option<u64>, RecoveryError> {
+    let (a, a_path) = a;
+    let (b, b_path) = b;
+    for (file, path) in [(&mut *a, a_path), (&mut *b, b_path)] {
+        file.seek(SeekFrom::Start(0))
+            .map_err(|error| RecoveryError::io(path, &error))?;
+    }
+    let mut a_buffer = vec![0_u8; CHUNK];
+    let mut b_buffer = vec![0_u8; CHUNK];
+    let mut at = 0_u64;
+    while at < len {
+        cancelled(cancel)?;
+        let chunk = usize::try_from(len - at).map_or(CHUNK, |left| left.min(CHUNK));
+        let a_read =
+            read_up_to(a, &mut a_buffer[..chunk]).map_err(|e| RecoveryError::io(a_path, &e))?;
+        let b_read =
+            read_up_to(b, &mut b_buffer[..chunk]).map_err(|e| RecoveryError::io(b_path, &e))?;
+        let common = a_read.min(b_read);
+        if let Some(index) = a_buffer[..common]
+            .iter()
+            .zip(&b_buffer[..common])
+            .position(|(x, y)| x != y)
+        {
+            return Ok(Some(at + index as u64));
+        }
+        if common < chunk {
+            return Ok(Some(at + common as u64));
+        }
+        at += chunk as u64;
+    }
+    Ok(None)
+}
+
+/// Fill `buffer` as far as the file goes; the count read.
+fn read_up_to(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match file.read(&mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
+
+/// Open `path` read only and walk it, keeping the boundaries at `keep`.
+fn open_and_walk(
+    path: &Path,
+    limits: &WalkLimits,
+    keep: &[u64],
+) -> Result<(File, FileFingerprint, WalkOutcome), RecoveryError> {
+    let mut file = File::open(path).map_err(|error| RecoveryError::io(path, &error))?;
+    let fingerprint = fingerprint(&file).map_err(|error| RecoveryError::io(path, &error))?;
+    let outcome = walk(&mut file, fingerprint.len, limits, Keep::At(keep))
+        .map_err(|error| RecoveryError::io(path, &error))?;
+    Ok((file, fingerprint, outcome))
+}
+
+/// Whether a walk covers the whole file and ends right after its last
+/// fragment, without an index.
+fn ends_with_a_fragment(walk: &Walk) -> bool {
+    walk.stop == Stop::EndOfFile && !walk.has_index && walk.last().end == walk.len
+}
+
+/// Check `checked`, a repaired copy of `session` or the recording itself.
+/// Refused when the recording or its journal changed since the scan of
+/// `session`. A passing validation is recorded in `registry`; any other,
+/// and a refusal for such a change, replaces an earlier one of the same
+/// recording.
+pub(crate) fn validate(
+    limits: &WalkLimits,
+    registry: &Registry,
+    session: &SessionScan,
+    checked: &Path,
+    cancel: &CancellationToken,
+) -> Result<Validation, RecoveryError> {
+    let name = session.media_name();
+    if !session.status.is_repairable() {
+        return Err(RecoveryError::NotRepairable {
+            name,
+            status: session.status,
+        });
+    }
+    let (directory, media_name) = split_media(&session.media)?;
+    let in_place = checked == session.media;
+    if !in_place {
+        let parent = match checked.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        let is_copy = checked
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(output_of)
+            .is_some_and(|(source, _)| source == media_name);
+        let regular = fs::symlink_metadata(checked).map_or(true, |metadata| metadata.is_file());
+        if !is_copy || !regular || !same_directory(parent, &directory) {
+            return Err(RecoveryError::NotAnOutput {
+                name: display_name(checked),
+            });
+        }
+    }
+    cancelled(cancel)?;
+    let journal_path = journal_path_for(&session.media);
+    let journal = fingerprint_at(&journal_path)?;
+    // The copy first: the walk of the recording keeps the boundary at the
+    // copy's length.
+    let copy = if in_place {
+        None
+    } else {
+        Some(open_and_walk(checked, limits, &[])?)
+    };
+    let copy_len = copy.as_ref().map(|(_, fingerprint, _)| fingerprint.len);
+    let (mut original, media, original_walk) =
+        open_and_walk(&session.media, limits, copy_len.as_slice())?;
+    // The recording and its journal must still be as the scan saw them:
+    // the session's status, and the journal version it was read with, come
+    // from them. A recording that grew since would otherwise validate an
+    // older, shorter copy, and a discard would then remove the longer
+    // recording; a journal replaced since (by a newer version's, say)
+    // would be removed unread.
+    let changed = if Some(media) != session.fingerprints.media {
+        Some(&session.media)
+    } else if journal != session.fingerprints.journal {
+        Some(&journal_path)
+    } else {
+        None
+    };
+    if let Some(path) = changed {
+        registry.with(|validated| validated.remove(&session.media));
+        return Err(RecoveryError::ChangedSinceScan {
+            name: display_name(path),
+        });
+    }
+    let mut validation = Validation {
+        media: session.media.clone(),
+        output: checked.to_path_buf(),
+        in_place,
+        passed: false,
+        expected: None,
+        found: None,
+        complete: false,
+        mismatches: Vec::new(),
+    };
+    let checked_fingerprint = if let Some((mut copy, copy_fingerprint, copy_walk)) = copy {
+        validate_copy(&original_walk, &copy_walk, &mut validation);
+        if validation.mismatches.is_empty() {
+            if let Some(offset) = first_difference(
+                (&mut original, &session.media),
+                (&mut copy, checked),
+                copy_fingerprint.len,
+                cancel,
+            )? {
+                validation
+                    .mismatches
+                    .push(ValidationMismatch::Bytes { offset });
+            }
+        }
+        copy_fingerprint
+    } else {
+        validate_in_place(session, &original_walk, &mut validation);
+        media
+    };
+    validation.passed = validation.mismatches.is_empty()
+        && validation.expected.is_some()
+        && validation.found.is_some();
+    registry.with(|validated| {
+        if validation.passed {
+            validated.insert(
+                session.media.clone(),
+                Validated {
+                    output: checked.to_path_buf(),
+                    in_place,
+                    media,
+                    journal,
+                    checked: checked_fingerprint,
+                },
+            );
+        } else {
+            validated.remove(&session.media);
+        }
+    });
+    Ok(validation)
+}
+
+/// The recording itself, to be kept as it is: whole, and holding what its
+/// scan found.
+fn validate_in_place(session: &SessionScan, walk: &WalkOutcome, validation: &mut Validation) {
+    validation.expected.clone_from(&session.recoverable);
+    let WalkOutcome::Walked(walk) = walk else {
+        validation
+            .mismatches
+            .push(ValidationMismatch::HeaderUnusable);
+        return;
+    };
+    let found = walk.content(walk.last());
+    if walk.stop != Stop::EndOfFile {
+        validation.mismatches.push(ValidationMismatch::NotWhole {
+            stop: stop_reason(&walk.stop),
+        });
+    }
+    if let Some(expected) = &session.recoverable {
+        validation.mismatches.extend(compare(expected, &found));
+    }
+    validation.complete = walk.stop == Stop::EndOfFile;
+    validation.found = Some(found);
+}
+
+/// A repaired copy: whole, ending at a boundary of the recording, and
+/// holding what the recording holds up to there.
+fn validate_copy(original: &WalkOutcome, copy: &WalkOutcome, validation: &mut Validation) {
+    let WalkOutcome::Walked(copy) = copy else {
+        validation
+            .mismatches
+            .push(ValidationMismatch::HeaderUnusable);
+        return;
+    };
+    let found = copy.content(copy.last());
+    if !ends_with_a_fragment(copy) {
+        validation.mismatches.push(ValidationMismatch::NotWhole {
+            stop: stop_reason(&copy.stop),
+        });
+    }
+    let boundary = match original {
+        WalkOutcome::Walked(original) => original
+            .boundary_at(copy.len)
+            .filter(|boundary| boundary.fragments > 0)
+            .map(|boundary| (original, boundary)),
+        WalkOutcome::Header(_) => None,
+    };
+    match boundary {
+        Some((original, boundary)) => {
+            let expected = original.content(boundary);
+            validation.mismatches.extend(compare(&expected, &found));
+            validation.complete = boundary.end == original.last().end;
+            validation.expected = Some(expected);
+        }
+        None => validation
+            .mismatches
+            .push(ValidationMismatch::NotABoundary { len: copy.len }),
+    }
+    validation.found = Some(found);
+}
+
+/// Remove the recording (and its journal) of a passing validation.
+pub(crate) fn discard(
+    limits: &WalkLimits,
+    registry: &Registry,
+    recent_window: Duration,
+    session: &SessionScan,
+    validation: &Validation,
+) -> Result<Discarded, RecoveryError> {
+    let name = session.media_name();
+    let record = registry
+        .with(|validated| validated.get(&session.media).cloned())
+        .filter(|record| {
+            validation.passed
+                && validation.media == session.media
+                && validation.output == record.output
+                && validation.in_place == record.in_place
+        })
+        .ok_or_else(|| RecoveryError::NotValidated { name: name.clone() })?;
+    let journal_path = journal_path_for(&session.media);
+    let changed = |path: &Path| RecoveryError::ChangedSinceValidation {
+        name: display_name(path),
+    };
+    // Everything as validated, read again now.
+    if fingerprint_at(&session.media)? != Some(record.media) {
+        return Err(changed(&session.media));
+    }
+    if fingerprint_at(&journal_path)? != record.journal {
+        return Err(changed(&journal_path));
+    }
+    if fingerprint_at(&record.output)? != Some(record.checked) {
+        return Err(changed(&record.output));
+    }
+    let now = SystemTime::now();
+    for (path, fingerprint) in [
+        (&session.media, Some(record.media)),
+        (&journal_path, record.journal),
+    ] {
+        if is_recent(fingerprint, recent_window, now) {
+            return Err(RecoveryError::RecentlyModified {
+                name: display_name(path),
+            });
+        }
+    }
+    // The kept file is still whole.
+    let (_, _, outcome) = open_and_walk(&record.output, limits, &[])?;
+    let whole = match &outcome {
+        WalkOutcome::Walked(walk) if record.in_place => walk.stop == Stop::EndOfFile,
+        WalkOutcome::Walked(walk) => ends_with_a_fragment(walk),
+        WalkOutcome::Header(_) => false,
+    };
+    if !whole {
+        return Err(changed(&record.output));
+    }
+
+    // The journal first: if the process dies in between, what is left is
+    // a recording without a journal next to its validated copy, which the
+    // next scan shows again. The other order would leave a journal of a
+    // missing recording.
+    let mut removed = Vec::new();
+    let mut targets = Vec::new();
+    if record.journal.is_some() {
+        targets.push(journal_path);
+    }
+    if !record.in_place {
+        targets.push(session.media.clone());
+    }
+    let result = targets.into_iter().try_for_each(|path| {
+        fs::remove_file(&path).map_err(|error| RecoveryError::io(&path, &error))?;
+        removed.push(path);
+        Ok(())
+    });
+    registry.with(|validated| validated.remove(&session.media));
+    result?;
+    sync_parent(&session.media).map_err(|error| RecoveryError::io(&session.media, &error))?;
+    Ok(Discarded {
+        removed,
+        kept: vec![record.output],
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::ports::recovery::{TrackContent, TrackKind};
+
+    use super::*;
+
+    fn content(samples: u64, millis: u64) -> Content {
+        Content {
+            bytes: 1_000,
+            fragments: 2,
+            samples,
+            duration: Duration::from_millis(millis),
+            tracks: vec![TrackContent {
+                track_id: 1,
+                kind: TrackKind::Video,
+                codec: "av01".into(),
+                samples,
+                duration: Duration::from_millis(millis),
+            }],
+        }
+    }
+
+    #[test]
+    fn differences_are_listed_field_by_field() {
+        assert_eq!(compare(&content(6, 200), &content(6, 200)), vec![]);
+        let mut found = content(5, 166);
+        found.bytes = 900;
+        found.fragments = 1;
+        assert_eq!(
+            compare(&content(6, 200), &found),
+            vec![
+                ValidationMismatch::Length {
+                    expected: 1_000,
+                    found: 900
+                },
+                ValidationMismatch::Fragments {
+                    expected: 2,
+                    found: 1
+                },
+                ValidationMismatch::TrackSamples {
+                    track_id: 1,
+                    expected: 6,
+                    found: 5
+                },
+                ValidationMismatch::TrackDuration {
+                    track_id: 1,
+                    expected: Duration::from_millis(200),
+                    found: Duration::from_millis(166)
+                },
+            ]
+        );
+        let mut other_codec = content(6, 200);
+        other_codec.tracks[0].codec = "avc1".into();
+        assert_eq!(
+            compare(&content(6, 200), &other_codec),
+            vec![ValidationMismatch::Tracks]
+        );
+    }
+}
