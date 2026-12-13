@@ -95,14 +95,42 @@ passed for a push, and by hand.
     on the runner. A bare program has no icon on macOS.
   - Linux: the archive holds `openrecord.png` and `openrecord.desktop`
     next to the program; an ELF program has no icon of its own.
-- **Archives:** `OpenRecord-<version>-windows-x64.zip`,
-  `OpenRecord-<version>-linux-x64.tar.gz` and
-  `OpenRecord-<version>-macos-arm64.tar.gz`, each holding the platform's
-  files above, `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
-  `THIRD-PARTY-NOTICES.html`, plus `SHA256SUMS.txt`. File times are set to
-  the commit time. `tools/release/stage.sh` puts each platform's files
-  together on its runner; they travel as a tar, which keeps the
-  executable bits and the bundle.
+- **Installers:** the owner asked for one file to open per platform.
+  Each build job makes and checks its platform's file on its own runner,
+  from the files `tools/release/stage.sh` puts together (the program, what
+  goes with it above, `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md`
+  and `THIRD-PARTY-NOTICES.html`):
+  - `OpenRecord-<version>-windows-x64-setup.exe`: an Inno Setup 6
+    installer (`tools/release/windows/openrecord.iss`; Inno Setup is on
+    the Windows runner image). It installs for the current user without
+    administrator rights, in `%LOCALAPPDATA%\Programs\Open Record`, or for
+    all users when chosen; it adds a Start menu shortcut, an optional
+    desktop shortcut and an uninstaller, and closes a running Open Record
+    before an update. Its `AppId` is fixed and never changes, so Windows
+    sees a new version as an upgrade. It does not install the virtual
+    camera. The job installs it silently, checks the program, the license
+    files and the shortcut, uninstalls it and checks they are gone.
+  - `OpenRecord-<version>-macos-arm64.dmg`: a compressed disk image
+    (`tools/release/dmg.sh`, `hdiutil`) with `Open Record.app` and a link
+    to Applications. The job mounts it and verifies the app's signature.
+  - `OpenRecord-<version>-linux-x64.AppImage`
+    (`tools/release/appimage.sh`): one file that runs the program.
+    `appimagetool` 1.9.1 and the AppImage runtime of release `20251108`
+    are downloaded and checked against pinned SHA-256 sums. The runtime
+    becomes part of the file; it is MIT licensed and links musl, libfuse
+    (LGPL-2.1), squashfuse, zstd and zlib statically; its license file is
+    in the AppImage. The program still takes fontconfig, Wayland or X11
+    and xkbcommon from the system: the job extracts the AppImage and
+    prints what the program links.
+- **Portable archives:** `OpenRecord-<version>-windows-x64.zip` and
+  `OpenRecord-<version>-linux-x64.tar.gz` hold the same files, for running
+  without installing. File times are set to the commit time. Staged files
+  travel between jobs as a tar, which keeps the executable bits.
+  `SHA256SUMS.txt` covers every file.
+- **The Windows program is a windowed program** in a release build
+  (`windows_subsystem = "windows"`): opened from its shortcut, it shows no
+  console window. Its log lines then go nowhere; a debug build keeps the
+  console.
 - **Publish:** the release is created as a draft at the planned commit,
   given its files, then published, which creates the tag; a failure
   leaves at most a draft, which the next run replaces. A published
@@ -130,12 +158,17 @@ push to `main`. `CONTRIBUTING.md` describes it.
   agree.
 - Every merge into `main` runs a plan job of a few seconds; builds run
   only for a release or by hand.
-- The archives are not installers. The Windows installer, the macOS app
-  bundle and DMG, the Linux AppImage or Flatpak, signing and
-  notarization, an SBOM, and install, upgrade and uninstall tests are
-  still open in `TASK.md` section 14.
-- The Windows program is a console program: a console window opens next
-  to the app. The download table says so until it changes.
+- Signing and notarization, an SBOM, a Flatpak, and upgrade tests from
+  one published version to the next are still open in `TASK.md`
+  section 14. The installers are tested on the runners only: install and
+  uninstall on Windows, mounting and the signature on macOS, extraction on
+  Linux.
+- The AppImage ships the AppImage runtime, which links libfuse (LGPL-2.1)
+  statically. It is a separate program from Open Record, with its source
+  public at the pinned release, but publishing it is a licensing choice:
+  the owner approves it before the first release with an AppImage.
+- A release build of the Windows program writes no log anywhere until
+  logs go to a file (`TASK.md` section 13).
 - The bundle identifier `fr.buudevoff.openrecord` is new and matters
   later (macOS permissions, the camera extension of `TASK.md` 7.9f); it is
   part of this proposal.

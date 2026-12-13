@@ -23,6 +23,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   Windows, where the window and the taskbar show it too; `Open
   Record.app` on macOS; an icon and a desktop entry next to the program
   on Linux (ADR-0035).
+- One file to install or run per platform in each release: a Windows
+  installer (current user, no administrator rights, Start menu shortcut,
+  uninstaller), a macOS disk image and a Linux AppImage, each built and
+  checked on its CI runner (ADR-0035).
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift
@@ -240,6 +244,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- A release build of the Windows program opens no console window.
 - The Display tab is gone: theme and glass settings are on the
   Appearance page of Settings, which scrolls when the window is short.
   The tabs are Production, Settings and Marketplace.
