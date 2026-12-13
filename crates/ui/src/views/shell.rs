@@ -216,6 +216,23 @@ impl Shell {
         }));
     }
 
+    /// How much the interface moves (Settings > Appearance). Production
+    /// keeps it with the layout.
+    pub(super) fn motion(&self, cx: &App) -> openrecord_application::ports::workspace::Motion {
+        self.production.read(cx).motion()
+    }
+
+    /// Set how much the interface moves.
+    pub(super) fn set_motion(
+        &mut self,
+        motion: openrecord_application::ports::workspace::Motion,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.production
+            .update(cx, |production, cx| production.set_motion(motion, cx));
+        self.settings_view.update(cx, |_, cx| cx.notify());
+    }
+
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
         if self.tab == Tab::Settings && tab != Tab::Settings {
             // Closes an open destination form and wipes a typed stream key.

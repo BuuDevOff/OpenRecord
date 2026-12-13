@@ -142,6 +142,41 @@ mod tests {
     }
 
     #[test]
+    fn with_reduced_motion_the_knob_lands_at_once() {
+        let palette = headless::palette();
+        let (mut cx, host) = headless::open(false, move |on, _, _| {
+            div()
+                .flex()
+                .child(
+                    div()
+                        .debug_selector(|| "track".to_owned())
+                        .flex_none()
+                        .child(toggle("switch", *on, &palette)),
+                )
+                .into_any_element()
+        });
+        let flip = |cx: &mut gpui::VisualTestContext| {
+            host.update(cx, |host, cx| {
+                host.state = !host.state;
+                cx.notify();
+            });
+        };
+        assert_eq!(headless::frames(&mut cx, 30), 0, "nothing moves at rest");
+        flip(&mut cx);
+        assert!(headless::frames(&mut cx, 60) > 0, "the knob springs across");
+        assert_eq!(headless::frames(&mut cx, 60), 0, "and stops asking");
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        headless::frames(&mut cx, 1);
+        flip(&mut cx);
+        assert_eq!(headless::frames(&mut cx, 60), 0, "reduced: no frame asked");
+        let track = bounds(&mut cx, "track");
+        let knob = bounds(&mut cx, "toggle-knob");
+        let left = f32::from(knob.origin.x - track.origin.x) - 1.0;
+        assert!((left - knob_left(0.0)).abs() < 0.01, "knob at {left}");
+    }
+
+    #[test]
     fn enter_and_space_flip_a_focused_switch() {
         let palette = headless::palette();
         let (mut cx, host) =

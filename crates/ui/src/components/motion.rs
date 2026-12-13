@@ -93,7 +93,33 @@ pub fn arrivals(
 
 #[cfg(test)]
 mod tests {
+    use super::super::headless;
     use super::*;
+
+    #[test]
+    fn with_reduced_motion_entrances_ask_for_no_frame() {
+        let (mut cx, host) = headless::open(0_usize, |key, _, _| {
+            div()
+                .child(enter(div().size(px(40.0)), ("page", *key)))
+                .child(arrive(div().size(px(40.0)), ("row", *key)))
+                .into_any_element()
+        });
+        let next = |cx: &mut gpui::VisualTestContext| {
+            host.update(cx, |host, cx| {
+                host.state += 1;
+                cx.notify();
+            });
+        };
+        headless::frames(&mut cx, 60);
+        next(&mut cx);
+        assert!(headless::frames(&mut cx, 60) > 0, "a new key plays them");
+        assert_eq!(headless::frames(&mut cx, 60), 0, "once");
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        headless::frames(&mut cx, 1);
+        next(&mut cx);
+        assert_eq!(headless::frames(&mut cx, 60), 0, "reduced: drawn in place");
+    }
 
     fn set(keys: &[u64]) -> HashSet<u64> {
         keys.iter().copied().collect()

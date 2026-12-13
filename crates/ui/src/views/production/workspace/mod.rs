@@ -22,7 +22,7 @@ use std::time::Duration;
 
 use gpui::{prelude::*, App, Context, Entity, FocusHandle, Task, Window};
 use openrecord_application::ports::workspace::{
-    MixerDock, SavedLayout, WorkspaceLayout, WorkspaceState, MAX_SAVED_LAYOUTS, MIXER_MAX,
+    MixerDock, Motion, SavedLayout, WorkspaceLayout, WorkspaceState, MAX_SAVED_LAYOUTS, MIXER_MAX,
     MIXER_MIN, RAIL_MAX, RAIL_MIN,
 };
 
@@ -214,6 +214,7 @@ impl Workspace {
             .and_then(|services| services.workspace.load().ok())
             .filter(WorkspaceState::is_valid)
             .unwrap_or_default();
+        apply_motion(state.display.motion, cx);
         Self {
             state,
             drag: None,
@@ -323,6 +324,12 @@ fn whole_pixels(size: f32, min: u16, max: u16) -> u16 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let whole = rounded as u16;
     whole
+}
+
+/// Tell GPUI whether to reduce motion. Its animations and springs then
+/// draw their end state at once, and the pointer light stays off.
+fn apply_motion(motion: Motion, cx: &mut App) {
+    cx.set_reduce_motion(motion == Motion::Reduced);
 }
 
 /// "Layout N" with the smallest N no saved layout uses. One of the first
@@ -490,6 +497,23 @@ impl ProductionView {
             MenuCommand::RightRail => self.toggle_right_rail(cx),
             MenuCommand::Dock => self.toggle_mixer_dock(cx),
         }
+    }
+
+    /// How much the interface moves, as the workspace keeps it.
+    pub(crate) fn motion(&self) -> Motion {
+        self.workspace.state.display.motion
+    }
+
+    /// Set how much the interface moves: applied to every window at once,
+    /// and saved with the layout.
+    pub(crate) fn set_motion(&mut self, motion: Motion, cx: &mut Context<'_, Self>) {
+        if self.workspace.state.display.motion == motion {
+            return;
+        }
+        self.workspace.state.display.motion = motion;
+        apply_motion(motion, cx);
+        self.workspace.edits += 1;
+        self.schedule_workspace_save(cx);
     }
 
     /// Save on this thread a change whose delayed save has not finished,

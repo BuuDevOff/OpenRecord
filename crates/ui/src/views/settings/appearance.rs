@@ -1,6 +1,10 @@
 //! The Appearance page of the Settings tab: theme and glass, applied live
 //! (TASK.md 11.2, 11.8). The shell owns the settings; the page reads them
-//! from the [`Appearance`] global and edits them through the shell.
+//! from the [`Appearance`] global and edits them through the shell. The
+//! Display section's motion setting is kept by Production with the
+//! layout (`workspace.json`), and reached through the shell too.
+
+use std::rc::Rc;
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, AnyElement, App, BoxShadow, Context, Div,
@@ -16,6 +20,7 @@ use crate::services::{Persistence, UiServices};
 use crate::theme::{Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings};
 use crate::tokens::{self, font_size, line_height, px, radius, spacing, with_alpha};
 use crate::views::Shell;
+use openrecord_application::ports::workspace::Motion;
 
 /// Narrowest the label column of a row gets before the control wraps
 /// under it.
@@ -94,6 +99,20 @@ struct SwitchRow {
     flip: fn(&mut ThemeSettings),
 }
 
+/// The choices of the Motion row, in their order.
+const MOTIONS: [Motion; 2] = [Motion::Full, Motion::Reduced];
+
+/// What the Motion row says under its title.
+const MOTION_CAPTION: &str = "Reduced shows each change at once, without movement.";
+
+/// The name of `motion` in the Motion row.
+fn motion_label(motion: Motion) -> &'static str {
+    match motion {
+        Motion::Full => "Full",
+        Motion::Reduced => "Reduced",
+    }
+}
+
 /// The switches, in page order.
 const SWITCHES: [SwitchRow; 3] = [
     SwitchRow {
@@ -145,6 +164,7 @@ impl SettingsView {
             )
             .child(self.theme_section(settings, palette, cx))
             .child(self.glass_section(settings, palette, cx))
+            .child(self.display_section(palette, cx))
             .into_any_element()
     }
 
@@ -257,6 +277,42 @@ impl SettingsView {
             choices.into_any_element(),
             palette,
         )
+    }
+
+    /// The display settings: how much the interface moves.
+    fn display_section(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let current = self
+            .shell
+            .upgrade()
+            .map_or_default(|shell| shell.read(cx).motion(cx));
+        let labels: Vec<SharedString> = MOTIONS
+            .iter()
+            .map(|motion| SharedString::new_static(motion_label(*motion)))
+            .collect();
+        let selected = MOTIONS
+            .iter()
+            .position(|motion| *motion == current)
+            .unwrap_or_default();
+        let shell = self.shell.clone();
+        let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
+            if let Some(motion) = MOTIONS.get(index).copied() {
+                // The shell only goes away with its window.
+                let _ = shell.update(cx, |shell, cx| shell.set_motion(motion, cx));
+            }
+        });
+        let focus = self.focus.get("appearance-motion", 0, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let choices = segmented(
+            "motion", &labels, selected, &focus, ringed, palette, &on_select,
+        );
+        glass_panel(palette)
+            .child(section_header("Display", None, palette))
+            .child(setting_row(
+                "Motion",
+                MOTION_CAPTION,
+                choices.into_any_element(),
+                palette,
+            ))
     }
 
     /// One switch row.
@@ -446,7 +502,8 @@ mod tests {
         let captions = SLIDERS
             .iter()
             .map(|row| row.caption)
-            .chain(SWITCHES.iter().map(|row| row.caption));
+            .chain(SWITCHES.iter().map(|row| row.caption))
+            .chain([MOTION_CAPTION]);
         for caption in captions {
             assert!(caption.len() <= 60, "{caption}");
             assert!(caption.ends_with('.'), "{caption}");

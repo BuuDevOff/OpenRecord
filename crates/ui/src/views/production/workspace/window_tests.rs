@@ -7,11 +7,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    point, px, size, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext,
-    VisualTestContext, Window,
+    point, px, size, AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels,
+    TestAppContext, VisualTestContext, Window,
 };
 use openrecord_application::in_memory::InMemoryWorkspaceStore;
-use openrecord_application::ports::workspace::{MixerDock, WorkspaceLayout, WorkspaceStore};
+use openrecord_application::ports::workspace::{
+    MixerDock, Motion, WorkspaceLayout, WorkspaceStore,
+};
 
 use super::super::ProductionView;
 use super::{Handle, SAVE_DELAY};
@@ -91,6 +93,42 @@ fn focus(view: &Entity<ProductionView>, handle: Handle, cx: &mut VisualTestConte
 
 fn near(a: Pixels, b: f32) -> bool {
     (f32::from(a) - b).abs() < 0.5
+}
+
+#[test]
+fn reduced_motion_applies_at_once_and_survives_a_layout_save_and_a_restart() {
+    let Opened {
+        mut cx,
+        view,
+        store,
+    } = open();
+    assert!(!cx.update(|_, cx| cx.reduce_motion()));
+
+    view.update(&mut cx, |view, cx| view.set_motion(Motion::Reduced, cx));
+    assert!(cx.update(|_, cx| cx.reduce_motion()), "applied at once");
+    // A layout change saved later keeps the motion setting.
+    view.update(&mut cx, ProductionView::toggle_left_rail);
+    cx.executor().advance_clock(SAVE_DELAY * 2);
+    cx.run_until_parked();
+    let saved = store.load().unwrap();
+    assert_eq!(saved.display.motion, Motion::Reduced);
+    assert!(saved.layout.collapsed.left_rail);
+
+    // The next start reads it from the store and applies it.
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    let restarted = cx.update(|_, cx| cx.new(ProductionView::new));
+    assert!(cx.update(|_, cx| cx.reduce_motion()), "applied at start");
+    assert_eq!(
+        restarted.read_with(&cx, |view, _| view.motion()),
+        Motion::Reduced
+    );
+
+    // Full again: motion plays, and that is saved too.
+    view.update(&mut cx, |view, cx| view.set_motion(Motion::Full, cx));
+    assert!(!cx.update(|_, cx| cx.reduce_motion()));
+    cx.executor().advance_clock(SAVE_DELAY * 2);
+    cx.run_until_parked();
+    assert_eq!(store.load().unwrap().display.motion, Motion::Full);
 }
 
 #[test]
