@@ -61,11 +61,13 @@ pub struct PluginManifest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Error)]
 pub enum ManifestError {
     /// The name is empty, longer than 64 characters, starts or ends with
-    /// white space, or holds a control character.
-    #[error("the plugin name is empty, too long, padded or holds a control character")]
+    /// white space, or holds a control or format character.
+    #[error("the plugin name is empty, too long, padded or holds a control or format character")]
     BadName,
     /// The publisher breaks the same rules as the name.
-    #[error("the publisher name is empty, too long, padded or holds a control character")]
+    #[error(
+        "the publisher name is empty, too long, padded or holds a control or format character"
+    )]
     BadPublisher,
     /// The licence expression is empty, longer than 128 bytes, starts or
     /// ends with a space, or holds anything but printable ASCII.
@@ -151,13 +153,51 @@ impl PluginManifest {
     }
 }
 
+/// Unicode's format characters (general category Cf), first and last of
+/// each run. They show nothing, or change how the text around them is
+/// shown: the bidirectional controls (U+061C, U+200E, U+200F, U+202A to
+/// U+202E, U+2066 to U+2069) can make a name read in reverse, and the
+/// zero-width characters (U+200B to U+200D, U+2060, U+FEFF) can make two
+/// different names look the same. The joiners U+200C and U+200D go with
+/// them, although some scripts and emoji sequences use them.
+const FORMAT_CHARACTERS: [(char, char); 21] = [
+    ('\u{ad}', '\u{ad}'),
+    ('\u{600}', '\u{605}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{6dd}', '\u{6dd}'),
+    ('\u{70f}', '\u{70f}'),
+    ('\u{890}', '\u{891}'),
+    ('\u{8e2}', '\u{8e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{202a}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
+
+/// Whether `c` is one of [`FORMAT_CHARACTERS`].
+fn is_format(c: char) -> bool {
+    FORMAT_CHARACTERS
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&c))
+}
+
 /// Not empty, at most `max_chars` characters, no white space at either
-/// end, no control character.
+/// end, no control or format character.
 fn is_display_text(text: &str, max_chars: usize) -> bool {
     !text.is_empty()
         && text.chars().count() <= max_chars
         && text.trim() == text
-        && !text.chars().any(char::is_control)
+        && !text.chars().any(|c| c.is_control() || is_format(c))
 }
 
 /// Not empty, at most 128 bytes, printable ASCII, no space at either end.
@@ -223,6 +263,13 @@ mod tests {
             "Chat ".into(),
             "Chat\nfilter".into(),
             "Chat\u{7}".into(),
+            // Reads "Chatretlif" backwards from the override on.
+            "Chat\u{202e}filter".into(),
+            "Chat\u{2066}filter\u{2069}".into(),
+            // Look the same as "Chat filter" and "Example".
+            "Chat\u{200b} filter".into(),
+            "Exa\u{200d}mple".into(),
+            "\u{feff}Chat".into(),
         ] {
             let mut bad = component();
             bad.name.clone_from(&text);
@@ -241,6 +288,34 @@ mod tests {
             let mut bad = component();
             bad.license = license;
             assert_eq!(bad.validate(), Err(ManifestError::BadLicense));
+        }
+    }
+
+    #[test]
+    fn every_listed_format_character_is_refused_and_visible_text_is_not() {
+        for (first, last) in FORMAT_CHARACTERS {
+            assert!(first <= last);
+            for format in [first, last] {
+                let mut bad = component();
+                bad.name = format!("Chat{format}filter");
+                assert_eq!(bad.validate(), Err(ManifestError::BadName), "{format:?}");
+                let mut bad = component();
+                bad.publisher = format!("Ex{format}ample");
+                assert_eq!(bad.validate(), Err(ManifestError::BadPublisher));
+            }
+        }
+        // Letters of any script, a combining accent, an emoji and a
+        // no-break space inside the text are shown as they are.
+        for text in [
+            "\u{5f55}\u{5c4f}\u{5de5}\u{5177}",
+            "Cafe\u{301}",
+            "Chat \u{1f4ac}",
+            "Chat\u{a0}filter",
+        ] {
+            let mut ok = component();
+            ok.name = text.into();
+            ok.publisher = text.into();
+            assert_eq!(ok.validate(), Ok(()), "{text:?}");
         }
     }
 

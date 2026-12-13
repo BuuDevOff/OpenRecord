@@ -610,9 +610,17 @@ pub trait PluginHostPort: Send + Sync {
   `e76107c`), with unit tests.
 - The domain module fixes limits this ADR does not state, to confirm
   with the ADR: name and publisher at most 64 characters with no control
-  character, licence at most 128 bytes of printable ASCII, memory from
-  64 KiB to 512 MiB (default 64 MiB), call budget from 1 to 1000 ms
-  (default 50 ms), and a zero storage quota refused.
+  character and no format character (Unicode general category Cf, the
+  list in `manifest.rs`), licence at most 128 bytes of printable ASCII,
+  memory from 64 KiB to 512 MiB (default 64 MiB), call budget from 1 to
+  1000 ms (default 50 ms), and a zero storage quota refused.
+- Refusing format characters stops a name or publisher that reads in
+  reverse (bidirectional overrides and isolates) or hides characters
+  (zero-width characters, U+FEFF). It also refuses the joiners U+200C
+  and U+200D, which some scripts and emoji sequences need: whether to
+  allow them is the owner's call. It does not stop look-alike letters
+  from other scripts; the threat model above leaves those to what the
+  UI shows and to the registry's rules.
 - Follow-ups: the WIT file; package reading and the trust store; the
   component runtime behind a cargo feature until wasmtime is accepted;
   the process crate; the SDK, templates and examples (12.5).
