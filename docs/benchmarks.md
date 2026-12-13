@@ -308,9 +308,8 @@ out.
   reaches a new whole pixel (20 px over 120 moves). The settings view is
   not drawn. The workspace was saved once, 400 ms after the drag.
 - The first change of the shell after the window settles still renders
-  the scenes rail once (`headless_smoke`): the rail asks for a redraw
-  while it is drawn, and that request is served by the next frame; the
-  next changes render it no more.
+  the scenes rail once (`headless_smoke`); the next changes render it no
+  more. Why the first one does is not established yet.
 
 ## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
 

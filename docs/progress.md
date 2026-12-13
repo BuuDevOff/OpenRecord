@@ -65,32 +65,40 @@ original only after a confirmation that says when the copy is partial.
   - `cargo test -q -p openrecord-storage --lib workspace`: `7 passed`.
   - `cargo test -q -p openrecord-application --lib workspace`:
     `4 passed`.
-  - `cargo test -q -p openrecord-ui --lib workspace`: `20 passed` (the
+  - `cargo test -q -p openrecord-ui --lib workspace`: `22 passed` (the
     layout model at every width from 960 to 3840 px for every panel
-    combination and both docks, the Layout menu, the saves, and six
+    combination and both docks, the Layout menu, the saves, and eight
     headless window tests: a 2 s splitter drag moves the rail 20 px and
     is saved once, 400 ms after it; keyboard resizing of the three
-    splitters; preview only gives the stage at least 90 % of the tab and
-    Esc restores the same bounds; the mixer docked right sits right of
-    the stage; the Layout menu saves and resets by keyboard; the
+    splitters; preview only (Ctrl+Shift+F) gives the stage at least 90 %
+    of the tab and Esc restores the same bounds; the mixer docked right
+    sits right of the stage; the Layout menu saves and resets by
+    keyboard; the left rail button and the menu's rail entries hide and
+    show the rails; a narrow window leaves the rails to the menu; the
     smallest window keeps the menu button inside and a 480 px stage).
-  - `cargo test -q -p openrecord-ui --lib`: `362 passed`.
-  - `cargo test -q -p openrecord-ui --test production_gates`:
-    `1 passed`: the resource sampler and the stage's show gate keep
-    running while Production is shown, through shell changes and past
-    the gate's 500 ms on the real clock; once Settings is shown the
-    preview is stopped once and the sampler takes at most 2 more
-    samples. Without the Production view passing shell changes on to
-    the stage the test failed ("the stage stopped the preview while it
-    was shown"), which is why that notify exists.
+  - `cargo test -q -p openrecord-ui --lib`: `364 passed`.
+  - `cargo test -q -p openrecord-ui --test transport_fit -- --nocapture`:
+    in the shell the Layout button ends at x = 1170 in a 1200 px window
+    (all four layout buttons), 1169 at 1199 px and 930 at 960 px (preview
+    only and the menu); `1 passed`.
+  - `cargo test -q -p openrecord-ui --test production_gates -- --nocapture`:
+    `chat drawer: ProductionView 2, PreviewStage 1`, `1 passed`: the
+    resource sampler and the stage's show gate keep running while
+    Production is shown, through a change of the Production view alone
+    (the chat drawer) and through shell changes, past the gate's 500 ms
+    on the real clock; once Settings is shown the preview is stopped once
+    and the sampler takes at most 2 more samples. Without the Production
+    view passing shell changes on to the stage the test failed ("the
+    stage stopped the preview while it was shown"), which is why that
+    notify exists.
   - `cargo test -q -p openrecord-ui --test headless_smoke -- --nocapture`:
     `one frame: Shell 1, ProductionView 1, ScenesRail 1, PreviewStage 1,
     SettingsView 0, RecoveryView 1`, then on the second shell change
     `ScenesRail 0`; `1 passed`.
   - Gate (fmt, clippy pedantic with `-D warnings`, `cargo test
-    --workspace`, architecture check, cargo deny) at `89b5b29` with this
-    entry's documents: `tests: 1564 passed, 0 failed, 22 ignored; exit:
-    0`, `architecture check passed: 24 workspace crates respect ADR-0002
+    --workspace`, architecture check, cargo deny) on the tree committed
+    as `e583ecc`: `tests: 1567 passed, 0 failed, 22 ignored; exit: 0`,
+    `architecture check passed: 24 workspace crates respect ADR-0002
     and ADR-0004`, `advisories ok, bans ok, licenses ok, sources ok`;
     `cargo run -q -p xtask -- treemap --check`: up to date. Earlier runs
     this session failed on timing tests outside this work while other
@@ -117,9 +125,10 @@ original only after a confirmation that says when the copy is partial.
   the workspace once.
 - Known limitations / blockers: saved layouts cannot be renamed or
   deleted yet; the first shell change after the window settles still
-  renders the scenes rail once (it asked for a redraw while drawn);
+  renders the scenes rail once (cause not established);
   detachable windows not started; ADR-0041 awaits the owner.
-- Commit / PR: `5312074`, `89b5b29`; no PR.
+- Commit / PR: `5312074`, `89b5b29`, `e583ecc` (tests), `5be3a8a` and
+  the docs commit that follows it; no PR.
 
 ### 2026-12-13 — Glass design tokens v2, redesigned controls, tooltips and computed contrast
 
