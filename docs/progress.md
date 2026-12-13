@@ -40,6 +40,95 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Destinations read and written off the UI thread
+
+- Task / milestone: `TASK.md` 11.7e (the part left: writes through
+  `DestinationService` and off the UI thread).
+- Implementation (branch `wf/ui-design-system`):
+  - `2294560`: `DestinationService::edit` replaces a destination's
+    details and key like `update`, but keeps whether it is enabled as
+    stored when the edit is made, read and written under the service
+    lock.
+  - `6fdb23f`: `UiServices::destination_service`, one
+    `DestinationService` over the destinations and credentials ports.
+    The composition root builds it again once both ports are final,
+    after the audio-routing wrapper (`with_destination_service`), so its
+    writes reach the file Production lists and every caller shares its
+    lock. Production's channel switch calls `set_enabled` on the
+    background executor instead of saving the whole destination it read
+    earlier, so a rename saved since that read is kept.
+  - `0d93fe6`: the Settings Destinations page goes through the same
+    service on the background executor:
+    - the list is read when the page is first drawn, when it is shown
+      again and after each change; a render draws the list read last
+      and no longer reads the file, whose lock a write holds while it
+      syncs the disk;
+    - Save writes in the background and the form closes when the write
+      ends; Save and Enter do nothing meanwhile ("Saving…", disabled);
+      a result that comes back after the user left the form is said
+      above the list;
+    - Edit opens its form once the key check (a credential-store read,
+      which a keychain may turn into a prompt) has run;
+    - the switch and Remove act on the list at once and are put right
+      by the read that follows the write; a destination removed
+      meanwhile is not reported as a failure;
+    - the page's own copy of the write order (`store.rs`, 14 tests) is
+      removed: like it, the service stores a new destination's key
+      before the destination and deletes the key again if the
+      destination cannot be saved, deletes secrets before a removal, and
+      on a failed edit leaves the new key in place of the old one.
+- Tests (Windows 11, `cargo test`):
+  - `cargo test -q -p openrecord-application --lib
+    services::destinations`: `28 passed` (one new:
+    `edit_keeps_whether_the_destination_is_enabled_as_stored`).
+  - `cargo test -q -p openrecord-ui --lib tests_background`:
+    `5 passed`. A headless Settings window over ports that record each
+    call: no port is called while the switch, Edit, Save or Remove
+    handler runs, only once the background executor runs; Save pressed
+    twice before the first ends writes once; an edit keeps the switch
+    as stored; a failed save keeps the form open, clears the key field
+    and never quotes the key; a failure after the form closed is said
+    above the list; editing a destination whose platform left the
+    catalog fails with "Could not save this destination: the platform
+    is not in the catalog." and writes nothing (`af7dd72`). GPUI's
+    test dispatcher runs background tasks on the
+    test thread, so these tests show that handlers return before any
+    port call, not which thread a call runs on.
+  - `--lib a_switch_keeps_a_rename`: `1 passed` (Production's switch
+    keeps a rename saved after the tab read the list).
+  - `--lib services::`: `2 passed` (the service writes through the
+    ports set last).
+  - `--lib views::settings`: `71 passed`; the form test now saves every
+    platform, protocol and server the form accepts through the service
+    and resolves them.
+  - Gate on `0d93fe6` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1580 passed, 0 failed, 22 ignored (1587 before:
+    14 `store.rs` tests removed, 7 added), architecture check passed
+    (24 crates), cargo deny advisories, bans, licenses and sources ok.
+- Platform coverage: Windows 11 headless tests only. Not run against
+  the JSON file or the OS credential store, and not looked at on screen.
+- Limitations:
+  - Debug builds still read and write synchronously in their start
+    hooks (`OPENRECORD_UI_DEMO=destinations`), straight through the
+    ports: the service refuses the sample whose platform left the
+    catalog.
+  - The service refuses what it cannot stream to: a destination whose
+    platform left the catalog can no longer be edited and saved; it can
+    still be switched and removed, which do not check the platform
+    (`set_enabled`, `remove`). The debug test catalog
+    (`OPENRECORD_UI_DEMO=catalog`) lists made-up platforms the service
+    does not know, so adding one should fail the same way; not run.
+  - Identifiers follow the highest one in use, so removing the newest
+    destination and adding one reuses its number, now within a session
+    too (`store.rs` kept a high-water mark for the session). The
+    service deletes any secret left under the number first, and the page
+    tells late results apart by form number, not by identifier.
+  - No other part of the app streams yet; when one does, it must use
+    `UiServices::destination_service` rather than a second service, or
+    the lock is not shared.
+- Commit / PR: `2294560`, `6fdb23f`, `0d93fe6`, `af7dd72` on
+  `wf/ui-design-system`, not merged.
+
 ### 2026-12-13 — Opt-in pointer light on the Production glass panels
 
 - Task / milestone: `TASK.md` 11.8d (new). Asked for in the owner's
