@@ -9,9 +9,15 @@
 //! is measured with the light off and on, and the light's cost is the
 //! difference. One test: the render counters are shared by the process.
 
+use std::sync::Arc;
+
 use gpui::{
     point, px, size, Modifiers, MouseExitEvent, Pixels, Point, TestAppContext, VisualTestContext,
     Window,
+};
+use openrecord_application::in_memory::InMemoryWorkspaceStore;
+use openrecord_application::ports::workspace::{
+    DisplayPreferences, Motion, WorkspaceState, WorkspaceStore,
 };
 use openrecord_ui::probe::{Snapshot, View};
 use openrecord_ui::{Shell, ThemeSettings, UiServices};
@@ -59,8 +65,21 @@ fn frame(cx: &mut VisualTestContext) {
 /// renders the moves caused.
 fn measure(case: Case, from: Point<Pixels>, to: Point<Pixels>, leave: bool) -> Renders {
     let mut app = TestAppContext::single();
-    app.set_global(UiServices::in_memory());
-    app.update(|cx| cx.set_reduce_motion(case.reduce_motion));
+    // Reduced motion as the user sets it: kept with the workspace, which
+    // the Production view applies when it loads.
+    let motion = if case.reduce_motion {
+        Motion::Reduced
+    } else {
+        Motion::Full
+    };
+    let workspace = InMemoryWorkspaceStore::with(WorkspaceState {
+        display: DisplayPreferences { motion },
+        ..WorkspaceState::default()
+    });
+    app.set_global(UiServices {
+        workspace: Arc::new(workspace) as Arc<dyn WorkspaceStore>,
+        ..UiServices::in_memory()
+    });
     let settings = ThemeSettings {
         pointer_sheen: case.light,
         ..ThemeSettings::default()
@@ -69,6 +88,7 @@ fn measure(case: Case, from: Point<Pixels>, to: Point<Pixels>, leave: bool) -> R
         Shell::new(settings, cx)
     });
     let mut cx = VisualTestContext::from_window(window.into(), &app);
+    assert_eq!(cx.update(|_, cx| cx.reduce_motion()), case.reduce_motion);
     for _ in 0..30 {
         frame(&mut cx);
     }
