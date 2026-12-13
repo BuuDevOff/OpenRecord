@@ -43,7 +43,7 @@ use openrecord_domain::audio_routing::{AudioRoutingState, RoutingPreset};
 use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
-use crate::file_claim::{set_aside, unix_seconds, PathClaim};
+use crate::claim::{set_aside, unix_seconds, PathClaim};
 use schema::DecodeError;
 
 /// Name of the routing file in the configuration directory.
@@ -132,7 +132,7 @@ impl JsonAudioRoutingRepository {
             source,
         })?;
         let claim = PathClaim::acquire(&path)
-            .ok_or_else(|| AudioRoutingFileError::AlreadyOpen { path: path.clone() })?;
+            .map_err(|_| AudioRoutingFileError::AlreadyOpen { path: path.clone() })?;
         let (state, set_aside_to) = match fs::read(&path) {
             Ok(bytes) => match schema::decode(&bytes) {
                 Ok(state) => (state, None),

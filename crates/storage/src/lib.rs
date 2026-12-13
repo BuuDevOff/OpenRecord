@@ -29,7 +29,6 @@ pub mod audio_routing;
 mod claim;
 pub mod credentials;
 pub mod destinations;
-mod file_claim;
 pub mod paths;
 pub mod preferences;
 pub mod scenes;

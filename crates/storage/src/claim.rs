@@ -84,3 +84,34 @@ impl Drop for PathClaim {
             .remove(&self.0);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::TempDir;
+
+    #[test]
+    fn a_path_is_claimed_once_until_released() {
+        let dir = TempDir::new("claim");
+        let path = dir.path().join("file.json");
+        let claim = PathClaim::acquire(&path).unwrap();
+        assert_eq!(PathClaim::acquire(&path).unwrap_err(), AlreadyOpen);
+        drop(claim);
+        assert!(PathClaim::acquire(&path).is_ok());
+    }
+
+    #[test]
+    fn corrupt_files_go_to_a_free_name() {
+        let dir = TempDir::new("aside");
+        let path = dir.path().join("file.json");
+        fs::write(&path, b"one").unwrap();
+        let first = set_aside(&path, 42).unwrap();
+        fs::write(&path, b"two").unwrap();
+        let second = set_aside(&path, 42).unwrap();
+        assert_eq!(first, dir.path().join("file.json.corrupt-42"));
+        assert_eq!(second, dir.path().join("file.json.corrupt-42-1"));
+        assert_eq!(fs::read(first).unwrap(), b"one");
+        assert_eq!(fs::read(second).unwrap(), b"two");
+        assert!(!path.exists());
+    }
+}
