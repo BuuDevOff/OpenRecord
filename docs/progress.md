@@ -40,6 +40,137 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Research and architecture: ADR-0060 to ADR-0065 (proposed), upstream audit, SDK index, licence matrix and codec analysis
+
+- Task / milestone: `TASK.md` section 2. Ticked: 2.1b, 2.1d.2b (and with
+  it 2.1d.2 and 2.1d), 2.1e.2b.1 (added), 2.1g, 2.1h, 2.2b (and with it
+  2.2), 2.3a (added), 2.4a and 2.4b (added), 2.6c.2 (and with it 2.6c).
+  Added open: 2.3b (the standing SDK rule), 2.4c (owner decisions) and
+  2.6d (adapters). 2.1e.2b stays open: no backend is implemented. The
+  2.1 ticks rest on proposed ADRs, as 8.1c does; the earlier 2.1 ticks
+  rest on accepted ones, so they stand only once the owner accepts
+  ADR-0060 to ADR-0064.
+- Implementation (branch `wf/research-architecture`):
+  - Code, additive only in `crates/domain` and `crates/application`:
+    `12da93d` (plugin identifier, version, capabilities and manifest),
+    `b4e9708` (`VolumeSpaceProbe` and `DiskSpaceGuard`), `c23ab6a`
+    (notifications, keep-awake, global hotkeys and system permissions
+    ports, `StayAwake`), `39a0853` (`PluginHostPort`, `PluginCatalog`),
+    `e76107c` (grants checked on rollback, the guard stops once). The
+    stand-ins are in `crates/application/src/stand_ins.rs`. No frozen
+    port and nothing in `crates/ui` changed.
+  - ADRs: `2aea86e` (ADR-0060, graphics backend per platform),
+    `35193cc` (ADR-0061, media pipeline and output fan-out), `cc18d7d`
+    (ADR-0062, hardware encoder backends), `4b4efc5` (ADR-0063,
+    storage), `2232b3a` (ADR-0064, plugin ABI), `29a1494` (ADR-0065,
+    platform integration ports), each with its index row.
+  - Research: `87a8b85` (`docs/research/upstream-audit.md`), `2705441`
+    (`docs/research/platform-sdk-references.md`).
+  - Licensing, analysis for the owner and not legal advice: `0c7f631`
+    (`docs/licensing/dependency-license-matrix.md`,
+    `docs/licensing/dependencies.csv`, comments in `deny.toml` that point
+    to the matrix, no rule changed), `1796226`
+    (`docs/licensing/codec-patents-and-redistribution.md`), `6b104a7`
+    (`NOTICE`: GPUI sibling crate names as in `Cargo.lock`, wgpu as a
+    Linux transitive dependency, the AOMedia patent licence described
+    with its conditions). `ec62294` indexes both folders in
+    `docs/README.md`.
+- Sources: every ADR and document lists the pages it rests on under
+  References or Sources, with the URL and the version, tag or commit
+  read; all were read on 2026-12-13 as public web pages, and nothing was
+  downloaded, cloned or installed.
+- Corrections made before committing, against the code or the cited
+  source:
+  - ADR-0060: the removed reason is read by `D3d11Device::removed_reason`,
+    not `AdapterInfo`; a per-device `DeviceId` already exists and the
+    adapter LUID is not a device identity; the 5.48 ms readback is
+    ADR-0008's measurement, quoted by ADR-0017.
+  - ADR-0061 and ADR-0062: the unmerged `wf/encoding-output` commits
+    (`9b7b473`, `f095622`, `dcad1c0`, `c747743`; canvas pacing on
+    arrival, the NVENC packet arena, per-frame encode timing) are named,
+    and the drafting-time statement that the branch was empty is dated.
+  - ADR-0063, ADR-0064 and ADR-0065: the stand-ins live in
+    `stand_ins.rs`; each says which of its ports and use cases now exist
+    and which parts do not; ADR-0063's new directory functions are
+    future; ADR-0064 lists the manifest limits the code chose (name and
+    publisher 64 characters, licence 128 bytes of printable ASCII,
+    memory 64 KiB to 512 MiB, call budget 1 to 1000 ms, no zero storage
+    quota) for the owner to confirm.
+  - The research documents link ADR-0062, ADR-0064 and
+    `docs/licensing/` instead of saying they did not exist; the SDK
+    index says ADR-0062 sets no minimum libva version yet.
+  - The codec document paraphrases the AMF runtime's origin instead of
+    quoting it, and the third-party notices and SBOM item is `TASK.md`
+    1.9, not 1.10 (also fixed in the matrix and `NOTICE`).
+- Re-checked from the worktree:
+  - `cargo metadata --format-version 1`: 728 packages, 24 workspace
+    members. `cargo deny --offline check licenses --show-stats`:
+    licenses ok, 0 errors, 0 warnings, 626 notes. `cargo tree -e
+    normal,no-proc-macro -p openrecord-desktop -p
+    openrecord-virtual-camera-source` per target: 279 linked
+    third-party crates on `x86_64-pc-windows-msvc` and 415 on
+    `x86_64-unknown-linux-gnu`, as the matrix states.
+  - The matrix's Appendix A (584 rows) and B (59 rows) against
+    `dependencies.csv` (643 rows): every name, version and licence
+    matches, and every licence in the CSV matches `cargo metadata`.
+  - Relative links and anchors of the changed documents: none broken.
+    Every `TASK.md` item number the new documents cite exists.
+  - Pages read again: the NVIDIA Video Codec SDK 13.0 licence page
+    (NVIDIA DesignWorks SDK License, v. May 10, 2022: no patent rights
+    granted, third-party codec licences are the developer's), AMF
+    v1.5.3 `amf/doc/AMF_Video_Encode_API.md` (forcing a picture type
+    needs `AMF_VIDEO_ENCODER_IDR_PERIOD` set to 0) and the wgpu v31.0.1
+    release page (commit `c1581b33f57e9fa48a2fa9dcaa2f7d367abd4951`).
+- Tests and actual results (Windows 11, debug build):
+  - 53 new tests, 17 in `crates/domain` and 36 in `crates/application`
+    (`#[test]` lines added between `7af8869` and `e76107c`).
+    `cargo test --workspace`: 1546 passed, 0 failed, 22 ignored, against
+    1493 passed before the code commits.
+  - Before every commit: `cargo fmt --all -- --check`, `cargo clippy
+    --workspace --all-targets -- -D warnings`, `cargo test --workspace`,
+    `cargo run -q -p xtask -- check-architecture` (24 crates),
+    `cargo deny check` and `cargo run -q -p xtask -- treemap --check`,
+    all exit 0.
+  - Two gate runs on documentation-only changes had failing tests,
+    while other builds ran on the machine (29 `cargo` and `rustc`
+    processes from other worktrees at one count):
+    - Before `ec62294`: 1501 passed, 1 failed, exit 101. The run's
+      output filter did not keep the test's name; the counts place it in
+      the unit tests of `openrecord-virtual-camera` (the 44 tests not
+      run are those of the three test binaries after it). `cargo test
+      --workspace --no-fail-fast` right after: 1546 passed, 0 failed;
+      the gate then passed. That test is not identified.
+    - Before this entry's commit: `services::recording_audio::tests::
+      audio_never_runs_ahead_of_the_video` and
+      `blocks_beyond_the_hold_limit_are_dropped_while_waiting` in
+      `openrecord-application`, which wait on `thread::sleep` of 20 to
+      50 ms, failed in the gate and again in a `--no-fail-fast` run
+      (1544 passed, 2 failed). `cargo test -p openrecord-application
+      --lib recording_audio` alone passed 8 of 8, three times in a row.
+      This branch does not change that file.
+- Platforms verified / not verified: the new ports and use cases run in
+  unit tests on Windows only. Nothing in ADR-0060 to ADR-0062 is
+  implemented or was tried on any GPU; Linux and macOS are not
+  verified.
+- Known limitations / blockers:
+  - ADR-0060 to ADR-0065 are proposed; the owner accepts or rejects
+    them. The frozen-port changes they need (ADR-0061 section 10,
+    ADR-0062 section 12) are proposals only.
+  - ADR-0061 and ADR-0062 must be reconciled with `wf/encoding-output`
+    when it merges.
+  - The codec document finds that the sources read do not support
+    ADR-0018's statement that the hardware encoder "is licensed with the
+    GPU"; accepted ADR-0017 and ADR-0018 were not edited.
+  - Owner decisions are listed in each document: new dependencies
+    (`ash`, `naga` at build time, `libloading`, `objc2` crates, Media
+    Foundation features of `windows`, wasmtime's LTS line, `ring`
+    directly), Sentry, openh264, the codec patent posture, the AOMedia
+    notice, the `deny.toml` proposals, plugin signing keys, the disk
+    space thresholds and the stub `StoragePort`, `PlatformPort` and
+    `PluginsPort`.
+- Commit / PR: the commits above on `wf/research-architecture`; not
+  pushed, not merged.
+
 ### 2026-12-13 — Recovery at startup and the recovery report (ADR-0031, proposed)
 
 - Task / milestone: `TASK.md` 8.6d, desktop startup wiring and the
