@@ -34,6 +34,7 @@ it must follow it or record why it cannot.
 | Ambient light | 0–100 %, default 50 % | two coloured lights behind the glass, and the specular rim and sheen on glass surfaces |
 | Glow intensity | 0–100 %, default 20 % | the violet halo around active controls; light and steady by default |
 | Opaque fallback | on / off | used when transparency is unavailable or disabled |
+| Pointer light | on / off, default off | a light on the Production tab's glass panels from where the pointer is (see "Glass surfaces and controls") |
 
 ## What each platform allows
 
@@ -82,6 +83,23 @@ sliders, switches and buttons.
   its top edge (an inset shadow, so it follows the rounded corners) and a
   faint diagonal sheen from the upper left. Both scale with Ambient
   light; a faint rim stays at 0.
+- **Pointer light (opt-in).** Added on 2026-12-13 from the owner's
+  brief, which asked for a sheen that follows the pointer. It departs
+  from the static lights above, so it is off by default and stays an
+  option until the owner decides whether to keep it (Settings >
+  Appearance, "Pointer light"). When it is on, with glass surfaces and
+  GPUI's reduce-motion flag clear, each glass panel of the Production
+  tab catches a light from where the pointer is: a linear gradient on
+  the panel's rounded rectangle, under its content, brightest on the
+  side facing the pointer and gone by the middle of the panel. It is
+  strongest with the pointer on the panel's edge and gone 160 px away or
+  at the panel's centre, never stronger than the fixed sheen and in its
+  colour, so Ambient light scales both. The preview stage never catches
+  it. A view is drawn again only for a pointer move of 2 px or more
+  within 160 px of one of its panels; the stage is never drawn again for
+  it (`crates/ui/tests/pointer_light.rs`). Open Record does not yet set
+  the reduce-motion flag from the system setting. Not looked at on
+  screen.
 - **What this is not.** GPUI 0.3 cannot run custom shaders or sample the
   desktop behind the window, so the lights and reflections do not react
   to what is actually behind the window. Only the system blur does. The

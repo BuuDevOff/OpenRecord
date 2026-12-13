@@ -40,6 +40,84 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Opt-in pointer light on the Production glass panels
+
+- Task / milestone: `TASK.md` 11.8d (new). Asked for in the owner's
+  glass brief ("pointer-reactive sheen"); it departs from the static
+  lights of `docs/design/visual-direction.md`, so it ships off and the
+  owner decides whether to keep it.
+- Implementation (branch `wf/ui-design-system`, `310500f`):
+  - Settings > Appearance gains a "Pointer light" switch, off by
+    default. `AppearancePreferences::pointer_sheen` is kept in
+    `preferences.json`, now format version 3; versions 1 and 2 read with
+    it off and are rewritten as version 3 on the next save.
+  - The light is on only with the switch on, glass rather than opaque
+    surfaces and GPUI's reduce-motion flag clear. Each glass panel of
+    the Production tab (scene list, sources, channels, chat,
+    performance, mixer, transport bar) then catches a light from where the pointer is: a linear gradient on
+    its rounded rectangle (GPUI has no radial gradient; a blurred shadow
+    would be clipped to a rectangle), under its content, brightest on
+    the side facing the pointer and gone by the middle of the panel. It
+    is strongest with the pointer on the panel's edge and gone 160 px
+    away or at the panel's centre, never stronger than the fixed sheen
+    and in its colour, so Ambient light scales both. The preview stage
+    never catches it.
+  - Cost: a tracker painted with the tab listens to pointer moves, so
+    nothing listens while Settings is shown. A view is drawn again only
+    for a move of 2 px or more, or the pointer leaving the window, with
+    one of its panels within 160 px of where the pointer was or is. The
+    scenes rail is drawn from its cache and the stage redraws whenever
+    the rail is notified; each rail panel therefore holds a small light
+    view of its own, whose notification draws the rail again as its
+    parent without notifying it.
+- Tests and actual results (Windows 11 Pro 10.0.26300):
+  - `cargo test -q -p openrecord-ui --test pointer_light`: `1 passed`.
+    Shell at 1440 x 900 in GPUI's test window, in-memory services, 20
+    pointer moves per path, renders counted by the render probe, each
+    path with the light off and on (hover changes draw the window
+    whatever the light, so the light's cost is the difference):
+
+    | Path | Production view | Scenes rail | Preview stage |
+    |---|---|---|---|
+    | Stage centre, 100 px | 20 → 20 | 0 → 0 | 20 → 20 |
+    | Channels, 100 px, then out of the window | 22 → 42 | 0 → 0 | 21 → 21 |
+    | Scene list, 100 px, then out of the window | 22 → 42 | 1 → 21 | 22 → 22 |
+    | 1 px in 20 moves, over the channels | 20 → 20 | 0 → 0 | 20 → 20 |
+
+    With reduced motion the light is off: every count is the same with
+    the switch off and on. Without reduced motion the stage and the
+    Production view are drawn on every test frame whatever the light:
+    the in-memory preview never starts and the stage animates meanwhile.
+  - `cargo test -q -p openrecord-ui --lib views::production::light`:
+    `3 passed` (a move
+    under 2 px does not redraw; only a move within reach of a panel
+    does, including from within reach to out of it and out of the
+    window; drawing with the light off, opaque surfaces or reduced
+    motion puts it out and lays no light);
+    `--lib components::pointer_sheen`: `2 passed` (strength 1 on the edge, 0.5 at 80 px outside, 0 at the
+    centre and at 160 px; the gradient runs from the pointer's side);
+    `--lib views::settings::appearance`: `2 passed` (the new switch
+    flips its own setting); `--lib theme::`: `19 passed` (the setting
+    survives the preferences round trip).
+  - `cargo test -q -p openrecord-storage --lib preferences`: `9 passed`
+    (a version 2 file reads with the light off and is rewritten as
+    version 3; a version 4 file is refused and left untouched).
+  - Gate on `310500f`: `cargo fmt --check`, `cargo clippy --workspace
+    --all-targets` (pedantic, `-D warnings`), `cargo test --workspace`:
+    `1587 passed, 0 failed, 22 ignored`; the architecture check (24
+    crates) and `cargo deny check`: passed.
+- Platforms verified / not verified: headless test windows on Windows 11
+  only. Nothing was looked at on screen: how the light looks over a real
+  backdrop, in both themes, is not verified. Linux and macOS not
+  verified.
+- Known limitations / blockers: the scenes rail is drawn again for each
+  move within reach of its panels; its render cost was not measured.
+  Open Record does not set GPUI's reduce-motion flag from the system
+  setting yet (only tests set it), so a system request to reduce motion
+  does not put the light out; the switch does. The Settings tab's panels
+  do not catch the light.
+- Commit / PR: `310500f` on `wf/ui-design-system`, not merged.
+
 ### 2026-12-13 — Transport bar: icons, recording timer, Record shortcut, Tab stops
 
 - Task / milestone: `TASK.md` 11.6c (new). The parent 11.6 stays open:
@@ -98,6 +176,7 @@ original only after a confirmation that says when the copy is partial.
   in their tooltips and accessible names.
 - Commit / PR: `fa68c8b`, `5a2605d`, `dd567de` on `wf/ui-design-system`,
   not merged.
+
 ### 2026-12-13 — Resizable Production workspace and its persistence (ADR-0041, proposed)
 
 - Task / milestone: `TASK.md` 11.5a to 11.5d (resizable splits, hidden
