@@ -227,6 +227,12 @@ pub(crate) fn apply(settings: &Settings, config: &mut sys::EncodeConfig) {
     if settings.aq.temporal {
         rc.flags |= sys::rc_flag::ENABLE_TEMPORAL_AQ;
     }
+    // The presets' lookahead (H.264 P6 and P7 with high-quality tuning:
+    // 16 and 28 pictures on driver API 13.0) holds more pictures than the
+    // encoder has bitstream buffers and copy textures for, and nothing
+    // comes out. It stays off until the pipeline can hold them.
+    rc.flags &= !sys::rc_flag::ENABLE_LOOKAHEAD;
+    rc.lookahead_depth = 0;
     match settings.codec {
         Codec::H264 => {
             // SAFETY: the preset configuration of an H.264 session fills the
@@ -343,7 +349,25 @@ impl NvencEncoder {
         config: VideoEncoderConfig,
         guard_fill: u8,
     ) -> Result<Self, EncoderError> {
-        let settings = config::settings(&config)?;
+        Self::open_adjusted(device, config, guard_fill, |_| {})
+    }
+
+    /// [`open`](Self::open), with `adjust` applied to the settings
+    /// `config` maps to: for tests that compare one NVENC tool on and off
+    /// on the same pictures.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    #[doc(hidden)]
+    pub fn open_adjusted(
+        device: &Arc<D3d11Device>,
+        config: VideoEncoderConfig,
+        guard_fill: u8,
+        adjust: impl FnOnce(&mut Settings),
+    ) -> Result<Self, EncoderError> {
+        let mut settings = config::settings(&config)?;
+        adjust(&mut settings);
         let library = library::library()?;
         let open_error =
             |failure: Failure| map_failure(&failure, Phase::Open, device.removed_reason().is_err());
@@ -737,33 +761,36 @@ mod tests {
     }
 
     #[test]
-    fn aq_replaces_the_presets_and_leaves_its_other_bits() {
-        let lookahead = sys::rc_flag::ENABLE_LOOKAHEAD | sys::rc_flag::STRICT_GOP_TARGET;
+    fn aq_and_lookahead_replace_the_presets_and_other_bits_stay() {
+        let other = sys::rc_flag::STRICT_GOP_TARGET;
         for (aq, expected) in [
             (
                 Aq {
                     spatial: false,
                     temporal: false,
                 },
-                lookahead,
+                other,
             ),
             (
                 Aq {
                     spatial: true,
                     temporal: true,
                 },
-                lookahead | sys::rc_flag::ENABLE_AQ | sys::rc_flag::ENABLE_TEMPORAL_AQ,
+                other | sys::rc_flag::ENABLE_AQ | sys::rc_flag::ENABLE_TEMPORAL_AQ,
             ),
         ] {
             let mut config = sys::EncodeConfig::zeroed();
-            // A preset that turned AQ on at strength 8.
-            config.rc_params.flags = lookahead | sys::rc_flag::ENABLE_AQ | (8 << 12);
+            // A preset with lookahead over 16 pictures and AQ at strength 8.
+            config.rc_params.flags =
+                other | sys::rc_flag::ENABLE_LOOKAHEAD | sys::rc_flag::ENABLE_AQ | (8 << 12);
+            config.rc_params.lookahead_depth = 16;
             let settings = Settings {
                 aq,
                 ..settings(Codec::Hevc, RateControl::ConstantQuality { target: 23 }, 2)
             };
             apply(&settings, &mut config);
             assert_eq!(config.rc_params.flags, expected, "{aq:?}");
+            assert_eq!(config.rc_params.lookahead_depth, 0);
         }
     }
 
