@@ -12,7 +12,8 @@
 //!   scene files (ADR-0026), and save the collection once more when the
 //!   window closes.
 //! - Draw the active scene for the preview stage, with display capture on
-//!   Windows, still images and the CPU preview renderer (ADR-0028).
+//!   Windows, still images, and the Direct3D 11 preview renderer on
+//!   Windows or the CPU one (ADR-0028, ADR-0030).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
 //!   NVENC H.264 or the software AV1 encoder, into the user's Videos
 //!   folder; elsewhere the control says recording is not available yet.
@@ -29,6 +30,7 @@
 
 #![forbid(unsafe_code)]
 
+mod preview;
 mod recording;
 
 use std::path::{Path, PathBuf};
@@ -45,7 +47,6 @@ use openrecord_application::services::recorder::RecorderService;
 use openrecord_application::services::scene::{SaveState, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_capture::ImageFileLoader;
-use openrecord_compositor::{CpuPreviewRenderer, TimedPreviewRenderer};
 use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_platform::SystemResourceMonitor;
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
@@ -308,14 +309,14 @@ fn with_persistent_scenes(mut services: UiServices) -> UiServices {
 fn with_program_preview(mut services: UiServices) -> UiServices {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
     let (capture, capture_unavailable) = display_capture(&clock);
-    let renderer = TimedPreviewRenderer::new(Arc::new(CpuPreviewRenderer::new()), clock);
+    let renderer = preview::renderer(clock);
     let preview = Arc::new(ProgramPreviewService::new(
         Arc::clone(&services.scenes.service),
         PreviewPorts {
             capture,
             capture_unavailable,
             images: Arc::new(ImageFileLoader::new()),
-            renderer: Arc::new(renderer),
+            renderer,
         },
         PreviewConfig::DEFAULT,
     ));
