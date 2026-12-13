@@ -20,6 +20,7 @@ pub mod canvas;
 pub mod errors;
 pub mod ids;
 pub mod platform;
+pub mod plugin;
 pub mod recording;
 pub mod scene;
 pub mod source;

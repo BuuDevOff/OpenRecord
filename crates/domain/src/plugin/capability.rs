@@ -1,0 +1,183 @@
+//! What a plugin is and what it may do.
+
+use std::mem::discriminant;
+
+/// How a plugin runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PluginKind {
+    /// A WebAssembly component inside Open Record, under the sandbox.
+    Component,
+    /// A separate native process, with the user's rights. Not a sandbox.
+    MediaProcess,
+}
+
+/// How much a capability lets a plugin do. Installing a plugin that asks
+/// for an [`Elevated`](CapabilityRisk::Elevated) capability needs an
+/// explicit check box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CapabilityRisk {
+    /// Reads state or keeps its own data.
+    Low,
+    /// Acts for the user, reads what others write, or handles media.
+    Elevated,
+}
+
+/// One power a plugin asks for in its manifest. Network access is
+/// deliberately absent from host API 0.1.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Capability {
+    /// Read the scene list and the active scene.
+    ReadScenes,
+    /// Switch the active scene.
+    SwitchScenes,
+    /// Read stream and recording state and statistics.
+    ReadOutputState,
+    /// Start and stop recordings and streams.
+    ControlOutputs,
+    /// Receive chat messages from the unified chat.
+    ReadChat,
+    /// Send chat messages as the user.
+    SendChat,
+    /// Show system notifications (ADR-0065).
+    Notify,
+    /// Keep data in its own folder, up to `quota_bytes`.
+    Storage {
+        /// Most bytes the plugin's data folder may hold.
+        quota_bytes: u64,
+    },
+    /// Provide a video source (media plugins only).
+    VideoSource,
+    /// Provide an audio source (media plugins only).
+    AudioSource,
+    /// Process an audio track (media plugins only).
+    AudioEffect,
+    /// Process a video frame (media plugins only).
+    VideoFilter,
+}
+
+impl Capability {
+    /// How much the capability lets a plugin do.
+    #[must_use]
+    pub fn risk(&self) -> CapabilityRisk {
+        match self {
+            Self::ReadScenes | Self::ReadOutputState | Self::Notify | Self::Storage { .. } => {
+                CapabilityRisk::Low
+            }
+            Self::SwitchScenes
+            | Self::ControlOutputs
+            | Self::ReadChat
+            | Self::SendChat
+            | Self::VideoSource
+            | Self::AudioSource
+            | Self::AudioEffect
+            | Self::VideoFilter => CapabilityRisk::Elevated,
+        }
+    }
+
+    /// Whether a plugin of `kind` may ask for this capability: the media
+    /// capabilities are for media plugins only, the others for both kinds.
+    #[must_use]
+    pub fn allowed_for(&self, kind: PluginKind) -> bool {
+        let media_only = matches!(
+            self,
+            Self::VideoSource | Self::AudioSource | Self::AudioEffect | Self::VideoFilter
+        );
+        !media_only || kind == PluginKind::MediaProcess
+    }
+
+    /// Whether `self` and `other` are the same capability, whatever their
+    /// storage quotas.
+    pub(super) fn same_as(&self, other: &Self) -> bool {
+        discriminant(self) == discriminant(other)
+    }
+
+    /// Whether granting `self` grants `requested` too: the same
+    /// capability and, for storage, a quota at least as large.
+    pub(super) fn covers(&self, requested: &Self) -> bool {
+        match (self, requested) {
+            (
+                Self::Storage {
+                    quota_bytes: granted,
+                },
+                Self::Storage {
+                    quota_bytes: wanted,
+                },
+            ) => granted >= wanted,
+            _ => self == requested,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ALL: [Capability; 12] = [
+        Capability::ReadScenes,
+        Capability::SwitchScenes,
+        Capability::ReadOutputState,
+        Capability::ControlOutputs,
+        Capability::ReadChat,
+        Capability::SendChat,
+        Capability::Notify,
+        Capability::Storage { quota_bytes: 1 },
+        Capability::VideoSource,
+        Capability::AudioSource,
+        Capability::AudioEffect,
+        Capability::VideoFilter,
+    ];
+
+    #[test]
+    fn risks_follow_adr_0064() {
+        let low: Vec<Capability> = ALL
+            .into_iter()
+            .filter(|capability| capability.risk() == CapabilityRisk::Low)
+            .collect();
+        assert_eq!(
+            low,
+            vec![
+                Capability::ReadScenes,
+                Capability::ReadOutputState,
+                Capability::Notify,
+                Capability::Storage { quota_bytes: 1 },
+            ]
+        );
+    }
+
+    #[test]
+    fn media_capabilities_are_for_media_plugins_only() {
+        for capability in ALL {
+            assert!(
+                capability.allowed_for(PluginKind::MediaProcess),
+                "{capability:?}"
+            );
+        }
+        let for_components: Vec<Capability> = ALL
+            .into_iter()
+            .filter(|capability| !capability.allowed_for(PluginKind::Component))
+            .collect();
+        assert_eq!(
+            for_components,
+            vec![
+                Capability::VideoSource,
+                Capability::AudioSource,
+                Capability::AudioEffect,
+                Capability::VideoFilter,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_larger_storage_quota_covers_a_smaller_one() {
+        let small = Capability::Storage { quota_bytes: 10 };
+        let large = Capability::Storage { quota_bytes: 20 };
+        assert!(large.covers(&small));
+        assert!(large.covers(&large));
+        assert!(!small.covers(&large));
+        assert!(small.same_as(&large));
+        assert!(!small.covers(&Capability::Notify));
+        assert!(Capability::Notify.covers(&Capability::Notify));
+        assert!(!Capability::Notify.covers(&Capability::ReadChat));
+        assert!(!Capability::Notify.same_as(&Capability::ReadChat));
+    }
+}
