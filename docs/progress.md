@@ -40,6 +40,110 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — The blur kept through maximize and restore; the window settles (ADR-0032, proposed)
+
+- Task / milestone: owner report (the window lost its blur for a moment
+  when maximized with the title bar button and when restored) and owner
+  request (a scale animation when the window is maximized, by its button
+  or by a double-click on the title bar); `TASK.md` 11.2 (themes,
+  opacity and blur). No box is ticked: 11.2 still waits on 11.2c.
+- Implementation (branch `fix/backdrop-after-resize`):
+  - `68bf779`: `ports::window_backdrop` (`WindowBackdrop::animate_resizes`,
+    `NativeWindow`, `ToolkitBackdrop`).
+  - `dd2d255`: `openrecord_platform::SystemWindowBackdrop`:
+    `DWMWA_TRANSITIONS_FORCEDISABLED` through `DwmSetWindowAttribute` on
+    Windows (`backdrop/win32.rs`); declines elsewhere.
+  - `0a536af`: the shell turns the compositor's resize animation off while
+    the backdrop is blurred (Acrylic or Mica), on otherwise; the desktop
+    app wires the adapter; `raw-window-handle` 0.6 in `openrecord-ui`
+    for the window's handle.
+  - `742f10b`: `motion::ResizeSettle`: the window's surface settles from
+    96 % of its size and 70 % opacity to full in 240 ms after each
+    maximize, restore or full-screen change; nothing under reduced
+    motion.
+  - `759a5db`: the space above and between the tabs moves the window and
+    maximizes it on a double-click, like the rest of the bar; each tab
+    occludes that drag area.
+  - `baabd34`: the settle holds where Windows animates the change itself
+    (opaque or clear backdrop); around an opaque surface its margin takes
+    the window's colour.
+  - Docs commit: ADR-0032 and this entry.
+- Tests and actual results:
+  - Gate at the branch's code head `baabd34` (Windows 11; run before and
+    after the last two fixes, same counts): `cargo fmt --check`,
+    `cargo clippy --workspace --all-targets -D warnings`, `cargo test
+    --workspace` 1,503 passed, 0 failed, 22 ignored, `xtask
+    check-architecture` (24 crates), `cargo deny check` and `xtask treemap
+    --check`: all pass. `0a536af` alone also passes clippy for the UI and
+    the desktop app.
+  - New unit tests: the port's double (2), the adapter refuses a handle
+    that names no window (1), when the shell asks the compositor (4),
+    the settle curve and its triggers (3).
+- Verification (Windows 11 Pro build 26300, NVIDIA GeForce RTX 3090 Ti,
+  3440 x 1440; own test instances only, one at a time, scratch config
+  through `OPENRECORD_CONFIG_DIR`, closed after each run). Method:
+  striped forms placed directly under a topmost Open Record test window
+  (1300 x 820 at 200,150), one outside the normal window but inside the
+  maximized one, one inside the normal window; mean absolute Laplacian
+  of each region's luma read with `BitBlt` every ~15 ms; bare stripes
+  ~130, seen through the blurred window 3 to 6, above 6 counted sharp;
+  `SC_MAXIMIZE` / `SC_RESTORE` posted to the app's own window, three
+  cycles per instance, settings Acrylic, opacity 25 %, blur 20 %. The
+  scripts live outside the repository (scratch).
+  - Before (release build of `75ec301`, four runs): sharp for 135 to
+    173 ms after each maximize (about 43), and 33 to 322 ms after each
+    restore. Debug and release builds measured the same.
+  - DWM's own acrylic (`DWMSBT_TRANSIENTWINDOW`, tried and dropped): no
+    sharp sample after a maximize, 23 to 32 ms after a restore; but a
+    black/white flip of the form behind, read 1.2 s after each flip,
+    moved the window's mean luma by 0.9 in focus and 0.0 out of focus,
+    against 41.8 and 22.7 for the accent acrylic in the same run.
+  - Both at once: 153 to 166 ms after a maximize, 310 ms after a
+    restore.
+  - After (debug build of this branch): no sharp sample over three
+    maximize and three restore cycles with Acrylic; the flip moved the
+    luma by 46.9 in focus. With Mica, no sharp sample over two cycles;
+    the third run's later samples are void (the test window no longer
+    covered the stripes).
+  - The settle: mean luma of a 24 x 200 strip at the screen's left edge
+    after a maximize: 15.8 at 2 ms (the window not resized yet), 10.6 at
+    38 ms (the window maximized, its surface still inset, so the strip
+    shows the blurred glass without the surface's tint), rising to 16.1 at
+    164 ms, then flat to 694 ms. One run; the luma steps follow the
+    240 ms ease-out curve, the timing is not frame-exact.
+    A second run after `baabd34`: 10.6 at 26 ms, rising to 19.1 at
+    195 ms.
+  - Title bar: GPUI answers `WM_NCHITTEST` from the last pointer position
+    it saw, so a first probe that only sent the hit test read client
+    everywhere and proved nothing. Probe used: a `WM_MOUSEMOVE` posted at
+    each point, then `WM_NCHITTEST` sent, every 20 or 40 px across the
+    bar at four heights. Before `759a5db`: caption (2) across the empty
+    bar, but client (1) over the whole tab column, the space above the
+    tabs included. After: caption above and between the tabs, client on
+    the tabs, minimize (8), maximize (9) and close (20) on the buttons, in
+    the normal and the maximized window. `WM_NCLBUTTONDBLCLK` with
+    `HTCAPTION` posted at an empty spot of the bar maximized the window,
+    a second one restored it. A real pointer's double-click was not
+    tried.
+  - Opaque theme: one capture of the screen's top-left corner 185 ms
+    after a maximize showed the desktop around a slightly smaller window;
+    the same capture with the build of `75ec301`, which has no settle,
+    showed the same, and the edge-strip luma ran the same in both (about
+    9 at 185 ms, 19 at 250 ms, 20.9 from 290 ms): it is Windows' own
+    maximize animation, which stays on with an opaque backdrop. Both
+    captures were deleted after reading.
+- Platforms verified / not verified: Windows 11 only. macOS and Linux
+  not run (the adapter declines there; the settle and the title bar are
+  the only changes).
+- Known limitations / blockers: while the backdrop is blurred, Windows
+  no longer animates the window's opening, closing and minimizing
+  either (the attribute covers all its DWM transitions). The owner saw
+  the blur missing for seconds; on an idle machine it was 0.1 to 0.3 s,
+  and a heavily loaded machine was not measured. The see-through reading
+  of the accent acrylic varies from run to run (0.3 to 46.9 in focus):
+  it refreshes what lies behind with a lag.
+- Commit / PR: pushed to `main` after the gate.
+
 ### 2026-12-13 — Recovery at startup and the recovery report (ADR-0031, proposed)
 
 - Task / milestone: `TASK.md` 8.6d, desktop startup wiring and the
