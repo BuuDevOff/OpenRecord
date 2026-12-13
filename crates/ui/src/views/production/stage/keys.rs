@@ -92,4 +92,36 @@ mod tests {
             assert_eq!(context.as_deref(), Some(KEY_CONTEXT));
         }
     }
+
+    #[test]
+    fn arrows_nudge_and_shift_arrows_nudge_far() {
+        let bindings = bindings();
+        let bound = |keys: &'static str| {
+            let typed = gpui::Keystroke::parse(keys).unwrap();
+            let found = bindings
+                .iter()
+                .filter(|binding| {
+                    binding.match_keystrokes(std::slice::from_ref(&typed)) == Some(false)
+                })
+                .map(KeyBinding::action)
+                .collect::<Vec<_>>();
+            assert_eq!(found.len(), 1, "{keys}");
+            found[0].boxed_clone()
+        };
+        let expected: [(&'static str, Box<dyn Action>); 8] = [
+            ("left", Box::new(NudgeLeft)),
+            ("right", Box::new(NudgeRight)),
+            ("up", Box::new(NudgeUp)),
+            ("down", Box::new(NudgeDown)),
+            ("shift-left", Box::new(NudgeLeftFar)),
+            ("shift-right", Box::new(NudgeRightFar)),
+            ("shift-up", Box::new(NudgeUpFar)),
+            ("shift-down", Box::new(NudgeDownFar)),
+        ];
+        for (keys, action) in expected {
+            assert!(bound(keys).partial_eq(action.as_ref()), "{keys}");
+        }
+        assert!((NUDGE - 1.0).abs() < f64::EPSILON);
+        assert!((NUDGE_FAR - 10.0).abs() < f64::EPSILON);
+    }
 }
