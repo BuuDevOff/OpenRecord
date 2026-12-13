@@ -104,16 +104,27 @@ streaming or recovery yet.
     `recordings_dir()` on this machine: it named a folder ending in
     `Open Record` whose parent exists; nothing was created there. No
     recording was written into the real Videos folder.
+  - The button itself, after the merge into `main` (`d469855`, debug,
+    own instance, scratch recordings folder through the debug-only
+    variable): a click posted to the Record button started a recording
+    (`nvenc-h264`) and the button read `Stop · 0:04` on a capture; a
+    second click stopped it. The recorder logged 5212 ms recorded,
+    157 frames encoded (44 captured, 113 repeated to hold 30 fps), 0
+    lost, 267,632 bytes in 3 fragments, 4 synced checkpoints, complete;
+    the file starts with `ftyp` and its journal sat next to it. The file
+    and the captures (they show the screen) were deleted. The status line
+    after the stop was not read: the pointer still hovered the button,
+    so it showed the button's hint. Gate at `d469855`: fmt and clippy
+    clean, 1425 passed, 0 failed, 22 ignored, architecture and deny ok.
   - Gate at `0f624c4` (the commits after it change documentation only):
     `cargo fmt --all -- --check` clean; `cargo clippy --workspace
     --all-targets -- -D warnings` clean; `cargo test --workspace` 1425
     passed, 0 failed, 22 ignored (32 tests added on the branch, 2 of
     them the ignored live tests); architecture check passed (24 crates);
     `cargo deny check` advisories, bans, licenses and sources ok.
-- Not done: the Record button itself was not pressed in this check
-  (the live check drives the same recorder and launcher without the
-  UI), so the elapsed time, the disabled states and the status line
-  were checked by unit tests only, not on screen; macOS and Linux were
+- Not done: the disabled states during start and stop and the status
+  line after a stop were checked by unit tests only, not on screen;
+  macOS and Linux were
   not run, and their build was not compiled locally (CI builds them;
   there is no launcher there, and the Videos folder and UTC clock code
   is untested there); pause, resume, splitting, canvas and track
