@@ -455,21 +455,16 @@ impl SettingsView {
                 let _ = this.update(cx, |view, cx| view.set_form_protocol(protocol, cx));
             }
         });
-        let choices = segmented(
+        let focus = self.focus.get("destination-protocol", 0, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        segmented(
             "destination-protocol",
             &labels,
             selected,
+            &focus,
+            ringed,
             palette,
             &on_select,
-        );
-        let focus = self.focus.get("destination-protocol", 0, cx);
-        self.choice_group(
-            "destination-protocol-group",
-            choices,
-            (selected, labels.len()),
-            &focus,
-            palette,
-            on_select,
         )
     }
 }

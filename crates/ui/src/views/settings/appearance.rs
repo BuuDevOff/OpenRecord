@@ -240,19 +240,14 @@ impl SettingsView {
             }
         });
         let focus = self.focus.get("appearance-material", 0, cx);
-        let choices = segmented("material", &labels, selected, palette, &on_select);
-        let group = self.choice_group(
-            "appearance-material",
-            choices,
-            (selected, labels.len()),
-            &focus,
-            palette,
-            on_select,
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let choices = segmented(
+            "material", &labels, selected, &focus, ringed, palette, &on_select,
         );
         setting_row(
             "Blur material",
             "Acrylic blurs windows; Mica tints from the wallpaper.",
-            group.into_any_element(),
+            choices.into_any_element(),
             palette,
         )
     }

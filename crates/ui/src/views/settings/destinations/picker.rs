@@ -206,15 +206,16 @@ impl SettingsView {
             // The view only goes away with its window; nothing to do then.
             let _ = this.update(cx, |view, cx| view.set_picker_category(category, cx));
         });
-        let choices = segmented("platform-category", &labels, index, palette, &on_select);
         let focus = self.focus.get("platform-category", 0, cx);
-        self.choice_group(
-            "platform-category-group",
-            choices,
-            (index, labels.len()),
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        segmented(
+            "platform-category",
+            &labels,
+            index,
             &focus,
+            ringed,
             palette,
-            on_select,
+            &on_select,
         )
     }
 }
