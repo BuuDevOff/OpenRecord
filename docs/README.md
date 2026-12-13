@@ -9,6 +9,11 @@ This directory contains all non-code project documentation.
 - [`adr/`](adr/) — Architecture Decision Records.
 - [`architecture/threading.md`](architecture/threading.md) — pipeline
   threads, channels, backpressure, real-time rules and shutdown order.
+- [`research/`](research/) — the upstream audit with pinned reviewed
+  versions and the index of official platform SDK documentation.
+- [`licensing/`](licensing/) — the dependency and licence matrix of the
+  shipped graph, and codec patents, redistribution terms and GPL
+  incompatibilities (analysis for the owner, not legal advice).
 - [`assets/`](assets/) — logos, banners and other long-lived visual
   assets referenced from `README.md`.
 
