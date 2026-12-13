@@ -87,7 +87,8 @@ changing.
 | debug `3bf29cc` | the Settings tab, no preview (window 1550×830) | 57.2 | 157 / 172 MiB |
 
 (a) A menu was open in the window during this run; the script did not
-open it. (b) The first launch after the build.
+open it. (b) Unexplained: the second launch after the build; no capture
+of the window was kept for that run.
 
 The debug app costs about half a core with or without the preview, so
 its figures say nothing about the preview. The release runs do: a live
