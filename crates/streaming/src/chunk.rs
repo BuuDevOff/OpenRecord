@@ -94,16 +94,33 @@ impl ChunkWriter {
         header: Header,
         payload: &[u8],
     ) -> Result<(), ChunkError> {
+        self.write_parts(out, header, std::iter::once(payload))
+    }
+
+    /// Append the message made of `parts`, one after the other, as chunks
+    /// to `out`: the same bytes as [`Self::write`] of their concatenation,
+    /// without building it first. On an error `out` is left as it was.
+    pub(crate) fn write_parts<'a, I>(
+        &self,
+        out: &mut Vec<u8>,
+        header: Header,
+        parts: I,
+    ) -> Result<(), ChunkError>
+    where
+        I: Iterator<Item = &'a [u8]> + Clone,
+    {
         if !(2..=65_599).contains(&header.csid) {
             return Err(ChunkError::InvalidChunkStream);
         }
-        let length = u32::try_from(payload.len())
-            .ok()
-            .filter(|&len| len as usize <= MAX_MESSAGE_LEN)
+        let total = parts
+            .clone()
+            .try_fold(0_usize, |sum, part| sum.checked_add(part.len()))
+            .filter(|&len| len <= MAX_MESSAGE_LEN)
             .ok_or(ChunkError::MessageTooLarge)?;
+        let length = u32::try_from(total).map_err(|_| ChunkError::MessageTooLarge)?;
         let extended = header.timestamp >= EXTENDED;
-        let continuations = payload.len().saturating_sub(1) / self.chunk_size;
-        out.reserve(payload.len() + 18 + continuations * 7);
+        let continuations = total.saturating_sub(1) / self.chunk_size;
+        out.reserve(total + 18 + continuations * 7);
 
         write_basic_header(out, 0, header.csid);
         let ts_field = if extended { EXTENDED } else { header.timestamp };
@@ -114,14 +131,23 @@ impl ChunkWriter {
         if extended {
             out.extend_from_slice(&header.timestamp.to_be_bytes());
         }
-        for (index, chunk) in payload.chunks(self.chunk_size).enumerate() {
-            if index > 0 {
-                write_basic_header(out, 3, header.csid);
-                if extended {
-                    out.extend_from_slice(&header.timestamp.to_be_bytes());
+        // Bytes left in the current chunk; a continuation header starts the
+        // next one only when there is something to put in it.
+        let mut room = self.chunk_size;
+        for mut part in parts {
+            while !part.is_empty() {
+                if room == 0 {
+                    write_basic_header(out, 3, header.csid);
+                    if extended {
+                        out.extend_from_slice(&header.timestamp.to_be_bytes());
+                    }
+                    room = self.chunk_size;
                 }
+                let (now, rest) = part.split_at(room.min(part.len()));
+                out.extend_from_slice(now);
+                room -= now.len();
+                part = rest;
             }
-            out.extend_from_slice(chunk);
         }
         Ok(())
     }
@@ -482,6 +508,64 @@ mod tests {
             writer.set_chunk_size(0x8000_0000),
             Err(ChunkError::InvalidChunkSize)
         );
+    }
+
+    #[test]
+    fn parts_give_the_chunks_of_their_concatenation() {
+        let payload: Vec<u8> = (0..700_u16)
+            .map(|i| u8::try_from(i % 251).unwrap())
+            .collect();
+        // Cut points, sorted; a repeated one makes an empty part.
+        let cuts: [&[usize]; 7] = [
+            &[],
+            &[0],
+            &[5],
+            &[127, 128, 129],
+            &[128, 128, 256],
+            &[5, 5, 300, 699],
+            &[700],
+        ];
+        for chunk_size in [1, 2, 127, 128, 129, 300, 700, 4096] {
+            let mut writer = ChunkWriter::new();
+            writer.set_chunk_size(chunk_size).unwrap();
+            for timestamp in [40, 0xFF_FFFF] {
+                let whole = written(&writer, header(6, timestamp), &payload);
+                for points in cuts {
+                    let mut parts = Vec::new();
+                    let mut from = 0;
+                    for &cut in points {
+                        parts.push(&payload[from..cut]);
+                        from = cut;
+                    }
+                    parts.push(&payload[from..]);
+                    let mut out = vec![0xEE];
+                    writer
+                        .write_parts(&mut out, header(6, timestamp), parts.iter().copied())
+                        .unwrap();
+                    assert_eq!(out[0], 0xEE);
+                    assert!(
+                        out[1..] == whole[..],
+                        "chunk size {chunk_size}, timestamp {timestamp}, cuts {points:?}"
+                    );
+                }
+            }
+        }
+
+        // No parts: an empty message. Parts over the limit together: refused,
+        // and nothing is written.
+        let writer = ChunkWriter::new();
+        let mut out = Vec::new();
+        writer
+            .write_parts(&mut out, header(6, 0), std::iter::empty())
+            .unwrap();
+        assert_eq!(out, written(&writer, header(6, 0), &[]));
+        let half = vec![0_u8; MAX_MESSAGE_LEN / 2 + 1];
+        let mut out = vec![1, 2];
+        assert_eq!(
+            writer.write_parts(&mut out, header(6, 0), [&half[..], &half[..]].into_iter()),
+            Err(ChunkError::MessageTooLarge)
+        );
+        assert_eq!(out, [1, 2]);
     }
 
     #[test]

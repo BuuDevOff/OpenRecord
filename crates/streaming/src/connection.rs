@@ -15,6 +15,7 @@
 //! `close`, which end the connection.
 
 use std::fmt;
+use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -205,6 +206,10 @@ pub struct RtmpConnection {
     inbound: Vec<u8>,
     out: Vec<u8>,
     body: Vec<u8>,
+    /// Ranges of the packet being sent that follow `body` in its message:
+    /// the payload goes from the packet's buffer into the chunks, without
+    /// a copy into `body` first (ADR-0051).
+    runs: Vec<Range<usize>>,
 }
 
 fn protocol_error<E>(_: E) -> PublishError {
@@ -282,6 +287,7 @@ impl RtmpConnection {
             inbound: Vec::new(),
             out: Vec::new(),
             body: Vec::new(),
+            runs: Vec::new(),
         };
         connection.handshake(started_at, deadline)?;
         connection.setup(config.chunk_size, deadline)?;
@@ -620,13 +626,20 @@ impl RtmpConnection {
         let data = packet.packet.data.as_ref();
         let framing = packet.packet.framing;
         self.body.clear();
+        self.runs.clear();
         let (csid, type_id) = match packet.track {
             Track::Video => {
                 let keyframe = packet.packet.is_keyframe;
                 match &self.plan.video {
                     VideoPlan::H264 { .. } => {
                         flv::avc_nalu_header(&mut self.body, keyframe, composition);
-                        append_nal_units(NalCodec::H264, framing, data, &mut self.body)?;
+                        nal_units(
+                            NalCodec::H264,
+                            framing,
+                            data,
+                            &mut self.body,
+                            &mut self.runs,
+                        )?;
                     }
                     VideoPlan::Hevc { .. } => {
                         flv::ex_coded_frames_header(
@@ -635,7 +648,13 @@ impl RtmpConnection {
                             keyframe,
                             composition,
                         );
-                        append_nal_units(NalCodec::Hevc, framing, data, &mut self.body)?;
+                        nal_units(
+                            NalCodec::Hevc,
+                            framing,
+                            data,
+                            &mut self.body,
+                            &mut self.runs,
+                        )?;
                     }
                     VideoPlan::Av1 { .. } => {
                         flv::ex_coded_frames_header(&mut self.body, FourCc::Av1, keyframe, 0);
@@ -647,29 +666,49 @@ impl RtmpConnection {
             }
             Track::Audio(_) => {
                 flv::aac_raw_header(&mut self.body);
-                self.body.extend_from_slice(data);
+                self.runs.push(0..data.len());
                 (CSID_AUDIO, message::AUDIO)
             }
         };
-        self.send_body_at(csid, type_id, self.stream_id, timestamp, false)
+        self.out.clear();
+        let parts = std::iter::once(self.body.as_slice())
+            .chain(self.runs.iter().map(|run| &data[run.clone()]));
+        let written = self.writer.write_parts(
+            &mut self.out,
+            Header {
+                csid,
+                timestamp,
+                type_id,
+                stream_id: self.stream_id,
+            },
+            parts,
+        );
+        self.body.clear();
+        self.runs.clear();
+        match written {
+            Ok(()) => self.link.write_all(&self.out),
+            Err(_) => Err(internal()),
+        }
     }
 }
 
-/// Append the NAL units of an H.264 or HEVC packet to `out` behind 4-byte
-/// lengths, without access unit delimiters: Annex B packets are converted,
-/// length-prefixed ones copied as they are (ADR-0051).
-fn append_nal_units(
+/// The NAL units of an H.264 or HEVC packet behind 4-byte lengths, without
+/// access unit delimiters, as the rest of a message after `body`: Annex B
+/// packets are converted into `body`; for length-prefixed ones `runs` is
+/// set to the ranges of the packet to send as they are (ADR-0051).
+fn nal_units(
     codec: NalCodec,
     framing: PacketFraming,
     data: &[u8],
-    out: &mut Vec<u8>,
+    body: &mut Vec<u8>,
+    runs: &mut Vec<Range<usize>>,
 ) -> Result<(), PublishError> {
-    let appended = match framing {
-        PacketFraming::AnnexB => nal::annex_b_to_length_prefixed(codec, data, out),
-        PacketFraming::LengthPrefixed4 => nal::append_length_prefixed(codec, data, out),
+    let framed = match framing {
+        PacketFraming::AnnexB => nal::annex_b_to_length_prefixed(codec, data, body),
+        PacketFraming::LengthPrefixed4 => nal::length_prefixed_runs(codec, data, runs),
         PacketFraming::Raw | PacketFraming::Obu => Err(nal::NalError::NotAnnexB),
     };
-    appended.map_err(|_| PublishError::fatal(StreamFailure::Internal))
+    framed.map_err(|_| PublishError::fatal(StreamFailure::Internal))
 }
 
 /// The stream id of a `createStream` result: a whole number from 1 to
@@ -875,15 +914,35 @@ mod tests {
             length_prefixed.extend_from_slice(&u32::try_from(unit.len()).unwrap().to_be_bytes());
             length_prefixed.extend_from_slice(unit);
         }
+        // The message after the FLV header: what `body` gained, then the runs.
         let body = |framing, data: &[u8]| {
-            let mut out = Vec::new();
-            append_nal_units(NalCodec::H264, framing, data, &mut out).map(|()| out)
+            let (mut out, mut runs) = (Vec::new(), Vec::new());
+            nal_units(NalCodec::H264, framing, data, &mut out, &mut runs).map(|()| {
+                for run in runs {
+                    out.extend_from_slice(&data[run]);
+                }
+                out
+            })
         };
         let expected = body(PacketFraming::AnnexB, &annex_b).unwrap();
         assert_eq!(
             body(PacketFraming::LengthPrefixed4, &length_prefixed).unwrap(),
             expected
         );
+        // A length-prefixed packet is not copied: one range of it, after
+        // the delimiter.
+        let (mut out, mut runs) = (Vec::new(), Vec::new());
+        nal_units(
+            NalCodec::H264,
+            PacketFraming::LengthPrefixed4,
+            &length_prefixed,
+            &mut out,
+            &mut runs,
+        )
+        .unwrap();
+        assert_eq!(out, b"");
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0], 6..length_prefixed.len());
         assert_eq!(&expected[..4], &[0, 0, 0, 2], "the delimiter is dropped");
         for framing in [PacketFraming::Raw, PacketFraming::Obu] {
             assert_eq!(
