@@ -14,13 +14,14 @@ use gpui::{
 use super::page::{column, error_note, page_header};
 use super::{SettingsCategory, SettingsView};
 use crate::components::{
-    glass_panel, rim, section_header, segmented, sheen, slider, toggle, OnChange, SWITCH_RADIUS,
+    button, glass_panel, rim, section_header, segmented, sheen, slider, toggle, ButtonKind,
+    OnChange, SWITCH_RADIUS,
 };
 use crate::services::{Persistence, UiServices};
 use crate::theme::{Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings};
 use crate::tokens::{self, font_size, line_height, px, radius, spacing, with_alpha};
 use crate::views::Shell;
-use openrecord_application::ports::workspace::Motion;
+use openrecord_application::ports::workspace::{Motion, LAYOUT_PRESETS};
 
 /// Narrowest the label column of a row gets before the control wraps
 /// under it.
@@ -104,6 +105,9 @@ const MOTIONS: [Motion; 2] = [Motion::Full, Motion::Reduced];
 
 /// What the Motion row says under its title.
 const MOTION_CAPTION: &str = "Reduced shows each change at once, without movement.";
+
+/// What the Layout row says under its title.
+const LAYOUT_CAPTION: &str = "Arranges the Production tab at once.";
 
 /// The name of `motion` in the Motion row.
 fn motion_label(motion: Motion) -> &'static str {
@@ -279,7 +283,8 @@ impl SettingsView {
         )
     }
 
-    /// The display settings: how much the interface moves.
+    /// The display settings: how much the interface moves, and layouts of
+    /// the Production tab to start from.
     fn display_section(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let current = self
             .shell
@@ -305,12 +310,47 @@ impl SettingsView {
         let choices = segmented(
             "motion", &labels, selected, &focus, ringed, palette, &on_select,
         );
+        let mut presets = div().flex().flex_wrap().gap(px(spacing::S));
+        for (index, preset) in LAYOUT_PRESETS.iter().enumerate() {
+            let focus = self.focus.get(
+                "appearance-layout",
+                u64::try_from(index).unwrap_or(u64::MAX),
+                cx,
+            );
+            let layout = preset.layout;
+            let shell = self.shell.clone();
+            presets = presets.child(
+                self.focusable(
+                    button(
+                        ("layout-preset", index),
+                        preset.name,
+                        ButtonKind::Secondary,
+                        false,
+                        palette,
+                    ),
+                    &focus,
+                    radius::MD,
+                    palette,
+                )
+                .aria_label(preset.name)
+                .on_click(move |_, _, cx| {
+                    // The shell only goes away with its window.
+                    let _ = shell.update(cx, |shell, cx| shell.apply_layout(layout, cx));
+                }),
+            );
+        }
         glass_panel(palette)
             .child(section_header("Display", None, palette))
             .child(setting_row(
                 "Motion",
                 MOTION_CAPTION,
                 choices.into_any_element(),
+                palette,
+            ))
+            .child(setting_row(
+                "Layout",
+                LAYOUT_CAPTION,
+                presets.into_any_element(),
                 palette,
             ))
     }
@@ -497,13 +537,85 @@ mod tests {
         }
     }
 
+    /// Press and release `key` on the focused element; GPUI turns Enter
+    /// into a click on the key up.
+    fn press(cx: &mut gpui::VisualTestContext, key: &'static str) {
+        let keystroke = gpui::Keystroke::parse(key).expect("a key name");
+        cx.simulate_event(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        cx.run_until_parked();
+    }
+
+    #[test]
+    fn the_display_section_sets_production_motion_and_layout_from_the_keyboard() {
+        use std::sync::Arc;
+        use std::time::Duration;
+
+        use gpui::{px, size, TestAppContext, VisualTestContext, Window};
+        use openrecord_application::in_memory::InMemoryWorkspaceStore;
+        use openrecord_application::ports::workspace::WorkspaceStore;
+
+        let store = Arc::new(InMemoryWorkspaceStore::default());
+        let mut app = TestAppContext::single();
+        app.set_global(UiServices {
+            workspace: Arc::clone(&store) as Arc<dyn WorkspaceStore>,
+            ..UiServices::in_memory()
+        });
+        // The real shell, with its Production view, in a window of its own;
+        // the Settings page under test in another, editing through it.
+        let shell_window = app.open_window(size(px(1280.0), px(800.0)), |_, cx| {
+            Shell::new(ThemeSettings::default(), cx)
+        });
+        let shell = shell_window.root(&mut app).expect("the shell");
+        let weak = shell.downgrade();
+        let window = app.open_window(size(px(960.0), px(600.0)), move |_, cx| {
+            let mut view = SettingsView::new(weak.clone(), cx);
+            view.select(SettingsCategory::Appearance, cx);
+            view
+        });
+        let view = window.root(&mut app).expect("the Settings view");
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        assert_eq!(shell.read_with(&cx, Shell::motion), Motion::Full);
+
+        // Motion: Right moves the choice to Reduced.
+        let motion = view.update(&mut cx, |view, cx| {
+            view.focus.get("appearance-motion", 0, cx)
+        });
+        cx.update(|window, cx| window.focus(&motion, cx));
+        cx.run_until_parked();
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        assert_eq!(shell.read_with(&cx, Shell::motion), Motion::Reduced);
+        assert!(cx.update(|_, cx| cx.reduce_motion()));
+
+        // Layout: Enter on the second preset arranges Production.
+        cx.update(Window::simulate_next_frame);
+        let preset = view.update(&mut cx, |view, cx| {
+            view.focus.get("appearance-layout", 1, cx)
+        });
+        cx.update(|window, cx| window.focus(&preset, cx));
+        cx.run_until_parked();
+        press(&mut cx, "enter");
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        let saved = store.load().unwrap();
+        assert_eq!(saved.layout, LAYOUT_PRESETS[1].layout);
+        assert_eq!(saved.display.motion, Motion::Reduced);
+    }
+
     #[test]
     fn captions_are_one_short_sentence() {
         let captions = SLIDERS
             .iter()
             .map(|row| row.caption)
             .chain(SWITCHES.iter().map(|row| row.caption))
-            .chain([MOTION_CAPTION]);
+            .chain([MOTION_CAPTION, LAYOUT_CAPTION]);
         for caption in captions {
             assert!(caption.len() <= 60, "{caption}");
             assert!(caption.ends_with('.'), "{caption}");

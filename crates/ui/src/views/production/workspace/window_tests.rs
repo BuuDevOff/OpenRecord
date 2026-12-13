@@ -12,7 +12,7 @@ use gpui::{
 };
 use openrecord_application::in_memory::InMemoryWorkspaceStore;
 use openrecord_application::ports::workspace::{
-    MixerDock, Motion, WorkspaceLayout, WorkspaceStore,
+    MixerDock, Motion, WorkspaceLayout, WorkspaceStore, LAYOUT_PRESETS,
 };
 
 use super::super::ProductionView;
@@ -129,6 +129,30 @@ fn reduced_motion_applies_at_once_and_survives_a_layout_save_and_a_restart() {
     cx.executor().advance_clock(SAVE_DELAY * 2);
     cx.run_until_parked();
     assert_eq!(store.load().unwrap().display.motion, Motion::Full);
+}
+
+#[test]
+fn a_preset_shows_its_layout_exactly_and_is_saved() {
+    let Opened {
+        mut cx,
+        view,
+        store,
+    } = open();
+    for preset in LAYOUT_PRESETS.iter().rev() {
+        view.update(&mut cx, |view, cx| view.apply_layout(preset.layout, cx));
+        assert_eq!(layout(&view, &mut cx), preset.layout, "{}", preset.name);
+        frames(&mut cx, 2);
+        cx.executor().advance_clock(SAVE_DELAY * 2);
+        cx.run_until_parked();
+        assert_eq!(
+            store.load().unwrap().layout,
+            preset.layout,
+            "{}",
+            preset.name
+        );
+    }
+    // The last one applied is Default: a reset.
+    assert_eq!(layout(&view, &mut cx), WorkspaceLayout::DEFAULT);
 }
 
 #[test]

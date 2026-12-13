@@ -499,6 +499,14 @@ impl ProductionView {
         }
     }
 
+    /// Show `layout` in place of the current one, as a preset of Settings
+    /// asks; it is saved like any other change.
+    pub(crate) fn apply_layout(&mut self, layout: WorkspaceLayout, cx: &mut Context<'_, Self>) {
+        self.workspace.menu = None;
+        self.workspace.drag = None;
+        self.change_layout(|current| *current = layout, cx);
+    }
+
     /// How much the interface moves, as the workspace keeps it.
     pub(crate) fn motion(&self) -> Motion {
         self.workspace.state.display.motion

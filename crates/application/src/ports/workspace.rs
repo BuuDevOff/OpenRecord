@@ -93,6 +93,44 @@ impl Default for WorkspaceLayout {
     }
 }
 
+/// A layout Open Record offers by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LayoutPreset {
+    /// The name shown.
+    pub name: &'static str,
+    /// The layout.
+    pub layout: WorkspaceLayout,
+}
+
+/// The layouts Open Record offers (Settings > Appearance). The first is
+/// [`WorkspaceLayout::DEFAULT`], so applying it resets the layout; the
+/// others fold panels or raise the mixer and keep the default sizes for
+/// the rest.
+pub const LAYOUT_PRESETS: [LayoutPreset; 3] = [
+    LayoutPreset {
+        name: "Default",
+        layout: WorkspaceLayout::DEFAULT,
+    },
+    LayoutPreset {
+        name: "Focus on the preview",
+        layout: WorkspaceLayout {
+            collapsed: CollapsedPanels {
+                left_rail: true,
+                right_rail: true,
+                mixer: true,
+            },
+            ..WorkspaceLayout::DEFAULT
+        },
+    },
+    LayoutPreset {
+        name: "Large mixer",
+        layout: WorkspaceLayout {
+            mixer: 320,
+            ..WorkspaceLayout::DEFAULT
+        },
+    },
+];
+
 /// A layout the user saved under a name.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SavedLayout {
@@ -237,6 +275,19 @@ mod tests {
         assert!(saved(&"x".repeat(MAX_LAYOUT_NAME)).is_valid());
         for invalid in ["", "   ", "tab\there", &"x".repeat(MAX_LAYOUT_NAME + 1)] {
             assert!(!saved(invalid).is_valid(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn the_presets_are_valid_distinct_and_start_with_the_default() {
+        assert_eq!(LAYOUT_PRESETS[0].layout, WorkspaceLayout::DEFAULT);
+        for (index, preset) in LAYOUT_PRESETS.iter().enumerate() {
+            assert!(preset.layout.is_valid(), "{preset:?}");
+            assert!(!preset.layout.preview_only, "{preset:?}");
+            for other in &LAYOUT_PRESETS[index + 1..] {
+                assert_ne!(preset.name, other.name);
+                assert_ne!(preset.layout, other.layout);
+            }
         }
     }
 

@@ -233,6 +233,16 @@ impl Shell {
         self.settings_view.update(cx, |_, cx| cx.notify());
     }
 
+    /// Arrange the Production tab as `layout` (a preset of Settings).
+    pub(super) fn apply_layout(
+        &mut self,
+        layout: openrecord_application::ports::workspace::WorkspaceLayout,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.production
+            .update(cx, |production, cx| production.apply_layout(layout, cx));
+    }
+
     fn select_tab(&mut self, tab: Tab, cx: &mut Context<'_, Self>) {
         if self.tab == Tab::Settings && tab != Tab::Settings {
             // Closes an open destination form and wipes a typed stream key.
