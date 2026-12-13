@@ -31,7 +31,7 @@ use openrecord_media_core::SystemMediaClock;
 use openrecord_muxing::Muxer;
 use openrecord_nvenc::NvencBackend;
 use openrecord_recovery::{
-    create_durable_file, create_journal_file, journal_path_for, JournalHeader,
+    create_journal_file, create_recording_file, journal_path_for, JournalHeader,
 };
 use tracing::{info, warn};
 
@@ -146,13 +146,14 @@ impl Drop for Created {
     }
 }
 
-/// Create the recording and its journal next to it.
+/// Create the recording and its journal next to it. The recording file
+/// has a second handle, so its syncs run beside the writes (ADR-0051).
 fn create_output(
     path: &Path,
     session: u64,
     created: &mut Created,
 ) -> Result<RecordingOutput, LaunchError> {
-    let file = create_durable_file(path).map_err(|error| create_failure(&error))?;
+    let file = create_recording_file(path).map_err(|error| create_failure(&error))?;
     created.0.push(path.to_owned());
     let media = path
         .file_name()
@@ -278,6 +279,8 @@ impl LaunchedRecording for LiveRecording {
 /// The pipeline's counters, for diagnosing a recording that lost frames.
 fn log_counts(video: VideoPath, report: &RecordingReport) {
     let pacing = report.canvas.pacing;
+    let latency = report.encode.feed_to_packet;
+    let micros = |at: Option<Duration>| at.map_or(0, |at| at.as_micros());
     info!(
         path = video.name(),
         state = ?report.state,
@@ -288,9 +291,14 @@ fn log_counts(video: VideoPath, report: &RecordingReport) {
         repeated = pacing.repeats,
         superseded = pacing.frames_superseded,
         late = pacing.frames_late,
+        late_same_slot = pacing.frames_late_same_slot,
         slots_skipped = pacing.slots_skipped,
         encoded = report.encode.frames_encoded,
         skipped_busy = report.encode.frames_skipped_busy,
+        over_budget = report.encode.frames_over_budget,
+        encode_p50_us = micros(latency.quantile(500)),
+        encode_p99_us = micros(latency.quantile(990)),
+        encode_max_us = micros(latency.max()),
         lost = lost_frames(report),
         "recording pipeline counts"
     );

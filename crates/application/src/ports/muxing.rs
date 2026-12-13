@@ -135,6 +135,37 @@ pub trait SyncWrite: Write + Send {
     /// for files (`fdatasync` on Linux, `F_FULLFSYNC` on macOS,
     /// `FlushFileBuffers` on Windows). Memory sinks have nothing to do.
     fn sync_data(&mut self) -> io::Result<()>;
+
+    /// A handle that syncs the same data from another thread without
+    /// holding up writes through this sink meanwhile, if the sink has one
+    /// (ADR-0051). A sync through it covers what was written before it
+    /// started. `None` by default: syncs then go through
+    /// [`SyncWrite::sync_data`] on the writing thread.
+    ///
+    /// # Errors
+    ///
+    /// The handle could not be made.
+    fn sync_handle(&self) -> io::Result<Option<Box<dyn DataSync>>> {
+        Ok(None)
+    }
+}
+
+/// Pushes the data of a sink to stable storage from another thread
+/// ([`SyncWrite::sync_handle`]).
+pub trait DataSync: Send + fmt::Debug {
+    /// Push what was written to the sink before this call to stable
+    /// storage.
+    ///
+    /// # Errors
+    ///
+    /// The sync failed: what was written may not be on stable storage.
+    fn sync_data(&mut self) -> io::Result<()>;
+}
+
+impl DataSync for std::fs::File {
+    fn sync_data(&mut self) -> io::Result<()> {
+        std::fs::File::sync_data(self)
+    }
 }
 
 impl SyncWrite for std::fs::File {
@@ -153,11 +184,19 @@ impl<T: SyncWrite + ?Sized> SyncWrite for &mut T {
     fn sync_data(&mut self) -> io::Result<()> {
         (**self).sync_data()
     }
+
+    fn sync_handle(&self) -> io::Result<Option<Box<dyn DataSync>>> {
+        (**self).sync_handle()
+    }
 }
 
 impl<T: SyncWrite + ?Sized> SyncWrite for Box<T> {
     fn sync_data(&mut self) -> io::Result<()> {
         (**self).sync_data()
+    }
+
+    fn sync_handle(&self) -> io::Result<Option<Box<dyn DataSync>>> {
+        (**self).sync_handle()
     }
 }
 
@@ -197,6 +236,16 @@ pub trait ContainerWriter: Send + fmt::Debug {
     /// ([`SyncWrite::sync_data`]). Allowed after
     /// [`ContainerWriter::finish`].
     fn sync(&mut self) -> Result<(), MuxError>;
+
+    /// The sink's handle to sync from another thread
+    /// ([`SyncWrite::sync_handle`]); `None` by default.
+    ///
+    /// # Errors
+    ///
+    /// The sink could not make the handle.
+    fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+        Ok(None)
+    }
 }
 
 /// Muxer factory port.

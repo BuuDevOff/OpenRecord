@@ -1,6 +1,7 @@
-//! H.264 and HEVC bitstream helpers: Annex B splitting, emulation
-//! prevention removal, the parameter-set fields the MP4 configuration
-//! records need, and the `avcC` and `hvcC` records themselves.
+//! H.264 and HEVC bitstream helpers: Annex B splitting, the conversion of
+//! Annex B to 4-byte NAL unit lengths (ADR-0051), emulation prevention
+//! removal, the parameter-set fields the MP4 configuration records need,
+//! and the `avcC` and `hvcC` records themselves.
 //!
 //! Syntax references: ITU-T H.264 7.3.1 (NAL unit header) and 7.3.2.1.1
 //! (sequence parameter set), ITU-T H.265 7.3.1.2 (NAL unit header),
@@ -8,6 +9,8 @@
 //! Annex B of both. Malformed input is rejected, never guessed at.
 
 use std::fmt;
+
+use bytes::{BufMut, BytesMut};
 
 /// Why a bitstream could not be parsed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,11 +47,99 @@ impl fmt::Display for BitstreamError {
 impl std::error::Error for BitstreamError {}
 
 /// Position of the first byte of the next `00 00 01` at or after `from`.
+///
+/// Looks at every third byte while it is above 1: a start code is
+/// `00 00 01`, so a byte above 1 is none of its bytes, and no start code
+/// can end on it or on either of the two bytes after it (the scan of
+/// FFmpeg's `ff_avc_find_startcode`).
 fn find_start_code(data: &[u8], from: usize) -> Option<usize> {
-    data.get(from..)?
-        .windows(3)
-        .position(|window| window == [0, 0, 1])
-        .map(|position| position + from)
+    let mut at = from.checked_add(2)?;
+    while let Some(&byte) = data.get(at) {
+        if byte > 1 {
+            at += 3;
+        } else if byte == 0 {
+            at += 1;
+        } else if data[at - 1] == 0 && data[at - 2] == 0 {
+            return Some(at - 2);
+        } else {
+            at += 3;
+        }
+    }
+    None
+}
+
+/// The most bytes [`annex_b_to_length_prefixed`] appends for `len` bytes
+/// of Annex B: a NAL unit has at least one byte and a start code of at
+/// least three, which becomes a 4-byte length, so the data grows by at
+/// most a quarter.
+#[must_use]
+pub fn length_prefixed_bound(len: usize) -> usize {
+    len + len / 4 + 4
+}
+
+/// Append the NAL units of the Annex B access unit `data` to `out`, each
+/// behind its length as a 4-byte big-endian number (ISO/IEC 14496-15), in
+/// one pass. Every NAL unit is kept, in order; zero bytes before a start
+/// code belong to no NAL unit and are left out, as in [`split_annex_b`].
+/// With [`length_prefixed_bound`] bytes of spare capacity, `out` never
+/// grows. On an error `out` is left as it was.
+///
+/// # Errors
+///
+/// [`BitstreamError::NoStartCode`] when `data` does not start with a start
+/// code (after zero bytes), [`BitstreamError::EmptyNalUnit`] when a start
+/// code is followed by no NAL unit.
+pub fn annex_b_to_length_prefixed(data: &[u8], out: &mut BytesMut) -> Result<(), BitstreamError> {
+    let first = find_start_code(data, 0)
+        .filter(|&first| data[..first].iter().all(|&byte| byte == 0))
+        .ok_or(BitstreamError::NoStartCode)?;
+    let restore = out.len();
+    let mut start = first + 3;
+    loop {
+        let next = find_start_code(data, start);
+        let mut end = next.unwrap_or(data.len());
+        while end > start && data[end - 1] == 0 {
+            end -= 1;
+        }
+        let Some(len) = u32::try_from(end - start).ok().filter(|&len| len > 0) else {
+            out.truncate(restore);
+            return Err(BitstreamError::EmptyNalUnit);
+        };
+        out.put_u32(len);
+        out.extend_from_slice(&data[start..end]);
+        match next {
+            Some(position) => start = position + 3,
+            None => return Ok(()),
+        }
+    }
+}
+
+/// Split NAL units that each follow their length as a 4-byte big-endian
+/// number.
+///
+/// # Errors
+///
+/// [`BitstreamError::Truncated`] when a length or a NAL unit runs past the
+/// end of `data`, [`BitstreamError::EmptyNalUnit`] for a zero length.
+pub fn split_length_prefixed(data: &[u8]) -> Result<Vec<&[u8]>, BitstreamError> {
+    let mut units = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        let length = data
+            .get(at..at + 4)
+            .ok_or(BitstreamError::Truncated("NAL unit length"))?;
+        let len = u32::from_be_bytes([length[0], length[1], length[2], length[3]]);
+        if len == 0 {
+            return Err(BitstreamError::EmptyNalUnit);
+        }
+        let unit = usize::try_from(len)
+            .ok()
+            .and_then(|len| data.get(at + 4..at + 4 + len))
+            .ok_or(BitstreamError::Truncated("NAL unit"))?;
+        units.push(unit);
+        at += 4 + unit.len();
+    }
+    Ok(units)
 }
 
 /// Split an Annex B byte stream into NAL units, without their start
@@ -640,6 +731,139 @@ pub(crate) mod tests {
             split_annex_b(&[0, 0, 1, 0, 0, 1, 0x67]),
             Err(BitstreamError::EmptyNalUnit)
         );
+    }
+
+    /// A xorshift generator, for reproducible random streams.
+    struct Random(u32);
+
+    impl Random {
+        fn next(&mut self) -> u32 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 17;
+            self.0 ^= self.0 << 5;
+            self.0
+        }
+
+        fn below(&mut self, bound: usize) -> usize {
+            usize::try_from(self.next()).unwrap() % bound
+        }
+
+        /// A byte that is 0 or 1 most of the time, so start codes and
+        /// near misses are common.
+        fn byte(&mut self) -> u8 {
+            [0, 0, 0, 1, 2, 3, 0x65, 0xFF][self.below(8)]
+        }
+    }
+
+    /// The skipping scan finds the same start codes as a byte-by-byte one.
+    #[test]
+    fn the_start_code_scan_matches_a_plain_search() {
+        let plain = |data: &[u8], from: usize| {
+            data.get(from..)?
+                .windows(3)
+                .position(|window| window == [0, 0, 1])
+                .map(|position| position + from)
+        };
+        let mut random = Random(0x2545_F491);
+        for _ in 0..3_000 {
+            let len = random.below(48);
+            let data: Vec<u8> = (0..len).map(|_| random.byte()).collect();
+            for from in 0..=len + 1 {
+                assert_eq!(
+                    find_start_code(&data, from),
+                    plain(&data, from),
+                    "{data:?} from {from}"
+                );
+            }
+        }
+    }
+
+    /// Random Annex B access units: their units behind 3- or 4-byte start
+    /// codes, some followed by zero bytes.
+    fn random_access_unit(random: &mut Random) -> (Vec<u8>, Vec<Vec<u8>>) {
+        let mut data = Vec::new();
+        let mut units = Vec::new();
+        for _ in 0..=random.below(6) {
+            let mut unit: Vec<u8> = (0..=random.below(40)).map(|_| random.byte()).collect();
+            // A NAL unit never ends with a zero byte, and holds no start
+            // code (emulation prevention).
+            *unit.last_mut().unwrap() |= 0x80;
+            let mut zeros = 0;
+            for byte in &mut unit {
+                if zeros >= 2 && *byte <= 3 {
+                    *byte = 0x80;
+                }
+                zeros = if *byte == 0 { zeros + 1 } else { 0 };
+            }
+            if random.below(2) == 0 {
+                data.push(0);
+            }
+            data.extend_from_slice(&[0, 0, 1]);
+            data.extend_from_slice(&unit);
+            data.extend(std::iter::repeat_n(0, random.below(3)));
+            units.push(unit);
+        }
+        (data, units)
+    }
+
+    #[test]
+    fn annex_b_becomes_length_prefixed_units_in_one_pass() {
+        let mut random = Random(0x9E37_79B9);
+        let mut out = BytesMut::new();
+        for _ in 0..2_000 {
+            let (data, units) = random_access_unit(&mut random);
+            assert_eq!(split_annex_b(&data).unwrap(), units);
+            out.clear();
+            out.reserve(length_prefixed_bound(data.len()));
+            let capacity = out.capacity();
+            annex_b_to_length_prefixed(&data, &mut out).unwrap();
+            assert_eq!(out.capacity(), capacity, "the bound is enough");
+            let split = split_length_prefixed(&out).unwrap();
+            assert_eq!(split, units, "{data:?}");
+        }
+    }
+
+    #[test]
+    fn the_bound_holds_for_the_smallest_units() {
+        let data: Vec<u8> = std::iter::repeat_n([0, 0, 1, 0x65], 1_000)
+            .flatten()
+            .collect();
+        let mut out = BytesMut::new();
+        annex_b_to_length_prefixed(&data, &mut out).unwrap();
+        assert_eq!(out.len(), 5_000);
+        assert!(out.len() <= length_prefixed_bound(data.len()));
+    }
+
+    #[test]
+    fn a_failed_conversion_leaves_the_output_as_it_was() {
+        for (data, error) in [
+            (&[0x65, 1][..], BitstreamError::NoStartCode),
+            (&[5, 0, 0, 1, 0x65], BitstreamError::NoStartCode),
+            (&[0, 0, 1, 0x65, 1, 0, 0, 1], BitstreamError::EmptyNalUnit),
+            (
+                &[0, 0, 1, 0x65, 0, 0, 0, 1, 0, 0, 1, 0x41],
+                BitstreamError::EmptyNalUnit,
+            ),
+        ] {
+            let mut out = BytesMut::from(&[7, 7][..]);
+            assert_eq!(annex_b_to_length_prefixed(data, &mut out), Err(error));
+            assert_eq!(&out[..], &[7, 7]);
+        }
+    }
+
+    #[test]
+    fn length_prefixed_units_are_split_and_checked() {
+        assert_eq!(
+            split_length_prefixed(&[0, 0, 0, 2, 0x65, 1, 0, 0, 0, 1, 0x41]).unwrap(),
+            vec![&[0x65, 1][..], &[0x41][..]]
+        );
+        assert_eq!(split_length_prefixed(&[]).unwrap(), Vec::<&[u8]>::new());
+        assert_eq!(
+            split_length_prefixed(&[0, 0, 0, 0]),
+            Err(BitstreamError::EmptyNalUnit)
+        );
+        assert!(split_length_prefixed(&[0, 0, 0, 3, 0x65]).is_err());
+        assert!(split_length_prefixed(&[0, 0, 0, 1, 0x65, 0]).is_err());
     }
 
     #[test]

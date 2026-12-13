@@ -79,11 +79,9 @@ pub(crate) struct Picture {
     pub timestamp: u64,
 }
 
-/// A packet copied out of a locked bitstream.
-#[derive(Debug, Clone)]
-pub(crate) struct Packet {
-    /// The Annex B payload.
-    pub data: Vec<u8>,
+/// What a locked bitstream said about its packet, besides the payload.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Readout {
     /// The `inputTimeStamp` of its picture.
     pub timestamp: u64,
     /// An [`sys::pic_type`] value.
@@ -101,6 +99,11 @@ pub(crate) struct Session {
     /// address from being reused while it is registered.
     registrations: Vec<(Registration, ID3D11Texture2D)>,
     mappings: Vec<Mapping>,
+    /// The parameters of `nvEncEncodePicture` and `nvEncLockBitstream`,
+    /// allocated once and filled again for every call, so encoding a
+    /// picture allocates nothing.
+    pic_params: Box<Guarded<sys::PicParams>>,
+    lock_params: Box<Guarded<sys::LockBitstream>>,
 }
 
 // SAFETY: the function table holds code pointers of the loaded driver,
@@ -182,7 +185,9 @@ impl Session {
             guard_fill,
             bitstreams: Vec::new(),
             registrations: Vec::new(),
-            mappings: Vec::new(),
+            mappings: Vec::with_capacity(8),
+            pic_params: Box::new(Guarded::with_fill(sys::PicParams::zeroed(), guard_fill)),
+            lock_params: Box::new(Guarded::with_fill(sys::LockBitstream::zeroed(), guard_fill)),
         };
         if code != status::SUCCESS {
             // The programming guide asks for nvEncDestroyEncoder even when
@@ -597,47 +602,39 @@ impl Session {
         if !self.mappings.contains(&picture.input) || !self.bitstreams.contains(&picture.output) {
             return Err(unknown_handle("nvEncEncodePicture"));
         }
-        let mut params = Box::new(Guarded::with_fill(
-            sys::PicParams::zeroed(),
-            self.guard_fill,
-        ));
-        params.value.input_width = picture.width;
-        params.value.input_height = picture.height;
-        params.value.input_pitch = picture.width;
-        params.value.encode_pic_flags = picture.flags;
-        params.value.frame_idx = picture.frame_idx;
-        params.value.input_time_stamp = picture.timestamp;
-        params.value.input_buffer = picture.input.0 .0;
-        params.value.output_bitstream = picture.output.0 .0;
-        params.value.buffer_fmt = sys::BUFFER_FORMAT_NV12;
-        params.value.picture_struct = sys::PIC_STRUCT_FRAME;
-        self.submit(guard, &mut params)
+        *self.pic_params = Guarded::with_fill(sys::PicParams::zeroed(), self.guard_fill);
+        let params = &mut self.pic_params.value;
+        params.input_width = picture.width;
+        params.input_height = picture.height;
+        params.input_pitch = picture.width;
+        params.encode_pic_flags = picture.flags;
+        params.frame_idx = picture.frame_idx;
+        params.input_time_stamp = picture.timestamp;
+        params.input_buffer = picture.input.0 .0;
+        params.output_bitstream = picture.output.0 .0;
+        params.buffer_fmt = sys::BUFFER_FORMAT_NV12;
+        params.picture_struct = sys::PIC_STRUCT_FRAME;
+        self.submit(guard)
     }
 
     /// Signal the end of the stream: every queued picture is encoded.
     pub(crate) fn end_of_stream(&mut self, guard: &ContextGuard<'_>) -> Result<Submitted, Failure> {
-        let mut params = Box::new(Guarded::with_fill(
-            sys::PicParams::zeroed(),
-            self.guard_fill,
-        ));
-        params.value.encode_pic_flags = sys::pic_flag::EOS;
-        self.submit(guard, &mut params)
+        *self.pic_params = Guarded::with_fill(sys::PicParams::zeroed(), self.guard_fill);
+        self.pic_params.value.encode_pic_flags = sys::pic_flag::EOS;
+        self.submit(guard)
     }
 
-    fn submit(
-        &mut self,
-        guard: &ContextGuard<'_>,
-        params: &mut Guarded<sys::PicParams>,
-    ) -> Result<Submitted, Failure> {
+    /// Call `nvEncEncodePicture` with the parameters in `pic_params`.
+    fn submit(&mut self, guard: &ContextGuard<'_>) -> Result<Submitted, Failure> {
         let (encode, name) = entry!(self.api, encode_picture, "nvEncEncodePicture")?;
         self.check_guard(name, guard)?;
-        params.value.version = sys::version::PIC_PARAMS;
+        self.pic_params.value.version = sys::version::PIC_PARAMS;
         // SAFETY: live, initialized encoder; versioned structure followed by
         // slack, whose input and output (when set) are a mapping and a
         // bitstream of this session (checked by `encode`); the guard gives
         // this thread the context.
-        let code = unsafe { encode(self.encoder.0, params.as_mut_ptr()) };
-        guard_intact(name, params)?;
+        let code = unsafe { encode(self.encoder.0, self.pic_params.as_mut_ptr()) };
+        guard_intact(name, &self.pic_params)?;
         match code {
             status::SUCCESS => Ok(Submitted::Ready),
             status::NEED_MORE_INPUT => Ok(Submitted::Queued),
@@ -649,54 +646,59 @@ impl Session {
         }
     }
 
-    /// Wait for the picture written to `output`, copy its packet and
-    /// unlock the buffer. Lock buffers in the order they were submitted.
-    pub(crate) fn read(&mut self, output: Bitstream) -> Result<Packet, Failure> {
+    /// Wait for the picture written to `output`, hand its payload to
+    /// `copy` while the buffer is locked, and unlock it. Lock buffers in
+    /// the order they were submitted. `copy` is not called for an empty
+    /// bitstream, which is an error.
+    pub(crate) fn read<R>(
+        &mut self,
+        output: Bitstream,
+        copy: impl FnOnce(&[u8]) -> R,
+    ) -> Result<(R, Readout), Failure> {
         let (lock, lock_name) = entry!(self.api, lock_bitstream, "nvEncLockBitstream")?;
         let (unlock, unlock_name) = entry!(self.api, unlock_bitstream, "nvEncUnlockBitstream")?;
         if !self.bitstreams.contains(&output) {
             return Err(unknown_handle(lock_name));
         }
-        let mut params = Box::new(Guarded::with_fill(
-            sys::LockBitstream::zeroed(),
-            self.guard_fill,
-        ));
-        params.value.version = sys::version::LOCK_BITSTREAM;
-        params.value.output_bitstream = output.0 .0;
+        *self.lock_params = Guarded::with_fill(sys::LockBitstream::zeroed(), self.guard_fill);
+        self.lock_params.value.version = sys::version::LOCK_BITSTREAM;
+        self.lock_params.value.output_bitstream = output.0 .0;
         // SAFETY: live encoder; versioned structure followed by slack,
         // naming a bitstream buffer of this session; `doNotWait` is 0, so
         // the call waits for the GPU.
-        let code = unsafe { lock(self.encoder.0, params.as_mut_ptr()) };
+        let code = unsafe { lock(self.encoder.0, self.lock_params.as_mut_ptr()) };
         self.check(lock_name, code)?;
-        let locked = &params.value;
+        let locked = &self.lock_params.value;
         let size = locked.bitstream_size_in_bytes as usize;
-        let data = if locked.bitstream_buffer_ptr.is_null() || size == 0 {
-            Vec::new()
+        let readout = Readout {
+            timestamp: locked.output_time_stamp,
+            picture_type: locked.picture_type,
+        };
+        let copied = if locked.bitstream_buffer_ptr.is_null() || size == 0 {
+            None
         } else {
             // SAFETY: while the buffer is locked, the driver guarantees
             // `bitstreamSizeInBytes` readable bytes at `bitstreamBufferPtr`;
-            // they are copied before the unlock below.
-            unsafe { std::slice::from_raw_parts(locked.bitstream_buffer_ptr.cast::<u8>(), size) }
-                .to_vec()
-        };
-        let packet = Packet {
-            data,
-            timestamp: locked.output_time_stamp,
-            picture_type: locked.picture_type,
+            // `copy` reads them before the unlock below, and the slice does
+            // not outlive the call.
+            let payload = unsafe {
+                std::slice::from_raw_parts(locked.bitstream_buffer_ptr.cast::<u8>(), size)
+            };
+            Some(copy(payload))
         };
         // SAFETY: the buffer was locked above; nothing reads its memory any
         // more.
         let code = unsafe { unlock(self.encoder.0, output.0 .0) };
         self.check(unlock_name, code)?;
-        guard_intact(lock_name, &params)?;
-        if packet.data.is_empty() {
+        guard_intact(lock_name, &self.lock_params)?;
+        let Some(copied) = copied else {
             return Err(Failure {
                 call: lock_name,
                 status: status::GENERIC,
                 detail: "the driver returned an empty bitstream".into(),
             });
-        }
-        Ok(packet)
+        };
+        Ok((copied, readout))
     }
 }
 

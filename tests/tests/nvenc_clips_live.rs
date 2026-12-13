@@ -13,6 +13,8 @@
 //! committed 10-frame clips that `hw_codec_fixtures` checks on every
 //! platform. `cbr_spends_the_configured_bitrate_on_noise` checks that the
 //! rate control reaches the driver: on noise, CBR spends what it is given.
+//! `nvenc_video_and_aac_share_one_file` writes the clips next to an AAC
+//! track from Media Foundation's encoder in one fragmented MP4.
 
 #![cfg(windows)]
 
@@ -23,18 +25,28 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use futures::executor::block_on;
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
 use openrecord_application::ports::encoding::{
-    BackendId, EncodedPacket, EncodingPort, GopConfig, LatencyMode, QualityPreset, RateControlMode,
-    VideoCodec, VideoEncoderConfig,
+    AudioCodec, AudioEncoder, AudioEncoderConfig, BackendId, EncodedPacket, EncodingPort,
+    GopConfig, LatencyMode, PacketFraming, QualityPreset, RateControlMode, VideoCodec,
+    VideoEncoder, VideoEncoderConfig,
 };
-use openrecord_application::ports::muxing::{ContainerWriter, VideoTrackConfig};
+use openrecord_application::ports::muxing::{
+    AudioTrackConfig, Container, ContainerWriter, MuxingPort, TrackConfig, VideoTrackConfig,
+};
+use openrecord_audio_codecs::MfAacEncoder;
 use openrecord_compositor::D3d11Compositor;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
-use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, VideoFrame};
-use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer};
-use openrecord_nvenc::{NvencBackend, NVENC_BACKEND_ID};
+use openrecord_media_core::{
+    AudioFrame, ChannelLayout, ColorSpace, FrameRate, PixelFormat, SampleFormat, Timestamp,
+    VideoFrame,
+};
+use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer, Muxer};
+use openrecord_nvenc::config::{Aq, Settings};
+use openrecord_nvenc::{bitstream, NvencBackend, NvencEncoder, NVENC_BACKEND_ID};
+use openrecord_tests::fmp4;
 
 const FRAMES: i64 = 60;
 const RATE: FrameRate = FrameRate::FPS_30;
@@ -139,7 +151,7 @@ fn record(
     b_frames: u8,
     count: i64,
     path: &Path,
-) -> Vec<EncodedPacket> {
+) -> (Vec<EncodedPacket>, Bytes) {
     let (width, height) = size;
     let mut compositor = D3d11Compositor::new(
         Arc::clone(device),
@@ -208,8 +220,9 @@ fn record(
         color_space: ColorSpace::BT709_SDR,
     };
     let file = std::fs::File::create(path).expect("output file");
-    let mut writer = Fmp4Writer::new(file, track, Duration::from_secs(2)).expect("writer");
+    let mut writer = Fmp4Writer::new(file, track.clone(), Duration::from_secs(2)).expect("writer");
     for packet in &packets {
+        assert_eq!(packet.framing, PacketFraming::LengthPrefixed4);
         writer.write_packet(0, packet).expect("write packet");
     }
     writer.finish().expect("finish");
@@ -218,7 +231,38 @@ fn record(
     let scan = scan_fragmented_mp4(&bytes).expect("scan");
     assert_eq!(scan.readable_len, bytes.len() as u64, "{scan:?}");
     assert_eq!(scan.samples, u64::try_from(count).unwrap(), "{scan:?}");
-    packets
+
+    // The same pictures with Annex B start codes give the same file: the
+    // muxer stores length-prefixed packets as they are (ADR-0051).
+    let mut again = Vec::new();
+    let mut writer = Fmp4Writer::new(&mut again, track, Duration::from_secs(2)).expect("writer");
+    for packet in &packets {
+        writer
+            .write_packet(0, &as_annex_b(packet))
+            .expect("write Annex B packet");
+    }
+    writer.finish().expect("finish");
+    drop(writer);
+    assert!(
+        again == bytes,
+        "{codec:?} {width}x{height}: Annex B input changed the file"
+    );
+    (packets, encoder.codec_config().expect("codec record"))
+}
+
+/// `packet` with each NAL unit behind a 4-byte start code instead of its
+/// length, as NVENC writes it.
+fn as_annex_b(packet: &EncodedPacket) -> EncodedPacket {
+    let mut data = Vec::with_capacity(packet.data.len());
+    for unit in bitstream::split_length_prefixed(&packet.data).expect("length-prefixed packet") {
+        data.extend_from_slice(&[0, 0, 0, 1]);
+        data.extend_from_slice(unit);
+    }
+    EncodedPacket {
+        framing: PacketFraming::AnnexB,
+        data: Bytes::from(data),
+        ..packet.clone()
+    }
 }
 
 /// First and last column of row `y` brighter than mid-grey.
@@ -294,7 +338,7 @@ fn clips_decode_to_the_pictures_that_went_in() {
     ];
     for (codec, size, b_frames) in cases {
         let path = dir.join(format!("{codec:?}_{}x{}_b{b_frames}.mp4", size.0, size.1));
-        let packets = record(&device, &backend, codec, size, b_frames, FRAMES, &path);
+        let (packets, _) = record(&device, &backend, codec, size, b_frames, FRAMES, &path);
         let keyframes = packets.iter().filter(|packet| packet.is_keyframe).count();
         let bytes = std::fs::metadata(&path).unwrap().len();
         println!(
@@ -420,5 +464,338 @@ fn write_fixtures() {
         record(&device, &backend, codec, (256, 144), 0, 10, &path);
         check_decoded(&path, codec, (256, 144), 10);
         println!("wrote {}", path.display());
+    }
+}
+
+const AUDIO_RATE: u32 = 48_000;
+
+/// A BGRA frame: noise on the left half, a smooth moving gradient on the
+/// right, where adaptive quantization moves bits.
+fn mixed(width: u32, height: u32, index: i64) -> VideoFrame {
+    let shift = u32::try_from(index * 3).unwrap();
+    let mut state = 0x2545_F491_4F6C_DD1D_u64 ^ index.unsigned_abs();
+    let mut data = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height {
+        for x in 0..width {
+            if x < width / 2 {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                let [b, g, r, ..] = state.to_le_bytes();
+                data.extend_from_slice(&[b, g, r, 255]);
+            } else {
+                let value = u8::try_from((x + y + shift) / 4 % 200 + 28).unwrap();
+                data.extend_from_slice(&[value, value / 2 + 40, 255 - value, 255]);
+            }
+        }
+    }
+    VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width,
+        height,
+        stride: width * 4,
+        data: Arc::from(data.into_boxed_slice()),
+        color_space: ColorSpace::SRGB,
+        pts: RATE.pts(index),
+    }
+}
+
+/// An AQ check: its name, the configuration, and how to clear its bit.
+type AqCase = (&'static str, VideoEncoderConfig, fn(&mut Aq));
+
+/// `count` mixed pictures through NVENC opened with `adjust`.
+fn encode_adjusted(
+    device: &Arc<D3d11Device>,
+    config: VideoEncoderConfig,
+    count: i64,
+    adjust: impl FnOnce(&mut Settings),
+) -> (Vec<EncodedPacket>, Aq) {
+    let (width, height) = (config.width, config.height);
+    let mut compositor = D3d11Compositor::new(
+        Arc::clone(device),
+        CanvasFormat {
+            width,
+            height,
+            pixel_format: PixelFormat::Nv12,
+            color_space: ColorSpace::BT709_SDR,
+        },
+    )
+    .expect("compositor");
+    let mut used = None;
+    let mut encoder = NvencEncoder::open_adjusted(device, config, 0, |settings| {
+        adjust(settings);
+        used = Some(settings.aq);
+    })
+    .expect("NVENC encoder");
+    let mut packets = Vec::new();
+    for index in 0..count {
+        let frame = compositor
+            .convert(&mixed(width, height, index))
+            .expect("compose");
+        encoder.feed(&frame).expect("feed");
+        encoder.drain(&mut packets).expect("drain");
+    }
+    encoder.flush(&mut packets).expect("flush");
+    (packets, used.expect("adjusted"))
+}
+
+/// Every quality preset with every latency mode, with and without
+/// B-frames, gives a packet for each picture: no preset holds pictures
+/// the encoder has no room for (the presets' lookahead is turned off).
+#[test]
+fn every_preset_and_latency_gives_every_packet() {
+    let Some((device, _backend)) = nvenc() else {
+        return;
+    };
+    let presets = [
+        QualityPreset::UltraFast,
+        QualityPreset::Fast,
+        QualityPreset::Balanced,
+        QualityPreset::HighQuality,
+        QualityPreset::Placebo,
+    ];
+    let latencies = [
+        LatencyMode::ZeroLatency,
+        LatencyMode::LowLatency,
+        LatencyMode::Balanced,
+        LatencyMode::HighQuality,
+    ];
+    let mut cases = 0;
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        for preset in presets {
+            for latency in latencies {
+                for b_frames in [0, 2] {
+                    if latency == LatencyMode::ZeroLatency && b_frames > 0 {
+                        continue;
+                    }
+                    let config = VideoEncoderConfig {
+                        preset,
+                        latency,
+                        ..encoder_config(codec, (640, 360), b_frames)
+                    };
+                    let (packets, _) = encode_adjusted(&device, config, 12, |_| {});
+                    assert_eq!(
+                        packets.len(),
+                        12,
+                        "{codec:?} {preset:?} {latency:?} B{b_frames}"
+                    );
+                    cases += 1;
+                }
+            }
+        }
+    }
+    println!("{cases} preset, latency and B-frame cases: every packet out");
+}
+
+/// The AQ bits reach the driver: the same pictures with the mapping's AQ
+/// and with one AQ bit cleared give different streams. Spatial AQ is
+/// checked under low-latency CBR, temporal AQ under high-quality constant
+/// quality, where the mapping sets it; temporal AQ changes only HEVC here.
+#[test]
+fn adaptive_quantization_changes_the_stream() {
+    let Some((device, _backend)) = nvenc() else {
+        return;
+    };
+    let size = (640, 360);
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        let cbr = encoder_config(codec, size, 0);
+        let quality = VideoEncoderConfig {
+            rate_control: RateControlMode::ConstantQuality { quality: 28 },
+            latency: LatencyMode::HighQuality,
+            preset: QualityPreset::HighQuality,
+            ..cbr.clone()
+        };
+        let cases: [AqCase; 2] = [
+            ("spatial", cbr, |aq| aq.spatial = false),
+            ("temporal", quality, |aq| aq.temporal = false),
+        ];
+        for (name, config, clear) in cases {
+            let (on, mapped) = encode_adjusted(&device, config.clone(), 30, |_| {});
+            let (off, cleared) = encode_adjusted(&device, config, 30, |settings| {
+                clear(&mut settings.aq);
+            });
+            assert_ne!(mapped, cleared, "{name}: the mapping sets it");
+            assert_eq!((on.len(), off.len()), (30, 30), "{codec:?} {name}");
+            let bytes =
+                |packets: &[EncodedPacket]| packets.iter().map(|p| p.data.len()).sum::<usize>();
+            let same = on.len() == off.len() && on.iter().zip(&off).all(|(a, b)| a.data == b.data);
+            println!(
+                "{codec:?} {name} AQ: {} bytes with it ({mapped:?}), {} without ({cleared:?}); \
+                 streams identical: {same}",
+                bytes(&on),
+                bytes(&off)
+            );
+            // On driver API 13.0, H.264 gives the same stream with temporal
+            // AQ as without it while lookahead is off; HEVC does not.
+            if name == "spatial" || codec == VideoCodec::Hevc {
+                assert!(
+                    !same,
+                    "{codec:?}: clearing {name} AQ left the stream unchanged"
+                );
+            }
+        }
+    }
+}
+
+/// A 440 Hz tone from `start` for `seconds`, through Media Foundation's
+/// AAC encoder: its track and its packets.
+fn aac_track(start: Timestamp, seconds: u32) -> (AudioTrackConfig, Vec<EncodedPacket>) {
+    let mut encoder = MfAacEncoder::open(AudioEncoderConfig {
+        codec: AudioCodec::Aac,
+        sample_rate: AUDIO_RATE,
+        channels: 1,
+        bitrate_kbps: 96,
+    })
+    .expect("Media Foundation AAC encoder");
+    let first = start.rescale(AUDIO_RATE).expect("audio start").ticks;
+    let total = AUDIO_RATE * seconds;
+    let mut packets = Vec::new();
+    for block in 0..total / 480 {
+        let data: Vec<u8> = (0..480)
+            .flat_map(|i| {
+                let at = f64::from(block * 480 + i) / f64::from(AUDIO_RATE);
+                #[allow(clippy::cast_possible_truncation)]
+                let sample = (0.25 * (std::f64::consts::TAU * 440.0 * at).sin()) as f32;
+                sample.to_le_bytes()
+            })
+            .collect();
+        let frame = AudioFrame {
+            format: SampleFormat::F32Interleaved,
+            layout: ChannelLayout::Mono,
+            sample_rate: AUDIO_RATE,
+            samples_per_channel: 480,
+            data: Arc::from(data),
+            pts: Timestamp::new(first + i64::from(block * 480), AUDIO_RATE),
+        };
+        encoder.feed(&frame).expect("feed audio");
+        encoder.drain(&mut packets).expect("drain audio");
+    }
+    encoder.flush(&mut packets).expect("flush audio");
+    let track = AudioTrackConfig {
+        codec: AudioCodec::Aac,
+        sample_rate: AUDIO_RATE,
+        channels: 1,
+        timescale: AUDIO_RATE,
+        codec_config: encoder.codec_config(),
+        priming_samples: encoder.delay_samples(),
+        frame_samples: 1024,
+        name: "Tone".into(),
+        language: *b"und",
+        default: true,
+        avg_bitrate: 96_000,
+        max_bitrate: 96_000,
+    };
+    (track, packets)
+}
+
+/// NVENC H.264 and HEVC, with and without B-frames, next to an AAC track
+/// in one fragmented MP4: both tracks read back, both edit lists start at
+/// the first picture, and Media Foundation decodes every picture where it
+/// was drawn.
+#[test]
+fn nvenc_video_and_aac_share_one_file() {
+    let Some((device, backend)) = nvenc() else {
+        return;
+    };
+    let size = (640, 360);
+    let seconds = u32::try_from(FRAMES / i64::from(RATE.num)).unwrap();
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        for b_frames in [0, 2] {
+            let alone = output_dir().join(format!("{codec:?}-b{b_frames}-alone.mp4"));
+            let (video, video_record) =
+                record(&device, &backend, codec, size, b_frames, FRAMES, &alone);
+            let (audio_track, audio) = aac_track(video[0].pts, seconds);
+            let priming = i64::from(audio_track.priming_samples);
+            let audio_count = audio.len();
+            let tracks = vec![
+                TrackConfig::Video(VideoTrackConfig {
+                    codec,
+                    width: size.0,
+                    height: size.1,
+                    frame_rate: RATE,
+                    timescale: RATE.num,
+                    codec_config: Some(video_record),
+                    color_space: ColorSpace::BT709_SDR,
+                }),
+                TrackConfig::Audio(audio_track),
+            ];
+            let mut packets: Vec<(usize, EncodedPacket)> = video
+                .iter()
+                .cloned()
+                .map(|packet| (0, packet))
+                .chain(audio.into_iter().map(|packet| (1, packet)))
+                .collect();
+            // Interleaved by decoding time, as a mux thread receives them.
+            packets.sort_by_key(|(_, packet)| packet.dts.as_nanos().unwrap());
+            let path = output_dir().join(format!("{codec:?}-b{b_frames}-aac.mp4"));
+            let file = std::fs::File::create(&path).unwrap();
+            let mut writer = Muxer::new(Duration::from_secs(2))
+                .open(Container::FMp4, tracks, Box::new(file))
+                .expect("multitrack writer");
+            for (track, packet) in &packets {
+                writer.write_packet(*track, packet).expect("write packet");
+            }
+            let summary = writer.finish().expect("finish");
+            drop(writer);
+
+            let bytes = std::fs::read(&path).unwrap();
+            let movie = fmp4::read(&bytes).expect("read back");
+            assert_eq!(movie.tracks.len(), 2);
+            let (picture, sound) = (&movie.tracks[0], &movie.tracks[1]);
+            let entry = if codec == VideoCodec::H264 {
+                b"avc1"
+            } else {
+                b"hvc1"
+            };
+            assert_eq!(&picture.entry, entry);
+            assert_eq!(&sound.entry, b"mp4a");
+            assert_eq!(picture.samples.len(), usize::try_from(FRAMES).unwrap());
+            assert_eq!(sound.samples.len(), audio_count, "no audio packet dropped");
+            // The B-frame delay of the first picture, in video ticks.
+            let delay = video[0].pts.ticks - video[0].dts.ticks;
+            assert_eq!(picture.edit_media_time, (delay > 0).then_some(delay));
+            let delay_audio = delay * i64::from(AUDIO_RATE) / i64::from(RATE.num);
+            let audio_edit = priming + delay_audio;
+            assert_eq!(
+                sound.edit_media_time,
+                (audio_edit > 0).then_some(audio_edit)
+            );
+
+            // Where each track's first sample is presented, from the file
+            // alone: decoding time plus composition offset, less the edit.
+            let starts: Vec<i128> = [picture, sound]
+                .iter()
+                .map(|track| {
+                    let first = track
+                        .samples
+                        .iter()
+                        .map(|sample| {
+                            i64::try_from(sample.decode_time).unwrap() + sample.composition_offset
+                        })
+                        .min()
+                        .unwrap();
+                    let at = first - track.edit_media_time.unwrap_or(0);
+                    i128::from(at) * 1_000_000_000 / i128::from(track.timescale)
+                })
+                .collect();
+            assert_eq!(
+                starts,
+                vec![0, 0],
+                "both tracks start at 0 ns (the tone starts with the first picture)"
+            );
+            check_decoded(&path, codec, size, FRAMES);
+            let first = media_foundation::decode(&path).unwrap().pictures[0].time_100ns;
+            let first_alone = media_foundation::decode(&alone).unwrap().pictures[0].time_100ns;
+            println!(
+                "{codec:?} B{b_frames} + AAC: {} pictures, {audio_count} AAC packets, \
+                 video edit {:?}, audio edit {:?} (priming {priming}); Media Foundation's \
+                 first picture at {first} x 100 ns ({first_alone} alone); {} bytes, {:?}",
+                picture.samples.len(),
+                picture.edit_media_time,
+                sound.edit_media_time,
+                bytes.len(),
+                summary.duration
+            );
+        }
     }
 }

@@ -36,7 +36,7 @@ use openrecord_application::ports::audio_engine::{
     AudioEnginePort, MixPlan, SourceKey, SourceMetrics, SourcePlan,
 };
 use openrecord_application::ports::capture::{CaptureSourceId, CapturedVideoFrame};
-use openrecord_application::services::canvas_loop::{CanvasPacer, Paced, PacingConfig};
+use openrecord_application::services::canvas_loop::{CanvasPacer, Paced, PacingConfig, PacingMode};
 use openrecord_audio::sync::align::sample_containing;
 use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
 use openrecord_audio::testing::sim_device::SimDevice;
@@ -801,6 +801,7 @@ fn clicks_line_up_with_video_frames_captured_at_the_same_instant() {
     let mut pacer = CanvasPacer::new(PacingConfig {
         rate,
         repeat_after: None,
+        mode: PacingMode::NewestInSlot,
     });
     let mut decisions = Vec::new();
     for click in &outcome.clicks {

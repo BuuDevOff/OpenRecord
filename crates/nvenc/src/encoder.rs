@@ -2,9 +2,20 @@
 //!
 //! Synchronous mode. `feed` maps the frame's texture and submits it under
 //! the device's context guard; `drain` waits for each encoded picture in
-//! submission order, outside the guard, and unmaps its input. With
-//! B-frames, `nvEncEncodePicture` queues pictures until a reference
-//! arrives; their inputs stay mapped and their textures alive until then.
+//! submission order, outside the guard, and copies its packet into an
+//! arena. With B-frames, `nvEncEncodePicture` queues pictures until a
+//! reference arrives; their inputs stay mapped and their textures alive
+//! until then.
+//!
+//! The hot path allocates nothing once warm (ADR-0050): the session reuses
+//! its call parameters, the timeline its lists, and packets are slices of
+//! reused arenas, so the encoder copies a payload once, out of the locked
+//! bitstream, without allocating. That copy turns NVENC's Annex B start
+//! codes into 4-byte NAL unit lengths, the form MP4 and FLV store, so the
+//! muxer and RTMP take packets as they are (ADR-0051). The inputs of
+//! pictures read by `drain` are unmapped in the next guard section (`feed`
+//! or `flush`), so each frame takes the context guard once and `drain`
+//! never waits for it.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -13,9 +24,9 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use openrecord_application::ports::encoding::{
-    BackendId, EncodedPacket, EncoderError, VideoEncoder, VideoEncoderConfig,
+    BackendId, EncodedPacket, EncoderError, PacketFraming, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_gpu::d3d11::{
     copy_texture, ContextGuard, D3d11Device, PooledTexture, TexturePool, TexturePoolConfig, BACKEND,
@@ -44,6 +55,70 @@ const COPY_TEXTURES: usize = 4;
 /// Bitstream buffers beyond `1 + B-frames`, so `feed` can run ahead of
 /// `drain` by a picture or two.
 const EXTRA_BITSTREAMS: usize = 2;
+
+/// Size of each packet arena: tens of packets at the bitrates of
+/// ADR-0018 (a 2160p60 frame at 40 Mb/s is about 85 KB).
+const ARENA_BYTES: usize = 4 << 20;
+
+/// Arenas kept at most (64 MiB). The muxer keeps the packets of a whole
+/// fragment until it writes it (ADR-0051): two seconds at 40 Mb/s pin
+/// three arenas.
+const MAX_ARENAS: usize = 16;
+
+/// Buffers the packets are written into. A packet is a frozen slice of
+/// one (`split().freeze()`), which allocates nothing once the buffer is
+/// shared; a buffer whose packets have all been dropped is reused from
+/// its start. The next buffer with room is used when the current one is
+/// full; a new one is allocated only when every buffer still has packets
+/// alive and no room left, or for a packet larger than a buffer. Beyond
+/// [`MAX_ARENAS`] a new buffer replaces one, whose memory is freed with
+/// its last packet.
+struct Arenas {
+    buffers: Vec<BytesMut>,
+    current: usize,
+}
+
+impl Arenas {
+    fn new() -> Self {
+        let mut buffers = Vec::with_capacity(MAX_ARENAS);
+        buffers.push(BytesMut::with_capacity(ARENA_BYTES));
+        buffers.push(BytesMut::with_capacity(ARENA_BYTES));
+        Self {
+            buffers,
+            current: 0,
+        }
+    }
+
+    /// A buffer with room for `len` more bytes.
+    fn room(&mut self, len: usize) -> &mut BytesMut {
+        let count = self.buffers.len();
+        let found = (0..count)
+            .map(|step| (self.current + step) % count)
+            .find(|&index| self.buffers[index].try_reclaim(len));
+        self.current = if let Some(index) = found {
+            index
+        } else {
+            let fresh = BytesMut::with_capacity(ARENA_BYTES.max(len));
+            if count < MAX_ARENAS {
+                self.buffers.push(fresh);
+                count
+            } else {
+                let index = (self.current + 1) % count;
+                self.buffers[index] = fresh;
+                index
+            }
+        };
+        &mut self.buffers[self.current]
+    }
+
+    /// The Annex B access unit `payload` as a packet of NAL units behind
+    /// 4-byte lengths, converted while it is copied (ADR-0051).
+    fn length_prefixed(&mut self, payload: &[u8]) -> Result<Bytes, bitstream::BitstreamError> {
+        let arena = self.room(bitstream::length_prefixed_bound(payload.len()));
+        bitstream::annex_b_to_length_prefixed(payload, arena)?;
+        Ok(arena.split().freeze())
+    }
+}
 
 /// The GUID of `codec`.
 pub(crate) fn codec_guid(codec: Codec) -> GUID {
@@ -90,6 +165,8 @@ pub(crate) fn read_caps(session: &mut Session, codec: GUID) -> Result<Caps, Fail
         max_height: cap(sys::caps::HEIGHT_MAX)?,
         max_b_frames: cap(sys::caps::NUM_MAX_BFRAMES)?,
         ten_bit: cap(sys::caps::SUPPORT_10BIT_ENCODE)? != 0,
+        temporal_aq: cap(sys::caps::SUPPORT_TEMPORAL_AQ)? != 0,
+        lookahead: cap(sys::caps::SUPPORT_LOOKAHEAD)? != 0,
     })
 }
 
@@ -140,6 +217,22 @@ pub(crate) fn apply(settings: &Settings, config: &mut sys::EncodeConfig) {
             };
         }
     }
+    // Adaptive quantization replaces the preset's, at the strength the
+    // driver picks (no `aqStrength`).
+    rc.flags &=
+        !(sys::rc_flag::ENABLE_AQ | sys::rc_flag::ENABLE_TEMPORAL_AQ | sys::rc_flag::AQ_STRENGTH);
+    if settings.aq.spatial {
+        rc.flags |= sys::rc_flag::ENABLE_AQ;
+    }
+    if settings.aq.temporal {
+        rc.flags |= sys::rc_flag::ENABLE_TEMPORAL_AQ;
+    }
+    // The presets' lookahead (H.264 P6 and P7 with high-quality tuning:
+    // 16 and 28 pictures on driver API 13.0) holds more pictures than the
+    // encoder has bitstream buffers and copy textures for, and nothing
+    // comes out. It stays off until the pipeline can hold them.
+    rc.flags &= !sys::rc_flag::ENABLE_LOOKAHEAD;
+    rc.lookahead_depth = 0;
     match settings.codec {
         Codec::H264 => {
             // SAFETY: the preset configuration of an H.264 session fills the
@@ -220,10 +313,14 @@ pub struct NvencEncoder {
     pending: VecDeque<Pending>,
     /// Leading entries of `pending` whose packets are ready.
     ready: usize,
+    /// Pictures whose packets were read and whose inputs are still mapped,
+    /// until the next guard section; their textures are released after it.
+    done: Vec<Pending>,
     /// Registered textures by address. The session holds a reference to
     /// each, so an address is never reused while it is listed.
     registered: Vec<(usize, Registration)>,
     copies: TexturePool,
+    arenas: Arenas,
     keyframe_requested: bool,
     frame_idx: u32,
 }
@@ -252,7 +349,25 @@ impl NvencEncoder {
         config: VideoEncoderConfig,
         guard_fill: u8,
     ) -> Result<Self, EncoderError> {
-        let settings = config::settings(&config)?;
+        Self::open_adjusted(device, config, guard_fill, |_| {})
+    }
+
+    /// [`open`](Self::open), with `adjust` applied to the settings
+    /// `config` maps to: for tests that compare one NVENC tool on and off
+    /// on the same pictures.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`](Self::open).
+    #[doc(hidden)]
+    pub fn open_adjusted(
+        device: &Arc<D3d11Device>,
+        config: VideoEncoderConfig,
+        guard_fill: u8,
+        adjust: impl FnOnce(&mut Settings),
+    ) -> Result<Self, EncoderError> {
+        let mut settings = config::settings(&config)?;
+        adjust(&mut settings);
         let library = library::library()?;
         let open_error =
             |failure: Failure| map_failure(&failure, Phase::Open, device.removed_reason().is_err());
@@ -268,6 +383,7 @@ impl NvencEncoder {
         }
         let caps = read_caps(&mut session, codec).map_err(open_error)?;
         config::check_caps(&settings, &caps)?;
+        let settings = config::fit_caps(settings, &caps);
         let mut encode_config = session
             .preset_config(
                 codec,
@@ -315,10 +431,12 @@ impl NvencEncoder {
             settings,
             codec_config: Bytes::from(record),
             free,
-            pending: VecDeque::new(),
+            pending: VecDeque::with_capacity(buffers),
             ready: 0,
-            registered: Vec::new(),
+            done: Vec::with_capacity(buffers),
+            registered: Vec::with_capacity(MAX_REGISTRATIONS),
             copies,
+            arenas: Arenas::new(),
             keyframe_requested: false,
             frame_idx: 0,
         })
@@ -460,7 +578,24 @@ impl NvencEncoder {
         }
     }
 
-    /// The packet of the oldest ready picture.
+    /// Unmap the inputs of the pictures in `done`. Their textures stay
+    /// listed until the caller has released `guard` and clears the list:
+    /// returning a texture to its pool takes the pool's lock, which is
+    /// taken before the context guard elsewhere.
+    fn unmap_done(&mut self, guard: &ContextGuard<'_>) -> Result<(), EncoderError> {
+        let mut result = Ok(());
+        for entry in &self.done {
+            if let Err(failure) = self.session.unmap(guard, entry.mapping) {
+                if result.is_ok() {
+                    result = Err(self.encode_error(&failure));
+                }
+            }
+        }
+        result
+    }
+
+    /// The packet of the oldest ready picture. Its input is unmapped in the
+    /// next guard section.
     fn read_next(&mut self) -> Result<Option<EncodedPacket>, EncoderError> {
         if self.ready == 0 {
             return Ok(None);
@@ -470,29 +605,29 @@ impl NvencEncoder {
             return Ok(None);
         };
         self.ready -= 1;
-        let read = self.session.read(entry.output);
-        let device = self.device();
-        let unmapped = {
-            let guard = device.lock_context();
-            self.session.unmap(&guard, entry.mapping)
-        };
+        let arenas = &mut self.arenas;
+        let read = self
+            .session
+            .read(entry.output, |payload| arenas.length_prefixed(payload));
         self.free.push(entry.output);
-        drop(entry);
-        let packet = read.map_err(|failure| self.encode_error(&failure))?;
-        unmapped.map_err(|failure| self.encode_error(&failure))?;
-        let (pts, dts) =
-            self.timeline
-                .packet(packet.timestamp)
-                .map_err(|error| EncoderError::BackendError {
-                    backend: BackendId::new(NVENC_BACKEND_ID),
-                    message: error.to_string(),
-                })?;
+        self.done.push(entry);
+        let (data, readout) = read.map_err(|failure| self.encode_error(&failure))?;
+        let backend_error = |message: String| EncoderError::BackendError {
+            backend: BackendId::new(NVENC_BACKEND_ID),
+            message,
+        };
+        let data = data.map_err(|error| backend_error(format!("bitstream: {error}")))?;
+        let (pts, dts) = self
+            .timeline
+            .packet(readout.timestamp)
+            .map_err(|error| backend_error(error.to_string()))?;
         Ok(Some(EncodedPacket {
             video_codec: Some(self.settings.codec.video_codec()),
-            data: Bytes::from(packet.data),
+            framing: PacketFraming::LengthPrefixed4,
+            data,
             pts,
             dts,
-            is_keyframe: packet.picture_type == sys::pic_type::IDR,
+            is_keyframe: readout.picture_type == sys::pic_type::IDR,
         }))
     }
 }
@@ -539,8 +674,11 @@ impl VideoEncoder for NvencEncoder {
             return Err(EncoderError::EncoderBusy);
         };
         let guard = device.lock_context();
-        let submitted = self.submit(&guard, texture, handle, *pts, output);
+        let submitted = self
+            .unmap_done(&guard)
+            .and_then(|()| self.submit(&guard, texture, handle, *pts, output));
         drop(guard);
+        self.done.clear();
         if submitted.is_err() {
             self.free.push(output);
         }
@@ -556,13 +694,22 @@ impl VideoEncoder for NvencEncoder {
 
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
         let device = self.device();
-        let ended = {
-            let guard = device.lock_context();
-            self.session.end_of_stream(&guard)
-        };
-        ended.map_err(|failure| self.encode_error(&failure))?;
+        let guard = device.lock_context();
+        let ended = self.unmap_done(&guard).and_then(|()| {
+            self.session
+                .end_of_stream(&guard)
+                .map_err(|failure| self.encode_error(&failure))
+        });
+        drop(guard);
+        self.done.clear();
+        ended?;
         self.ready = self.pending.len();
-        self.drain(out)
+        let drained = self.drain(out);
+        let guard = device.lock_context();
+        let unmapped = self.unmap_done(&guard);
+        drop(guard);
+        self.done.clear();
+        drained.and(unmapped)
     }
 
     fn request_keyframe(&mut self) {
@@ -587,6 +734,7 @@ mod tests {
     use openrecord_media_core::FrameRate;
 
     use super::*;
+    use crate::config::Aq;
 
     fn settings(codec: Codec, rate_control: RateControl, b_frames: u8) -> Settings {
         Settings {
@@ -599,12 +747,50 @@ mod tests {
             rate_control,
             gop_length: 120,
             b_frames,
+            aq: Aq {
+                spatial: true,
+                temporal: false,
+            },
             vui: Vui {
                 primaries: 1,
                 transfer: 1,
                 matrix: 1,
                 full_range: false,
             },
+        }
+    }
+
+    #[test]
+    fn aq_and_lookahead_replace_the_presets_and_other_bits_stay() {
+        let other = sys::rc_flag::STRICT_GOP_TARGET;
+        for (aq, expected) in [
+            (
+                Aq {
+                    spatial: false,
+                    temporal: false,
+                },
+                other,
+            ),
+            (
+                Aq {
+                    spatial: true,
+                    temporal: true,
+                },
+                other | sys::rc_flag::ENABLE_AQ | sys::rc_flag::ENABLE_TEMPORAL_AQ,
+            ),
+        ] {
+            let mut config = sys::EncodeConfig::zeroed();
+            // A preset with lookahead over 16 pictures and AQ at strength 8.
+            config.rc_params.flags =
+                other | sys::rc_flag::ENABLE_LOOKAHEAD | sys::rc_flag::ENABLE_AQ | (8 << 12);
+            config.rc_params.lookahead_depth = 16;
+            let settings = Settings {
+                aq,
+                ..settings(Codec::Hevc, RateControl::ConstantQuality { target: 23 }, 2)
+            };
+            apply(&settings, &mut config);
+            assert_eq!(config.rc_params.flags, expected, "{aq:?}");
+            assert_eq!(config.rc_params.lookahead_depth, 0);
         }
     }
 
@@ -630,6 +816,7 @@ mod tests {
         assert_eq!(config.rc_params.average_bit_rate, 6_000_000);
         assert_eq!(config.rc_params.max_bit_rate, 6_000_000);
         assert_eq!(config.rc_params.vbv_buffer_size, 6_000_000);
+        assert_eq!(config.rc_params.flags, sys::rc_flag::ENABLE_AQ);
         // SAFETY: the H.264 member was just written by `apply`.
         let h264 = unsafe { config.codec_config.h264 };
         assert_eq!(h264.idr_period, 120);

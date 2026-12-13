@@ -7,10 +7,18 @@
 //! bounded capture queue upstream drops *raw frames* instead (ADR-0006).
 //! Per-destination isolation, where dropping is keyframe-aware, belongs
 //! to the output fan-out stage, not to the encoder.
+//!
+//! The loop measures itself without allocating (ADR-0050): the time from
+//! feeding a frame to its packet coming out of the encoder, in a fixed
+//! histogram, and the frames whose feed and drain took longer than the
+//! frame budget, when one is given.
 
+use std::collections::VecDeque;
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{select, Receiver, Sender};
+use openrecord_media_core::Timestamp;
 use tracing::{debug, warn};
 
 use crate::cancellation::CancellationToken;
@@ -31,6 +39,14 @@ pub trait EncodeSession: Send {
 
     /// Finish the stream and move the remaining packets into `out`.
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError>;
+
+    /// The presentation time the packet of `input` will carry, when the
+    /// encoder keeps it (one packet per input, as video encoders do), so
+    /// the loop can time each input to its packet. `None`: not timed.
+    fn input_pts(&self, input: &Self::Input) -> Option<Timestamp> {
+        let _ = input;
+        None
+    }
 }
 
 impl EncodeSession for Box<dyn VideoEncoder + Send> {
@@ -47,6 +63,10 @@ impl EncodeSession for Box<dyn VideoEncoder + Send> {
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
         (**self).flush(out)
     }
+
+    fn input_pts(&self, input: &CapturedVideoFrame) -> Option<Timestamp> {
+        Some(input.frame.pts())
+    }
 }
 
 impl EncodeSession for Box<dyn AudioEncoder + Send> {
@@ -62,6 +82,79 @@ impl EncodeSession for Box<dyn AudioEncoder + Send> {
 
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
         (**self).flush(out)
+    }
+}
+
+/// Upper bounds of the buckets of a [`LatencyHistogram`], in
+/// microseconds; one more bucket holds everything slower.
+pub const LATENCY_BUCKETS_MICROS: [u64; 20] = [
+    250, 500, 1_000, 2_000, 3_000, 4_000, 5_000, 6_000, 8_000, 10_000, 12_000, 14_000, 16_000,
+    20_000, 25_000, 33_000, 50_000, 67_000, 100_000, 250_000,
+];
+
+/// A histogram of durations in fixed buckets: recording a sample never
+/// allocates. Quantiles are the upper bound of the bucket that holds them,
+/// never more than the largest sample.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LatencyHistogram {
+    counts: [u64; LATENCY_BUCKETS_MICROS.len() + 1],
+    total_nanos: u64,
+    max_nanos: u64,
+}
+
+impl LatencyHistogram {
+    /// Count one sample.
+    pub fn record(&mut self, latency: Duration) {
+        let micros = u64::try_from(latency.as_micros()).unwrap_or(u64::MAX);
+        let bucket = LATENCY_BUCKETS_MICROS.partition_point(|bound| *bound < micros);
+        self.counts[bucket] += 1;
+        let nanos = u64::try_from(latency.as_nanos()).unwrap_or(u64::MAX);
+        self.total_nanos = self.total_nanos.saturating_add(nanos);
+        self.max_nanos = self.max_nanos.max(nanos);
+    }
+
+    /// Samples recorded.
+    #[must_use]
+    pub fn count(&self) -> u64 {
+        self.counts.iter().sum()
+    }
+
+    /// Mean of the samples.
+    #[must_use]
+    pub fn mean(&self) -> Option<Duration> {
+        let count = self.count();
+        (count > 0).then(|| Duration::from_nanos(self.total_nanos / count))
+    }
+
+    /// The largest sample.
+    #[must_use]
+    pub fn max(&self) -> Option<Duration> {
+        (self.count() > 0).then(|| Duration::from_nanos(self.max_nanos))
+    }
+
+    /// An upper bound of the `per_mille`/1000 quantile (nearest rank): the
+    /// bound of the bucket holding that sample, or the largest sample if
+    /// smaller.
+    #[must_use]
+    pub fn quantile(&self, per_mille: u64) -> Option<Duration> {
+        let count = self.count();
+        if count == 0 {
+            return None;
+        }
+        let rank = (count * per_mille.min(1000)).div_ceil(1000).max(1);
+        let mut seen = 0;
+        let max = Duration::from_nanos(self.max_nanos);
+        for (bucket, bucket_count) in self.counts.iter().enumerate() {
+            seen += bucket_count;
+            if seen >= rank {
+                return Some(
+                    LATENCY_BUCKETS_MICROS
+                        .get(bucket)
+                        .map_or(max, |micros| Duration::from_micros(*micros).min(max)),
+                );
+            }
+        }
+        Some(max)
     }
 }
 
@@ -89,9 +182,32 @@ pub struct EncodeLoopReport {
     pub frames_skipped_busy: u64,
     /// Packets handed to the consumer.
     pub packets_forwarded: u64,
+    /// Time from the start of `feed` to the end of the `drain` (or
+    /// `flush`) that returned the input's packet, for sessions that time
+    /// their inputs ([`EncodeSession::input_pts`]). With B-frames it
+    /// includes the wait for the frames a picture is reordered behind.
+    pub feed_to_packet: LatencyHistogram,
+    /// Accepted inputs whose `feed` and `drain` together took longer than
+    /// [`EncodeLoopOptions::frame_budget`] times the packets that drain
+    /// returned (at least one): the encoder did not keep up with real time
+    /// for that frame. A drain that returns a B-frame group has a budget
+    /// for each picture of it. Zero without a budget.
+    pub frames_over_budget: u64,
     /// Why the loop stopped.
     pub exit: EncodeLoopExit,
 }
+
+/// How an encode loop measures itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EncodeLoopOptions {
+    /// The time one input may take, usually the frame duration; `None`
+    /// counts no input as over budget.
+    pub frame_budget: Option<Duration>,
+}
+
+/// Inputs timed at once; an input whose packet never comes is forgotten
+/// once this many newer ones are waiting.
+const TIMED_INPUTS: usize = 32;
 
 /// Run [`run_encode_loop`] on a new named thread.
 pub fn spawn_encode_loop<S>(
@@ -104,9 +220,31 @@ pub fn spawn_encode_loop<S>(
 where
     S: EncodeSession + 'static,
 {
+    spawn_encode_loop_with(
+        thread_name,
+        session,
+        input,
+        output,
+        cancel,
+        EncodeLoopOptions::default(),
+    )
+}
+
+/// Run [`run_encode_loop_with`] on a new named thread.
+pub fn spawn_encode_loop_with<S>(
+    thread_name: impl Into<String>,
+    session: S,
+    input: Receiver<S::Input>,
+    output: Sender<EncodedPacket>,
+    cancel: CancellationToken,
+    options: EncodeLoopOptions,
+) -> std::io::Result<JoinHandle<EncodeLoopReport>>
+where
+    S: EncodeSession + 'static,
+{
     std::thread::Builder::new()
         .name(thread_name.into())
-        .spawn(move || run_encode_loop(session, &input, &output, &cancel))
+        .spawn(move || run_encode_loop_with(session, &input, &output, &cancel, options))
 }
 
 /// Pull inputs until upstream closes, the consumer goes away, the token
@@ -117,14 +255,29 @@ pub fn run_encode_loop<S: EncodeSession>(
     output: &Sender<EncodedPacket>,
     cancel: &CancellationToken,
 ) -> EncodeLoopReport {
+    run_encode_loop_with(session, input, output, cancel, EncodeLoopOptions::default())
+}
+
+/// [`run_encode_loop`], measuring inputs against `options`.
+pub fn run_encode_loop_with<S: EncodeSession>(
+    session: S,
+    input: &Receiver<S::Input>,
+    output: &Sender<EncodedPacket>,
+    cancel: &CancellationToken,
+    options: EncodeLoopOptions,
+) -> EncodeLoopReport {
     let mut run = Run {
         session,
         scratch: Vec::with_capacity(8),
         output,
         cancel,
+        options,
+        timed: VecDeque::with_capacity(TIMED_INPUTS),
         frames_encoded: 0,
         frames_skipped_busy: 0,
         packets_forwarded: 0,
+        feed_to_packet: LatencyHistogram::default(),
+        frames_over_budget: 0,
     };
 
     let exit = loop {
@@ -145,6 +298,8 @@ pub fn run_encode_loop<S: EncodeSession>(
         frames_encoded: run.frames_encoded,
         frames_skipped_busy: run.frames_skipped_busy,
         packets_forwarded: run.packets_forwarded,
+        feed_to_packet: run.feed_to_packet,
+        frames_over_budget: run.frames_over_budget,
         exit,
     };
     if let EncodeLoopExit::Failed(error) = &report.exit {
@@ -160,43 +315,95 @@ struct Run<'a, S: EncodeSession> {
     scratch: Vec<EncodedPacket>,
     output: &'a Sender<EncodedPacket>,
     cancel: &'a CancellationToken,
+    options: EncodeLoopOptions,
+    /// `(pts, start of feed)` of accepted inputs whose packet has not come.
+    timed: VecDeque<(Timestamp, Instant)>,
     frames_encoded: u64,
     frames_skipped_busy: u64,
     packets_forwarded: u64,
+    feed_to_packet: LatencyHistogram,
+    frames_over_budget: u64,
 }
 
 impl<S: EncodeSession> Run<'_, S> {
     fn encode(&mut self, frame: &S::Input) -> Result<(), EncodeLoopExit> {
-        match self.session.feed(frame) {
-            Ok(()) => self.frames_encoded += 1,
+        let started = Instant::now();
+        let fed = match self.session.feed(frame) {
+            Ok(()) => true,
             Err(EncoderError::EncoderBusy) => {
                 // Free the encoder's output side, then retry once.
                 self.drain_and_forward()?;
                 match self.session.feed(frame) {
-                    Ok(()) => self.frames_encoded += 1,
-                    Err(EncoderError::EncoderBusy) => self.frames_skipped_busy += 1,
+                    Ok(()) => true,
+                    Err(EncoderError::EncoderBusy) => {
+                        self.frames_skipped_busy += 1;
+                        false
+                    }
                     Err(error) => return Err(EncodeLoopExit::Failed(error)),
                 }
             }
             Err(error) => return Err(EncodeLoopExit::Failed(error)),
+        };
+        if fed {
+            self.frames_encoded += 1;
+            if let Some(pts) = self.session.input_pts(frame) {
+                if self.timed.len() == TIMED_INPUTS {
+                    self.timed.pop_front();
+                }
+                self.timed.push_back((pts, started));
+            }
         }
-        self.drain_and_forward()
+        let (drained, packets) = self.drain()?;
+        // A drain that returns several pictures (a B-frame group) has a
+        // budget for each of them.
+        let pictures = u32::try_from(packets.max(1)).unwrap_or(u32::MAX);
+        if fed
+            && self.options.frame_budget.is_some_and(|budget| {
+                drained.duration_since(started) > budget.saturating_mul(pictures)
+            })
+        {
+            self.frames_over_budget += 1;
+        }
+        self.forward()
     }
 
     fn finish(&mut self) -> EncodeLoopExit {
         if let Err(error) = self.session.flush(&mut self.scratch) {
             return EncodeLoopExit::Failed(error);
         }
+        self.time_packets(0, Instant::now());
         match self.forward() {
             Ok(()) => EncodeLoopExit::InputClosed,
             Err(exit) => exit,
         }
     }
 
-    fn drain_and_forward(&mut self) -> Result<(), EncodeLoopExit> {
+    /// Drain the encoder into the scratch list; returns when it returned
+    /// and how many packets it added.
+    fn drain(&mut self) -> Result<(Instant, usize), EncodeLoopExit> {
+        let before = self.scratch.len();
         self.session
             .drain(&mut self.scratch)
             .map_err(EncodeLoopExit::Failed)?;
+        let drained = Instant::now();
+        self.time_packets(before, drained);
+        Ok((drained, self.scratch.len() - before))
+    }
+
+    /// Record the latency of every timed input whose packet is in the
+    /// scratch list from `from` on, as of `at`.
+    fn time_packets(&mut self, from: usize, at: Instant) {
+        for packet in &self.scratch[from..] {
+            if let Some(position) = self.timed.iter().position(|(pts, _)| *pts == packet.pts) {
+                if let Some((_, started)) = self.timed.remove(position) {
+                    self.feed_to_packet.record(at.duration_since(started));
+                }
+            }
+        }
+    }
+
+    fn drain_and_forward(&mut self) -> Result<(), EncodeLoopExit> {
+        self.drain()?;
         self.forward()
     }
 
@@ -229,6 +436,7 @@ mod tests {
 
     use super::*;
     use crate::cancellation::cancellation_pair;
+    use crate::ports::encoding::PacketFraming;
 
     /// Scripted session: inputs are frame indices; each accepted input
     /// yields one packet and flush yields one trailer packet.
@@ -237,11 +445,18 @@ mod tests {
         pending: Vec<EncodedPacket>,
         /// Result of each successive `feed` call; `Ok` once exhausted.
         script: VecDeque<Result<(), EncoderError>>,
+        /// How long each successive `drain` call takes; none once
+        /// exhausted.
+        drain_delays: VecDeque<Duration>,
+        /// `drain` returns packets only once this many are queued, like an
+        /// encoder holding pictures for B-frames; 0 returns them at once.
+        group: usize,
     }
 
     fn packet(ticks: i64) -> EncodedPacket {
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::new(),
             pts: Timestamp::new(ticks, 60),
             dts: Timestamp::new(ticks, 60),
@@ -259,14 +474,24 @@ mod tests {
         }
 
         fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
-            out.append(&mut self.pending);
+            if let Some(delay) = self.drain_delays.pop_front() {
+                std::thread::sleep(delay);
+            }
+            if self.pending.len() >= self.group {
+                out.append(&mut self.pending);
+            }
             Ok(())
         }
 
         fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+            self.group = 0;
             self.drain(out)?;
             out.push(packet(-1));
             Ok(())
+        }
+
+        fn input_pts(&self, input: &i64) -> Option<Timestamp> {
+            Some(packet(*input).pts)
         }
     }
 
@@ -389,5 +614,128 @@ mod tests {
             .unwrap();
         assert!(matches!(report.exit, EncodeLoopExit::OutputClosed));
         assert_eq!(report.packets_forwarded, 0);
+    }
+
+    #[test]
+    fn each_input_is_timed_to_its_packet_and_slow_ones_counted_over_budget() {
+        let session = ScriptedSession {
+            drain_delays: VecDeque::from([
+                Duration::ZERO,
+                Duration::from_millis(40),
+                Duration::ZERO,
+            ]),
+            ..ScriptedSession::default()
+        };
+        let (input_tx, input_rx) = unbounded();
+        let (output_tx, output_rx) = unbounded();
+        let (_canceller, token) = cancellation_pair();
+        for index in 0..3 {
+            input_tx.send(index).unwrap();
+        }
+        drop(input_tx);
+
+        let report = run_encode_loop_with(
+            session,
+            &input_rx,
+            &output_tx,
+            &token,
+            EncodeLoopOptions {
+                frame_budget: Some(Duration::from_millis(20)),
+            },
+        );
+        assert!(matches!(report.exit, EncodeLoopExit::InputClosed));
+        assert_eq!(report.packets_forwarded, 4);
+        assert_eq!(output_rx.try_iter().count(), 4);
+        // Three inputs timed; the flush trailer belongs to none of them.
+        let latency = report.feed_to_packet;
+        assert_eq!(latency.count(), 3);
+        assert!(latency.max().unwrap() >= Duration::from_millis(40));
+        assert!(latency.quantile(500).unwrap() < Duration::from_millis(20));
+        assert_eq!(report.frames_over_budget, 1);
+    }
+
+    #[test]
+    fn a_drain_returning_several_pictures_has_a_budget_for_each() {
+        // Three pictures come out of one 40 ms drain, as after a B-frame
+        // group: 40 ms for three pictures is within a 20 ms budget each.
+        let session = ScriptedSession {
+            drain_delays: VecDeque::from([
+                Duration::ZERO,
+                Duration::ZERO,
+                Duration::from_millis(40),
+            ]),
+            group: 3,
+            ..ScriptedSession::default()
+        };
+        let (input_tx, input_rx) = unbounded();
+        let (output_tx, output_rx) = unbounded();
+        let (_canceller, token) = cancellation_pair();
+        for index in 0..3 {
+            input_tx.send(index).unwrap();
+        }
+        drop(input_tx);
+
+        let options = EncodeLoopOptions {
+            frame_budget: Some(Duration::from_millis(20)),
+        };
+        let report = run_encode_loop_with(session, &input_rx, &output_tx, &token, options);
+        assert_eq!(report.frames_over_budget, 0);
+        assert_eq!(report.feed_to_packet.count(), 3);
+        assert!(report.feed_to_packet.quantile(0).unwrap() >= Duration::from_millis(40));
+        let ticks: Vec<i64> = output_rx.try_iter().map(|p| p.pts.ticks).collect();
+        assert_eq!(ticks, vec![0, 1, 2, -1]);
+
+        // The same drain returning one picture is over its budget.
+        let session = ScriptedSession {
+            drain_delays: VecDeque::from([Duration::from_millis(40)]),
+            ..ScriptedSession::default()
+        };
+        let (input_tx, input_rx) = unbounded();
+        let (output_tx, _output_rx) = unbounded();
+        input_tx.send(0).unwrap();
+        drop(input_tx);
+        let report = run_encode_loop_with(session, &input_rx, &output_tx, &token, options);
+        assert_eq!(report.frames_over_budget, 1);
+    }
+
+    #[test]
+    fn without_a_budget_no_input_is_over_it() {
+        let session = ScriptedSession {
+            drain_delays: VecDeque::from([Duration::from_millis(5)]),
+            ..ScriptedSession::default()
+        };
+        let (input_tx, input_rx) = unbounded();
+        let (output_tx, _output_rx) = unbounded();
+        let (_canceller, token) = cancellation_pair();
+        input_tx.send(0).unwrap();
+        drop(input_tx);
+        let report = run_encode_loop(session, &input_rx, &output_tx, &token);
+        assert_eq!(report.frames_over_budget, 0);
+        assert_eq!(report.feed_to_packet.count(), 1);
+    }
+
+    #[test]
+    fn the_histogram_reports_bucket_bounds_capped_by_the_largest_sample() {
+        let mut histogram = LatencyHistogram::default();
+        assert_eq!(histogram.quantile(500), None);
+        assert_eq!(histogram.mean(), None);
+        histogram.record(Duration::from_micros(100));
+        for _ in 0..8 {
+            histogram.record(Duration::from_micros(1_500));
+        }
+        histogram.record(Duration::from_millis(30));
+        assert_eq!(histogram.count(), 10);
+        // 100 µs falls in the first bucket (up to 250 µs).
+        assert_eq!(histogram.quantile(100), Some(Duration::from_micros(250)));
+        // 1.5 ms falls in the bucket up to 2 ms.
+        assert_eq!(histogram.quantile(500), Some(Duration::from_millis(2)));
+        assert_eq!(histogram.quantile(900), Some(Duration::from_millis(2)));
+        // The bucket up to 33 ms, capped at the largest sample.
+        assert_eq!(histogram.quantile(990), Some(Duration::from_millis(30)));
+        assert_eq!(histogram.max(), Some(Duration::from_millis(30)));
+        assert_eq!(histogram.mean(), Some(Duration::from_micros(4_210)));
+        // Past the last bound: the largest sample.
+        histogram.record(Duration::from_secs(2));
+        assert_eq!(histogram.quantile(1000), Some(Duration::from_secs(2)));
     }
 }

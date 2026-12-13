@@ -438,11 +438,12 @@ mod tests {
     use openrecord_media_core::Timestamp;
 
     use super::*;
-    use crate::ports::encoding::{EncodedPacket, VideoCodec};
+    use crate::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 
     fn packet(ms: i64, size: usize) -> EncodedPacket {
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::from(vec![0; size]),
             pts: Timestamp::new(ms, 1_000),
             dts: Timestamp::new(ms, 1_000),

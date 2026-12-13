@@ -2,6 +2,7 @@
 //! `avc1` sample entry, and its samples (ISO/IEC 14496-15).
 
 use bytes::Bytes;
+use openrecord_application::ports::encoding::PacketFraming;
 
 use crate::annexb::{self, read_parameter_set, NalRole};
 
@@ -67,9 +68,13 @@ fn role(unit: &[u8]) -> NalRole {
     }
 }
 
-/// The MP4 sample of an Annex B H.264 access unit.
-pub(crate) fn sample(config: &AvcConfig, packet: &[u8]) -> Result<Bytes, String> {
-    annexb::sample(packet, role, &config.parameter_sets)
+/// The MP4 sample of an H.264 access unit framed as `framing`.
+pub(crate) fn sample(
+    config: &AvcConfig,
+    packet: &Bytes,
+    framing: PacketFraming,
+) -> Result<Bytes, String> {
+    annexb::sample(packet, framing, role, &config.parameter_sets)
 }
 
 #[cfg(test)]
@@ -112,6 +117,7 @@ pub(crate) mod tests {
     fn samples_drop_delimiters_filler_and_matching_parameter_sets() {
         let config = parse(&record()).unwrap();
         let mut packet = vec![0, 0, 0, 1, 0x09, 0x10];
+        let mut length_prefixed = vec![0, 0, 0, 2, 0x09, 0x10];
         for unit in [
             &SPS[..],
             &PPS[..],
@@ -120,11 +126,24 @@ pub(crate) mod tests {
         ] {
             packet.extend_from_slice(&[0, 0, 1]);
             packet.extend_from_slice(unit);
+            length_prefixed.extend_from_slice(&u32::try_from(unit.len()).unwrap().to_be_bytes());
+            length_prefixed.extend_from_slice(unit);
         }
-        let stored = sample(&config, &packet).unwrap();
+        let stored = sample(&config, &Bytes::from(packet), PacketFraming::AnnexB).unwrap();
         assert_eq!(stored.as_ref(), &[0, 0, 0, 3, 0x65, 0x88, 0x84]);
+        let lp = sample(
+            &config,
+            &Bytes::from(length_prefixed),
+            PacketFraming::LengthPrefixed4,
+        );
+        assert_eq!(lp.unwrap(), stored);
 
         let changed = [0, 0, 1, 0x67, 0x4D, 0x00, 0x1F, 0, 0, 1, 0x65, 0x88];
-        assert!(sample(&config, &changed).is_err());
+        assert!(sample(
+            &config,
+            &Bytes::copy_from_slice(&changed),
+            PacketFraming::AnnexB
+        )
+        .is_err());
     }
 }

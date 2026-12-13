@@ -226,15 +226,20 @@ pub fn plan(path: VideoPath, id: u64, source: VideoCaptureSourceDescriptor) -> R
 /// their canvas slot, skipped by a busy encoder, or canvas slots left
 /// empty because the encoder was behind (the file holds the previous
 /// picture longer there, below the canvas rate). Frames superseded by a
-/// newer one in the same slot are not lost: the screen changed faster than
-/// the canvas rate.
+/// newer one in the same slot, or arriving after an earlier frame of their
+/// slot was presented on arrival, are not lost: the screen changed faster
+/// than the canvas rate.
 #[must_use]
 pub fn lost_frames(report: &RecordingReport) -> u64 {
     let pacing = &report.canvas.pacing;
     report
         .capture
         .frames_dropped
-        .saturating_add(pacing.frames_late)
+        .saturating_add(
+            pacing
+                .frames_late
+                .saturating_sub(pacing.frames_late_same_slot),
+        )
         .saturating_add(pacing.slots_skipped)
         .saturating_add(report.encode.frames_skipped_busy)
 }
@@ -313,7 +318,9 @@ mod tests {
     use openrecord_application::services::canvas_loop::{
         CanvasLoopExit, CanvasLoopReport, PacingStats,
     };
-    use openrecord_application::services::encode_loop::{EncodeLoopExit, EncodeLoopReport};
+    use openrecord_application::services::encode_loop::{
+        EncodeLoopExit, EncodeLoopReport, LatencyHistogram,
+    };
     use std::path::Path;
     use std::sync::Arc;
 
@@ -355,8 +362,9 @@ mod tests {
                 pacing: PacingStats {
                     frames_in: 140,
                     frames_presented: 120,
-                    frames_superseded: 17,
-                    frames_late: 3,
+                    frames_superseded: 15,
+                    frames_late: 5,
+                    frames_late_same_slot: 2,
                     repeats: 30,
                     slots_skipped: 4,
                 },
@@ -366,6 +374,8 @@ mod tests {
                 frames_encoded: 150,
                 frames_skipped_busy: 1,
                 packets_forwarded: 150,
+                feed_to_packet: LatencyHistogram::default(),
+                frames_over_budget: 2,
                 exit: EncodeLoopExit::InputClosed,
             },
             mux: MuxLoopReport {

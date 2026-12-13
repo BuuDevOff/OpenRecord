@@ -7,8 +7,8 @@
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{
     AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, BackendKind, EncodedPacket,
-    EncoderError, EncodingPort, LatencyMode, QualityPreset, RateControlMode, RateControlModeKind,
-    VideoCodec, VideoEncoder, VideoEncoderConfig,
+    EncoderError, EncodingPort, LatencyMode, PacketFraming, QualityPreset, RateControlMode,
+    RateControlModeKind, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ApplicationError;
 use openrecord_media_core::{
@@ -278,6 +278,7 @@ impl Rav1eVideoEncoder {
                         );
                     out.push(EncodedPacket {
                         video_codec: Some(VideoCodec::Av1),
+                        framing: PacketFraming::Obu,
                         data: Bytes::from(packet.data),
                         pts,
                         dts: pts,

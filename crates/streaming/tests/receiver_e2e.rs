@@ -37,7 +37,7 @@ use std::time::{Duration, Instant, SystemTime};
 use bytes::Bytes;
 use openrecord_application::ports::destinations::Secret;
 use openrecord_application::ports::encoding::{
-    AudioCodec, EncodedPacket, EncoderError, GopConfig, LatencyMode, QualityPreset,
+    AudioCodec, EncodedPacket, EncoderError, GopConfig, LatencyMode, PacketFraming, QualityPreset,
     RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ports::streaming::{
@@ -91,6 +91,11 @@ fn video_packet(codec: VideoCodec, index: u32, keyframe: bool, data: Vec<u8>) ->
         at: at(index, 30),
         packet: StreamPacket::video(EncodedPacket {
             video_codec: Some(codec),
+            framing: if codec == VideoCodec::Av1 {
+                PacketFraming::Obu
+            } else {
+                PacketFraming::AnnexB
+            },
             data: Bytes::from(data),
             pts: timestamp,
             dts: timestamp,
@@ -148,6 +153,7 @@ fn h264_aac_packets() -> Vec<Timed> {
                 0,
                 EncodedPacket {
                     video_codec: None,
+                    framing: PacketFraming::Raw,
                     data: Bytes::from(aac::silent_frame()),
                     pts: timestamp,
                     dts: timestamp,

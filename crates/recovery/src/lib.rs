@@ -49,8 +49,8 @@ mod walk;
 
 pub use adapter::{FileRecovery, RecoveryConfig};
 pub use journal::{
-    crc32, create_durable_file, create_journal_file, journal_path_for, read_journal,
-    JournalCheckpoint, JournalHeader, JournalReadError, JournalState, JournalWriter,
-    JOURNAL_EXTENSION, JOURNAL_VERSION,
+    crc32, create_durable_file, create_journal_file, create_recording_file, journal_path_for,
+    read_journal, JournalCheckpoint, JournalHeader, JournalReadError, JournalState, JournalWriter,
+    RecordingFile, JOURNAL_EXTENSION, JOURNAL_VERSION,
 };
 pub use space::{SpaceProbe, SystemSpace};

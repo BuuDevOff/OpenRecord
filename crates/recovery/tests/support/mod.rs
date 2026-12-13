@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
-use openrecord_application::ports::encoding::{EncodedPacket, VideoCodec};
+use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 use openrecord_application::ports::muxing::{ContainerWriter, MuxSummary, VideoTrackConfig};
 use openrecord_application::ports::recovery::{RecoveryJournal, RecoveryPort, RecoveryScan};
 use openrecord_media_core::{ColorSpace, FrameRate};
@@ -63,6 +63,7 @@ fn packet(index: i64, keyframe: bool) -> EncodedPacket {
     data.extend(obu(6, &vec![u8::try_from(index & 0x7F).unwrap(); len]));
     EncodedPacket {
         video_codec: Some(VideoCodec::Av1),
+        framing: PacketFraming::Obu,
         data: Bytes::from(data),
         pts: FrameRate::FPS_30.pts(index),
         dts: FrameRate::FPS_30.pts(index),

@@ -26,7 +26,7 @@ use std::sync::{Mutex, OnceLock};
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{
-    AudioEncoder, AudioEncoderConfig, BackendId, EncodedPacket, EncoderError,
+    AudioEncoder, AudioEncoderConfig, BackendId, EncodedPacket, EncoderError, PacketFraming,
 };
 use openrecord_media_core::{AudioFrame, ChannelLayout, SampleFormat, Timestamp};
 use windows::core::{GUID, HRESULT};
@@ -498,6 +498,7 @@ impl MfAacEncoder {
             self.packets += 1;
             self.pending.push(EncodedPacket {
                 video_codec: None,
+                framing: PacketFraming::Raw,
                 data: Bytes::from(data),
                 pts: at,
                 dts: at,

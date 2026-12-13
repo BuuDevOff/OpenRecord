@@ -41,6 +41,10 @@ supersede an earlier one; we never edit history.
 | [0032](0032-keeping-the-blur-through-maximize-and-restore.md) | Keeping the blur through maximize and restore | proposed |
 | [0035](0035-automatic-releases-from-the-workspace-version.md) | Automatic releases from the workspace version | proposed |
 | [0036](0036-update-check-against-github-releases.md) | Update check against the GitHub releases | proposed |
+| [0050](0050-encode-hot-path-pacing-readout-and-metrics.md) | Encode hot path: present-on-arrival pacing, allocation-free NVENC readout and encode metrics | proposed |
+| [0051](0051-one-copy-packets-and-asynchronous-durability.md) | One-copy packets, reused fragment buffers and asynchronous durability | proposed |
+| [0052](0052-adaptive-quantization-in-the-nvenc-mapping.md) | Adaptive quantization and lookahead in the NVENC mapping | proposed |
+| [0053](0053-h264-and-hevc-next-to-audio-in-fragmented-mp4.md) | H.264 and HEVC next to audio in fragmented MP4 | proposed |
 | [0060](0060-graphics-backend-per-platform.md) | Graphics backend per platform | proposed |
 | [0061](0061-media-pipeline-canvases-scene-compositor-and-output-fan-out.md) | Media pipeline: canvases, scene compositor and output fan-out | proposed |
 | [0062](0062-hardware-encoder-backends-selection-probing-and-loading.md) | Hardware encoder backends: selection, probing and loading | proposed |

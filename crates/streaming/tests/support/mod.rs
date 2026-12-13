@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use openrecord_application::ports::destinations::Secret;
-use openrecord_application::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
+use openrecord_application::ports::encoding::{
+    AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
+};
 use openrecord_application::ports::streaming::{
     AudioTrackInfo, NalFraming, StreamLayout, StreamPacket, VideoTrackInfo,
 };
@@ -149,6 +151,7 @@ pub fn obu(kind: u8, payload: &[u8]) -> Vec<u8> {
 pub fn av1(dts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamPacket {
     StreamPacket::video(EncodedPacket {
         video_codec: Some(VideoCodec::Av1),
+        framing: PacketFraming::Obu,
         data: Bytes::from(data),
         pts: millis(dts_ms),
         dts: millis(dts_ms),
@@ -169,6 +172,16 @@ pub fn annex_b_frame(keyframe: bool, size: usize, fill: u8) -> Vec<u8> {
     data
 }
 
+/// [`annex_b_frame`] as an encoder that writes 4-byte lengths hands it
+/// out: the delimiter, then the slice, each behind its length.
+pub fn length_prefixed_frame(keyframe: bool, size: usize, fill: u8) -> Vec<u8> {
+    let mut data = vec![0, 0, 0, 2, 0x09, 0xF0];
+    data.extend_from_slice(&u32::try_from(size).unwrap().to_be_bytes());
+    data.push(if keyframe { 0x65 } else { 0x41 });
+    data.extend(std::iter::repeat_n(fill, size.saturating_sub(1)));
+    data
+}
+
 /// The FLV body the client must send for [`annex_b_frame`]: the AUD is
 /// dropped and the slice gets a 4-byte length.
 pub fn expected_avc_body(keyframe: bool, composition_ms: i32, size: usize, fill: u8) -> Vec<u8> {
@@ -183,6 +196,7 @@ pub fn expected_avc_body(keyframe: bool, composition_ms: i32, size: usize, fill:
 pub fn video(dts_ms: i64, pts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamPacket {
     StreamPacket::video(EncodedPacket {
         video_codec: Some(VideoCodec::H264),
+        framing: PacketFraming::AnnexB,
         data: Bytes::from(data),
         pts: millis(pts_ms),
         dts: millis(dts_ms),
@@ -190,9 +204,22 @@ pub fn video(dts_ms: i64, pts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamP
     })
 }
 
+/// [`video`] for data from [`length_prefixed_frame`].
+pub fn length_prefixed_video(
+    dts_ms: i64,
+    pts_ms: i64,
+    keyframe: bool,
+    data: Vec<u8>,
+) -> StreamPacket {
+    let mut packet = video(dts_ms, pts_ms, keyframe, data);
+    packet.packet.framing = PacketFraming::LengthPrefixed4;
+    packet
+}
+
 pub fn hevc(dts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamPacket {
     StreamPacket::video(EncodedPacket {
         video_codec: Some(VideoCodec::Hevc),
+        framing: PacketFraming::AnnexB,
         data: Bytes::from(data),
         pts: millis(dts_ms),
         dts: millis(dts_ms),
@@ -205,6 +232,7 @@ pub fn audio(track: u8, ms: i64, data: Vec<u8>) -> StreamPacket {
         track,
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::from(data),
             pts: millis(ms),
             dts: millis(ms),

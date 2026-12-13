@@ -21,7 +21,12 @@ device, context guard, texture pools),
 [ADR-0021](../adr/0021-audio-routing-model-and-graph-engine.md)
 (routing graph compiled off the mixer thread),
 [ADR-0022](../adr/0022-multitrack-audio-encoding-and-output.md)
-(audio encoders, the audio gate, multitrack muxing).
+(audio encoders, the audio gate, multitrack muxing),
+[ADR-0050](../adr/0050-encode-hot-path-pacing-readout-and-metrics.md)
+(present-on-arrival pacing, allocation-free NVENC readout, encode
+latency figures; proposed),
+[ADR-0051](../adr/0051-one-copy-packets-and-asynchronous-durability.md)
+(one-copy packets, the durability thread; proposed).
 
 ## Threads
 
@@ -35,7 +40,8 @@ device, context guard, texture pools),
 | Audio encoder | `services::audio_encode_hub` running `services::encode_loop` (`openrecord-audio-encode-<source>`) | 1 per shared audio stream (per recorded track today) | implemented |
 | Output fan-out | `services::audio_encode_hub` (`openrecord-audio-fanout-<source>`) for audio | 1 per encoded audio stream | implemented for audio; video planned |
 | Audio gate | `services::recording_audio` (`openrecord-audio-gate`): reads every recorded track's tap and trims it to the video's first and last frame | 1 per recording with audio | implemented |
-| Muxer / recorder | `services::mux_loop` driving a muxing adapter, or `services::multitrack_mux` when the recording has audio tracks; also syncs checkpoints and writes the recovery journal | 1 per recording output | implemented |
+| Muxer / recorder | `services::mux_loop` driving a muxing adapter, or `services::multitrack_mux` when the recording has audio tracks; also syncs checkpoints and writes the recovery journal when the sink has no sync handle | 1 per recording output | implemented |
+| Durability | `services::mux_loop` (`openrecord-durability`): syncs the recording through its second handle, then journals the checkpoint it synced (ADR-0051) | 1 per recording output whose sink has a sync handle and whose policy syncs | implemented; the desktop's recording files have one |
 | Network destination | streaming adapter | 1 per destination | planned |
 | Audio device thread | `openrecord-audio-devices` (WASAPI: `openrecord-wasapi-loopback` / `-capture`, MMCSS "Pro Audio"), owning the stream's COM objects | 1 per open stream | implemented on Windows; CoreAudio and PipeWire planned |
 | Audio device notifications | `openrecord-audio-devices` (`openrecord-audio-notify`, owns the registered `IMMNotificationClient`) | 1 per subscription | implemented on Windows |
@@ -61,6 +67,7 @@ device, context guard, texture pools),
 | Audio gate (hold) | per-track `VecDeque` inside the gate, audio waiting for the video | `hold_blocks` (1000 blocks, 10 s) | before the first video frame the oldest block is dropped; after it the oldest block is forwarded ahead of the video; both counted | implemented |
 | Audio gate → audio encoder | bounded `crossbeam_channel` per track | `encoder_queue_blocks` (50 blocks) | gate **blocks**, waking on cancellation | implemented |
 | Track queues → multitrack mux loop | one bounded queue per track (video: `packet_queue_capacity`; audio: the fan-out queue above) | as each row | the mux loop selects over all of them and writes whichever is ready | implemented |
+| Mux loop → durability thread | a one-slot mailbox (mutex and condition variable) | 1 checkpoint, plus the finish | the newer checkpoint replaces the waiting one, keeping its sync request, and is counted (`checkpoints_coalesced`); the mux thread never waits for a sync or a record, except at the finish | implemented |
 | Audio device thread → mixer | `rtrb` sample ring + mark ring per source | the larger of 1 s and four device buffers; one mark per 32 frames + 16 | the whole packet is dropped and counted as an overrun; never blocks | implemented |
 | Control → mixer (commands) | `rtrb` ring | 256, at most 16 applied per block, at most one graph swap per block | control retries on its next tick | implemented |
 | Control → mixer (gain targets) | `ParamBank`: one atomic `f32` per fader, connection gain and balance (27,648 slots, preallocated) | fixed | cannot fill; a slot is reused only after the mixer applied the graph that released it | implemented |
@@ -78,7 +85,9 @@ the tap ring, where the engine replaces it with silence and reports it
 (ADR-0019).
 The canvas also discards raw frames by policy, never because of a full
 queue: a frame superseded by a newer one in the same slot, a frame whose
-slot was already presented, and repeats it cannot place. The recording
+slot was already presented (with present-on-arrival pacing, a later
+frame of a slot already presented is counted apart as
+`frames_late_same_slot`), and repeats it cannot place. The recording
 report counts each case.
 
 ## Rules per thread kind
@@ -126,13 +135,45 @@ report counts each case.
   uploads of CPU sources, `ClearState`, its passes, unbinding and
   `Flush`. It never waits on the GPU; its timestamp queries are polled,
   and only measurements wait for them.
+- The NVENC encoder takes the guard once per frame, in `feed`: it unmaps
+  the inputs of the pictures the previous `drain` read, then maps and
+  submits the new frame. `drain` waits for bitstreams without the guard
+  (ADR-0050). Textures go back to their pools after the guard is
+  released, as the pool mutex is always taken before the guard.
 
 **Encoder threads**
 
 - May block only while forwarding packets, and only together with the
   cancellation token.
-- Reuse one scratch buffer for drained packets; no per-frame allocation
-  in the loop itself (backends may still allocate internally).
+- Reuse one scratch buffer for drained packets, and time inputs with a
+  queue of 32 entries and a fixed-bucket histogram; no per-frame
+  allocation in the loop itself.
+- The NVENC backend allocates nothing per frame once warm (ADR-0050):
+  its call parameters and timing lists are reused, and packets are
+  slices of 4 MiB arenas (two at first, up to 16 while packets are
+  held): the encoder copies a payload once, out of the locked bitstream,
+  converting it to 4-byte length-prefixed NAL units on the way
+  (ADR-0051). Other backends (rav1e, the Media Foundation AAC encoder)
+  may still allocate internally.
+
+**Mux and durability threads**
+
+- A warm fMP4 writer reuses its buffers and writes samples of 4 KiB or
+  more from their packets' buffers (ADR-0051). Measured: no allocation
+  per packet or fragment for length-prefixed H.264 in `Fmp4Writer` and
+  for AV1 with AAC in `Fmp4MultitrackWriter`
+  (`fmp4_writer_allocations`). Annex B packets are still converted into
+  a new buffer.
+- With a durability thread, the mux thread hands each checkpoint over
+  and goes back to writing. The durability thread syncs, then journals
+  the checkpoint handed over before the sync started, so a record never
+  claims what a sync may not cover. One sync is in flight at most.
+  Windows can still hold one of the mux thread's writes while a long
+  sync of the same file runs (measured in ADR-0051).
+- A failure on the durability thread fails the mux loop at its next
+  packet or at the finish (`MuxLoopExit::Failed`); so does a panic there
+  in builds that unwind (release builds abort on a panic). The mux loop
+  always waits for the thread before it returns.
 
 **Audio device threads and the mixer (real time)**
 
@@ -240,8 +281,15 @@ transition not listed is rejected with
 - The recording canvas maps captured frames onto a grid at the canvas
   frame rate and stamps them from the slot index; it checks for idle
   slots every `FrameRate::frame_duration()` on the media clock
-  (implemented, ADR-0012). With `D3d11Compositor` as its converter, the
-  canvas will hand NV12 textures of the shared device to the encoder once
+  (implemented, ADR-0012). A frame that comes one slot after the
+  previous one (give or take a quarter slot) goes to the slot after the
+  last one filled when it lies at most three quarters of a slot from
+  it, so a source at the canvas rate keeps one frame per slot at any
+  phase. With `ZeroLatency` and `LowLatency` encoders the canvas
+  presents each frame in the call that delivers it; with `Balanced` and
+  `HighQuality` it holds a frame until a frame of a later slot arrives
+  or the slot is over, one frame of latency (ADR-0050). With
+  `D3d11Compositor` as its converter, the canvas will hand NV12 textures of the shared device to the encoder once
   a GPU-input encoder exists (ADR-0017, ADR-0018).
 
 ## Shutdown
@@ -259,9 +307,11 @@ Graceful stop, in order:
    their fan-out threads close the packet queues.
 5. Muxers finalize their outputs once every track's queue has closed,
    sync them unless the policy is `Never`, and write the final journal
-   record.
+   record; with a durability thread, the muxer hands it the last
+   checkpoint and the summary and waits for it.
 6. Join every thread.
 
 Abort: cancel every token, then join. Encoders are not flushed; the
-muxer still finishes and checkpoints what it holds, but writes no final
-record, so the recording is reported as interrupted (ADR-0013).
+muxer still finishes and checkpoints what it holds (and waits for its
+durability thread to sync and journal that checkpoint), but writes no
+final record, so the recording is reported as interrupted (ADR-0013).

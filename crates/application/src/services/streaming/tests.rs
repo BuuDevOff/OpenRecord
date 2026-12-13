@@ -11,7 +11,7 @@ use openrecord_media_core::{FrameRate, Timestamp};
 
 use super::*;
 use crate::ports::destinations::Secret;
-use crate::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
+use crate::ports::encoding::{AudioCodec, EncodedPacket, PacketFraming, VideoCodec};
 use crate::ports::streaming::{
     AudioTrackInfo, NalFraming, PublishConnection, PublishError, Track, TransportCaps,
     VideoTrackInfo,
@@ -280,6 +280,7 @@ fn service(mock: &Arc<Mock>, config: StreamingConfig, jitter: u16) -> StreamingS
 fn packet(ms: i64, keyframe: bool, size: usize) -> EncodedPacket {
     EncodedPacket {
         video_codec: Some(VideoCodec::H264),
+        framing: PacketFraming::AnnexB,
         data: Bytes::from(vec![0; size]),
         pts: Timestamp::new(ms, 1_000),
         dts: Timestamp::new(ms, 1_000),

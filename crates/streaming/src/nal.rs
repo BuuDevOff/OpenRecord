@@ -8,6 +8,10 @@
 //! decoder configuration record then has to declare 4-byte lengths:
 //! `lengthSizeMinusOne` (the low two bits of byte 4 of `avcC`, ISO/IEC
 //! 14496-15 5.3.3.1, and of byte 21 of `hvcC`, 8.3.3.1) is set to 3.
+//! Packets that already have 4-byte lengths are sent as they are, from
+//! their own buffer, without their delimiters (ADR-0051).
+
+use std::ops::Range;
 
 /// The codec whose NAL header to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +25,8 @@ pub(crate) enum NalCodec {
 pub(crate) enum NalError {
     /// The packet does not start with a start code.
     NotAnnexB,
+    /// A NAL unit length is zero or runs past the end of the packet.
+    NotLengthPrefixed,
     /// The configuration record is too short or has another version.
     InvalidConfig,
 }
@@ -84,6 +90,57 @@ pub(crate) fn annex_b_to_length_prefixed(
             None => return Ok(()),
         }
     }
+}
+
+/// Set `runs` to the byte ranges of `data`, NAL units each already behind
+/// its 4-byte big-endian length, that are left once its access unit
+/// delimiters are dropped: the units between delimiters, as they are, in
+/// order and never empty. One range when the delimiters are all at the
+/// ends, as encoders write them. Every length is checked before a range is
+/// set; on an error `runs` is left empty.
+pub(crate) fn length_prefixed_runs(
+    codec: NalCodec,
+    data: &[u8],
+    runs: &mut Vec<Range<usize>>,
+) -> Result<(), NalError> {
+    runs.clear();
+    let mut run = 0;
+    let mut at = 0;
+    while at < data.len() {
+        let end = data
+            .get(at..at + 4)
+            .map(|length| u32::from_be_bytes([length[0], length[1], length[2], length[3]]))
+            .filter(|&len| len > 0)
+            .and_then(|len| usize::try_from(len).ok())
+            .and_then(|len| (at + 4).checked_add(len))
+            .filter(|&end| end <= data.len());
+        let Some(end) = end else {
+            runs.clear();
+            return Err(NalError::NotLengthPrefixed);
+        };
+        if is_access_unit_delimiter(codec, &data[at + 4..end]) {
+            if run < at {
+                runs.push(run..at);
+            }
+            run = end;
+        }
+        at = end;
+    }
+    if run < data.len() {
+        runs.push(run..data.len());
+    }
+    Ok(())
+}
+
+/// The NAL unit length size a configuration record declares:
+/// `lengthSizeMinusOne + 1` bytes.
+pub(crate) fn length_size(codec: NalCodec, config: &[u8]) -> Result<u8, NalError> {
+    check_config(codec, config)?;
+    let byte = match codec {
+        NalCodec::H264 => AVCC_LENGTH_SIZE_BYTE,
+        NalCodec::Hevc => HVCC_LENGTH_SIZE_BYTE,
+    };
+    Ok((config[byte] & 3) + 1)
 }
 
 /// A copy of `config` that declares 4-byte NAL unit lengths.
@@ -182,6 +239,134 @@ mod tests {
         assert_eq!(
             annex_b_to_length_prefixed(NalCodec::H264, &[0x65, 0, 0, 1, 0x65], &mut out),
             Err(NalError::NotAnnexB)
+        );
+    }
+
+    /// `units` behind start codes and behind 4-byte lengths.
+    fn both_framings(units: &[&[u8]]) -> (Vec<u8>, Vec<u8>) {
+        let (mut annex_b, mut length_prefixed) = (Vec::new(), Vec::new());
+        for unit in units {
+            annex_b.extend_from_slice(&[0, 0, 0, 1]);
+            annex_b.extend_from_slice(unit);
+            length_prefixed.extend_from_slice(&u32::try_from(unit.len()).unwrap().to_be_bytes());
+            length_prefixed.extend_from_slice(unit);
+        }
+        (annex_b, length_prefixed)
+    }
+
+    /// Ranges left over from an earlier packet: they must not remain.
+    fn stale() -> Vec<Range<usize>> {
+        vec![0..1, 1..2]
+    }
+
+    /// The runs of a length-prefixed packet, one after the other.
+    fn joined(codec: NalCodec, data: &[u8]) -> Result<(Vec<u8>, usize), NalError> {
+        let mut runs = stale();
+        length_prefixed_runs(codec, data, &mut runs)?;
+        let mut out = Vec::new();
+        for run in &runs {
+            assert!(!run.is_empty(), "{runs:?}");
+            out.extend_from_slice(&data[run.clone()]);
+        }
+        Ok((out, runs.len()))
+    }
+
+    #[test]
+    fn length_prefixed_units_give_the_annex_b_body() {
+        // The units, and how many runs are left once delimiters are dropped.
+        let cases: [(NalCodec, Vec<&[u8]>, usize); 6] = [
+            // Delimiter first, parameter sets, SEI, slice: one run.
+            (
+                NalCodec::H264,
+                vec![
+                    &[0x09, 0xF0],
+                    &[0x67, 0x42],
+                    &[0x68, 0xCE],
+                    &[0x06, 5],
+                    &[0x65, 0x88],
+                ],
+                1,
+            ),
+            // Delimiters between and after slices, filler kept: two runs.
+            (
+                NalCodec::H264,
+                vec![
+                    &[0x41, 1],
+                    &[0x09, 0xF0],
+                    &[0x0C, 0xFF],
+                    &[0x41, 2],
+                    &[0x09, 0x10],
+                ],
+                2,
+            ),
+            // Two delimiters in a row, then one at the end.
+            (
+                NalCodec::H264,
+                vec![&[0x09, 0xF0], &[0x09, 0xF0], &[0x41, 3], &[0x09, 0xF0]],
+                1,
+            ),
+            (
+                NalCodec::Hevc,
+                vec![
+                    &[0x46, 0x01, 0x50],
+                    &[0x40, 0x01, 0x0C],
+                    &[0x26, 0x01, 0xAF],
+                ],
+                1,
+            ),
+            // No delimiter at all.
+            (
+                NalCodec::Hevc,
+                vec![&[0x02, 0x01, 0xD0], &[0x02, 0x01, 0xD1]],
+                1,
+            ),
+            // Only a delimiter: nothing is left.
+            (NalCodec::H264, vec![&[0x09, 0xF0]], 0),
+        ];
+        for (codec, units, run_count) in cases {
+            let (annex_b, length_prefixed) = both_framings(&units);
+            let (body, runs) = joined(codec, &length_prefixed).unwrap();
+            let mut expected = Vec::new();
+            annex_b_to_length_prefixed(codec, &annex_b, &mut expected).unwrap();
+            assert_eq!(body, expected, "{codec:?} {units:?}");
+            assert_eq!(runs, run_count, "{codec:?} {units:?}");
+        }
+        assert_eq!(joined(NalCodec::H264, &[]), Ok((Vec::new(), 0)));
+    }
+
+    #[test]
+    fn malformed_length_prefixed_packets_are_rejected_and_leave_no_run() {
+        for data in [
+            &[0, 0, 0, 0][..],
+            &[0, 0, 0, 3, 0x65, 0x88],
+            &[0, 0, 0, 1, 0x65, 0, 0],
+            &[0xFF, 0xFF, 0xFF, 0xFF, 0x65],
+            // A delimiter, then a bad length: the run before it is not kept.
+            &[0, 0, 0, 1, 0x41, 0, 0, 0, 2, 0x09, 0xF0, 0, 0, 0, 9, 0x41],
+        ] {
+            let mut runs = stale();
+            assert_eq!(
+                length_prefixed_runs(NalCodec::H264, data, &mut runs),
+                Err(NalError::NotLengthPrefixed),
+                "{data:?}"
+            );
+            assert!(runs.is_empty(), "{data:?}");
+        }
+    }
+
+    #[test]
+    fn configuration_records_declare_their_length_size() {
+        let avcc = [1, 0x42, 0xC0, 0x1E, 0xFD, 0xE1];
+        assert_eq!(length_size(NalCodec::H264, &avcc), Ok(2));
+        let rewritten = with_four_byte_lengths(NalCodec::H264, &avcc).unwrap();
+        assert_eq!(length_size(NalCodec::H264, &rewritten), Ok(4));
+        let mut hvcc = [0_u8; 23];
+        hvcc[0] = 1;
+        hvcc[21] = 0b1010_1111;
+        assert_eq!(length_size(NalCodec::Hevc, &hvcc), Ok(4));
+        assert_eq!(
+            length_size(NalCodec::Hevc, &hvcc[..22]),
+            Err(NalError::InvalidConfig)
         );
     }
 

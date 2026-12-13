@@ -321,6 +321,27 @@ impl BackendDescriptor {
 // Encoded packet
 // ---------------------------------------------------------------------------
 
+/// How the payload of an [`EncodedPacket`] is laid out.
+///
+/// H.264 and HEVC encoders hand out NAL units either behind start codes
+/// or behind 4-byte lengths, the form MP4 and FLV store; a consumer that
+/// needs the other form converts (ADR-0051).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PacketFraming {
+    /// One frame as the codec defines it, with no framing of its own:
+    /// audio packets (one AAC frame, for example).
+    Raw,
+    /// H.264 or HEVC NAL units, each behind a start code (Annex B of
+    /// ITU-T H.264 and H.265).
+    AnnexB,
+    /// H.264 or HEVC NAL units, each behind its length as a 4-byte
+    /// big-endian number (ISO/IEC 14496-15 with `lengthSizeMinusOne` 3).
+    LengthPrefixed4,
+    /// AV1 OBUs in the low-overhead bitstream format, each with its size
+    /// field (AV1 specification, section 5.2).
+    Obu,
+}
+
 /// One encoded packet handed from an encoder to one or more consumers.
 #[derive(Debug, Clone)]
 pub struct EncodedPacket {
@@ -328,6 +349,8 @@ pub struct EncodedPacket {
     /// audio; the audio codec is carried out-of-band in the
     /// [`AudioEncoderConfig`] of the producing session.
     pub video_codec: Option<VideoCodec>,
+    /// How [`Self::data`] is laid out.
+    pub framing: PacketFraming,
     /// Encoded payload, reference-counted for zero-copy fan-out.
     pub data: Bytes,
     /// Presentation timestamp.

@@ -37,6 +37,10 @@ pub struct PresetSummary {
     pub rate_control_mode: u32,
     /// `rcParams.averageBitRate`.
     pub average_bit_rate: u32,
+    /// `rcParams`' bit fields ([`sys::rc_flag`]).
+    pub rc_flags: u32,
+    /// `rcParams.multiPass`.
+    pub multi_pass: u32,
     /// The codec configuration's `idrPeriod`.
     pub idr_period: u32,
     /// The codec configuration's VUI `videoFormat`.
@@ -138,6 +142,8 @@ pub fn probe(device: &Arc<D3d11Device>, guard_fill: u8) -> Result<Probe, Encoder
                 frame_interval_p: config.frame_interval_p,
                 rate_control_mode: config.rc_params.rate_control_mode,
                 average_bit_rate: config.rc_params.average_bit_rate,
+                rc_flags: config.rc_params.flags,
+                multi_pass: config.rc_params.multi_pass,
                 idr_period,
                 vui_video_format,
             },
@@ -297,6 +303,8 @@ mod tests {
                 max_height: if codec == Codec::H264 { 4096 } else { 8192 },
                 max_b_frames,
                 ten_bit: codec == Codec::Hevc,
+                temporal_aq: true,
+                lookahead: true,
             },
             async_encode: true,
             encoder_engines: 1,
@@ -306,6 +314,8 @@ mod tests {
                 frame_interval_p: 1,
                 rate_control_mode: sys::rc_mode::CBR,
                 average_bit_rate: 0,
+                rc_flags: 0,
+                multi_pass: sys::multi_pass::DISABLED,
                 idr_period: u32::MAX,
                 vui_video_format: sys::VUI_VIDEO_FORMAT_UNSPECIFIED,
             },

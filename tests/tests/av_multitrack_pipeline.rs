@@ -43,8 +43,8 @@ use openrecord_application::ports::capture::{
 use openrecord_application::ports::compositor::CanvasFormat;
 use openrecord_application::ports::encoding::{
     AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncodedPacket, EncoderError,
-    EncodingPort, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec, VideoEncoder,
-    VideoEncoderConfig,
+    EncodingPort, GopConfig, LatencyMode, PacketFraming, QualityPreset, RateControlMode,
+    VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
@@ -76,7 +76,7 @@ use openrecord_media_core::{
 };
 use openrecord_muxing::{scan_fragmented_mp4, Muxer};
 use openrecord_recovery::{
-    create_durable_file, create_journal_file, journal_path_for, read_journal, JournalHeader,
+    create_journal_file, create_recording_file, journal_path_for, read_journal, JournalHeader,
 };
 use openrecord_tests::fmp4;
 
@@ -237,6 +237,7 @@ impl PcmEncoder {
         let pts = Timestamp::new(at, RATE);
         self.ready.push(EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::from(samples),
             pts,
             dts: pts,
@@ -559,7 +560,7 @@ fn record(
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file_name);
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(journal_path_for(&path));
-    let file = create_durable_file(&path).unwrap();
+    let file = create_recording_file(&path).unwrap();
     let journal = create_journal_file(
         &path,
         &JournalHeader {
@@ -689,6 +690,8 @@ fn check_recording(recorded: &Recorded) -> usize {
     // The journal vouches for the whole file, which the recovery scan
     // reads to its end; cut anywhere, the readable prefix still holds
     // every track.
+    // Synced and journaled on the durability thread (ADR-0051).
+    assert!(report.mux.durability.asynchronous);
     let journal = read_journal(&std::fs::read(journal_path_for(&recorded.path)).unwrap()).unwrap();
     let finalized = journal.finalized.expect("a final journal record");
     assert!(finalized.durable);

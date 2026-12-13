@@ -13,7 +13,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use openrecord_application::ports::muxing::{Checkpoint, MuxSummary, SyncWrite};
+use openrecord_application::ports::muxing::{Checkpoint, DataSync, MuxSummary, SyncWrite};
 use openrecord_application::ports::recovery::RecoveryJournal;
 use serde::{Deserialize, Serialize};
 
@@ -358,6 +358,67 @@ pub fn create_durable_file(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+/// The file of a recording: written through one handle and synced through
+/// a second one, so a sync on the mux loop's durability thread does not
+/// hold up the writes (ADR-0051).
+///
+/// The second handle is opened again by path rather than duplicated from
+/// the first: on Windows, writes through a handle waited for a
+/// `FlushFileBuffers` running through a duplicate of it
+/// (`File::try_clone`), and did not wait for one through a handle opened
+/// again. A sync acts on the file, not on the handle: `FlushFileBuffers`
+/// writes the buffered data of the file, and `fdatasync` (or `fcntl` with
+/// `F_FULLFSYNC` on macOS) the data of the file the descriptor refers to.
+#[derive(Debug)]
+pub struct RecordingFile {
+    file: File,
+    sync: File,
+}
+
+/// Create the file of a recording at `path` as [`create_durable_file`]
+/// does, with a second handle to sync it from another thread.
+///
+/// # Errors
+///
+/// The file exists already or cannot be created, or cannot be opened a
+/// second time (the new, empty file is then removed).
+pub fn create_recording_file(path: &Path) -> io::Result<RecordingFile> {
+    let file = create_durable_file(path)?;
+    match File::options().write(true).open(path) {
+        Ok(sync) => Ok(RecordingFile { file, sync }),
+        Err(error) => {
+            drop(file);
+            // Created just above with `create_new`: nothing else is in it.
+            let _ = std::fs::remove_file(path);
+            Err(error)
+        }
+    }
+}
+
+impl io::Write for RecordingFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+
+    fn write_vectored(&mut self, bufs: &[io::IoSlice<'_>]) -> io::Result<usize> {
+        self.file.write_vectored(bufs)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+
+impl SyncWrite for RecordingFile {
+    fn sync_data(&mut self) -> io::Result<()> {
+        self.file.sync_data()
+    }
+
+    fn sync_handle(&self) -> io::Result<Option<Box<dyn DataSync>>> {
+        Ok(Some(Box::new(self.sync.try_clone()?)))
+    }
+}
+
 /// Make the name of `path` durable: on Unix, sync its parent directory.
 #[cfg(unix)]
 pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
@@ -601,6 +662,31 @@ mod tests {
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         let state = read_journal(&std::fs::read(journal_path_for(&media)).unwrap()).unwrap();
         assert_eq!(state.header, header());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_recording_file_syncs_from_another_thread_through_its_second_handle() {
+        use std::io::Write as _;
+
+        let dir = std::env::temp_dir().join(format!("openrecord-recording-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let media = dir.join("clip.mp4");
+        let _ = std::fs::remove_file(&media);
+        let mut file = create_recording_file(&media).unwrap();
+        file.write_all(b"first").unwrap();
+        let mut sync = file
+            .sync_handle()
+            .unwrap()
+            .expect("a handle to sync through");
+        let synced = std::thread::spawn(move || sync.sync_data()).join().unwrap();
+        synced.unwrap();
+        file.write_all(b" second").unwrap();
+        SyncWrite::sync_data(&mut file).unwrap();
+        drop(file);
+        assert_eq!(std::fs::read(&media).unwrap(), b"first second");
+        let error = create_recording_file(&media).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

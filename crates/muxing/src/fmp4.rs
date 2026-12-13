@@ -4,26 +4,34 @@
 //! first packet arrives, then one fragment (`moof` + `mdat`) per GOP, cut
 //! earlier if it would exceed the maximum fragment duration. Every
 //! fragment is written and flushed as soon as it is complete, so a crash
-//! loses at most the fragment in progress.
+//! loses at most the fragment in progress. The fragment's `moof`, its
+//! `mdat` header and its small samples go out in one write; larger samples
+//! are written from the packets' own buffers. The buffers of a fragment
+//! are reused for the next one, so a warm writer allocates nothing per
+//! packet (ADR-0051).
 //!
 //! Codecs: AV1 (`av01`/`av1C`, ADR-0010), H.264 (`avc1`/`avcC`) and HEVC
-//! (`hvc1`/`hvcC`) (ADR-0018). H.264 and HEVC packets arrive as Annex B
-//! and are stored with 4-byte NAL unit lengths, parameter sets in the
-//! sample entry only.
+//! (`hvc1`/`hvcC`) (ADR-0018). H.264 and HEVC samples hold NAL units with
+//! 4-byte lengths, parameter sets in the sample entry only: packets with
+//! 4-byte lengths are stored as they arrive, Annex B packets are converted
+//! (ADR-0051).
 
 use std::fmt;
 use std::time::Duration;
 
 use bytes::Bytes;
-use openrecord_application::ports::encoding::{EncodedPacket, VideoCodec};
+use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 use openrecord_application::ports::muxing::{
-    Checkpoint, ContainerWriter, MuxError, MuxSummary, SyncWrite, TrackIndex, VideoTrackConfig,
+    Checkpoint, ContainerWriter, DataSync, MuxError, MuxSummary, SyncWrite, TrackIndex,
+    VideoTrackConfig,
 };
 use openrecord_media_core::{ColorRange, Timestamp, NANOSECOND_TIME_BASE};
 
 use crate::av1;
 use crate::avc::{self, AvcConfig};
-use crate::boxes::{mdat_header, put_unity_matrix, write_box, write_full_box, Put};
+use crate::boxes::{
+    put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
+};
 use crate::hevc::{self, HevcConfig};
 
 /// `trun` sample flags of a sync sample: depends on no other sample.
@@ -36,7 +44,7 @@ const TRACK_ID: u32 = 1;
 
 /// What the track's codec needs from the writer.
 #[derive(Debug)]
-enum CodecTrack {
+pub(crate) enum CodecTrack {
     /// AV1: the 4-byte `av1C` header from the encoder; the sequence header
     /// OBU is taken from the first keyframe.
     Av1 { config_obus: Option<Bytes> },
@@ -47,7 +55,7 @@ enum CodecTrack {
 }
 
 impl CodecTrack {
-    fn new(track: &VideoTrackConfig) -> Result<Self, MuxError> {
+    pub(crate) fn new(track: &VideoTrackConfig) -> Result<Self, MuxError> {
         let record = |name: &str| {
             track.codec_config.clone().ok_or_else(|| {
                 MuxError::Unsupported(format!(
@@ -75,7 +83,7 @@ impl CodecTrack {
     }
 
     /// `ftyp` compatible brands of the codec.
-    fn brands(&self) -> &'static [&'static [u8; 4]] {
+    pub(crate) fn brands(&self) -> &'static [&'static [u8; 4]] {
         match self {
             Self::Av1 { .. } => &[b"av01"],
             Self::Avc(_) => &[b"avc1"],
@@ -84,7 +92,7 @@ impl CodecTrack {
     }
 
     /// The visual sample entry of `track`.
-    fn sample_entry(&self, track: &VideoTrackConfig) -> SampleEntry {
+    pub(crate) fn sample_entry(&self, track: &VideoTrackConfig) -> SampleEntry {
         match self {
             Self::Av1 { config_obus } => {
                 let mut av1c = track.codec_config.clone().unwrap_or_default().to_vec();
@@ -114,14 +122,39 @@ impl CodecTrack {
         }
     }
 
+    /// Keep what the sample entry needs from the stream's first keyframe
+    /// `packet`: the sequence header OBU for AV1. H.264 and HEVC carry
+    /// theirs in the record.
+    pub(crate) fn take_config(&mut self, packet: &EncodedPacket) -> Result<(), MuxError> {
+        if let Self::Av1 { config_obus } = self {
+            let header = av1::sequence_header(&packet.data)
+                .map_err(|reason| MuxError::InvalidPacket(reason.into()))?
+                .ok_or_else(|| {
+                    MuxError::InvalidPacket("first keyframe carries no sequence header".into())
+                })?;
+            *config_obus = Some(Bytes::copy_from_slice(header));
+        }
+        Ok(())
+    }
+
     /// The MP4 sample of `packet`.
-    fn sample(&self, packet: &Bytes) -> Result<Bytes, MuxError> {
+    pub(crate) fn sample(&self, packet: &EncodedPacket) -> Result<Bytes, MuxError> {
+        let (data, framing) = (&packet.data, packet.framing);
         match self {
             Self::Av1 { .. } => {
-                av1::sample_payload(packet).map_err(|reason| MuxError::InvalidPacket(reason.into()))
+                if framing != PacketFraming::Obu {
+                    return Err(MuxError::InvalidPacket(format!(
+                        "an AV1 packet holds OBUs, not {framing:?} framing"
+                    )));
+                }
+                av1::sample_payload(data).map_err(|reason| MuxError::InvalidPacket(reason.into()))
             }
-            Self::Avc(config) => avc::sample(config, packet).map_err(MuxError::InvalidPacket),
-            Self::Hevc(config) => hevc::sample(config, packet).map_err(MuxError::InvalidPacket),
+            Self::Avc(config) => {
+                avc::sample(config, data, framing).map_err(MuxError::InvalidPacket)
+            }
+            Self::Hevc(config) => {
+                hevc::sample(config, data, framing).map_err(MuxError::InvalidPacket)
+            }
         }
     }
 }
@@ -146,6 +179,9 @@ pub struct Fmp4Writer<W: SyncWrite> {
     codec: CodecTrack,
     init_written: bool,
     pending: Vec<Sample>,
+    /// The `moof` and `mdat` header of the fragment being written, and its
+    /// small samples; reused from fragment to fragment.
+    head: Vec<u8>,
     sequence_number: u32,
     bytes_written: u64,
     fragments: u64,
@@ -199,6 +235,7 @@ impl<W: SyncWrite> Fmp4Writer<W> {
             codec,
             init_written: false,
             pending: Vec::new(),
+            head: Vec::new(),
             sequence_number: 0,
             bytes_written: 0,
             fragments: 0,
@@ -345,32 +382,42 @@ impl<W: SyncWrite> Fmp4Writer<W> {
         if self.pending.is_empty() {
             return Ok(());
         }
-        let samples = std::mem::take(&mut self.pending);
-        let mut durations = Vec::with_capacity(samples.len());
-        for (index, sample) in samples.iter().enumerate() {
-            let next = samples.get(index + 1).map_or(next_dts, |next| next.dts);
-            let duration = u32::try_from(next - sample.dts).map_err(|_| {
-                MuxError::InvalidPacket("sample duration does not fit in 32 bits".into())
-            })?;
-            durations.push(duration);
-        }
-        let offsets: Vec<i32> = samples
-            .iter()
-            .map(|sample| i32::try_from(sample.composition_offset))
-            .collect::<Result<_, _>>()
-            .map_err(|_| MuxError::InvalidPacket("composition offset out of range".into()))?;
-        let has_offsets = offsets.iter().any(|&offset| offset != 0);
-        let payload_len: u64 = samples.iter().map(|sample| sample.data.len() as u64).sum();
+        let result = self.write_pending(next_dts);
+        // Written or failed, the samples are done with; their buffer stays
+        // for the next fragment.
+        self.pending.clear();
+        result
+    }
 
+    fn write_pending(&mut self, next_dts: i64) -> Result<(), MuxError> {
+        let samples = &self.pending;
+        let duration = |index: usize| {
+            let next = samples.get(index + 1).map_or(next_dts, |next| next.dts);
+            u32::try_from(next - samples[index].dts).map_err(|_| {
+                MuxError::InvalidPacket("sample duration does not fit in 32 bits".into())
+            })
+        };
+        // Check every field before writing any, so a bad sample writes
+        // nothing.
+        let mut has_offsets = false;
+        let mut payload_len = 0_u64;
+        for (index, sample) in samples.iter().enumerate() {
+            duration(index)?;
+            i32::try_from(sample.composition_offset)
+                .map_err(|_| MuxError::InvalidPacket("composition offset out of range".into()))?;
+            has_offsets |= sample.composition_offset != 0;
+            payload_len += sample.data.len() as u64;
+        }
+        let sample_count = u32::try_from(samples.len())
+            .map_err(|_| MuxError::InvalidPacket("too many samples in a fragment".into()))?;
         self.sequence_number += 1;
         let sequence_number = self.sequence_number;
         let base_time = u64::try_from(samples[0].dts).unwrap_or(0);
-        let sample_count = u32::try_from(samples.len())
-            .map_err(|_| MuxError::InvalidPacket("too many samples in a fragment".into()))?;
 
-        let mut moof = Vec::with_capacity(128 + samples.len() * 16);
+        let head = &mut self.head;
+        head.clear();
         let mut data_offset_at = 0;
-        write_box(&mut moof, *b"moof", |out| {
+        write_box(head, *b"moof", |out| {
             write_full_box(out, *b"mfhd", 0, 0, |out| out.put_u32(sequence_number));
             write_box(out, *b"traf", |out| {
                 // default-base-is-moof: data offsets count from the moof.
@@ -382,9 +429,9 @@ impl<W: SyncWrite> Fmp4Writer<W> {
                     out.put_u32(sample_count);
                     data_offset_at = out.len();
                     out.put_i32(0); // data_offset, patched below
-                    for ((sample, duration), offset) in samples.iter().zip(&durations).zip(&offsets)
-                    {
-                        out.put_u32(*duration);
+                    for (index, sample) in samples.iter().enumerate() {
+                        // Both checked above.
+                        out.put_u32(duration(index).unwrap_or_default());
                         out.put_u32(u32::try_from(sample.data.len()).unwrap_or(u32::MAX));
                         out.put_u32(if sample.keyframe {
                             SYNC_SAMPLE_FLAGS
@@ -392,22 +439,25 @@ impl<W: SyncWrite> Fmp4Writer<W> {
                             NON_SYNC_SAMPLE_FLAGS
                         });
                         if has_offsets {
-                            out.put_i32(*offset);
+                            out.put_i32(
+                                i32::try_from(sample.composition_offset).unwrap_or_default(),
+                            );
                         }
                     }
                 });
             });
         });
-        let header = mdat_header(payload_len);
-        let data_offset = i32::try_from(moof.len() + header.len())
+        put_mdat_header(head, payload_len);
+        let data_offset = i32::try_from(head.len())
             .map_err(|_| MuxError::InvalidPacket("fragment header too large".into()))?;
-        moof[data_offset_at..data_offset_at + 4].copy_from_slice(&data_offset.to_be_bytes());
+        head[data_offset_at..data_offset_at + 4].copy_from_slice(&data_offset.to_be_bytes());
 
-        self.write_all(&moof)?;
-        self.write_all(&header)?;
-        for sample in &samples {
-            self.write_all(&sample.data)?;
-        }
+        write_fragment(
+            &mut self.sink,
+            head,
+            samples.iter().map(|sample| &sample.data[..]),
+            &mut self.bytes_written,
+        )?;
         self.sink.flush()?;
 
         self.fragments += 1;
@@ -458,16 +508,9 @@ impl<W: SyncWrite> ContainerWriter for Fmp4Writer<W> {
         }
         // Convert first: a packet that cannot be stored writes nothing, not
         // even the init segment.
-        let data = self.codec.sample(&packet.data)?;
+        let data = self.codec.sample(packet)?;
         if !self.init_written {
-            if let CodecTrack::Av1 { config_obus } = &mut self.codec {
-                let header = av1::sequence_header(&packet.data)
-                    .map_err(|reason| MuxError::InvalidPacket(reason.into()))?
-                    .ok_or_else(|| {
-                        MuxError::InvalidPacket("first keyframe carries no sequence header".into())
-                    })?;
-                *config_obus = Some(Bytes::copy_from_slice(header));
-            }
+            self.codec.take_config(packet)?;
             self.write_init(pts)?;
         }
 
@@ -513,6 +556,10 @@ impl<W: SyncWrite> ContainerWriter for Fmp4Writer<W> {
     fn sync(&mut self) -> Result<(), MuxError> {
         Ok(self.sink.sync_data()?)
     }
+
+    fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+        Ok(self.sink.sync_handle()?)
+    }
 }
 
 /// `at` in ticks of `timescale`.
@@ -524,7 +571,7 @@ fn ticks(at: Timestamp, timescale: u32) -> Result<i64, MuxError> {
 
 /// A visual sample entry: its type, compressor name and configuration
 /// record box.
-struct SampleEntry {
+pub(crate) struct SampleEntry {
     kind: [u8; 4],
     compressor: &'static [u8],
     config_kind: [u8; 4],
@@ -553,7 +600,7 @@ fn write_sample_table(out: &mut Vec<u8>, track: &VideoTrackConfig, entry: &Sampl
 /// (track ticks): the composition time of the first sample when B-frames
 /// delay it. `segment_duration` 0 lets the edit run to the end of the
 /// fragments, whose total duration the `moov` cannot know.
-fn write_edit_list(out: &mut Vec<u8>, media_time: i32) {
+pub(crate) fn write_edit_list(out: &mut Vec<u8>, media_time: i32) {
     write_box(out, *b"edts", |out| {
         write_full_box(out, *b"elst", 0, 0, |out| {
             out.put_u32(1); // entry_count
@@ -565,24 +612,9 @@ fn write_edit_list(out: &mut Vec<u8>, media_time: i32) {
     });
 }
 
-/// The `av01` visual sample entry with its `av1C` box, for the
-/// multitrack writer.
-pub(crate) fn write_av01_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, av1c: &[u8]) {
-    write_visual_entry(
-        out,
-        track,
-        &SampleEntry {
-            kind: *b"av01",
-            compressor: b"AOM Coding",
-            config_kind: *b"av1C",
-            config: av1c.to_vec(),
-        },
-    );
-}
-
 /// The visual sample entry (`av01`, `avc1` or `hvc1`) with its
 /// configuration record and `colr` boxes.
-fn write_visual_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, entry: &SampleEntry) {
+pub(crate) fn write_visual_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, entry: &SampleEntry) {
     write_box(out, entry.kind, |out| {
         out.extend_from_slice(&[0; 6]);
         out.put_u16(1); // data_reference_index
@@ -624,6 +656,7 @@ pub(crate) mod tests {
     use openrecord_media_core::{ColorSpace, FrameRate};
 
     use super::*;
+    use crate::annexb;
     use crate::av1::tests::{obu, TD};
 
     const AV1C: [u8; 4] = [0x81, 0x00, 0x0C, 0x00];
@@ -648,6 +681,7 @@ pub(crate) mod tests {
         data.extend(obu(6, &[u8::try_from(index).unwrap(); 5]));
         EncodedPacket {
             video_codec: Some(VideoCodec::Av1),
+            framing: PacketFraming::Obu,
             data: Bytes::from(data),
             pts: FrameRate::FPS_30.pts(index),
             dts: FrameRate::FPS_30.pts(index),
@@ -942,7 +976,7 @@ pub(crate) mod tests {
         Bytes::from(out)
     }
 
-    fn nal_track(codec: VideoCodec) -> VideoTrackConfig {
+    pub(crate) fn nal_track(codec: VideoCodec) -> VideoTrackConfig {
         VideoTrackConfig {
             codec,
             codec_config: Some(match codec {
@@ -955,7 +989,7 @@ pub(crate) mod tests {
 
     /// The access unit `display` of an H.264 or HEVC stream as an encoder
     /// writes it: a delimiter, the parameter sets on keyframes, one slice.
-    fn nal_packet(
+    pub(crate) fn nal_packet(
         codec: VideoCodec,
         display: i64,
         decode: i64,
@@ -996,12 +1030,28 @@ pub(crate) mod tests {
         stored.extend_from_slice(&slice);
         let packet = EncodedPacket {
             video_codec: Some(codec),
+            framing: PacketFraming::AnnexB,
             data: annex_b(&units),
             pts: FrameRate::FPS_30.pts(display),
             dts: FrameRate::FPS_30.pts(decode),
             is_keyframe: keyframe,
         };
         (packet, stored)
+    }
+
+    /// `packet` as an encoder that writes 4-byte lengths hands it out:
+    /// every NAL unit kept, in order.
+    pub(crate) fn length_prefixed(packet: &EncodedPacket) -> EncodedPacket {
+        let mut data = Vec::new();
+        for unit in annexb::split(&packet.data).unwrap() {
+            data.extend_from_slice(&u32::try_from(unit.len()).unwrap().to_be_bytes());
+            data.extend_from_slice(unit);
+        }
+        EncodedPacket {
+            framing: PacketFraming::LengthPrefixed4,
+            data: Bytes::from(data),
+            ..packet.clone()
+        }
     }
 
     fn write_track(track: VideoTrackConfig, packets: &[EncodedPacket]) -> Vec<u8> {
@@ -1051,6 +1101,8 @@ pub(crate) mod tests {
                 .map(|index| nal_packet(codec, index, index, index == 0))
                 .unzip();
             let out = write_track(nal_track(codec), &packets);
+            let lp: Vec<_> = packets.iter().map(length_prefixed).collect();
+            assert_eq!(write_track(nal_track(codec), &lp), out, "{codec:?}");
             let top = boxes(&out);
             let kinds: Vec<[u8; 4]> = top.iter().map(|(kind, _)| *kind).collect();
             assert_eq!(kinds, vec![*b"ftyp", *b"moov", *b"moof", *b"mdat"]);
@@ -1104,6 +1156,8 @@ pub(crate) mod tests {
             })
             .collect();
         let out = write_track(nal_track(VideoCodec::H264), &packets);
+        let lp: Vec<_> = packets.iter().map(length_prefixed).collect();
+        assert_eq!(write_track(nal_track(VideoCodec::H264), &lp), out);
         let top = boxes(&out);
         let edts = child(trak(top[1].1), *b"edts", 0);
         let elst = child(edts, *b"elst", 0);
@@ -1146,10 +1200,12 @@ pub(crate) mod tests {
             &crate::avc::tests::PPS,
             &[0x65, 1],
         ]);
-        assert!(matches!(
-            writer.write_packet(0, &packet),
-            Err(MuxError::InvalidPacket(message)) if message.contains("configuration record")
-        ));
+        for packet in [packet.clone(), length_prefixed(&packet)] {
+            assert!(matches!(
+                writer.write_packet(0, &packet),
+                Err(MuxError::InvalidPacket(message)) if message.contains("configuration record")
+            ));
+        }
         assert_eq!(
             writer.checkpoint().committed.bytes_written,
             0,
@@ -1160,6 +1216,37 @@ pub(crate) mod tests {
         assert!(matches!(
             writer.write_packet(0, &not_annex_b),
             Err(MuxError::InvalidPacket(_))
+        ));
+        let mut truncated = length_prefixed(&nal_packet(VideoCodec::H264, 0, 0, true).0);
+        truncated.data.truncate(truncated.data.len() - 1);
+        assert!(matches!(
+            writer.write_packet(0, &truncated),
+            Err(MuxError::InvalidPacket(message)) if message.contains("past the end")
+        ));
+    }
+
+    #[test]
+    fn a_packet_framed_for_another_codec_is_refused() {
+        let mut av1 = Vec::new();
+        let mut writer = Fmp4Writer::new(&mut av1, track(), Duration::from_secs(2)).unwrap();
+        let mut annex_b = packet(0, true);
+        annex_b.framing = PacketFraming::AnnexB;
+        assert!(matches!(
+            writer.write_packet(0, &annex_b),
+            Err(MuxError::InvalidPacket(message)) if message.contains("AnnexB")
+        ));
+        let mut nal = Vec::new();
+        let mut writer = Fmp4Writer::new(
+            &mut nal,
+            nal_track(VideoCodec::Hevc),
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        let mut obu = nal_packet(VideoCodec::Hevc, 0, 0, true).0;
+        obu.framing = PacketFraming::Obu;
+        assert!(matches!(
+            writer.write_packet(0, &obu),
+            Err(MuxError::InvalidPacket(message)) if message.contains("Obu")
         ));
     }
 }

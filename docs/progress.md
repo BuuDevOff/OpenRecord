@@ -40,6 +40,515 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — H.264 P6 and P7 gave no packet; what the AQ bits change
+
+- Task / milestone: `TASK.md` 7.3c (new). It is a defect of the 7.2a
+  NVENC backend, found by a 7.3 test.
+- Found: the A/B test of ADR-0052 opened H.264 with `QualityPreset::HighQuality`
+  (P6) and `LatencyMode::HighQuality`. `feed` returned `EncoderBusy` at
+  the fourth picture and no packet came out. The same happened with AQ
+  off, so AQ was not the cause. Reading the preset back from the driver
+  (temporary print in `open`, removed) showed the cause. For H.264, P6
+  and P7 with high-quality tuning set `enableLookahead` (`0x20`) with a
+  depth of 16 and 28 pictures. The encoder has `1 + B + 2` bitstream
+  buffers. No other preset sets any rate-control bit: P1, P3, P4, P6 and
+  P7, each with the three tunings, for H.264 and HEVC; the
+  ultra-low-latency tuning sets quarter-resolution multi-pass.
+- Implementation (branch `wf/encoding-output`):
+  - `dc04f6e`: the mapping clears the lookahead bit and depth, and
+    `NvencEncoder::open_adjusted` (hidden) lets tests change the mapped
+    settings.
+  - `37c079c`: the multitrack writer clears its origins when the codec
+    refuses the first video packet. Before, the next packet wrote a
+    fragment with no `moov`.
+  - `e889e84`: three live checks; `8f4e1a7`: the AQ cost bench.
+  - `076ad91`: ADR-0052 and ADR-0053 updated.
+- Tests (Windows 11, RTX 3090 Ti, driver API 13.0):
+  - `cargo test -q -p openrecord-nvenc --lib`: `44 passed`. The AQ test
+    now also checks that a preset's lookahead over 16 pictures is
+    cleared.
+  - `cargo test -q -p openrecord-muxing`: `55 passed` (new: a refused
+    first picture, then a good one, gives `ftyp moov moof mdat`).
+  - `cargo test -q -p openrecord-tests --test nvenc_clips_live -- --nocapture`:
+    `5 passed; 1 ignored`.
+    - `every_preset_and_latency_gives_every_packet`: 70 cases (two
+      codecs, five presets, four latency modes, 0 and 2 B-frames, no
+      B-frames at zero latency). Each gives 12 packets for 12 pictures.
+    - `adaptive_quantization_changes_the_stream`: 30 pictures at
+      640 x 360, noise on the left half and a gradient on the right.
+      Under low-latency CBR, H.264 gives 280292 bytes with spatial AQ
+      and 293993 without; HEVC gives 281220 and 293988. Under
+      high-quality constant quality, HEVC gives 421276 bytes with
+      temporal AQ and 421611 without. H.264 gives the same 974940-byte
+      stream either way.
+    - In the NVENC and AAC files, the first sample of each track is
+      presented at 0 ns, computed from the file alone (decoding time
+      plus composition offset, less the edit).
+  - Release builds, with another process holding the GPU at 100 %
+    (nvidia-smi; not one I started, so not stopped):
+    - `encode_hot_path_bench a_direct_encode`: every case slower than
+      the recorded baseline. 1080p H.264 low latency ran at 157 fps
+      back to back, against 280 to 375; 2160p HEVC low latency at 47.8,
+      against 55 to 61.5. With the GPU busy, this run cannot separate
+      AQ from load.
+    - `h_aq_cost` (new, `8f4e1a7`) alternates AQ on and off, three
+      rounds each, so both see the same load. Back-to-back fps with AQ,
+      then without:
+      - 1080p H.264 low latency: 172.7, 176.4, 173.0 against 254.2,
+        257.7, 257.8 (AQ costs about a third of the throughput; still
+        nearly three times 60 fps).
+      - 2160p H.264 low latency: 82.5, 107.1, 106.8 against 94.9,
+        109.2, 108.8.
+      - 2160p HEVC low latency: 57.7 to 57.9 against 58.8 to 58.9
+        (about 2 %; under 60 fps either way under this load).
+      - 2160p HEVC high quality with 2 B-frames: 44.2 to 44.3 either
+        way.
+    - The CBR overshoot of 1080p H.264 on the synthetic sources is
+      unchanged: 18207 kb/s for 12000 (+52 %, +51 % before). 1440p
+      H.264 is +12 %, 2160p +3 %, and HEVC +1.9 to +3.4 %.
+  - Gate on `8f4e1a7` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1547 passed, 0 failed, 30 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11 with one NVIDIA GPU and one driver.
+- Limitations:
+  - H.264 P6 and P7 with high-quality tuning lose the lookahead the
+    driver gives them. Lookahead returns only as an explicit setting,
+    once the encoder and the compositor can hold that many pictures.
+  - On this driver, temporal AQ does not change H.264 output while
+    lookahead is off.
+  - No PSNR or SSIM measurement: the quality effect of AQ is not known,
+    while its throughput cost is (above). The 1080p H.264 CBR overshoot
+    is still unexplained.
+- Commit / PR: `37c079c`, `dc04f6e`, `e889e84`, `076ad91`, `8f4e1a7` on
+  `wf/encoding-output`, not merged.
+
+### 2026-12-13 — H.264 and HEVC next to audio in fragmented MP4
+
+- Task / milestone: `TASK.md` 7.5f (new): NVENC video and AAC tracks
+  in one fragmented MP4, the "audio tracks next to H.264 or HEVC" part
+  of 7.5b.
+- Implementation (branch `wf/encoding-output`):
+  - `8c12745`: the multitrack writer takes AV1, H.264 or HEVC through
+    the single-track writer's codec handling (sample entries, record
+    checks, length-prefixed or Annex B packets). With B-frames, the
+    video edit list starts at the first picture and each audio edit list
+    starts as much later than its priming.
+  - `9739ecb`: a live test writes NVENC clips next to Media Foundation
+    AAC in one file and decodes them.
+  - `8763fc3`: ADR-0053 (proposed) amends the track table of ADR-0022.
+- Tests (Windows 11, RTX 3090 Ti):
+  - `cargo test -q -p openrecord-muxing`: `54 passed` (three new: H.264
+    with two B-frames and AAC, with the video edit at 2 ticks, the audio
+    edit at 1024 + 3200 samples, the composition offsets and the display
+    order; HEVC without B-frames and no video edit; VP9 and a missing
+    record refused).
+  - `cargo test -q -p openrecord-tests --test nvenc_clips_live -- --nocapture`:
+    `3 passed; 1 ignored`. `nvenc_video_and_aac_share_one_file`: H.264
+    and HEVC at 640 x 360, with 0 and 2 B-frames, each next to 94 AAC
+    packets of a 2 s tone. The in-repo reader finds both tracks with
+    every packet (60 pictures, 94 audio samples). With 2 B-frames the
+    video edit is 2 ticks and the audio edit 3200 samples (Media
+    Foundation's AAC encoder reports 0 priming); without B-frames
+    neither track has one. Media Foundation decodes 60 pictures from each
+    file, every bar edge within 0 px, the first picture at 0.
+  - Gate on `8f4e1a7` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1547 passed, 0 failed, 30 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11 with Media Foundation. ffprobe is not
+  installed here; the Linux CI job was not run (it needs a push).
+- Limitations:
+  - The audio track was read back by the in-repo reader only: the Media
+    Foundation helper decodes the video stream, so no audio was decoded
+    from these files. A/V start is checked from the file alone (entry
+    "H.264 P6 and P7 gave no packet"), not on decode.
+  - No recording through `Recording::start` with NVENC and audio was run.
+  - Classic MP4, MOV, MKV and WebM, and the codec and container matrix,
+    are still to do (7.5b).
+- Commit / PR: `8c12745`, `9739ecb`, `8763fc3` on `wf/encoding-output`,
+  not merged.
+
+### 2026-12-13 — Adaptive quantization in the NVENC mapping
+
+- Task / milestone: `TASK.md` 7.3b (new): adaptive quantization chosen
+  from the rate control and the latency mode, part of 7.3.
+- Implementation (branch `wf/encoding-output`):
+  - `9e71d43`: `crates/nvenc/src/sys.rs` names the bit fields of
+    `NV_ENC_RC_PARAMS` (`rc_flag`), the multi-pass values and the
+    lookahead and temporal-AQ caps, with where each was read (owner
+    decision D11: the MIT crates on docs.rs, nothing downloaded). The
+    mapping sets spatial AQ under every rate control but a fixed QP and
+    temporal AQ with high-quality tuning and a variable rate, when the
+    GPU reports it. It replaces the preset's AQ bits and keeps its other
+    bits. The probe now reads back the preset's bit fields and
+    multi-pass.
+  - `1b52e5d`: ADR-0052 (proposed) adds the two rows to the ADR-0018
+    table.
+- Tests (Windows 11, RTX 3090 Ti, driver API 13.0):
+  - `cargo test -q -p openrecord-nvenc --lib`: `44 passed` (three new:
+    the AQ choice per latency and rate control, a GPU without temporal
+    AQ, and the AQ bits replacing a preset's at strength 8 while its
+    lookahead bits stay).
+  - `cargo test -q -p openrecord-nvenc --test nvenc_live -- --nocapture`:
+    `1 passed`. H.264 and HEVC report temporal AQ and lookahead; the P4
+    low-latency preset reads back `rc_flags: 0` and `multi_pass: 0`
+    for both, so AQ was off before this change.
+  - `cargo test -q -p openrecord-tests --test nvenc_clips_live --test
+    nvenc_records_fmp4 --test nvenc_alloc_live -- --nocapture`: all
+    passed with AQ on. Media Foundation decodes 60 pictures of each
+    H.264 and HEVC clip at 256 x 144 and 1920 x 1080 with every bar edge
+    within 0 px. CBR on noise: H.264 1000 kb/s gives 999 and 4000 gives
+    4058; HEVC 1000 gives 1030 and 4000 gives 4061 (−0.1 % to +3.0 %,
+    inside the ±4.7 % its 250 ms buffer allows; +0.7 % to +2.8 % before).
+  - Gate on `1b52e5d` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1540 passed, 0 failed, 29 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11 with one NVIDIA GPU. Linux NVENC not
+  run.
+- Limitations:
+  - The quality gain is not measured: there is no PSNR or SSIM check in
+    the repository yet.
+  - Lookahead, minimum and maximum QP, multi-pass, B-frames as
+    references and intra refresh are named in `sys.rs` but not used.
+    Dynamic bitrate (`nvEncReconfigureEncoder`) stays blocked: the
+    positions of `resetEncoder` and `forceIDR` in
+    `NV_ENC_RECONFIGURE_PARAMS` were not seen in either source.
+- Commit / PR: `9e71d43`, `1b52e5d` on `wf/encoding-output`, not merged.
+
+### 2026-12-13 — Mux and write path: one-copy packets, reused fragment buffers, durability thread (ADR-0051, proposed)
+
+- Task / milestone: `TASK.md` 7.5e, 8.2c, 9.6b and 13.2b (sub-items of
+  7.5, 8.2, 9.6 and 13.2, added and ticked; their parent items keep
+  their state); ADR-0051.
+- Implementation (branch `wf/encoding-output`, from `0a335a0`):
+  - `f44d3ac`: the bench gains the mux loop run of `b_mux_throughput`,
+    `f_fragment_cadence` and `g_sync_while_writing`, committed first and
+    run before any change.
+  - `73b790a`: `PacketFraming` and `EncodedPacket::framing`; every
+    producer states its framing.
+  - `2eae49e`: the fMP4 writers store 4-byte length-prefixed (LP4)
+    samples as they arrive; RTMP frames each packet by its framing.
+  - `f80e9cc`: NVENC converts to LP4 in its readout copy; a pool of up
+    to 16 arenas.
+  - `e10ceba`: the fMP4 writers reuse their buffers and write each
+    fragment's headers with its small samples;
+    `tests/tests/fmp4_writer_allocations.rs`.
+  - `6eb8056`: the durability thread, `SyncWrite::sync_handle`,
+    `DataSync`, `create_recording_file`; the desktop records into one.
+  - `b2e8e07`: a panic on the durability thread is reported like a
+    failure; tests for a panic, a cancel, the multitrack loop and the
+    seven-track pipeline on that thread.
+  - `916402c`: the bench prints when the mux loop run calls `finish`.
+  - `f578659`: the RTMP chunk writer takes a message in parts, so
+    length-prefixed and AAC payloads go from the shared packet into
+    each destination's chunks with one copy.
+  - `5683cff`: the bench times `write` calls of 1 ms or more (during a
+    sync or not) and the NVENC readout's copy with and without its
+    conversion.
+  - The commit that adds this entry: ADR-0051 and its index line,
+    `docs/benchmarks.md`, `docs/architecture/threading.md`, `TASK.md`
+    and the treemap.
+  - Files outside the encoding and muxing crates:
+    `apps/desktop/src/recording/windows.rs` (one call:
+    `create_recording_file` instead of `create_durable_file`), and the
+    `framing` field added where packets are built in
+    `crates/application` (encode loop, audio encode hub, streaming lane,
+    queue and tests), `crates/audio-codecs/src/mf.rs`,
+    `crates/encoding`, `crates/recovery/src/testing.rs` and
+    `crates/recovery/tests/support/mod.rs` (only that field there).
+- Verification (Windows 11, AMD Ryzen 7 7800X3D, NVIDIA RTX 3090 Ti,
+  rustc 1.100.1; raw figures and commands in `docs/benchmarks.md`, "Mux
+  and write path"; logs under the worktree's `logs` folder, outside the
+  repository):
+  - Before, at `f44d3ac`'s bench on `0a335a0`'s sources:
+    `OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests
+    --test encode_hot_path_bench -- --ignored --nocapture
+    --test-threads=1 b_mux_throughput` (3 runs) and
+    `g_sync_while_writing`, then `f_fragment_cadence` and `c_e2e` once
+    with the binary later used as `bench-before.exe`.
+  - Writer allocations: `cargo test --release -p openrecord-tests --test
+    fmp4_writer_allocations -- --nocapture`, before (at `f80e9cc`, the
+    writer sources of that commit put back for the run) and after (at
+    `e10ceba`): `Fmp4Writer` 150 allocations in 1200 warm packets (0.125
+    per packet) before, 0 after; `Fmp4MultitrackWriter` 1520 (1.27 per
+    video packet) before, 0 after; the same output bytes (FNV-1a
+    `78bd54540b685737` and `ee48e203bd49544d`); `write` calls 1465 to
+    1451 and 2590 to 1462. The test runs in the gate and allows at most
+    0.05 per packet.
+  - Byte identity and decoding (live NVENC, RTX 3090 Ti), `cargo test
+    -p openrecord-tests --test nvenc_clips_live --test nvenc_records_fmp4
+    --test nvenc_alloc_live -- --nocapture` and `cargo test -p
+    openrecord-nvenc --test nvenc_live -- --nocapture`, at `5683cff`:
+    all passed (`write_fixtures` ignored as usual). `nvenc_clips_live`:
+    NVENC's packets are length-prefixed, and the same packets rewritten
+    with start codes give a byte-identical fMP4 file (H.264 and HEVC,
+    256×144 and 1920×1080, with and without B-frames); Media Foundation
+    decoded 60 pictures of each clip with bar edges within 0 px.
+    `nvenc_records_fmp4`: the encoder-side H.264 and HEVC records give
+    the same file from both framings. `nvenc_alloc_live`: at most 0.010
+    allocations per frame (3 in 300 frames); the HEVC case with two
+    B-frames and 64 packets held made one 4 MiB allocation, the size
+    of an arena (the pool adds one when none is free; not traced
+    further).
+  - Mux loop tests (`cargo test -p openrecord-application --lib
+    mux_loop multitrack_mux`): a gated sync shows each record after its
+    sync; with 50 ms syncs, 29 of 29 packets written while a sync ran
+    (median gap 0.8 to 1 µs, max 3 to 5 µs); the finish waits for the
+    last sync; a failed sync and a panic fail the loop with
+    `MuxError::Io` and journal nothing; a cancel syncs and journals its
+    last checkpoint without a final record; the multitrack loop journals
+    each checkpoint after a sync. The 16 tests ran 400 times in a loop
+    (100, then 300) without a failure. The earlier ordering tests on
+    the mux thread are unchanged and pass.
+  - Through the real file and journal: `recording_pipeline` (5 passed;
+    `a_recording_file_is_synced_and_journaled_on_the_durability_thread`:
+    5 checkpoints, 0 coalesced, 5 syncs), `av_multitrack_pipeline` (2
+    passed, 1 ignored; the seven-track recording reports its durability
+    on that thread), `av1_fmp4`'s modelled power loss with syncs on that
+    thread (the recoverable prefix was [0, 60] or [15, 60] samples, a
+    subset of the checkpoints, ending at 60).
+  - Parameter sets: `cargo test -p openrecord-muxing --lib --
+    differs_from_the_record malformed_length_prefixed_packets_are_errors`
+    (3 passed): an in-band parameter set that differs from the
+    configuration record is still refused, in Annex B and in
+    length-prefixed packets, by `annexb` and through `Fmp4Writer`.
+  - Startup recovery: `git diff --stat 0a335a0..HEAD --
+    crates/recovery/tests/scan.rs crates/recovery/tests/repair.rs
+    apps/desktop/src/recovery.rs` is empty; `cargo test -p
+    openrecord-recovery --test scan --test repair` (11 and 18 passed)
+    and `cargo test -p openrecord-desktop -- recovery` (5 passed). In
+    `crates/recovery`, `src/journal.rs` gains `create_recording_file`
+    and `RecordingFile` (re-exported by `src/lib.rs`), and
+    `src/testing.rs` and `tests/support/mod.rs` only set the `framing`
+    field.
+  - RTMP: `cargo test -p openrecord-streaming`: 82 unit tests and the
+    integration suites (2, 18, 17, 3 and 1 tests) passed, including
+    `length_prefixed_frames_go_out_as_annex_b_frames_do`,
+    `parts_give_the_chunks_of_their_concatenation` and the `nal` tests
+    for the ranges of length-prefixed packets.
+  - Interleaved pairs (other builds loaded the CPU at 50 to 99 %):
+    `bench-before.exe` (built at 15:44 from the bench sources that
+    became `f44d3ac`, on `0a335a0`) and `bench-after.exe` (built from
+    `916402c`), copied out of the target folder and run alternately with
+    `OPENRECORD_BENCH_RUNS=1 bench-<before|after>.exe <test> --ignored
+    --nocapture --test-threads=1`: two rounds of `b_mux_throughput` (3
+    runs each), `f_fragment_cadence` and `g_sync_while_writing`, the
+    order reversed in the second, then one pair of `a_direct_encode` and
+    `c_e2e`; every run exited 0. Mux thread cycles per packet in the
+    mux loop: 524 to 588 thousand before, 124 to 157 after at 1080p
+    (448 to 584 and 129 to 148 at 2160p); allocations in `write_packet`
+    3.13 per packet before, 0.01 after (counted from the first packet,
+    so the writer's buffers growing to size are included;
+    `fmp4_writer_allocations` counts 0 once warm); the mux thread's
+    p99 time per packet 0.13 to 0.35 ms before, 0.002 to 0.010 ms
+    after. Capture to durable is set by the fragment duration
+    (ADR-0051, section 7), and the syncs of real-time runs (2.5 to 12.6
+    ms mean) were inside the run-to-run spread of capture to muxer.
+  - Slow writes and the readout: `bench-after2.exe` (built from
+    `5683cff`), `OPENRECORD_BENCH_RUNS=1 bench-after2.exe
+    b_mux_throughput --ignored --nocapture --test-threads=1` twice, one
+    more run of `bench-before.exe` between them; all exited 0. With
+    syncs of 200 ms to 1.6 s (run 1), five of six mux loop runs had a
+    `write` call of 172 to 193 ms overlapping a sync on the durability
+    thread, three of them inside a packet (mux thread up to 191 ms on
+    it); with syncs of 18 ms at most (run 2), the longest such call took
+    3.3 to 6.2 ms and the longest packet 7.0 to 9.5 ms (12.3 to 44.7 ms
+    before). The whole mux loop ran at 1501 to 1924 MB/s in run 2 and
+    58 to 436 MB/s in run 1 (229 to 589 MB/s before). The conversion in
+    the readout adds 27 to 39 kcycles per packet of about 86 KB; readout
+    and mux thread together spend 177 to 224 kcycles per packet at
+    1080p after against 507 to 616 before (163 to 207 against 424 to
+    610 at 2160p).
+  - Changes between the build of `bench-after.exe` and `HEAD`: `git diff
+    --stat 916402c..5683cff` lists `crates/streaming/src/chunk.rs`,
+    `connection.rs`, `nal.rs` and `tests/tests/encode_hot_path_bench.rs`
+    only, so the earlier pairs measured the recording path of `HEAD`.
+  - Gates (`fmt`, `clippy --workspace --all-targets -D warnings`, `cargo
+    test --workspace`, architecture check, `cargo deny check`, treemap),
+    each on the working tree before its commit; fmt, clippy,
+    architecture and deny passed in every one:
+    - before `f44d3ac` and before `73b790a`: 1505 passed, 0 failed, 29
+      ignored.
+    - before `2eae49e`: 1472 passed, 1 failed. That gate stopped at the
+      first failing suite and its filter hid the failing test's name
+      (both fixed in the gate script afterwards); the failure is not
+      explained. The next gate, on the tree with `2eae49e` and
+      `f80e9cc`, passed: 1522 passed, 0 failed, 29 ignored.
+    - before `e10ceba`: first 1 failed (`an_idle_worker_ticks` in the
+      virtual camera crate, which this work does not touch), then, with
+      `--no-fail-fast`, 1523 passed and 3 failed:
+      `a_stalled_consumer_pushes_backpressure_to_the_capture_queue`
+      (`pipeline`),
+      `an_idle_source_still_reaches_the_file_in_complete_fragments`
+      (`recording_pipeline`) and `an_idle_worker_ticks`, with the CPU at
+      79 %; they passed on 3, 3 and 5 reruns. No single gate of that
+      tree passed in full.
+    - before `6eb8056`: 1531 passed, 2 failed
+      (`audio_never_runs_ahead_of_the_video` in `recording_audio`,
+      `rejections_are_fatal_until_the_destination_was_live` in
+      `streaming`, timing tests under load); the application's unit
+      tests then passed 5 times in a row.
+    - before `b2e8e07` and `916402c` (one gate on the tree that became
+      both; its header names `6eb8056`): 1536 passed, 0 failed, 29
+      ignored.
+    - before `f578659` and `5683cff` (one gate on both; header
+      `916402c`): 1536 passed, 1 failed
+      (`a_stalled_consumer_pushes_backpressure_to_the_capture_queue`,
+      CPU at 79 to 97 %); it passed 3 reruns.
+    - before the commit that adds this entry (all code commits above
+      included; header `5683cff`): 1537 passed, 0 failed, 29 ignored;
+      fmt, clippy, architecture, deny (advisories, bans, licenses,
+      sources) and the treemap check passed.
+- Not done: ADR-0051 and the 1 s fragment default it proposes await
+  the owner; the default stays 2 s. The live capture tests
+  (`wgc_recording_live`, `gpu_recording_live`) were not run and still
+  record through `create_durable_file`, so they cover the inline path
+  only; the desktop app was not launched. No real power cut was made:
+  the durability claims rest on the ordering tests, the modelled power
+  loss and Microsoft's documentation of `FlushFileBuffers`. The
+  durability thread ran on Windows only. Targets of this work not met
+  or not shown: `write_packet` at most 2 ms plus the operating
+  system's time (without syncs the longest packet, 3.6 to 6.0 ms, is
+  the one that writes a 10 MB fragment in about 121 calls, none of 1 ms
+  or more, whose total time the bench does not add up; with long syncs
+  Windows held single writes up to 193 ms); 900 MB/s through the mux
+  loop with syncs (reached with quick syncs only); a 2160p capture to
+  muxer maximum lower by the sync time (the encoder fell behind in
+  every 2160p run). Met: one payload copy (plus one per RTMP
+  destination, into its chunks), at most 0.05 allocations per packet
+  (0 once warm), and the mux thread's cycles per packet down by more
+  than 30 % (by at least 51 % with the readout's conversion counted).
+  The figures are from a machine loaded by other builds (CPU 50 to
+  99 %), in interleaved pairs, not from a quiet machine.
+
+### 2026-12-13 — Encode hot path: bench, allocation-free NVENC readout, present-on-arrival pacing, encode figures (ADR-0050, proposed)
+
+- Task / milestone: `TASK.md` 7.3a, 13.1e.1, 13.2a and 15.3a (sub-items
+  added and ticked; their parent items stay open); ADR-0050.
+- Implementation (branch `wf/encoding-output`):
+  - `9b7b473`: `tests/tests/encode_hot_path_bench.rs`, the permanent
+    bench, committed first and run before any change.
+  - `f095622`: `CanvasPacer` keeps one frame per slot for a source at
+    the canvas rate at any phase (placement hysteresis of a quarter
+    slot), `PacingMode` (`OnArrival` for `ZeroLatency` and `LowLatency`,
+    `NewestInSlot` otherwise, chosen by `Recording`),
+    `frames_late_same_slot` (not counted as lost by the desktop), and a
+    canvas thread that reuses its decision list.
+  - `dcad1c0`: NVENC reuses its call parameters, copies packets into two
+    reused 4 MiB arenas, keeps its timeline in vectors sized up front,
+    unmaps read inputs in the next guard section;
+    `tests/tests/nvenc_alloc_live.rs`.
+  - `c747743`: `EncodeLoopReport::feed_to_packet` (histogram) and
+    `frames_over_budget`, `EncodeSession::input_pts`, the one-frame
+    budget passed by `Recording`, the desktop log fields.
+  - `78e50d5`: a drain that returns several pictures (a B-frame group)
+    has a budget for each.
+  - The commit that adds this entry: ADR-0050 and its index line,
+    `docs/benchmarks.md`, `docs/architecture/threading.md`, `TASK.md`,
+    the treemap and one sentence of the NVENC encoder's module docs.
+  - Deviation from the plan: placement hysteresis instead of locking the
+    grid's phase to the first frame (ADR-0050, section 1, says why). It
+    applies in both pacing modes, so `HighQuality` keeps its mode and
+    its one frame of latency but a frame can now sit up to three
+    quarters of a slot from its capture time there too; this awaits the
+    owner with ADR-0050.
+- Verification (Windows 11, AMD Ryzen 7 7800X3D, NVIDIA RTX 3090 Ti,
+  driver 621.40, rustc 1.100.1; raw figures and commands in
+  `docs/benchmarks.md`, "Encode hot path"):
+  - Before, at `7af8869` with the bench, release:
+    `OPENRECORD_BENCH_RUNS=3 cargo test --release -p openrecord-tests
+    --test encode_hot_path_bench <a_direct_encode | d_depth | c_e2e> --
+    --ignored --nocapture --test-threads=1`. NVENC `feed` + `drain`: 3.00
+    allocations per frame; 1080p H.264 LL back to back 295.5 to
+    324.6 fps; 1080p60 capture to muxer mean 22.0 to 25.2 ms; with
+    500 ms fragments, 62 and 78 frames superseded in two of three runs.
+  - From 14:10 another application encoded with NVENC on this GPU and
+    other builds loaded the CPU, so after was compared with before in
+    interleaved pairs: the two bench binaries copied out of the target
+    folder (`7af8869` with the bench, and `c747743`), run alternately
+    with `OPENRECORD_BENCH_RUNS=1 bench-<before|after>.exe <test>
+    --ignored --nocapture --test-threads=1`: three rounds of
+    `a_direct_encode` and `c_e2e`, two of `c_e2e` with
+    `OPENRECORD_BENCH_GRID_EXACT=1`, two of `d_depth`. A first after run
+    of `a_direct_encode` started under that load was stopped and is not
+    used.
+  - `cargo test -p openrecord-tests --test nvenc_alloc_live --
+    --nocapture` at `78e50d5`: 1 passed (11.05 s; the same counts as
+    at `dcad1c0`); over 300 warm 1080p frames, 0 to 3
+    allocations for H.264 and HEVC with and without B-frames, keeping 0
+    or 64 packets: at most 0.01 per frame. With packets dropped after
+    each frame the largest allocation was 40 bytes (smallest packets 832
+    to 22,378 bytes). With 64 HEVC B-frame packets held, one allocation
+    was 4 MiB (an arena's size), in both runs; why the other arena still
+    held packets there is not explained yet.
+  - Interleaved pairs: `feed` + `drain` 0.00 allocations per frame after
+    in all 27 case runs (3.00 before); whole-process allocations per
+    captured frame 7.6 to 8.7 after against 12.3 to 13.8 before;
+    back-to-back medians within 1.3 % in all 9 cases; `d_depth` with
+    one frame in flight at most 1.2 % slower after in each pair, except
+    one 2160p HEVC LL sample (40.8 against 45.5 fps).
+  - Capture to muxer at 1080p60 H.264 LL, runs with exact matching:
+    16.9 to 19.0 ms above NVENC's feed to packet time before, 0.2 to
+    2.4 ms after (means 22.2 to 29.6 ms before, 4.8 to 10.1 ms after).
+    Pacing at 1080p and 1440p: 0 superseded after (0 to 195 before), but
+    8 to 76 late frames of a slot already presented were discarded, with
+    as many repeats (lost frames all the same, which the desktop's
+    lost-frame figure no longer counts), in the 4 of 9 media-clock runs
+    whose producer woke up 4.5 to 9.3 ms late on average; none in the
+    others nor with exact timestamps. 2160p HQ, encoding about 35 fps,
+    still had 18 and 58 superseded in two of its six after runs.
+  - At `78e50d5`: `cargo test -p openrecord-tests --test
+    nvenc_clips_live -- --nocapture`: 2 passed, 1 ignored; H.264 and
+    HEVC at 256×144 and 1920×1080, 60 pictures each decoded by Media
+    Foundation, bar edges within 0 px. `cargo test -p openrecord-nvenc
+    --lib`: 36 passed. `cargo test -p openrecord-audio --test
+    drift_sim`: 24 passed (the file now states the pacing mode,
+    `NewestInSlot`; nothing else changed). `cargo test -p
+    openrecord-application --lib canvas_loop`: 13 passed; `--lib
+    encode_loop`: 9 passed. The pacer tests place frames at 0 to 75 % of
+    a slot with ±0.5 ms of jitter over 1000 frames: 0 superseded, 0
+    repeats; with nearest-slot placement forced for a check while
+    writing them, 47.5 % gave 79 superseded and 79 repeats.
+  - Gates (`fmt`, `clippy --workspace --all-targets -D warnings`, `cargo
+    test --workspace`, architecture check, `cargo deny check`, treemap),
+    each on the working tree before its commit: before `9b7b473` 1493
+    passed, 0 failed, 27 ignored; before `f095622` 1499 passed; before
+    `dcad1c0` first 3 failed in `recording_audio`
+    (`audio_never_runs_ahead_of_the_video`,
+    `audio_goes_ahead_of_a_video_that_lags_beyond_the_hold_limit`,
+    `blocks_beyond_the_hold_limit_are_dropped_while_waiting`, timing
+    tests, with the CPU at 100 % from other builds; NVENC code is not on
+    their path), they passed on three reruns and the second gate passed
+    with 1501; before `c747743` 1504 passed; before `78e50d5` 1505
+    passed; before `7afe177` (documentation) the same. Last gate, at
+    `7afe177` with the corrections to this documentation in the tree:
+    fmt exit 0; clippy exit 0; tests 1505 passed, 0 failed, 27 ignored;
+    architecture check passed (24 crates); `cargo deny check`
+    advisories, bans, licenses and sources ok; `treemap --check` up to
+    date (120 of 316 items).
+- Not done: the absolute targets could not be checked on a quiet
+  machine: 1080p H.264 LL at 370 fps or more and 2160p HEVC LL at
+  59.5 fps (about 270 and 45 fps for both builds under the other load;
+  before, under a lighter one, 385.4 to 387.8 fps in two of three
+  `d_depth` runs and 59.4 to 60.3 fps); capture to muxer at 1080p60 LL
+  had a mean of 9 ms or less in 7 of 11 after runs and a p99 of 15 ms or
+  less in 4 (NVENC's own p99 was 15.8 to 23.8 ms in the others); the
+  encode thread's CPU was 0.208 ms per frame at the median for both
+  builds, at a 15.6 ms timer resolution, not the 0.18 ms aimed at. The
+  after figures are single runs in interleaved rounds, not
+  `OPENRECORD_BENCH_RUNS=3` on a quiet machine. A producer whose
+  timestamps jitter by more than a quarter slot still loses frames to
+  pacing, and whether the desktop should count late frames of a
+  presented slot as lost is for the owner to decide with ADR-0050. The
+  4 MiB allocation with held HEVC B-frame packets is not explained.
+  `ZeroLatency` was not benched (it shares `OnArrival` with
+  `LowLatency`); `nvenc_alloc_live`'s SKIPPED path was not run here.
+  The compositor's conversion still allocates once per frame.
+  Asynchronous NVENC is rejected (ADR-0050). ADR-0050 awaits the owner.
+  No other GPU vendor and no other OS were run.
+
 ### 2026-12-13 — Update check against the GitHub releases (ADR-0036, proposed)
 
 - Task / milestone: owner request (automatic updates that check the

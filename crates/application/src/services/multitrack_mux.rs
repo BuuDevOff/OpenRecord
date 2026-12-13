@@ -1,7 +1,7 @@
 //! Mux thread for several tracks (ADR-0022): the video packets and the
 //! packets of every audio track go into one container, with the same
 //! checkpoint, sync and journal handling as the single-track loop
-//! (ADR-0013).
+//! (ADR-0013), on a durability thread when the sink allows (ADR-0051).
 //!
 //! Packets of different tracks arrive in any order: the container writer
 //! orders them into fragments. The loop finishes the container once every
@@ -40,7 +40,7 @@ pub fn run_multitrack_mux_loop(
     durability: Durability,
     cancel: &CancellationToken,
 ) -> MuxLoopReport {
-    let mut durable = Durable::new(durability);
+    let mut durable = Durable::new(durability, &*writer);
     let mut packets_written = 0;
     let exit = loop {
         if inputs.is_empty() {
@@ -85,6 +85,9 @@ pub fn run_multitrack_mux_loop(
             inputs.remove(index);
         }
     };
+    if let Some(error) = durable.close() {
+        warn!(%error, "durability failed after the multitrack mux loop stopped");
+    }
     let durability = durable.stats;
     match &exit {
         MuxLoopExit::Failed(error) => {
@@ -115,16 +118,30 @@ mod tests {
 
     use super::*;
     use crate::cancellation::cancellation_pair;
-    use crate::ports::muxing::{Checkpoint, MuxError, MuxSummary};
+    use crate::ports::encoding::PacketFraming;
+    use crate::ports::muxing::{Checkpoint, DataSync, MuxError, MuxSummary};
     use crate::ports::recovery::RecoveryJournal;
     use crate::services::mux_loop::SyncPolicy;
 
     /// Logs `(track, ticks)` of each packet; every packet is a 10-byte
-    /// fragment, the finish a 5-byte tail.
+    /// fragment, the finish a 5-byte tail. `handle` is given out once as
+    /// the handle to sync from another thread.
     #[derive(Debug, Default)]
     struct LogWriter {
         written: Arc<Mutex<Vec<(TrackIndex, i64)>>>,
         finished: Arc<Mutex<bool>>,
+        handle: Mutex<Option<Box<dyn DataSync>>>,
+    }
+
+    /// Logs `sync` into the journal's log.
+    #[derive(Debug)]
+    struct LogSync(Arc<Mutex<Vec<String>>>);
+
+    impl DataSync for LogSync {
+        fn sync_data(&mut self) -> std::io::Result<()> {
+            self.0.lock().unwrap().push("sync".into());
+            Ok(())
+        }
     }
 
     impl LogWriter {
@@ -166,6 +183,10 @@ mod tests {
         fn sync(&mut self) -> Result<(), MuxError> {
             Ok(())
         }
+
+        fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+            Ok(self.handle.lock().unwrap().take())
+        }
     }
 
     #[derive(Debug)]
@@ -194,6 +215,7 @@ mod tests {
     fn packet(ticks: i64) -> EncodedPacket {
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::new(),
             pts: Timestamp::new(ticks, 30),
             dts: Timestamp::new(ticks, 30),
@@ -291,5 +313,45 @@ mod tests {
         let report = run(writer, vec![(0, rx)], Durability::none(), token);
         assert!(matches!(report.exit, MuxLoopExit::Cancelled(Some(_))));
         assert!(*finished.lock().unwrap());
+    }
+
+    #[test]
+    fn with_a_sync_handle_every_record_follows_a_sync_on_the_durability_thread() {
+        let journal = Arc::new(Mutex::new(Vec::new()));
+        let writer = LogWriter::default();
+        *writer.handle.lock().unwrap() = Some(Box::new(LogSync(Arc::clone(&journal))));
+        let mut inputs = Vec::new();
+        for track in 0..3 {
+            let (tx, rx) = unbounded();
+            for ticks in 0..4 {
+                tx.send(packet(ticks)).unwrap();
+            }
+            inputs.push((track, rx));
+        }
+        let (_canceller, token) = cancellation_pair();
+        let durability = Durability {
+            policy: SyncPolicy::EveryCheckpoint,
+            journal: Some(Box::new(LogJournal(Arc::clone(&journal)))),
+        };
+        let report = run(writer, inputs, durability, token);
+        assert!(matches!(report.exit, MuxLoopExit::Finished(summary) if summary.samples == 12));
+        let stats = report.durability;
+        assert!(stats.asynchronous);
+        assert_eq!(
+            stats.checkpoints, 13,
+            "a checkpoint per packet and the finish"
+        );
+        assert_eq!(
+            stats.journal_records,
+            stats.checkpoints - stats.checkpoints_coalesced + 1
+        );
+        let journal = journal.lock().unwrap().clone();
+        assert_eq!(journal.last().unwrap(), "finalize 125 true");
+        for (index, record) in journal.iter().enumerate() {
+            if record.starts_with("checkpoint") {
+                assert!(record.ends_with("true"), "{journal:?}");
+                assert_eq!(journal[index - 1], "sync", "{journal:?}");
+            }
+        }
     }
 }
