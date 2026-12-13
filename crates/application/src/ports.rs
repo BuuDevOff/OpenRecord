@@ -14,6 +14,7 @@ pub mod plugins;
 pub mod preferences;
 pub mod program;
 pub mod recorder;
+pub mod recordings_folder;
 pub mod recovery;
 pub mod resources;
 pub mod scenes;

@@ -1,0 +1,541 @@
+//! The recordings folder rule (ADR-0027): where the Record control
+//! writes, and what the Recording page of Settings shows and changes.
+//!
+//! [`resolve`] is the rule, in order:
+//!
+//! 1. in debug builds, the folder `OPENRECORD_RECORDINGS_DIR` names (the
+//!    composition root reads it and passes it in; release builds pass
+//!    nothing);
+//! 2. the folder chosen in Settings, kept in the preferences;
+//! 3. the default the composition root names: `Open Record` in the
+//!    user's Videos folder.
+//!
+//! The preference is read at every start, so a folder chosen in Settings
+//! applies to the next recording. A folder that cannot take recordings
+//! (an unplugged drive, say) fails the start: nothing ever falls back to
+//! another folder. Going back to the default keeps no path, so the
+//! default follows a Videos folder that moves.
+//!
+//! Logs say which rule named the folder ("custom folder", "default
+//! folder") and what happened, never the path: it holds the account name.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tracing::{info, warn};
+
+use crate::ports::preferences::PreferencesStore;
+use crate::ports::recorder::{LocalTime, RecordingFolder};
+use crate::ports::recordings_folder::{
+    FolderCheck, FolderProblem, FolderSource, RecordingsFolderError, RecordingsFolderSettings,
+    RecordingsFolderState,
+};
+
+/// The folder the rule names, and which rule named it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedFolder {
+    /// The folder; `None` when nothing names one.
+    pub folder: Option<PathBuf>,
+    /// Which rule named it.
+    pub source: FolderSource,
+}
+
+/// The rule: `override_dir` (debug builds only), else `chosen`, else
+/// `default`.
+#[must_use]
+pub fn resolve(
+    override_dir: Option<&Path>,
+    chosen: Option<&Path>,
+    default: Option<&Path>,
+) -> ResolvedFolder {
+    let (folder, source) = match (override_dir, chosen) {
+        (Some(folder), _) => (Some(folder), FolderSource::Override),
+        (None, Some(folder)) => (Some(folder), FolderSource::Chosen),
+        (None, None) => (default, FolderSource::Default),
+    };
+    ResolvedFolder {
+        folder: folder.map(Path::to_path_buf),
+        source,
+    }
+}
+
+/// The recordings folder: the recorder's [`RecordingFolder`], the
+/// Recording page's [`RecordingsFolderSettings`], and
+/// [`RecordingsFolderService::current`] for the startup recovery scanner,
+/// all from one rule.
+pub struct RecordingsFolderService {
+    preferences: Arc<dyn PreferencesStore>,
+    check: Arc<dyn FolderCheck>,
+    default: Option<PathBuf>,
+    override_dir: Option<PathBuf>,
+    clock: fn() -> LocalTime,
+}
+
+impl std::fmt::Debug for RecordingsFolderService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // No path: a Debug print can end up in a log.
+        f.debug_struct("RecordingsFolderService")
+            .field("has_default", &self.default.is_some())
+            .field("overridden", &self.override_dir.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecordingsFolderService {
+    /// Recordings go to the folder chosen in `preferences`, else to
+    /// `default` (`None` when the system names no Videos folder). `check`
+    /// makes and checks folders on disk; `clock` gives the local time the
+    /// files are named after.
+    #[must_use]
+    pub fn new(
+        preferences: Arc<dyn PreferencesStore>,
+        check: Arc<dyn FolderCheck>,
+        default: Option<PathBuf>,
+        clock: fn() -> LocalTime,
+    ) -> Self {
+        Self {
+            preferences,
+            check,
+            default,
+            override_dir: None,
+            clock,
+        }
+    }
+
+    /// Recordings go to `folder` whatever the preferences say. For debug
+    /// builds' `OPENRECORD_RECORDINGS_DIR`; release builds never call it.
+    #[must_use]
+    pub fn with_override(mut self, folder: PathBuf) -> Self {
+        self.override_dir = Some(folder);
+        self
+    }
+
+    /// The folder the next recording goes to, by the rule, without making
+    /// or checking it: what the startup recovery scanner reads. `None`
+    /// when nothing names a folder or the setting cannot be read.
+    #[must_use]
+    pub fn current(&self) -> Option<PathBuf> {
+        self.resolved().ok().and_then(|resolved| resolved.folder)
+    }
+
+    /// The folder chosen in Settings.
+    fn chosen(&self) -> Result<Option<PathBuf>, FolderProblem> {
+        self.preferences.recordings_folder().map_err(|_| {
+            warn!("the recordings folder setting could not be read");
+            FolderProblem::SettingUnreadable
+        })
+    }
+
+    fn resolved(&self) -> Result<ResolvedFolder, FolderProblem> {
+        let chosen = self.chosen()?;
+        Ok(resolve(
+            self.override_dir.as_deref(),
+            chosen.as_deref(),
+            self.default.as_deref(),
+        ))
+    }
+
+    fn state_with(&self, chosen: Option<PathBuf>) -> RecordingsFolderState {
+        let resolved = resolve(
+            self.override_dir.as_deref(),
+            chosen.as_deref(),
+            self.default.as_deref(),
+        );
+        RecordingsFolderState {
+            folder: resolved.folder,
+            source: resolved.source,
+            chosen,
+        }
+    }
+
+    /// Save `folder` (`None` for the default) and return the new state.
+    fn save(&self, folder: Option<&Path>) -> Result<RecordingsFolderState, RecordingsFolderError> {
+        self.preferences
+            .save_recordings_folder(folder)
+            .map_err(|error| {
+                // The error names the preferences file: shown, not logged.
+                warn!("the recordings folder setting could not be saved");
+                RecordingsFolderError::NotSaved(error.to_string())
+            })?;
+        Ok(self.state_with(folder.map(Path::to_path_buf)))
+    }
+}
+
+impl RecordingFolder for RecordingsFolderService {
+    fn directory(&self) -> Result<PathBuf, String> {
+        let resolved = self.resolved().map_err(|problem| problem.to_string())?;
+        let source = resolved.source.log_name();
+        let Some(folder) = resolved.folder else {
+            warn!("no recordings folder: none chosen and no Videos folder");
+            return Err(FolderProblem::NoFolder.to_string());
+        };
+        match self.check.prepare(&folder) {
+            Ok(()) => {
+                info!(folder = source, "the recordings folder is ready");
+                Ok(folder)
+            }
+            Err(problem) => {
+                warn!(
+                    folder = source,
+                    ?problem,
+                    "the recordings folder cannot take recordings"
+                );
+                Err(problem.to_string())
+            }
+        }
+    }
+
+    fn local_time(&self) -> LocalTime {
+        (self.clock)()
+    }
+}
+
+impl RecordingsFolderSettings for RecordingsFolderService {
+    fn state(&self) -> Result<RecordingsFolderState, RecordingsFolderError> {
+        let chosen = self.chosen().map_err(RecordingsFolderError::Problem)?;
+        Ok(self.state_with(chosen))
+    }
+
+    fn choose(&self, folder: &Path) -> Result<RecordingsFolderState, RecordingsFolderError> {
+        // The default chosen by hand stays the default, so it keeps
+        // following the Videos folder.
+        if self.default.as_deref() == Some(folder) {
+            info!("the default recordings folder was chosen");
+            return self.save(None);
+        }
+        if let Err(problem) = self.check.prepare(folder) {
+            warn!(?problem, "the chosen recordings folder was refused");
+            return Err(RecordingsFolderError::Problem(problem));
+        }
+        let state = self.save(Some(folder))?;
+        info!("a custom recordings folder was chosen");
+        Ok(state)
+    }
+
+    fn reset(&self) -> Result<RecordingsFolderState, RecordingsFolderError> {
+        let state = self.save(None)?;
+        info!("the recordings folder is the default folder again");
+        Ok(state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use super::*;
+    use crate::errors::ApplicationError;
+    use crate::in_memory::InMemoryPreferencesStore;
+    use crate::ports::preferences::AppearancePreferences;
+
+    const TIME: LocalTime = LocalTime {
+        year: 2026,
+        month: 12,
+        day: 13,
+        hour: 9,
+        minute: 5,
+        second: 1,
+    };
+
+    fn clock() -> LocalTime {
+        TIME
+    }
+
+    /// An absolute path on this system.
+    fn absolute(name: &str) -> PathBuf {
+        let root = if cfg!(windows) { r"Z:\" } else { "/mnt" };
+        Path::new(root).join(name)
+    }
+
+    /// A check that answers from a table (`Ok` for a folder not in it) and
+    /// remembers every folder it was asked about.
+    #[derive(Default)]
+    struct Check {
+        answers: HashMap<PathBuf, FolderProblem>,
+        asked: Mutex<Vec<PathBuf>>,
+    }
+
+    impl Check {
+        fn refusing(folder: &Path, problem: FolderProblem) -> Self {
+            Self {
+                answers: HashMap::from([(folder.to_path_buf(), problem)]),
+                ..Self::default()
+            }
+        }
+
+        fn asked(&self) -> Vec<PathBuf> {
+            self.asked.lock().unwrap().clone()
+        }
+    }
+
+    impl FolderCheck for Check {
+        fn prepare(&self, folder: &Path) -> Result<(), FolderProblem> {
+            self.asked.lock().unwrap().push(folder.to_path_buf());
+            self.answers
+                .get(folder)
+                .map_or(Ok(()), |problem| Err(*problem))
+        }
+    }
+
+    /// Preferences whose reads fail.
+    struct Unreadable;
+
+    impl PreferencesStore for Unreadable {
+        fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
+            Ok(None)
+        }
+
+        fn save_appearance(&self, _: AppearancePreferences) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+
+        fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+            Err(ApplicationError::Adapter("unreadable".into()))
+        }
+
+        fn save_recordings_folder(&self, _: Option<&Path>) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter(
+                "cannot access C:\\Users\\someone\\preferences.json".into(),
+            ))
+        }
+    }
+
+    struct Setup {
+        preferences: Arc<InMemoryPreferencesStore>,
+        check: Arc<Check>,
+        service: RecordingsFolderService,
+    }
+
+    fn setup(check: Check, default: Option<PathBuf>) -> Setup {
+        let preferences = Arc::new(InMemoryPreferencesStore::default());
+        let check = Arc::new(check);
+        let service =
+            RecordingsFolderService::new(preferences.clone(), check.clone(), default, clock);
+        Setup {
+            preferences,
+            check,
+            service,
+        }
+    }
+
+    #[test]
+    fn the_override_wins_then_the_choice_then_the_default() {
+        let (debug, chosen, default) = (absolute("debug"), absolute("chosen"), absolute("Videos"));
+        let named = |o: Option<&Path>, c: Option<&Path>, d: Option<&Path>| {
+            let resolved = resolve(o, c, d);
+            (resolved.folder, resolved.source)
+        };
+        assert_eq!(
+            named(Some(&debug), Some(&chosen), Some(&default)),
+            (Some(debug.clone()), FolderSource::Override)
+        );
+        assert_eq!(
+            named(Some(&debug), None, None),
+            (Some(debug), FolderSource::Override)
+        );
+        assert_eq!(
+            named(None, Some(&chosen), Some(&default)),
+            (Some(chosen.clone()), FolderSource::Chosen)
+        );
+        assert_eq!(
+            named(None, Some(&chosen), None),
+            (Some(chosen), FolderSource::Chosen)
+        );
+        assert_eq!(
+            named(None, None, Some(&default)),
+            (Some(default), FolderSource::Default)
+        );
+        assert_eq!(named(None, None, None), (None, FolderSource::Default));
+    }
+
+    #[test]
+    fn a_recording_goes_to_the_default_until_a_folder_is_chosen() {
+        let default = absolute("Videos");
+        let chosen = absolute("Recordings");
+        let Setup {
+            preferences,
+            check,
+            service,
+        } = setup(Check::default(), Some(default.clone()));
+        assert_eq!(service.directory(), Ok(default.clone()));
+        // The preference is read at every start.
+        preferences.save_recordings_folder(Some(&chosen)).unwrap();
+        assert_eq!(service.directory(), Ok(chosen.clone()));
+        assert_eq!(check.asked(), [default, chosen.clone()]);
+        assert_eq!(service.current(), Some(chosen));
+        assert_eq!(service.local_time(), TIME);
+    }
+
+    #[test]
+    fn a_chosen_folder_that_fails_never_falls_back_to_the_default() {
+        let default = absolute("Videos");
+        let unplugged = absolute("Unplugged");
+        let Setup {
+            preferences,
+            check,
+            service,
+        } = setup(
+            Check::refusing(&unplugged, FolderProblem::Unavailable),
+            Some(default),
+        );
+        preferences
+            .save_recordings_folder(Some(&unplugged))
+            .unwrap();
+        assert_eq!(
+            service.directory(),
+            Err("The folder is not available.".to_owned())
+        );
+        // Only the chosen folder was touched.
+        assert_eq!(check.asked(), [unplugged]);
+    }
+
+    #[test]
+    fn no_folder_at_all_is_said_and_nothing_is_checked() {
+        let Setup { check, service, .. } = setup(Check::default(), None);
+        assert_eq!(
+            service.directory(),
+            Err(FolderProblem::NoFolder.to_string())
+        );
+        assert_eq!(check.asked(), Vec::<PathBuf>::new());
+        assert_eq!(service.current(), None);
+    }
+
+    #[test]
+    fn an_unreadable_setting_stops_the_start_instead_of_guessing() {
+        let check = Arc::new(Check::default());
+        let service = RecordingsFolderService::new(
+            Arc::new(Unreadable),
+            check.clone(),
+            Some(absolute("Videos")),
+            clock,
+        );
+        assert_eq!(
+            service.directory(),
+            Err(FolderProblem::SettingUnreadable.to_string())
+        );
+        assert_eq!(check.asked(), Vec::<PathBuf>::new());
+        assert_eq!(service.current(), None);
+        assert_eq!(
+            service.state(),
+            Err(RecordingsFolderError::Problem(
+                FolderProblem::SettingUnreadable
+            ))
+        );
+    }
+
+    #[test]
+    fn choosing_checks_the_folder_then_keeps_it() {
+        let chosen = absolute("Recordings");
+        let Setup {
+            preferences,
+            check,
+            service,
+        } = setup(Check::default(), Some(absolute("Videos")));
+        let state = service.choose(&chosen).unwrap();
+        assert_eq!(
+            state,
+            RecordingsFolderState {
+                folder: Some(chosen.clone()),
+                source: FolderSource::Chosen,
+                chosen: Some(chosen.clone()),
+            }
+        );
+        assert_eq!(service.state(), Ok(state));
+        assert_eq!(check.asked(), std::slice::from_ref(&chosen));
+        assert_eq!(preferences.recordings_folder().unwrap(), Some(chosen));
+    }
+
+    #[test]
+    fn a_refused_folder_is_not_kept() {
+        let previous = absolute("Recordings");
+        let read_only = absolute("ReadOnly");
+        let Setup {
+            preferences,
+            service,
+            ..
+        } = setup(
+            Check::refusing(&read_only, FolderProblem::ReadOnly),
+            Some(absolute("Videos")),
+        );
+        service.choose(&previous).unwrap();
+        assert_eq!(
+            service.choose(&read_only),
+            Err(RecordingsFolderError::Problem(FolderProblem::ReadOnly))
+        );
+        assert_eq!(preferences.recordings_folder().unwrap(), Some(previous));
+    }
+
+    #[test]
+    fn resetting_keeps_no_path_and_makes_nothing() {
+        let default = absolute("Videos");
+        let Setup {
+            preferences,
+            check,
+            service,
+        } = setup(Check::default(), Some(default.clone()));
+        service.choose(&absolute("Recordings")).unwrap();
+        let state = service.reset().unwrap();
+        assert_eq!(
+            state,
+            RecordingsFolderState {
+                folder: Some(default.clone()),
+                source: FolderSource::Default,
+                chosen: None,
+            }
+        );
+        assert_eq!(preferences.recordings_folder().unwrap(), None);
+        // Only the chosen folder was checked; the default is made when a
+        // recording starts.
+        assert_eq!(check.asked(), [absolute("Recordings")]);
+        // Choosing the default by hand is the same as resetting.
+        service.choose(&default).unwrap();
+        assert_eq!(preferences.recordings_folder().unwrap(), None);
+        assert_eq!(check.asked().len(), 1);
+    }
+
+    #[test]
+    fn a_choice_that_cannot_be_saved_says_why_without_logging_it() {
+        let service = RecordingsFolderService::new(
+            Arc::new(Unreadable),
+            Arc::new(Check::default()),
+            None,
+            clock,
+        );
+        let Err(RecordingsFolderError::NotSaved(reason)) = service.reset() else {
+            panic!("saved");
+        };
+        assert!(reason.contains("preferences.json"), "{reason}");
+    }
+
+    #[test]
+    fn a_debug_override_wins_and_keeps_the_choice_for_later() {
+        let debug = absolute("scratch");
+        let chosen = absolute("Recordings");
+        let Setup {
+            preferences,
+            check,
+            service,
+        } = setup(Check::default(), Some(absolute("Videos")));
+        let service = service.with_override(debug.clone());
+        preferences.save_recordings_folder(Some(&chosen)).unwrap();
+        assert_eq!(
+            service.state(),
+            Ok(RecordingsFolderState {
+                folder: Some(debug.clone()),
+                source: FolderSource::Override,
+                chosen: Some(chosen),
+            })
+        );
+        assert_eq!(service.directory(), Ok(debug.clone()));
+        assert_eq!(check.asked(), std::slice::from_ref(&debug));
+        assert_eq!(service.current(), Some(debug));
+    }
+
+    #[test]
+    fn the_debug_print_holds_no_path() {
+        let Setup { service, .. } = setup(Check::default(), Some(absolute("Videos")));
+        let printed = format!("{service:?}");
+        assert!(!printed.contains("Videos"), "{printed}");
+    }
+}

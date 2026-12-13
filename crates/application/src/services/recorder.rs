@@ -109,7 +109,7 @@ impl RecorderService {
 
     /// Launch into the first free name for the current local time.
     fn launch(&self) -> Result<(PathBuf, Box<dyn LaunchedRecording>), RecorderError> {
-        let directory = self.folder.directory().map_err(RecorderError::Failed)?;
+        let directory = self.folder.directory().map_err(RecorderError::Folder)?;
         let time = self.folder.local_time();
         for attempt in 1..=NAME_ATTEMPTS {
             let path = directory.join(recording_file_name(time, attempt));
@@ -295,6 +295,7 @@ mod tests {
     struct Launcher {
         setup: Result<String, String>,
         setups: AtomicUsize,
+        launches: AtomicUsize,
         taken: HashSet<PathBuf>,
         fail: Option<String>,
         stop: Result<bool, String>,
@@ -307,6 +308,7 @@ mod tests {
             Self {
                 setup: Ok("Primary display".into()),
                 setups: AtomicUsize::new(0),
+                launches: AtomicUsize::new(0),
                 taken: HashSet::new(),
                 fail: None,
                 stop: Ok(true),
@@ -322,6 +324,7 @@ mod tests {
         }
 
         fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            self.launches.fetch_add(1, Ordering::SeqCst);
             if let Some(gate) = &self.gate {
                 gate.lock().unwrap().recv().unwrap();
             }
@@ -491,17 +494,26 @@ mod tests {
     }
 
     #[test]
-    fn no_directory_means_no_recording() {
+    fn no_directory_means_no_recording_and_no_launch() {
+        let launcher = Arc::new(Launcher::ready());
         let recorder = RecorderService::new(
-            Arc::new(Launcher::ready()),
-            Arc::new(Folder(Err("The Videos folder is missing.".into()))),
+            launcher.clone(),
+            Arc::new(Folder(Err("The folder is not available.".into()))),
         );
+        // A folder problem is told apart from other failures, so the UI
+        // can point to the folder setting.
         assert_eq!(
             recorder.start(),
-            Err(RecorderError::Failed(
-                "The Videos folder is missing.".into()
-            ))
+            Err(RecorderError::Folder("The folder is not available.".into()))
         );
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), 0);
+        assert!(matches!(
+            recorder.status(),
+            RecorderStatus::Ready {
+                problem: Some(problem),
+                ..
+            } if problem == "Could not start recording: The folder is not available."
+        ));
     }
 
     #[test]

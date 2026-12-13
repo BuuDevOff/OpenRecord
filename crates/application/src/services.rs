@@ -14,6 +14,7 @@ pub mod program_preview;
 pub mod recorder;
 pub mod recording;
 pub mod recording_audio;
+pub mod recordings_folder;
 pub mod recovery;
 pub mod scene;
 pub mod streaming;
