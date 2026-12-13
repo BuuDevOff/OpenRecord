@@ -41,6 +41,7 @@ use gpui::{
 };
 use openrecord_application::ports::resources::ResourceSnapshot;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
+use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
 
 use self::actions::{
@@ -393,14 +394,16 @@ impl ProductionView {
             return;
         };
         self.request_redraw(cx);
-        let repository = Arc::clone(&cx.global::<UiServices>().destinations);
+        let service = Arc::clone(&cx.global::<UiServices>().destination_service);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    repository
-                        .upsert(updated)
-                        .map_err(|error| error.to_string())
+                    match service.set_enabled(id, updated.enabled) {
+                        // Removed meanwhile: the reload below drops it.
+                        Ok(()) | Err(DestinationError::NotFound(_)) => Ok(()),
+                        Err(error) => Err(error.to_string()),
+                    }
                 })
                 .await;
             this.update(cx, |view, cx| {

@@ -84,7 +84,8 @@ fn main() {
         with_audio_routing(services)
     } else {
         services
-    };
+    }
+    .with_destination_service();
     let services = with_persistent_preferences(services);
     let services = with_persistent_workspace(services);
     let services = with_persistent_scenes(services);
