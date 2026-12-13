@@ -18,3 +18,4 @@ pub mod recovery;
 pub mod scene;
 pub mod startup_recovery;
 pub mod streaming;
+pub mod updates;
