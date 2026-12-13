@@ -1,6 +1,6 @@
 //! Transport bar along the bottom of the Production tab (TASK.md 11.6):
 //! the output controls, a status line explaining them, the compact
-//! resource readout and the chat toggle.
+//! resource readout, the chat toggle and the layout buttons (ADR-0041).
 
 use gpui::{div, prelude::*, Context, Div, Pixels, Role, SharedString, Stateful};
 
@@ -10,6 +10,7 @@ use super::controls::{
     REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
 use super::surfaces::Drawer;
+use super::workspace::LayoutBar;
 use super::ProductionView;
 use crate::components::{button, ghost_button, glass_panel, stat, ButtonKind};
 use crate::theme::Palette;
@@ -111,6 +112,13 @@ pub(super) fn render(
         )
         .child(readout_button(view, palette, compact, cx))
         .child(chat_button(view, palette, cx))
+        .child(hairline(palette))
+        .child(
+            view.workspace
+                .bar
+                .clone()
+                .cached(LayoutBar::embedded(compact)),
+        )
 }
 
 /// Accessibility, hover hint and (none yet) action of an output control.

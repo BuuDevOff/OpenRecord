@@ -27,9 +27,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    point, px, size, Entity, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, Window,
+    point, px, size, Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext,
+    VisualTestContext, Window,
 };
+use openrecord_application::in_memory::InMemoryWorkspaceStore;
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
+use openrecord_application::ports::workspace::WorkspaceStore;
 use openrecord_ui::probe::{self, Allocations, Snapshot, View};
 use openrecord_ui::{Percent, Shell, Tab, ThemeSettings, UiServices};
 
@@ -242,7 +245,8 @@ fn settings_row_centre(index: usize) -> Point<Pixels> {
 }
 
 /// One point of a zig-zag over the scenes and sources rail on the left
-/// of Production (232 px wide, under the title bar). The points come
+/// of Production (232 px wide by default, under the title bar). The
+/// points come
 /// from these layout figures only; no hit test confirms what is under
 /// each one.
 fn left_rail_point(step: usize) -> Point<Pixels> {
@@ -300,6 +304,58 @@ struct AppearanceCosts {
     drag: Snapshot,
     /// Frame callbacks during the drag and the second after it.
     drag_callbacks: usize,
+    /// Every allocation of scenario (b): one preview frame and 100 ms.
+    preview_frame: Allocations,
+    /// The renders of scenario (b), with their allocations.
+    preview_renders: Snapshot,
+}
+
+/// Moves of the splitter drag, one frame apart: 2 s.
+const SPLITTER_STEPS: u16 = 120;
+
+/// What a drag of the left splitter costs.
+struct SplitterCosts {
+    /// Renders during the drag.
+    drag: Snapshot,
+    /// Saves of the workspace during the drag and 400 ms after it.
+    saves: u64,
+}
+
+/// Drag the left splitter 20 px to the left over 2 s, one move a frame,
+/// then wait for the delayed save.
+fn splitter_drag(cx: &mut VisualTestContext, store: &InMemoryWorkspaceStore) -> SplitterCosts {
+    let bar = cx
+        .debug_bounds("splitter-left")
+        .expect("the left splitter is drawn");
+    let from = bar.center();
+    let saved = store.saves();
+    let drag = measure(cx, |cx| {
+        cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+        for step in 1..=SPLITTER_STEPS {
+            let x = from.x - px(f32::from(step) / 6.0);
+            cx.simulate_mouse_move(point(x, from.y), MouseButton::Left, Modifiers::none());
+            frames(cx, 1);
+        }
+        cx.simulate_mouse_up(
+            point(from.x - px(20.0), from.y),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        frames(cx, 1);
+    });
+    // The save waits for 400 ms without a change.
+    frames(cx, 30);
+    let moved = cx
+        .debug_bounds("splitter-left")
+        .expect("the left splitter is drawn");
+    assert!(
+        (f32::from(bar.origin.x - moved.origin.x) - 20.0).abs() < 0.5,
+        "the drag moved the splitter 20 px"
+    );
+    SplitterCosts {
+        drag,
+        saves: store.saves() - saved,
+    }
 }
 
 /// Redraws of the Appearance page measured for its allocations.
@@ -327,15 +383,25 @@ fn scenarios(
     preview.switch_on();
     preview.publish(1);
     frames(cx, 60);
-    let frame = measure(cx, |cx| {
-        preview.publish(2);
-        frames(cx, 6);
+    let mut frame = Snapshot::default();
+    appearance.preview_frame = allocations(cx, |cx| {
+        frame = measure(cx, |cx| {
+            preview.publish(2);
+            frames(cx, 6);
+        });
     });
     assert!(
         frame.renders(View::PreviewStage) >= 1,
         "the stage drew the new preview frame"
     );
+    // The scenes rail is drawn from its cache (ADR-0041).
+    assert_eq!(
+        frame.renders(View::ScenesRail),
+        0,
+        "a preview frame rendered the scenes rail"
+    );
     table.push(renders("(b) one preview frame (+100 ms)", &frame));
+    appearance.preview_renders = frame;
 
     // (c) The pointer crosses the left rail, a frame between moves.
     let hover = measure(cx, |cx| {
@@ -529,6 +595,45 @@ fn frame_costs(cx: &mut VisualTestContext, shell: &Entity<Shell>) -> FrameCosts 
     costs
 }
 
+fn print_workspace(appearance: &AppearanceCosts, splitter: &SplitterCosts) {
+    let frame = &appearance.preview_renders;
+    let made = |view: View| {
+        let made = frame.allocations(view);
+        format!(
+            "{} {} allocations, {} bytes",
+            view.name(),
+            made.count,
+            made.bytes
+        )
+    };
+    println!(
+        "one preview frame (+100 ms), renders: ScenesRail {}; inside render(): {}, {}; \
+         whole window: {} allocations, {} bytes",
+        frame.renders(View::ScenesRail),
+        made(View::Shell),
+        made(View::ProductionView),
+        appearance.preview_frame.count,
+        appearance.preview_frame.bytes
+    );
+    let steps = u64::from(SPLITTER_STEPS);
+    let per_step = View::ALL
+        .iter()
+        .map(|view| {
+            format!(
+                "{} {}",
+                view.name(),
+                per(splitter.drag.renders(*view), steps)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!("splitter drag ({SPLITTER_STEPS} moves over 2 s), renders per move: {per_step}");
+    println!(
+        "  workspace saves during the drag and 400 ms after: {}",
+        splitter.saves
+    );
+}
+
 fn print(table: &[String], appearance: &AppearanceCosts, costs: &FrameCosts) {
     let build = if cfg!(debug_assertions) {
         "debug"
@@ -615,9 +720,11 @@ fn ui_render_cost_baseline() {
         "the allocation meter is installed once, by this test"
     );
     let preview = Arc::new(FakePreview::default());
+    let store = Arc::new(InMemoryWorkspaceStore::default());
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
         preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
+        workspace: Arc::clone(&store) as Arc<dyn WorkspaceStore>,
         ..UiServices::in_memory()
     });
     let window = app.open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
@@ -633,6 +740,8 @@ fn ui_render_cost_baseline() {
 
     let (table, appearance) = scenarios(&mut cx, &shell, &preview);
     let costs = frame_costs(&mut cx, &shell);
+    let splitter = splitter_drag(&mut cx, &store);
     print(&table, &appearance, &costs);
+    print_workspace(&appearance, &splitter);
     app.quit();
 }

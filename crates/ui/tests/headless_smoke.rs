@@ -53,25 +53,36 @@ fn the_shell_draws_headless_over_in_memory_services_once_per_frame() {
     println!("2 s idle: {}", counts(&idle));
     assert_eq!(idle.renders(View::Shell), 0, "an idle window redrew");
 
-    // One change of the shell is one frame: every view on screen renders
-    // exactly once, and only those.
+    // One change of the shell is one frame. The views it embeds directly
+    // render once; the scenes rail is drawn from its cache (ADR-0041), and
+    // the stage renders because Production passes the change on to it (its
+    // gate expects the frame that follows). The first change after the
+    // window settled may still render the rail once: it asked for a
+    // redraw while it was drawn.
     let shell = window
         .root(&mut cx)
         .expect("the window's root is the shell");
-    let before = Snapshot::now();
-    shell.update(&mut cx, |_, cx| cx.notify());
-    let frame = Snapshot::now().since(&before);
-    println!("one frame: {}", counts(&frame));
-    assert_eq!(frame.renders(View::Shell), 1);
-    for view in [
-        View::ProductionView,
-        View::ScenesRail,
-        View::PreviewStage,
-        View::RecoveryView,
-    ] {
-        assert_eq!(frame.renders(view), 1, "{}", view.name());
+    for change in 0..2 {
+        let before = Snapshot::now();
+        shell.update(&mut cx, |_, cx| cx.notify());
+        let frame = Snapshot::now().since(&before);
+        println!("one frame: {}", counts(&frame));
+        for view in [
+            View::Shell,
+            View::ProductionView,
+            View::PreviewStage,
+            View::RecoveryView,
+        ] {
+            assert_eq!(frame.renders(view), 1, "{}", view.name());
+        }
+        let rail = frame.renders(View::ScenesRail);
+        if change == 0 {
+            assert!(rail <= 1, "the scenes rail rendered {rail} times");
+        } else {
+            assert_eq!(rail, 0, "the scenes rail was not drawn from its cache");
+        }
+        assert_eq!(frame.renders(View::SettingsView), 0);
     }
-    assert_eq!(frame.renders(View::SettingsView), 0);
 
     // The shell kept what it was given.
     shell.read_with(&cx, |shell, _| {

@@ -1,0 +1,302 @@
+//! The workspace in a headless window (ADR-0040): the Production view at
+//! 1440 x 900 over in-memory services, drawn into memory, nothing on
+//! screen. Each test reads where the parts were laid out (GPUI debug
+//! bounds) and what reached the workspace store.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{
+    point, px, size, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext,
+    VisualTestContext, Window,
+};
+use openrecord_application::in_memory::InMemoryWorkspaceStore;
+use openrecord_application::ports::workspace::{MixerDock, WorkspaceLayout, WorkspaceStore};
+
+use super::super::ProductionView;
+use super::{Handle, SAVE_DELAY};
+use crate::services::UiServices;
+use crate::theme::{Appearance, ThemeSettings};
+
+const WIDTH: f32 = 1440.0;
+const HEIGHT: f32 = 900.0;
+/// One display frame at 60 Hz.
+const FRAME: Duration = Duration::from_micros(16_667);
+
+/// The keys of preview only on the test platform's system.
+const PREVIEW_ONLY: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-f"
+} else {
+    "ctrl-shift-f"
+};
+
+struct Opened {
+    cx: VisualTestContext,
+    view: Entity<ProductionView>,
+    store: Arc<InMemoryWorkspaceStore>,
+}
+
+/// The Production view alone in a 1440 x 900 window, its workspace kept
+/// by an in-memory store the test reads.
+fn open() -> Opened {
+    open_at(WIDTH, HEIGHT)
+}
+
+fn open_at(width: f32, height: f32) -> Opened {
+    let store = Arc::new(InMemoryWorkspaceStore::default());
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        workspace: Arc::clone(&store) as Arc<dyn WorkspaceStore>,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(width), px(height)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 30);
+    Opened { cx, view, store }
+}
+
+fn frames(cx: &mut VisualTestContext, count: u32) {
+    for _ in 0..count {
+        cx.executor().advance_clock(FRAME);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        cx.run_until_parked();
+    }
+}
+
+fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("nothing tagged {selector} was drawn"))
+}
+
+fn layout(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> WorkspaceLayout {
+    view.read_with(cx, |view, _| view.workspace.layout())
+}
+
+fn focus(view: &Entity<ProductionView>, handle: Handle, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.workspace.focus.splitter(handle).focus(window, cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+fn near(a: Pixels, b: f32) -> bool {
+    (f32::from(a) - b).abs() < 0.5
+}
+
+#[test]
+fn a_splitter_drag_resizes_its_rail_and_is_saved_once_after_it() {
+    let Opened {
+        mut cx,
+        view,
+        store,
+    } = open();
+    let bar = bounds(&mut cx, "splitter-left");
+    let stage = bounds(&mut cx, "stage-host");
+    let from = bar.center();
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    // Two seconds of drag, one move a frame, 20 px to the right in all:
+    // both rails still fit beside 60 % of the room.
+    for step in 1..=120_u16 {
+        let x = from.x + px(f32::from(step) / 6.0);
+        cx.simulate_mouse_move(point(x, from.y), MouseButton::Left, Modifiers::none());
+        frames(&mut cx, 1);
+    }
+    cx.simulate_mouse_up(
+        point(from.x + px(20.0), from.y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+
+    assert_eq!(layout(&view, &mut cx).left_rail, 252);
+    let moved = bounds(&mut cx, "splitter-left");
+    assert!(near(moved.origin.x - bar.origin.x, 20.0), "{moved:?}");
+    let narrower = bounds(&mut cx, "stage-host");
+    assert!(
+        near(stage.size.width - narrower.size.width, 20.0),
+        "{narrower:?}"
+    );
+    // Nothing was written while the pointer moved; once, after it.
+    assert_eq!(store.saves(), 0);
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    assert_eq!(store.saves(), 1);
+    assert_eq!(store.load().unwrap().layout.left_rail, 252);
+    frames(&mut cx, 60);
+    assert_eq!(store.saves(), 1);
+
+    // Past its limit, the rail asks for 360 px and no more; the room
+    // gives it less (see `model`), and the same again when it is wider.
+    let from = bounds(&mut cx, "splitter-left").center();
+    cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    cx.simulate_mouse_move(
+        point(from.x + px(400.0), from.y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.simulate_mouse_up(
+        point(from.x + px(400.0), from.y),
+        MouseButton::Left,
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert_eq!(layout(&view, &mut cx).left_rail, 360);
+}
+
+#[test]
+fn the_splitters_resize_by_keyboard() {
+    let Opened { mut cx, view, .. } = open();
+    let rail = |cx: &mut VisualTestContext| layout(&view, cx).left_rail;
+    focus(&view, Handle::Left, &mut cx);
+    let bar = bounds(&mut cx, "splitter-left");
+    cx.simulate_keystrokes("right");
+    assert_eq!(rail(&mut cx), 240);
+    assert!(near(
+        bounds(&mut cx, "splitter-left").origin.x - bar.origin.x,
+        8.0
+    ));
+    cx.simulate_keystrokes("shift-left");
+    assert_eq!(rail(&mut cx), 208);
+    // The minimum holds.
+    cx.simulate_keystrokes("left left");
+    assert_eq!(rail(&mut cx), 200);
+    cx.simulate_keystrokes("home");
+    assert_eq!(rail(&mut cx), 232);
+
+    // The right rail grows to the left, the mixer upwards.
+    focus(&view, Handle::Right, &mut cx);
+    cx.simulate_keystrokes("left shift-right");
+    assert_eq!(layout(&view, &mut cx).right_rail, 296 + 8 - 32);
+    let bar = bounds(&mut cx, "splitter-mixer");
+    focus(&view, Handle::Mixer, &mut cx);
+    cx.simulate_keystrokes("up");
+    assert_eq!(layout(&view, &mut cx).mixer, 168);
+    assert!(near(
+        bar.origin.y - bounds(&mut cx, "splitter-mixer").origin.y,
+        8.0
+    ));
+    // Half the column at most, however many steps.
+    for _ in 0..40 {
+        cx.simulate_keystrokes("shift-up");
+    }
+    let room = view.read_with(&cx, |view, _| view.workspace.arranged.get().unwrap());
+    assert!(f32::from(layout(&view, &mut cx).mixer) <= room.mixer_max + 0.5);
+    assert!(room.mixer_max <= room.room.1 * 0.5 + 0.5);
+}
+
+#[test]
+fn preview_only_gives_the_stage_the_tab_and_escape_brings_the_layout_back() {
+    let Opened { mut cx, view, .. } = open();
+    let before = bounds(&mut cx, "stage-host");
+    cx.simulate_keystrokes(PREVIEW_ONLY);
+    assert!(layout(&view, &mut cx).preview_only);
+    let alone = bounds(&mut cx, "stage-host");
+    let share = f32::from(alone.size.width) * f32::from(alone.size.height) / (WIDTH * HEIGHT);
+    assert!(share >= 0.9, "the stage has {share} of the tab");
+    assert_eq!(cx.debug_bounds("splitter-left"), None);
+    assert_eq!(cx.debug_bounds("splitter-mixer"), None);
+    // The transport bar stays, with the way out.
+    assert!(cx.debug_bounds("layout-preview-only").is_some());
+
+    cx.simulate_keystrokes("escape");
+    assert!(!layout(&view, &mut cx).preview_only);
+    assert_eq!(bounds(&mut cx, "stage-host"), before);
+    assert!(cx.debug_bounds("splitter-left").is_some());
+
+    // The button does the same.
+    let button = bounds(&mut cx, "layout-preview-only").center();
+    cx.simulate_click(button, Modifiers::none());
+    assert!(layout(&view, &mut cx).preview_only);
+    cx.simulate_click(button, Modifiers::none());
+    assert_eq!(bounds(&mut cx, "stage-host"), before);
+}
+
+#[test]
+fn docking_the_mixer_right_moves_it_under_the_channels() {
+    let Opened {
+        mut cx,
+        view,
+        store,
+    } = open();
+    let stage = bounds(&mut cx, "stage-host");
+    let under = bounds(&mut cx, "splitter-mixer");
+    assert!(under.origin.y >= stage.bottom(), "under the preview");
+    assert!(under.origin.x >= stage.origin.x && under.right() <= stage.right());
+
+    cx.update(|_, cx| view.update(cx, ProductionView::toggle_mixer_dock));
+    cx.run_until_parked();
+    let taller = bounds(&mut cx, "stage-host");
+    let right = bounds(&mut cx, "splitter-mixer");
+    assert!(right.origin.x >= taller.right(), "on the right: {right:?}");
+    assert!(taller.size.height > stage.size.height);
+    assert_eq!(taller.size.width, stage.size.width);
+
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    assert_eq!(store.load().unwrap().layout.mixer_dock, MixerDock::Right);
+
+    // Without the right rail, the mixer docked there is not shown.
+    let button = bounds(&mut cx, "layout-right-rail").center();
+    cx.simulate_click(button, Modifiers::none());
+    assert_eq!(cx.debug_bounds("splitter-mixer"), None);
+    assert!(layout(&view, &mut cx).collapsed.right_rail);
+}
+
+#[test]
+fn the_layout_menu_saves_and_resets_by_keyboard() {
+    let Opened {
+        mut cx,
+        view,
+        store,
+    } = open();
+    let button = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(button, Modifiers::none());
+    assert!(view.read_with(&cx, |view, _| view.workspace.menu.is_some()));
+    // Reset, then Save.
+    cx.simulate_keystrokes("down down enter");
+    assert!(view.read_with(&cx, |view, _| view.workspace.menu.is_none()));
+    let saved = view.read_with(&cx, |view, _| view.workspace.state.saved.clone());
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, "Layout 1");
+
+    focus(&view, Handle::Left, &mut cx);
+    cx.simulate_keystrokes("shift-left");
+    assert_eq!(layout(&view, &mut cx).left_rail, 200);
+    cx.simulate_click(button, Modifiers::none());
+    // Reset.
+    cx.simulate_keystrokes("down enter");
+    assert_eq!(layout(&view, &mut cx), WorkspaceLayout::DEFAULT);
+    // Escape closes the menu and nothing else.
+    cx.simulate_click(button, Modifiers::none());
+    cx.simulate_keystrokes("escape");
+    assert!(view.read_with(&cx, |view, _| view.workspace.menu.is_none()));
+
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    let kept = store.load().unwrap();
+    assert_eq!(kept.layout, WorkspaceLayout::DEFAULT);
+    assert_eq!(kept.saved.len(), 1);
+}
+
+#[test]
+fn the_smallest_window_fits_the_layout_buttons_and_both_rails() {
+    // The window's smallest size (`app.rs`), less the shell's border and
+    // padding around the tab: about 926 x 540.
+    let Opened { mut cx, .. } = open_at(926.0, 540.0);
+    let menu = bounds(&mut cx, "layout-menu-button");
+    assert!(f32::from(menu.right()) <= 926.0, "{menu:?}");
+    let stage = bounds(&mut cx, "stage-host");
+    assert!(f32::from(stage.size.width) >= 480.0 - 0.5, "{stage:?}");
+    assert!(cx.debug_bounds("splitter-left").is_some());
+    assert!(cx.debug_bounds("splitter-right").is_some());
+}

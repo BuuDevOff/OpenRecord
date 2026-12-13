@@ -45,7 +45,6 @@ use self::keys::{
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
 use self::source_settings::Displays;
-use super::layout::LEFT_RAIL;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::services::{SceneServices, UiServices};
 use crate::theme::Appearance;
@@ -1082,8 +1081,8 @@ impl Render for ScenesRail {
         let pointer_menu = self.pointer_menu(&palette, cx);
         div()
             .id("scenes-rail")
-            .w(px(LEFT_RAIL))
-            .flex_none()
+            // The workspace sizes the rail (ADR-0041); it fills that size.
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(spacing::M))

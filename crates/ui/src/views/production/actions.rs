@@ -18,8 +18,10 @@ actions!(
         TogglePerformance,
         /// Collapse or expand the audio mixer.
         ToggleMixer,
-        /// Close the open drawer.
+        /// Close the open drawer, or leave preview only.
         CloseDrawer,
+        /// Show the preview alone, or the whole workspace again.
+        TogglePreviewOnly,
     ]
 );
 
@@ -47,17 +49,32 @@ pub const MIXER_KEYS: &str = "cmd-shift-m";
 #[cfg(not(target_os = "macos"))]
 pub const MIXER_KEYS: &str = "ctrl-shift-m";
 
-/// Closes the open drawer.
+/// Shows the preview alone, or the whole workspace again.
+#[cfg(target_os = "macos")]
+pub const PREVIEW_ONLY_KEYS: &str = "cmd-shift-f";
+/// Shows the preview alone, or the whole workspace again.
+#[cfg(not(target_os = "macos"))]
+pub const PREVIEW_ONLY_KEYS: &str = "ctrl-shift-f";
+/// [`PREVIEW_ONLY_KEYS`] as `aria-keyshortcuts` reads it, written out so
+/// that drawing the button formats nothing.
+#[cfg(target_os = "macos")]
+pub const PREVIEW_ONLY_ARIA: &str = "Meta+Shift+F";
+/// [`PREVIEW_ONLY_KEYS`] as `aria-keyshortcuts` reads it.
+#[cfg(not(target_os = "macos"))]
+pub const PREVIEW_ONLY_ARIA: &str = "Control+Shift+F";
+
+/// Closes the open drawer, and leaves preview only.
 pub const CLOSE_KEYS: &str = "escape";
 
-/// The four bindings of the Production tab.
-pub fn bindings() -> [KeyBinding; 4] {
+/// The five bindings of the Production tab.
+pub fn bindings() -> [KeyBinding; 5] {
     let context = Some(KEY_CONTEXT);
     [
         KeyBinding::new(CHAT_KEYS, ToggleChat, context),
         KeyBinding::new(PERFORMANCE_KEYS, TogglePerformance, context),
         KeyBinding::new(MIXER_KEYS, ToggleMixer, context),
         KeyBinding::new(CLOSE_KEYS, CloseDrawer, context),
+        KeyBinding::new(PREVIEW_ONLY_KEYS, TogglePreviewOnly, context),
     ]
 }
 
@@ -104,7 +121,7 @@ mod tests {
     fn every_binding_parses() {
         // `KeyBinding::new` panics on a malformed keystroke; building them
         // here catches that before the app starts.
-        assert_eq!(bindings().len(), 4);
+        assert_eq!(bindings().len(), 5);
     }
 
     #[test]
@@ -127,5 +144,7 @@ mod tests {
         assert_eq!(shortcut_label(CHAT_KEYS), expected);
         assert!(shortcut_label(PERFORMANCE_KEYS).ends_with("+Shift+P"));
         assert!(shortcut_label(MIXER_KEYS).ends_with("+Shift+M"));
+        assert!(shortcut_label(PREVIEW_ONLY_KEYS).ends_with("+Shift+F"));
+        assert_eq!(aria_shortcut(PREVIEW_ONLY_KEYS), PREVIEW_ONLY_ARIA);
     }
 }

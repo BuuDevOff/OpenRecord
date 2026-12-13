@@ -17,6 +17,7 @@ mod panel;
 mod platform_badge;
 mod segmented;
 mod slider;
+mod splitter;
 mod stat;
 mod status_pill;
 mod tab_bar;
@@ -35,6 +36,9 @@ pub use panel::{glass_panel, rim, section_header, sheen};
 pub use platform_badge::platform_badge;
 pub use segmented::segmented;
 pub use slider::slider;
+pub use splitter::{
+    splitter, splitter_drag_value, Grows, Splitter, SplitterAxis, SplitterInput, SplitterValue,
+};
 pub use stat::{stat, stat_row};
 pub use status_pill::{status_dot, status_pill, StatusTone};
 pub use tab_bar::tab_bar;

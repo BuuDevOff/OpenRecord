@@ -2,7 +2,8 @@
 //!
 //! The right rail holds one dock below the channels: the chat drawer or
 //! the performance panel, never both, so a surface never covers the
-//! program preview. The mixer body collapses on its own.
+//! program preview. The mixer folds on its own, as part of the workspace
+//! layout (`workspace`, ADR-0041).
 
 /// A surface that opens in the right rail's dock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -13,12 +14,10 @@ pub enum Drawer {
     Performance,
 }
 
-/// The open on-demand surfaces. By default no drawer is open and the
-/// mixer is expanded.
+/// The open on-demand surfaces. By default no drawer is open.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Surfaces {
     drawer: Option<Drawer>,
-    mixer_collapsed: bool,
 }
 
 impl Surfaces {
@@ -30,11 +29,6 @@ impl Surfaces {
     /// Whether `drawer` is open.
     pub fn is_open(self, drawer: Drawer) -> bool {
         self.drawer == Some(drawer)
-    }
-
-    /// Whether the mixer shows only its header.
-    pub fn mixer_collapsed(self) -> bool {
-        self.mixer_collapsed
     }
 
     /// Open `drawer`, replacing the other one, or close it if it is open.
@@ -50,11 +44,6 @@ impl Surfaces {
     pub fn close(&mut self) -> bool {
         self.drawer.take().is_some()
     }
-
-    /// Collapse the mixer, or expand it.
-    pub fn toggle_mixer(&mut self) {
-        self.mixer_collapsed = !self.mixer_collapsed;
-    }
 }
 
 #[cfg(test)]
@@ -65,7 +54,6 @@ mod tests {
     fn nothing_is_open_by_default() {
         let surfaces = Surfaces::default();
         assert_eq!(surfaces.drawer(), None);
-        assert!(!surfaces.mixer_collapsed());
     }
 
     #[test]
@@ -96,18 +84,5 @@ mod tests {
         assert!(surfaces.close());
         assert_eq!(surfaces.drawer(), None);
         assert!(!surfaces.close());
-    }
-
-    #[test]
-    fn the_mixer_is_independent_of_the_drawer() {
-        let mut surfaces = Surfaces::default();
-        surfaces.toggle(Drawer::Chat);
-        surfaces.toggle_mixer();
-        assert!(surfaces.mixer_collapsed());
-        assert!(surfaces.is_open(Drawer::Chat));
-        assert!(surfaces.close());
-        assert!(surfaces.mixer_collapsed());
-        surfaces.toggle_mixer();
-        assert!(!surfaces.mixer_collapsed());
     }
 }
