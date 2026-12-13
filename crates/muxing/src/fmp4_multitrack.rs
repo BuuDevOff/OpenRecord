@@ -369,6 +369,14 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
         Ok(())
     }
 
+    /// Forget the origins `set_origins` set, as if no packet had come.
+    fn clear_origins(&mut self) {
+        for track in &mut self.tracks {
+            track.origin = None;
+            track.edit = track.priming();
+        }
+    }
+
     fn write_init(&mut self) -> Result<(), MuxError> {
         let mut out = Vec::with_capacity(1024 + 512 * self.tracks.len());
         let brands = match &self.tracks[0].kind {
@@ -722,7 +730,11 @@ impl<W: SyncWrite> ContainerWriter for Fmp4MultitrackWriter<W> {
                 ));
             }
             self.set_origins(packet)?;
-            self.push(0, packet)?;
+            if let Err(error) = self.push(0, packet) {
+                // Nothing was stored: the next packet starts the file.
+                self.clear_origins();
+                return Err(error);
+            }
             // As in the single-track writer, the init segment goes out
             // with the first packet: the video configuration is known.
             self.write_init()?;
@@ -1276,6 +1288,43 @@ mod tests {
         assert_eq!(i32::from_be_bytes(elst[12..16].try_into().unwrap()), 1024);
         assert!(moov.windows(4).any(|kind| kind == b"hvcC"));
         assert_eq!(scan_fragmented_mp4(&out).unwrap().samples, 6 + 8);
+    }
+
+    #[test]
+    fn a_refused_first_picture_leaves_the_file_to_the_next_one() {
+        use crate::fmp4::tests::{length_prefixed, nal_packet, nal_track};
+        let mut out = Vec::new();
+        let mut writer = Fmp4MultitrackWriter::new(
+            &mut out,
+            vec![
+                TrackConfig::Video(nal_track(VideoCodec::H264)),
+                audio(1024, true),
+            ],
+            Duration::from_secs(10),
+        )
+        .unwrap();
+        let first = length_prefixed(&nal_packet(VideoCodec::H264, 0, 0, true).0);
+        let wrong_framing = EncodedPacket {
+            framing: PacketFraming::Obu,
+            ..first.clone()
+        };
+        assert!(matches!(
+            writer.write_packet(0, &wrong_framing),
+            Err(MuxError::InvalidPacket(_))
+        ));
+        writer
+            .write_packet(1, &audio_packet(1, 0, 1024, 0))
+            .unwrap();
+        writer.write_packet(0, &first).unwrap();
+        for index in 1..3 {
+            let packet = nal_packet(VideoCodec::H264, index, index, false).0;
+            writer.write_packet(0, &length_prefixed(&packet)).unwrap();
+        }
+        writer.finish().unwrap();
+        drop(writer);
+        let kinds: Vec<[u8; 4]> = boxes(&out).iter().map(|(kind, _)| *kind).collect();
+        assert_eq!(kinds, vec![*b"ftyp", *b"moov", *b"moof", *b"mdat"]);
+        assert_eq!(scan_fragmented_mp4(&out).unwrap().samples, 3 + 1);
     }
 
     #[test]
