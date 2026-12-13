@@ -65,10 +65,9 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, palette: &Palette) -> Stateful
         .cursor_pointer()
         .border_1();
     if on {
-        let lit = vec![
-            BoxShadow::new(px(0.0), px(1.0), shared.accent_rim).inset(),
-            halo(&shared, glow::HOVER),
-        ];
+        // Under the pointer the edge lights up; a brighter glow would need
+        // a second shadow list on every render.
+        let lit = shared.accent_hover;
         track
             .bg(linear_gradient(
                 90.0,
@@ -80,7 +79,7 @@ pub fn toggle(id: impl Into<ElementId>, on: bool, palette: &Palette) -> Stateful
                 BoxShadow::new(px(0.0), px(1.0), shared.accent_rim).inset(),
                 halo(&shared, glow::REST),
             ])
-            .hover(move |style| style.shadow(lit))
+            .hover(move |style| style.border_color(lit))
             .child(knob)
     } else {
         let hover = palette.text_muted;

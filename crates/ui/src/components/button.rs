@@ -3,8 +3,8 @@
 //! Every button is glass with a specular line along its top edge and a
 //! faint inner rim. Primary is lit violet with the fixed subtle glow;
 //! Danger is lit red without it. Both keep white text above 4.5:1 on
-//! every stop of their fill. Under the pointer a button brightens (the
-//! glow too), pressed it sinks: the drop shadow goes and the fill darkens.
+//! every stop of their fill. Under the pointer a button brightens, pressed
+//! it darkens.
 //! A disabled button is dimmed and does nothing, whatever handlers the
 //! caller attached: no press or Enter reaches them.
 
@@ -121,25 +121,25 @@ fn inner_rim() -> BoxShadow {
         .inset()
 }
 
-/// The shadows of a lit button at glow `level`: the specular top edge,
-/// the inner rim, the drop shadow unless `pressed`, and the violet glow
-/// if `glows`.
-fn lit_shadows(shared: &Shared, glows: bool, level: f32, pressed: bool) -> Vec<BoxShadow> {
+/// The shadows of a lit button: the specular top edge, the inner rim,
+/// the drop shadow and, if it `glows`, the violet glow at its resting
+/// level.
+fn lit_shadows(shared: &Shared, glows: bool) -> Vec<BoxShadow> {
     let mut shadows = Vec::with_capacity(4);
-    if !pressed {
-        shadows.push(specular_edge(shared));
-    }
+    shadows.push(specular_edge(shared));
     shadows.push(inner_rim());
-    if !pressed {
-        shadows.push(lift(elevation::CONTROL));
-    }
+    shadows.push(lift(elevation::CONTROL));
     if glows {
-        shadows.push(halo(shared, level));
+        shadows.push(halo(shared, glow::REST));
     }
     shadows
 }
 
-/// A lit button: `fill` with white text.
+/// A lit button: `fill` with white text. Under the pointer the fill turns
+/// to its brighter upper stop, pressed to its darker pressed colour. Hover
+/// and pressed change the fill only: a shadow list of their own would cost
+/// two allocations per button on every render, and the Production view
+/// renders with every preview frame.
 fn lit(base: Stateful<Div>, fill: &Lit, shared: &Shared, disabled: bool) -> Stateful<Div> {
     let styled = base
         .bg(linear_gradient(
@@ -149,16 +149,14 @@ fn lit(base: Stateful<Div>, fill: &Lit, shared: &Shared, disabled: bool) -> Stat
         ))
         .border_color(fill.edge)
         .text_color(shared.on_accent)
-        .shadow(lit_shadows(shared, fill.glows, glow::REST, false));
+        .shadow(lit_shadows(shared, fill.glows));
     if disabled {
         return styled;
     }
     let (top, pressed) = (fill.top, fill.pressed);
-    let hovered = lit_shadows(shared, fill.glows, glow::HOVER, false);
-    let held = lit_shadows(shared, fill.glows, glow::ACTIVE, true);
     styled
-        .hover(move |style| style.bg(top).shadow(hovered))
-        .active(move |style| style.bg(pressed).shadow(held))
+        .hover(move |style| style.bg(top))
+        .active(move |style| style.bg(pressed))
 }
 
 /// A clear glass button: raised (Secondary) or bare until hovered (Quiet).
@@ -178,18 +176,12 @@ fn clear(base: Stateful<Div>, palette: &Palette, raised: bool, disabled: bool) -
     if disabled {
         return styled;
     }
-    let (hover, text, well, shade) = (
-        palette.raised_hover,
-        palette.text,
-        palette.well,
-        palette.well_shade,
-    );
-    let sunk = BoxShadow::new(px(0.0), px(1.0), shade)
-        .blur_radius(px(2.0))
-        .inset();
+    let (hover, text, well) = (palette.raised_hover, palette.text, palette.well);
+    // Pressed, the fill turns to the sunken well colour; the shadows stay,
+    // which saves building a second list of them on every render.
     styled
         .hover(move |style| style.bg(hover).text_color(text))
-        .active(move |style| style.bg(well).shadow(vec![sunk]))
+        .active(move |style| style.bg(well))
 }
 
 /// Whether `event` is the unmodified Enter or Space that GPUI turns into
