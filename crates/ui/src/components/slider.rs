@@ -180,6 +180,9 @@ fn band(
             .inset()]);
     div()
         .id(ElementId::from((id.clone(), usize::MAX - 1)))
+        // Headless tests find the band by the slider's id; GPUI records
+        // the selector only in debug builds with its test support.
+        .debug_selector(|| id.to_string())
         .relative()
         .flex_1()
         .h(px(BAND))

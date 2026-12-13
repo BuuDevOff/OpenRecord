@@ -9,9 +9,11 @@
 //!
 //! The render counters of `openrecord_ui::probe` say which views each
 //! scenario rendered. A counting global allocator gives the allocations
-//! of each render (through the probe) and of each whole frame. The test
-//! prints the table recorded in `docs/benchmarks.md` ("UI rendering");
-//! it checks that each scenario did what it says, never the numbers.
+//! of each render (through the probe) and of each whole frame; the frame
+//! callbacks delivered say how long animations kept asking for frames.
+//! The test prints the table recorded in `docs/benchmarks.md` ("UI
+//! rendering"); it checks that each scenario did what it says, never the
+//! numbers.
 //!
 //! `cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`
 
@@ -29,7 +31,7 @@ use gpui::{
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_ui::probe::{self, Allocations, Snapshot, View};
-use openrecord_ui::{Shell, Tab, ThemeSettings, UiServices};
+use openrecord_ui::{Percent, Shell, Tab, ThemeSettings, UiServices};
 
 struct CountingAllocator;
 
@@ -167,13 +169,17 @@ impl ProgramPreview for FakePreview {
 /// Let `count` display frames go by: the fake clock moves one frame, the
 /// tasks due by then run, then the frame callbacks run (animations ask
 /// for their next step there) and the window redraws if anything changed.
-fn frames(cx: &mut VisualTestContext, count: u32) {
+/// Returns how many frame callbacks ran: one per view that asked for the
+/// next frame, as a running animation does.
+fn frames(cx: &mut VisualTestContext, count: u32) -> usize {
+    let mut callbacks = 0;
     for _ in 0..count {
         cx.executor().advance_clock(FRAME);
         cx.run_until_parked();
-        cx.update(Window::simulate_next_frame);
+        callbacks += cx.update(Window::simulate_next_frame);
         cx.run_until_parked();
     }
+    callbacks
 }
 
 /// What `act` made the views render.
@@ -181,6 +187,21 @@ fn measure(cx: &mut VisualTestContext, act: impl FnOnce(&mut VisualTestContext))
     let start = Snapshot::now();
     act(cx);
     Snapshot::now().since(&start)
+}
+
+/// Every allocation `act` made on this thread, which is every allocation
+/// of the UI (see [`this_thread`]).
+fn allocations(
+    cx: &mut VisualTestContext,
+    act: impl FnOnce(&mut VisualTestContext),
+) -> Allocations {
+    let start = this_thread();
+    act(cx);
+    let end = this_thread();
+    Allocations {
+        count: end.count - start.count,
+        bytes: end.bytes - start.bytes,
+    }
 }
 
 /// `count` as an `f32`, for the few small counts of the layout maths.
@@ -260,17 +281,46 @@ fn percentile<T: Copy>(sorted: &[T], percent: usize) -> T {
     sorted[rank - 1]
 }
 
-/// The five scenarios, in order, as rows of the render table. Each one
-/// checks that it did what it says.
+/// What the Appearance page of Settings costs: the slider by keyboard and
+/// by pointer, renders of the page, and the animation frames asked for.
+#[derive(Default)]
+struct AppearanceCosts {
+    /// Every allocation of one slider key step and the second after it.
+    key_step: Allocations,
+    /// Frame callbacks during that second.
+    key_step_callbacks: usize,
+    /// Frame callbacks in the second after that, the springs settled.
+    settled_callbacks: usize,
+    /// Frame callbacks in the second after a key step with reduce motion.
+    reduced_callbacks: usize,
+    /// Renders of [`PAGE_RENDERS`] redraws of the page, with their
+    /// allocations.
+    page: Snapshot,
+    /// Renders during [`DRAG_STEPS`] steps of a pointer drag.
+    drag: Snapshot,
+    /// Frame callbacks during the drag and the second after it.
+    drag_callbacks: usize,
+}
+
+/// Redraws of the Appearance page measured for its allocations.
+const PAGE_RENDERS: u64 = 50;
+/// Pointer moves of the slider drag, one frame apart.
+const DRAG_STEPS: u16 = 20;
+
+/// The six scenarios, in order, as rows of the render table, and what
+/// the Appearance page costs. Each one checks that it did what it says.
 fn scenarios(
     cx: &mut VisualTestContext,
     shell: &Entity<Shell>,
     preview: &FakePreview,
-) -> Vec<String> {
+) -> (Vec<String>, AppearanceCosts) {
     let mut table = Vec::new();
+    let mut appearance = AppearanceCosts::default();
 
     // (a) Nothing happens for 2 s; the preview is stopped.
-    let idle = measure(cx, |cx| frames(cx, 120));
+    let idle = measure(cx, |cx| {
+        frames(cx, 120);
+    });
     table.push(renders("(a) 2 s idle, preview stopped", &idle));
 
     // (b) The preview runs; one new frame arrives.
@@ -314,20 +364,116 @@ fn scenarios(
     frames(cx, 60);
     cx.simulate_keystrokes("tab tab tab");
     frames(cx, 60);
-    let opacity =
-        |cx: &VisualTestContext| shell.read_with(cx, |shell, _| shell.settings().window_opacity);
-    let before = opacity(cx);
-    let step = measure(cx, |cx| {
-        cx.simulate_keystrokes("right");
-        frames(cx, 60);
+    let before = opacity(cx, shell);
+    let mut step = Snapshot::default();
+    appearance.key_step = allocations(cx, |cx| {
+        step = measure(cx, |cx| {
+            cx.simulate_keystrokes("right");
+            appearance.key_step_callbacks = frames(cx, 60);
+        });
     });
     assert_eq!(
-        opacity(cx),
+        opacity(cx, shell),
         before.stepped(1),
         "the Right key moved the opacity slider one step"
     );
     table.push(renders("(e) one slider key step (+1 s)", &step));
-    table
+    appearance.settled_callbacks = frames(cx, 60);
+    appearance_page(cx, shell, &mut appearance);
+
+    // (f) A pointer drag of the opacity slider, one frame per move.
+    appearance.drag = drag_opacity(cx, shell, &mut appearance.drag_callbacks);
+    table.push(renders(
+        "(f) 20 slider drag steps, one frame apart",
+        &appearance.drag,
+    ));
+    (table, appearance)
+}
+
+/// The window opacity the shell holds.
+fn opacity(cx: &VisualTestContext, shell: &Entity<Shell>) -> Percent {
+    shell.read_with(cx, |shell, _| shell.settings().window_opacity)
+}
+
+/// The Appearance page redrawn with nothing changed, then one key step
+/// of the focused opacity slider with reduce motion.
+fn appearance_page(
+    cx: &mut VisualTestContext,
+    shell: &Entity<Shell>,
+    appearance: &mut AppearanceCosts,
+) {
+    appearance.page = measure(cx, |cx| {
+        for _ in 0..PAGE_RENDERS {
+            shell.update(cx, |_, cx| cx.notify());
+        }
+    });
+    assert_eq!(
+        appearance.page.renders(View::SettingsView),
+        PAGE_RENDERS,
+        "every redraw of the shell drew the Appearance page"
+    );
+
+    // The same key step with reduce motion: the thumb jumps.
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    frames(cx, 60);
+    let before = opacity(cx, shell);
+    cx.simulate_keystrokes("right");
+    appearance.reduced_callbacks = frames(cx, 60);
+    assert_eq!(
+        opacity(cx, shell),
+        before.stepped(1),
+        "the step with reduce motion"
+    );
+    cx.update(|_, cx| cx.set_reduce_motion(false));
+    frames(cx, 60);
+}
+
+/// Drag the opacity slider down [`DRAG_STEPS`] percents, one frame per
+/// move, and count the renders of the moves. The frame callbacks of the
+/// drag and of the second after it are added to `callbacks`.
+fn drag_opacity(
+    cx: &mut VisualTestContext,
+    shell: &Entity<Shell>,
+    callbacks: &mut usize,
+) -> Snapshot {
+    let band = cx
+        .debug_bounds("opacity")
+        .expect("the opacity slider is on screen");
+    // The rail is inset by half the 18 px thumb at each end of the band.
+    let half_thumb = 9.0;
+    let rail = f32::from(band.size.width) - 2.0 * half_thumb;
+    let at = |percent: f32| {
+        point(
+            band.origin.x + px(half_thumb + rail * percent / 100.0),
+            band.center().y,
+        )
+    };
+    let start = opacity(cx, shell).get();
+    let left = gpui::MouseButton::Left;
+    cx.simulate_mouse_down(at(f32::from(start)), left, Modifiers::none());
+    // The first move, one percent up, starts the drag.
+    cx.simulate_mouse_move(at(f32::from(start) + 1.0), left, Modifiers::none());
+    frames(cx, 60);
+    let end = f32::from(start) + 1.0 - f32::from(DRAG_STEPS);
+    let drag = measure(cx, |cx| {
+        for step in 1..=DRAG_STEPS {
+            let percent = f32::from(start) + 1.0 - f32::from(step);
+            cx.simulate_mouse_move(at(percent), left, Modifiers::none());
+            *callbacks += frames(cx, 1);
+        }
+    });
+    cx.simulate_mouse_up(at(end), left, Modifiers::none());
+    *callbacks += frames(cx, 60);
+    let expected = u8::try_from(DRAG_STEPS)
+        .ok()
+        .and_then(|steps| (start + 1).checked_sub(steps))
+        .expect("the drag stays above 0 %");
+    assert_eq!(
+        opacity(cx, shell),
+        Percent::new(expected),
+        "the drag left the opacity under the pointer"
+    );
+    drag
 }
 
 /// What drawing the Production tab costs, frame by frame.
@@ -383,7 +529,7 @@ fn frame_costs(cx: &mut VisualTestContext, shell: &Entity<Shell>) -> FrameCosts 
     costs
 }
 
-fn print(table: &[String], costs: &FrameCosts) {
+fn print(table: &[String], appearance: &AppearanceCosts, costs: &FrameCosts) {
     let build = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -425,6 +571,41 @@ fn print(table: &[String], costs: &FrameCosts) {
         ms(percentile(&costs.times, 50)),
         ms(percentile(&costs.times, 95))
     );
+    let page = appearance.page.allocations(View::SettingsView);
+    let measured = appearance.page.measured(View::SettingsView);
+    println!(
+        "Appearance page: SettingsView render() {} allocations, {} bytes per render \
+         (mean of {PAGE_RENDERS})",
+        per(page.count, measured),
+        per(page.bytes, measured)
+    );
+    println!(
+        "  one slider key step (+1 s), whole window: {} allocations, {} bytes; \
+         {} frame callbacks",
+        appearance.key_step.count, appearance.key_step.bytes, appearance.key_step_callbacks
+    );
+    println!(
+        "  frame callbacks in the next 1 s (springs settled): {}; \
+         in 1 s after a key step with reduce motion: {}",
+        appearance.settled_callbacks, appearance.reduced_callbacks
+    );
+    let steps = u64::from(DRAG_STEPS);
+    let per_step = View::ALL
+        .iter()
+        .map(|view| {
+            format!(
+                "{} {}",
+                view.name(),
+                per(appearance.drag.renders(*view), steps)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    println!("  slider drag, renders per step: {per_step}");
+    println!(
+        "  frame callbacks during the drag and 1 s after: {}",
+        appearance.drag_callbacks
+    );
 }
 
 #[test]
@@ -450,8 +631,8 @@ fn ui_render_cost_baseline() {
     // Let the opening animations end.
     frames(&mut cx, 60);
 
-    let table = scenarios(&mut cx, &shell, &preview);
+    let (table, appearance) = scenarios(&mut cx, &shell, &preview);
     let costs = frame_costs(&mut cx, &shell);
-    print(&table, &costs);
+    print(&table, &appearance, &costs);
     app.quit();
 }

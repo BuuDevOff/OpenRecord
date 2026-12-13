@@ -166,6 +166,38 @@ How to read it:
   asks for a second one), 8 times in all (its `until settled:` line)
   until the in-memory services have all answered, then once per change.
 
+### Appearance page and slider, before the redesigned controls
+
+The same test, extended on 2026-12-13 with a scenario (f) and the
+Appearance lines below, run twice on the controls of the WP1 tree (the
+slider, switch and segmented control of 11.3a); both runs printed the
+same counts. The slider's band now carries a GPUI debug selector so the
+test can find it; GPUI records selectors only in debug builds with its
+test support, where each costs two allocations per render (8 per
+Appearance render for the four sliders), in this table and every later
+one alike.
+
+```text
+(f) 20 slider drag steps, one frame apart                39              0              0              0             39             39
+Appearance page: SettingsView render() 348.0 allocations, 103288.0 bytes per render (mean of 50)
+  one slider key step (+1 s), whole window: 10356 allocations, 2106982 bytes; 16 frame callbacks
+  frame callbacks in the next 1 s (springs settled): 0; in 1 s after a key step with reduce motion: 0
+  slider drag, renders per step: Shell 2.0, ProductionView 0.0, ScenesRail 0.0, PreviewStage 0.0, SettingsView 2.0, RecoveryView 2.0
+  frame callbacks during the drag and 1 s after: 96
+```
+
+- "Appearance page" is the body of `SettingsView::render` on the
+  Appearance page, redrawn 50 times with nothing changed.
+- The key step counts every allocation of the whole window from the
+  Right key on the focused opacity slider to 1 s later; the two springs
+  of the slider (fill and thumb) asked for 16 frames in all.
+- (f) presses the opacity slider's thumb, moves the pointer one percent
+  to start the drag, then 20 more moves one percent apart, a frame
+  between moves. Each move changes the setting (one render) and starts
+  the glide (one more render on the next frame). `RecoveryView` renders
+  with the shell because it is an uncached child view; the Production
+  views are not on screen.
+
 ## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
 
 Whole-pipeline measurement, not a scenario result: it records whatever
