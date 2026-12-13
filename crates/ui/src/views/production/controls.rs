@@ -134,7 +134,14 @@ impl RecordControl {
             (Some(RecordAction::Stop), _) => busy("Stopping…", RECORD_STOPPING),
             (None, None) => disabled(RECORD_CHECKING.into()),
             (None, Some(RecorderStatus::Unavailable { reason })) => disabled(reason.clone().into()),
-            (None, Some(RecorderStatus::Ready { setup, last, problem })) => Self {
+            (
+                None,
+                Some(RecorderStatus::Ready {
+                    setup,
+                    last,
+                    problem,
+                }),
+            ) => Self {
                 label: "Record".into(),
                 name: "Record",
                 action: Some(RecordAction::Start),
@@ -427,7 +434,10 @@ mod tests {
         assert_eq!(saved.idle.as_deref(), Some("Saved Clip.mp4"));
 
         let failed = RecordControl::from_status(
-            Some(&ready(Some("Clip.mp4"), Some("Could not start recording: No display."))),
+            Some(&ready(
+                Some("Clip.mp4"),
+                Some("Could not start recording: No display."),
+            )),
             None,
         );
         assert_eq!(

@@ -23,9 +23,9 @@ mod windows;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use openrecord_application::ports::recorder::{LocalTime, RecordingFolder, RecordingLauncher};
 #[cfg(not(windows))]
 use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
+use openrecord_application::ports::recorder::{LocalTime, RecordingFolder, RecordingLauncher};
 
 /// Why there is nowhere to record to.
 pub const NO_FOLDER: &str = "This system names no Videos folder.";
@@ -149,7 +149,9 @@ mod tests {
         std::fs::create_dir_all(&scratch.0).unwrap();
         let blocker = scratch.0.join("Open Record");
         std::fs::write(&blocker, b"not a folder").unwrap();
-        let error = RecordingsFolder::new(Some(blocker)).directory().unwrap_err();
+        let error = RecordingsFolder::new(Some(blocker))
+            .directory()
+            .unwrap_err();
         assert!(error == FOLDER_FAILED || error == FOLDER_DENIED, "{error}");
         assert!(!error.contains("openrecord-"), "{error}");
     }

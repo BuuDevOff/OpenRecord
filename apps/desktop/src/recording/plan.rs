@@ -204,7 +204,11 @@ pub fn lost_frames(report: &RecordingReport) -> u64 {
 /// What the stopped recording `report` left in `path`, `on_disk` bytes
 /// long when the muxer could not say.
 #[must_use]
-pub fn recorded_file(path: PathBuf, report: &RecordingReport, on_disk: Option<u64>) -> RecordedFile {
+pub fn recorded_file(
+    path: PathBuf,
+    report: &RecordingReport,
+    on_disk: Option<u64>,
+) -> RecordedFile {
     let summary = match &report.mux.exit {
         MuxLoopExit::Finished(summary) => Some(*summary),
         MuxLoopExit::Cancelled(summary) => *summary,

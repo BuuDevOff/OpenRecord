@@ -30,7 +30,9 @@ use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::SystemMediaClock;
 use openrecord_muxing::Muxer;
 use openrecord_nvenc::NvencBackend;
-use openrecord_recovery::{create_durable_file, create_journal_file, journal_path_for, JournalHeader};
+use openrecord_recovery::{
+    create_durable_file, create_journal_file, journal_path_for, JournalHeader,
+};
 use tracing::{info, warn};
 
 use super::plan::{
@@ -145,7 +147,11 @@ impl Drop for Created {
 }
 
 /// Create the recording and its journal next to it.
-fn create_output(path: &Path, session: u64, created: &mut Created) -> Result<RecordingOutput, LaunchError> {
+fn create_output(
+    path: &Path,
+    session: u64,
+    created: &mut Created,
+) -> Result<RecordingOutput, LaunchError> {
     let file = create_durable_file(path).map_err(|error| create_failure(&error))?;
     created.0.push(path.to_owned());
     let media = path

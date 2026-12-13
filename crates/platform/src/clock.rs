@@ -120,6 +120,9 @@ mod tests {
         assert!(now.year >= 2024, "{now:?}");
         assert!((1..=12).contains(&now.month), "{now:?}");
         assert!((1..=31).contains(&now.day), "{now:?}");
-        assert!(now.hour < 24 && now.minute < 60 && now.second < 60, "{now:?}");
+        assert!(
+            now.hour < 24 && now.minute < 60 && now.second < 60,
+            "{now:?}"
+        );
     }
 }

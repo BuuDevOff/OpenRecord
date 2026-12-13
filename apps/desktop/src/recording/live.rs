@@ -44,10 +44,9 @@ fn record(choice: EncoderChoice, name: &str) {
         .with_env_filter("info,openrecord=debug")
         .with_test_writer()
         .try_init();
-    let scratch = Scratch(std::env::temp_dir().join(format!(
-        "openrecord-live-{name}-{}",
-        std::process::id()
-    )));
+    let scratch = Scratch(
+        std::env::temp_dir().join(format!("openrecord-live-{name}-{}", std::process::id())),
+    );
     let _ = std::fs::remove_dir_all(&scratch.0);
     // The folder does not exist yet: the first start creates it.
     let folder = scratch.0.join("Open Record");
@@ -102,7 +101,11 @@ fn record(choice: EncoderChoice, name: &str) {
     assert!(file.complete, "{file:?}");
     assert!(matches!(
         recorder.status(),
-        RecorderStatus::Ready { last: Some(_), problem: None, .. }
+        RecorderStatus::Ready {
+            last: Some(_),
+            problem: None,
+            ..
+        }
     ));
     assert!(file.frames > 0, "no frame was recorded");
     assert_eq!(file.dropped, 0, "frames were lost");
@@ -126,7 +129,9 @@ fn record(choice: EncoderChoice, name: &str) {
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     assert!(named.starts_with("Open Record "), "{named}");
     assert_eq!(
-        file.path.extension().and_then(|extension| extension.to_str()),
+        file.path
+            .extension()
+            .and_then(|extension| extension.to_str()),
         Some("mp4")
     );
 }

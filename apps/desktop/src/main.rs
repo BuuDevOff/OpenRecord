@@ -113,8 +113,7 @@ fn main() {
 /// empty. The folder is created when a recording starts.
 fn recordings_folder() -> RecordingsFolder {
     if cfg!(debug_assertions) {
-        if let Some(dir) = std::env::var_os(RECORDINGS_DIR_VARIABLE).filter(|dir| !dir.is_empty())
-        {
+        if let Some(dir) = std::env::var_os(RECORDINGS_DIR_VARIABLE).filter(|dir| !dir.is_empty()) {
             warn!("{RECORDINGS_DIR_VARIABLE} is set: recordings go to the folder it names");
             return RecordingsFolder::new(Some(PathBuf::from(dir)));
         }
