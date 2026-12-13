@@ -43,8 +43,8 @@ use openrecord_application::ports::capture::{
 use openrecord_application::ports::compositor::CanvasFormat;
 use openrecord_application::ports::encoding::{
     AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncodedPacket, EncoderError,
-    EncodingPort, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec, VideoEncoder,
-    VideoEncoderConfig,
+    EncodingPort, GopConfig, LatencyMode, PacketFraming, QualityPreset, RateControlMode,
+    VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
@@ -237,6 +237,7 @@ impl PcmEncoder {
         let pts = Timestamp::new(at, RATE);
         self.ready.push(EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::from(samples),
             pts,
             dts: pts,

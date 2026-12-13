@@ -283,6 +283,7 @@ mod tests {
 
     use super::*;
     use crate::cancellation::cancellation_pair;
+    use crate::ports::encoding::PacketFraming;
 
     /// Records what it is asked to write. Each packet is a 10-byte
     /// fragment; finishing adds a 5-byte tail. Syncs go to `ops`.
@@ -366,6 +367,7 @@ mod tests {
     fn packet(ticks: i64) -> EncodedPacket {
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::new(),
             pts: Timestamp::new(ticks, 30),
             dts: Timestamp::new(ticks, 30),

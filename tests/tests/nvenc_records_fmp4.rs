@@ -13,7 +13,7 @@
 use std::time::Duration;
 
 use bytes::Bytes;
-use openrecord_application::ports::encoding::{EncodedPacket, VideoCodec};
+use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 use openrecord_application::ports::muxing::{ContainerWriter, VideoTrackConfig};
 use openrecord_media_core::{ColorSpace, FrameRate};
 use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer};
@@ -138,6 +138,7 @@ fn mux(codec: VideoCodec, record: Vec<u8>, keyframe: &[&[u8]], other: &[&[u8]]) 
                 0,
                 &EncodedPacket {
                     video_codec: Some(codec),
+                    framing: PacketFraming::AnnexB,
                     data: annex_b(units),
                     pts,
                     dts: pts,

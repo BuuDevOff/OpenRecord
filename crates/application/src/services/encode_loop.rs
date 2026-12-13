@@ -436,6 +436,7 @@ mod tests {
 
     use super::*;
     use crate::cancellation::cancellation_pair;
+    use crate::ports::encoding::PacketFraming;
 
     /// Scripted session: inputs are frame indices; each accepted input
     /// yields one packet and flush yields one trailer packet.
@@ -455,6 +456,7 @@ mod tests {
     fn packet(ticks: i64) -> EncodedPacket {
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::new(),
             pts: Timestamp::new(ticks, 60),
             dts: Timestamp::new(ticks, 60),

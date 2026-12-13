@@ -856,6 +856,7 @@ mod tests {
     use super::*;
     use crate::fmp4::tests::packet;
     use crate::scan::scan_fragmented_mp4;
+    use openrecord_application::ports::encoding::PacketFraming;
 
     const AV1C: [u8; 4] = [0x81, 0x00, 0x0C, 0x00];
     const ASC: [u8; 2] = [0x11, 0x90];
@@ -899,6 +900,7 @@ mod tests {
         let at = Timestamp::new(start - priming + 1024 * k, 48_000);
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::from(vec![
                 tag,
                 u8::try_from(k.rem_euclid(256)).unwrap(),
@@ -1202,6 +1204,7 @@ mod tests {
                 let at = Timestamp::new(index * 1600 + k * 800, 48_000);
                 let packet = EncodedPacket {
                     video_codec: None,
+                    framing: PacketFraming::Raw,
                     data: Bytes::from_static(&[1, 2]),
                     pts: at,
                     dts: at,

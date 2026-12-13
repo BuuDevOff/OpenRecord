@@ -734,6 +734,7 @@ mod tests {
     use openrecord_media_core::Timestamp;
 
     use super::*;
+    use crate::ports::encoding::PacketFraming;
 
     #[derive(Default)]
     struct CountingInterrupt(AtomicUsize);
@@ -973,6 +974,7 @@ mod tests {
     fn packets_know_their_track() {
         let packet = EncodedPacket {
             video_codec: Some(VideoCodec::H264),
+            framing: PacketFraming::AnnexB,
             data: Bytes::from_static(&[0, 0, 0, 1, 0x65]),
             pts: Timestamp::new(0, 1_000),
             dts: Timestamp::new(0, 1_000),

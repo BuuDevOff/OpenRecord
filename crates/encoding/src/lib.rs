@@ -27,8 +27,8 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, BackendKind,
-    EncodedPacket, EncoderError, EncodingPort, RateControlModeKind, VideoCodec, VideoEncoder,
-    VideoEncoderConfig,
+    EncodedPacket, EncoderError, EncodingPort, PacketFraming, RateControlModeKind, VideoCodec,
+    VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_application::ApplicationError;
 use openrecord_media_core::{AudioFrame, PixelFormat, Timestamp, VideoFrame};
@@ -42,6 +42,16 @@ pub use software_av1::{Rav1eBackend, Rav1eVideoEncoder, RAV1E_BACKEND_ID};
 /// endian, so tests can check that packets map back to their frames.
 fn synthetic_payload(pts: Timestamp) -> Bytes {
     Bytes::copy_from_slice(&pts.ticks.to_le_bytes())
+}
+
+/// The framing a real encoder of `codec` hands out: start codes for H.264
+/// and HEVC, OBUs for AV1, nothing of its own for VP8 and VP9.
+fn framing_of(codec: VideoCodec) -> PacketFraming {
+    match codec {
+        VideoCodec::H264 | VideoCodec::Hevc => PacketFraming::AnnexB,
+        VideoCodec::Av1 => PacketFraming::Obu,
+        VideoCodec::Vp8 | VideoCodec::Vp9 => PacketFraming::Raw,
+    }
 }
 
 /// Shared counters used by the Null fixture to prove that the trait
@@ -124,6 +134,7 @@ impl VideoEncoder for NullVideoEncoder {
         let pts = frame.pts();
         self.pending.push(EncodedPacket {
             video_codec: Some(self.config.codec),
+            framing: framing_of(self.config.codec),
             data: synthetic_payload(pts),
             pts,
             dts: pts,
@@ -182,6 +193,7 @@ impl AudioEncoder for NullAudioEncoder {
         }
         self.pending.push(EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: synthetic_payload(frame.pts),
             pts: frame.pts,
             dts: frame.pts,

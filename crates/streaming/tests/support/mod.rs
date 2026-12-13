@@ -13,7 +13,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use openrecord_application::ports::destinations::Secret;
-use openrecord_application::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
+use openrecord_application::ports::encoding::{
+    AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
+};
 use openrecord_application::ports::streaming::{
     AudioTrackInfo, NalFraming, StreamLayout, StreamPacket, VideoTrackInfo,
 };
@@ -149,6 +151,7 @@ pub fn obu(kind: u8, payload: &[u8]) -> Vec<u8> {
 pub fn av1(dts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamPacket {
     StreamPacket::video(EncodedPacket {
         video_codec: Some(VideoCodec::Av1),
+        framing: PacketFraming::Obu,
         data: Bytes::from(data),
         pts: millis(dts_ms),
         dts: millis(dts_ms),
@@ -183,6 +186,7 @@ pub fn expected_avc_body(keyframe: bool, composition_ms: i32, size: usize, fill:
 pub fn video(dts_ms: i64, pts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamPacket {
     StreamPacket::video(EncodedPacket {
         video_codec: Some(VideoCodec::H264),
+        framing: PacketFraming::AnnexB,
         data: Bytes::from(data),
         pts: millis(pts_ms),
         dts: millis(dts_ms),
@@ -193,6 +197,7 @@ pub fn video(dts_ms: i64, pts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamP
 pub fn hevc(dts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamPacket {
     StreamPacket::video(EncodedPacket {
         video_codec: Some(VideoCodec::Hevc),
+        framing: PacketFraming::AnnexB,
         data: Bytes::from(data),
         pts: millis(dts_ms),
         dts: millis(dts_ms),
@@ -205,6 +210,7 @@ pub fn audio(track: u8, ms: i64, data: Vec<u8>) -> StreamPacket {
         track,
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::from(data),
             pts: millis(ms),
             dts: millis(ms),

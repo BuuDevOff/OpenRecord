@@ -115,6 +115,7 @@ mod tests {
 
     use super::*;
     use crate::cancellation::cancellation_pair;
+    use crate::ports::encoding::PacketFraming;
     use crate::ports::muxing::{Checkpoint, MuxError, MuxSummary};
     use crate::ports::recovery::RecoveryJournal;
     use crate::services::mux_loop::SyncPolicy;
@@ -194,6 +195,7 @@ mod tests {
     fn packet(ticks: i64) -> EncodedPacket {
         EncodedPacket {
             video_codec: None,
+            framing: PacketFraming::Raw,
             data: Bytes::new(),
             pts: Timestamp::new(ticks, 30),
             dts: Timestamp::new(ticks, 30),

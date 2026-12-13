@@ -421,7 +421,7 @@ mod tests {
     use crate::errors::ApplicationError;
     use crate::ports::capture::{CaptureSourceId, CapturedAudioFrame};
     use crate::ports::encoding::{
-        AudioEncoder, BackendDescriptor, VideoEncoder, VideoEncoderConfig,
+        AudioEncoder, BackendDescriptor, PacketFraming, VideoEncoder, VideoEncoderConfig,
     };
 
     /// One packet per frame, stamped with the frame's time; counts opens.
@@ -435,6 +435,7 @@ mod tests {
         fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError> {
             self.pending.push(EncodedPacket {
                 video_codec: None,
+                framing: PacketFraming::Raw,
                 data: Bytes::from_static(&[1, 2, 3]),
                 pts: frame.pts,
                 dts: frame.pts,

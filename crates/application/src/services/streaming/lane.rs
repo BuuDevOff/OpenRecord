@@ -276,12 +276,13 @@ mod tests {
 
     use super::super::queue::CongestionPolicy;
     use super::*;
-    use crate::ports::encoding::{EncodedPacket, VideoCodec};
+    use crate::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
     use crate::ports::streaming::StreamFailure;
 
     fn key(ms: i64) -> StreamPacket {
         StreamPacket::video(EncodedPacket {
             video_codec: Some(VideoCodec::H264),
+            framing: PacketFraming::AnnexB,
             data: Bytes::from_static(&[0; 50]),
             pts: Timestamp::new(ms, 1_000),
             dts: Timestamp::new(ms, 1_000),

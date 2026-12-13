@@ -625,6 +625,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::av1::tests::{obu, TD};
+    use openrecord_application::ports::encoding::PacketFraming;
 
     const AV1C: [u8; 4] = [0x81, 0x00, 0x0C, 0x00];
 
@@ -648,6 +649,7 @@ pub(crate) mod tests {
         data.extend(obu(6, &[u8::try_from(index).unwrap(); 5]));
         EncodedPacket {
             video_codec: Some(VideoCodec::Av1),
+            framing: PacketFraming::Obu,
             data: Bytes::from(data),
             pts: FrameRate::FPS_30.pts(index),
             dts: FrameRate::FPS_30.pts(index),
@@ -996,6 +998,7 @@ pub(crate) mod tests {
         stored.extend_from_slice(&slice);
         let packet = EncodedPacket {
             video_codec: Some(codec),
+            framing: PacketFraming::AnnexB,
             data: annex_b(&units),
             pts: FrameRate::FPS_30.pts(display),
             dts: FrameRate::FPS_30.pts(decode),

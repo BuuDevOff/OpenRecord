@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use openrecord_application::ports::encoding::{
-    BackendId, EncodedPacket, EncoderError, VideoEncoder, VideoEncoderConfig,
+    BackendId, EncodedPacket, EncoderError, PacketFraming, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_gpu::d3d11::{
     copy_texture, ContextGuard, D3d11Device, PooledTexture, TexturePool, TexturePoolConfig, BACKEND,
@@ -559,6 +559,7 @@ impl NvencEncoder {
         })?;
         Ok(Some(EncodedPacket {
             video_codec: Some(self.settings.codec.video_codec()),
+            framing: PacketFraming::AnnexB,
             data,
             pts,
             dts,
