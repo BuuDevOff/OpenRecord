@@ -125,6 +125,11 @@ pub struct PreviewStats {
     /// Bytes between the rows of the last staging texture read: at least
     /// `width * 4`, often more, as the driver aligns rows.
     pub row_pitch: usize,
+    /// How long the last read took to map its frame, waiting for the GPU
+    /// included.
+    pub last_map: Duration,
+    /// How long the last read took to copy the mapped rows out.
+    pub last_copy: Duration,
 }
 
 /// One staging texture of the ring.
@@ -416,8 +421,11 @@ impl PreviewEngine {
                 std::thread::sleep(Duration::from_micros(200));
             }
         };
+        let mapped_at = Instant::now();
         let copied = mapped.copy_rows(ticket.width, ticket.height, out);
         self.stats.row_pitch = mapped.row_pitch;
+        self.stats.last_map = mapped_at - started;
+        self.stats.last_copy = mapped_at.elapsed();
         drop(mapped);
         copied?;
         targets.staging[ticket.slot].holds = None;
