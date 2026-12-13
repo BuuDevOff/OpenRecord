@@ -4,27 +4,40 @@
 //! missing; the status line shows that reason when the pointer is over the
 //! control. Everything here is pure so each case is unit-tested.
 
+use std::path::Path;
+use std::time::Duration;
+
 use gpui::SharedString;
+use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 
 use super::actions::{shortcut_label, CHAT_KEYS, PERFORMANCE_KEYS};
 use crate::components::ButtonKind;
 
-/// Whether the stream and recording pipeline is wired to the app. It is
-/// not on this branch; it flips when the streaming service lands
-/// (TASK.md section 9), and the Go Live rules below already cover both
-/// cases.
+/// Whether the stream pipeline is wired to the app. It is not on this
+/// branch; it flips when the streaming service lands (TASK.md section 9),
+/// and the Go Live rules below already cover both cases. Record follows
+/// the recorder's own status (ADR-0027).
 pub const PIPELINE_WIRED: bool = false;
 
-/// What the status line shows when nothing is hovered.
+/// What the status line shows when nothing is hovered and the recorder
+/// has nothing to say.
 pub const IDLE_STATUS: &str = "Live, recording, replay, screenshots: not available yet.";
 
 /// Why Go Live is unavailable before the pipeline is wired.
 pub const GO_LIVE_UNWIRED: &str = "Streaming is not available yet.";
 /// Why Go Live is unavailable with every channel switched off.
 pub const GO_LIVE_NO_CHANNEL: &str = "Turn on a channel first.";
-/// Why Record is unavailable.
-pub const RECORD_UNWIRED: &str = "Recording is not available yet.";
+/// Why Record waits, before the recorder's first status.
+pub const RECORD_CHECKING: &str = "Checking the recorder…";
+/// What Record does when pressed.
+const RECORD_START: &str = "Start recording.";
+/// What Record does while a recording runs.
+const RECORD_STOP: &str = "Stop recording.";
+/// While a recording starts.
+const RECORD_STARTING: &str = "Starting the recording…";
+/// While a recording stops.
+const RECORD_STOPPING: &str = "Stopping the recording…";
 /// Why Replay is unavailable.
 pub const REPLAY_UNWIRED: &str = "Replay is not available yet.";
 /// Why Screenshot is unavailable.
@@ -69,12 +82,122 @@ pub fn go_live(wired: bool, channels_on: usize) -> Availability {
     }
 }
 
-/// Record.
-pub fn record(wired: bool) -> Availability {
-    if wired {
-        Availability::ready()
+/// What pressing Record does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordAction {
+    /// Start a recording.
+    Start,
+    /// Stop it.
+    Stop,
+}
+
+/// The Record control, derived from the recorder's status (ADR-0027).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordControl {
+    /// Button label: "Record", "Stop" and the time recorded while a
+    /// recording runs, or what is in progress.
+    pub label: SharedString,
+    /// Accessible name.
+    pub name: &'static str,
+    /// What a press does; `None` when the control is disabled.
+    pub action: Option<RecordAction>,
+    /// Why it is disabled, or what it is doing.
+    pub reason: Option<SharedString>,
+    /// What the status line says while nothing is hovered: what a
+    /// recording captures, the file being or last written, or why the
+    /// last start or stop failed. `None` leaves the line to the others.
+    pub idle: Option<SharedString>,
+}
+
+impl RecordControl {
+    /// The control for `status` (`None` until the first status arrives)
+    /// while `pending` is in flight.
+    pub fn from_status(status: Option<&RecorderStatus>, pending: Option<RecordAction>) -> Self {
+        let busy = |label: &'static str, reason: &'static str| Self {
+            label: label.into(),
+            name: "Record",
+            action: None,
+            reason: Some(reason.into()),
+            idle: Some(reason.into()),
+        };
+        let disabled = |reason: SharedString| Self {
+            label: "Record".into(),
+            name: "Record",
+            action: None,
+            reason: Some(reason),
+            idle: None,
+        };
+        match (pending, status) {
+            (Some(RecordAction::Start), _) | (None, Some(RecorderStatus::Starting)) => {
+                busy("Starting…", RECORD_STARTING)
+            }
+            (Some(RecordAction::Stop), _) => busy("Stopping…", RECORD_STOPPING),
+            (None, None) => disabled(RECORD_CHECKING.into()),
+            (None, Some(RecorderStatus::Unavailable { reason })) => disabled(reason.clone().into()),
+            (
+                None,
+                Some(RecorderStatus::Ready {
+                    setup,
+                    last,
+                    problem,
+                }),
+            ) => Self {
+                label: "Record".into(),
+                name: "Record",
+                action: Some(RecordAction::Start),
+                reason: None,
+                idle: Some(match (problem, last) {
+                    (Some(problem), _) => problem.clone().into(),
+                    (None, Some(last)) => format!("Saved {}", file_name(&last.path)).into(),
+                    (None, None) => setup.clone().into(),
+                }),
+            },
+            (None, Some(RecorderStatus::Recording { path, recorded })) => Self {
+                label: format!("Stop · {}", elapsed(*recorded)).into(),
+                name: "Stop recording",
+                action: Some(RecordAction::Stop),
+                reason: None,
+                idle: Some(format!("Recording to {}", file_name(path)).into()),
+            },
+            (None, Some(RecorderStatus::Stopping { path })) => Self {
+                idle: Some(format!("Saving {}…", file_name(path)).into()),
+                ..busy("Stopping…", RECORD_STOPPING)
+            },
+        }
+    }
+
+    /// What the status line says while the pointer is over the control.
+    pub fn hint(&self) -> SharedString {
+        if let Some(reason) = &self.reason {
+            return reason.clone();
+        }
+        match self.action {
+            Some(RecordAction::Stop) => RECORD_STOP.into(),
+            _ => RECORD_START.into(),
+        }
+    }
+
+    /// Whether the control is disabled.
+    pub fn is_blocked(&self) -> bool {
+        self.action.is_none()
+    }
+}
+
+/// The last component of `path`: the user sees the file's name, never the
+/// folder it is in.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+}
+
+/// `recorded` as `m:ss`, or `h:mm:ss` from the first hour.
+pub fn elapsed(recorded: Duration) -> String {
+    let seconds = recorded.as_secs();
+    let (hours, minutes, seconds) = (seconds / 3_600, seconds % 3_600 / 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
     } else {
-        Availability::blocked(RECORD_UNWIRED)
+        format!("{minutes}:{seconds:02}")
     }
 }
 
@@ -184,23 +307,25 @@ pub struct StatusLine<'a> {
     /// Go Live as it stands.
     pub go_live: &'a Availability,
     /// Record as it stands.
-    pub record: &'a Availability,
+    pub record: &'a RecordControl,
     /// The virtual camera control as it stands.
     pub camera: &'a VirtualCameraControl,
 }
 
 impl StatusLine<'_> {
-    /// The text of the status line.
+    /// The text of the status line. With nothing hovered: the last camera
+    /// error, else what the recorder has to say, else [`IDLE_STATUS`].
     pub fn text(&self) -> SharedString {
         let Some(hovered) = self.hovered else {
             return self
                 .camera_error
+                .or(self.record.idle.as_ref())
                 .cloned()
                 .unwrap_or_else(|| IDLE_STATUS.into());
         };
         match hovered {
             Hint::GoLive => reason_or(self.go_live, "Go live on the channels that are on."),
-            Hint::Record => reason_or(self.record, "Record to disk."),
+            Hint::Record => self.record.hint(),
             Hint::VirtualCamera => self.camera.hint(),
             Hint::Replay => REPLAY_UNWIRED.into(),
             Hint::Screenshot => SCREENSHOT_UNWIRED.into(),
@@ -223,6 +348,10 @@ fn reason_or(availability: &Availability, ready: &'static str) -> SharedString {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
+    use openrecord_application::ports::recorder::RecordedFile;
+
     use super::*;
 
     /// Longest fixed text the status line may show, in characters, a proxy
@@ -243,15 +372,124 @@ mod tests {
     }
 
     #[test]
-    fn record_waits_for_the_pipeline() {
-        assert_eq!(record(false).reason.as_deref(), Some(RECORD_UNWIRED));
-        assert!(!record(true).is_blocked());
+    fn this_branch_has_no_stream_pipeline() {
+        assert!(go_live(PIPELINE_WIRED, 4).is_blocked());
+    }
+
+    const SETUP: &str = "Primary display, 1920×1080 at 30 fps, H.264 (NVENC).";
+    /// The longest name the recorder gives a file.
+    const LONGEST_NAME: &str = "Open Record 2026-12-13 14-05-09 (99).mp4";
+
+    fn ready(last: Option<&str>, problem: Option<&str>) -> RecorderStatus {
+        RecorderStatus::Ready {
+            setup: SETUP.into(),
+            last: last.map(|name| RecordedFile {
+                path: Path::new("Videos").join("Open Record").join(name),
+                recorded: Duration::from_secs(5),
+                bytes: 1_000,
+                frames: 150,
+                dropped: 0,
+                complete: true,
+            }),
+            problem: problem.map(str::to_owned),
+        }
+    }
+
+    fn recording(seconds: u64) -> RecorderStatus {
+        RecorderStatus::Recording {
+            path: Path::new("Videos").join("Open Record").join("Clip.mp4"),
+            recorded: Duration::from_millis(seconds * 1_000 + 700),
+        }
     }
 
     #[test]
-    fn this_branch_has_no_pipeline() {
-        assert!(go_live(PIPELINE_WIRED, 4).is_blocked());
-        assert!(record(PIPELINE_WIRED).is_blocked());
+    fn record_waits_for_the_first_status_and_shows_an_unavailable_reason() {
+        let checking = RecordControl::from_status(None, None);
+        assert!(checking.is_blocked());
+        assert_eq!(checking.reason.as_deref(), Some(RECORD_CHECKING));
+        assert_eq!(checking.idle, None);
+
+        let unavailable = RecorderStatus::Unavailable {
+            reason: "Recording is not available on this system yet.".into(),
+        };
+        let control = RecordControl::from_status(Some(&unavailable), None);
+        assert!(control.is_blocked());
+        assert_eq!(
+            control.hint(),
+            "Recording is not available on this system yet."
+        );
+        assert_eq!(control.idle, None);
+    }
+
+    #[test]
+    fn a_ready_recorder_says_what_it_records_then_the_last_file() {
+        let control = RecordControl::from_status(Some(&ready(None, None)), None);
+        assert_eq!(control.action, Some(RecordAction::Start));
+        assert_eq!(control.label, "Record");
+        assert_eq!(control.hint(), RECORD_START);
+        assert_eq!(control.idle.as_deref(), Some(SETUP));
+
+        let saved = RecordControl::from_status(Some(&ready(Some("Clip.mp4"), None)), None);
+        // The name only, never the folder.
+        assert_eq!(saved.idle.as_deref(), Some("Saved Clip.mp4"));
+
+        let failed = RecordControl::from_status(
+            Some(&ready(
+                Some("Clip.mp4"),
+                Some("Could not start recording: No display."),
+            )),
+            None,
+        );
+        assert_eq!(
+            failed.idle.as_deref(),
+            Some("Could not start recording: No display.")
+        );
+        assert_eq!(failed.action, Some(RecordAction::Start));
+    }
+
+    #[test]
+    fn a_running_recording_shows_its_time_and_stops() {
+        let control = RecordControl::from_status(Some(&recording(65)), None);
+        assert_eq!(control.action, Some(RecordAction::Stop));
+        assert_eq!(control.label, "Stop · 1:05");
+        assert_eq!(control.name, "Stop recording");
+        assert_eq!(control.hint(), RECORD_STOP);
+        assert_eq!(control.idle.as_deref(), Some("Recording to Clip.mp4"));
+    }
+
+    #[test]
+    fn record_is_disabled_while_starting_or_stopping() {
+        for (status, pending, label) in [
+            (ready(None, None), Some(RecordAction::Start), "Starting…"),
+            (RecorderStatus::Starting, None, "Starting…"),
+            (recording(3), Some(RecordAction::Stop), "Stopping…"),
+            (
+                RecorderStatus::Stopping {
+                    path: PathBuf::from("Clip.mp4"),
+                },
+                None,
+                "Stopping…",
+            ),
+        ] {
+            let control = RecordControl::from_status(Some(&status), pending);
+            assert!(control.is_blocked(), "{status:?}");
+            assert_eq!(control.label, label);
+        }
+        let saving = RecordControl::from_status(
+            Some(&RecorderStatus::Stopping {
+                path: PathBuf::from("Clip.mp4"),
+            }),
+            None,
+        );
+        assert_eq!(saving.idle.as_deref(), Some("Saving Clip.mp4…"));
+    }
+
+    #[test]
+    fn elapsed_time_reads_minutes_then_hours() {
+        assert_eq!(elapsed(Duration::ZERO), "0:00");
+        assert_eq!(elapsed(Duration::from_millis(59_999)), "0:59");
+        assert_eq!(elapsed(Duration::from_secs(600)), "10:00");
+        assert_eq!(elapsed(Duration::from_secs(3_600 + 62)), "1:01:02");
     }
 
     #[test]
@@ -316,7 +554,7 @@ mod tests {
     #[test]
     fn the_status_line_names_the_hovered_controls_reason() {
         let go_live = go_live(false, 0);
-        let record = record(false);
+        let record = RecordControl::from_status(None, None);
         let camera = VirtualCameraControl::from_status(
             Some(&VirtualCameraStatus::Unsupported {
                 reason: "Not in this build.".into(),
@@ -332,7 +570,7 @@ mod tests {
         };
         assert_eq!(line(None, None).text(), IDLE_STATUS);
         assert_eq!(line(Some(Hint::GoLive), None).text(), GO_LIVE_UNWIRED);
-        assert_eq!(line(Some(Hint::Record), None).text(), RECORD_UNWIRED);
+        assert_eq!(line(Some(Hint::Record), None).text(), RECORD_CHECKING);
         assert_eq!(line(Some(Hint::Replay), None).text(), REPLAY_UNWIRED);
         assert_eq!(
             line(Some(Hint::Screenshot), None).text(),
@@ -350,8 +588,39 @@ mod tests {
         // Hovering a control still explains that control.
         assert_eq!(
             line(Some(Hint::Record), Some(&error)).text(),
-            RECORD_UNWIRED
+            RECORD_CHECKING
         );
+    }
+
+    #[test]
+    fn the_idle_line_tells_what_the_recorder_does() {
+        let go_live = go_live(false, 0);
+        let camera = VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None);
+        let text = |record: &RecordControl, camera_error| {
+            StatusLine {
+                hovered: None,
+                camera_error,
+                go_live: &go_live,
+                record,
+                camera: &camera,
+            }
+            .text()
+        };
+        let ready = RecordControl::from_status(Some(&ready(None, None)), None);
+        assert_eq!(text(&ready, None), SETUP);
+        let running = RecordControl::from_status(Some(&recording(2)), None);
+        assert_eq!(text(&running, None), "Recording to Clip.mp4");
+        // A fresh camera error is shown first.
+        let error: SharedString = "Could not start the virtual camera.".into();
+        assert_eq!(text(&running, Some(&error)), error);
+        // Nothing from the recorder: the general sentence.
+        let unavailable = RecordControl::from_status(
+            Some(&RecorderStatus::Unavailable {
+                reason: "Not in this build.".into(),
+            }),
+            None,
+        );
+        assert_eq!(text(&unavailable, None), IDLE_STATUS);
     }
 
     #[test]
@@ -373,25 +642,52 @@ mod tests {
             (Some(VirtualCameraStatus::Ready), Some(CameraAction::Start)),
             (Some(VirtualCameraStatus::Running), Some(CameraAction::Stop)),
         ];
+        // The recorder's own sentences (setup, reasons, problems) come from
+        // a port; these use the launcher's longest setup and the longest
+        // name the recorder gives a file.
+        let records = [
+            (None, None),
+            (Some(ready(None, None)), None),
+            (Some(ready(Some(LONGEST_NAME), None)), None),
+            (Some(ready(None, None)), Some(RecordAction::Start)),
+            (Some(RecorderStatus::Starting), None),
+            (
+                Some(RecorderStatus::Recording {
+                    path: PathBuf::from(LONGEST_NAME),
+                    recorded: Duration::from_secs(3_725),
+                }),
+                None,
+            ),
+            (Some(recording(3)), Some(RecordAction::Stop)),
+            (
+                Some(RecorderStatus::Stopping {
+                    path: PathBuf::from(LONGEST_NAME),
+                }),
+                None,
+            ),
+        ];
         for wired in [false, true] {
             for channels_on in [0, 2] {
                 let go_live = go_live(wired, channels_on);
-                let record = record(wired);
-                for (status, pending) in &cameras {
-                    let camera = VirtualCameraControl::from_status(status.as_ref(), *pending);
-                    for hovered in hints {
-                        let text = StatusLine {
-                            hovered,
-                            camera_error: None,
-                            go_live: &go_live,
-                            record: &record,
-                            camera: &camera,
+                for (record_status, record_pending) in &records {
+                    let record =
+                        RecordControl::from_status(record_status.as_ref(), *record_pending);
+                    for (status, pending) in &cameras {
+                        let camera = VirtualCameraControl::from_status(status.as_ref(), *pending);
+                        for hovered in hints {
+                            let text = StatusLine {
+                                hovered,
+                                camera_error: None,
+                                go_live: &go_live,
+                                record: &record,
+                                camera: &camera,
+                            }
+                            .text();
+                            assert!(
+                                text.chars().count() <= STATUS_BUDGET,
+                                "{text:?} is longer than {STATUS_BUDGET} characters"
+                            );
                         }
-                        .text();
-                        assert!(
-                            text.chars().count() <= STATUS_BUDGET,
-                            "{text:?} is longer than {STATUS_BUDGET} characters"
-                        );
                     }
                 }
             }

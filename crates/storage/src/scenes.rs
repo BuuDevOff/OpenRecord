@@ -254,7 +254,7 @@ impl JsonSceneRepository {
             let kept = write_backup(&self.path, backup).map_err(SceneFileError::Io)?;
             info!(
                 from_version = backup.version,
-                backup = %kept.display(),
+                backup = %kept.file_name().map_or_default(|name| name.to_string_lossy()),
                 "the scene file was migrated; its original was kept"
             );
             stored.backup = None;

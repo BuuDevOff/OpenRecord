@@ -6,8 +6,8 @@ use gpui::{div, prelude::*, Context, Div, Pixels, Role, SharedString, Stateful};
 
 use super::actions::{aria_shortcut, CHAT_KEYS, PERFORMANCE_KEYS};
 use super::controls::{
-    self, Availability, Hint, StatusLine, VirtualCameraControl, PIPELINE_WIRED, REPLAY_UNWIRED,
-    SCREENSHOT_UNWIRED,
+    self, Availability, Hint, RecordControl, StatusLine, VirtualCameraControl, PIPELINE_WIRED,
+    REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
 use super::surfaces::Drawer;
 use super::ProductionView;
@@ -43,7 +43,7 @@ pub(super) fn render(
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let go_live = controls::go_live(PIPELINE_WIRED, view.channels.enabled_count());
-    let record = controls::record(PIPELINE_WIRED);
+    let record = RecordControl::from_status(view.record.status.as_ref(), view.record.pending);
     let camera =
         VirtualCameraControl::from_status(view.camera.status.as_ref(), view.camera.pending);
     let status: SharedString = StatusLine {
@@ -73,27 +73,7 @@ pub(super) fn render(
             Hint::GoLive,
             cx,
         ))
-        .child(output_button(
-            // Reversed so the drawn dot leads the label.
-            button(
-                "record",
-                "Record",
-                ButtonKind::Primary,
-                record.is_blocked(),
-                palette,
-            )
-            .flex_row_reverse()
-            .child(
-                div()
-                    .size(px(RECORD_DOT))
-                    .rounded_full()
-                    .bg(palette.shared.on_accent),
-            ),
-            "Record",
-            &record,
-            Hint::Record,
-            cx,
-        ))
+        .child(record_button(&record, palette, cx))
         .child(hairline(palette))
         .child(camera_button(&camera, palette, cx))
         .child(output_button(
@@ -147,6 +127,44 @@ fn output_button(
         .on_hover(cx.listener(move |view, hovered: &bool, _, cx| view.hover(hint, *hovered, cx)));
     match &availability.reason {
         Some(reason) => element.aria_description(reason.clone()),
+        None => element,
+    }
+}
+
+/// Record, or Stop and the time recorded while a recording runs
+/// (ADR-0027). The drawn dot leads the label; it turns square while
+/// recording, the usual stop sign.
+fn record_button(
+    record: &RecordControl,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let mark = div().size(px(RECORD_DOT)).bg(palette.shared.on_accent);
+    let mark = if record.action == Some(controls::RecordAction::Stop) {
+        mark.rounded(px(1.0))
+    } else {
+        mark.rounded_full()
+    };
+    let element = button(
+        "record",
+        record.label.clone(),
+        ButtonKind::Primary,
+        record.is_blocked(),
+        palette,
+    )
+    // Reversed so the drawn mark leads the label.
+    .flex_row_reverse()
+    .child(mark)
+    .role(Role::Button)
+    .aria_label(record.name)
+    .aria_description(record.hint())
+    .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
+        view.hover(Hint::Record, *hovered, cx);
+    }));
+    match record.action {
+        Some(action) => {
+            element.on_click(cx.listener(move |view, _, _, cx| view.run_record(action, cx)))
+        }
         None => element,
     }
 }

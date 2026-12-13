@@ -32,8 +32,9 @@ shows the Glass UI shell (Windows verified) with the Production
 workspace, the scenes rail and the settings pages, and draws the active
 scene's display, image and color sources in the PC preview (display
 capture on Windows only), where they can be selected, moved, resized
-and cropped; it does not drive recording, audio, streaming or recovery
-yet.
+and cropped. Its Record button records the primary display on Windows
+(video only, not the scene); it does not drive audio, streaming or
+recovery yet.
 
 ## Entries
 
@@ -131,6 +132,102 @@ yet.
     item drawn.
   - The outline follows the pointer at once and the picture one preview
     frame later.
+
+### 2026-12-13 — Record button records the primary display (ADR-0027, proposed)
+
+- Task / milestone: `TASK.md` 8.1c, the Production tab's Record button
+  records; ADR-0027.
+- Implementation (branch `feat/record-control`):
+  - `488e3b7`: the recorder service's logs and its "names taken"
+    sentence no longer carry a path or folder.
+  - `868c0b7`: `UnavailableRecorder` for builds without a recorder.
+  - `06e0539`: `openrecord_platform::clock::local_time` (`GetLocalTime`
+    in its own FFI module on Windows; UTC elsewhere).
+  - `e39536f`: `openrecord_storage::paths::recordings_dir`, `Open Record`
+    inside `dirs::video_dir` (no new dependency).
+  - `bad5e0d`: `RecordControl` (label, accessible name, hint, idle
+    status line) from the recorder status; `RecordState` with an action
+    counter so a stale status read never replaces a newer one; start and
+    stop on the background executor; status read with the gated 1 s
+    resource sample.
+  - `87c9727`: the Windows launcher in `apps/desktop/src/recording/`
+    (NVENC H.264 1920×1080 on an NVIDIA GPU that offers it, else
+    `CpuConverter` and rav1e AV1 640×360, both 30 fps), the recordings
+    folder, the debug-only `OPENRECORD_RECORDINGS_DIR`, stop on window
+    close, and two ignored live tests; other systems get a launcher that
+    says recording is not available there yet.
+  - `ddfb05f`: canvas slots left empty because the encoder was behind
+    count as lost frames. `cd81545`: ADR-0027 and the design notes.
+    `50b920a`: rustfmt.
+  - `f52ff6e`: every failure sentence fits the status line after the
+    recorder's "Could not start recording: " prefix, checked by a test
+    that drives `RecorderService` with fake launchers and folders.
+    `0f624c4`: the stop on window close moves into the recording module
+    and is unit-tested with a scripted recorder (waits out a start in
+    flight, returns at once when nothing records, gives up after the
+    wait).
+- Verification (Windows 11, NVIDIA GeForce RTX 3090 Ti):
+  - Live check, `cargo test -p openrecord-desktop [--release] --
+    --ignored --nocapture --test-threads=1 live`: `RecorderService` with
+    the app's launcher records the primary display for 5 s into a
+    scratch folder under `%TEMP%`, then the test reads the file with
+    `scan_fragmented_mp4`, checks the journal's final record (durable,
+    bytes, samples and fragments equal to the file's, no trailing bytes)
+    and the name, and deletes the folder. No `openrecord-live` folder
+    was left in `%TEMP%` afterwards. Run on the code of `ddfb05f`; the
+    later code commits change failure sentences and move the stop on
+    exit, not the pipeline.
+
+    | Build | Encoder | Frames in file | Lost | Bytes | Fragments | In file | Stop drained in |
+    | --- | --- | --- | --- | --- | --- | --- | --- |
+    | release | NVENC H.264 1920×1080 | 150 (30.0 fps) | 0 | 297,749 | 3 | 5.00 s | 19.7 ms |
+    | release | rav1e AV1 640×360 | 148 (29.6 fps) | 0 | 10,746 | 3 | 4.93 s | 378.6 ms |
+    | debug | NVENC H.264 1920×1080 | 148 (29.6 fps) | 0 | 388,649 | 3 | 4.93 s | 12.3 ms |
+    | debug | rav1e AV1 640×360 | 15 | 113 | 2,717 | 1 | 1.47 s | 30.2 s (timed out) |
+
+    The encoder probe took 230 to 246 ms with NVENC; starting took 64 to
+    68 ms (NVENC) and 198 to 202 ms (rav1e). The debug rav1e run fails
+    the test as it should: 6 frames dropped at capture and 107 empty
+    canvas slots, the drain hit its 30 s limit, the pipeline was
+    cancelled and the file kept its one committed fragment, reported
+    incomplete.
+  - Own app instance (debug, scratch config and recordings folders,
+    `OPENRECORD_UI_DEMO`), not clicked: the Production tab's first
+    status read probed the encoder 0.70 s after start and logged the
+    NVENC path; no recordings folder was created; the window was closed
+    with `WM_CLOSE` and the app logged its exit.
+  - Videos folder: a throwaway test (not committed) called
+    `recordings_dir()` on this machine: it named a folder ending in
+    `Open Record` whose parent exists; nothing was created there. No
+    recording was written into the real Videos folder.
+  - The button itself, after the merge into `main` (`d469855`, debug,
+    own instance, scratch recordings folder through the debug-only
+    variable): a click posted to the Record button started a recording
+    (`nvenc-h264`) and the button read `Stop · 0:04` on a capture; a
+    second click stopped it. The recorder logged 5212 ms recorded,
+    157 frames encoded (44 captured, 113 repeated to hold 30 fps), 0
+    lost, 267,632 bytes in 3 fragments, 4 synced checkpoints, complete;
+    the file starts with `ftyp` and its journal sat next to it. The file
+    and the captures (they show the screen) were deleted. The status line
+    after the stop was not read: the pointer still hovered the button,
+    so it showed the button's hint. Gate at `d469855`: fmt and clippy
+    clean, 1425 passed, 0 failed, 22 ignored, architecture and deny ok.
+  - Gate at `0f624c4` (the commits after it change documentation only):
+    `cargo fmt --all -- --check` clean; `cargo clippy --workspace
+    --all-targets -- -D warnings` clean; `cargo test --workspace` 1425
+    passed, 0 failed, 22 ignored (32 tests added on the branch, 2 of
+    them the ignored live tests); architecture check passed (24 crates);
+    `cargo deny check` advisories, bans, licenses and sources ok.
+- Not done: the disabled states during start and stop and the status
+  line after a stop were checked by unit tests only, not on screen;
+  macOS and Linux were
+  not run, and their build was not compiled locally (CI builds them;
+  there is no launcher there, and the Videos folder and UTC clock code
+  is untested there); pause, resume, splitting, canvas and track
+  selection (8.1b), recording the program (the scene) instead of the
+  display, audio, a folder chosen in Settings, and recovery at startup
+  (8.6d). The live tests live in `apps/desktop` rather than `tests/`
+  because the launcher is in the bin-only composition root.
 
 ### 2026-12-13 — Progress treemap of TASK.md
 

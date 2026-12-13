@@ -9,12 +9,13 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    UnavailableProgramPreview, UnavailableResourceMonitor, UnavailableSceneFiles,
-    UnavailableVirtualCamera,
+    UnavailableProgramPreview, UnavailableRecorder, UnavailableResourceMonitor,
+    UnavailableSceneFiles, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
+use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
@@ -101,6 +102,9 @@ pub struct UiServices {
     pub preview: Arc<dyn ProgramPreview>,
     /// What capture sources can point at, for the source menu.
     pub capture_targets: Arc<dyn CaptureTargets>,
+    /// The Record control (ADR-0027). Its start and stop block, so the
+    /// views call them on the background executor.
+    pub recorder: Arc<dyn Recorder>,
 }
 
 impl UiServices {
@@ -124,6 +128,9 @@ impl UiServices {
             scenes: SceneServices::in_memory(),
             preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
             capture_targets: preview,
+            recorder: Arc::new(UnavailableRecorder::new(
+                "Recording is not available in this build.",
+            )),
         }
     }
 }
