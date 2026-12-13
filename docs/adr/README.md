@@ -35,6 +35,7 @@ supersede an earlier one; we never edit history.
 | [0025](0025-startup-recovery-scanner-and-repair.md) | Startup recovery scanner, repair to a separate file and validation | accepted |
 | [0026](0026-scene-model-collections-undo-and-persistence.md) | Scene model, collections, undo/redo and persistence | proposed |
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
+| [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
 
 ## Writing a new ADR
 

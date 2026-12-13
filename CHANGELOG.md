@@ -13,6 +13,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Arranging sources on the PC canvas (ADR-0029): click an item to select
+  it (the Sources list follows), drag it to move it, drag one of its
+  eight handles to resize it (corners keep the aspect ratio unless Shift
+  is held) or Alt-drag an edge to crop it. Items snap to the canvas
+  edges and centre and to each other, with guides. Arrow keys move the
+  selected item by 1 pixel, 10 with Shift. A drag or a held arrow key is
+  one undo step, and Escape cancels a drag. The item menu gains Fit to
+  canvas, Stretch to canvas, Center and Reset transform.
 - Progress treemap of `TASK.md` in `docs/progress/treemap.svg`, shown in
   the README: one tile per section, sized by its checklist items
   (sub-items included) and coloured by the share checked.

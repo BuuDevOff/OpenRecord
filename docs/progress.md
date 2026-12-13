@@ -31,10 +31,106 @@ destinations with per-destination congestion control. The desktop app
 shows the Glass UI shell (Windows verified) with the Production
 workspace, the scenes rail and the settings pages, and draws the active
 scene's display, image and color sources in the PC preview (display
-capture on Windows only); it does not drive recording, audio, streaming
-or recovery yet.
+capture on Windows only), where they can be selected, moved, resized
+and cropped; it does not drive recording, audio, streaming or recovery
+yet.
 
 ## Entries
+
+### 2026-12-13 — Arranging items on the PC canvas (ADR-0029, proposed)
+
+- Task / milestone: owner request of 2026-12-13 to resize and arrange
+  sources; `TASK.md` 5.4 (transform handles, snapping, guides, context
+  menus, shortcuts), sub-item 5.4b; ADR-0029.
+- Implementation:
+  - `db4d57e`: `ProgramPreview::source_sizes`, the pixel size of every
+    source in the last frame drawn, emptied when the preview stops.
+  - `977b755`: a pure `arrange` module in the UI crate lays the active
+    scene out with the render list's geometry and those sizes, hit-tests
+    it, and computes moves, resizes, crops, snapping and the Transform
+    entries. The PC canvas draws the outlines, handles and guides and
+    hands presses, drags and arrow keys to the stage, which edits the
+    item through the scene service: one gesture per drag or held key, at
+    most one edit a frame, Escape ending the drag and undoing it. The
+    rail keeps the selection; the canvas selects through it. The item
+    menu's Transform section holds Fit to canvas, Stretch to canvas,
+    Center and Reset transform.
+  - `edda686`: a test that the arrows and Shift+arrows bind the
+    1-pixel and 10-pixel nudges.
+- Verification:
+  - Gate at `edda686` (Windows 11): fmt and clippy `-D warnings`
+    clean; `cargo test --workspace` 1429 passed, 0 failed, 20 ignored;
+    architecture check passed (24 crates); `cargo deny check` ok. The
+    UI crate has 284 tests.
+  - New tests: 28 in `arrange` (layout against the render list, bounds
+    and group boxes, hidden and unsized items, hit and pick, a turned
+    box; moving keeps the pointer's offset for 9 anchors × 3 rotations
+    × 3 scales with mirrors × 4 bound modes, alone and inside a group
+    turned 30° and scaled 1.5; resizing keeps the opposite handle, lands
+    on the pointer, keeps the aspect, never flips, respects bounds;
+    groups have no handles; cropping keeps the remaining pixels in
+    place across the same variants, with mirrors and limits; snapping to
+    the canvas centre and to another box, none when turned, resize
+    snapping; press rules; centring; filling, also inside a turned
+    group; the parent of a group member), the stage's key bindings and
+    nudge distances, the overlay's cursors and mapping, the item menu's
+    Transform section, and the preview's published sizes.
+  - Live check, Windows 11, debug builds of the working tree that became
+    `977b755` (the first four items below before the focus fix, the rest
+    with it); scratch config folders with a 400×300 green patch at
+    (80, 80) and a 300×300 magenta PNG at (1400, 80); no display source;
+    input posted to the app's own window only; window captures kept
+    outside the repository, read by pixel boxes, and `scenes.json` read
+    after each step. The canvas drew at 0.319 screen pixels per canvas
+    pixel.
+    - A click on the picture selected it in the Sources list and moved
+      the outline and handles to it.
+    - A 12-step drag of the patch, 100 × 20 screen pixels, saved
+      (393.95, 142.79); 313.5 × 62.7 canvas pixels were expected. One
+      Undo from the Scenes ⋯ menu restored (80, 80) exactly, and the
+      menu then read "Nothing to undo".
+    - Dragging the bottom-right handle saved scale 1.3968 on both axes
+      (about 1.396 expected) with the top-left corner kept at (80, 80).
+    - Dragging the patch near the canvas centre saved (680.63, 330.47),
+      the centred position (960 − 200 × 1.3968, 540 − 150 × 1.3968 =
+      680.63, 330.47); a capture before the release showed both centre
+      guides.
+    - Holding Right for five key-down messages moved the patch from
+      x 268.37 to 273.37, and one Undo restored 268.37.
+    - Escape during a drag: the saved position mid-drag was
+      (456.74, 434.77); after Escape and the release it was
+      (268.37, 340.58) again.
+    - Transform section: Center saved (760, 390); Stretch to canvas
+      saved 1920×1080 stretch bounds and the green covered the canvas;
+      Reset transform saved the identity; Fit to canvas saved 1920×1080
+      contain bounds, drawn 1440 wide and centred.
+    - Dragging the right edge handle 100 screen pixels left saved
+      bounds 1606.05 × 1080 with the position and height unchanged.
+  - Found by the live check and fixed before the commit: the arrow keys
+    did nothing at first. GPUI calls bubbling mouse listeners from the
+    innermost out, so the Production view's press handler took the
+    focus back from the stage; the canvas now stops the press there.
+    Stretch and Fit saved the rotation as -0; it is now 0, and a test
+    checks the sign.
+  - Someone used the app's windows by hand during the check: in the
+    third instance the patch was moved before the script sent anything,
+    so the later steps were measured from the state read just before
+    each one.
+- Not done:
+  - Shift (free aspect), Alt (crop), Ctrl (toggle) and Shift+arrows
+    were not pressed in the app: `gpui_platform_windows` 0.3.0 reads
+    the modifiers with `GetKeyState` (`events.rs`,
+    `current_modifiers`), which posted messages do not change. So a
+    crop never ran in the app; the crop geometry, the press rules, the
+    free-aspect resize and the Shift+arrow bindings are unit-tested.
+  - Linux and macOS were not run locally; CI builds and tests them.
+  - No rotation handles, numeric editor for position, size and crop,
+    moving several items at once, snapping of turned items, or Mobile
+    canvas. Items of sources the preview does not draw (window, video
+    device, text) cannot be picked on the canvas, and Center needs the
+    item drawn.
+  - The outline follows the pointer at once and the picture one preview
+    frame later.
 
 ### 2026-12-13 — Progress treemap of TASK.md
 

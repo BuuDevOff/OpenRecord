@@ -42,8 +42,9 @@ Three facts shape the design:
 3. **A drag is one gesture.** At most once a frame, the stage sets the
    item's transform with the drag's gesture, so the preview shows the
    real result while the drag goes on and the history keeps one entry
-   for it. Releasing the button ends the gesture; Escape undoes it.
-   Locked items are outlined but do not move.
+   for it. Releasing the button ends the gesture; Escape ends it and
+   undoes it when it changed anything. Locked items are outlined but do
+   not move.
 4. **Move.** The pointer's movement in canvas pixels moves the item's
    anchor; for a member of a group it is converted into the group's
    frame first.
@@ -62,12 +63,16 @@ Three facts shape the design:
    snap to the canvas edges and centre and to the boxes of the other items
    of the scene, within 8 screen pixels. A guide is drawn along every line
    it snapped to.
-8. **Keys.** With the stage focused, the arrow keys move the selected
-   items by 1 canvas pixel, 10 with Shift; a run of presses is one
-   gesture. Undo and redo work there as in the rail.
+8. **Keys.** With the stage focused and one item selected, the arrow keys
+   move it by 1 canvas pixel, 10 with Shift. Holding a key is one gesture,
+   which ends when the key is released. Undo and redo work there as in the
+   rail.
 9. **Menu.** The item menu gains a Transform section: Fit to canvas,
-   Stretch to canvas, Center and Reset. Fit and Stretch are not offered
-   for groups.
+   Stretch to canvas, Center and Reset transform, each one undo entry and
+   disabled while the item is locked. Fit and Stretch give the item canvas
+   bounds and are not offered for groups; inside a group they fill the
+   canvas when the group is only moved, turned or evenly scaled. Center
+   needs the item's size from the preview.
 
 Not decided here: moving several items at once, rotation handles,
 snapping rotated items, and the Mobile canvas.
@@ -98,6 +103,8 @@ not see the drag until it ends.
   resize (all nine anchors, rotations, flips, bounds, rotated groups),
   crop and snapping.
 - A drag costs one scene edit per frame; the history keeps one entry.
+- The outline follows the pointer at once; the picture follows when the
+  preview draws its next frame.
 - Items of sources that are not drawn cannot be picked on the canvas.
 
 ## Compliance and license notes
