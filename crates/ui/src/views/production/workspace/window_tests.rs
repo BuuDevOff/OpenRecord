@@ -155,6 +155,100 @@ fn a_preset_shows_its_layout_exactly_and_is_saved() {
     assert_eq!(layout(&view, &mut cx), WorkspaceLayout::DEFAULT);
 }
 
+/// The window the app opens on a display of `physical` pixels at
+/// `scale`: the display's size in logical pixels, but never below the
+/// app's 960 x 600 minimum.
+fn window_on(physical: (f32, f32), scale: f32) -> (f32, f32) {
+    (
+        (physical.0 / scale).max(960.0),
+        (physical.1 / scale).max(600.0),
+    )
+}
+
+fn inside(inner: Bounds<Pixels>, outer: Bounds<Pixels>) -> bool {
+    let (a, b) = (inner, outer);
+    f32::from(a.origin.x) >= f32::from(b.origin.x) - 0.5
+        && f32::from(a.origin.y) >= f32::from(b.origin.y) - 0.5
+        && f32::from(a.origin.x + a.size.width) <= f32::from(b.origin.x + b.size.width) + 0.5
+        && f32::from(a.origin.y + a.size.height) <= f32::from(b.origin.y + b.size.height) + 0.5
+}
+
+fn apart(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+    let overlap = |a0: Pixels, a1: Pixels, b0: Pixels, b1: Pixels| {
+        f32::from(a1.min(b1)) - f32::from(a0.max(b0)) > 0.5
+    };
+    !(overlap(
+        a.origin.x,
+        a.origin.x + a.size.width,
+        b.origin.x,
+        b.origin.x + b.size.width,
+    ) && overlap(
+        a.origin.y,
+        a.origin.y + a.size.height,
+        b.origin.y,
+        b.origin.y + b.size.height,
+    ))
+}
+
+#[test]
+fn the_layout_holds_on_four_displays_at_four_scales() {
+    const DISPLAYS: [(f32, f32); 4] = [
+        (1280.0, 720.0),
+        (1920.0, 1080.0),
+        (2560.0, 1440.0),
+        (3840.0, 2160.0),
+    ];
+    const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+    for display in DISPLAYS {
+        for scale in SCALES {
+            let (width, height) = window_on(display, scale);
+            let case = format!("{}x{} at {scale}", display.0, display.1);
+            let Opened { mut cx, .. } = open_at(width, height);
+            cx.simulate_scale_factor_change(scale);
+            frames(&mut cx, 2);
+            let window = Bounds::new(point(px(0.0), px(0.0)), size(px(width), px(height)));
+            let stage = bounds(&mut cx, "stage-host");
+            let record = bounds(&mut cx, "record");
+            let mixer = bounds(&mut cx, "splitter-mixer");
+            for (name, part) in [("stage", stage), ("record", record), ("mixer bar", mixer)] {
+                assert!(
+                    inside(part, window),
+                    "{case}: {name} {part:?} outside {window:?}"
+                );
+            }
+            assert!(apart(stage, record), "{case}: the stage covers Record");
+            assert!(
+                apart(stage, mixer),
+                "{case}: the stage covers the mixer bar"
+            );
+            assert!(
+                f32::from(mixer.origin.y) >= f32::from(stage.origin.y + stage.size.height) - 0.5,
+                "{case}: the mixer bar is not under the stage"
+            );
+            // The rails show beside the stage when there is room for them
+            // (`a_narrow_window_leaves_the_rails_to_the_layout_menu`).
+            for (side, selector) in [("left", "splitter-left"), ("right", "splitter-right")] {
+                if let Some(bar) = cx.debug_bounds(selector) {
+                    assert!(inside(bar, window), "{case}: {side} bar outside");
+                    assert!(apart(stage, bar), "{case}: the stage covers the {side} bar");
+                }
+            }
+            let share =
+                f32::from(stage.size.width) * f32::from(stage.size.height) / (width * height);
+            assert!(
+                f32::from(stage.size.width) >= 320.0 && f32::from(stage.size.height) >= 180.0,
+                "{case}: stage {stage:?}"
+            );
+            println!(
+                "{case}: window {width}x{height}, stage {:.0}x{:.0} ({:.0} % of the window)",
+                f32::from(stage.size.width),
+                f32::from(stage.size.height),
+                share * 100.0
+            );
+        }
+    }
+}
+
 #[test]
 fn a_splitter_drag_resizes_its_rail_and_is_saved_once_after_it() {
     let Opened {
