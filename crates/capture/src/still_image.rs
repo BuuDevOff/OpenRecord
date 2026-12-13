@@ -1,7 +1,9 @@
 //! Still images for image sources (ADR-0028).
 //!
 //! PNG, JPEG, BMP, GIF (first frame) and WebP files are decoded with the
-//! `image` crate, already in the build through GPUI. Oversized files and
+//! `image` crate, already in the build through GPUI. GPUI enables more
+//! formats in the same crate (EXR, DDS, TIFF and others); they are
+//! refused, so no other decoder sees a user's file. Oversized files and
 //! images are refused before they are decoded. Errors never repeat the
 //! path: it is the user's content.
 
@@ -9,7 +11,7 @@ use std::fs;
 use std::path::Path;
 use std::sync::Arc;
 
-use image::{ImageError, ImageReader, Limits};
+use image::{ImageError, ImageFormat, ImageReader, Limits};
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
@@ -116,17 +118,34 @@ impl StillImageLoader for ImageFileLoader {
     }
 }
 
-/// A reader for `path` that guesses the format from the content.
+/// The formats image sources accept.
+const FORMATS: [ImageFormat; 5] = [
+    ImageFormat::Png,
+    ImageFormat::Jpeg,
+    ImageFormat::Bmp,
+    ImageFormat::Gif,
+    ImageFormat::WebP,
+];
+
+/// A reader for `path` that guesses the format from the content, if it is
+/// one of [`FORMATS`].
 fn reader(path: &Path) -> Result<ImageReader<std::io::BufReader<fs::File>>, String> {
-    ImageReader::open(path)
+    let reader = ImageReader::open(path)
         .and_then(ImageReader::with_guessed_format)
-        .map_err(|_| "The image file could not be opened.".to_owned())
+        .map_err(|_| "The image file could not be opened.".to_owned())?;
+    match reader.format() {
+        Some(format) if FORMATS.contains(&format) => Ok(reader),
+        _ => Err(NOT_AN_IMAGE.to_owned()),
+    }
 }
+
+/// What the loader says about a file in another format.
+const NOT_AN_IMAGE: &str = "Choose a PNG, JPEG, BMP, GIF or WebP image.";
 
 /// `error` in one sentence for the user.
 fn describe(error: &ImageError) -> String {
     match error {
-        ImageError::Unsupported(_) => "This file is not an image Open Record can read.".into(),
+        ImageError::Unsupported(_) => NOT_AN_IMAGE.into(),
         ImageError::Limits(_) => "The image is too large.".into(),
         ImageError::IoError(_) => "The image file could not be read.".into(),
         ImageError::Decoding(_) | ImageError::Parameter(_) | ImageError::Encoding(_) => {
@@ -221,6 +240,21 @@ mod tests {
         assert_eq!(
             loader.load(&scratch.0).unwrap_err(),
             "Choose a file, not a folder."
+        );
+    }
+
+    #[test]
+    fn formats_outside_the_list_are_refused_before_decoding() {
+        let scratch = Scratch::new("formats");
+        // A valid 1 x 1 PPM, a format GPUI enables but image sources do not.
+        let ppm = scratch.path("pixel.ppm");
+        fs::write(&ppm, b"P6\n1 1\n255\n\x10\x20\x30").unwrap();
+        assert_eq!(ImageFileLoader::new().load(&ppm).unwrap_err(), NOT_AN_IMAGE);
+        let text = scratch.path("notes.txt");
+        fs::write(&text, b"not an image").unwrap();
+        assert_eq!(
+            ImageFileLoader::new().load(&text).unwrap_err(),
+            NOT_AN_IMAGE
         );
     }
 
