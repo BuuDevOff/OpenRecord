@@ -1,5 +1,7 @@
 //! ISO BMFF (ISO/IEC 14496-12) box serialization helpers.
 
+use std::io::{self, Write};
+
 /// Big-endian writers for the integer fields of a box body.
 pub(crate) trait Put {
     fn put_u8(&mut self, value: u8);
@@ -58,19 +60,57 @@ pub(crate) fn write_full_box(
     });
 }
 
-/// Header of an `mdat` box holding `payload_len` bytes. Uses the 64-bit
-/// `largesize` form when the box would not fit in 32 bits.
-pub(crate) fn mdat_header(payload_len: u64) -> Vec<u8> {
-    let mut header = Vec::with_capacity(16);
+/// Append the header of an `mdat` box holding `payload_len` bytes. Uses
+/// the 64-bit `largesize` form when the box would not fit in 32 bits.
+pub(crate) fn put_mdat_header(out: &mut Vec<u8>, payload_len: u64) {
     if let Ok(size) = u32::try_from(payload_len + 8) {
-        header.put_u32(size);
-        header.extend_from_slice(b"mdat");
+        out.put_u32(size);
+        out.extend_from_slice(b"mdat");
     } else {
-        header.put_u32(1);
-        header.extend_from_slice(b"mdat");
-        header.put_u64(payload_len + 16);
+        out.put_u32(1);
+        out.extend_from_slice(b"mdat");
+        out.put_u64(payload_len + 16);
     }
-    header
+}
+
+/// Samples shorter than this are copied behind the fragment header and
+/// written with it; longer ones are written from their own buffers. A
+/// write call costs more than copying a few kilobytes.
+const COALESCE_BELOW: usize = 4 << 10;
+
+/// Write a fragment: `head` (its `moof` and `mdat` header), then the
+/// payload of its `mdat`, `samples` in order. Small samples join the
+/// buffered bytes, so a fragment takes one write call plus one per large
+/// sample, and large samples are never copied. `head` is left empty, with
+/// its capacity, for the next fragment; `written` counts the bytes that
+/// reached `sink`, also when a write fails.
+pub(crate) fn write_fragment<'a>(
+    sink: &mut impl Write,
+    head: &mut Vec<u8>,
+    samples: impl IntoIterator<Item = &'a [u8]>,
+    written: &mut u64,
+) -> io::Result<()> {
+    fn put(sink: &mut impl Write, bytes: &[u8], written: &mut u64) -> io::Result<()> {
+        sink.write_all(bytes)?;
+        *written += bytes.len() as u64;
+        Ok(())
+    }
+    for sample in samples {
+        if sample.len() < COALESCE_BELOW {
+            head.extend_from_slice(sample);
+            continue;
+        }
+        if !head.is_empty() {
+            put(sink, head, written)?;
+            head.clear();
+        }
+        put(sink, sample, written)?;
+    }
+    if !head.is_empty() {
+        put(sink, head, written)?;
+        head.clear();
+    }
+    Ok(())
 }
 
 /// The unity transformation matrix of `mvhd` and `tkhd`.
@@ -111,9 +151,100 @@ mod tests {
 
     #[test]
     fn mdat_switches_to_largesize_beyond_32_bits() {
-        assert_eq!(mdat_header(100), vec![0, 0, 0, 108, b'm', b'd', b'a', b't']);
-        let large = mdat_header(u64::from(u32::MAX));
+        let mut small = vec![7];
+        put_mdat_header(&mut small, 100);
+        assert_eq!(small, vec![7, 0, 0, 0, 108, b'm', b'd', b'a', b't']);
+        let mut large = Vec::new();
+        put_mdat_header(&mut large, u64::from(u32::MAX));
         assert_eq!(&large[..8], &[0, 0, 0, 1, b'm', b'd', b'a', b't']);
         assert_eq!(&large[8..], &(u64::from(u32::MAX) + 16).to_be_bytes());
+    }
+
+    /// Counts its write calls.
+    #[derive(Default)]
+    struct Calls {
+        data: Vec<u8>,
+        calls: Vec<usize>,
+    }
+
+    impl Write for Calls {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.data.extend_from_slice(buf);
+            self.calls.push(buf.len());
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn small_samples_join_the_header_and_large_ones_go_out_alone() {
+        let large = vec![2; COALESCE_BELOW];
+        let samples: [&[u8]; 5] = [&[1; 10], &[1; 20], &large, &[3; 5], &large];
+        let mut sink = Calls::default();
+        let mut head = b"moofmdat".to_vec();
+        let mut written = 0;
+        write_fragment(&mut sink, &mut head, samples, &mut written).unwrap();
+        assert_eq!(
+            sink.calls,
+            [8 + 30, COALESCE_BELOW, 5, COALESCE_BELOW],
+            "header with the small samples before the first large one, then each large one, \
+             small ones between them joined"
+        );
+        let expected: Vec<u8> = [&b"moofmdat"[..]]
+            .into_iter()
+            .chain(samples)
+            .flatten()
+            .copied()
+            .collect();
+        assert_eq!(sink.data, expected);
+        assert_eq!(written, expected.len() as u64);
+        assert_eq!(head, b"", "the header buffer is left empty");
+
+        // Only small samples: one call.
+        let mut sink = Calls::default();
+        let mut head = b"moof".to_vec();
+        let samples: [&[u8]; 2] = [&[1; 3], &[2; 4]];
+        write_fragment(&mut sink, &mut head, samples, &mut written).unwrap();
+        assert_eq!(sink.calls, [11]);
+    }
+
+    /// Fails every write after `ok` bytes.
+    struct Full {
+        ok: usize,
+    }
+
+    impl Write for Full {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if buf.len() > self.ok {
+                return Err(io::Error::other("disk full"));
+            }
+            self.ok -= buf.len();
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_failed_write_counts_only_what_went_out() {
+        let large = vec![2; COALESCE_BELOW];
+        let mut head = b"moofmdat".to_vec();
+        let mut written = 0;
+        let samples: [&[u8]; 2] = [&large, &large];
+        let result = write_fragment(
+            &mut Full {
+                ok: 8 + COALESCE_BELOW,
+            },
+            &mut head,
+            samples,
+            &mut written,
+        );
+        assert!(result.is_err());
+        assert_eq!(written, 8 + COALESCE_BELOW as u64);
     }
 }

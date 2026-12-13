@@ -47,7 +47,9 @@ use tracing::warn;
 
 use crate::audio_entry::{pack_language, write_mp4a_entry, write_priming_edit};
 use crate::av1;
-use crate::boxes::{mdat_header, put_unity_matrix, write_box, write_full_box, Put};
+use crate::boxes::{
+    put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
+};
 use crate::fmp4::write_av01_entry;
 
 /// `trun` sample flags of a sync sample: depends on no other sample.
@@ -114,11 +116,17 @@ impl Track {
     }
 }
 
-/// One track's part of a fragment.
+/// One track's part of a fragment: the first `count` pending samples of
+/// `track`, whose durations start at `durations` in the writer's list.
+#[derive(Debug, Clone, Copy)]
 struct Run {
     track: usize,
-    samples: Vec<Sample>,
-    durations: Vec<u32>,
+    count: usize,
+    durations: usize,
+    /// Where the run's samples start in the `mdat` payload.
+    payload_offset: u64,
+    /// Where its `trun` data offset sits in the fragment header.
+    patch: usize,
 }
 
 /// Writes one optional video track and audio tracks as fragmented MP4.
@@ -130,6 +138,12 @@ pub struct Fmp4MultitrackWriter<W: SyncWrite> {
     init_written: bool,
     /// Packets of other tracks received before the lead's first one.
     held: Vec<(TrackIndex, EncodedPacket)>,
+    /// The runs, sample durations and header (`moof`, `mdat` header and
+    /// small samples) of the fragment being written; reused from fragment
+    /// to fragment.
+    runs: Vec<Run>,
+    durations: Vec<u32>,
+    head: Vec<u8>,
     sequence_number: u32,
     bytes_written: u64,
     fragments: u64,
@@ -272,6 +286,9 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             finished: false,
             init_written: false,
             held: Vec::new(),
+            runs: Vec::new(),
+            durations: Vec::new(),
+            head: Vec::new(),
             sequence_number: 0,
             bytes_written: 0,
             fragments: 0,
@@ -406,11 +423,18 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
         Ok(())
     }
 
-    /// The part of `track`'s pending samples that goes into a fragment
-    /// ending at media time `end` (`None`: everything, at the finish).
-    fn take_run(&mut self, track: usize, end: Option<i64>) -> Result<Option<Run>, MuxError> {
-        let last = self.last_sample_ticks(track)?;
-        let pending = &mut self.tracks[track].pending;
+    /// Plan `track`'s part of a fragment whose samples go up to media time
+    /// `end`, its last sample lasting until `last_end` when no pending
+    /// sample follows it (`None`: one sample duration). `end` `None`
+    /// takes every pending sample. The durations go to `durations`.
+    fn plan_run(
+        &self,
+        track: usize,
+        end: Option<i64>,
+        last_end: Option<i64>,
+        durations: &mut Vec<u32>,
+    ) -> Result<Option<Run>, MuxError> {
+        let pending = &self.tracks[track].pending;
         let count = match end {
             None => pending.len(),
             // A sample goes in when it starts before the end and its
@@ -423,22 +447,25 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
         if count == 0 {
             return Ok(None);
         }
-        let rest = pending.split_off(count);
-        let samples = std::mem::replace(pending, rest);
-        let mut durations = Vec::with_capacity(samples.len());
-        for (index, sample) in samples.iter().enumerate() {
-            let next = samples
+        let last = match last_end {
+            Some(_) => 0,
+            None => self.last_sample_ticks(track)?,
+        };
+        let first = durations.len();
+        for (index, sample) in pending[..count].iter().enumerate() {
+            let next = pending
                 .get(index + 1)
-                .or_else(|| self.tracks[track].pending.first())
-                .map_or(sample.dts + last, |next| next.dts);
+                .map_or_else(|| last_end.unwrap_or(sample.dts + last), |next| next.dts);
             durations.push(u32::try_from(next - sample.dts).map_err(|_| {
                 MuxError::InvalidPacket("sample duration does not fit in 32 bits".into())
             })?);
         }
         Ok(Some(Run {
             track,
-            samples,
-            durations,
+            count,
+            durations: first,
+            payload_offset: 0,
+            patch: 0,
         }))
     }
 
@@ -448,7 +475,29 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
         if self.tracks[0].pending.is_empty() {
             return Ok(());
         }
-        let mut runs = Vec::with_capacity(self.tracks.len());
+        let mut runs = std::mem::take(&mut self.runs);
+        let mut durations = std::mem::take(&mut self.durations);
+        runs.clear();
+        durations.clear();
+        let result = self
+            .plan_fragment(lead_next, &mut runs, &mut durations)
+            .and_then(|()| self.write_runs(&mut runs, &durations));
+        // Written or failed, the planned samples are done with; the
+        // buffers stay for the next fragment.
+        for run in &runs {
+            self.tracks[run.track].pending.drain(..run.count);
+        }
+        self.runs = runs;
+        self.durations = durations;
+        result
+    }
+
+    fn plan_fragment(
+        &self,
+        lead_next: Option<i64>,
+        runs: &mut Vec<Run>,
+        durations: &mut Vec<u32>,
+    ) -> Result<(), MuxError> {
         // The lead: everything pending; its last sample ends at
         // `lead_next`, or lasts one frame at the finish.
         let lead_end = match lead_next {
@@ -457,19 +506,7 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                 self.tracks[0].pending.last().map_or(0, |s| s.dts) + self.last_sample_ticks(0)?
             }
         };
-        let samples = std::mem::take(&mut self.tracks[0].pending);
-        let mut durations = Vec::with_capacity(samples.len());
-        for (index, sample) in samples.iter().enumerate() {
-            let next = samples.get(index + 1).map_or(lead_end, |next| next.dts);
-            durations.push(u32::try_from(next - sample.dts).map_err(|_| {
-                MuxError::InvalidPacket("sample duration does not fit in 32 bits".into())
-            })?);
-        }
-        runs.push(Run {
-            track: 0,
-            samples,
-            durations,
-        });
+        runs.extend(self.plan_run(0, None, Some(lead_end), durations)?);
         // The others: up to the end of the lead fragment, in their ticks.
         let lead = &self.tracks[0];
         let end_at = Timestamp::new(lead_end + lead.origin.unwrap_or(0), lead.timescale);
@@ -480,50 +517,40 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             } else {
                 None
             };
-            if let Some(run) = self.take_run(track, end)? {
-                runs.push(run);
-            }
+            runs.extend(self.plan_run(track, end, None, durations)?);
         }
-        self.write_runs(&runs)
+        Ok(())
     }
 
-    fn write_runs(&mut self, runs: &[Run]) -> Result<(), MuxError> {
+    fn write_runs(&mut self, runs: &mut [Run], durations: &[u32]) -> Result<(), MuxError> {
+        // Check every field before writing any, so a bad sample writes
+        // nothing.
+        let mut payload_len = 0_u64;
+        for run in runs.iter_mut() {
+            run.payload_offset = payload_len;
+            for sample in &self.tracks[run.track].pending[..run.count] {
+                i32::try_from(sample.composition_offset).map_err(|_| {
+                    MuxError::InvalidPacket("composition offset out of range".into())
+                })?;
+                payload_len += sample.data.len() as u64;
+            }
+        }
         self.sequence_number += 1;
         let sequence_number = self.sequence_number;
-        let sample_count: usize = runs.iter().map(|run| run.samples.len()).sum();
-        let mut moof = Vec::with_capacity(64 + runs.len() * 64 + sample_count * 16);
-        let mut patches = Vec::with_capacity(runs.len());
-        let mut payload_len = 0_u64;
-        let mut run_offsets = Vec::with_capacity(runs.len());
-        for run in runs {
-            run_offsets.push(payload_len);
-            payload_len += run
-                .samples
-                .iter()
-                .map(|sample| sample.data.len() as u64)
-                .sum::<u64>();
-        }
         let tracks = &self.tracks;
-        let mut failure = None;
-        write_box(&mut moof, *b"moof", |out| {
+        let head = &mut self.head;
+        head.clear();
+        write_box(head, *b"moof", |out| {
             write_full_box(out, *b"mfhd", 0, 0, |out| out.put_u32(sequence_number));
-            for run in runs {
+            for run in runs.iter_mut() {
+                let track = &tracks[run.track];
+                let samples = &track.pending[..run.count];
+                let run_durations = &durations[run.durations..run.durations + run.count];
                 let track_id = u32::try_from(run.track + 1).unwrap_or(u32::MAX);
-                let video = tracks[run.track].is_video();
-                let offsets: Result<Vec<i32>, _> = run
-                    .samples
-                    .iter()
-                    .map(|sample| i32::try_from(sample.composition_offset))
-                    .collect();
-                let Ok(offsets) = offsets else {
-                    failure = Some(MuxError::InvalidPacket(
-                        "composition offset out of range".into(),
-                    ));
-                    return;
-                };
-                let has_offsets = offsets.iter().any(|&offset| offset != 0);
-                let base_time = u64::try_from(run.samples[0].dts).unwrap_or(0);
-                let count = u32::try_from(run.samples.len()).unwrap_or(u32::MAX);
+                let video = track.is_video();
+                let has_offsets = samples.iter().any(|sample| sample.composition_offset != 0);
+                let base_time = u64::try_from(samples[0].dts).unwrap_or(0);
+                let count = u32::try_from(run.count).unwrap_or(u32::MAX);
                 write_box(out, *b"traf", |out| {
                     // default-base-is-moof: data offsets count from the moof.
                     write_full_box(out, *b"tfhd", 0, 0x02_0000, |out| out.put_u32(track_id));
@@ -532,11 +559,9 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                         0x0001 | 0x0100 | 0x0200 | 0x0400 | if has_offsets { 0x0800 } else { 0 };
                     write_full_box(out, *b"trun", u8::from(has_offsets), flags, |out| {
                         out.put_u32(count);
-                        patches.push(out.len());
+                        run.patch = out.len();
                         out.put_i32(0); // data_offset, patched below
-                        for ((sample, duration), offset) in
-                            run.samples.iter().zip(&run.durations).zip(&offsets)
-                        {
+                        for (sample, duration) in samples.iter().zip(run_durations) {
                             out.put_u32(*duration);
                             out.put_u32(u32::try_from(sample.data.len()).unwrap_or(u32::MAX));
                             out.put_u32(if sample.keyframe || !video {
@@ -545,41 +570,43 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                                 NON_SYNC_SAMPLE_FLAGS
                             });
                             if has_offsets {
-                                out.put_i32(*offset);
+                                // Checked above.
+                                out.put_i32(
+                                    i32::try_from(sample.composition_offset).unwrap_or_default(),
+                                );
                             }
                         }
                     });
                 });
             }
         });
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        let header = mdat_header(payload_len);
-        let base = (moof.len() + header.len()) as u64;
-        for (at, offset) in patches.iter().zip(&run_offsets) {
-            let data_offset = i32::try_from(base + offset)
+        put_mdat_header(head, payload_len);
+        let base = head.len() as u64;
+        for run in runs.iter() {
+            let data_offset = i32::try_from(base + run.payload_offset)
                 .map_err(|_| MuxError::InvalidPacket("fragment too large".into()))?;
-            moof[*at..*at + 4].copy_from_slice(&data_offset.to_be_bytes());
+            head[run.patch..run.patch + 4].copy_from_slice(&data_offset.to_be_bytes());
         }
 
-        self.write_all(&moof)?;
-        self.write_all(&header)?;
-        for run in runs {
-            for sample in &run.samples {
-                self.write_all(&sample.data)?;
-            }
-        }
+        write_fragment(
+            &mut self.sink,
+            head,
+            runs.iter().flat_map(move |run| {
+                tracks[run.track].pending[..run.count]
+                    .iter()
+                    .map(|sample| &sample.data[..])
+            }),
+            &mut self.bytes_written,
+        )?;
         self.sink.flush()?;
 
         self.fragments += 1;
-        for run in runs {
+        for run in runs.iter() {
             let track = &mut self.tracks[run.track];
-            track.samples += run.samples.len() as u64;
-            if let (Some(sample), Some(duration)) = (run.samples.last(), run.durations.last()) {
-                track.end = sample.dts + i64::from(*duration);
-            }
-            self.samples += run.samples.len() as u64;
+            track.samples += run.count as u64;
+            let last = run.durations + run.count - 1;
+            track.end = track.pending[run.count - 1].dts + i64::from(durations[last]);
+            self.samples += run.count as u64;
         }
         Ok(())
     }

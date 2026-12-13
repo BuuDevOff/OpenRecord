@@ -16,39 +16,56 @@ pub(crate) struct Obu {
 
 /// Split a packet into OBUs. Rejects malformed input instead of guessing.
 pub(crate) fn parse_obus(data: &[u8]) -> Result<Vec<Obu>, &'static str> {
-    let mut obus = Vec::new();
+    obus(data).collect()
+}
+
+/// The OBUs of a packet, in order, without collecting them. A malformed
+/// OBU ends the iteration with its error.
+fn obus(data: &[u8]) -> impl Iterator<Item = Result<Obu, &'static str>> + '_ {
     let mut pos = 0;
-    while pos < data.len() {
-        let header = data[pos];
-        if header & 0x80 != 0 {
-            return Err("OBU forbidden bit is set");
+    let mut failed = false;
+    std::iter::from_fn(move || {
+        if failed || pos >= data.len() {
+            return None;
         }
-        let kind = (header >> 3) & 0x0F;
-        let has_extension = header & 0x04 != 0;
-        let has_size = header & 0x02 != 0;
-        let mut cursor = pos + 1 + usize::from(has_extension);
-        if cursor > data.len() {
-            return Err("truncated OBU header");
+        let obu = obu_at(data, pos);
+        match &obu {
+            Ok(obu) => pos = obu.end,
+            Err(_) => failed = true,
         }
-        let payload_len = if has_size {
-            let (value, len) = read_leb128(&data[cursor..])?;
-            cursor += len;
-            usize::try_from(value).map_err(|_| "OBU size does not fit in memory")?
-        } else {
-            data.len() - cursor
-        };
-        let end = cursor
-            .checked_add(payload_len)
-            .filter(|&end| end <= data.len())
-            .ok_or("OBU larger than its packet")?;
-        obus.push(Obu {
-            kind,
-            start: pos,
-            end,
-        });
-        pos = end;
+        Some(obu)
+    })
+}
+
+/// The OBU that starts at `pos`.
+fn obu_at(data: &[u8], pos: usize) -> Result<Obu, &'static str> {
+    let header = data[pos];
+    if header & 0x80 != 0 {
+        return Err("OBU forbidden bit is set");
     }
-    Ok(obus)
+    let kind = (header >> 3) & 0x0F;
+    let has_extension = header & 0x04 != 0;
+    let has_size = header & 0x02 != 0;
+    let mut cursor = pos + 1 + usize::from(has_extension);
+    if cursor > data.len() {
+        return Err("truncated OBU header");
+    }
+    let payload_len = if has_size {
+        let (value, len) = read_leb128(&data[cursor..])?;
+        cursor += len;
+        usize::try_from(value).map_err(|_| "OBU size does not fit in memory")?
+    } else {
+        data.len() - cursor
+    };
+    let end = cursor
+        .checked_add(payload_len)
+        .filter(|&end| end <= data.len())
+        .ok_or("OBU larger than its packet")?;
+    Ok(Obu {
+        kind,
+        start: pos,
+        end,
+    })
 }
 
 /// Decode an unsigned LEB128 value of at most 8 bytes, as AV1 uses for
@@ -66,21 +83,38 @@ fn read_leb128(data: &[u8]) -> Result<(u64, usize), &'static str> {
 
 /// The sample to store for a packet: the packet without its temporal
 /// delimiter OBUs, which the binding says should not be stored. Zero-copy
-/// when the remaining OBUs are contiguous, which is the usual case.
+/// and allocation-free when the remaining OBUs are contiguous, which is
+/// the usual case (a leading temporal delimiter).
 pub(crate) fn sample_payload(data: &Bytes) -> Result<Bytes, &'static str> {
-    let kept: Vec<Obu> = parse_obus(data)?
-        .into_iter()
-        .filter(|obu| obu.kind != OBU_TEMPORAL_DELIMITER)
-        .collect();
-    let (Some(first), Some(last)) = (kept.first(), kept.last()) else {
+    // The span from the first kept OBU to the last, and whether a dropped
+    // one sits inside it.
+    let mut span: Option<(usize, usize)> = None;
+    let mut contiguous = true;
+    for obu in obus(data) {
+        let obu = obu?;
+        if obu.kind == OBU_TEMPORAL_DELIMITER {
+            continue;
+        }
+        span = Some(match span {
+            None => (obu.start, obu.end),
+            Some((start, end)) => {
+                contiguous &= end == obu.start;
+                (start, obu.end)
+            }
+        });
+    }
+    let Some((start, end)) = span else {
         return Err("packet holds no OBU besides temporal delimiters");
     };
-    if kept.windows(2).all(|pair| pair[0].end == pair[1].start) {
-        return Ok(data.slice(first.start..last.end));
+    if contiguous {
+        return Ok(data.slice(start..end));
     }
     let mut out = Vec::with_capacity(data.len());
-    for obu in &kept {
-        out.extend_from_slice(&data[obu.start..obu.end]);
+    for obu in obus(data) {
+        let obu = obu?;
+        if obu.kind != OBU_TEMPORAL_DELIMITER {
+            out.extend_from_slice(&data[obu.start..obu.end]);
+        }
     }
     Ok(Bytes::from(out))
 }

@@ -4,7 +4,11 @@
 //! first packet arrives, then one fragment (`moof` + `mdat`) per GOP, cut
 //! earlier if it would exceed the maximum fragment duration. Every
 //! fragment is written and flushed as soon as it is complete, so a crash
-//! loses at most the fragment in progress.
+//! loses at most the fragment in progress. The fragment's `moof`, its
+//! `mdat` header and its small samples go out in one write; larger samples
+//! are written from the packets' own buffers. The buffers of a fragment
+//! are reused for the next one, so a warm writer allocates nothing per
+//! packet (ADR-0051).
 //!
 //! Codecs: AV1 (`av01`/`av1C`, ADR-0010), H.264 (`avc1`/`avcC`) and HEVC
 //! (`hvc1`/`hvcC`) (ADR-0018). H.264 and HEVC samples hold NAL units with
@@ -24,7 +28,9 @@ use openrecord_media_core::{ColorRange, Timestamp, NANOSECOND_TIME_BASE};
 
 use crate::av1;
 use crate::avc::{self, AvcConfig};
-use crate::boxes::{mdat_header, put_unity_matrix, write_box, write_full_box, Put};
+use crate::boxes::{
+    put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
+};
 use crate::hevc::{self, HevcConfig};
 
 /// `trun` sample flags of a sync sample: depends on no other sample.
@@ -157,6 +163,9 @@ pub struct Fmp4Writer<W: SyncWrite> {
     codec: CodecTrack,
     init_written: bool,
     pending: Vec<Sample>,
+    /// The `moof` and `mdat` header of the fragment being written, and its
+    /// small samples; reused from fragment to fragment.
+    head: Vec<u8>,
     sequence_number: u32,
     bytes_written: u64,
     fragments: u64,
@@ -210,6 +219,7 @@ impl<W: SyncWrite> Fmp4Writer<W> {
             codec,
             init_written: false,
             pending: Vec::new(),
+            head: Vec::new(),
             sequence_number: 0,
             bytes_written: 0,
             fragments: 0,
@@ -356,32 +366,42 @@ impl<W: SyncWrite> Fmp4Writer<W> {
         if self.pending.is_empty() {
             return Ok(());
         }
-        let samples = std::mem::take(&mut self.pending);
-        let mut durations = Vec::with_capacity(samples.len());
-        for (index, sample) in samples.iter().enumerate() {
-            let next = samples.get(index + 1).map_or(next_dts, |next| next.dts);
-            let duration = u32::try_from(next - sample.dts).map_err(|_| {
-                MuxError::InvalidPacket("sample duration does not fit in 32 bits".into())
-            })?;
-            durations.push(duration);
-        }
-        let offsets: Vec<i32> = samples
-            .iter()
-            .map(|sample| i32::try_from(sample.composition_offset))
-            .collect::<Result<_, _>>()
-            .map_err(|_| MuxError::InvalidPacket("composition offset out of range".into()))?;
-        let has_offsets = offsets.iter().any(|&offset| offset != 0);
-        let payload_len: u64 = samples.iter().map(|sample| sample.data.len() as u64).sum();
+        let result = self.write_pending(next_dts);
+        // Written or failed, the samples are done with; their buffer stays
+        // for the next fragment.
+        self.pending.clear();
+        result
+    }
 
+    fn write_pending(&mut self, next_dts: i64) -> Result<(), MuxError> {
+        let samples = &self.pending;
+        let duration = |index: usize| {
+            let next = samples.get(index + 1).map_or(next_dts, |next| next.dts);
+            u32::try_from(next - samples[index].dts).map_err(|_| {
+                MuxError::InvalidPacket("sample duration does not fit in 32 bits".into())
+            })
+        };
+        // Check every field before writing any, so a bad sample writes
+        // nothing.
+        let mut has_offsets = false;
+        let mut payload_len = 0_u64;
+        for (index, sample) in samples.iter().enumerate() {
+            duration(index)?;
+            i32::try_from(sample.composition_offset)
+                .map_err(|_| MuxError::InvalidPacket("composition offset out of range".into()))?;
+            has_offsets |= sample.composition_offset != 0;
+            payload_len += sample.data.len() as u64;
+        }
+        let sample_count = u32::try_from(samples.len())
+            .map_err(|_| MuxError::InvalidPacket("too many samples in a fragment".into()))?;
         self.sequence_number += 1;
         let sequence_number = self.sequence_number;
         let base_time = u64::try_from(samples[0].dts).unwrap_or(0);
-        let sample_count = u32::try_from(samples.len())
-            .map_err(|_| MuxError::InvalidPacket("too many samples in a fragment".into()))?;
 
-        let mut moof = Vec::with_capacity(128 + samples.len() * 16);
+        let head = &mut self.head;
+        head.clear();
         let mut data_offset_at = 0;
-        write_box(&mut moof, *b"moof", |out| {
+        write_box(head, *b"moof", |out| {
             write_full_box(out, *b"mfhd", 0, 0, |out| out.put_u32(sequence_number));
             write_box(out, *b"traf", |out| {
                 // default-base-is-moof: data offsets count from the moof.
@@ -393,9 +413,9 @@ impl<W: SyncWrite> Fmp4Writer<W> {
                     out.put_u32(sample_count);
                     data_offset_at = out.len();
                     out.put_i32(0); // data_offset, patched below
-                    for ((sample, duration), offset) in samples.iter().zip(&durations).zip(&offsets)
-                    {
-                        out.put_u32(*duration);
+                    for (index, sample) in samples.iter().enumerate() {
+                        // Both checked above.
+                        out.put_u32(duration(index).unwrap_or_default());
                         out.put_u32(u32::try_from(sample.data.len()).unwrap_or(u32::MAX));
                         out.put_u32(if sample.keyframe {
                             SYNC_SAMPLE_FLAGS
@@ -403,22 +423,25 @@ impl<W: SyncWrite> Fmp4Writer<W> {
                             NON_SYNC_SAMPLE_FLAGS
                         });
                         if has_offsets {
-                            out.put_i32(*offset);
+                            out.put_i32(
+                                i32::try_from(sample.composition_offset).unwrap_or_default(),
+                            );
                         }
                     }
                 });
             });
         });
-        let header = mdat_header(payload_len);
-        let data_offset = i32::try_from(moof.len() + header.len())
+        put_mdat_header(head, payload_len);
+        let data_offset = i32::try_from(head.len())
             .map_err(|_| MuxError::InvalidPacket("fragment header too large".into()))?;
-        moof[data_offset_at..data_offset_at + 4].copy_from_slice(&data_offset.to_be_bytes());
+        head[data_offset_at..data_offset_at + 4].copy_from_slice(&data_offset.to_be_bytes());
 
-        self.write_all(&moof)?;
-        self.write_all(&header)?;
-        for sample in &samples {
-            self.write_all(&sample.data)?;
-        }
+        write_fragment(
+            &mut self.sink,
+            head,
+            samples.iter().map(|sample| &sample.data[..]),
+            &mut self.bytes_written,
+        )?;
         self.sink.flush()?;
 
         self.fragments += 1;
