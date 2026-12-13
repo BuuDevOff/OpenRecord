@@ -320,6 +320,7 @@ mod tests {
     use openrecord_application::ports::recorder::{
         LaunchedRecording, LocalTime, Recorder, RecorderStatus, RecordingFolder, RecordingLauncher,
     };
+    use openrecord_application::ports::recordings_folder::FolderProblem;
     use openrecord_application::services::mux_loop::{DurabilityStats, MuxLoopReport};
     use openrecord_application::services::recorder::RecorderService;
 
@@ -485,11 +486,11 @@ mod tests {
         }
     }
 
-    struct FakeFolder(Result<PathBuf, &'static str>);
+    struct FakeFolder(Result<PathBuf, String>);
 
     impl RecordingFolder for FakeFolder {
         fn directory(&self) -> Result<PathBuf, String> {
-            self.0.clone().map_err(str::to_owned)
+            self.0.clone()
         }
 
         fn local_time(&self) -> LocalTime {
@@ -505,7 +506,7 @@ mod tests {
     }
 
     /// What the status line says after a start, and a stop if one runs.
-    fn problem(outcome: Outcome, folder: Result<PathBuf, &'static str>) -> String {
+    fn problem(outcome: Outcome, folder: Result<PathBuf, String>) -> String {
         let recorder = RecorderService::new(
             Arc::new(FakeLauncher(outcome)),
             Arc::new(FakeFolder(folder)),
@@ -530,17 +531,27 @@ mod tests {
             .iter()
             .map(|sentence| problem(Outcome::Refused(sentence), folder()))
             .collect();
-        for sentence in [
-            crate::recording::NO_FOLDER,
-            crate::recording::FOLDER_FAILED,
-            crate::recording::FOLDER_DENIED,
-        ] {
-            shown.push(problem(Outcome::NameTaken, Err(sentence)));
+        let folder_problems = [
+            FolderProblem::NoFolder,
+            FolderProblem::SettingUnreadable,
+            FolderProblem::Unavailable,
+            FolderProblem::NotAFolder,
+            FolderProblem::Denied,
+            FolderProblem::ReadOnly,
+            FolderProblem::Full,
+            FolderProblem::NotMade,
+            FolderProblem::NotWritable,
+        ];
+        for folder_problem in folder_problems {
+            shown.push(problem(Outcome::NameTaken, Err(folder_problem.to_string())));
         }
         shown.push(problem(Outcome::NameTaken, folder()));
         shown.push(problem(Outcome::StopFails, folder()));
         shown.push(problem(Outcome::Incomplete, folder()));
-        assert_eq!(shown.len(), LAUNCH_FAILURES.len() + 6);
+        assert_eq!(
+            shown.len(),
+            LAUNCH_FAILURES.len() + folder_problems.len() + 3
+        );
         for text in &shown {
             assert!(
                 text.chars().count() <= STATUS_BUDGET,
