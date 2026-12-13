@@ -10,10 +10,12 @@ it must follow it or record why it cannot.
   through. Panels are slightly denser glass layers with thin light
   borders and rounded corners.
 - **Two themes**, each with an opaque fallback:
-  - **Dark Glass** (the "Darker" theme): graphite glass, black lifted
-    slightly towards grey (`#1E1E24` base, panels `#27272E`). On
-    2026-12-12 the owner first asked for a greyer background, then for
-    something darker, close to Discord's near-black greys.
+  - **Dark Glass** (the "Darker" theme): black-tinted glass. The window
+    background is RGB 10, 8, 10 (`#0A080A`) at every opacity, so a
+    see-through window reads as a pane of tinted black glass; panels
+    stay graphite (`#27272E`). On 2026-12-12 the owner first asked for a
+    greyer background, then for something darker, close to Discord's
+    near-black greys (`#1E1E24`); on 2026-12-13 for this black tint.
   - **Light Glass**: frosted white glass with dark text.
 - **Palette: black and violet**, from the logo. The brand accent is
   violet (`#7C3AED` to `#A78BFA`), used for the active tab, primary
@@ -46,10 +48,10 @@ cannot set its radius.
   Windows.** The blur setting is still continuous: 0 asks for
   `Transparent`, anything above asks for the chosen material, and Open
   Record composites a frost veil (up to 35 % alpha) into the window
-  tint. In Dark Glass the veil (`#3A3A42`) is a little lighter than the
-  base, so a higher value evens out the backdrop: bright areas darken,
-  dark areas lift, and the glass stays dark. The veil lowers the contrast of what shows through;
-  it does not change the system blur radius.
+  tint. In Dark Glass the veil is the black tint itself, so a higher
+  value makes the glass denser, never greyer. The veil lowers the
+  contrast of what shows through; it does not change the system blur
+  radius.
 - **macOS.** Translucent materials with a few system-defined blur
   strengths; steps map to those materials.
 - **Linux.** Depends on the compositor. Some (KDE Plasma, Hyprland) blur

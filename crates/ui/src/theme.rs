@@ -286,7 +286,9 @@ impl ThemeSettings {
         };
         match self.theme {
             ThemeKind::DarkGlass => Palette {
-                window: over(tokens::FROST_DARK, frost, tokens::GRAPHITE_900, opacity),
+                // The veil is the tint itself: more blur makes the glass
+                // denser, never greyer.
+                window: over(tokens::TINT_950, frost, tokens::TINT_950, opacity),
                 panel: with_alpha(tokens::GRAPHITE_800, panel),
                 panel_strong: with_alpha(tokens::GRAPHITE_700, panel_strong),
                 border: with_alpha(tokens::WHITE, 0.10),
@@ -545,10 +547,11 @@ mod tests {
         }
         // 30 % tint under a 35 % veil: 1 - 0.7 × 0.65.
         assert!((last - 0.545).abs() < 1e-4);
-        // The veil lifts the dark glass a little and never tints it.
+        // On the dark glass the veil is the tint itself: denser, never
+        // lighter.
         let (clear, frosted) = (at(0).palette().window, at(100).palette().window);
-        assert!(frosted.l > clear.l);
-        assert!(frosted.s <= clear.s);
+        assert!((frosted.l - clear.l).abs() < 1e-4);
+        assert!(frosted.a > clear.a);
         let opaque = ThemeSettings {
             opaque: true,
             ..at(100)
@@ -570,16 +573,20 @@ mod tests {
     }
 
     #[test]
-    fn dark_glass_is_near_black_graphite() {
+    fn dark_glass_is_black_tinted_glass() {
         let window = ThemeSettings {
             blur: Percent::new(0),
             ..ThemeSettings::default()
         }
         .palette()
         .window;
-        // Black lifted towards grey: darker than mid-grey, barely tinted.
-        assert!(window.l > 0.09 && window.l < 0.16, "lightness {}", window.l);
-        assert!(window.s < 0.12, "saturation {}", window.s);
+        // RGB 10, 8, 10 whatever the opacity: only the density changes.
+        let rgba = Rgba::from(window);
+        let channel = |value: f32| (value * 255.0).round();
+        assert_eq!(
+            (channel(rgba.r), channel(rgba.g), channel(rgba.b)),
+            (10.0, 8.0, 10.0)
+        );
     }
 
     #[test]
@@ -666,7 +673,7 @@ mod tests {
             ThemeKind::DarkGlass => [
                 base(tokens::GRAPHITE_800),
                 base(tokens::GRAPHITE_700),
-                base(tokens::GRAPHITE_900),
+                base(tokens::TINT_950),
             ],
             ThemeKind::LightGlass => [
                 base(tokens::WHITE),

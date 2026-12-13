@@ -25,17 +25,14 @@ pub const INK_300: u32 = 0x00B9_B2CC;
 /// Faint text on dark glass: 5:1 on a graphite panel, for captions.
 pub const INK_400: u32 = 0x00A9_A6B8;
 
-/// Graphite: the base of the dark glass, a black lifted towards grey with
-/// a cool hint.
-pub const GRAPHITE_900: u32 = 0x001E_1E24;
+/// Black tint: the base of the dark glass, RGB 10, 8, 10 (owner request,
+/// 2026-12-13). Through a see-through window it reads as a pane of
+/// black-tinted glass.
+pub const TINT_950: u32 = 0x000A_080A;
 /// Lifted graphite for dark glass panels.
 pub const GRAPHITE_800: u32 = 0x0027_272E;
 /// Raised graphite for dense dark surfaces and secondary buttons.
 pub const GRAPHITE_700: u32 = 0x0031_3139;
-/// Frost veil of the dark glass: a little lighter than the base, so a
-/// stronger blur evens out the backdrop (bright areas darken, dark areas
-/// lift) without turning the glass grey.
-pub const FROST_DARK: u32 = 0x003A_3A42;
 
 /// Light grey base of the light glass.
 pub const MIST_100: u32 = 0x00E7_E6ED;
