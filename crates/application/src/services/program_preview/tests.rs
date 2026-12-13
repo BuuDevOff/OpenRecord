@@ -258,6 +258,25 @@ fn close(a: f32, b: f32) -> bool {
 }
 
 #[test]
+fn the_sizes_sources_were_drawn_at_are_published_until_stop() {
+    let f = fixture();
+    assert!(f.preview.source_sizes().is_empty());
+    let (source, _) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    let size = SourceKindTag::Color
+        .default_kind()
+        .intrinsic_size()
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for("a frame", || f.preview.latest().is_some());
+    assert_eq!(f.preview.source_sizes().get(&source), Some(&size));
+    f.preview.stop();
+    assert!(f.preview.source_sizes().is_empty());
+}
+
+#[test]
 fn a_colour_fills_the_preview_and_a_still_scene_is_drawn_once() {
     let f = fixture();
     let (source, _) = f

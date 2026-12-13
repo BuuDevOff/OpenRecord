@@ -5,12 +5,16 @@
 //! [`crate::services::program_preview::ProgramPreviewService`] draws the
 //! active scene with a [`PreviewRenderer`] and the still images a
 //! [`StillImageLoader`] decodes. [`CaptureTargets`] lists what a capture
-//! source can point at, for the source's menu.
+//! source can point at, for the source's menu. The preview also tells the
+//! size it drew each source at, so the stage can place items on the canvas
+//! (ADR-0029).
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::source::CaptureTarget;
 use openrecord_media_core::VideoFrame;
@@ -84,6 +88,12 @@ pub trait ProgramPreview: Send + Sync {
 
     /// The newest frame, if one was drawn since the last start.
     fn latest(&self) -> Option<Arc<PreviewFrame>>;
+
+    /// The size, in pixels, of every source the newest frame was laid out
+    /// with. Empty until a frame is drawn, and by default.
+    fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
+        Arc::default()
+    }
 }
 
 /// What capture sources can point at.

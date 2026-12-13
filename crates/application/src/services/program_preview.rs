@@ -83,6 +83,8 @@ impl std::fmt::Debug for PreviewPorts {
 struct Shared {
     status: PreviewStatus,
     latest: Option<Arc<PreviewFrame>>,
+    /// Sizes of the sources latest was laid out with.
+    sizes: Arc<HashMap<SourceId, Size>>,
     size: Size,
     sequence: u64,
 }
@@ -131,6 +133,7 @@ impl ProgramPreviewService {
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
                     latest: None,
+                    sizes: Arc::default(),
                     size: Size::new(0, 0),
                     sequence: 0,
                 }),
@@ -201,12 +204,17 @@ impl ProgramPreview for ProgramPreviewService {
         let mut shared = self.inner.shared();
         shared.status = PreviewStatus::Stopped;
         shared.latest = None;
+        shared.sizes = Arc::default();
         drop(shared);
         drop(worker);
     }
 
     fn latest(&self) -> Option<Arc<PreviewFrame>> {
         self.inner.shared().latest.clone()
+    }
+
+    fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
+        Arc::clone(&self.inner.shared().sizes)
     }
 }
 
@@ -292,6 +300,7 @@ impl Inner {
             layers: Vec::new(),
         };
         let mut frames = Vec::new();
+        let mut sizes = HashMap::new();
         match self.scenes.active() {
             None => inputs.reconcile(&collection, &HashSet::new()),
             Some(active) => {
@@ -307,6 +316,11 @@ impl Inner {
                         problem = Some("The scene could not be laid out.".to_owned());
                     }
                     Ok(list) => {
+                        sizes.extend(
+                            list.layers
+                                .iter()
+                                .map(|layer| (layer.source, layer.source_size)),
+                        );
                         let needed: HashSet<SourceId> = list
                             .layers
                             .iter()
@@ -339,6 +353,9 @@ impl Inner {
         };
         let mut shared = self.shared();
         if let Some(bgra) = bgra {
+            if *shared.sizes != sizes {
+                shared.sizes = Arc::new(sizes);
+            }
             shared.sequence += 1;
             shared.latest = Some(Arc::new(PreviewFrame {
                 width: size.width,
