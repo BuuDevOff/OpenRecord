@@ -10,7 +10,7 @@ use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
     UnavailableProgramPreview, UnavailableRecorder, UnavailableResourceMonitor,
-    UnavailableSceneFiles, UnavailableVirtualCamera,
+    UnavailableSceneFiles, UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -18,6 +18,7 @@ use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
+use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 use openrecord_application::services::scene::SceneService;
 
@@ -105,6 +106,10 @@ pub struct UiServices {
     /// The Record control (ADR-0027). Its start and stop block, so the
     /// views call them on the background executor.
     pub recorder: Arc<dyn Recorder>,
+    /// The recovery report of interrupted recordings (ADR-0025). Its scan,
+    /// repair and removal block, so the views call them on the background
+    /// executor.
+    pub recovery: Arc<dyn StartupRecovery>,
 }
 
 impl UiServices {
@@ -130,6 +135,9 @@ impl UiServices {
             capture_targets: preview,
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
+            )),
+            recovery: Arc::new(UnavailableStartupRecovery::new(
+                "Recovery is not available in this build.",
             )),
         }
     }
