@@ -88,7 +88,10 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
             later: &["Global hotkeys and custom shortcuts."],
         },
         SettingsCategory::Advanced => InfoPage {
-            now: &["Logs go to standard output; RUST_LOG sets their level."],
+            now: &[
+                "Logs go to standard output; RUST_LOG sets their level.",
+                "A Windows release build has no console, so its logs are not shown.",
+            ],
             later: &["Threads, GPU and diagnostics."],
         },
         SettingsCategory::Privacy => InfoPage {

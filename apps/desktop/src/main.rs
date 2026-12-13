@@ -31,6 +31,10 @@
 //! See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
+// A release build on Windows is a windowed program: started from its
+// shortcut it opens no console window next to the app (ADR-0035). Its log
+// lines then go nowhere; a debug build keeps the console.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod recording;
 mod recovery;
