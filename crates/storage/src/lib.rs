@@ -32,6 +32,7 @@ pub mod destinations;
 pub mod paths;
 pub mod preferences;
 pub mod scenes;
+pub mod workspace;
 
 pub use audio_routing::{
     AudioRoutingFileError, JsonAudioPresetCodec, JsonAudioRoutingRepository, OpenedAudioRouting,

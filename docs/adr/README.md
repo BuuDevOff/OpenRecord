@@ -39,6 +39,7 @@ supersede an earlier one; we never edit history.
 | [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
 | [0040](0040-headless-ui-test-harness.md) | Headless UI tests on GPUI's test platform | proposed |
+| [0041](0041-workspace-layout-and-its-persistence.md) | The Production workspace layout and its persistence | proposed |
 
 ## Writing a new ADR
 

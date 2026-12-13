@@ -9,8 +9,9 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    UnavailableProgramPreview, UnavailableRecorder, UnavailableResourceMonitor,
-    UnavailableSceneFiles, UnavailableStartupRecovery, UnavailableVirtualCamera,
+    InMemoryWorkspaceStore, UnavailableProgramPreview, UnavailableRecorder,
+    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableStartupRecovery,
+    UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -20,6 +21,7 @@ use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
+use openrecord_application::ports::workspace::WorkspaceStore;
 use openrecord_application::services::scene::SceneService;
 
 /// Where a port keeps what it is given, as the composition root wired it.
@@ -110,6 +112,10 @@ pub struct UiServices {
     /// repair and removal block, so the views call them on the background
     /// executor.
     pub recovery: Arc<dyn StartupRecovery>,
+    /// The Production workspace's layout and saved layouts (ADR-0041).
+    /// Loading answers from memory; saving syncs the disk, so the views
+    /// call it on the background executor.
+    pub workspace: Arc<dyn WorkspaceStore>,
 }
 
 impl UiServices {
@@ -139,6 +145,7 @@ impl UiServices {
             recovery: Arc::new(UnavailableStartupRecovery::new(
                 "Recovery is not available in this build.",
             )),
+            workspace: Arc::new(InMemoryWorkspaceStore::default()),
         }
     }
 }
