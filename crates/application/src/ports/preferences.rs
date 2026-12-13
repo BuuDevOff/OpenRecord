@@ -1,8 +1,10 @@
 //! The user's preferences that outlive a session (`TASK.md` 3.4, 11.7e).
 //!
-//! Only the window's appearance for now: what the Appearance page of
-//! Settings edits. The types are plain data, so that the storage adapter
-//! can validate and version them without knowing the UI's theme types.
+//! The window's appearance, which the Appearance page of Settings edits,
+//! and whether Open Record looks for a newer version when it starts
+//! (ADR-0036), which the Updates page edits. The types are plain data, so
+//! that the storage adapter can validate and version them without knowing
+//! the UI's theme types.
 
 use crate::errors::ApplicationError;
 
@@ -59,8 +61,8 @@ impl AppearancePreferences {
 
 /// Where preferences are kept.
 ///
-/// [`PreferencesStore::save_appearance`] may sync the disk: call it from a
-/// background executor, never from the UI thread.
+/// The `save_` methods may sync the disk: call them from a background
+/// executor, never from the UI thread.
 pub trait PreferencesStore: Send + Sync {
     /// The saved appearance, or `None` when none was saved.
     fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError>;
@@ -68,6 +70,13 @@ pub trait PreferencesStore: Send + Sync {
     /// Save `appearance`, replacing the saved one. Fails without changing
     /// anything when a percentage is above 100.
     fn save_appearance(&self, appearance: AppearancePreferences) -> Result<(), ApplicationError>;
+
+    /// Whether Open Record looks for a newer version when it starts. On
+    /// until the user turns it off.
+    fn checks_for_updates(&self) -> Result<bool, ApplicationError>;
+
+    /// Turn the look for a newer version at startup on or off.
+    fn save_checks_for_updates(&self, on: bool) -> Result<(), ApplicationError>;
 }
 
 #[cfg(test)]
