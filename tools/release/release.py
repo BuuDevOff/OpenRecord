@@ -7,6 +7,7 @@ Commands:
          `key=value` lines for $GITHUB_OUTPUT.
   notes  Write the release notes: the CHANGELOG.md section of a version,
          followed by the download table.
+  plist  Print the Info.plist of Open Record.app for a version.
 
 Only the standard library is used, so the workflow needs no install step.
 """
@@ -135,22 +136,64 @@ def downloads(label: str) -> str:
 
 | File | Platform | State |
 |---|---|---|
-| `OpenRecord-{label}-windows-x64.zip` | Windows 10 and 11, x64 | The app has been run on Windows 11. A console window opens next to it. |
-| `OpenRecord-{label}-linux-x64.tar.gz` | Linux x64, built on Ubuntu 24.04 | Built and tested in CI, never run as an app. No capture or recording on Linux yet. |
-| `OpenRecord-{label}-macos-arm64.tar.gz` | macOS on Apple silicon | Built and tested in CI, never run as an app. No capture or recording on macOS yet. |
+| `OpenRecord-{label}-windows-x64.zip` | Windows 10 and 11, x64 | `openrecord.exe`, with the Open Record icon. The app has been run on Windows 11. A console window opens next to it. |
+| `OpenRecord-{label}-linux-x64.tar.gz` | Linux x64, built on Ubuntu 24.04 | `openrecord` with `openrecord.desktop` and its icon. Built and tested in CI, never run as an app. No capture or recording on Linux yet. |
+| `OpenRecord-{label}-macos-arm64.tar.gz` | macOS on Apple silicon | `Open Record.app`. Built and tested in CI, never run as an app. No capture or recording on macOS yet. |
 | `SHA256SUMS.txt` | | SHA-256 of every file above. |
 
-Each archive holds the `openrecord` program, `LICENSE`, `NOTICE`, `README.md`,
-`CHANGELOG.md` and `THIRD-PARTY-NOTICES.html` (the licenses of the bundled
-dependencies).
+Each archive also holds `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
+`THIRD-PARTY-NOTICES.html` (the licenses of the bundled dependencies).
 
 - This is a pre-alpha build: settings files and interfaces can still change.
   Do not rely on it for recordings you cannot afford to lose.
-- Nothing is code-signed. Windows SmartScreen and macOS Gatekeeper warn
-  about an unknown publisher; on macOS, remove the quarantine flag with
-  `xattr -d com.apple.quarantine openrecord`.
+- Nothing is code-signed (the macOS app has only an ad-hoc signature).
+  Windows SmartScreen warns about an unknown publisher; on macOS, remove
+  the quarantine flag with `xattr -dr com.apple.quarantine "Open Record.app"`.
 - The license is a draft (`LICENSE`): source available, not open source.
 """
+
+
+# Bundle identifier of Open Record.app (ADR-0035, proposed).
+BUNDLE_IDENTIFIER = "fr.buudevoff.openrecord"
+
+
+def plist(version: str) -> str:
+    """The Info.plist of Open Record.app.
+
+    macOS wants a version of up to three numbers, so a pre-release part
+    (`-rc.1`) is left out of the bundle versions.
+    """
+    match = SEMVER.match(version)
+    if match is None:
+        fail(f"{version!r} is not a SemVer version")
+    numbers = ".".join(match.group(i) for i in (1, 2, 3))
+    entries = {
+        "CFBundleDevelopmentRegion": "en",
+        "CFBundleDisplayName": "Open Record",
+        "CFBundleExecutable": "openrecord",
+        "CFBundleIconFile": "openrecord",
+        "CFBundleIdentifier": BUNDLE_IDENTIFIER,
+        "CFBundleInfoDictionaryVersion": "6.0",
+        "CFBundleName": "Open Record",
+        "CFBundlePackageType": "APPL",
+        "CFBundleShortVersionString": numbers,
+        "CFBundleVersion": numbers,
+        "NSHumanReadableCopyright": "Copyright (c) 2026 BuuDevOff",
+    }
+    lines = [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"'
+        ' "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
+        '<plist version="1.0">',
+        "<dict>",
+    ]
+    for key, value in entries.items():
+        lines.append(f"\t<key>{key}</key>")
+        lines.append(f"\t<string>{value}</string>")
+    lines.append("\t<key>NSHighResolutionCapable</key>")
+    lines.append("\t<true/>")
+    lines += ["</dict>", "</plist>", ""]
+    return "\n".join(lines)
 
 
 def notes(section: str, label: str, root: Path = ROOT) -> str:
@@ -175,10 +218,15 @@ def main(argv: list[str]) -> None:
     notes_parser.add_argument("--label", required=True, help="the version in the file names")
     notes_parser.add_argument("--out", required=True)
 
+    plist_parser = commands.add_parser("plist")
+    plist_parser.add_argument("--version", required=True)
+
     args = parser.parse_args(argv)
     if args.command == "plan":
         for key, value in plan(args.event, args.sha, args.tag_exists).items():
             print(f"{key}={value}")
+    elif args.command == "plist":
+        sys.stdout.write(plist(args.version))
     else:
         Path(args.out).write_text(notes(args.section, args.label), encoding="utf-8")
 
