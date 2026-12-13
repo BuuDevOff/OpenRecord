@@ -230,7 +230,7 @@ impl Shell {
     ) {
         self.production
             .update(cx, |production, cx| production.set_motion(motion, cx));
-        self.settings_view.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     /// Arrange the Production tab as `layout` (a preset of Settings).
