@@ -7,9 +7,11 @@
 //! them touches the disk, the operating system or a plugin.
 
 mod platform;
+mod plugin_host;
 mod volume_space;
 
 pub use platform::{
     InMemoryGlobalHotkeys, InMemoryKeepAwake, InMemoryNotifier, InMemorySystemPermissions,
 };
+pub use plugin_host::{HostCalls, InMemoryPluginHost};
 pub use volume_space::InMemoryVolumeSpace;

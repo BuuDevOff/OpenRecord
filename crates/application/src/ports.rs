@@ -13,6 +13,7 @@ pub mod keep_awake;
 pub mod muxing;
 pub mod notifications;
 pub mod platform;
+pub mod plugin_host;
 pub mod plugins;
 pub mod preferences;
 pub mod program;
