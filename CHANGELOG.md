@@ -19,6 +19,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   each with the license files and third-party notices, and publishes the
   release with checksums. Run by hand, it builds the archives without
   publishing. The version is still 0.0.0, so nothing is released yet.
+- The Open Record icon on the program: embedded in `openrecord.exe` on
+  Windows, where the window and the taskbar show it too; `Open
+  Record.app` on macOS; an icon and a desktop entry next to the program
+  on Linux (ADR-0035).
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift

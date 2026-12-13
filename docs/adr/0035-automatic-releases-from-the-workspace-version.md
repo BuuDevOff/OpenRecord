@@ -67,18 +67,42 @@ passed for a push, and by hand.
   (Apple silicon), with the toolchain of `rust-toolchain.toml`. Each job
   checks the runner's architecture first, so an archive name never lies.
   The release build starts from a clean `target`; only downloaded crates
-  are cached.
+  are cached. On Windows the target directory is on `C:`. What was
+  observed: on the `windows-2025-vs2026` image, one release build under
+  `D:\a` failed while rustc wrote LLVM bitcode ("A device which does not
+  exist was specified", os error 433), although `D:` is NTFS with 147 GB
+  free; the same build then passed with its target on `C:`. The cause is
+  not known.
 - **Third-party notices:** `cargo-about` 0.9.3 writes
   `THIRD-PARTY-NOTICES.html` for the desktop program's dependencies on
   the three targets (`tools/release/about.toml`), with the license
   allow-list of `deny.toml`, ignoring build and dev dependencies. It
   fails when a license cannot be determined.
+- **The program's icon:** the owner asked for the program to carry the
+  Open Record logo. `tools/release/icons.py` makes
+  `apps/desktop/assets/openrecord.ico`, `.icns` and `.png` from
+  `docs/assets/logo.png` (a 1024 x 1024 square centred on it); the files
+  are committed.
+  - Windows: `apps/desktop/build.rs` compiles the icon, as resource 1,
+    and the version information (product name, version, copyright) into
+    `openrecord.exe` with `winresource` 0.1.34 (MIT, a build dependency
+    only, `toml` feature off). GPUI loads icon resource 1 for its window
+    class, so the same icon shows in Explorer, on the taskbar and in the
+    title bar.
+  - macOS: the archive holds `Open Record.app` (`Contents/MacOS/openrecord`,
+    `Contents/Resources/openrecord.icns`, an `Info.plist` with the bundle
+    identifier `fr.buudevoff.openrecord`), with an ad-hoc signature made
+    on the runner. A bare program has no icon on macOS.
+  - Linux: the archive holds `openrecord.png` and `openrecord.desktop`
+    next to the program; an ELF program has no icon of its own.
 - **Archives:** `OpenRecord-<version>-windows-x64.zip`,
   `OpenRecord-<version>-linux-x64.tar.gz` and
-  `OpenRecord-<version>-macos-arm64.tar.gz`, each holding the program,
-  `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
+  `OpenRecord-<version>-macos-arm64.tar.gz`, each holding the platform's
+  files above, `LICENSE`, `NOTICE`, `README.md`, `CHANGELOG.md` and
   `THIRD-PARTY-NOTICES.html`, plus `SHA256SUMS.txt`. File times are set to
-  the commit time.
+  the commit time. `tools/release/stage.sh` puts each platform's files
+  together on its runner; they travel as a tar, which keeps the
+  executable bits and the bundle.
 - **Publish:** the release is created as a draft at the planned commit,
   given its files, then published, which creates the tag; a failure
   leaves at most a draft, which the next run replaces. A published
@@ -112,6 +136,12 @@ push to `main`. `CONTRIBUTING.md` describes it.
   still open in `TASK.md` section 14.
 - The Windows program is a console program: a console window opens next
   to the app. The download table says so until it changes.
+- The bundle identifier `fr.buudevoff.openrecord` is new and matters
+  later (macOS permissions, the camera extension of `TASK.md` 7.9f); it is
+  part of this proposal.
+- The macOS app is not signed with a Developer ID nor notarized: after
+  download, macOS refuses to open it until the quarantine flag is
+  removed. The release notes say how.
 - The Linux program is built on Ubuntu 24.04 and needs its glibc or a
   newer one.
 - macOS on Intel, Linux on ARM and Windows on ARM are not built.
