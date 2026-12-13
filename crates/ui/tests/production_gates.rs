@@ -19,6 +19,7 @@ use std::time::Duration;
 use gpui::{point, px, size, Modifiers, Pixels, Point, TestAppContext, VisualTestContext, Window};
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::ports::resources::{ResourceMonitor, ResourceSnapshot};
+use openrecord_ui::probe::{Snapshot, View};
 use openrecord_ui::{Shell, Tab, ThemeSettings, UiServices};
 
 const WIDTH: f32 = 1440.0;
@@ -132,6 +133,34 @@ fn both_gates_run_while_production_is_shown_and_stop_once_it_is_not() {
     cx.run_until_parked();
     frames(&mut cx, 60);
     assert!(*preview.running(), "the stage started the preview");
+
+    // Shown: a change of the Production view alone (the chat drawer),
+    // with no change of the shell, leaves the stage running past its
+    // limit.
+    let chat = if cfg!(target_os = "macos") {
+        "cmd-shift-c"
+    } else {
+        "ctrl-shift-c"
+    };
+    let before = Snapshot::now();
+    cx.simulate_keystrokes(chat);
+    std::thread::sleep(PAST_HIDDEN);
+    frames(&mut cx, 60);
+    let drawn = Snapshot::now().since(&before);
+    println!(
+        "chat drawer: ProductionView {}, PreviewStage {}",
+        drawn.renders(View::ProductionView),
+        drawn.renders(View::PreviewStage)
+    );
+    assert!(
+        drawn.renders(View::ProductionView) >= 1,
+        "the drawer opened"
+    );
+    assert_eq!(
+        preview.stops.load(Ordering::SeqCst),
+        0,
+        "a change of the Production view stopped the preview"
+    );
 
     // Shown: changes of the shell keep both gates running, past the
     // stage's limit on the real clock and over several sampler ticks.

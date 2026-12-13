@@ -300,3 +300,45 @@ fn the_smallest_window_fits_the_layout_buttons_and_both_rails() {
     assert!(cx.debug_bounds("splitter-left").is_some());
     assert!(cx.debug_bounds("splitter-right").is_some());
 }
+
+#[test]
+fn the_rail_buttons_and_the_menu_hide_and_show_the_rails() {
+    let Opened { mut cx, view, .. } = open();
+    let stage = bounds(&mut cx, "stage-host");
+    let left = bounds(&mut cx, "layout-left-rail").center();
+    cx.simulate_click(left, Modifiers::none());
+    assert!(layout(&view, &mut cx).collapsed.left_rail);
+    assert_eq!(cx.debug_bounds("splitter-left"), None);
+    assert!(bounds(&mut cx, "stage-host").size.width > stage.size.width);
+    cx.simulate_click(left, Modifiers::none());
+    assert!(!layout(&view, &mut cx).collapsed.left_rail);
+    assert_eq!(bounds(&mut cx, "stage-host"), stage);
+
+    // The Layout menu has the same entries, after Reset and Save.
+    let menu = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(menu, Modifiers::none());
+    cx.simulate_keystrokes("down down down enter");
+    assert!(layout(&view, &mut cx).collapsed.left_rail);
+    cx.simulate_click(menu, Modifiers::none());
+    cx.simulate_keystrokes("down down down down enter");
+    assert!(layout(&view, &mut cx).collapsed.right_rail);
+    assert_eq!(cx.debug_bounds("splitter-left"), None);
+    assert_eq!(cx.debug_bounds("splitter-right"), None);
+}
+
+#[test]
+fn a_narrow_window_leaves_the_rails_to_the_layout_menu() {
+    let Opened { mut cx, view, .. } = open_at(926.0, 540.0);
+    assert_eq!(cx.debug_bounds("layout-left-rail"), None);
+    assert_eq!(cx.debug_bounds("layout-right-rail"), None);
+    assert!(cx.debug_bounds("layout-preview-only").is_some());
+    let menu = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(menu, Modifiers::none());
+    cx.simulate_keystrokes("down down down down enter");
+    assert!(layout(&view, &mut cx).collapsed.right_rail);
+    assert_eq!(cx.debug_bounds("splitter-right"), None);
+    cx.simulate_click(menu, Modifiers::none());
+    cx.simulate_keystrokes("down down down down enter");
+    assert!(!layout(&view, &mut cx).collapsed.right_rail);
+    assert!(cx.debug_bounds("splitter-right").is_some());
+}

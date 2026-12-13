@@ -57,8 +57,8 @@ fn the_shell_draws_headless_over_in_memory_services_once_per_frame() {
     // render once; the scenes rail is drawn from its cache (ADR-0041), and
     // the stage renders because Production passes the change on to it (its
     // gate expects the frame that follows). The first change after the
-    // window settled may still render the rail once: it asked for a
-    // redraw while it was drawn.
+    // window settled may still render the rail once; why is not
+    // established yet.
     let shell = window
         .root(&mut cx)
         .expect("the window's root is the shell");
