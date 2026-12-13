@@ -131,23 +131,30 @@ original only after a confirmation that says when the copy is partial.
     `cargo run -q -p xtask -- check-architecture` (24 crates),
     `cargo deny check` and `cargo run -q -p xtask -- treemap --check`,
     all exit 0.
-  - Two gate runs on documentation-only changes had failing tests,
-    while other builds ran on the machine (29 `cargo` and `rustc`
-    processes from other worktrees at one count):
-    - Before `ec62294`: 1501 passed, 1 failed, exit 101. The run's
-      output filter did not keep the test's name; the counts place it in
-      the unit tests of `openrecord-virtual-camera` (the 44 tests not
-      run are those of the three test binaries after it). `cargo test
-      --workspace --no-fail-fast` right after: 1546 passed, 0 failed;
-      the gate then passed. That test is not identified.
-    - Before this entry's commit: `services::recording_audio::tests::
-      audio_never_runs_ahead_of_the_video` and
-      `blocks_beyond_the_hold_limit_are_dropped_while_waiting` in
-      `openrecord-application`, which wait on `thread::sleep` of 20 to
-      50 ms, failed in the gate and again in a `--no-fail-fast` run
-      (1544 passed, 2 failed). `cargo test -p openrecord-application
-      --lib recording_audio` alone passed 8 of 8, three times in a row.
-      This branch does not change that file.
+  - Intermittent test failures on documentation-only changes, three
+    episodes in 18 full workspace test runs; the cause is not
+    established.
+    The gate's output filter does not keep the name of a failing test,
+    so two of them are placed by their counts only (`cargo test` stops
+    after the first failing test binary):
+    - Gate before `ec62294`: 1501 passed, 1 failed, exit 101. The 44
+      tests not run are exactly those of the three binaries after the
+      unit tests of `openrecord-virtual-camera`, which places the
+      failure there. `cargo test --workspace --no-fail-fast` right
+      after: 1546 passed, 0 failed.
+    - Gate before `a9fd9ec`: 1112 passed, 1 failed, 19 ignored, exit
+      101. The counts reach 1113 tests and 19 ignored at
+      `tests/tests/pipeline.rs`, which places the failure there.
+    - The `--no-fail-fast` run after it: 1544 passed, 2 failed, both in
+      `openrecord-application`:
+      `services::recording_audio::tests::audio_never_runs_ahead_of_the_video`
+      and `blocks_beyond_the_hold_limit_are_dropped_while_waiting`,
+      which wait on `thread::sleep` of 20 to 50 ms. `cargo test -p
+      openrecord-application --lib recording_audio` alone then passed 8
+      of 8, three times in a row, and the next gate passed 1546 of 1546.
+    - This branch changes none of these files.
+    - `a9fd9ec` said these runs failed under load; that was not
+      established, and this entry replaces its account.
 - Platforms verified / not verified: the new ports and use cases run in
   unit tests on Windows only. Nothing in ADR-0060 to ADR-0062 is
   implemented or was tried on any GPU; Linux and macOS are not
