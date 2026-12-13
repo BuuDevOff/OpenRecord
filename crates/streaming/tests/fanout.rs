@@ -288,11 +288,20 @@ fn one_stream_reaches_a_healthy_destination_whatever_the_others_do() {
     );
 
     // Healthy: every frame and every audio packet, no drop.
+    // On failure, name what the healthy link went through: a reconnect on
+    // a CI runner (run 49069997909) left nothing else to go on.
     let healthy_status = status_of(&report.destinations, HEALTHY);
-    assert_eq!(healthy_status.status, LinkStatus::Stopped);
-    assert_eq!(healthy_status.counters.dropped_frames(), 0);
-    assert_eq!(healthy_status.counters.congestion_events, 0);
-    assert_eq!(healthy_status.counters.reconnects, 0);
+    let healthy_history = history.of(HEALTHY);
+    let healthy_sessions = healthy.sessions().len();
+    let context = format!(
+        "healthy link phases: {healthy_history:?}; sessions on its server: \
+         {healthy_sessions}; counters: {:?}",
+        healthy_status.counters
+    );
+    assert_eq!(healthy_status.status, LinkStatus::Stopped, "{context}");
+    assert_eq!(healthy_status.counters.dropped_frames(), 0, "{context}");
+    assert_eq!(healthy_status.counters.congestion_events, 0, "{context}");
+    assert_eq!(healthy_status.counters.reconnects, 0, "{context}");
     let frames_u64 = u64::try_from(frames).unwrap();
     assert_eq!(healthy_status.counters.video_frames_sent, frames_u64);
     assert_eq!(healthy_status.counters.audio_packets_sent, frames_u64);
