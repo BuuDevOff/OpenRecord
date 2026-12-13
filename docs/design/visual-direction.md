@@ -163,14 +163,41 @@ compact, or opened on demand.
 ### Anatomy
 
 At the default 1440×900 window, inside the shell's 16 px padding, with
-12 px gaps:
+12 px gaps, in the default layout:
 
 | Region | Size | Holds |
 |---|---|---|
-| Left rail | 232 px | Scenes (content height), Sources (the rest) |
+| Left rail | 232 px (200 to 360) | Scenes (content height), Sources (the rest) |
 | Centre | flexible | Preview stage (all remaining height), mixer dock below it |
-| Right rail | 296 px | Channels, plus at most one drawer below them |
-| Transport bar | full width, 60 px | output controls, status line, resource readout, chat toggle |
+| Right rail | 296 px (200 to 360) | Channels, plus at most one drawer below them, and the mixer when it is docked there |
+| Mixer | 160 px high (120 to half its column), or its 54 px header when folded | under the preview, or at the foot of the right rail |
+| Transport bar | full width, 60 px | output controls, status line, resource readout, chat toggle, layout buttons |
+
+The layout is the user's (ADR-0041, `TASK.md` 11.5):
+
+- **Splitters.** The 12 px gaps beside the rails and above the mixer are
+  splitters: drag them, or Tab to one and use the arrows (8 px), Shift
+  and an arrow (32 px), Home (the default size). The grip is a 2×32 px
+  line, faint at rest and accent while dragged or focused by keyboard;
+  the pointer shows the resize cursor.
+- **The preview keeps the most room.** From 1280 px of room up, the
+  rails and their gaps take at most 40 % of the width; under it at most
+  512 px, and never so much that the preview is under 480 px. Rails that
+  do not fit shrink in proportion, then the right rail, then the left
+  one, are left out until the window is wider again; what the user set
+  is kept.
+- **Layout buttons** at the end of the transport bar: the left rail, the
+  right rail, preview only and the Layout menu. Under 1200 px of window
+  only preview only and the menu stay; the menu has the rails too.
+- **Preview only** (Ctrl+Shift+F, Cmd+Shift+F on macOS) shows the stage
+  alone over the transport bar; Esc or the same button brings the layout
+  back.
+- **The Layout menu** resets the layout, saves it as "Layout N" (8 at
+  most; a ninth replaces the oldest), shows a saved one, shows or hides
+  each rail and moves the mixer. The mixer's header has the same dock
+  button (Dock right, Dock below).
+- The layout is saved 400 ms after the last change, so a drag writes
+  `workspace.json` once.
 
 Surfaces dock in the right rail instead of floating, so nothing ever
 covers the program preview. The PC 16:9 and Mobile 9:16 canvases sit side
@@ -193,7 +220,7 @@ drawer included.
 | Preview stage | Chat drawer |
 | Scenes and sources | Performance panel (detailed figures) |
 | Channels with a go-live switch and status per channel | Mixer body (the dock collapses to a 54 px bar holding its header) |
-| Mixer dock, expanded or collapsed | Live and recording timers, and a Dropped chip in the readout, while live or recording (designed, not built: no such state exists yet) |
+| Mixer dock, expanded or collapsed (hidden in preview only, and with the right rail when docked there) | Live and recording timers, and a Dropped chip in the readout, while live or recording (designed, not built: no such state exists yet) |
 | Transport bar | Source properties in the right dock (designed, not built: there is no source inspector yet) |
 
 One drawer is open at a time: opening the chat replaces the performance
@@ -210,6 +237,10 @@ focus whenever it is shown without holding it.
 | Open or close the performance panel | Ctrl+Shift+P | Cmd+Shift+P | clicking the resource readout |
 | Collapse or expand the mixer | Ctrl+Shift+M | Cmd+Shift+M | Hide / Show in the mixer header |
 | Close the open drawer | Esc | Esc | the × in the drawer header |
+| Show the preview only, or the whole layout again | Ctrl+Shift+F | Cmd+Shift+F | the preview-only button in the transport bar; Esc leaves it |
+
+Esc closes the Layout menu first, then leaves preview only, then closes
+the open drawer.
 
 ### Channels
 
@@ -360,6 +391,9 @@ percentages as dashes, because they would average over the pause.
 No animation and no continuous repaint. The view redraws only when what
 it shows changes: a formatted figure, the channel list, the virtual
 camera status, an open surface, or the control under the pointer.
+The scenes rail, the stage and the layout buttons are cached views: a
+preview frame redraws the stage and the views above it, never the
+scenes rail or the layout buttons (ADR-0041).
 
 ### Debug demo switch
 

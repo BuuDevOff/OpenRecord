@@ -255,6 +255,63 @@ Appearance page: SettingsView render() 308.0 allocations, 104460.0 bytes per ren
   element-tree time with no text shaping, not paint, and too noisy here
   to compare the trees.
 
+### The Production workspace with cached views (ADR-0041)
+
+The same command on the resizable workspace (`TASK.md` 11.5), on
+2026-12-13, debug build, before its commit:
+`cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`.
+The scenes rail, the stage (through a host view) and the new layout
+buttons are embedded with GPUI's `Entity::cached`; the test now also
+fails if a preview frame renders the scenes rail, and drags the left
+splitter.
+
+```text
+renders per view                                      Shell ProductionView     ScenesRail   PreviewStage   SettingsView   RecoveryView
+(a) 2 s idle, preview stopped                             0              0              0              0              0              0
+(b) one preview frame (+100 ms)                           1              1              0              1              0              1
+(c) 100 pointer moves over the left rail                  3              3              3              3              0              3
+(d) Production -> Settings (+1 s)                        17              2              2              2             15             17
+(e) one slider key step (+1 s)                           10              0              0              0             10             10
+(f) 20 slider drag steps, one frame apart                39              0              0              0             39             39
+allocations inside render() (element tree only: no layout, paint or child views), mean of 200 frames on Production:
+  Shell          59.0 allocations, 24476.0 bytes per render
+  ProductionView 153.0 allocations, 42701.0 bytes per render
+allocations per frame (whole window), median of 200: 648 allocations, 121490 bytes
+frame time over 200 frames (layout + element tree only, NoopTextSystem): median 3.589 ms, p95 4.699 ms
+one preview frame (+100 ms), renders: ScenesRail 0; inside render(): Shell 59 allocations, 24476 bytes, ProductionView 153 allocations, 42701 bytes; whole window: 730 allocations, 126246 bytes
+splitter drag (120 moves over 2 s), renders per move: Shell 0.2, ProductionView 0.2, ScenesRail 0.2, PreviewStage 0.2, SettingsView 0.0, RecoveryView 0.2
+  workspace saves during the drag and 400 ms after: 1
+```
+
+Lines (e), (f) and the Appearance lines were unchanged and are left
+out.
+
+- **Preview frame (b):** the scenes rail no longer renders (1 to 0). The
+  shell and the Production view still render once each: GPUI re-renders
+  every view above a notified one, cached or not, and the stage is
+  notified by its preview frames.
+- **Per preview frame**, the shell's render allocates as before (59
+  allocations) and the Production view's 153 instead of 145 (+5.5 %):
+  the container query that lays the workspace out, the mixer's dock
+  button and the three splitters' parts. The four layout buttons, their
+  tooltips and listeners are in their own cached view: built in the
+  Production view's render, they cost 49 more allocations per render
+  (202 measured in an earlier run of this session).
+- **Whole frame** (a change of the shell, median of 200): 695 to 648
+  allocations (-6.8 %), 134921 to 121490 bytes (-10.0 %): the scenes
+  rail and the layout buttons are not rebuilt.
+- **One preview frame and the 100 ms after it**, whole window: 730
+  allocations, 126246 bytes. This line is new; there is no figure
+  before it.
+- **Splitter drag:** 0.2 renders of each Production view per pointer
+  move: the layout changes, and the window redraws, only when the size
+  reaches a new whole pixel (20 px over 120 moves). The settings view is
+  not drawn. The workspace was saved once, 400 ms after the drag.
+- The first change of the shell after the window settles still renders
+  the scenes rail once (`headless_smoke`): the rail asks for a redraw
+  while it is drawn, and that request is served by the next frame; the
+  next changes render it no more.
+
 ## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
 
 Whole-pipeline measurement, not a scenario result: it records whatever

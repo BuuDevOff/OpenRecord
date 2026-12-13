@@ -97,14 +97,20 @@ every view.
 **Controls.** The transport bar ends with four icon buttons: the left
 rail, the right rail, preview only (Ctrl+Shift+F, Cmd+Shift+F on macOS)
 and the layout menu (reset the layout, save it as "Layout N", show a
-saved one, move the mixer). Escape closes the menu, else leaves preview
-only, else closes the open drawer. The mixer's header has a dock
-button. Saving a ninth layout replaces the oldest.
+saved one, show or hide each rail, move the mixer). Under 1200 px of
+window, where the transport bar is compact, only preview only and the
+menu stay. Escape closes the menu, else leaves preview only, else closes
+the open drawer. The mixer's header has a dock button. Saving a ninth
+layout replaces the oldest.
 
 **Cached embeds.** The scenes rail and the stage are embedded with
 GPUI's `Entity::cached` at the sizes the layout gives them: a frame that
 does not notify them reuses what they drew. The stage is embedded
-through a small host view so that `stage/` does not change. A cached
+through a small host view so that `stage/` does not change. The layout
+buttons are a cached view of their own, of a fixed size, notified only
+when the layout changes: built in the Production view's render, their
+icons, tooltips and listeners would be rebuilt with every preview
+frame. A cached
 view no longer hears of changes that only re-render its parent, so the
 Production view now notifies the stage when the shell changes (the
 stage's gate then expects the frame that follows; without it, a hidden
@@ -116,7 +122,11 @@ appearance changes.
 - One new preview frame no longer renders the scenes rail (it rendered
   once per frame before). The Production view and the shell still render
   with every preview frame: GPUI re-renders every view above a notified
-  one.
+  one. Measured headless (`docs/benchmarks.md`, "The Production
+  workspace with cached views"): the Production view's render allocates
+  153 times instead of 145, a change of the shell 648 times instead of
+  695 for the whole window, and a 2 s splitter drag writes the store
+  once.
 - The UI never reads the disk for the layout; it writes it once per
   burst of changes, off the UI thread.
 - Saved layouts cannot be renamed or deleted from the UI yet; a ninth

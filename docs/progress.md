@@ -40,6 +40,87 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Resizable Production workspace and its persistence (ADR-0041, proposed)
+
+- Task / milestone: `TASK.md` 11.5a to 11.5d (resizable splits, hidden
+  and folded panels, saved and reset layouts, in-window fullscreen
+  preview), 11.4d (mixer docked under the preview or on the right),
+  11.10c (layout persistence round trip). 11.5e (detachable windows)
+  is not started and 11.8c (the layout on the Display settings page)
+  stays open; the parent items 11.5 and 11.8 stay open.
+- Implementation (branch `wf/ui-design-system`):
+  - `5312074`: `ports::workspace::WorkspaceStore` (layout, at most 8
+    saved layouts, a `display` section kept for later), an in-memory
+    store, `JsonWorkspaceStore` writing `workspace.json` (format
+    `openrecord.workspace` version 1, atomic write; a corrupt file or one
+    of another version gives the defaults and is left unchanged until the
+    next save), wired in `apps/desktop`; `UiServices::workspace`.
+  - `89b5b29`: the splitter component, the pure layout model
+    (`views/production/workspace/model.rs`), the layout buttons and the
+    Layout menu, preview only (Ctrl+Shift+F, Cmd on macOS; Esc leaves
+    it), the mixer dock button, saves 400 ms after the last change on the
+    background executor; the scenes rail, the stage (through a host view,
+    `stage/` unchanged) and the layout buttons embedded as cached views.
+- Tests and actual results (Windows 11 Pro 10.0.26300):
+  - `cargo test -q -p openrecord-storage --lib workspace`: `7 passed`.
+  - `cargo test -q -p openrecord-application --lib workspace`:
+    `4 passed`.
+  - `cargo test -q -p openrecord-ui --lib workspace`: `20 passed` (the
+    layout model at every width from 960 to 3840 px for every panel
+    combination and both docks, the Layout menu, the saves, and six
+    headless window tests: a 2 s splitter drag moves the rail 20 px and
+    is saved once, 400 ms after it; keyboard resizing of the three
+    splitters; preview only gives the stage at least 90 % of the tab and
+    Esc restores the same bounds; the mixer docked right sits right of
+    the stage; the Layout menu saves and resets by keyboard; the
+    smallest window keeps the menu button inside and a 480 px stage).
+  - `cargo test -q -p openrecord-ui --lib`: `362 passed`.
+  - `cargo test -q -p openrecord-ui --test production_gates`:
+    `1 passed`: the resource sampler and the stage's show gate keep
+    running while Production is shown, through shell changes and past
+    the gate's 500 ms on the real clock; once Settings is shown the
+    preview is stopped once and the sampler takes at most 2 more
+    samples. Without the Production view passing shell changes on to
+    the stage the test failed ("the stage stopped the preview while it
+    was shown"), which is why that notify exists.
+  - `cargo test -q -p openrecord-ui --test headless_smoke -- --nocapture`:
+    `one frame: Shell 1, ProductionView 1, ScenesRail 1, PreviewStage 1,
+    SettingsView 0, RecoveryView 1`, then on the second shell change
+    `ScenesRail 0`; `1 passed`.
+  - Gate (fmt, clippy pedantic with `-D warnings`, `cargo test
+    --workspace`, architecture check, cargo deny) at `89b5b29` with this
+    entry's documents: `tests: 1564 passed, 0 failed, 22 ignored; exit:
+    0`, `architecture check passed: 24 workspace crates respect ADR-0002
+    and ADR-0004`, `advisories ok, bans ok, licenses ok, sources ok`;
+    `cargo run -q -p xtask -- treemap --check`: up to date. Earlier runs
+    this session failed on timing tests outside this work while other
+    builds held the machine at 85 to 96 % CPU:
+    `two_busy_threads_raise_process_cpu`
+    (`crates/platform/tests/cpu_load.rs`) once, and three
+    `recording_audio` tests and `a_waiting_worker_wakes_for_a_packet_and_for_the_close`
+    once; each passed when run alone (`cargo test -q -p
+    openrecord-application --lib`: `253 passed`) and in the next gate run.
+- Platforms verified / not verified: headless GPUI test windows on
+  Windows 11 only. Not checked in a real window (the look of the
+  splitters, the menu and preview only), on Linux or macOS, or with a
+  screen reader.
+- Benchmark evidence: `docs/benchmarks.md`, "The Production workspace
+  with cached views (ADR-0041)", from
+  `cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`:
+  one preview frame renders the scenes rail 0 times (1 before); the
+  Production view's render allocates 153 times, 42701 bytes (145 and
+  39789 before), the shell's 59, 24476 bytes (unchanged); a change of
+  the shell, whole window, 648 allocations, 121490 bytes (695 and
+  134921 before); one preview frame and the 100 ms after it, whole
+  window, 730 allocations, 126246 bytes; a 2 s splitter drag (120
+  moves) renders each Production view 0.2 times per move and saves
+  the workspace once.
+- Known limitations / blockers: saved layouts cannot be renamed or
+  deleted yet; the first shell change after the window settles still
+  renders the scenes rail once (it asked for a redraw while drawn);
+  detachable windows not started; ADR-0041 awaits the owner.
+- Commit / PR: `5312074`, `89b5b29`; no PR.
+
 ### 2026-12-13 — Glass design tokens v2, redesigned controls, tooltips and computed contrast
 
 - Task / milestone: `TASK.md` 11.3d (tokens v2 and the redesigned violet
