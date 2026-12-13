@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Open Record: third-party notices</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+    pre { white-space: pre-wrap; background: #f4f4f6; padding: 1rem; font-size: 0.85rem; }
+    @media (prefers-color-scheme: dark) {
+      body { background: #121016; color: #e6e3ec; }
+      a { color: #b79cff; }
+      pre { background: #1d1a24; }
+    }
+  </style>
+</head>
+<body>
+  <h1>Third-party notices</h1>
+  <p>
+    The Open Record program includes the following open source software.
+    Each component is distributed under the license shown with it. Open
+    Record itself is covered by LICENSE and NOTICE.
+  </p>
+
+  <h2>Licenses</h2>
+  <ul>
+    {{#each overview}}
+    <li><a href="#{{id}}">{{name}}</a> ({{count}})</li>
+    {{/each}}
+  </ul>
+
+  {{#each licenses}}
+  <section>
+    <h3 id="{{id}}">{{name}}</h3>
+    <p>Used by:</p>
+    <ul>
+      {{#each used_by}}
+      <li><a href="{{#if crate.repository}}{{crate.repository}}{{else}}https://crates.io/crates/{{crate.name}}{{/if}}">{{crate.name}} {{crate.version}}</a></li>
+      {{/each}}
+    </ul>
+    <pre>{{text}}</pre>
+  </section>
+  {{/each}}
+</body>
+</html>

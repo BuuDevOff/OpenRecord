@@ -1,0 +1,187 @@
+#!/usr/bin/env python3
+"""Release helper for .github/workflows/release.yml (ADR-0035).
+
+Commands:
+
+  plan   Decide what the release workflow does for one commit and print
+         `key=value` lines for $GITHUB_OUTPUT.
+  notes  Write the release notes: the CHANGELOG.md section of a version,
+         followed by the download table.
+
+Only the standard library is used, so the workflow needs no install step.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+# SemVer 2.0.0, without build metadata: a release tag is v<version>.
+SEMVER = re.compile(
+    r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)"
+    r"(?:-((?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)"
+    r"(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*))?$"
+)
+
+# The version that means "no release yet".
+UNRELEASED_VERSION = "0.0.0"
+
+
+def fail(message: str) -> None:
+    print(f"::error::{message}", file=sys.stderr)
+    sys.exit(1)
+
+
+def workspace_version(root: Path = ROOT) -> str:
+    with (root / "Cargo.toml").open("rb") as manifest:
+        data = tomllib.load(manifest)
+    try:
+        version = data["workspace"]["package"]["version"]
+    except KeyError:
+        fail("Cargo.toml has no [workspace.package] version")
+    if not SEMVER.match(version):
+        fail(f"the workspace version {version!r} is not a SemVer version")
+    return version
+
+
+def is_prerelease(version: str) -> bool:
+    """A 0.x version or one with a pre-release part is a GitHub pre-release."""
+    match = SEMVER.match(version)
+    return match is not None and (match.group(1) == "0" or match.group(4) is not None)
+
+
+def changelog_section(text: str, name: str) -> str | None:
+    """The body of the `## [name]` section, without link definitions.
+
+    Returns None when the section is missing. The heading may carry a date
+    after the bracket (`## [0.1.0] - 2026-12-13`).
+    """
+    heading = re.compile(rf"^## \[{re.escape(name)}\](?:\s|$)")
+    lines: list[str] = []
+    found = False
+    inside = False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            if inside:
+                break
+            inside = bool(heading.match(line))
+            found = found or inside
+            continue
+        if inside and not re.match(r"^\[[^\]]+\]: ", line):
+            lines.append(line)
+    if not found:
+        return None
+    return "\n".join(lines).strip()
+
+
+def tag_exists(tag: str) -> bool:
+    """Whether the tag is on the remote. A failed query stops the run."""
+    result = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "--tags", "origin", f"refs/tags/{tag}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode == 0:
+        return True
+    if result.returncode == 2:
+        return False
+    fail(f"git ls-remote failed ({result.returncode}): {result.stderr.strip()}")
+    return False
+
+
+def plan(event: str, sha: str, exists: str, root: Path = ROOT) -> dict[str, str]:
+    version = workspace_version(root)
+    tag = f"v{version}"
+    out = {
+        "version": version,
+        "tag": tag,
+        "sha": sha,
+        "prerelease": str(is_prerelease(version)).lower(),
+        "build": "false",
+        "publish": "false",
+        "label": version,
+    }
+    if event == "workflow_dispatch":
+        # A dry run: build and keep the archives, never publish.
+        out["build"] = "true"
+        out["label"] = f"{version}-{sha[:7]}"
+        return out
+    if version == UNRELEASED_VERSION:
+        print(f"::notice::The workspace version is {version}: nothing to release.", file=sys.stderr)
+        return out
+    already = tag_exists(tag) if exists == "auto" else exists == "true"
+    if already:
+        print(f"::notice::{tag} is already tagged: nothing to release.", file=sys.stderr)
+        return out
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    if not changelog_section(changelog, version):
+        fail(f"CHANGELOG.md has no non-empty '## [{version}]' section for {tag}")
+    out["build"] = "true"
+    out["publish"] = "true"
+    return out
+
+
+def downloads(label: str) -> str:
+    return f"""
+## Downloads
+
+| File | Platform | State |
+|---|---|---|
+| `OpenRecord-{label}-windows-x64.zip` | Windows 10 and 11, x64 | The app has been run on Windows 11. A console window opens next to it. |
+| `OpenRecord-{label}-linux-x64.tar.gz` | Linux x64, built on Ubuntu 24.04 | Built and tested in CI, never run as an app. No capture or recording on Linux yet. |
+| `OpenRecord-{label}-macos-arm64.tar.gz` | macOS on Apple silicon | Built and tested in CI, never run as an app. No capture or recording on macOS yet. |
+| `SHA256SUMS.txt` | | SHA-256 of every file above. |
+
+Each archive holds the `openrecord` program, `LICENSE`, `NOTICE`, `README.md`,
+`CHANGELOG.md` and `THIRD-PARTY-NOTICES.html` (the licenses of the bundled
+dependencies).
+
+- This is a pre-alpha build: settings files and interfaces can still change.
+  Do not rely on it for recordings you cannot afford to lose.
+- Nothing is code-signed. Windows SmartScreen and macOS Gatekeeper warn
+  about an unknown publisher; on macOS, remove the quarantine flag with
+  `xattr -d com.apple.quarantine openrecord`.
+- The license is a draft (`LICENSE`): source available, not open source.
+"""
+
+
+def notes(section: str, label: str, root: Path = ROOT) -> str:
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    body = changelog_section(changelog, section)
+    if body is None:
+        fail(f"CHANGELOG.md has no '## [{section}]' section")
+    return f"{body}\n{downloads(label)}"
+
+
+def main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    plan_parser = commands.add_parser("plan")
+    plan_parser.add_argument("--event", required=True)
+    plan_parser.add_argument("--sha", required=True)
+    plan_parser.add_argument("--tag-exists", choices=["auto", "true", "false"], default="auto")
+
+    notes_parser = commands.add_parser("notes")
+    notes_parser.add_argument("--section", required=True, help="a version, or Unreleased")
+    notes_parser.add_argument("--label", required=True, help="the version in the file names")
+    notes_parser.add_argument("--out", required=True)
+
+    args = parser.parse_args(argv)
+    if args.command == "plan":
+        for key, value in plan(args.event, args.sha, args.tag_exists).items():
+            print(f"{key}={value}")
+    else:
+        Path(args.out).write_text(notes(args.section, args.label), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
