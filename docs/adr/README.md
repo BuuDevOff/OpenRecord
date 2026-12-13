@@ -43,6 +43,7 @@ supersede an earlier one; we never edit history.
 | [0062](0062-hardware-encoder-backends-selection-probing-and-loading.md) | Hardware encoder backends: selection, probing and loading | proposed |
 | [0063](0063-storage-layout-formats-migrations-and-recording-library.md) | Storage layout, formats, migrations and the recording library | proposed |
 | [0064](0064-plugin-abi-manifest-capabilities-and-isolation.md) | Plugin ABI, manifest, capabilities and isolation | proposed |
+| [0065](0065-platform-integration-ports.md) | Platform integration ports | proposed |
 
 ## Writing a new ADR
 
