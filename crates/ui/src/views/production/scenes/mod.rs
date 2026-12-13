@@ -1063,6 +1063,7 @@ impl ScenesRail {
 
 impl Render for ScenesRail {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let _probe = crate::probe::enter(crate::probe::View::ScenesRail);
         #[cfg(debug_assertions)]
         self.apply_demo_start(window, cx);
         if let Some(focus) = self.pending_focus.take() {

@@ -596,6 +596,7 @@ fn note(status: Option<&PreviewStatus>, collection: &SceneCollection) -> Option<
 
 impl Render for PreviewStage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let _probe = crate::probe::enter(crate::probe::View::PreviewStage);
         self.wire_window(window, cx);
         if self.gate.rendered(window.is_visible()) {
             self.poller = Some(self.spawn_poller(window, cx));

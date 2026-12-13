@@ -270,6 +270,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let _probe = crate::probe::enter(crate::probe::View::Shell);
         let palette = self.settings.palette();
         let labels: Vec<SharedString> = Tab::ALL.iter().map(|tab| tab.label().into()).collect();
         let this = cx.entity().downgrade();

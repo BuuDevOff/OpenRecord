@@ -455,6 +455,7 @@ impl ProductionView {
 
 impl Render for ProductionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let _probe = crate::probe::enter(crate::probe::View::ProductionView);
         self.wire_window(window, cx);
         if self.gate.rendered(window.is_visible()) {
             self.activate(window, cx);

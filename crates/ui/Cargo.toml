@@ -54,5 +54,22 @@ gpui_platform = { version = "0.3.0", default-features = false, features = [
     "font-kit",
 ] }
 
+[features]
+# Counts the renders of the main views, and the allocations each render
+# makes, for the headless render-cost tests (ADR-0040). Off by default:
+# only test builds turn it on, never the shipped app.
+render-probe = []
+
+[dev-dependencies]
+# Headless test windows (`TestAppContext`, `VisualTestContext`) on GPUI's
+# test platform: no real window opens (ADR-0040). Dev-only, so it never
+# reaches the app.
+gpui = { version = "0.3.0", default-features = false, features = [
+    "test-support",
+] }
+# This crate again, with its render counters on, so that its own tests can
+# read them (`tests/headless_smoke.rs`).
+openrecord-ui = { path = ".", features = ["render-probe"] }
+
 [lints]
 workspace = true
