@@ -188,8 +188,10 @@ pub struct EncodeLoopReport {
     /// includes the wait for the frames a picture is reordered behind.
     pub feed_to_packet: LatencyHistogram,
     /// Accepted inputs whose `feed` and `drain` together took longer than
-    /// [`EncodeLoopOptions::frame_budget`]: the encoder did not keep up
-    /// with real time for that frame. Zero without a budget.
+    /// [`EncodeLoopOptions::frame_budget`] times the packets that drain
+    /// returned (at least one): the encoder did not keep up with real time
+    /// for that frame. A drain that returns a B-frame group has a budget
+    /// for each picture of it. Zero without a budget.
     pub frames_over_budget: u64,
     /// Why the loop stopped.
     pub exit: EncodeLoopExit,
@@ -351,12 +353,14 @@ impl<S: EncodeSession> Run<'_, S> {
                 self.timed.push_back((pts, started));
             }
         }
-        let drained = self.drain()?;
+        let (drained, packets) = self.drain()?;
+        // A drain that returns several pictures (a B-frame group) has a
+        // budget for each of them.
+        let pictures = u32::try_from(packets.max(1)).unwrap_or(u32::MAX);
         if fed
-            && self
-                .options
-                .frame_budget
-                .is_some_and(|budget| drained.duration_since(started) > budget)
+            && self.options.frame_budget.is_some_and(|budget| {
+                drained.duration_since(started) > budget.saturating_mul(pictures)
+            })
         {
             self.frames_over_budget += 1;
         }
@@ -374,15 +378,16 @@ impl<S: EncodeSession> Run<'_, S> {
         }
     }
 
-    /// Drain the encoder into the scratch list; returns when it returned.
-    fn drain(&mut self) -> Result<Instant, EncodeLoopExit> {
+    /// Drain the encoder into the scratch list; returns when it returned
+    /// and how many packets it added.
+    fn drain(&mut self) -> Result<(Instant, usize), EncodeLoopExit> {
         let before = self.scratch.len();
         self.session
             .drain(&mut self.scratch)
             .map_err(EncodeLoopExit::Failed)?;
         let drained = Instant::now();
         self.time_packets(before, drained);
-        Ok(drained)
+        Ok((drained, self.scratch.len() - before))
     }
 
     /// Record the latency of every timed input whose packet is in the
@@ -442,6 +447,9 @@ mod tests {
         /// How long each successive `drain` call takes; none once
         /// exhausted.
         drain_delays: VecDeque<Duration>,
+        /// `drain` returns packets only once this many are queued, like an
+        /// encoder holding pictures for B-frames; 0 returns them at once.
+        group: usize,
     }
 
     fn packet(ticks: i64) -> EncodedPacket {
@@ -467,11 +475,14 @@ mod tests {
             if let Some(delay) = self.drain_delays.pop_front() {
                 std::thread::sleep(delay);
             }
-            out.append(&mut self.pending);
+            if self.pending.len() >= self.group {
+                out.append(&mut self.pending);
+            }
             Ok(())
         }
 
         fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+            self.group = 0;
             self.drain(out)?;
             out.push(packet(-1));
             Ok(())
@@ -638,6 +649,50 @@ mod tests {
         assert_eq!(latency.count(), 3);
         assert!(latency.max().unwrap() >= Duration::from_millis(40));
         assert!(latency.quantile(500).unwrap() < Duration::from_millis(20));
+        assert_eq!(report.frames_over_budget, 1);
+    }
+
+    #[test]
+    fn a_drain_returning_several_pictures_has_a_budget_for_each() {
+        // Three pictures come out of one 40 ms drain, as after a B-frame
+        // group: 40 ms for three pictures is within a 20 ms budget each.
+        let session = ScriptedSession {
+            drain_delays: VecDeque::from([
+                Duration::ZERO,
+                Duration::ZERO,
+                Duration::from_millis(40),
+            ]),
+            group: 3,
+            ..ScriptedSession::default()
+        };
+        let (input_tx, input_rx) = unbounded();
+        let (output_tx, output_rx) = unbounded();
+        let (_canceller, token) = cancellation_pair();
+        for index in 0..3 {
+            input_tx.send(index).unwrap();
+        }
+        drop(input_tx);
+
+        let options = EncodeLoopOptions {
+            frame_budget: Some(Duration::from_millis(20)),
+        };
+        let report = run_encode_loop_with(session, &input_rx, &output_tx, &token, options);
+        assert_eq!(report.frames_over_budget, 0);
+        assert_eq!(report.feed_to_packet.count(), 3);
+        assert!(report.feed_to_packet.quantile(0).unwrap() >= Duration::from_millis(40));
+        let ticks: Vec<i64> = output_rx.try_iter().map(|p| p.pts.ticks).collect();
+        assert_eq!(ticks, vec![0, 1, 2, -1]);
+
+        // The same drain returning one picture is over its budget.
+        let session = ScriptedSession {
+            drain_delays: VecDeque::from([Duration::from_millis(40)]),
+            ..ScriptedSession::default()
+        };
+        let (input_tx, input_rx) = unbounded();
+        let (output_tx, _output_rx) = unbounded();
+        input_tx.send(0).unwrap();
+        drop(input_tx);
+        let report = run_encode_loop_with(session, &input_rx, &output_tx, &token, options);
         assert_eq!(report.frames_over_budget, 1);
     }
 
