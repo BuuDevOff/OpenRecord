@@ -17,6 +17,7 @@
 
 mod gate;
 mod keys;
+mod latency;
 mod overlay;
 
 use std::cell::Cell;
@@ -30,7 +31,7 @@ use gpui::{
     Context, CursorStyle, Div, Entity, FocusHandle, ImageSource, KeyUpEvent, Modifiers, Pixels,
     RenderImage, SharedString, Size, Subscription, Task, Window,
 };
-use openrecord_application::ports::program::{PreviewFrame, PreviewStatus};
+use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::services::program_preview::PreviewConfig;
 use openrecord_application::services::scene::{GestureId, SceneService};
 use openrecord_domain::canvas::Size as CanvasSize;
@@ -39,6 +40,7 @@ use openrecord_domain::scene::{PointF, SceneCollection};
 
 use self::gate::{ShowGate, POLL_PERIOD};
 use self::keys::{Cancel, Redo, Undo, KEY_CONTEXT};
+use self::latency::DragLatency;
 use self::overlay::{Outline, Overlay};
 use super::arrange::{self, Drag, Guide, Layout, Placed, Press};
 use super::layout::{header_meta, panel_header};
@@ -85,8 +87,8 @@ pub struct PreviewStage {
     well: Rc<Cell<Option<(u32, u32)>>>,
     /// Size the preview was last started with.
     started: Option<(u32, u32)>,
-    /// The frame on screen and its sequence number.
-    image: Option<(u64, Arc<RenderImage>)>,
+    /// The frame on screen.
+    shown: Option<Shown>,
     status: Option<PreviewStatus>,
     /// Whether the window-dependent observers are installed.
     window_wired: bool,
@@ -103,6 +105,8 @@ pub struct PreviewStage {
     drag: Option<Dragging>,
     /// The arrow key held down, as one gesture.
     nudge: Option<Nudging>,
+    /// Timings of the last drag, until they are logged.
+    latency: Option<DragLatency>,
     /// Redraws when the scenes change.
     _watch: Task<()>,
 }
@@ -118,11 +122,21 @@ impl std::fmt::Debug for PreviewStage {
     }
 }
 
+/// A preview frame on screen.
+struct Shown {
+    /// Its sequence number.
+    sequence: u64,
+    image: Arc<RenderImage>,
+    /// Revision of the scenes it was drawn from.
+    revision: u64,
+}
+
 /// What one poll read from the preview.
 struct Polled {
     started: Option<(u32, u32)>,
     status: PreviewStatus,
-    frame: Option<(u64, Arc<RenderImage>)>,
+    /// The newest frame, when it is not the one on screen.
+    frame: Option<Shown>,
     sizes: Arc<HashMap<SourceId, CanvasSize>>,
 }
 
@@ -178,7 +192,7 @@ impl PreviewStage {
             stopping: None,
             well: Rc::new(Cell::new(None)),
             started: None,
-            image: None,
+            shown: None,
             status: None,
             window_wired: false,
             subscriptions: vec![appearance, selection],
@@ -188,6 +202,7 @@ impl PreviewStage {
             layout: Rc::default(),
             drag: None,
             nudge: None,
+            latency: None,
             _watch: watch,
         }
     }
@@ -244,11 +259,13 @@ impl PreviewStage {
         };
         let selected = self.rail.read(cx).selected().to_vec();
         let toggle = modifiers.secondary(cx);
+        self.log_latency();
         match arrange::press(&self.layout, &selected, at, reach, toggle, modifiers.alt) {
             Press::Select { item, drag } => {
                 self.rail
                     .update(cx, |rail, cx| rail.select_from_canvas(item, cx));
                 if let (Some(action), Some(start)) = (drag, self.layout.item(item)) {
+                    self.latency = Some(DragLatency::default());
                     self.drag = Some(Dragging {
                         scene,
                         item,
@@ -284,6 +301,9 @@ impl PreviewStage {
         let Some(drag) = self.drag.as_mut() else {
             return;
         };
+        if let Some(latency) = self.latency.as_mut() {
+            latency.moved(Instant::now());
+        }
         drag.pending = Some((at, shift));
         if !drag.scheduled {
             drag.scheduled = true;
@@ -323,6 +343,9 @@ impl PreviewStage {
                 }
             }
         }
+        if let Some(latency) = self.latency.as_mut() {
+            latency.applied(service.revision());
+        }
         self.request_redraw(cx);
     }
 
@@ -338,6 +361,9 @@ impl PreviewStage {
         }
         if let Some(drag) = self.drag.take() {
             Self::service(cx).end_gesture(drag.gesture);
+            if let Some(latency) = self.latency.as_mut() {
+                latency.end(Instant::now());
+            }
             self.request_redraw(cx);
         }
     }
@@ -353,6 +379,9 @@ impl PreviewStage {
         service.end_gesture(drag.gesture);
         if drag.applied {
             let _ = service.undo();
+        }
+        if let Some(latency) = self.latency.as_mut() {
+            latency.end(Instant::now());
         }
         self.request_redraw(cx);
     }
@@ -471,7 +500,7 @@ impl PreviewStage {
                 let Ok((started, shown)) = this.read_with(cx, |stage, _| {
                     (
                         stage.started,
-                        stage.image.as_ref().map(|(sequence, _)| *sequence),
+                        stage.shown.as_ref().map(|shown| shown.sequence),
                     )
                 }) else {
                     break;
@@ -497,8 +526,8 @@ impl PreviewStage {
         self.started = polled.started;
         let mut changed = false;
         if let Some(frame) = polled.frame {
-            if let Some((_, old)) = self.image.replace(frame) {
-                let _ = window.drop_image(old);
+            if let Some(old) = self.shown.replace(frame) {
+                let _ = window.drop_image(old.image);
             }
             changed = true;
         }
@@ -520,6 +549,7 @@ impl PreviewStage {
     fn stop(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         self.release(cx);
         self.end_nudge(cx);
+        self.log_latency();
         let preview = Arc::clone(&cx.global::<UiServices>().preview);
         self.stopping = Some(
             cx.background_executor()
@@ -527,8 +557,8 @@ impl PreviewStage {
         );
         self.started = None;
         self.status = None;
-        if let Some((_, old)) = self.image.take() {
-            let _ = window.drop_image(old);
+        if let Some(old) = self.shown.take() {
+            let _ = window.drop_image(old.image);
         }
         // Redraws only if the stage is still shown, which starts it again.
         cx.notify();
@@ -538,7 +568,7 @@ impl PreviewStage {
 /// One poll, on the background executor: start or resize the preview when
 /// the well's size changed, then read its status and any newer frame.
 fn poll(
-    preview: &dyn openrecord_application::ports::program::ProgramPreview,
+    preview: &dyn ProgramPreview,
     wanted: Option<(u32, u32)>,
     started: Option<(u32, u32)>,
     shown: Option<u64>,
@@ -553,15 +583,22 @@ fn poll(
     if status == PreviewStatus::Stopped {
         started = None;
     }
-    let frame = preview
-        .latest()
-        .filter(|frame| Some(frame.sequence) != shown)
-        .and_then(|frame| render_image(&frame).map(|image| (frame.sequence, image)));
+    let drawn = preview.drawn();
+    let frame = drawn
+        .as_ref()
+        .filter(|drawn| Some(drawn.frame.sequence) != shown)
+        .and_then(|drawn| {
+            render_image(&drawn.frame).map(|image| Shown {
+                sequence: drawn.frame.sequence,
+                image,
+                revision: drawn.revision,
+            })
+        });
     Polled {
         started,
         status,
         frame,
-        sizes: preview.source_sizes(),
+        sizes: drawn.map_or_default(|drawn| drawn.sizes),
     }
 }
 
@@ -601,11 +638,15 @@ impl Render for PreviewStage {
             self.poller = Some(self.spawn_poller(window, cx));
         }
         let palette = cx.global::<Appearance>().settings.palette();
-        let collection = cx.global::<UiServices>().scenes.service.snapshot();
+        let service = Self::service(cx);
+        // Read before the snapshot: the snapshot is at least this new.
+        let revision = service.revision();
+        let collection = service.snapshot();
         let note = note(self.status.as_ref(), &collection);
         let overlay = self.overlay(&collection, &palette, cx);
+        self.time_render(revision);
         let well = Rc::clone(&self.well);
-        let image = self.image.as_ref().map(|(_, image)| Arc::clone(image));
+        let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
         let colors = palette;
         let mut header = panel_header("Preview", &palette);
         if let Some(note) = note {
@@ -641,6 +682,40 @@ impl Render for PreviewStage {
 }
 
 impl PreviewStage {
+    /// Count this render in the timings of the last drag, its outline
+    /// drawn from the scenes at `outline`; log them once it is over.
+    fn time_render(&mut self, outline: u64) {
+        let picture = self.shown.as_ref().map(|shown| shown.revision);
+        let Some(latency) = self.latency.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        latency.rendered(outline, picture, now);
+        if latency.finished(now) {
+            self.log_latency();
+        }
+    }
+
+    /// Log the timings of the last drag, and forget them.
+    fn log_latency(&mut self) {
+        let Some(latency) = self.latency.take() else {
+            return;
+        };
+        let (picture, outline) = latency.summary();
+        let tenth = |ms: f64| (ms * 10.0).round() / 10.0;
+        tracing::debug!(
+            moves = picture.count + picture.unshown,
+            picture_unshown = picture.unshown,
+            picture_median_ms = tenth(picture.median_ms),
+            picture_p95_ms = tenth(picture.p95_ms),
+            picture_max_ms = tenth(picture.max_ms),
+            outline_median_ms = tenth(outline.median_ms),
+            outline_p95_ms = tenth(outline.p95_ms),
+            outline_max_ms = tenth(outline.max_ms),
+            "drag shown"
+        );
+    }
+
     /// Lay out the active scene, and say what the overlay draws: the
     /// outlines of the selected items and the guides of the drag.
     fn overlay(

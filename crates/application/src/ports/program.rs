@@ -5,9 +5,9 @@
 //! [`crate::services::program_preview::ProgramPreviewService`] draws the
 //! active scene with a [`PreviewRenderer`] and the still images a
 //! [`StillImageLoader`] decodes. [`CaptureTargets`] lists what a capture
-//! source can point at, for the source's menu. The preview also tells the
-//! size it drew each source at, so the stage can place items on the canvas
-//! (ADR-0029).
+//! source can point at, for the source's menu. The preview also tells
+//! what each frame was drawn from, so the stage can place items on the
+//! canvas where the frame shows them (ADR-0029).
 
 use std::collections::HashMap;
 use std::fmt;
@@ -15,7 +15,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use openrecord_domain::canvas::Size;
-use openrecord_domain::ids::SourceId;
+use openrecord_domain::ids::{SceneId, SourceId};
+use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::source::CaptureTarget;
 use openrecord_media_core::VideoFrame;
 
@@ -42,6 +43,22 @@ impl fmt::Debug for PreviewFrame {
             .field("sequence", &self.sequence)
             .finish_non_exhaustive()
     }
+}
+
+/// A frame of the preview and what it was drawn from, read together.
+#[derive(Debug, Clone)]
+pub struct DrawnFrame {
+    /// The frame.
+    pub frame: Arc<PreviewFrame>,
+    /// The scenes the frame was drawn from.
+    pub collection: Arc<SceneCollection>,
+    /// The scene drawn; `None` when there was none.
+    pub scene: Option<SceneId>,
+    /// The size, in pixels, every source drawn was laid out with.
+    pub sizes: Arc<HashMap<SourceId, Size>>,
+    /// Revision of the scenes when the drawing began: `collection` is at
+    /// this revision or a later one.
+    pub revision: u64,
 }
 
 /// A source of the active scene that the preview does not draw, and why.
@@ -93,6 +110,13 @@ pub trait ProgramPreview: Send + Sync {
     /// with. Empty until a frame is drawn, and by default.
     fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
         Arc::default()
+    }
+
+    /// The newest frame and what it was drawn from, if one was drawn
+    /// since the last start. `None` by default: a preview that draws
+    /// frames tells it.
+    fn drawn(&self) -> Option<DrawnFrame> {
+        None
     }
 }
 

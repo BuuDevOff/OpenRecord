@@ -30,8 +30,8 @@ use self::inputs::{InputPorts, Inputs};
 use self::layers::preview_scene;
 use crate::ports::capture::{VideoCapturePort, VideoSourceKind};
 use crate::ports::program::{
-    CaptureTargets, NotDrawn, PreviewFrame, PreviewRenderer, PreviewStatus, ProgramPreview,
-    StillImageLoader,
+    CaptureTargets, DrawnFrame, NotDrawn, PreviewFrame, PreviewRenderer, PreviewStatus,
+    ProgramPreview, StillImageLoader,
 };
 use crate::services::scene::SceneService;
 
@@ -82,9 +82,8 @@ impl std::fmt::Debug for PreviewPorts {
 /// What the stage reads, under a short lock.
 struct Shared {
     status: PreviewStatus,
-    latest: Option<Arc<PreviewFrame>>,
-    /// Sizes of the sources latest was laid out with.
-    sizes: Arc<HashMap<SourceId, Size>>,
+    /// The newest frame and what it was drawn from.
+    drawn: Option<DrawnFrame>,
     size: Size,
     sequence: u64,
 }
@@ -132,8 +131,7 @@ impl ProgramPreviewService {
                 config,
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
-                    latest: None,
-                    sizes: Arc::default(),
+                    drawn: None,
                     size: Size::new(0, 0),
                     sequence: 0,
                 }),
@@ -203,18 +201,29 @@ impl ProgramPreview for ProgramPreviewService {
         }
         let mut shared = self.inner.shared();
         shared.status = PreviewStatus::Stopped;
-        shared.latest = None;
-        shared.sizes = Arc::default();
+        shared.drawn = None;
         drop(shared);
         drop(worker);
     }
 
     fn latest(&self) -> Option<Arc<PreviewFrame>> {
-        self.inner.shared().latest.clone()
+        self.inner
+            .shared()
+            .drawn
+            .as_ref()
+            .map(|drawn| Arc::clone(&drawn.frame))
     }
 
     fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
-        Arc::clone(&self.inner.shared().sizes)
+        self.inner
+            .shared()
+            .drawn
+            .as_ref()
+            .map_or_default(|drawn| Arc::clone(&drawn.sizes))
+    }
+
+    fn drawn(&self) -> Option<DrawnFrame> {
+        self.inner.shared().drawn.clone()
     }
 }
 
@@ -270,7 +279,7 @@ impl Inner {
                 generation: inputs.generation(),
             };
             if drawn != Some(now) {
-                self.draw(&mut inputs, now.size);
+                self.draw(&mut inputs, now.size, now.revision);
                 drawn = Some(Drawn {
                     generation: inputs.generation(),
                     ..now
@@ -289,8 +298,9 @@ impl Inner {
         inputs.close_all();
     }
 
-    /// Draw the active scene at `size` and publish it.
-    fn draw(&self, inputs: &mut Inputs, size: Size) {
+    /// Draw the active scene at `size` and publish it. `revision` is the
+    /// revision of the scenes read before this call.
+    fn draw(&self, inputs: &mut Inputs, size: Size, revision: u64) {
         let collection = self.scenes.snapshot();
         let mut not_drawn = Vec::new();
         let mut problem = None;
@@ -301,7 +311,8 @@ impl Inner {
         };
         let mut frames = Vec::new();
         let mut sizes = HashMap::new();
-        match self.scenes.active() {
+        let active = self.scenes.active();
+        match active {
             None => inputs.reconcile(&collection, &HashSet::new()),
             Some(active) => {
                 let list = openrecord_domain::scene::render_list(
@@ -353,16 +364,24 @@ impl Inner {
         };
         let mut shared = self.shared();
         if let Some(bgra) = bgra {
-            if *shared.sizes != sizes {
-                shared.sizes = Arc::new(sizes);
-            }
+            // The same sizes keep the same allocation.
+            let sizes = match &shared.drawn {
+                Some(drawn) if *drawn.sizes == sizes => Arc::clone(&drawn.sizes),
+                _ => Arc::new(sizes),
+            };
             shared.sequence += 1;
-            shared.latest = Some(Arc::new(PreviewFrame {
-                width: size.width,
-                height: size.height,
-                bgra: Arc::from(bgra.into_boxed_slice()),
-                sequence: shared.sequence,
-            }));
+            shared.drawn = Some(DrawnFrame {
+                frame: Arc::new(PreviewFrame {
+                    width: size.width,
+                    height: size.height,
+                    bgra: Arc::from(bgra.into_boxed_slice()),
+                    sequence: shared.sequence,
+                }),
+                collection,
+                scene: active,
+                sizes,
+                revision,
+            });
         }
         shared.status = PreviewStatus::Running { not_drawn, problem };
     }

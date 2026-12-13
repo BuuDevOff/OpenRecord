@@ -277,6 +277,39 @@ fn the_sizes_sources_were_drawn_at_are_published_until_stop() {
 }
 
 #[test]
+fn a_frame_tells_the_scenes_it_was_drawn_from() {
+    let f = fixture();
+    assert!(f.preview.drawn().is_none());
+    let (source, item) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    let revision = f.scenes.revision();
+    f.preview.start(192, 108);
+    wait_for("a frame", || f.preview.drawn().is_some());
+    let drawn = f.preview.drawn().unwrap();
+    assert_eq!(drawn.scene, Some(f.scene));
+    assert!(drawn.collection.item(f.scene, item).is_some());
+    assert!(drawn.revision >= revision);
+    assert!(drawn.sizes.contains_key(&source));
+    assert_eq!(drawn.sizes, f.preview.source_sizes());
+    assert_eq!(Some(&drawn.frame), f.preview.latest().as_ref());
+
+    // An edit is shown by a later frame, drawn from the edited scenes.
+    f.scenes.remove_items(f.scene, &[item]).unwrap();
+    let removed = f.scenes.revision();
+    wait_for("a frame of the edit", || {
+        f.preview
+            .drawn()
+            .is_some_and(|drawn| drawn.revision >= removed)
+    });
+    let drawn = f.preview.drawn().unwrap();
+    assert!(drawn.collection.item(f.scene, item).is_none());
+    f.preview.stop();
+    assert!(f.preview.drawn().is_none());
+}
+
+#[test]
 fn a_colour_fills_the_preview_and_a_still_scene_is_drawn_once() {
     let f = fixture();
     let (source, _) = f
