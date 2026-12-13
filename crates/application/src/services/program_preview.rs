@@ -439,12 +439,14 @@ impl Wake for ChannelWaker {
 }
 
 /// The changes of `scenes`, one item each wake, until the service is
-/// gone.
+/// gone; polled after that, it stays ended.
 fn scene_changes(scenes: &SceneService) -> Pin<Box<dyn Stream<Item = ()>>> {
-    Box::pin(futures::stream::unfold(
-        scenes.subscribe(),
-        |mut subscription| async move { subscription.changed().await.map(|_| ((), subscription)) },
-    ))
+    Box::pin(
+        futures::stream::unfold(scenes.subscribe(), |mut subscription| async move {
+            subscription.changed().await.map(|_| ((), subscription))
+        })
+        .fuse(),
+    )
 }
 
 /// The sources that are not drawn: those whose input reports a problem,
