@@ -84,6 +84,16 @@ pub struct Vui {
     pub full_range: bool,
 }
 
+/// Adaptive quantization: how NVENC moves bits within a picture
+/// (spatial) and across pictures (temporal).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Aq {
+    /// `enableAQ`, at the strength the driver picks.
+    pub spatial: bool,
+    /// `enableTemporalAQ`.
+    pub temporal: bool,
+}
+
 /// Everything the session needs to configure NVENC.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Settings {
@@ -105,6 +115,8 @@ pub struct Settings {
     pub gop_length: u32,
     /// Consecutive B-frames; `frameIntervalP` is this plus one.
     pub b_frames: u8,
+    /// Adaptive quantization.
+    pub aq: Aq,
     /// Colour description.
     pub vui: Vui,
 }
@@ -133,6 +145,10 @@ pub struct Caps {
     pub max_b_frames: u32,
     /// `NV_ENC_CAPS_SUPPORT_10BIT_ENCODE`.
     pub ten_bit: bool,
+    /// `NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ`.
+    pub temporal_aq: bool,
+    /// `NV_ENC_CAPS_SUPPORT_LOOKAHEAD`.
+    pub lookahead: bool,
 }
 
 fn preset_number(preset: QualityPreset) -> u8 {
@@ -150,6 +166,23 @@ fn tuning(latency: LatencyMode) -> Tuning {
         LatencyMode::ZeroLatency => Tuning::UltraLowLatency,
         LatencyMode::LowLatency => Tuning::LowLatency,
         LatencyMode::Balanced | LatencyMode::HighQuality => Tuning::HighQuality,
+    }
+}
+
+/// Adaptive quantization for `tuning` and `rate_control`. Spatial AQ moves
+/// bits towards flat areas, where blocking shows first, under every rate
+/// control but a fixed QP, which it would override. Temporal AQ moves
+/// bits towards what later pictures reference; it is asked for only when
+/// tuned for quality with a variable rate, since under a strict CBR the
+/// rate controller cannot follow it.
+fn aq(tuning: Tuning, rate_control: RateControl) -> Aq {
+    Aq {
+        spatial: !matches!(rate_control, RateControl::ConstantQp { .. }),
+        temporal: tuning == Tuning::HighQuality
+            && matches!(
+                rate_control,
+                RateControl::Vbr { .. } | RateControl::ConstantQuality { .. }
+            ),
     }
 }
 
@@ -238,16 +271,19 @@ pub fn settings(config: &VideoEncoderConfig) -> Result<Settings, EncoderError> {
         return reject("zero latency allows no B-frames".into());
     }
     let space = config.color_space;
+    let tuning = tuning(config.latency);
+    let rate_control = rate_control(config.rate_control)?;
     Ok(Settings {
         codec,
         width: config.width,
         height: config.height,
         frame_rate: config.frame_rate,
         preset: preset_number(config.preset),
-        tuning: tuning(config.latency),
-        rate_control: rate_control(config.rate_control)?,
+        tuning,
+        rate_control,
         gop_length: config.gop.keyframe_interval_frames.max(1),
         b_frames: config.gop.max_b_frames,
+        aq: aq(tuning, rate_control),
         vui: Vui {
             primaries: space.primaries.h273_code(),
             transfer: space.transfer.h273_code(),
@@ -255,6 +291,18 @@ pub fn settings(config: &VideoEncoderConfig) -> Result<Settings, EncoderError> {
             full_range: space.range == ColorRange::Full,
         },
     })
+}
+
+/// `settings` without the tools the GPU lacks. They only spend bits
+/// better, so a GPU without them still encodes what was asked.
+pub fn fit_caps(settings: Settings, caps: &Caps) -> Settings {
+    Settings {
+        aq: Aq {
+            temporal: settings.aq.temporal && caps.temporal_aq,
+            ..settings.aq
+        },
+        ..settings
+    }
 }
 
 /// Check `settings` against what the GPU reports for its codec.
@@ -315,6 +363,8 @@ mod tests {
         max_height: 4096,
         max_b_frames: 4,
         ten_bit: true,
+        temporal_aq: true,
+        lookahead: true,
     };
 
     #[test]
@@ -335,6 +385,10 @@ mod tests {
                 },
                 gop_length: 120,
                 b_frames: 0,
+                aq: Aq {
+                    spatial: true,
+                    temporal: false,
+                },
                 vui: Vui {
                     primaries: 1,
                     transfer: 1,
@@ -345,6 +399,73 @@ mod tests {
         );
         assert_eq!(settings.frame_interval_p(), 1);
         assert!(check_caps(&settings, &CAPS).is_ok());
+    }
+
+    #[test]
+    fn spatial_aq_follows_the_rate_control_and_temporal_aq_the_quality_tuning() {
+        let cbr = RateControlMode::ConstantBitrate {
+            bitrate_kbps: 6_000,
+            buffer_ms: 1_000,
+        };
+        let vbr = RateControlMode::VariableBitrate {
+            average_kbps: 8_000,
+            max_kbps: 12_000,
+        };
+        let cq = RateControlMode::ConstantQuality { quality: 23 };
+        let qp = RateControlMode::ConstantQuantization { qp: 30 };
+        let cases = [
+            (LatencyMode::HighQuality, cbr, true, false),
+            (LatencyMode::HighQuality, vbr, true, true),
+            (LatencyMode::Balanced, cq, true, true),
+            (LatencyMode::HighQuality, qp, false, false),
+            (LatencyMode::LowLatency, vbr, true, false),
+            (LatencyMode::LowLatency, cbr, true, false),
+            (LatencyMode::ZeroLatency, cq, true, false),
+        ];
+        for (latency, rate_control, spatial, temporal) in cases {
+            let settings = settings(&VideoEncoderConfig {
+                latency,
+                rate_control,
+                ..config()
+            })
+            .unwrap();
+            assert_eq!(
+                settings.aq,
+                Aq { spatial, temporal },
+                "{latency:?} {rate_control:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_gpu_without_temporal_aq_keeps_the_rest() {
+        let wanted = settings(&VideoEncoderConfig {
+            latency: LatencyMode::HighQuality,
+            rate_control: RateControlMode::ConstantQuality { quality: 23 },
+            ..config()
+        })
+        .unwrap();
+        assert!(wanted.aq.temporal);
+        let without = Caps {
+            temporal_aq: false,
+            ..CAPS
+        };
+        let fitted = fit_caps(wanted, &without);
+        assert_eq!(
+            fitted.aq,
+            Aq {
+                spatial: true,
+                temporal: false
+            }
+        );
+        assert_eq!(
+            Settings {
+                aq: wanted.aq,
+                ..fitted
+            },
+            wanted
+        );
+        assert_eq!(fit_caps(wanted, &CAPS), wanted);
     }
 
     #[test]

@@ -16,6 +16,13 @@
 //!   of `nvidia-video-codec-sdk` 0.4.0 (MIT), generated from the API 12.1
 //!   header, read on docs.rs:
 //!   <https://docs.rs/crate/nvidia-video-codec-sdk/0.4.0/source/src/sys/windows_sys/nvEncodeAPI.rs>.
+//! - Bit positions of the bit fields ([`rc_flag`]) and the later
+//!   `NV_ENC_CAPS` values: the `bindgen` accessors of the same crate
+//!   (`_bitfield_1.get(offset, width)`) and its `_NV_ENC_CAPS` enum, read
+//!   on the source view of its Linux bindings, generated from the same
+//!   header: <https://docs.rs/nvidia-video-codec-sdk/0.4.0/src/nvidia_video_codec_sdk/sys/linux_sys/nvEncodeAPI.rs.html>.
+//!   The multi-pass values come from `nvenc` 0.1.0's `enums.rs`:
+//!   <https://docs.rs/crate/nvenc/0.1.0/source/src/sys/enums.rs>.
 //!
 //! The two agree on every field declared here. Where they differ, the
 //! second wins: `nvenc` 0.1.0 omits two `NV_ENC_CAPS` values (so its later
@@ -156,6 +163,10 @@ pub mod caps {
     pub const HEIGHT_MAX: u32 = 17;
     /// `NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT`.
     pub const ASYNC_ENCODE_SUPPORT: u32 = 30;
+    /// `NV_ENC_CAPS_SUPPORT_LOOKAHEAD`.
+    pub const SUPPORT_LOOKAHEAD: u32 = 37;
+    /// `NV_ENC_CAPS_SUPPORT_TEMPORAL_AQ`.
+    pub const SUPPORT_TEMPORAL_AQ: u32 = 38;
     /// `NV_ENC_CAPS_SUPPORT_10BIT_ENCODE`.
     pub const SUPPORT_10BIT_ENCODE: u32 = 39;
     /// `NV_ENC_CAPS_SUPPORT_BFRAME_REF_MODE`.
@@ -176,6 +187,47 @@ pub mod rc_mode {
     pub const VBR: u32 = 1;
     /// `NV_ENC_PARAMS_RC_CBR`.
     pub const CBR: u32 = 2;
+}
+
+/// The bit fields of `NV_ENC_RC_PARAMS`, as bits of [`RcParams::flags`]:
+/// `bindgen` reads field `n` as bit `n` of the little-endian word.
+pub mod rc_flag {
+    /// `enableMinQP`.
+    pub const ENABLE_MIN_QP: u32 = 1 << 0;
+    /// `enableMaxQP`.
+    pub const ENABLE_MAX_QP: u32 = 1 << 1;
+    /// `enableInitialRCQP`.
+    pub const ENABLE_INITIAL_RC_QP: u32 = 1 << 2;
+    /// `enableAQ`: spatial adaptive quantization.
+    pub const ENABLE_AQ: u32 = 1 << 3;
+    /// `enableLookahead`.
+    pub const ENABLE_LOOKAHEAD: u32 = 1 << 5;
+    /// `disableIadapt`.
+    pub const DISABLE_IADAPT: u32 = 1 << 6;
+    /// `disableBadapt`.
+    pub const DISABLE_BADAPT: u32 = 1 << 7;
+    /// `enableTemporalAQ`.
+    pub const ENABLE_TEMPORAL_AQ: u32 = 1 << 8;
+    /// `zeroReorderDelay`.
+    pub const ZERO_REORDER_DELAY: u32 = 1 << 9;
+    /// `enableNonRefP`.
+    pub const ENABLE_NON_REF_P: u32 = 1 << 10;
+    /// `strictGOPTarget`.
+    pub const STRICT_GOP_TARGET: u32 = 1 << 11;
+    /// `aqStrength`, four bits from bit 12.
+    pub const AQ_STRENGTH: u32 = 0xF << 12;
+    /// `enableExtLookahead`.
+    pub const ENABLE_EXT_LOOKAHEAD: u32 = 1 << 16;
+}
+
+/// `NV_ENC_MULTI_PASS`.
+pub mod multi_pass {
+    /// `NV_ENC_MULTI_PASS_DISABLED`.
+    pub const DISABLED: u32 = 0;
+    /// `NV_ENC_TWO_PASS_QUARTER_RESOLUTION`.
+    pub const QUARTER_RESOLUTION: u32 = 1;
+    /// `NV_ENC_TWO_PASS_FULL_RESOLUTION`.
+    pub const FULL_RESOLUTION: u32 = 2;
 }
 
 /// `NV_ENC_TUNING_INFO`.

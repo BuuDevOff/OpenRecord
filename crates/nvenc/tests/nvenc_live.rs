@@ -237,6 +237,7 @@ fn smoke() {
         assert!(caps.max_b_frames <= 16, "{caps:?}");
         assert!((1..=16).contains(&found.encoder_engines), "{found:?}");
         let preset = found.preset_p4_low_latency;
+        println!("{codec:?} caps {caps:?}; preset P4 low latency {preset:?}");
         assert!(preset.gop_length > 0, "{preset:?}");
         assert!((1..=8).contains(&preset.frame_interval_p), "{preset:?}");
         assert!(preset.rate_control_mode <= 2, "{preset:?}");

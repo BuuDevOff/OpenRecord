@@ -165,6 +165,8 @@ pub(crate) fn read_caps(session: &mut Session, codec: GUID) -> Result<Caps, Fail
         max_height: cap(sys::caps::HEIGHT_MAX)?,
         max_b_frames: cap(sys::caps::NUM_MAX_BFRAMES)?,
         ten_bit: cap(sys::caps::SUPPORT_10BIT_ENCODE)? != 0,
+        temporal_aq: cap(sys::caps::SUPPORT_TEMPORAL_AQ)? != 0,
+        lookahead: cap(sys::caps::SUPPORT_LOOKAHEAD)? != 0,
     })
 }
 
@@ -214,6 +216,16 @@ pub(crate) fn apply(settings: &Settings, config: &mut sys::EncodeConfig) {
                 intra: qp,
             };
         }
+    }
+    // Adaptive quantization replaces the preset's, at the strength the
+    // driver picks (no `aqStrength`).
+    rc.flags &=
+        !(sys::rc_flag::ENABLE_AQ | sys::rc_flag::ENABLE_TEMPORAL_AQ | sys::rc_flag::AQ_STRENGTH);
+    if settings.aq.spatial {
+        rc.flags |= sys::rc_flag::ENABLE_AQ;
+    }
+    if settings.aq.temporal {
+        rc.flags |= sys::rc_flag::ENABLE_TEMPORAL_AQ;
     }
     match settings.codec {
         Codec::H264 => {
@@ -347,6 +359,7 @@ impl NvencEncoder {
         }
         let caps = read_caps(&mut session, codec).map_err(open_error)?;
         config::check_caps(&settings, &caps)?;
+        let settings = config::fit_caps(settings, &caps);
         let mut encode_config = session
             .preset_config(
                 codec,
@@ -697,6 +710,7 @@ mod tests {
     use openrecord_media_core::FrameRate;
 
     use super::*;
+    use crate::config::Aq;
 
     fn settings(codec: Codec, rate_control: RateControl, b_frames: u8) -> Settings {
         Settings {
@@ -709,12 +723,47 @@ mod tests {
             rate_control,
             gop_length: 120,
             b_frames,
+            aq: Aq {
+                spatial: true,
+                temporal: false,
+            },
             vui: Vui {
                 primaries: 1,
                 transfer: 1,
                 matrix: 1,
                 full_range: false,
             },
+        }
+    }
+
+    #[test]
+    fn aq_replaces_the_presets_and_leaves_its_other_bits() {
+        let lookahead = sys::rc_flag::ENABLE_LOOKAHEAD | sys::rc_flag::STRICT_GOP_TARGET;
+        for (aq, expected) in [
+            (
+                Aq {
+                    spatial: false,
+                    temporal: false,
+                },
+                lookahead,
+            ),
+            (
+                Aq {
+                    spatial: true,
+                    temporal: true,
+                },
+                lookahead | sys::rc_flag::ENABLE_AQ | sys::rc_flag::ENABLE_TEMPORAL_AQ,
+            ),
+        ] {
+            let mut config = sys::EncodeConfig::zeroed();
+            // A preset that turned AQ on at strength 8.
+            config.rc_params.flags = lookahead | sys::rc_flag::ENABLE_AQ | (8 << 12);
+            let settings = Settings {
+                aq,
+                ..settings(Codec::Hevc, RateControl::ConstantQuality { target: 23 }, 2)
+            };
+            apply(&settings, &mut config);
+            assert_eq!(config.rc_params.flags, expected, "{aq:?}");
         }
     }
 
@@ -740,6 +789,7 @@ mod tests {
         assert_eq!(config.rc_params.average_bit_rate, 6_000_000);
         assert_eq!(config.rc_params.max_bit_rate, 6_000_000);
         assert_eq!(config.rc_params.vbv_buffer_size, 6_000_000);
+        assert_eq!(config.rc_params.flags, sys::rc_flag::ENABLE_AQ);
         // SAFETY: the H.264 member was just written by `apply`.
         let h264 = unsafe { config.codec_config.h264 };
         assert_eq!(h264.idr_period, 120);
