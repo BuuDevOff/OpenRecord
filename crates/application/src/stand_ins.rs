@@ -6,6 +6,10 @@
 //! composition root may use them until the real adapters exist. None of
 //! them touches the disk, the operating system or a plugin.
 
+mod platform;
 mod volume_space;
 
+pub use platform::{
+    InMemoryGlobalHotkeys, InMemoryKeepAwake, InMemoryNotifier, InMemorySystemPermissions,
+};
 pub use volume_space::InMemoryVolumeSpace;
