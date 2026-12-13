@@ -245,7 +245,7 @@ Group and ungroup have no shortcut; the menus offer them.
 
 A control without a pipeline behind it stays visible, dimmed, and names
 what is missing. The status line between the controls and the readout
-says "Live, recording, replay and screenshots are not wired yet." and,
+says "Live, recording, replay, screenshots: not available yet." and,
 while the pointer is over a control, that control's own reason or
 shortcut. The same text is the control's accessible description. There
 is no tooltip component yet (`TASK.md` 11.3b); visible text comes first.
@@ -277,8 +277,8 @@ Red stays a signal for failures, as everywhere else.
   strings, "100 %" and "1023 MiB", measure 29 and 46 px in Segoe UI). The
   value starts its slot, next to its own label; right-aligned, a dash sat
   closer to the next label than to its own.
-- In the performance panel, the Output section carries a "Not wired yet"
-  pill until the stream and recording pipeline reports figures.
+- In the performance panel, the Output section carries a "Not available
+  yet" pill until the stream and recording pipeline reports figures.
 
 The figures are sampled about once a second while the Production tab is
 shown and the window is not minimised. The view cannot ask the shell
