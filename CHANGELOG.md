@@ -13,6 +13,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Recovery at startup (ADR-0031, proposed): the app scans its
+  recordings folder for recordings left by a crash, without blocking the
+  window and leaving out the files being recorded. A calm notice above
+  every tab opens a report that says, per recording, what it is and what
+  can be kept. "Repair to a copy" writes and checks a new file next to
+  the recording; the original can then be removed, only after a question
+  that names both files and says when the copy is partial and how much
+  is lost. Nothing is removed without it. Logs carry counts only. No
+  keyboard focus in the report yet, no rescan, and no "keep as is" or
+  "dismiss", so unrepaired recordings come back at every start.
 - Record button in Production (ADR-0027, proposed): on Windows it
   records the primary display, video only, at 30 fps into a fragmented
   MP4 with its recovery journal in `Videos\Open Record`, named after the

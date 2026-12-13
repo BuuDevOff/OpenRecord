@@ -32,10 +32,122 @@ shows the Glass UI shell (Windows verified) with the Production
 workspace, the scenes rail and the settings pages, and draws the active
 scene's display, image and color sources in the PC preview (display
 capture on Windows only). Its Record button records the primary display
-on Windows (video only, not the scene); it does not drive audio,
-streaming or recovery yet.
+on Windows (video only, not the scene); it does not drive audio or
+streaming yet. At startup the app scans its recordings folder, reports
+recordings left by a crash, repairs them to a checked copy on request,
+and removes an original only after a confirmation that says when the
+copy is partial.
 
 ## Entries
+
+### 2026-12-13 — Recovery at startup and the recovery report (ADR-0031, proposed)
+
+- Task / milestone: `TASK.md` 8.6d, desktop startup wiring and the
+  recovery report UI; ADR-0031. 8.6f added for what is left of the
+  report.
+- Implementation (branch `feat/startup-recovery`):
+  - `79af365`: `ports::startup_recovery` (`StartupRecovery`,
+    `ActiveOutputs`, plain view data keyed per scan) and
+    `StartupRecoveryService` over `RecoveryService`: one step at a time,
+    rescans while the files being recorded change, refuses those files,
+    a copy is partial when its check is not complete or the recording was
+    interrupted, and a removal must match the copy and the partial flag
+    the question named. Logs carry counts, states and error kinds only.
+  - `36c282d`: `UiServices::recovery`, `UnavailableStartupRecovery` by
+    default.
+  - `03fa468`: `apps/desktop/src/recovery.rs`: one `FileRecovery` for the
+    process, the scan on its own thread at startup, and the Record
+    control's launcher wrapped so its file is listed as in progress from
+    before it is created until it is stopped. `RecordingsFolder::path`
+    names the folder without creating it.
+  - `29b8e65`: the failed-check sentence leaves "the original is kept"
+    to the report.
+  - `e6e7de6`: `crates/ui/src/views/recovery/` (view model, view,
+    report), shown in the shell above every tab; the tab area becomes a
+    flex column so the notice and the report push it down.
+  - `1dc2235`: the removal question moves out of the scrolling list to
+    the foot of the report, after a capture showed its second line cut.
+  - `bb12588`: a comment on the one call that names the recordings
+    folder for both the Record control and the scan.
+  - `f81f158`, `8387a0e`: the recovery crate's docs and ADR-0031.
+- Verification (Windows 11, NVIDIA GeForce RTX 3090 Ti, debug build,
+  own instances only, scratch config and recordings folders under
+  `%TEMP%` through the debug-only variables; clicks posted to the app's
+  own window, captures with `PrintWindow`; times are local):
+  - Empty folder not created yet: no notice; the scan logged that there
+    was nothing to recover (0 ms) and did not create the folder.
+  - Interrupted recording A: Record clicked, NVENC recording, the process
+    stopped with `Stop-Process` 29.8 s after the file was created:
+    `…09-29-21.mp4` 13,138,449 bytes, journal 2,194 bytes.
+  - Interrupted recording B: stopped 6.57 s after the click:
+    `…09-30-51.mp4` 444,978 bytes, journal 653 bytes. It was then cut by
+    4,000 bytes to 440,978 with `SetLength`, a manufactured cut to get a
+    recording with a cut last fragment.
+  - Next start: `recordings=3 attention=2 recoverable=1 whole=1`, 84 ms
+    (the third file is a copy, below). The notice read "2 earlier
+    recordings need attention." with Review and Hide. The report listed
+    A as "Complete, but it was not stopped cleanly." (can be kept: 28 s
+    in 14 fragments, 13 MB; confirmed as saved to disk: 28 s) and B as
+    "Interrupted. Its complete part can be copied to a new file." (can be
+    kept: 4.0 s in 2 fragments, 296 KB; lost: at least 2.0 s in the last
+    145 KB; the journal said more was saved than the file holds, as
+    expected after the cut). The preview was pushed down, not covered.
+    Repairing B wrote `…09-30-51.recovered.mp4`, 296,448 bytes,
+    `partial=true`; B was unchanged. "Remove the original…" asked the
+    question; Keep, and then Escape, removed nothing (folder listed
+    before and after); a second Escape closed the report and left the
+    notice. The question's second line was cut off: fixed in `1dc2235`.
+  - Start after the fix: the same scan (20 ms). B's row also listed the
+    earlier copy. Repair of B: `…recovered-2.mp4`, 296,448 bytes, the row
+    said the copy "is partial, shorter than the recording: it keeps
+    4.0 s, and at least 2.0 s at the end (145 KB) is missing". The
+    question, now whole at the foot of the report, named both files and
+    said the copy is partial and that at least 2.0 s (145 KB) is lost
+    with the original; confirming removed B and its journal (`removed=2
+    partial=true`). Repair of A took 2.6 s: `…09-29-21.recovered.mp4`,
+    13,138,449 bytes, "holds all of it: 28 s", `partial=false`; the
+    question said so; confirming removed A and its journal. The notice
+    then read "Recovery is done. The repaired copies are kept.", the
+    report "Nothing left to do"; Hide removed the notice.
+  - Start after that: `recordings=4 attention=0`, no notice.
+  - Every launch log was searched for the account name, the scratch
+    folder, "AppData", ".mp4" and the recordings' names: 0 lines.
+  - An earlier run, before the steps above, recorded
+    `…09-26-23.mp4` (511,673 bytes, stopped 14.3 s after it was created)
+    and showed "1 earlier recording needs attention."; then that
+    instance logged a repair (`partial=false`) and a removal
+    (`removed=2`) that I did not click; its copy (511,673 bytes) stayed.
+    The clicks cannot be attributed: a later capture showed a real
+    pointer hovering the window. Another instance, minimized, exited
+    without a log line. Both runs were set aside and the steps above
+    were redone with a log check after each click.
+  - The recordings, copies, captures and logs (the captures show the
+    screen) were deleted after the run; the scratch folder no longer
+    exists.
+  - Unit tests: 17 for the service, 1 for the unavailable port, 5 for
+    the desktop wiring with fakes (including a later scan with the real
+    `RecorderService` leaving its file alone), 12 for the view model
+    (nothing found, scan failed, found, repairing, repaired full and
+    partial, repair failed, refused, keep and Escape, removed, refused
+    removal, done).
+  - Gate at `8387a0e` (the commit after it changes documentation only):
+    `cargo fmt --all -- --check` clean; `cargo clippy --workspace
+    --all-targets -- -D warnings` clean; `cargo test --workspace` 1460
+    passed, 0 failed, 22 ignored (35 tests added on the branch);
+    architecture check passed (24 crates); `cargo deny check`
+    advisories, bans, licenses and sources ok; `treemap --check` up to
+    date (115 of 311 items).
+- Not done: a scan during a recording happens only in unit tests (the
+  UI has no rescan yet); the 15 s "recently modified" refusal, a failed
+  scan and a failed repair or check were not seen in the app; keyboard
+  focus and Tab order in the report (only Escape works, and it is taken
+  from other views while the report is open); "keep as is" and
+  "dismiss", so unrepaired recordings come back at every start; a hidden
+  notice forgets this session's checks, so the next start repairs again
+  into `…recovered-2`; the copies were checked by byte comparison, not
+  played or decoded here; the preview area shrinks while the report is
+  open and the Mobile tile's label clipped at one size (the stage's own
+  layout); release builds, macOS and Linux were not run.
 
 ### 2026-12-13 — Record button records the primary display (ADR-0027, proposed)
 
