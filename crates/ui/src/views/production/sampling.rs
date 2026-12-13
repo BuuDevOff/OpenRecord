@@ -1,7 +1,9 @@
 //! When the resource figures are sampled, and the recorder's status read
 //! (ADR-0027): about once a second while the Production tab is on screen
-//! in a window that is not minimised. Once the tab is hidden, at most one
-//! more sample is taken before sampling stops (see below).
+//! in a window that is not minimised, and not wholly covered or otherwise
+//! out of sight as far as the exposure tracker can tell (ADR-0034). Once
+//! the tab is hidden, at most one more sample is taken before sampling
+//! stops (see below).
 //!
 //! The view cannot ask the shell which tab is shown, so it infers it from
 //! GPUI's redraw behaviour (GPUI 0.3.0, read in source): a view drawn in

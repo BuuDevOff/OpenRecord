@@ -49,6 +49,7 @@ use self::scenes::ScenesRail;
 use self::stage::PreviewStage;
 use self::surfaces::{Drawer, Surfaces};
 use super::shell::Shell;
+use crate::exposure::Exposed;
 use crate::services::UiServices;
 use crate::theme::Appearance;
 
@@ -120,6 +121,9 @@ pub struct ProductionView {
     gate: SamplerGate,
     /// The sampling loop; dropping it cancels the loop.
     sampler: Option<Task<()>>,
+    /// Whether the tab can be seen at all (ADR-0034): sampling also stops
+    /// while other windows cover all of it.
+    exposed: Entity<Exposed>,
     camera: CameraState,
     /// The Record control's recorder (ADR-0027).
     record: RecordState,
@@ -155,6 +159,9 @@ impl ProductionView {
             cx.observe_global::<Appearance>(|view: &mut Self, cx| view.request_redraw(cx));
         let scenes = cx.new(ScenesRail::new);
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
+        // A change redraws the tab, which restarts sampling if it is seen.
+        let exposed = cx.new(Exposed::new);
+        let exposure = cx.observe(&exposed, |view: &mut Self, _, cx| view.request_redraw(cx));
         Self {
             focus: cx.focus_handle(),
             surfaces: Surfaces::default(),
@@ -164,11 +171,12 @@ impl ProductionView {
             readout: ResourceReadout::default(),
             gate: SamplerGate::default(),
             sampler: None,
+            exposed,
             camera: CameraState::default(),
             record: RecordState::default(),
             hint: None,
             window_wired: false,
-            subscriptions: vec![appearance],
+            subscriptions: vec![appearance, exposure],
             #[cfg(debug_assertions)]
             seed_demo_channels: false,
         }
@@ -258,8 +266,10 @@ impl ProductionView {
             let mut priming = true;
             loop {
                 let tick = cx.update(|window, cx| {
-                    let visible = window.is_visible();
-                    this.update(cx, |view, cx| (view.tick(visible, cx), view.record.actions))
+                    this.update(cx, |view, cx| {
+                        let visible = view.exposed.read(cx).shows(window);
+                        (view.tick(visible, cx), view.record.actions)
+                    })
                 });
                 let Ok(Ok((Tick::Sample, actions))) = tick else {
                     break;
@@ -456,7 +466,7 @@ impl ProductionView {
 impl Render for ProductionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         self.wire_window(window, cx);
-        if self.gate.rendered(window.is_visible()) {
+        if self.gate.rendered(self.exposed.read(cx).shows(window)) {
             self.activate(window, cx);
         }
         self.claim_focus(window, cx);
@@ -502,6 +512,7 @@ impl Render for ProductionView {
                 transport::is_compact(window.viewport_size().width),
                 cx,
             ))
+            .child(Exposed::probe(&self.exposed))
     }
 }
 
