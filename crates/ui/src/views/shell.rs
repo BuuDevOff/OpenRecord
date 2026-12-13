@@ -103,6 +103,11 @@ impl Shell {
     pub fn new(settings: ThemeSettings, cx: &mut Context<'_, Self>) -> Self {
         cx.set_global(Appearance { settings });
         let production = cx.new(ProductionView::new);
+        // Tab reaches the tab bar from the Production tab and stays there.
+        let tabs_focus = cx.focus_handle().tab_stop(true);
+        production.update(cx, |production, _| {
+            production.keep_focus_on(tabs_focus.clone());
+        });
         cx.subscribe(&production, |shell, _, event, cx| match event {
             ProductionEvent::OpenDestinationSettings => {
                 shell.settings_view.update(cx, |settings, cx| {
@@ -140,7 +145,7 @@ impl Shell {
             recovery: cx.new(RecoveryView::new),
             settings,
             tab,
-            tabs_focus: cx.focus_handle().tab_stop(true),
+            tabs_focus,
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
             edits: 0,
             saved_edits: 0,
@@ -304,6 +309,9 @@ impl Shell {
         })
     }
 }
+
+#[cfg(test)]
+mod keyboard_tests;
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {

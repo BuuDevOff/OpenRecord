@@ -147,6 +147,9 @@ pub struct ProductionView {
     /// Whether the window-dependent observers are installed.
     window_wired: bool,
     subscriptions: Vec<Subscription>,
+    /// Tab stops outside the view (the shell's tab bar): when Tab moves
+    /// the focus to one, the view leaves it there.
+    outside_stops: Vec<FocusHandle>,
     /// Debug builds: seed the demo channels with the first reload.
     #[cfg(debug_assertions)]
     seed_demo_channels: bool,
@@ -208,6 +211,7 @@ impl ProductionView {
             light: PointerLight::default(),
             window_wired: false,
             subscriptions: vec![appearance],
+            outside_stops: Vec::new(),
             #[cfg(debug_assertions)]
             seed_demo_channels: false,
         }
@@ -289,12 +293,24 @@ impl ProductionView {
         self.refresh_camera(cx);
     }
 
+    /// Leave the focus on `stop`, a Tab stop outside the view, when Tab
+    /// moves it there: the view would otherwise take it back as it draws.
+    pub(crate) fn keep_focus_on(&mut self, stop: FocusHandle) {
+        self.outside_stops.push(stop);
+    }
+
     /// Keyboard shortcuts follow the focus path, so the view takes focus
     /// whenever it is shown without holding it (on first show, and back
     /// from a tab where a control took it). An open layout menu takes the
     /// focus before it is first drawn, so it is left alone.
     fn claim_focus(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if self.workspace.menu.is_none() && !self.focus.contains_focused(window, cx) {
+        if self.workspace.menu.is_none()
+            && !self.focus.contains_focused(window, cx)
+            && !self
+                .outside_stops
+                .iter()
+                .any(|stop| stop.is_focused(window))
+        {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
