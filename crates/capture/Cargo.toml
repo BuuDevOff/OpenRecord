@@ -17,6 +17,8 @@ async-trait.workspace = true
 crossbeam-channel.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# Image sources (ADR-0028): the formats the image source accepts.
+image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 
 [target.'cfg(windows)'.dependencies]
 # The shared Direct3D 11 device and texture pools of the zero-copy path

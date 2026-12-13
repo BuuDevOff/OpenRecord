@@ -104,13 +104,14 @@ fn draw(canvas: &mut [u8], width: usize, g: &LayerGeometry, image: &RgbaImage<'_
 
 /// The mean of the nearest texels to four points spread over the pixel's
 /// footprint in the source.
-fn four_taps(g: &LayerGeometry, image: &RgbaImage<'_>, lx: f32, ly: f32) -> [f32; 4] {
+fn four_taps(geometry: &LayerGeometry, image: &RgbaImage<'_>, lx: f32, ly: f32) -> [f32; 4] {
+    let g = geometry;
     let mut sum = [0.0_f32; 4];
     for (ox, oy) in [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
-        let u = g.crop_origin[0] + (lx + ox) * g.to_source[0];
-        let v = g.crop_origin[1] + (ly + oy) * g.to_source[1];
-        let x = texel_index(u).clamp(g.crop[0], g.crop[2] - 1);
-        let y = texel_index(v).clamp(g.crop[1], g.crop[3] - 1);
+        let su = g.crop_origin[0] + (lx + ox) * g.to_source[0];
+        let sv = g.crop_origin[1] + (ly + oy) * g.to_source[1];
+        let x = texel_index(su).clamp(g.crop[0], g.crop[2] - 1);
+        let y = texel_index(sv).clamp(g.crop[1], g.crop[3] - 1);
         let texel = image.texel(x, y);
         for channel in 0..4 {
             sum[channel] += texel[channel];
@@ -191,12 +192,12 @@ mod tests {
     }
 
     /// Pixel `(x, y)` of a `width`-wide BGRA canvas, as R, G, B, A.
-    fn at(canvas: &[u8], width: u32, x: u32, y: u32) -> [u8; 4] {
-        let offset = ((y * width + x) * 4) as usize;
-        let [b, g, r, a] = canvas[offset..offset + 4] else {
+    fn at(canvas: &[u8], width: u32, column: u32, row: u32) -> [u8; 4] {
+        let offset = ((row * width + column) * 4) as usize;
+        let [blue, green, red, alpha] = canvas[offset..offset + 4] else {
             unreachable!()
         };
-        [r, g, b, a]
+        [red, green, blue, alpha]
     }
 
     fn render(scene: &Scene, sources: &[VideoFrame], width: u32, height: u32) -> Vec<u8> {
@@ -214,16 +215,19 @@ mod tests {
         let canvas = render(&scene, &[], 3, 2);
         assert_eq!(canvas.len(), 3 * 2 * 4);
         assert!(canvas
-            .chunks_exact(4)
-            .all(|pixel| pixel == [30, 20, 10, 255]));
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| *pixel == [30, 20, 10, 255]));
     }
 
     #[test]
     fn a_large_source_drawn_small_averages_its_footprint() {
-        // Columns alternate black and white: each preview pixel covers four
-        // columns, so it reads two of each and comes out mid grey.
+        // Stripes two columns wide alternate black and white. Each preview
+        // pixel covers four columns, one stripe of each, and its taps sit at
+        // a quarter and three quarters of it: one black, one white.
         let source = frame(16, 16, |x, _| {
-            if x % 2 == 0 {
+            if (x / 2) % 2 == 0 {
                 [0, 0, 0, 255]
             } else {
                 [255, 255, 255, 255]
@@ -286,8 +290,9 @@ mod tests {
 
     #[test]
     fn a_quarter_turn_swaps_the_axes() {
-        // A 2 × 1 source, red then blue, turned 90° clockwise about the
-        // centre of a 2 × 2 canvas: red lands on top, blue below.
+        // A 2 × 1 source, red then blue, drawn 4 × 2 at the middle of a
+        // 4 × 4 canvas and turned 90° clockwise about its centre: it stands
+        // in columns 1 and 2, red on top and blue at the bottom.
         let source = frame(2, 1, |x, _| {
             if x == 0 {
                 [255, 0, 0, 255]
@@ -295,15 +300,21 @@ mod tests {
                 [0, 0, 255, 255]
             }
         });
-        let mut layer = Layer::new(0, Rect::new(0.0, 0.5, 2.0, 1.0));
+        let mut layer = Layer::new(0, Rect::new(0.0, 1.0, 4.0, 2.0));
         layer.rotation_degrees = 90.0;
         let scene = Scene {
             background: [0, 0, 0],
             layers: vec![layer],
         };
-        let canvas = render(&scene, &[source], 2, 2);
-        assert_eq!(at(&canvas, 2, 0, 0)[0], 255, "red on top");
-        assert_eq!(at(&canvas, 2, 0, 1)[2], 255, "blue below");
+        let canvas = render(&scene, &[source], 4, 4);
+        for x in [1, 2] {
+            assert_eq!(at(&canvas, 4, x, 0), [255, 0, 0, 255], "red on top");
+            assert_eq!(at(&canvas, 4, x, 3), [0, 0, 255, 255], "blue below");
+        }
+        for y in 0..4 {
+            assert_eq!(at(&canvas, 4, 0, y), [0, 0, 0, 255], "column 0 is clear");
+            assert_eq!(at(&canvas, 4, 3, y), [0, 0, 0, 255], "column 3 is clear");
+        }
     }
 
     #[test]

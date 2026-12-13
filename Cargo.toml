@@ -86,6 +86,10 @@ rtrb = "0.4"
 # Adjustable-ratio sinc resampler for audio sources (ADR-0019). The FFT
 # resampler is not used, so the default `fft_resampler` feature is off.
 rubato = { version = "5.1", default-features = false }
+# Still-image decoding for image sources and the preview's frames handed to
+# GPUI (ADR-0028). Already in the build through GPUI; each crate lists the
+# formats it decodes.
+image = { version = "0.25", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"
@@ -125,6 +129,34 @@ incremental = true
 opt-level = 3
 
 [profile.dev.package.rubato]
+opt-level = 3
+
+# The program preview draws every frame on the CPU, and image sources
+# decode their files on the fly (ADR-0028). Unoptimized, one display frame
+# takes longer than the frame interval and a large PNG takes seconds, so
+# the app run from a debug build could not be judged.
+[profile.dev.package.openrecord-compositor]
+opt-level = 3
+
+[profile.dev.package.image]
+opt-level = 3
+
+[profile.dev.package.png]
+opt-level = 3
+
+[profile.dev.package.fdeflate]
+opt-level = 3
+
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+
+[profile.dev.package.image-webp]
+opt-level = 3
+
+[profile.dev.package.gif]
 opt-level = 3
 
 [profile.release]

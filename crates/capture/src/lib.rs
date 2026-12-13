@@ -14,12 +14,16 @@
 //! the port) and the *pump* (device side), which tests drive to emit
 //! frames and lifecycle signals deterministically, without timers.
 //! See `docs/adr/0006-capture-abstraction.md`.
+//!
+//! [`ImageFileLoader`] decodes the still images of image sources
+//! (ADR-0028).
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
 
 mod fixture;
 mod shared;
+mod still_image;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -35,3 +39,4 @@ pub use fixture::{
     NullVideoCaptureSession, NullVideoPump,
 };
 pub use shared::PumpOutcome;
+pub use still_image::{ImageFileLoader, MAX_FILE_BYTES, MAX_PIXELS, MAX_SIDE};

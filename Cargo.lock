@@ -3783,6 +3783,7 @@ dependencies = [
  "async-trait",
  "crossbeam-channel",
  "futures",
+ "image",
  "openrecord-application",
  "openrecord-domain",
  "openrecord-gpu",
