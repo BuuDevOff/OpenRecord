@@ -18,6 +18,14 @@
 //! (a still desktop delivers a frame only when something changes), and
 //! `synthetic`, a 3440×1440 capture whose content changes 60 times a
 //! second (no read back: that cost is the live run's capture line).
+//! Two renderers: `cpu` (`CpuPreviewRenderer`) and `gpu`
+//! (`D3d11PreviewRenderer` on the default adapter, uploading the CPU frames
+//! the service accepts).
+//!
+//! `gpu_capture_into_the_gpu_preview` bypasses the service, which takes
+//! CPU frames only: the primary display captured as textures of the
+//! renderer's device (no read back) and drawn by `D3d11PreviewRenderer`
+//! as soon as each frame arrives.
 //!
 //! ```text
 //! cargo test --release -p openrecord-tests --test preview_live -- --ignored --nocapture --test-threads=1
@@ -41,8 +49,9 @@ use futures::executor::block_on;
 use openrecord_application::ports::capture::{
     CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
     VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort,
-    VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+    VideoCaptureSession, VideoCaptureSourceDescriptor, VideoFrameReceiverExt, VideoSourceKind,
 };
+use openrecord_application::ports::compositor::{Layer, Rect, Scene};
 use openrecord_application::ports::program::{
     PreviewRenderer, PreviewStatus, ProgramPreview, StillImageLoader,
 };
@@ -52,10 +61,13 @@ use openrecord_application::services::program_preview::{
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::ApplicationError;
 use openrecord_capture::windows::{WgcStats, WindowsCapturePort};
-use openrecord_compositor::{CpuPreviewRenderer, RenderTiming, Summary, TimedPreviewRenderer};
+use openrecord_compositor::{
+    CpuPreviewRenderer, D3d11PreviewRenderer, RenderTiming, Summary, TimedPreviewRenderer,
+};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::scene::{Alignment, Bounds, BoundsFit, Transform, Vec2};
 use openrecord_domain::source::{CaptureTarget, SourceKind};
+use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device};
 use openrecord_media_core::{
     ColorSpace, FrameRate, MediaClock, PixelFormat, SystemMediaClock, VideoFrame,
 };
@@ -303,8 +315,15 @@ fn display_scene(key: &str) -> Arc<SceneService> {
 
 /// The renderers this build has, by name.
 fn renderers() -> Vec<(&'static str, Arc<dyn PreviewRenderer>)> {
-    let all: Vec<(&'static str, Arc<dyn PreviewRenderer>)> =
+    let mut all: Vec<(&'static str, Arc<dyn PreviewRenderer>)> =
         vec![("cpu", Arc::new(CpuPreviewRenderer::new()))];
+    match D3d11Device::create(AdapterPreference::Default)
+        .map_err(|error| error.to_string())
+        .and_then(|device| D3d11PreviewRenderer::new(device).map_err(|error| error.to_string()))
+    {
+        Ok(renderer) => all.push(("gpu", Arc::new(renderer))),
+        Err(error) => println!("no Direct3D 11 renderer ({error}): gpu runs skipped"),
+    }
     all.into_iter()
         .filter(|(name, _)| selected("OPENRECORD_PREVIEW_RENDERERS", name))
         .collect()
@@ -388,6 +407,20 @@ fn run_size(
         }
     }
     measured
+}
+
+/// Mean, smallest and largest frame stamp minus arrival, in ms.
+#[allow(clippy::cast_precision_loss)]
+fn lead_line(leads: &[i64]) -> String {
+    let ms = |nanos: i64| nanos as f64 / 1e6;
+    let count = i64::try_from(leads.len()).unwrap_or(i64::MAX).max(1);
+    format!(
+        "frame stamp - arrival: {} samples, mean {:.2} ms, min {:.2} ms, max {:.2} ms",
+        leads.len(),
+        ms(leads.iter().sum::<i64>() / count),
+        ms(leads.iter().copied().min().unwrap_or(0)),
+        ms(leads.iter().copied().max().unwrap_or(0))
+    )
 }
 
 fn line(name: &str, summary: Summary) -> String {
@@ -503,6 +536,100 @@ fn preview_stage_timings() {
             "live: {} frames read back in all",
             frames.load(Ordering::Relaxed)
         );
+    }
+}
+
+/// `source` fitted into a `width` × `height` preview, centred.
+#[allow(clippy::cast_precision_loss)]
+fn fitted((source_width, source_height): (u32, u32), (width, height): (u32, u32)) -> Scene {
+    let scale = (width as f32 / source_width as f32).min(height as f32 / source_height as f32);
+    let (drawn_width, drawn_height) = (source_width as f32 * scale, source_height as f32 * scale);
+    Scene {
+        background: [0, 0, 0],
+        layers: vec![Layer::new(
+            0,
+            Rect::new(
+                (width as f32 - drawn_width) / 2.0,
+                (height as f32 - drawn_height) / 2.0,
+                drawn_width,
+                drawn_height,
+            ),
+        )],
+    }
+}
+
+#[test]
+#[ignore = "live measurement; run in release with --ignored --nocapture --test-threads=1"]
+fn gpu_capture_into_the_gpu_preview() {
+    let duration = seconds();
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let device = D3d11Device::create(AdapterPreference::Default).expect("a hardware device");
+    let port = WindowsCapturePort::with_gpu(Arc::clone(&clock), Arc::clone(&device));
+    let display = block_on(port.enumerate())
+        .expect("displays")
+        .into_iter()
+        .next()
+        .expect("a display");
+    let native = display.native_resolution.unwrap_or_default();
+    let renderer = D3d11PreviewRenderer::new(Arc::clone(&device)).expect("renderer");
+    for size in SIZES {
+        let (mut opened, stats) = port
+            .open_with_stats(
+                &display,
+                &VideoCaptureConfig {
+                    frame_rate: FrameRate::FPS_60,
+                    capture_cursor: false,
+                    frame_queue_capacity: 2,
+                    ..VideoCaptureConfig::default()
+                },
+            )
+            .expect("capture");
+        opened.session.start().expect("start");
+        let scene = fitted(native, size);
+        let mut renders = Vec::new();
+        // Frame stamp minus arrival, in nanoseconds: WGC stamps a frame
+        // with the time it is presented, which can be after it arrives.
+        let mut stamp_leads: Vec<i64> = Vec::new();
+        let started = Instant::now();
+        while started.elapsed() < duration {
+            let Ok(first) = opened.frames.recv_timeout(Duration::from_millis(100)) else {
+                continue;
+            };
+            let captured = opened.frames.drain_to_latest().unwrap_or(first);
+            let arrived = Instant::now();
+            assert!(matches!(captured.frame, VideoFrame::Gpu { .. }));
+            stamp_leads
+                .push(captured.frame.pts().as_nanos().unwrap() - clock.now().as_nanos().unwrap());
+            let bgra = renderer
+                .render(&scene, &[captured.frame], size.0, size.1)
+                .expect("render");
+            let published: Arc<[u8]> = Arc::from(bgra.into_boxed_slice());
+            renders.push(arrived.elapsed());
+            assert_eq!(published.len(), size.0 as usize * size.1 as usize * 4);
+        }
+        opened.session.stop().expect("stop");
+        println!(
+            "GPU capture {}x{} -> GPU preview {}x{}: {} frames drawn ({:.1} a second)",
+            native.0,
+            native.1,
+            size.0,
+            size.1,
+            renders.len(),
+            f64::from(u32::try_from(renders.len()).unwrap_or(u32::MAX)) / duration.as_secs_f64()
+        );
+        println!(
+            "  {}",
+            line(
+                "arrival -> published (render + publish copy)",
+                Summary::of(&renders)
+            )
+        );
+        println!("  {}", lead_line(&stamp_leads));
+        match stats.gpu_copy_times() {
+            Some(copy) => println!("  capture copy on the GPU: {copy}"),
+            None => println!("  capture copy on the GPU: not timed"),
+        }
+        println!("  frames read back to the CPU: {}", stats.frames_read());
     }
 }
 
