@@ -107,6 +107,14 @@ pub mod font_size {
     pub const HEADING: f32 = 20.0;
 }
 
+/// The keyboard focus ring (`components::focus_ring`), in logical pixels.
+pub mod focus {
+    /// Width of the ring's band.
+    pub const RING_WIDTH: f32 = 2.0;
+    /// Gap between a control's border and its ring.
+    pub const RING_OFFSET: f32 = 1.0;
+}
+
 /// `hex` (0xRRGGBB) with `alpha` clamped to 0..=1.
 pub fn with_alpha(hex: u32, alpha: f32) -> Hsla {
     let mut color: Hsla = gpui::rgb(hex).into();

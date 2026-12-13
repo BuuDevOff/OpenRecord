@@ -781,6 +781,44 @@ mod tests {
         }
     }
 
+    /// WCAG 2.2 non-text contrast (1.4.11): the ring keeps 3:1 against
+    /// what it is drawn on, a glass panel or a control's well (on a panel
+    /// or straight on the window), at window opacities of 0, 50 and
+    /// 100 %, glass or opaque, over each opaque base.
+    #[test]
+    fn focus_ring_stands_out_on_panels_and_wells() {
+        for theme in ThemeKind::ALL {
+            for opaque in [false, true] {
+                for opacity in [0, 50, 100] {
+                    let palette = ThemeSettings {
+                        theme,
+                        opaque,
+                        window_opacity: Percent::new(opacity),
+                        ..ThemeSettings::default()
+                    }
+                    .palette();
+                    for base in opaque_bases(theme) {
+                        let panel = flatten(palette.panel, base);
+                        let surfaces = [
+                            ("panel", panel),
+                            ("well on a panel", flatten(palette.well, panel)),
+                            ("well", flatten(palette.well, base)),
+                        ];
+                        for (name, surface) in surfaces {
+                            let ring = flatten(palette.focus_ring, surface);
+                            let ratio = contrast(ring, surface);
+                            assert!(
+                                ratio >= 3.0,
+                                "{theme:?}, opaque {opaque}, opacity {opacity}: \
+                                 ring on {name} at {ratio:.2}:1"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// `top`, translucent, seen over the opaque `base`.
     fn flatten(top: Hsla, base: Hsla) -> Hsla {
         let (top, base) = (Rgba::from(top), Rgba::from(base));

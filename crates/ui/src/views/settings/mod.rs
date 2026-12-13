@@ -35,7 +35,7 @@ pub use category::SettingsCategory;
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
 use super::Shell;
-use crate::components::{motion, OnChange};
+use crate::components::{motion, OnChange, RING_ROOM};
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
 
@@ -153,8 +153,8 @@ impl Render for SettingsView {
             .id("settings-page")
             .flex_1()
             .min_w_0()
-            .m(px(-page::RING_ROOM))
-            .p(px(page::RING_ROOM))
+            .m(px(-RING_ROOM))
+            .p(px(RING_ROOM))
             .overflow_y_scroll();
         #[cfg(debug_assertions)]
         let scroller = scroller.children(debug_start::banner(&self.debug, &palette));

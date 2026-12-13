@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960.00" height="760.00" viewBox="0 0 960.00 760.00" role="img" aria-labelledby="treemap-title treemap-desc" font-family="'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
-<title id="treemap-title">Open Record progress: 117 of 313 checklist items done (37.3 %)</title>
+<title id="treemap-title">Open Record progress: 118 of 315 checklist items done (37.4 %)</title>
 <desc id="treemap-desc">Treemap of TASK.md. Each tile is a section, sized by its checklist items (sub-items included) and coloured by the share of them checked.</desc>
 <rect width="960.00" height="760.00" rx="12" fill="#0A080A"/>
 <text x="24.00" y="46" font-size="22" font-weight="700" fill="#F4F1FA">Open Record progress</text>
-<text x="24.00" y="74" font-size="14" fill="#A39CB4">117 of 313 checklist items done · 37.3 %</text>
+<text x="24.00" y="74" font-size="14" fill="#A39CB4">118 of 315 checklist items done · 37.4 %</text>
 <defs><linearGradient id="treemap-ramp"><stop offset="0" stop-color="#2B2833"/><stop offset="0.5" stop-color="#7C3AED"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
 <text x="936.00" y="34" font-size="11" fill="#A39CB4" text-anchor="end">Completion</text>
 <rect x="736.00" y="44" width="200" height="10" rx="3" fill="url(#treemap-ramp)" stroke="#FFFFFF" stroke-opacity="0.14"/>
@@ -12,29 +12,29 @@
 <text x="936.00" y="72" font-size="11" fill="#A39CB4" text-anchor="end">100 %</text>
 <g>
 <title>0. Execution contract: 2 of 10 items done (20 %)</title>
-<clipPath id="tile-0"><rect x="541.73" y="603.12" width="148.95" height="114.88"/></clipPath>
-<rect x="541.73" y="603.12" width="148.95" height="114.88" rx="6" fill="#4B2F7D" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-0"><rect x="544.25" y="603.12" width="147.97" height="114.88"/></clipPath>
+<rect x="544.25" y="603.12" width="147.97" height="114.88" rx="6" fill="#4B2F7D" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-0)" fill="#FFFFFF">
-<text x="551.73" y="627.12" font-size="14.00" font-weight="600">0. Execution</text>
-<text x="551.73" y="645.12" font-size="14.00" font-weight="600">contract</text>
-<text x="551.73" y="663.12" font-size="12.00" fill-opacity="0.85">2/10 · 20 %</text>
+<text x="554.25" y="627.12" font-size="14.00" font-weight="600">0. Execution</text>
+<text x="554.25" y="645.12" font-size="14.00" font-weight="600">contract</text>
+<text x="554.25" y="663.12" font-size="12.00" fill-opacity="0.85">2/10 · 20 %</text>
 </g>
 </g>
 <g>
 <title>1. Repository and governance: 7 of 13 items done (53 %)</title>
-<clipPath id="tile-1"><rect x="541.73" y="286.12" width="131.57" height="170.35"/></clipPath>
-<rect x="541.73" y="286.12" width="131.57" height="170.35" rx="6" fill="#7F40EE" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-1"><rect x="544.25" y="286.12" width="130.70" height="170.35"/></clipPath>
+<rect x="544.25" y="286.12" width="130.70" height="170.35" rx="6" fill="#7F40EE" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-1)" fill="#FFFFFF">
-<text x="551.73" y="310.12" font-size="14.00" font-weight="600">1. Repository</text>
-<text x="551.73" y="328.12" font-size="14.00" font-weight="600">and</text>
-<text x="551.73" y="346.12" font-size="14.00" font-weight="600">governance</text>
-<text x="551.73" y="364.12" font-size="12.00" fill-opacity="0.85">7/13 · 53 %</text>
+<text x="554.25" y="310.12" font-size="14.00" font-weight="600">1. Repository</text>
+<text x="554.25" y="328.12" font-size="14.00" font-weight="600">and</text>
+<text x="554.25" y="346.12" font-size="14.00" font-weight="600">governance</text>
+<text x="554.25" y="364.12" font-size="12.00" fill-opacity="0.85">7/13 · 53 %</text>
 </g>
 </g>
 <g>
 <title>2. Research and architecture: 27 of 44 items done (61 %)</title>
-<clipPath id="tile-2"><rect x="26.00" y="416.93" width="258.24" height="301.07"/></clipPath>
-<rect x="26.00" y="416.93" width="258.24" height="301.07" rx="6" fill="#864CF0" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-2"><rect x="26.00" y="416.93" width="256.57" height="301.07"/></clipPath>
+<rect x="26.00" y="416.93" width="256.57" height="301.07" rx="6" fill="#864CF0" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-2)" fill="#FFFFFF">
 <text x="36.00" y="440.93" font-size="14.00" font-weight="600">2. Research and architecture</text>
 <text x="36.00" y="458.93" font-size="12.00" fill-opacity="0.85">27/44 · 61 %</text>
@@ -42,39 +42,39 @@
 </g>
 <g>
 <title>3. Native platform foundation: 3 of 10 items done (30 %)</title>
-<clipPath id="tile-3"><rect x="694.68" y="460.47" width="131.18" height="130.50"/></clipPath>
-<rect x="694.68" y="460.47" width="131.18" height="130.50" rx="6" fill="#5C33A3" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-3"><rect x="696.22" y="460.47" width="130.32" height="130.50"/></clipPath>
+<rect x="696.22" y="460.47" width="130.32" height="130.50" rx="6" fill="#5C33A3" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-3)" fill="#FFFFFF">
-<text x="704.68" y="484.47" font-size="14.00" font-weight="600">3. Native</text>
-<text x="704.68" y="502.47" font-size="14.00" font-weight="600">platform</text>
-<text x="704.68" y="520.47" font-size="14.00" font-weight="600">foundation</text>
-<text x="704.68" y="538.47" font-size="12.00" fill-opacity="0.85">3/10 · 30 %</text>
+<text x="706.22" y="484.47" font-size="14.00" font-weight="600">3. Native</text>
+<text x="706.22" y="502.47" font-size="14.00" font-weight="600">platform</text>
+<text x="706.22" y="520.47" font-size="14.00" font-weight="600">foundation</text>
+<text x="706.22" y="538.47" font-size="12.00" fill-opacity="0.85">3/10 · 30 %</text>
 </g>
 </g>
 <g>
 <title>4. Capture and GPU pipeline: 5 of 23 items done (21 %)</title>
-<clipPath id="tile-4"><rect x="288.24" y="557.03" width="249.50" height="160.97"/></clipPath>
-<rect x="288.24" y="557.03" width="249.50" height="160.97" rx="6" fill="#4E3084" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-4"><rect x="286.57" y="560.74" width="253.68" height="157.26"/></clipPath>
+<rect x="286.57" y="560.74" width="253.68" height="157.26" rx="6" fill="#4E3084" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-4)" fill="#FFFFFF">
-<text x="298.24" y="581.03" font-size="14.00" font-weight="600">4. Capture and GPU pipeline</text>
-<text x="298.24" y="599.03" font-size="12.00" fill-opacity="0.85">5/23 · 21 %</text>
+<text x="296.57" y="584.74" font-size="14.00" font-weight="600">4. Capture and GPU pipeline</text>
+<text x="296.57" y="602.74" font-size="12.00" fill-opacity="0.85">5/23 · 21 %</text>
 </g>
 </g>
 <g>
 <title>5. Scenes, sources and multi-canvas: 4 of 13 items done (30 %)</title>
-<clipPath id="tile-5"><rect x="677.30" y="286.12" width="131.57" height="170.35"/></clipPath>
-<rect x="677.30" y="286.12" width="131.57" height="170.35" rx="6" fill="#5D33A5" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-5"><rect x="678.95" y="286.12" width="130.70" height="170.35"/></clipPath>
+<rect x="678.95" y="286.12" width="130.70" height="170.35" rx="6" fill="#5D33A5" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-5)" fill="#FFFFFF">
-<text x="687.30" y="310.12" font-size="14.00" font-weight="600">5. Scenes,</text>
-<text x="687.30" y="328.12" font-size="14.00" font-weight="600">sources and</text>
-<text x="687.30" y="346.12" font-size="14.00" font-weight="600">multi-canvas</text>
-<text x="687.30" y="364.12" font-size="12.00" fill-opacity="0.85">4/13 · 30 %</text>
+<text x="688.95" y="310.12" font-size="14.00" font-weight="600">5. Scenes,</text>
+<text x="688.95" y="328.12" font-size="14.00" font-weight="600">sources and</text>
+<text x="688.95" y="346.12" font-size="14.00" font-weight="600">multi-canvas</text>
+<text x="688.95" y="364.12" font-size="12.00" fill-opacity="0.85">4/13 · 30 %</text>
 </g>
 </g>
 <g>
 <title>6. Professional audio engine: 17 of 46 items done (36 %)</title>
-<clipPath id="tile-6"><rect x="26.00" y="98.00" width="258.24" height="314.93"/></clipPath>
-<rect x="26.00" y="98.00" width="258.24" height="314.93" rx="6" fill="#6735BC" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-6"><rect x="26.00" y="98.00" width="256.57" height="314.93"/></clipPath>
+<rect x="26.00" y="98.00" width="256.57" height="314.93" rx="6" fill="#6735BC" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-6)" fill="#FFFFFF">
 <text x="36.00" y="122.00" font-size="14.00" font-weight="600">6. Professional audio engine</text>
 <text x="36.00" y="140.00" font-size="12.00" fill-opacity="0.85">17/46 · 36 %</text>
@@ -82,113 +82,113 @@
 </g>
 <g>
 <title>7. Encoding and media output: 14 of 33 items done (42 %)</title>
-<clipPath id="tile-7"><rect x="288.24" y="98.00" width="249.50" height="232.69"/></clipPath>
-<rect x="288.24" y="98.00" width="249.50" height="232.69" rx="6" fill="#7037D1" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-7"><rect x="286.57" y="98.00" width="253.68" height="227.37"/></clipPath>
+<rect x="286.57" y="98.00" width="253.68" height="227.37" rx="6" fill="#7037D1" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-7)" fill="#FFFFFF">
-<text x="298.24" y="122.00" font-size="14.00" font-weight="600">7. Encoding and media output</text>
-<text x="298.24" y="140.00" font-size="12.00" fill-opacity="0.85">14/33 · 42 %</text>
+<text x="296.57" y="122.00" font-size="14.00" font-weight="600">7. Encoding and media output</text>
+<text x="296.57" y="140.00" font-size="12.00" fill-opacity="0.85">14/33 · 42 %</text>
 </g>
 </g>
 <g>
 <title>8. Recording and Smart Recovery: 8 of 19 items done (42 %)</title>
-<clipPath id="tile-8"><rect x="754.36" y="98.00" width="179.64" height="184.12"/></clipPath>
-<rect x="754.36" y="98.00" width="179.64" height="184.12" rx="6" fill="#6F37D0" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-8"><rect x="755.53" y="98.00" width="178.47" height="184.12"/></clipPath>
+<rect x="755.53" y="98.00" width="178.47" height="184.12" rx="6" fill="#6F37D0" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-8)" fill="#FFFFFF">
-<text x="764.36" y="122.00" font-size="14.00" font-weight="600">8. Recording and</text>
-<text x="764.36" y="140.00" font-size="14.00" font-weight="600">Smart Recovery</text>
-<text x="764.36" y="158.00" font-size="12.00" fill-opacity="0.85">8/19 · 42 %</text>
+<text x="765.53" y="122.00" font-size="14.00" font-weight="600">8. Recording and</text>
+<text x="765.53" y="140.00" font-size="14.00" font-weight="600">Smart Recovery</text>
+<text x="765.53" y="158.00" font-size="12.00" fill-opacity="0.85">8/19 · 42 %</text>
 </g>
 </g>
 <g>
 <title>9. Multistream and accounts: 5 of 22 items done (22 %)</title>
-<clipPath id="tile-9"><rect x="541.73" y="98.00" width="208.63" height="184.12"/></clipPath>
-<rect x="541.73" y="98.00" width="208.63" height="184.12" rx="6" fill="#503087" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-9"><rect x="544.25" y="98.00" width="207.28" height="184.12"/></clipPath>
+<rect x="544.25" y="98.00" width="207.28" height="184.12" rx="6" fill="#503087" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-9)" fill="#FFFFFF">
-<text x="551.73" y="122.00" font-size="14.00" font-weight="600">9. Multistream and</text>
-<text x="551.73" y="140.00" font-size="14.00" font-weight="600">accounts</text>
-<text x="551.73" y="158.00" font-size="12.00" fill-opacity="0.85">5/22 · 22 %</text>
+<text x="554.25" y="122.00" font-size="14.00" font-weight="600">9. Multistream and</text>
+<text x="554.25" y="140.00" font-size="14.00" font-weight="600">accounts</text>
+<text x="554.25" y="158.00" font-size="12.00" fill-opacity="0.85">5/22 · 22 %</text>
 </g>
 </g>
 <g>
 <title>10. Global chat and widgets: 0 of 6 items done (0 %)</title>
-<clipPath id="tile-10"><rect x="694.68" y="594.97" width="81.88" height="123.03"/></clipPath>
-<rect x="694.68" y="594.97" width="81.88" height="123.03" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-10"><rect x="696.22" y="594.97" width="81.33" height="123.03"/></clipPath>
+<rect x="696.22" y="594.97" width="81.33" height="123.03" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-10)" fill="#FFFFFF">
-<text x="704.68" y="616.97" font-size="12.00" font-weight="600">10.</text>
-<text x="704.68" y="631.97" font-size="12.00" font-weight="600">Global</text>
-<text x="704.68" y="646.97" font-size="12.00" font-weight="600">chat and</text>
-<text x="704.68" y="661.97" font-size="12.00" font-weight="600">widgets</text>
-<text x="704.68" y="678.97" font-size="12.00" fill-opacity="0.85">0/6 · 0 %</text>
+<text x="706.22" y="616.97" font-size="12.00" font-weight="600">10.</text>
+<text x="706.22" y="631.97" font-size="12.00" font-weight="600">Global</text>
+<text x="706.22" y="646.97" font-size="12.00" font-weight="600">chat and</text>
+<text x="706.22" y="661.97" font-size="12.00" font-weight="600">widgets</text>
+<text x="706.22" y="678.97" font-size="12.00" fill-opacity="0.85">0/6 · 0 %</text>
 </g>
 </g>
 <g>
-<title>11. GPUI design system and workspace: 19 of 31 items done (61 %)</title>
-<clipPath id="tile-11"><rect x="288.24" y="334.69" width="249.50" height="218.34"/></clipPath>
-<rect x="288.24" y="334.69" width="249.50" height="218.34" rx="6" fill="#864CF0" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<title>11. GPUI design system and workspace: 20 of 33 items done (60 %)</title>
+<clipPath id="tile-11"><rect x="286.57" y="329.37" width="253.68" height="227.37"/></clipPath>
+<rect x="286.57" y="329.37" width="253.68" height="227.37" rx="6" fill="#854BF0" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-11)" fill="#FFFFFF">
-<text x="298.24" y="358.69" font-size="14.00" font-weight="600">11. GPUI design system and</text>
-<text x="298.24" y="376.69" font-size="14.00" font-weight="600">workspace</text>
-<text x="298.24" y="394.69" font-size="12.00" fill-opacity="0.85">19/31 · 61 %</text>
+<text x="296.57" y="353.37" font-size="14.00" font-weight="600">11. GPUI design system and</text>
+<text x="296.57" y="371.37" font-size="14.00" font-weight="600">workspace</text>
+<text x="296.57" y="389.37" font-size="12.00" fill-opacity="0.85">20/33 · 60 %</text>
 </g>
 </g>
 <g>
 <title>12. Plugin architecture and marketplace: 0 of 6 items done (0 %)</title>
-<clipPath id="tile-12"><rect x="780.56" y="594.97" width="81.88" height="123.03"/></clipPath>
-<rect x="780.56" y="594.97" width="81.88" height="123.03" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-12"><rect x="781.56" y="594.97" width="81.33" height="123.03"/></clipPath>
+<rect x="781.56" y="594.97" width="81.33" height="123.03" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-12)" fill="#FFFFFF">
-<text x="790.56" y="616.97" font-size="12.00" font-weight="600">12.</text>
-<text x="790.56" y="631.97" font-size="12.00" font-weight="600">Plugin</text>
-<text x="790.56" y="646.97" font-size="12.00" font-weight="600">archite…</text>
-<text x="790.56" y="661.97" font-size="12.00" font-weight="600">and</text>
-<text x="790.56" y="676.97" font-size="12.00" font-weight="600">marketp…</text>
-<text x="790.56" y="693.97" font-size="12.00" fill-opacity="0.85">0/6 · 0 %</text>
+<text x="791.56" y="616.97" font-size="12.00" font-weight="600">12.</text>
+<text x="791.56" y="631.97" font-size="12.00" font-weight="600">Plugin</text>
+<text x="791.56" y="646.97" font-size="12.00" font-weight="600">archite…</text>
+<text x="791.56" y="661.97" font-size="12.00" font-weight="600">and</text>
+<text x="791.56" y="676.97" font-size="12.00" font-weight="600">marketp…</text>
+<text x="791.56" y="693.97" font-size="12.00" fill-opacity="0.85">0/6 · 0 %</text>
 </g>
 </g>
 <g>
 <title>13. Performance, reliability and security: 2 of 12 items done (16 %)</title>
-<clipPath id="tile-13"><rect x="812.86" y="286.12" width="121.14" height="170.35"/></clipPath>
-<rect x="812.86" y="286.12" width="121.14" height="170.35" rx="6" fill="#462E71" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-13"><rect x="813.66" y="286.12" width="120.34" height="170.35"/></clipPath>
+<rect x="813.66" y="286.12" width="120.34" height="170.35" rx="6" fill="#462E71" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-13)" fill="#FFFFFF">
-<text x="822.86" y="308.12" font-size="12.00" font-weight="600">13.</text>
-<text x="822.86" y="323.12" font-size="12.00" font-weight="600">Performance,</text>
-<text x="822.86" y="338.12" font-size="12.00" font-weight="600">reliability</text>
-<text x="822.86" y="353.12" font-size="12.00" font-weight="600">and security</text>
-<text x="822.86" y="370.12" font-size="12.00" fill-opacity="0.85">2/12 · 16 %</text>
+<text x="823.66" y="308.12" font-size="12.00" font-weight="600">13.</text>
+<text x="823.66" y="323.12" font-size="12.00" font-weight="600">Performance,</text>
+<text x="823.66" y="338.12" font-size="12.00" font-weight="600">reliability</text>
+<text x="823.66" y="353.12" font-size="12.00" font-weight="600">and security</text>
+<text x="823.66" y="370.12" font-size="12.00" fill-opacity="0.85">2/12 · 16 %</text>
 </g>
 </g>
 <g>
 <title>14. Testing and CI/CD: 4 of 12 items done (33 %)</title>
-<clipPath id="tile-14"><rect x="541.73" y="460.47" width="148.95" height="138.65"/></clipPath>
-<rect x="541.73" y="460.47" width="148.95" height="138.65" rx="6" fill="#6134AF" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-14"><rect x="544.25" y="460.47" width="147.97" height="138.65"/></clipPath>
+<rect x="544.25" y="460.47" width="147.97" height="138.65" rx="6" fill="#6134AF" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-14)" fill="#FFFFFF">
-<text x="551.73" y="484.47" font-size="14.00" font-weight="600">14. Testing and</text>
-<text x="551.73" y="502.47" font-size="14.00" font-weight="600">CI/CD</text>
-<text x="551.73" y="520.47" font-size="12.00" fill-opacity="0.85">4/12 · 33 %</text>
+<text x="554.25" y="484.47" font-size="14.00" font-weight="600">14. Testing and</text>
+<text x="554.25" y="502.47" font-size="14.00" font-weight="600">CI/CD</text>
+<text x="554.25" y="520.47" font-size="12.00" fill-opacity="0.85">4/12 · 33 %</text>
 </g>
 </g>
 <g>
 <title>15. Benchmarks and acceptance: 0 of 8 items done (0 %)</title>
-<clipPath id="tile-15"><rect x="829.86" y="460.47" width="104.14" height="130.50"/></clipPath>
-<rect x="829.86" y="460.47" width="104.14" height="130.50" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-15"><rect x="830.54" y="460.47" width="103.46" height="130.50"/></clipPath>
+<rect x="830.54" y="460.47" width="103.46" height="130.50" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-15)" fill="#FFFFFF">
-<text x="839.86" y="482.47" font-size="12.00" font-weight="600">15.</text>
-<text x="839.86" y="497.47" font-size="12.00" font-weight="600">Benchmarks</text>
-<text x="839.86" y="512.47" font-size="12.00" font-weight="600">and</text>
-<text x="839.86" y="527.47" font-size="12.00" font-weight="600">acceptance</text>
-<text x="839.86" y="544.47" font-size="12.00" fill-opacity="0.85">0/8 · 0 %</text>
+<text x="840.54" y="482.47" font-size="12.00" font-weight="600">15.</text>
+<text x="840.54" y="497.47" font-size="12.00" font-weight="600">Benchmarks</text>
+<text x="840.54" y="512.47" font-size="12.00" font-weight="600">and</text>
+<text x="840.54" y="527.47" font-size="12.00" font-weight="600">acceptance</text>
+<text x="840.54" y="544.47" font-size="12.00" fill-opacity="0.85">0/8 · 0 %</text>
 </g>
 </g>
 <g>
 <title>16. Documentation and release readiness: 0 of 5 items done (0 %)</title>
-<clipPath id="tile-16"><rect x="866.43" y="594.97" width="67.57" height="123.03"/></clipPath>
-<rect x="866.43" y="594.97" width="67.57" height="123.03" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<clipPath id="tile-16"><rect x="866.89" y="594.97" width="67.11" height="123.03"/></clipPath>
+<rect x="866.89" y="594.97" width="67.11" height="123.03" rx="6" fill="#2B2833" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-16)" fill="#FFFFFF">
-<text x="876.43" y="616.97" font-size="12.00" font-weight="600">16.</text>
-<text x="876.43" y="631.97" font-size="12.00" font-weight="600">Docum…</text>
-<text x="876.43" y="646.97" font-size="12.00" font-weight="600">and</text>
-<text x="876.43" y="661.97" font-size="12.00" font-weight="600">relea…</text>
-<text x="876.43" y="678.97" font-size="12.00" fill-opacity="0.85">0/5</text>
-<text x="876.43" y="694.97" font-size="12.00" fill-opacity="0.85">0 %</text>
+<text x="876.89" y="616.97" font-size="12.00" font-weight="600">16.</text>
+<text x="876.89" y="631.97" font-size="12.00" font-weight="600">Docum…</text>
+<text x="876.89" y="646.97" font-size="12.00" font-weight="600">and</text>
+<text x="876.89" y="661.97" font-size="12.00" font-weight="600">relea…</text>
+<text x="876.89" y="678.97" font-size="12.00" fill-opacity="0.85">0/5</text>
+<text x="876.89" y="694.97" font-size="12.00" fill-opacity="0.85">0 %</text>
 </g>
 </g>
 <text x="24.00" y="746.00" font-size="11" fill="#A39CB4">Generated from TASK.md by cargo run -p xtask -- treemap. Area: checklist items, sub-items included. Colour: share of them checked.</text>

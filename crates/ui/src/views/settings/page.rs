@@ -8,21 +8,14 @@ use gpui::{
 };
 
 use super::SettingsView;
-use crate::components::{glass_panel, section_header, OnChange};
+use crate::components::{focus_ring, glass_panel, section_header, OnChange};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
 /// Widest a page grows, so lines stay readable on wide windows.
 pub(super) const MAX_WIDTH: f32 = 720.0;
-/// Width of the keyboard focus ring.
-const RING_WIDTH: f32 = 2.0;
-/// Gap between a control's border and its focus ring.
-const RING_GAP: f32 = 1.0;
 /// Border width of the controls that take a ring.
 pub(super) const CONTROL_BORDER: f32 = 1.0;
-/// How far a focus ring reaches outside its control: containers that clip
-/// leave this much room around their content.
-pub(super) const RING_ROOM: f32 = RING_GAP + RING_WIDTH;
 
 /// The column a page is laid out in.
 pub(super) fn column() -> Div {
@@ -197,8 +190,9 @@ impl SettingsView {
         self.ringed(group, focus, radius::MD, 0.0, palette)
     }
 
-    /// `element` with a focus ring while the keyboard has moved focus to
-    /// `focus`. `border` is the width of the element's own border.
+    /// `element` with the shared focus ring while the keyboard has moved
+    /// focus to `focus`. `border` is the width of the element's own
+    /// border.
     fn ringed(
         &self,
         element: Stateful<Div>,
@@ -215,25 +209,4 @@ impl SettingsView {
             element
         }
     }
-}
-
-/// The keyboard focus ring of a control with corner radius `radius`: a
-/// band in the focus colour just outside its border, concentric with its
-/// corners. It is a child laid over the control rather than a style: a
-/// border colour alone barely changes on a primary button or a switch
-/// that is on, whose border is violet already, and a spread shadow would
-/// show through translucent glass. `border` is the width of the control's
-/// own border.
-pub(super) fn focus_ring(radius: f32, border: f32, palette: &Palette) -> Div {
-    // Offsets count from inside the control's border.
-    let outset = px(-(border + RING_ROOM));
-    div()
-        .absolute()
-        .top(outset)
-        .left(outset)
-        .right(outset)
-        .bottom(outset)
-        .rounded(px(radius + RING_ROOM))
-        .border_2()
-        .border_color(palette.focus_ring)
 }

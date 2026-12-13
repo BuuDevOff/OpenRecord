@@ -40,6 +40,47 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Interface icons and one focus ring
+
+- Task / milestone: `TASK.md` 11.3b.1; 11.3b.2 added for the slider and
+  the text field.
+- Implementation (branch `wf/ui-design-system`):
+  - `b2cc8e4`: 22 icons drawn by hand on the existing 16-unit grid
+    (record, stop, live, replay, screenshot, mic, mic-off, speaker,
+    speaker-off, settings, plus, close, check, warning, info, fullscreen,
+    exit-fullscreen, sidebar-left, sidebar-right, mixer, grip, layout),
+    28 with the six before; `IconName`, the asset table and the icons
+    README extended. Nothing downloaded.
+  - The commit adding this entry: `tokens::focus` (ring width 2 px,
+    offset 1 px); `components::focus_ring` drawn from it; the private
+    copy in `views/settings/page.rs` and its constants removed, the
+    Settings pages, rail and page scroller using the shared ring and
+    `RING_ROOM`.
+- Tests and actual results (Windows 11, debug build):
+  - `cargo test -p openrecord-ui --lib assets`: 8 passed, including
+    `icons_are_small_and_name_nothing_outside_themselves` (at most
+    1 KiB, the SVG namespace the only address, no `url(`, style sheet
+    or import) and `every_icon_parses_and_draws_something` (GPUI's
+    `SvgRenderer` parses each file and covers at least one pixel; it
+    failed as expected when `plus.svg` was given an invalid path, which
+    was then restored). The largest icon is `eye-off.svg`, 343 bytes;
+    the largest new one `settings.svg`, 333 bytes.
+  - `cargo test -p openrecord-ui --lib focus_ring`: 3 passed.
+    `focus_ring_stands_out_on_panels_and_wells` checks 108 cases (two
+    themes, glass and opaque, window opacity 0, 50 and 100 %, three
+    opaque bases, three surfaces). Lowest ratios, printed by a
+    temporary line removed before the commit: Dark Glass 5.05:1 on a
+    panel, 6.02:1 on a well on a panel, 5.79:1 on a well; Light Glass
+    5.07:1, 4.41:1 and 4.00:1.
+  - The icons were rendered by GPUI's `SvgRenderer` into a PNG by a
+    temporary test (not committed) and looked at: each reads at 48 px.
+- Platforms verified: Windows 11, headless only. Not verified: the icons
+  and the ring in a real window, at 16 px, on any platform.
+- Known limitations / blockers: the slider and the text field still
+  show focus by their border colour (11.3b.2). No view uses the new
+  icons yet.
+- Commit / PR: see the implementation list; not pushed.
+
 ### 2026-12-13 — Headless UI tests and the UI rendering baseline (ADR-0040, proposed)
 
 - Task / milestone: `TASK.md` 11.10a (headless render-cost harness with
