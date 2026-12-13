@@ -1,9 +1,10 @@
 //! Limits of a plugin manifest (ADR-0064).
 //!
 //! The identifier length and the memory figures are ADR-0064's. The text
-//! lengths, the smallest memory limit and the largest call budget are not
-//! fixed by the ADR: they are chosen here so that every field has a bound,
-//! and can change with manifest format 1 before any plugin ships.
+//! lengths, the smallest memory limit, the largest call budget and the
+//! largest storage quota are not fixed by the ADR: they are chosen here so
+//! that every field has a bound, and can change with manifest format 1
+//! before any plugin ships.
 
 /// Longest plugin identifier, in bytes.
 pub const MAX_ID_BYTES: usize = 128;
@@ -32,3 +33,6 @@ pub const DEFAULT_CALL_BUDGET_MS: u32 = 50;
 
 /// Largest call budget, in milliseconds.
 pub const MAX_CALL_BUDGET_MS: u32 = 1_000;
+
+/// Largest storage quota a manifest may ask for: 1 GiB.
+pub const MAX_STORAGE_QUOTA_BYTES: u64 = 1024 * 1024 * 1024;

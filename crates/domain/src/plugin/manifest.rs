@@ -6,7 +6,8 @@ use super::capability::{Capability, PluginKind};
 use super::id::PluginId;
 use super::limits::{
     DEFAULT_CALL_BUDGET_MS, DEFAULT_MEMORY_BYTES, MAX_CALL_BUDGET_MS, MAX_LICENSE_BYTES,
-    MAX_MEMORY_BYTES, MAX_NAME_CHARS, MAX_PUBLISHER_CHARS, MIN_MEMORY_BYTES,
+    MAX_MEMORY_BYTES, MAX_NAME_CHARS, MAX_PUBLISHER_CHARS, MAX_STORAGE_QUOTA_BYTES,
+    MIN_MEMORY_BYTES,
 };
 use super::version::{PluginVersion, VersionRange};
 
@@ -79,9 +80,9 @@ pub enum ManifestError {
     /// A capability is asked for twice, storage quotas aside.
     #[error("a capability is asked for twice")]
     DuplicateCapability,
-    /// A storage capability asks for zero bytes.
-    #[error("a storage quota is zero")]
-    ZeroStorageQuota,
+    /// A storage capability asks for zero bytes or more than 1 GiB.
+    #[error("a storage quota is out of range")]
+    StorageQuotaOutOfRange,
     /// The memory limit is below 64 KiB or above 512 MiB.
     #[error("the memory limit is out of range")]
     MemoryOutOfRange,
@@ -108,8 +109,10 @@ impl PluginManifest {
             if !capability.allowed_for(self.kind) {
                 return Err(ManifestError::CapabilityNotForKind);
             }
-            if matches!(capability, Capability::Storage { quota_bytes: 0 }) {
-                return Err(ManifestError::ZeroStorageQuota);
+            if let Capability::Storage { quota_bytes } = capability {
+                if !(1..=MAX_STORAGE_QUOTA_BYTES).contains(quota_bytes) {
+                    return Err(ManifestError::StorageQuotaOutOfRange);
+                }
             }
             if self.capabilities[..index]
                 .iter()
@@ -346,11 +349,27 @@ mod tests {
             two_quotas.validate(),
             Err(ManifestError::DuplicateCapability)
         );
-        let empty_quota = manifest(
-            PluginKind::Component,
-            vec![Capability::Storage { quota_bytes: 0 }],
-        );
-        assert_eq!(empty_quota.validate(), Err(ManifestError::ZeroStorageQuota));
+    }
+
+    #[test]
+    fn a_storage_quota_must_be_in_range() {
+        for (quota_bytes, expected) in [
+            (1, Ok(())),
+            (MAX_STORAGE_QUOTA_BYTES, Ok(())),
+            (0, Err(ManifestError::StorageQuotaOutOfRange)),
+            (
+                MAX_STORAGE_QUOTA_BYTES + 1,
+                Err(ManifestError::StorageQuotaOutOfRange),
+            ),
+            (u64::MAX, Err(ManifestError::StorageQuotaOutOfRange)),
+        ] {
+            let checked = manifest(
+                PluginKind::Component,
+                vec![Capability::ReadChat, Capability::Storage { quota_bytes }],
+            );
+            assert_eq!(checked.validate(), expected, "{quota_bytes}");
+        }
+        assert_eq!(MAX_STORAGE_QUOTA_BYTES, 1 << 30);
     }
 
     #[test]

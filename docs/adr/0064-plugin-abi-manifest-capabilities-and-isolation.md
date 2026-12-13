@@ -613,7 +613,7 @@ pub trait PluginHostPort: Send + Sync {
   character and no format character (Unicode general category Cf, the
   list in `manifest.rs`), licence at most 128 bytes of printable ASCII,
   memory from 64 KiB to 512 MiB (default 64 MiB), call budget from 1 to
-  1000 ms (default 50 ms), and a zero storage quota refused.
+  1000 ms (default 50 ms), and a storage quota from 1 byte to 1 GiB.
 - Refusing format characters stops a name or publisher that reads in
   reverse (bidirectional overrides and isolates) or hides characters
   (zero-width characters, U+FEFF). It also refuses the joiners U+200C
