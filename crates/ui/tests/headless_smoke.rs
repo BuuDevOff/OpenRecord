@@ -24,8 +24,8 @@ fn the_shell_draws_headless_over_in_memory_services_once_per_frame() {
     cx.set_global(UiServices::in_memory());
 
     let start = Snapshot::now();
-    let window = cx.open_window(size(px(1440.0), px(900.0)), |_, cx| {
-        Shell::new(ThemeSettings::default(), cx)
+    let window = cx.open_window(size(px(1440.0), px(900.0)), |window, cx| {
+        Shell::new(ThemeSettings::default(), window, cx)
     });
     let opened = Snapshot::now().since(&start);
     println!("opening: {}", counts(&opened));

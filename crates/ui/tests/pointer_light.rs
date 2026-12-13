@@ -84,8 +84,8 @@ fn measure(case: Case, from: Point<Pixels>, to: Point<Pixels>, leave: bool) -> R
         pointer_sheen: case.light,
         ..ThemeSettings::default()
     };
-    let window = app.open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
-        Shell::new(settings, cx)
+    let window = app.open_window(size(px(WIDTH), px(HEIGHT)), |window, cx| {
+        Shell::new(settings, window, cx)
     });
     let mut cx = VisualTestContext::from_window(window.into(), &app);
     assert_eq!(cx.update(|_, cx| cx.reduce_motion()), case.reduce_motion);

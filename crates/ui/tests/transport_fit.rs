@@ -16,8 +16,8 @@ fn the_layout_buttons_fit_the_transport_bar_at_every_width() {
     for width in [1200.0_f32, 1199.0, 960.0] {
         let mut app = TestAppContext::single();
         app.set_global(UiServices::in_memory());
-        let window = app.open_window(size(px(width), px(720.0)), |_, cx| {
-            Shell::new(ThemeSettings::default(), cx)
+        let window = app.open_window(size(px(width), px(720.0)), |window, cx| {
+            Shell::new(ThemeSettings::default(), window, cx)
         });
         let mut cx = VisualTestContext::from_window(window.into(), &app);
         cx.run_until_parked();

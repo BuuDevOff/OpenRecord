@@ -123,8 +123,8 @@ fn both_gates_run_while_production_is_shown_and_stop_once_it_is_not() {
         resources: Arc::clone(&monitor) as Arc<dyn ResourceMonitor>,
         ..UiServices::in_memory()
     });
-    let window = app.open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
-        Shell::new(ThemeSettings::default(), cx)
+    let window = app.open_window(size(px(WIDTH), px(HEIGHT)), |window, cx| {
+        Shell::new(ThemeSettings::default(), window, cx)
     });
     let shell = window
         .root(&mut app)

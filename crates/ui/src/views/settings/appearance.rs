@@ -568,8 +568,8 @@ mod tests {
         });
         // The real shell, with its Production view, in a window of its own;
         // the Settings page under test in another, editing through it.
-        let shell_window = app.open_window(size(px(1280.0), px(800.0)), |_, cx| {
-            Shell::new(ThemeSettings::default(), cx)
+        let shell_window = app.open_window(size(px(1280.0), px(800.0)), |window, cx| {
+            Shell::new(ThemeSettings::default(), window, cx)
         });
         let shell = shell_window.root(&mut app).expect("the shell");
         let weak = shell.downgrade();

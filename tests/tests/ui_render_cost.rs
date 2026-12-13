@@ -727,8 +727,8 @@ fn ui_render_cost_baseline() {
         workspace: Arc::clone(&store) as Arc<dyn WorkspaceStore>,
         ..UiServices::in_memory()
     });
-    let window = app.open_window(size(px(WIDTH), px(HEIGHT)), |_, cx| {
-        Shell::new(ThemeSettings::default(), cx)
+    let window = app.open_window(size(px(WIDTH), px(HEIGHT)), |window, cx| {
+        Shell::new(ThemeSettings::default(), window, cx)
     });
     let shell = window
         .root(&mut app)

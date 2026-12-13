@@ -19,8 +19,8 @@ const MOST_STOPS: usize = 300;
 fn open() -> (VisualTestContext, Entity<Shell>) {
     let mut app = TestAppContext::single();
     app.set_global(UiServices::in_memory());
-    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| {
-        Shell::new(ThemeSettings::default(), cx)
+    let window = app.open_window(size(px(1440.0), px(900.0)), |window, cx| {
+        Shell::new(ThemeSettings::default(), window, cx)
     });
     let shell = window
         .root(&mut app)
