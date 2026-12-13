@@ -34,6 +34,83 @@ recording, audio, streaming or recovery yet.
 
 ## Entries
 
+### 2026-12-13 — Progress treemap of TASK.md
+
+- Task / milestone: owner request of 2026-12-13, a treemap of the
+  roadmap's progress shown in the README.
+- Implementation: `d6b439f` adds `cargo run -p xtask -- treemap`
+  (standard library only): a parser that counts every checkbox of each
+  numbered `TASK.md` section, sub-items included, and ignores fenced
+  code; a squarified layout; and an SVG writer with a graphite to violet
+  ramp by share checked, no timestamp and fixed decimals, so the same
+  `TASK.md` gives the same bytes. `treemap --check` fails when the
+  committed SVG is stale. `fd94b58` adds the README section;
+  `fb9ec44` regenerates it after this batch's `TASK.md` changes:
+  112 of 308 items, 36.3 %.
+- Verification: 22 new xtask tests (parser cases, layout fills the
+  rectangle without overlap with areas proportional to the counts,
+  colour ramp, contrast, wrapping, escaping, identical output twice);
+  `treemap --check` exits 0 when up to date and 1 when stale or missing;
+  an independent count over `TASK.md` gave the same per-section numbers;
+  the SVG was rendered to PNG in a headless browser and read.
+- Not done: GitHub's README rendering and Linux and macOS fonts are not
+  checked; text widths are estimated for Segoe UI and each tile clips
+  its text. The freshness check is not wired into CI.
+
+### 2026-12-13 — Own title bar, Appearance in Settings, short copy and motion
+
+- Task / milestone: owner requests of 2026-12-13 (`TASK.md` 11.1a,
+  11.8b): rework the responsive layout and make it scroll where needed,
+  cut every description to one short sentence, remove the Display tab
+  and move it into Settings, draw the window controls in the app's
+  theme, move sliders by 1 % and smoothly, add motion to actions, and a
+  developer-mode badge in debug builds.
+- Implementation (branch `feat/ui-shell-rework`):
+  - `780fba8`: sliders step by 1 % (Page Up and Page Down by 10 %); a
+    click or drag picks the nearest whole percent from the measured rail
+    instead of 21 hit areas; fill and thumb follow a critically damped
+    spring.
+  - `9fdb02f`: `views/title_bar.rs` (logo, name, chips, tabs, and on
+    Windows minimise, maximise and close as `WindowControlArea`s with no
+    click listeners, so Windows acts on HTMINBUTTON, HTMAXBUTTON,
+    HTCLOSE and HTCAPTION itself); `settings/appearance.rs` replaces
+    `views/display.rs`; the window has a 960 × 600 minimum size.
+  - `963c7cb`: shorter copy in Production, destinations, accounts and
+    Marketplace; `f35ca37` quotes the new texts in the design notes.
+  - `6023426`: developer-mode chip when `debug_assertions` is on.
+  - `cfa6f0f`: `components/motion.rs`. Entrances keyed by tab and
+    settings category, underline and streak growth, a spring for the
+    switch knob, and a per-list record of the rows drawn last frame so
+    only rows created since slide in (three unit tests).
+  - `4a28236`: below 1200 px the transport readout keeps CPU and RAM,
+    after a capture at the 960 × 600 minimum showed the Chat button cut
+    off and no room for the status line.
+- Verification:
+  - Gate at `fb9ec44` (Windows 11): fmt and clippy `-D warnings`
+    clean; `cargo test --workspace` 1352 passed, 0 failed, 19 ignored;
+    architecture check passed (24 crates); `cargo deny check` ok.
+  - Captures at 960 × 600: Production fits (status line truncated,
+    every control whole) and the Appearance page scrolls. The Mobile
+    canvas label still overflows its canvas at that size; the
+    `feat/program-preview` branch clips it and rewrites `stage.rs`, so
+    it is left to that merge.
+  - Window messages sent to the agent's own test window: WM_NCHITTEST
+    gave HTCLOSE (20), HTMAXBUTTON (9) and HTMINBUTTON (8) over the
+    buttons, HTCAPTION (2) over the brand, gap and empty bar, HTTOP (12)
+    on the top edge and HTCLIENT (1) over the content; a posted
+    WM_NCLBUTTONDOWN/UP with HTMAXBUTTON maximised it. The owner was
+    using the machine during part of the probing, so a few readings
+    were discarded.
+  - Captures of the test window: the title bar with both chips, the
+    close button's red hover, the Appearance page with switches at rest
+    and the Production workspace.
+- Not done: dragging, snapping and restoring with a real mouse were not
+  checked by the agent; the motion was not filmed, only built and seen
+  at rest; Linux and macOS were not run locally (CI builds and tests
+  them). The copy pass dropped some details the owner may want back
+  (the source kinds in the empty Sources list, "Hidden until you press
+  Show" in the key help, the Marketplace explanation).
+
 ### 2026-12-13 — Black-tinted Dark Glass and opaque preview canvases
 
 - Task / milestone: owner requests of 2026-12-13 for the Glass UI
