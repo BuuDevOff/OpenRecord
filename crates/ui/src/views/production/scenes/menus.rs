@@ -285,7 +285,7 @@ pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Ve
     }
     lines.push(MenuLine::Separator);
     lines.push(MenuLine::Caption(
-        "Display, Image and Color show in the preview. The others come later.".into(),
+        "Display, Image and Color show in the preview.".into(),
     ));
     lines
 }
