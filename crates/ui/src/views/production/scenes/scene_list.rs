@@ -18,8 +18,8 @@ use super::widgets::{caption, error_line, streak, DragPreview, ROW_GAP, SCENE_RO
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::motion;
 use crate::components::{
-    button, empty_state, focus_ring, ghost_button, glass_panel, icon, ButtonKind, IconName,
-    FIELD_HEIGHT, GHOST_HEIGHT, RING_ROOM,
+    button, empty_state, focus_ring, ghost_button, glass_panel, icon_button, ButtonKind, IconName,
+    FIELD_HEIGHT, RING_ROOM,
 };
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -167,24 +167,16 @@ impl ScenesRail {
             .menu
             .as_ref()
             .is_some_and(|open| open.kind == MenuKind::SceneMore);
-        let color = if open {
-            palette.accent_text
-        } else {
-            palette.text_muted
-        };
         let opener = self.focus.more.clone();
-        let mut more = ghost_button("scene-rail-more", open, false, palette)
+        let mut more = icon_button("scene-rail-more", IconName::More, open, palette)
             .relative()
-            .w(px(GHOST_HEIGHT))
-            .px(px(0.0))
             .track_focus(&self.focus.more)
             .role(Role::Button)
             .aria_label("More scene actions")
             .aria_expanded(open)
             .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
                 rail.toggle_header_menu(MenuKind::SceneMore, opener.clone(), event, cx);
-            }))
-            .child(icon(IconName::More, 16.0, color));
+            }));
         if self.visible_focus.as_ref() == Some(&self.focus.more) {
             more = more.child(focus_ring(radius::SM, BUTTON_BORDER, palette));
         }
@@ -330,7 +322,7 @@ impl ScenesRail {
         let mut remove = button(
             "scene-rail-confirm-remove",
             "Remove",
-            ButtonKind::Secondary,
+            ButtonKind::Danger,
             false,
             palette,
         )

@@ -297,7 +297,7 @@ impl SettingsView {
                 button(
                     ("confirm-remove-destination", raw),
                     "Remove",
-                    ButtonKind::Secondary,
+                    ButtonKind::Danger,
                     false,
                     palette,
                 ),

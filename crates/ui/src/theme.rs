@@ -287,6 +287,9 @@ impl ThemeSettings {
             glow: with_alpha(tokens::VIOLET_600, 0.55 * glow),
             glow_radius: tokens::px(4.0 + 14.0 * glow),
             drop: with_alpha(tokens::BLACK, 0.40),
+            danger: with_alpha(tokens::RED_600, 1.0),
+            danger_bottom: with_alpha(tokens::RED_700, 1.0),
+            danger_pressed: with_alpha(tokens::RED_800, 1.0),
             knob_top: with_alpha(tokens::WHITE, 1.0),
             knob_bottom: with_alpha(tokens::PEARL_300, 1.0),
             meter_ok: with_alpha(tokens::METER_OK, 1.0),
@@ -418,6 +421,12 @@ pub struct Shared {
     pub glow_radius: Pixels,
     /// Small drop shadows under knobs and raised controls.
     pub drop: Hsla,
+    /// Upper stop of Danger buttons, and their fill under the pointer.
+    pub danger: Hsla,
+    /// Lower stop of Danger buttons, and their border.
+    pub danger_bottom: Hsla,
+    /// A Danger button while pressed.
+    pub danger_pressed: Hsla,
     /// Upper stop of the pearl knob gradient.
     pub knob_top: Hsla,
     /// Lower stop of the pearl knob gradient.
@@ -923,6 +932,25 @@ mod tests {
     /// straight on the window, without a panel, is not covered either.
     /// `cargo test -p openrecord-ui --lib contrast_sweep -- --nocapture`
     /// prints the lowest ratio of each pair.
+    #[test]
+    fn white_text_keeps_four_and_a_half_to_one_on_every_lit_fill() {
+        // Primary buttons and the segmented thumb (violet 600 to 700, 700
+        // pressed), Danger buttons (red 600 to 700, 800 pressed): opaque
+        // fills, so the backdrop does not matter.
+        let shared = ThemeSettings::default().palette().shared;
+        let fills = [
+            shared.accent,
+            shared.accent_bottom,
+            shared.danger,
+            shared.danger_bottom,
+            shared.danger_pressed,
+        ];
+        for fill in fills {
+            let ratio = contrast(shared.on_accent, fill);
+            assert!(ratio >= 4.5, "white on {fill:?}: {ratio:.2}");
+        }
+    }
+
     #[test]
     fn contrast_sweep_over_any_backdrop() {
         let backdrops = backdrops();

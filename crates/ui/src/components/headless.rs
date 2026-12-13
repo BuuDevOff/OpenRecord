@@ -8,8 +8,8 @@
 use std::time::Duration;
 
 use gpui::{
-    div, point, prelude::*, px, size, AnyElement, Bounds, Context, Entity, Pixels, Point, Render,
-    TestAppContext, VisualTestContext, Window,
+    div, point, prelude::*, px, size, AnyElement, Bounds, Context, Entity, KeyDownEvent,
+    KeyUpEvent, Keystroke, Pixels, Point, Render, TestAppContext, VisualTestContext, Window,
 };
 
 use crate::theme::{Palette, ThemeSettings};
@@ -83,4 +83,16 @@ pub(super) fn centre(cx: &mut VisualTestContext, selector: &'static str) -> Poin
         bounds.origin.x + bounds.size.width / 2.0,
         bounds.origin.y + bounds.size.height / 2.0,
     )
+}
+
+/// Press and release `key` (a GPUI key name such as "enter"), as a
+/// keyboard does: GPUI turns Enter and Space into a click on the key up.
+pub(super) fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("a key name");
+    cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(KeyUpEvent { keystroke });
 }

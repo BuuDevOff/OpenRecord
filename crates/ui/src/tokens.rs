@@ -77,6 +77,12 @@ pub const RED_200: u32 = 0x00FE_CACA;
 /// Error text on light glass: 4.5:1 over any backdrop, where the meter
 /// red reaches only 2.8:1 on white.
 pub const RED_900: u32 = 0x007F_1D1D;
+/// Upper stop of Danger buttons: white on it reaches 4.8:1.
+pub const RED_600: u32 = 0x00DC_2626;
+/// Lower stop of Danger buttons.
+pub const RED_700: u32 = 0x00B9_1C1C;
+/// A Danger button while pressed.
+pub const RED_800: u32 = 0x0099_1B1B;
 /// Close button under the pointer, the red Windows 11 uses there.
 pub const CLOSE_RED: u32 = 0x00C4_2B1C;
 

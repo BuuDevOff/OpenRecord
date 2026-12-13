@@ -356,7 +356,7 @@ impl SettingsView {
                 button(
                     "cancel-destination-form",
                     "Cancel",
-                    ButtonKind::Secondary,
+                    ButtonKind::Quiet,
                     false,
                     palette,
                 ),

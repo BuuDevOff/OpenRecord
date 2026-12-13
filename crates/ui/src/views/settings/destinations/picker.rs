@@ -44,13 +44,7 @@ impl SettingsView {
         let cancel_focus = self.focus.get("cancel-picker", 0, cx);
         let cancel = self
             .focusable(
-                button(
-                    "cancel-picker",
-                    "Cancel",
-                    ButtonKind::Secondary,
-                    false,
-                    palette,
-                ),
+                button("cancel-picker", "Cancel", ButtonKind::Quiet, false, palette),
                 &cancel_focus,
                 radius::MD,
                 palette,

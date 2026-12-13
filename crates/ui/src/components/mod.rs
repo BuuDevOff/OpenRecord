@@ -27,7 +27,7 @@ pub use button::{button, ButtonKind};
 pub use empty_state::empty_state;
 pub use field::{field, FieldMessage};
 pub use focus_ring::{focus_ring, RING_ROOM};
-pub use ghost_button::{ghost_button, GHOST_HEIGHT, GHOST_LINE_HEIGHT};
+pub use ghost_button::{ghost_button, icon_button, GHOST_HEIGHT, GHOST_LINE_HEIGHT};
 pub use icon::{chevron, icon, IconName};
 pub use menu::{menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
 pub use panel::{glass_panel, rim, section_header, sheen};
