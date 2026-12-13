@@ -9,6 +9,8 @@
 ; in %LOCALAPPDATA%\Programs\Open Record, or for all users when chosen in
 ; the first dialog. It adds a Start menu shortcut (and a desktop one if
 ; ticked) and an uninstaller. It does not install the virtual camera.
+; Open Record starts it with /SILENT /SUPPRESSMSGBOXES /NORESTART
+; /RELAUNCH=1 to install an update (crates/updates, ADR-0036).
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -86,3 +88,14 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
+; An update started from Open Record passes /RELAUNCH=1 (ADR-0036): the
+; installer then opens it again once installed, also when silent, as the
+; user who started the installer. Not a postinstall entry, so it never
+; shows a checkbox.
+Filename: "{app}\{#AppExe}"; Flags: nowait runasoriginaluser; Check: RelaunchRequested
+
+[Code]
+function RelaunchRequested: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;
