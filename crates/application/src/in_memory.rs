@@ -1,6 +1,6 @@
 //! In-memory stand-ins for the destination, credential, preferences,
-//! audio routing, resource, virtual camera, program preview, recorder and
-//! scene collection ports.
+//! audio routing, resource, virtual camera, program preview, recorder,
+//! recovery report and scene collection ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
@@ -25,6 +25,9 @@ use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, Program
 use crate::ports::recorder::{RecordedFile, Recorder, RecorderError, RecorderStatus};
 use crate::ports::resources::{ResourceMonitor, ResourceSnapshot};
 use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, SceneDocument};
+use crate::ports::startup_recovery::{
+    ConfirmedRemoval, RecordingKey, RecoveryActionError, RecoveryStatus, StartupRecovery,
+};
 use crate::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
 
 fn poisoned() -> ApplicationError {
@@ -297,6 +300,43 @@ impl Recorder for UnavailableRecorder {
     }
 }
 
+/// A recovery report that this build does not have: nothing is scanned,
+/// repaired or removed.
+#[derive(Debug, Clone)]
+pub struct UnavailableStartupRecovery {
+    reason: String,
+}
+
+impl UnavailableStartupRecovery {
+    /// A recovery report giving `reason` as why nothing is checked.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl StartupRecovery for UnavailableStartupRecovery {
+    fn status(&self) -> RecoveryStatus {
+        RecoveryStatus::Unavailable {
+            reason: self.reason.clone(),
+        }
+    }
+
+    fn scan(&self) -> Result<(), RecoveryActionError> {
+        Err(RecoveryActionError::Unavailable(self.reason.clone()))
+    }
+
+    fn repair(&self, _key: RecordingKey) -> Result<(), RecoveryActionError> {
+        Err(RecoveryActionError::Unavailable(self.reason.clone()))
+    }
+
+    fn remove_original(&self, _removal: &ConfirmedRemoval) -> Result<(), RecoveryActionError> {
+        Err(RecoveryActionError::Unavailable(self.reason.clone()))
+    }
+}
+
 /// A scene collection kept in memory: it is lost when the process exits.
 #[derive(Debug, Default)]
 pub struct InMemorySceneRepository {
@@ -443,6 +483,31 @@ mod tests {
             Err(RecorderError::Unavailable("Not in this build.".into()))
         );
         assert_eq!(recorder.stop(), Err(RecorderError::NotRecording));
+    }
+
+    #[test]
+    fn an_unavailable_recovery_report_says_why_and_does_nothing() {
+        let recovery = UnavailableStartupRecovery::new("Not in this build.");
+        assert_eq!(
+            recovery.status(),
+            RecoveryStatus::Unavailable {
+                reason: "Not in this build.".into()
+            }
+        );
+        let refused = Err(RecoveryActionError::Unavailable(
+            "Not in this build.".into(),
+        ));
+        let key = RecordingKey { scan: 1, index: 0 };
+        assert_eq!(recovery.scan(), refused);
+        assert_eq!(recovery.repair(key), refused);
+        assert_eq!(
+            recovery.remove_original(&ConfirmedRemoval {
+                key,
+                copy: "clip.recovered.mp4".into(),
+                partial: false,
+            }),
+            refused
+        );
     }
 
     #[test]

@@ -16,4 +16,5 @@ pub mod recording;
 pub mod recording_audio;
 pub mod recovery;
 pub mod scene;
+pub mod startup_recovery;
 pub mod streaming;
