@@ -91,16 +91,20 @@ status line says what a recording captures, then "Recording to <file>",
 Only the file's name is shown, never its folder. The status is read with
 the resource sample, about once a second, and only while the Production
 tab is shown in a window that is not minimised (`sampling.rs`). Every
-fixed sentence fits the status line's 58-character budget, which a unit
-test checks with the longest file name the recorder can give.
+text fits the status line's 58-character budget: unit tests check the
+control's texts with the longest file name the recorder can give, and
+every failure as the recorder shows it.
 
-**Failures.** Each is one sentence, kept until the next start:
+**Failures.** Each is one sentence, kept until the next start. A failed
+start reads "Could not start recording: " and the reason, so each reason
+is at most 31 characters:
 
-- no display, no Videos folder, a folder that cannot be created or
-  written, a full disk, every name for that second taken;
-- a stage that fails to start (capture, conversion, encoder, muxer);
-- a recording that stopped with an error or did not drain ("The recording
-  ended with an error; the file was kept.").
+- no display, no Videos folder, a folder that cannot be made or written,
+  a full disk, every name for that second taken;
+- a stage that fails to start (capture, canvas, encoder, muxer, threads);
+- a stop that fails ("Could not stop recording: A recording thread
+  failed."), or a recording that stopped with an error or did not drain
+  ("The recording ended with an error; the file was kept.").
 
 The recorder's logs carry outcomes and counts (frames captured, dropped,
 repeated, encoded, bytes), never a file name, a folder or a display's
