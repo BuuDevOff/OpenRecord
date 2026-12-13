@@ -13,7 +13,9 @@
 //! Items of the active scene are arranged on the PC canvas (ADR-0029). A
 //! press selects through the scenes rail, which owns the selection; a drag
 //! moves, resizes or crops, as one gesture of the undo history; the arrow
-//! keys nudge. The geometry is in `super::arrange`.
+//! keys nudge. The geometry is in `super::arrange`. Presses and drags use
+//! the scenes as they are now; the outlines are drawn from the scenes the
+//! frame on screen was drawn from, so they move with the picture.
 
 mod gate;
 mod keys;
@@ -99,7 +101,8 @@ pub struct PreviewStage {
     focus: FocusHandle,
     /// Sizes the preview drew the sources at.
     sizes: Arc<HashMap<SourceId, CanvasSize>>,
-    /// The active scene as the last render laid it out.
+    /// The active scene as it is now, laid out by the last render, for
+    /// presses and drags.
     layout: Rc<Layout>,
     /// The drag in progress.
     drag: Option<Dragging>,
@@ -129,6 +132,8 @@ struct Shown {
     image: Arc<RenderImage>,
     /// Revision of the scenes it was drawn from.
     revision: u64,
+    /// The scene it shows, laid out as it was drawn: the outlines.
+    layout: Layout,
 }
 
 /// What one poll read from the preview.
@@ -588,10 +593,17 @@ fn poll(
         .as_ref()
         .filter(|drawn| Some(drawn.frame.sequence) != shown)
         .and_then(|drawn| {
-            render_image(&drawn.frame).map(|image| Shown {
+            let image = render_image(&drawn.frame)?;
+            let layout = drawn.scene.map_or_else(Layout::default, |scene| {
+                arrange::layout(&drawn.collection, scene, CANVAS, &|source| {
+                    drawn.sizes.get(&source).copied()
+                })
+            });
+            Some(Shown {
                 sequence: drawn.frame.sequence,
                 image,
                 revision: drawn.revision,
+                layout,
             })
         });
     Polled {
@@ -644,7 +656,8 @@ impl Render for PreviewStage {
         let collection = service.snapshot();
         let note = note(self.status.as_ref(), &collection);
         let overlay = self.overlay(&collection, &palette, cx);
-        self.time_render(revision);
+        let outlined = self.shown.as_ref().map_or(revision, |shown| shown.revision);
+        self.time_render(outlined);
         let well = Rc::clone(&self.well);
         let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
         let colors = palette;
@@ -717,7 +730,9 @@ impl PreviewStage {
     }
 
     /// Lay out the active scene, and say what the overlay draws: the
-    /// outlines of the selected items and the guides of the drag.
+    /// outlines of the selected items, where the frame on screen shows
+    /// them (where they are now when there is no frame), and the guides of
+    /// the drag.
     fn overlay(
         &mut self,
         collection: &SceneCollection,
@@ -733,7 +748,8 @@ impl PreviewStage {
                 })
             });
         let selected = self.rail.read(cx).selected();
-        let outlines = layout
+        let shown = self.shown.as_ref().map_or(&layout, |shown| &shown.layout);
+        let outlines = shown
             .items()
             .iter()
             .filter(|placed| selected.contains(&placed.id))
