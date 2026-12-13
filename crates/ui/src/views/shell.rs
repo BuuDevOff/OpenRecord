@@ -6,8 +6,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    div, prelude::*, App, BoxShadow, Context, Div, Entity, Hsla, Image, ImageFormat, Render,
-    SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
+    div, prelude::*, App, BoxShadow, Context, Div, Entity, FocusHandle, Hsla, Image, ImageFormat,
+    Render, SharedString, Task, WeakEntity, Window, WindowBackgroundAppearance,
 };
 
 use super::production::ProductionEvent;
@@ -43,13 +43,20 @@ impl Tab {
     pub const ALL: [Self; 3] = [Self::Production, Self::Settings, Self::Marketplace];
 
     /// User-facing name.
-    pub fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Production => "Production",
             Self::Settings => "Settings",
             Self::Marketplace => "Marketplace",
         }
     }
+
+    /// The labels of [`Tab::ALL`], for the tab bar: no allocation.
+    const LABELS: [SharedString; 3] = [
+        SharedString::new_static(Self::ALL[0].label()),
+        SharedString::new_static(Self::ALL[1].label()),
+        SharedString::new_static(Self::ALL[2].label()),
+    ];
 
     /// Position in [`Tab::ALL`].
     pub fn index(self) -> usize {
@@ -64,6 +71,8 @@ impl Tab {
 pub struct Shell {
     settings: ThemeSettings,
     tab: Tab,
+    /// The tab bar's place in the Tab order.
+    tabs_focus: FocusHandle,
     logo: Arc<Image>,
     production: Entity<ProductionView>,
     settings_view: Entity<SettingsView>,
@@ -131,6 +140,7 @@ impl Shell {
             recovery: cx.new(RecoveryView::new),
             settings,
             tab,
+            tabs_focus: cx.focus_handle().tab_stop(true),
             logo: Arc::new(Image::from_bytes(ImageFormat::Png, LOGO_PNG.to_vec())),
             edits: 0,
             saved_edits: 0,
@@ -272,7 +282,6 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let _probe = crate::probe::enter(crate::probe::View::Shell);
         let palette = self.settings.palette();
-        let labels: Vec<SharedString> = Tab::ALL.iter().map(|tab| tab.label().into()).collect();
         let this = cx.entity().downgrade();
         let on_tab: OnChange<usize> = Rc::new(move |index, _window, cx| {
             let _ = this.update(cx, |shell, cx| shell.select_tab(Tab::ALL[index], cx));
@@ -283,7 +292,15 @@ impl Render for Shell {
             Tab::Settings => self.settings_view.clone().into_any_element(),
             Tab::Marketplace => marketplace::render(&palette),
         };
-        let tabs = tab_bar(&labels, self.tab.index(), &palette, &on_tab);
+        let tabs = tab_bar(
+            &Tab::LABELS,
+            self.tab.index(),
+            &self.tabs_focus,
+            &palette,
+            &on_tab,
+            window,
+            cx,
+        );
 
         let [violet, indigo] = palette.lights;
         div()
