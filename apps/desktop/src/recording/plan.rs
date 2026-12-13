@@ -185,15 +185,19 @@ pub fn plan(path: VideoPath, id: u64, source: VideoCaptureSourceDescriptor) -> R
 }
 
 /// Frames lost on the way: dropped at the capture queue, arrived after
-/// their canvas slot, or skipped by a busy encoder. Frames superseded by a
+/// their canvas slot, skipped by a busy encoder, or canvas slots left
+/// empty because the encoder was behind (the file holds the previous
+/// picture longer there, below the canvas rate). Frames superseded by a
 /// newer one in the same slot are not lost: the screen changed faster than
 /// the canvas rate.
 #[must_use]
 pub fn lost_frames(report: &RecordingReport) -> u64 {
+    let pacing = &report.canvas.pacing;
     report
         .capture
         .frames_dropped
-        .saturating_add(report.canvas.pacing.frames_late)
+        .saturating_add(pacing.frames_late)
+        .saturating_add(pacing.slots_skipped)
         .saturating_add(report.encode.frames_skipped_busy)
 }
 
@@ -305,7 +309,7 @@ mod tests {
                     frames_superseded: 17,
                     frames_late: 3,
                     repeats: 30,
-                    slots_skipped: 0,
+                    slots_skipped: 4,
                 },
                 exit: CanvasLoopExit::InputClosed,
             },
@@ -397,9 +401,9 @@ mod tests {
         assert_eq!(file.recorded, Duration::from_secs(5));
         assert_eq!(file.bytes, 123_456);
         assert_eq!(file.frames, 150);
-        // 2 at the queue, 3 late, 1 skipped by the encoder; the 17
-        // superseded frames are not lost.
-        assert_eq!(file.dropped, 6);
+        // 2 at the queue, 3 late, 4 empty canvas slots, 1 skipped by the
+        // encoder; the 17 superseded frames are not lost.
+        assert_eq!(file.dropped, 10);
         assert!(file.complete);
     }
 
