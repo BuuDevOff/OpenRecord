@@ -9,11 +9,13 @@
 //!
 //! The hot path allocates nothing once warm (ADR-0050): the session reuses
 //! its call parameters, the timeline its lists, and packets are slices of
-//! two arenas used in turn, so the encoder copies a payload once, out of
-//! the locked bitstream, without allocating. The inputs of pictures read
-//! by `drain` are unmapped in the next guard section (`feed` or `flush`),
-//! so each frame takes the context guard once and `drain` never waits for
-//! it.
+//! reused arenas, so the encoder copies a payload once, out of the locked
+//! bitstream, without allocating. That copy turns NVENC's Annex B start
+//! codes into 4-byte NAL unit lengths, the form MP4 and FLV store, so the
+//! muxer and RTMP take packets as they are (ADR-0051). The inputs of
+//! pictures read by `drain` are unmapped in the next guard section (`feed`
+//! or `flush`), so each frame takes the context guard once and `drain`
+//! never waits for it.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -58,41 +60,63 @@ const EXTRA_BITSTREAMS: usize = 2;
 /// ADR-0018 (a 2160p60 frame at 40 Mb/s is about 85 KB).
 const ARENA_BYTES: usize = 4 << 20;
 
-/// Two buffers the packets are copied into, used in turn. A packet is a
-/// frozen slice of one (`split().freeze()`), which allocates nothing once
-/// the buffer is shared; a buffer whose packets have all been dropped is
-/// reused from its start. A new buffer is allocated only when the other
-/// one still has packets alive and no room left, or for a packet larger
-/// than a buffer.
+/// Arenas kept at most (64 MiB). The muxer keeps the packets of a whole
+/// fragment until it writes it (ADR-0051): two seconds at 40 Mb/s pin
+/// three arenas.
+const MAX_ARENAS: usize = 16;
+
+/// Buffers the packets are written into. A packet is a frozen slice of
+/// one (`split().freeze()`), which allocates nothing once the buffer is
+/// shared; a buffer whose packets have all been dropped is reused from
+/// its start. The next buffer with room is used when the current one is
+/// full; a new one is allocated only when every buffer still has packets
+/// alive and no room left, or for a packet larger than a buffer. Beyond
+/// [`MAX_ARENAS`] a new buffer replaces one, whose memory is freed with
+/// its last packet.
 struct Arenas {
-    buffers: [BytesMut; 2],
+    buffers: Vec<BytesMut>,
     current: usize,
 }
 
 impl Arenas {
     fn new() -> Self {
+        let mut buffers = Vec::with_capacity(MAX_ARENAS);
+        buffers.push(BytesMut::with_capacity(ARENA_BYTES));
+        buffers.push(BytesMut::with_capacity(ARENA_BYTES));
         Self {
-            buffers: [
-                BytesMut::with_capacity(ARENA_BYTES),
-                BytesMut::with_capacity(ARENA_BYTES),
-            ],
+            buffers,
             current: 0,
         }
     }
 
-    /// A copy of `payload` as a packet.
-    fn copy(&mut self, payload: &[u8]) -> Bytes {
-        let len = payload.len();
-        if !self.buffers[self.current].try_reclaim(len) {
-            self.current ^= 1;
-            let other = &mut self.buffers[self.current];
-            if !other.try_reclaim(len) {
-                *other = BytesMut::with_capacity(ARENA_BYTES.max(len));
+    /// A buffer with room for `len` more bytes.
+    fn room(&mut self, len: usize) -> &mut BytesMut {
+        let count = self.buffers.len();
+        let found = (0..count)
+            .map(|step| (self.current + step) % count)
+            .find(|&index| self.buffers[index].try_reclaim(len));
+        self.current = if let Some(index) = found {
+            index
+        } else {
+            let fresh = BytesMut::with_capacity(ARENA_BYTES.max(len));
+            if count < MAX_ARENAS {
+                self.buffers.push(fresh);
+                count
+            } else {
+                let index = (self.current + 1) % count;
+                self.buffers[index] = fresh;
+                index
             }
-        }
-        let arena = &mut self.buffers[self.current];
-        arena.extend_from_slice(payload);
-        arena.split().freeze()
+        };
+        &mut self.buffers[self.current]
+    }
+
+    /// The Annex B access unit `payload` as a packet of NAL units behind
+    /// 4-byte lengths, converted while it is copied (ADR-0051).
+    fn length_prefixed(&mut self, payload: &[u8]) -> Result<Bytes, bitstream::BitstreamError> {
+        let arena = self.room(bitstream::length_prefixed_bound(payload.len()));
+        bitstream::annex_b_to_length_prefixed(payload, arena)?;
+        Ok(arena.split().freeze())
     }
 }
 
@@ -547,19 +571,22 @@ impl NvencEncoder {
         let arenas = &mut self.arenas;
         let read = self
             .session
-            .read(entry.output, |payload| arenas.copy(payload));
+            .read(entry.output, |payload| arenas.length_prefixed(payload));
         self.free.push(entry.output);
         self.done.push(entry);
         let (data, readout) = read.map_err(|failure| self.encode_error(&failure))?;
-        let (pts, dts) = self.timeline.packet(readout.timestamp).map_err(|error| {
-            EncoderError::BackendError {
-                backend: BackendId::new(NVENC_BACKEND_ID),
-                message: error.to_string(),
-            }
-        })?;
+        let backend_error = |message: String| EncoderError::BackendError {
+            backend: BackendId::new(NVENC_BACKEND_ID),
+            message,
+        };
+        let data = data.map_err(|error| backend_error(format!("bitstream: {error}")))?;
+        let (pts, dts) = self
+            .timeline
+            .packet(readout.timestamp)
+            .map_err(|error| backend_error(error.to_string()))?;
         Ok(Some(EncodedPacket {
             video_codec: Some(self.settings.codec.video_codec()),
-            framing: PacketFraming::AnnexB,
+            framing: PacketFraming::LengthPrefixed4,
             data,
             pts,
             dts,

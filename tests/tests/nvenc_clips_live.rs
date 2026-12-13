@@ -23,18 +23,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use bytes::Bytes;
 use futures::executor::block_on;
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
 use openrecord_application::ports::encoding::{
-    BackendId, EncodedPacket, EncodingPort, GopConfig, LatencyMode, QualityPreset, RateControlMode,
-    VideoCodec, VideoEncoderConfig,
+    BackendId, EncodedPacket, EncodingPort, GopConfig, LatencyMode, PacketFraming, QualityPreset,
+    RateControlMode, VideoCodec, VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::{ContainerWriter, VideoTrackConfig};
 use openrecord_compositor::D3d11Compositor;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, VideoFrame};
 use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer};
-use openrecord_nvenc::{NvencBackend, NVENC_BACKEND_ID};
+use openrecord_nvenc::{bitstream, NvencBackend, NVENC_BACKEND_ID};
 
 const FRAMES: i64 = 60;
 const RATE: FrameRate = FrameRate::FPS_30;
@@ -208,8 +209,9 @@ fn record(
         color_space: ColorSpace::BT709_SDR,
     };
     let file = std::fs::File::create(path).expect("output file");
-    let mut writer = Fmp4Writer::new(file, track, Duration::from_secs(2)).expect("writer");
+    let mut writer = Fmp4Writer::new(file, track.clone(), Duration::from_secs(2)).expect("writer");
     for packet in &packets {
+        assert_eq!(packet.framing, PacketFraming::LengthPrefixed4);
         writer.write_packet(0, packet).expect("write packet");
     }
     writer.finish().expect("finish");
@@ -218,7 +220,38 @@ fn record(
     let scan = scan_fragmented_mp4(&bytes).expect("scan");
     assert_eq!(scan.readable_len, bytes.len() as u64, "{scan:?}");
     assert_eq!(scan.samples, u64::try_from(count).unwrap(), "{scan:?}");
+
+    // The same pictures with Annex B start codes give the same file: the
+    // muxer stores length-prefixed packets as they are (ADR-0051).
+    let mut again = Vec::new();
+    let mut writer = Fmp4Writer::new(&mut again, track, Duration::from_secs(2)).expect("writer");
+    for packet in &packets {
+        writer
+            .write_packet(0, &as_annex_b(packet))
+            .expect("write Annex B packet");
+    }
+    writer.finish().expect("finish");
+    drop(writer);
+    assert!(
+        again == bytes,
+        "{codec:?} {width}x{height}: Annex B input changed the file"
+    );
     packets
+}
+
+/// `packet` with each NAL unit behind a 4-byte start code instead of its
+/// length, as NVENC writes it.
+fn as_annex_b(packet: &EncodedPacket) -> EncodedPacket {
+    let mut data = Vec::with_capacity(packet.data.len());
+    for unit in bitstream::split_length_prefixed(&packet.data).expect("length-prefixed packet") {
+        data.extend_from_slice(&[0, 0, 0, 1]);
+        data.extend_from_slice(unit);
+    }
+    EncodedPacket {
+        framing: PacketFraming::AnnexB,
+        data: Bytes::from(data),
+        ..packet.clone()
+    }
 }
 
 /// First and last column of row `y` brighter than mid-grey.

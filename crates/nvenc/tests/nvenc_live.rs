@@ -13,8 +13,8 @@ use std::sync::Arc;
 
 use futures::executor::block_on;
 use openrecord_application::ports::encoding::{
-    BackendId, EncodedPacket, EncodingPort, GopConfig, LatencyMode, QualityPreset, RateControlMode,
-    VideoCodec, VideoEncoder, VideoEncoderConfig,
+    BackendId, EncodedPacket, EncodingPort, GopConfig, LatencyMode, PacketFraming, QualityPreset,
+    RateControlMode, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
 use openrecord_gpu::d3d11::{
     AdapterPreference, D3d11Device, TexturePool, TexturePoolConfig, NVIDIA_VENDOR_ID,
@@ -86,8 +86,9 @@ fn frame(handle: &GpuTextureHandle, width: u32, height: u32, index: i64) -> Vide
 }
 
 fn nal_types(codec: VideoCodec, packet: &EncodedPacket) -> Vec<u8> {
-    bitstream::split_annex_b(&packet.data)
-        .expect("Annex B packet")
+    assert_eq!(packet.framing, PacketFraming::LengthPrefixed4);
+    bitstream::split_length_prefixed(&packet.data)
+        .expect("length-prefixed packet")
         .into_iter()
         .map(|unit| match codec {
             VideoCodec::Hevc => bitstream::hevc_nal_type(unit),
@@ -178,7 +179,7 @@ fn check_stream(codec: VideoCodec, b_frames: u8, count: i64, packets: &[EncodedP
         VideoCodec::Hevc => hevc_nal::SPS,
         _ => h264_nal::SPS,
     };
-    let sps = bitstream::split_annex_b(&packets[0].data)
+    let sps = bitstream::split_length_prefixed(&packets[0].data)
         .unwrap()
         .into_iter()
         .find(|unit| match codec {

@@ -1,7 +1,8 @@
 //! The `avcC` and `hvcC` records the NVENC backend builds from parameter
 //! sets (`openrecord_nvenc::bitstream`) are the records the fragmented MP4
 //! muxer accepts, and packets carrying the same parameter sets in band are
-//! stored (ADR-0018).
+//! stored (ADR-0018). Packets converted to 4-byte NAL unit lengths by the
+//! NVENC readout give the same file as their Annex B form (ADR-0051).
 //!
 //! The parameter sets are written here bit by bit, with emulation
 //! prevention, so the two crates are checked against each other rather
@@ -12,13 +13,14 @@
 
 use std::time::Duration;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 use openrecord_application::ports::muxing::{ContainerWriter, VideoTrackConfig};
 use openrecord_media_core::{ColorSpace, FrameRate};
 use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer};
 use openrecord_nvenc::bitstream::{
-    avc_decoder_configuration, hevc_decoder_configuration, parse_avc_sps, parse_hevc_sps,
+    annex_b_to_length_prefixed, avc_decoder_configuration, hevc_decoder_configuration,
+    length_prefixed_bound, parse_avc_sps, parse_hevc_sps,
 };
 
 /// Writes bits most significant first, with Exp-Golomb codes.
@@ -116,16 +118,45 @@ fn annex_b(units: &[&[u8]]) -> Bytes {
     Bytes::from(out)
 }
 
+/// `units` as the NVENC readout stores them: converted from Annex B to
+/// 4-byte lengths.
+fn length_prefixed(units: &[&[u8]]) -> Bytes {
+    let data = annex_b(units);
+    let mut out = BytesMut::with_capacity(length_prefixed_bound(data.len()));
+    annex_b_to_length_prefixed(&data, &mut out).unwrap();
+    out.freeze()
+}
+
 /// Write three access units (a keyframe with in-band parameter sets, then
-/// two others) and return the file.
-fn mux(codec: VideoCodec, record: Vec<u8>, keyframe: &[&[u8]], other: &[&[u8]]) -> Vec<u8> {
+/// two others), framed both ways, and return the file. Both framings must
+/// give the same bytes.
+fn mux(codec: VideoCodec, record: &[u8], keyframe: &[&[u8]], other: &[&[u8]]) -> Vec<u8> {
+    let annex_b_file = mux_framed(codec, record, keyframe, other, PacketFraming::AnnexB);
+    let length_prefixed_file = mux_framed(
+        codec,
+        record,
+        keyframe,
+        other,
+        PacketFraming::LengthPrefixed4,
+    );
+    assert_eq!(annex_b_file, length_prefixed_file, "{codec:?}");
+    annex_b_file
+}
+
+fn mux_framed(
+    codec: VideoCodec,
+    record: &[u8],
+    keyframe: &[&[u8]],
+    other: &[&[u8]],
+    framing: PacketFraming,
+) -> Vec<u8> {
     let track = VideoTrackConfig {
         codec,
         width: 256,
         height: 144,
         frame_rate: FrameRate::FPS_30,
         timescale: 30,
-        codec_config: Some(Bytes::from(record)),
+        codec_config: Some(Bytes::copy_from_slice(record)),
         color_space: ColorSpace::BT709_SDR,
     };
     let mut out = Vec::new();
@@ -138,8 +169,12 @@ fn mux(codec: VideoCodec, record: Vec<u8>, keyframe: &[&[u8]], other: &[&[u8]]) 
                 0,
                 &EncodedPacket {
                     video_codec: Some(codec),
-                    framing: PacketFraming::AnnexB,
-                    data: annex_b(units),
+                    framing,
+                    data: if framing == PacketFraming::AnnexB {
+                        annex_b(units)
+                    } else {
+                        length_prefixed(units)
+                    },
                     pts,
                     dts: pts,
                     is_keyframe: index == 0,
@@ -162,7 +197,7 @@ fn h264_records_from_the_encoder_side_are_accepted_by_the_muxer() {
     let record = avc_decoder_configuration(&annex_b(&[&sps, &pps])).unwrap();
     let out = mux(
         VideoCodec::H264,
-        record,
+        &record,
         &[&[0x09, 0x10], &sps, &pps, &[0x65, 0x88, 0x84, 0x21]],
         &[&[0x09, 0x30], &[0x41, 0x9A, 0x02]],
     );
@@ -192,7 +227,7 @@ fn hevc_records_from_the_encoder_side_are_accepted_by_the_muxer() {
     );
     let out = mux(
         VideoCodec::Hevc,
-        record,
+        &record,
         &[
             &[0x46, 0x01, 0x10],
             &vps,
