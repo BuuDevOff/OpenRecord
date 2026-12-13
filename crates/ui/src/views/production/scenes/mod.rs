@@ -16,7 +16,7 @@
 #[cfg(debug_assertions)]
 mod demo;
 mod files;
-mod keys;
+pub(super) mod keys;
 mod menus;
 mod model;
 mod scene_list;
@@ -444,6 +444,52 @@ impl ScenesRail {
             self.selection.select_only(item);
         }
         cx.notify();
+    }
+
+    // ----- From the canvas (ADR-0029) -----
+
+    /// The selected items of the active scene.
+    pub fn selected(&self) -> &[SceneItemId] {
+        self.selection.items()
+    }
+
+    /// A press on the canvas picked `item`: select it alone, unless it is
+    /// selected already, and show it in the Sources list.
+    pub fn select_from_canvas(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
+        self.pane = Pane::Sources;
+        if !self.selection.contains(item) {
+            self.selection.select_only(item);
+        }
+        self.reveal(item);
+        cx.notify();
+    }
+
+    /// A press on the canvas with the add-to-selection modifier picked
+    /// `item`: add it to the selection, or take it out.
+    pub fn toggle_from_canvas(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
+        self.pane = Pane::Sources;
+        self.selection.toggle(item);
+        self.reveal(item);
+        cx.notify();
+    }
+
+    /// A press on empty canvas: nothing is selected.
+    pub fn clear_from_canvas(&mut self, cx: &mut Context<'_, Self>) {
+        if !self.selection.items().is_empty() {
+            self.selection.clear();
+            cx.notify();
+        }
+    }
+
+    /// Open the group holding `item`, so its row shows.
+    fn reveal(&mut self, item: SceneItemId) {
+        let group = self
+            .active_scene()
+            .and_then(|scene| scene.locate(item))
+            .and_then(|location| location.group);
+        if let Some(group) = group {
+            self.collapsed.remove(&group);
+        }
     }
 
     /// The items as the tree shows them.
@@ -895,7 +941,7 @@ impl ScenesRail {
             Command::SetCursor(source, cursor) => self.set_cursor(source, cursor, cx),
             Command::ChooseImage(source) => self.choose_image(source, cx),
             Command::SetColor(source, rgba) => self.set_color(source, rgba, cx),
-            Command::FitToCanvas(item) => self.fit_item(item, cx),
+            Command::Arrange(item, how) => self.arrange_item(item, how, cx),
         }
         cx.notify();
     }

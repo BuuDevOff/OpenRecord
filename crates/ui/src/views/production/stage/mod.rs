@@ -9,24 +9,41 @@
 //! exist. Sizes come from the stage's laid-out size through
 //! `gpui::container_query`
 //! (<https://docs.rs/gpui/0.3.0/gpui/fn.container_query.html>).
+//!
+//! Items of the active scene are arranged on the PC canvas (ADR-0029). A
+//! press selects through the scenes rail, which owns the selection; a drag
+//! moves, resizes or crops, as one gesture of the undo history; the arrow
+//! keys nudge. The geometry is in `super::arrange`.
 
 mod gate;
+mod keys;
+mod overlay;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Instant;
 
 use gpui::{
-    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, BoxShadow, Context,
-    Div, ImageSource, Pixels, RenderImage, SharedString, Size, Subscription, Task, Window,
+    container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, BoxShadow,
+    Context, CursorStyle, Div, Entity, FocusHandle, ImageSource, KeyUpEvent, Modifiers, Pixels,
+    RenderImage, SharedString, Size, Subscription, Task, Window,
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus};
-use openrecord_domain::scene::SceneCollection;
+use openrecord_application::services::program_preview::PreviewConfig;
+use openrecord_application::services::scene::{GestureId, SceneService};
+use openrecord_domain::canvas::Size as CanvasSize;
+use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
+use openrecord_domain::scene::{PointF, SceneCollection};
 
 use self::gate::{ShowGate, POLL_PERIOD};
+use self::keys::{Cancel, Redo, Undo, KEY_CONTEXT};
+use self::overlay::{Outline, Overlay};
+use super::arrange::{self, Drag, Guide, Layout, Placed, Press};
 use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
+use super::scenes::ScenesRail;
 use crate::components::glass_panel;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
@@ -41,6 +58,8 @@ const MOBILE_ASPECT: f32 = 9.0 / 16.0;
 const GAP: f32 = spacing::L;
 /// Height of the label chip in a canvas corner.
 const CHIP_HEIGHT: f32 = 20.0;
+/// The program canvas the scenes are laid out on.
+const CANVAS: CanvasSize = PreviewConfig::DEFAULT.canvas;
 
 /// Height of canvases with the given `aspects` (width over height) laid
 /// out in a row with `gap` between them, as tall as fits in `width` by
@@ -72,6 +91,20 @@ pub struct PreviewStage {
     /// Whether the window-dependent observers are installed.
     window_wired: bool,
     subscriptions: Vec<Subscription>,
+    /// The rail, which owns the selection.
+    rail: Entity<ScenesRail>,
+    /// Focus of the stage, given by a press on the canvas, for the keys.
+    focus: FocusHandle,
+    /// Sizes the preview drew the sources at.
+    sizes: Arc<HashMap<SourceId, CanvasSize>>,
+    /// The active scene as the last render laid it out.
+    layout: Rc<Layout>,
+    /// The drag in progress.
+    drag: Option<Dragging>,
+    /// The arrow key held down, as one gesture.
+    nudge: Option<Nudging>,
+    /// Redraws when the scenes change.
+    _watch: Task<()>,
 }
 
 impl std::fmt::Debug for PreviewStage {
@@ -80,6 +113,7 @@ impl std::fmt::Debug for PreviewStage {
             .field("gate", &self.gate)
             .field("started", &self.started)
             .field("status", &self.status)
+            .field("dragging", &self.drag.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -89,14 +123,54 @@ struct Polled {
     started: Option<(u32, u32)>,
     status: PreviewStatus,
     frame: Option<(u64, Arc<RenderImage>)>,
+    sizes: Arc<HashMap<SourceId, CanvasSize>>,
+}
+
+/// A drag on the canvas: one gesture of the undo history.
+struct Dragging {
+    scene: SceneId,
+    item: SceneItemId,
+    drag: Drag,
+    gesture: GestureId,
+    /// Whether an edit was made with the gesture, which Escape undoes.
+    applied: bool,
+    /// Where the pointer went last, and whether Shift was held, not yet
+    /// applied: edits are made at most once a frame.
+    pending: Option<(PointF, bool)>,
+    /// Whether the next frame applies `pending`.
+    scheduled: bool,
+    /// How near a line must come to snap, in canvas pixels.
+    snap: f64,
+    guides: Vec<Guide>,
+    cursor: CursorStyle,
+}
+
+/// Arrow-key moves of one item, merged into one entry until the key is
+/// released.
+#[derive(Debug, Clone, Copy)]
+struct Nudging {
+    scene: SceneId,
+    item: SceneItemId,
+    gesture: GestureId,
 }
 
 impl PreviewStage {
-    /// A stage that redraws when the appearance changes. Window observers
-    /// are installed by the first render.
-    pub fn new(cx: &mut Context<'_, Self>) -> Self {
+    /// A stage that arranges the items selected in `rail`, and redraws
+    /// when the appearance, the rail or the scenes change. Window
+    /// observers are installed by the first render.
+    pub fn new(rail: Entity<ScenesRail>, cx: &mut Context<'_, Self>) -> Self {
+        keys::bind_keys(cx);
         let appearance = cx.observe_global::<Appearance>(|stage: &mut Self, cx| {
             stage.request_redraw(cx);
+        });
+        let selection = cx.observe(&rail, |stage, _, cx| stage.request_redraw(cx));
+        let mut changes = cx.global::<UiServices>().scenes.service.subscribe();
+        let watch = cx.spawn(async move |this, cx| {
+            while changes.changed().await.is_some() {
+                if this.update(cx, Self::scenes_changed).is_err() {
+                    break;
+                }
+            }
         });
         Self {
             gate: ShowGate::default(),
@@ -107,7 +181,240 @@ impl PreviewStage {
             image: None,
             status: None,
             window_wired: false,
-            subscriptions: vec![appearance],
+            subscriptions: vec![appearance, selection],
+            rail,
+            focus: cx.focus_handle(),
+            sizes: Arc::default(),
+            layout: Rc::default(),
+            drag: None,
+            nudge: None,
+            _watch: watch,
+        }
+    }
+
+    fn service(cx: &App) -> Arc<SceneService> {
+        Arc::clone(&cx.global::<UiServices>().scenes.service)
+    }
+
+    /// The scenes changed: a drag whose item is gone, or whose scene is no
+    /// longer shown, ends.
+    fn scenes_changed(&mut self, cx: &mut Context<'_, Self>) {
+        let service = Self::service(cx);
+        let gone = |scene: SceneId, item: SceneItemId| {
+            service.active() != Some(scene) || service.snapshot().item(scene, item).is_none()
+        };
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| gone(drag.scene, drag.item))
+        {
+            self.release(cx);
+        }
+        if self
+            .nudge
+            .is_some_and(|nudge| gone(nudge.scene, nudge.item))
+        {
+            self.end_nudge(cx);
+        }
+        self.request_redraw(cx);
+    }
+
+    /// Whether a drag is in progress.
+    fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// A press on the canvas at `at`. `reach` is how near a handle must
+    /// be, `snap` how near a line, both in canvas pixels.
+    fn press(
+        &mut self,
+        at: PointF,
+        modifiers: Modifiers,
+        reach: f64,
+        snap: f64,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        self.release(cx);
+        self.end_nudge(cx);
+        let service = Self::service(cx);
+        let Some(scene) = service.active() else {
+            return;
+        };
+        let selected = self.rail.read(cx).selected().to_vec();
+        let toggle = modifiers.secondary(cx);
+        match arrange::press(&self.layout, &selected, at, reach, toggle, modifiers.alt) {
+            Press::Select { item, drag } => {
+                self.rail
+                    .update(cx, |rail, cx| rail.select_from_canvas(item, cx));
+                if let (Some(action), Some(start)) = (drag, self.layout.item(item)) {
+                    self.drag = Some(Dragging {
+                        scene,
+                        item,
+                        drag: Drag::new(start.clone(), action, at, CANVAS, &self.layout),
+                        gesture: service.begin_gesture(),
+                        applied: false,
+                        pending: None,
+                        scheduled: false,
+                        snap,
+                        guides: Vec::new(),
+                        cursor: overlay::drag_cursor(start, action),
+                    });
+                }
+            }
+            Press::Toggle(item) => self
+                .rail
+                .update(cx, |rail, cx| rail.toggle_from_canvas(item, cx)),
+            Press::Clear => self.rail.update(cx, ScenesRail::clear_from_canvas),
+            Press::Nothing => {}
+        }
+        self.request_redraw(cx);
+    }
+
+    /// The pointer moved to `at` during a drag; the edit waits for the
+    /// next frame.
+    fn drag_to(
+        &mut self,
+        at: PointF,
+        shift: bool,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        drag.pending = Some((at, shift));
+        if !drag.scheduled {
+            drag.scheduled = true;
+            cx.on_next_frame(window, |stage, _, cx| {
+                if let Some(drag) = stage.drag.as_mut() {
+                    drag.scheduled = false;
+                }
+                stage.apply_drag(cx);
+            });
+        }
+    }
+
+    /// Make the edit of the drag's last pointer position, if it changes
+    /// the item.
+    fn apply_drag(&mut self, cx: &mut Context<'_, Self>) {
+        let service = Self::service(cx);
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        let Some((at, shift)) = drag.pending.take() else {
+            return;
+        };
+        let Some((transform, guides)) = drag.drag.to(at, shift, drag.snap) else {
+            return;
+        };
+        drag.guides = guides;
+        let current = service
+            .snapshot()
+            .item(drag.scene, drag.item)
+            .map(|item| item.transform);
+        if current != Some(transform) {
+            match service.set_item_transform(drag.scene, drag.item, transform, Some(drag.gesture)) {
+                Ok(()) => drag.applied = true,
+                Err(_) => {
+                    // Locked or gone meanwhile: the drag is over.
+                    self.release(cx);
+                }
+            }
+        }
+        self.request_redraw(cx);
+    }
+
+    /// The button was released: the last move is applied and the gesture
+    /// ends.
+    fn release(&mut self, cx: &mut Context<'_, Self>) {
+        if self
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.pending.is_some())
+        {
+            self.apply_drag(cx);
+        }
+        if let Some(drag) = self.drag.take() {
+            Self::service(cx).end_gesture(drag.gesture);
+            self.request_redraw(cx);
+        }
+    }
+
+    /// Escape: stop the drag and undo what it did; with no drag, let
+    /// Production have the key.
+    fn cancel(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(drag) = self.drag.take() else {
+            cx.propagate();
+            return;
+        };
+        let service = Self::service(cx);
+        service.end_gesture(drag.gesture);
+        if drag.applied {
+            let _ = service.undo();
+        }
+        self.request_redraw(cx);
+    }
+
+    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<'_, Self>) {
+        self.release(cx);
+        self.end_nudge(cx);
+        let _ = Self::service(cx).undo();
+    }
+
+    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<'_, Self>) {
+        self.release(cx);
+        self.end_nudge(cx);
+        let _ = Self::service(cx).redo();
+    }
+
+    /// Move the one selected item by `delta` canvas pixels. Moves while
+    /// the key is held merge into one entry.
+    fn nudge(&mut self, delta: (f64, f64), cx: &mut Context<'_, Self>) {
+        if self.drag.is_some() {
+            return;
+        }
+        let service = Self::service(cx);
+        let Some(scene) = service.active() else {
+            return;
+        };
+        let &[item] = self.rail.read(cx).selected() else {
+            return;
+        };
+        let snapshot = service.snapshot();
+        let layout = Rc::clone(&self.layout);
+        let (Some(placed), Some(current)) = (layout.item(item), snapshot.item(scene, item)) else {
+            return;
+        };
+        if current.locked {
+            return;
+        }
+        let gesture = match self.nudge {
+            Some(nudge) if nudge.scene == scene && nudge.item == item => nudge.gesture,
+            _ => {
+                self.end_nudge(cx);
+                let gesture = service.begin_gesture();
+                self.nudge = Some(Nudging {
+                    scene,
+                    item,
+                    gesture,
+                });
+                gesture
+            }
+        };
+        // From the item's transform now, so presses faster than frames add up.
+        let start = Placed {
+            transform: current.transform,
+            ..placed.clone()
+        };
+        let moved = arrange::moved(&start, PointF::new(delta.0, delta.1));
+        let _ = service.set_item_transform(scene, item, moved, Some(gesture));
+    }
+
+    fn end_nudge(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(nudge) = self.nudge.take() {
+            Self::service(cx).end_gesture(nudge.gesture);
         }
     }
 
@@ -199,6 +506,10 @@ impl PreviewStage {
             self.status = Some(polled.status);
             changed = true;
         }
+        if *self.sizes != *polled.sizes {
+            self.sizes = polled.sizes;
+            changed = true;
+        }
         if changed {
             self.request_redraw(cx);
         }
@@ -207,6 +518,8 @@ impl PreviewStage {
     /// The stage left the screen: stop the preview, closing its captures,
     /// and let the frame go.
     fn stop(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        self.release(cx);
+        self.end_nudge(cx);
         let preview = Arc::clone(&cx.global::<UiServices>().preview);
         self.stopping = Some(
             cx.background_executor()
@@ -248,6 +561,7 @@ fn poll(
         started,
         status,
         frame,
+        sizes: preview.source_sizes(),
     }
 }
 
@@ -289,6 +603,7 @@ impl Render for PreviewStage {
         let palette = cx.global::<Appearance>().settings.palette();
         let collection = cx.global::<UiServices>().scenes.service.snapshot();
         let note = note(self.status.as_ref(), &collection);
+        let overlay = self.overlay(&collection, &palette, cx);
         let well = Rc::clone(&self.well);
         let image = self.image.as_ref().map(|(_, image)| Arc::clone(image));
         let colors = palette;
@@ -301,14 +616,21 @@ impl Render for PreviewStage {
                     .truncate(),
             );
         }
-        glass_panel(&palette)
+        let panel = glass_panel(&palette)
+            .track_focus(&self.focus)
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(Self::cancel))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
+            .on_key_up(cx.listener(|stage, _: &KeyUpEvent, _, cx| stage.end_nudge(cx)));
+        Self::with_nudges(panel, cx)
             .flex_1()
             .min_h(px(0.0))
             .child(header)
             .child(
                 div().flex_1().min_h(px(0.0)).relative().child(
                     container_query(move |size, window, _| {
-                        canvases(size, window.scale_factor(), &well, image, &colors)
+                        canvases(size, window.scale_factor(), &well, image, &colors, overlay)
                     })
                     .absolute()
                     .top_0()
@@ -318,12 +640,78 @@ impl Render for PreviewStage {
     }
 }
 
+impl PreviewStage {
+    /// Lay out the active scene, and say what the overlay draws: the
+    /// outlines of the selected items and the guides of the drag.
+    fn overlay(
+        &mut self,
+        collection: &SceneCollection,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Overlay {
+        let sizes = Arc::clone(&self.sizes);
+        let layout = Self::service(cx)
+            .active()
+            .map_or_else(Layout::default, |scene| {
+                arrange::layout(collection, scene, CANVAS, &|source| {
+                    sizes.get(&source).copied()
+                })
+            });
+        let selected = self.rail.read(cx).selected();
+        let outlines = layout
+            .items()
+            .iter()
+            .filter(|placed| selected.contains(&placed.id))
+            .map(Outline::of)
+            .collect();
+        self.layout = Rc::new(layout);
+        Overlay {
+            stage: cx.entity(),
+            canvas: CANVAS,
+            outlines,
+            guides: self
+                .drag
+                .as_ref()
+                .map_or_else(Vec::new, |drag| drag.guides.clone()),
+            dragging: self.drag.as_ref().map(|drag| drag.cursor),
+            line: palette.shared.accent,
+            guide: palette.shared.accent_hover,
+        }
+    }
+
+    /// `panel` with the arrow keys bound to nudges.
+    fn with_nudges(panel: Div, cx: &mut Context<'_, Self>) -> Div {
+        use self::keys::{
+            NudgeDown, NudgeDownFar, NudgeLeft, NudgeLeftFar, NudgeRight, NudgeRightFar, NudgeUp,
+            NudgeUpFar, NUDGE, NUDGE_FAR,
+        };
+        panel
+            .on_action(cx.listener(|stage, _: &NudgeLeft, _, cx| stage.nudge((-NUDGE, 0.0), cx)))
+            .on_action(cx.listener(|stage, _: &NudgeRight, _, cx| stage.nudge((NUDGE, 0.0), cx)))
+            .on_action(cx.listener(|stage, _: &NudgeUp, _, cx| stage.nudge((0.0, -NUDGE), cx)))
+            .on_action(cx.listener(|stage, _: &NudgeDown, _, cx| stage.nudge((0.0, NUDGE), cx)))
+            .on_action(cx.listener(|stage, _: &NudgeLeftFar, _, cx| {
+                stage.nudge((-NUDGE_FAR, 0.0), cx);
+            }))
+            .on_action(cx.listener(|stage, _: &NudgeRightFar, _, cx| {
+                stage.nudge((NUDGE_FAR, 0.0), cx);
+            }))
+            .on_action(cx.listener(|stage, _: &NudgeUpFar, _, cx| {
+                stage.nudge((0.0, -NUDGE_FAR), cx);
+            }))
+            .on_action(cx.listener(|stage, _: &NudgeDownFar, _, cx| {
+                stage.nudge((0.0, NUDGE_FAR), cx);
+            }))
+    }
+}
+
 fn canvases(
     size: Size<Pixels>,
     scale: f32,
     well: &Cell<Option<(u32, u32)>>,
     image: Option<Arc<RenderImage>>,
     palette: &Palette,
+    overlay: Overlay,
 ) -> Div {
     let height = fit_canvas_height(
         size.width.as_f32(),
@@ -340,13 +728,21 @@ fn canvases(
         .items_center()
         .justify_center()
         .gap(px(GAP))
-        .child(canvas("PC · 16:9", PC_ASPECT, height, image, palette))
+        .child(canvas(
+            "PC · 16:9",
+            PC_ASPECT,
+            height,
+            image,
+            palette,
+            Some(overlay),
+        ))
         .child(canvas(
             "Mobile · 9:16",
             MOBILE_ASPECT,
             height,
             None,
             palette,
+            None,
         ))
 }
 
@@ -361,14 +757,16 @@ fn physical(width: f32, height: f32, scale: f32) -> Option<(u32, u32)> {
 }
 
 /// A canvas well `height` pixels tall, labelled in its corner, showing
-/// `image` when there is one. The well deepens towards ink along the
-/// diagonal; it is opaque unless the user turned opaque canvases off.
+/// `image` when there is one, with `overlay` on top. The well deepens
+/// towards ink along the diagonal; it is opaque unless the user turned
+/// opaque canvases off.
 fn canvas(
     label: &'static str,
     aspect: f32,
     height: f32,
     image: Option<Arc<RenderImage>>,
     palette: &Palette,
+    overlay: Option<Overlay>,
 ) -> Div {
     let well = div()
         .relative()
@@ -398,7 +796,7 @@ fn canvas(
         ),
         None => well,
     };
-    well.child(
+    let well = well.child(
         div()
             .absolute()
             .top(px(spacing::S))
@@ -414,7 +812,11 @@ fn canvas(
             .text_size(px(font_size::CAPTION))
             .text_color(palette.text_muted)
             .child(label),
-    )
+    );
+    match overlay {
+        Some(overlay) => well.child(overlay::element(overlay)),
+        None => well,
+    }
 }
 
 #[cfg(test)]

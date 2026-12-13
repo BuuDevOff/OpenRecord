@@ -89,7 +89,20 @@ pub(super) enum Command {
     SetCursor(SourceId, bool),
     ChooseImage(SourceId),
     SetColor(SourceId, u32),
-    FitToCanvas(SceneItemId),
+    Arrange(SceneItemId, Arrangement),
+}
+
+/// How the Transform section places an item on the canvas (ADR-0029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Arrangement {
+    /// As large as fits, keeping its aspect ratio, centred.
+    Fit,
+    /// Exactly the canvas's size.
+    Stretch,
+    /// Its box centred, its size kept.
+    Center,
+    /// At the origin, unscaled, unrotated, uncropped.
+    Reset,
 }
 
 /// One entry.
@@ -206,15 +219,40 @@ pub(super) fn item_menu(
             Command::SetLocked(item, !found.locked),
         ),
     ]);
+    lines.push(MenuLine::Separator);
+    lines.push(MenuLine::Section("Transform"));
+    let locked = || found.locked.then(|| "Unlock it first".to_owned());
     // Groups cannot have bounds.
     if !matches!(found.content, ItemContent::Group(_)) {
-        lines.push(entry_unless(
-            "Fit to canvas",
-            &[],
-            Command::FitToCanvas(item),
-            found.locked.then(|| "Unlock it first".to_owned()),
-        ));
+        lines.extend([
+            entry_unless(
+                "Fit to canvas",
+                &[],
+                Command::Arrange(item, Arrangement::Fit),
+                locked(),
+            ),
+            entry_unless(
+                "Stretch to canvas",
+                &[],
+                Command::Arrange(item, Arrangement::Stretch),
+                locked(),
+            ),
+        ]);
     }
+    lines.extend([
+        entry_unless(
+            "Center",
+            &[],
+            Command::Arrange(item, Arrangement::Center),
+            locked(),
+        ),
+        entry_unless(
+            "Reset transform",
+            &[],
+            Command::Arrange(item, Arrangement::Reset),
+            locked(),
+        ),
+    ]);
     lines.push(MenuLine::Separator);
     if let Some(group) = group_to_ungroup(scene, &[item]) {
         lines.push(entry("Ungroup", &[], Command::Ungroup(group)));
@@ -659,10 +697,19 @@ mod tests {
         assert!(entries(&lines).contains(&("Ungroup".to_owned(), true)));
         assert!(!entries(&lines)
             .iter()
-            .any(|(label, _)| label == "Fit to canvas"));
+            .any(|(label, _)| label == "Fit to canvas" || label == "Stretch to canvas"));
+        assert!(entries(&lines).contains(&("Center".to_owned(), true)));
+        assert!(entries(&lines).contains(&("Reset transform".to_owned(), true)));
         let lines = item_menu(&snapshot, main, a, &[a], &displays);
         assert!(entries(&lines).contains(&("Group".to_owned(), false)));
         assert!(entries(&lines).contains(&("Fit to canvas".to_owned(), true)));
+        assert!(entries(&lines).contains(&("Stretch to canvas".to_owned(), true)));
+
+        service.set_item_locked(scene, a, true).unwrap();
+        let snapshot = service.snapshot();
+        let main = snapshot.scene(scene).unwrap();
+        let lines = item_menu(&snapshot, main, a, &[a], &displays);
+        assert!(entries(&lines).contains(&("Center".to_owned(), false)));
     }
 
     #[test]

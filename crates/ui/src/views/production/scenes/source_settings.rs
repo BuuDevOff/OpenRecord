@@ -1,7 +1,7 @@
 //! A source's settings in its item's menu (ADR-0028): the display a
 //! display source captures and whether it shows the cursor, the file of an
-//! image source, the color of a color source, and fitting an item to the
-//! canvas. Kinds the preview does not draw yet say so.
+//! image source, the color of a color source, and placing an item on the
+//! canvas (ADR-0029). Kinds the preview does not draw yet say so.
 //!
 //! The displays are listed on the background executor each time a display
 //! source's menu opens; the menu shows the previous list meanwhile.
@@ -13,13 +13,14 @@ use gpui::{Context, PathPromptOptions};
 use openrecord_application::services::program_preview::PreviewConfig;
 use openrecord_domain::ids::{SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    Alignment, Bounds, BoundsFit, ItemContent, SceneCollection, SceneItem, Transform, Vec2,
+    Affine2, BoundsFit, ItemContent, SceneCollection, SceneItem, Transform,
 };
 use openrecord_domain::source::{CaptureTarget, SourceKind, DEFAULT_COLOR_RGBA};
 
-use super::menus::{entry, first_available, hinted, Command, MenuKind, MenuLine};
+use super::menus::{entry, first_available, hinted, Arrangement, Command, MenuKind, MenuLine};
 use super::{Pane, ScenesRail};
 use crate::services::UiServices;
+use crate::views::production::arrange;
 
 /// The hint of the display or color a source uses now.
 const IN_USE: &str = "In use";
@@ -135,26 +136,6 @@ fn file_name(file: &str) -> Option<String> {
     Path::new(file)
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
-}
-
-/// `transform` filling the program canvas: at its origin, unrotated, the
-/// content as large as fits and centred. The crop is kept, and so is the
-/// scale, whose sign still mirrors the content.
-pub(super) fn fit_to_canvas(transform: Transform) -> Transform {
-    let canvas = PreviewConfig::DEFAULT.canvas;
-    #[allow(clippy::cast_precision_loss)] // canvas sides are far below 2^24
-    let size = Vec2::new(canvas.width as f32, canvas.height as f32);
-    Transform {
-        position: Vec2::ZERO,
-        alignment: Alignment::TopLeft,
-        rotation_deg: 0.0,
-        bounds: Some(Bounds {
-            size,
-            fit: BoundsFit::Contain,
-            align: Alignment::Center,
-        }),
-        ..transform
-    }
 }
 
 impl ScenesRail {
@@ -307,8 +288,13 @@ impl ScenesRail {
         .detach();
     }
 
-    /// Make `item` of the active scene fill the canvas.
-    pub(super) fn fit_item(&mut self, item: SceneItemId, cx: &mut Context<'_, Self>) {
+    /// Place `item` of the active scene on the canvas as `how` says.
+    pub(super) fn arrange_item(
+        &mut self,
+        item: SceneItemId,
+        how: Arrangement,
+        cx: &mut Context<'_, Self>,
+    ) {
         let Some(scene) = self.active else {
             return;
         };
@@ -319,14 +305,44 @@ impl ScenesRail {
         else {
             return;
         };
+        let canvas = PreviewConfig::DEFAULT.canvas;
         self.pane = Pane::Sources;
+        let arranged = match how {
+            Arrangement::Fit | Arrangement::Stretch => {
+                let parent = self
+                    .active_scene()
+                    .and_then(|found| arrange::parent_of(found, item))
+                    .unwrap_or(Affine2::IDENTITY);
+                let fit = if how == Arrangement::Fit {
+                    BoundsFit::Contain
+                } else {
+                    BoundsFit::Stretch
+                };
+                arrange::filled(transform, parent, canvas, fit)
+            }
+            Arrangement::Reset => Transform::IDENTITY,
+            Arrangement::Center => {
+                let sizes = cx.global::<UiServices>().preview.source_sizes();
+                let layout = arrange::layout(&self.snapshot, scene, canvas, &|source| {
+                    sizes.get(&source).copied()
+                });
+                let Some(placed) = layout.item(item) else {
+                    self.notice = Some((
+                        Pane::Sources,
+                        "Its size is not known: show it in the preview first.".into(),
+                    ));
+                    cx.notify();
+                    return;
+                };
+                arrange::centered(placed, canvas)
+            }
+        };
         let result = self
             .service()
-            .set_item_transform(scene, item, fit_to_canvas(transform), None);
+            .set_item_transform(scene, item, arranged, None);
         self.apply(result, cx);
     }
 }
-
 #[cfg(test)]
 mod tests {
     use openrecord_application::services::scene::SceneService;
@@ -440,12 +456,15 @@ mod tests {
 
     #[test]
     fn fitting_to_the_canvas_keeps_the_crop_and_the_mirror() {
+        use openrecord_domain::scene::Vec2;
+
         let mut transform = Transform::IDENTITY;
         transform.position = Vec2::new(300.0, 200.0);
         transform.scale = Vec2::new(-0.5, 0.5);
         transform.rotation_deg = 45.0;
         transform.crop.left = 10;
-        let fitted = fit_to_canvas(transform);
+        let canvas = PreviewConfig::DEFAULT.canvas;
+        let fitted = arrange::filled(transform, Affine2::IDENTITY, canvas, BoundsFit::Contain);
         assert_eq!(fitted.position, Vec2::ZERO);
         assert!(fitted.rotation_deg.abs() < f32::EPSILON);
         assert_eq!(fitted.scale, transform.scale);

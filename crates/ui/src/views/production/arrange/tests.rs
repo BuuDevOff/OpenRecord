@@ -1,0 +1,893 @@
+//! Tests of the arrangement geometry: layout, hit testing, and the
+//! invariants of moving, resizing, cropping and snapping.
+
+use openrecord_domain::canvas::Size;
+use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
+use openrecord_domain::scene::{
+    render_list, Affine2, Alignment, Bounds, BoundsFit, Crop, ItemContent, PointF, Scene,
+    SceneCollection, SceneItem, Transform, Vec2,
+};
+use openrecord_domain::source::{Source, SourceKind};
+
+use super::edit::{cropped, handle_at, resized, Side, MIN_SIDE};
+use super::snap::upright;
+use super::*;
+
+const CANVAS: Size = Size::new(1920, 1080);
+const SCENE: u64 = 100;
+const EPSILON: f64 = 1e-3;
+
+fn id(raw: u64) -> SceneItemId {
+    SceneItemId::from_raw(raw)
+}
+
+fn color(raw: u64, width: u32, height: u32) -> Source {
+    Source::new(
+        SourceId::from_raw(1000 + raw),
+        "Color",
+        SourceKind::Color {
+            rgba: 0,
+            size: Size::new(width, height),
+        },
+    )
+}
+
+fn item(raw: u64, source: u64, transform: Transform) -> SceneItem {
+    SceneItem {
+        transform,
+        ..SceneItem::new(
+            id(raw),
+            ItemContent::Source(SourceId::from_raw(1000 + source)),
+        )
+    }
+}
+
+fn group(raw: u64, transform: Transform, members: Vec<SceneItem>) -> SceneItem {
+    SceneItem {
+        transform,
+        ..SceneItem::new(id(raw), ItemContent::Group(members))
+    }
+}
+
+fn collection(sources: Vec<Source>, items: Vec<SceneItem>) -> SceneCollection {
+    let scene = Scene {
+        id: SceneId::from_raw(SCENE),
+        name: "Scene".into(),
+        items,
+    };
+    SceneCollection::from_parts("Show".into(), sources, vec![scene]).unwrap()
+}
+
+fn no_sizes(_: SourceId) -> Option<Size> {
+    None
+}
+
+fn lay_out(collection: &SceneCollection) -> Layout {
+    layout(collection, SceneId::from_raw(SCENE), CANVAS, &no_sizes)
+}
+
+/// A 200 × 100 colour as item 1, alone in the scene.
+fn single(transform: Transform) -> Placed {
+    let collection = collection(vec![color(1, 200, 100)], vec![item(1, 1, transform)]);
+    lay_out(&collection).item(id(1)).unwrap().clone()
+}
+
+/// A 200 × 100 colour as item 1 inside group 2, turned and scaled evenly.
+fn grouped(transform: Transform) -> Placed {
+    let group_transform = Transform {
+        position: Vec2::new(300.0, 200.0),
+        rotation_deg: 30.0,
+        scale: Vec2::new(1.5, 1.5),
+        ..Transform::IDENTITY
+    };
+    let collection = collection(
+        vec![color(1, 200, 100)],
+        vec![group(2, group_transform, vec![item(1, 1, transform)])],
+    );
+    lay_out(&collection).item(id(1)).unwrap().clone()
+}
+
+fn transform(
+    alignment: Alignment,
+    rotation: f32,
+    scale: Vec2,
+    bounds: Option<Bounds>,
+) -> Transform {
+    Transform {
+        position: Vec2::new(640.0, 360.0),
+        alignment,
+        scale,
+        rotation_deg: rotation,
+        crop: Crop {
+            left: 10,
+            top: 5,
+            right: 20,
+            bottom: 0,
+        },
+        bounds,
+    }
+}
+
+/// Every combination the invariants are checked on.
+fn variants() -> Vec<Transform> {
+    let bounds = [
+        None,
+        Some(Bounds {
+            size: Vec2::new(400.0, 300.0),
+            fit: BoundsFit::Contain,
+            align: Alignment::Center,
+        }),
+        Some(Bounds {
+            size: Vec2::new(150.0, 400.0),
+            fit: BoundsFit::Cover,
+            align: Alignment::BottomRight,
+        }),
+        Some(Bounds {
+            size: Vec2::new(500.0, 120.0),
+            fit: BoundsFit::Stretch,
+            align: Alignment::TopLeft,
+        }),
+    ];
+    let scales = [
+        Vec2::new(1.0, 1.0),
+        Vec2::new(-2.0, 0.5),
+        Vec2::new(1.5, -1.5),
+    ];
+    let mut all = Vec::new();
+    for alignment in Alignment::ALL {
+        for rotation in [0.0, 90.0, 37.0] {
+            for scale in scales {
+                for bounds in bounds {
+                    all.push(transform(alignment, rotation, scale, bounds));
+                }
+            }
+        }
+    }
+    all
+}
+
+fn close(a: PointF, b: PointF) -> bool {
+    (a.x - b.x).abs() < EPSILON && (a.y - b.y).abs() < EPSILON
+}
+
+fn assert_close(a: PointF, b: PointF, what: &str) {
+    assert!(close(a, b), "{what}: {a:?} != {b:?}");
+}
+
+/// The canvas point of the source pixel corner `(u, v)`, before any crop,
+/// as the preview draws it.
+fn source_point(placed: &Placed, transform: &Transform, u: f64, v: f64) -> PointF {
+    let content = placed.content.unwrap();
+    let cropped = transform.crop.apply(content.uncropped).unwrap();
+    let map = placed
+        .parent
+        .compose(transform.matrix((f64::from(cropped.width), f64::from(cropped.height))));
+    map.apply(PointF::new(
+        u - f64::from(transform.crop.left),
+        v - f64::from(transform.crop.top),
+    ))
+}
+
+fn relaid(placed: &Placed, transform: Transform) -> Placed {
+    placed.with_transform(transform).unwrap()
+}
+
+// ---------------------------------------------------------------------
+// Layout and hit testing
+// ---------------------------------------------------------------------
+
+#[test]
+fn an_unbounded_box_is_the_drawn_content() {
+    for transform in variants().into_iter().filter(|t| t.bounds.is_none()) {
+        let collection = collection(vec![color(1, 200, 100)], vec![item(1, 1, transform)]);
+        let placed = lay_out(&collection).item(id(1)).unwrap().clone();
+        let list = render_list(&collection, SceneId::from_raw(SCENE), CANVAS, &no_sizes).unwrap();
+        let layer = &list.layers[0];
+        let (width, height) = (
+            f64::from(layer.content_size.width),
+            f64::from(layer.content_size.height),
+        );
+        let drawn = [(0.0, 0.0), (width, 0.0), (width, height), (0.0, height)]
+            .map(|(x, y)| layer.transform.apply(PointF::new(x, y)));
+        for corner in placed.corners() {
+            assert!(
+                drawn.iter().any(|point| close(*point, corner)),
+                "{transform:?}: corner {corner:?} not drawn"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_bounded_box_is_its_bounds_around_the_anchor() {
+    let placed = single(Transform {
+        position: Vec2::new(100.0, 50.0),
+        alignment: Alignment::Center,
+        bounds: Some(Bounds {
+            size: Vec2::new(400.0, 300.0),
+            fit: BoundsFit::Contain,
+            align: Alignment::Center,
+        }),
+        ..Transform::IDENTITY
+    });
+    assert_eq!(placed.size, (400.0, 300.0));
+    assert_close(
+        placed.point((0.0, 0.0)),
+        PointF::new(-100.0, -100.0),
+        "top-left",
+    );
+    assert_close(placed.point((0.5, 0.5)), PointF::new(100.0, 50.0), "centre");
+}
+
+#[test]
+fn a_group_box_surrounds_its_members_in_its_own_axes() {
+    let collection = collection(
+        vec![color(1, 100, 50), color(2, 10, 10)],
+        vec![group(
+            3,
+            Transform {
+                position: Vec2::new(500.0, 500.0),
+                rotation_deg: 90.0,
+                ..Transform::IDENTITY
+            },
+            vec![
+                item(1, 1, Transform::IDENTITY),
+                item(
+                    2,
+                    2,
+                    Transform {
+                        position: Vec2::new(200.0, 100.0),
+                        ..Transform::IDENTITY
+                    },
+                ),
+            ],
+        )],
+    );
+    let layout = lay_out(&collection);
+    let ids: Vec<u64> = layout
+        .items()
+        .iter()
+        .map(|placed| placed.id.get())
+        .collect();
+    assert_eq!(ids, [3, 1, 2], "a group comes before its members");
+    let group = layout.item(id(3)).unwrap();
+    assert_eq!(group.shape, Shape::Group);
+    assert_eq!(group.size, (210.0, 110.0));
+    // Turned a quarter clockwise about (500, 500): x runs down the canvas.
+    assert_close(group.point((0.0, 0.0)), PointF::new(500.0, 500.0), "origin");
+    assert_close(
+        group.point((1.0, 0.0)),
+        PointF::new(500.0, 710.0),
+        "far end",
+    );
+}
+
+#[test]
+fn hidden_and_unsized_items_are_left_out() {
+    let mut hidden = item(1, 1, Transform::IDENTITY);
+    hidden.visible = false;
+    let image = Source::new(
+        SourceId::from_raw(1002),
+        "Image",
+        SourceKind::Image { file: None },
+    );
+    let collection = collection(
+        vec![color(1, 100, 100), image],
+        vec![hidden, item(2, 2, Transform::IDENTITY)],
+    );
+    assert_eq!(lay_out(&collection).items(), []);
+    let sized = layout(&collection, SceneId::from_raw(SCENE), CANVAS, &|source| {
+        (source == SourceId::from_raw(1002)).then_some(Size::new(64, 32))
+    });
+    assert_eq!(sized.item(id(2)).unwrap().size, (64.0, 32.0));
+}
+
+#[test]
+fn the_front_most_box_is_hit_and_a_group_is_picked_whole() {
+    let collection = collection(
+        vec![color(1, 100, 100), color(2, 100, 100)],
+        vec![
+            item(1, 1, Transform::IDENTITY),
+            group(
+                3,
+                Transform::IDENTITY,
+                vec![item(
+                    2,
+                    2,
+                    Transform {
+                        position: Vec2::new(50.0, 50.0),
+                        ..Transform::IDENTITY
+                    },
+                )],
+            ),
+        ],
+    );
+    let layout = lay_out(&collection);
+    assert_eq!(layout.hit(PointF::new(10.0, 10.0)), Some(&[id(1)][..]));
+    assert_eq!(
+        layout.hit(PointF::new(75.0, 75.0)),
+        Some(&[id(3), id(2)][..])
+    );
+    assert_eq!(layout.hit(PointF::new(500.0, 500.0)), None);
+    let path = [id(3), id(2)];
+    assert_eq!(pick(&path, &[]), Some(id(3)));
+    assert_eq!(pick(&path, &[id(3)]), Some(id(3)));
+    assert_eq!(pick(&path, &[id(2)]), Some(id(2)), "a selected member");
+}
+
+#[test]
+fn a_turned_box_is_hit_inside_only() {
+    let placed = single(Transform {
+        position: Vec2::new(500.0, 500.0),
+        alignment: Alignment::Center,
+        rotation_deg: 45.0,
+        ..Transform::IDENTITY
+    });
+    assert!(placed.contains(PointF::new(500.0, 500.0)));
+    // Near the unturned box's bottom-left corner, outside the turned one.
+    assert!(!placed.contains(PointF::new(405.0, 545.0)));
+    assert!(placed.contains(PointF::new(405.0, 455.0)));
+}
+
+// ---------------------------------------------------------------------
+// Move
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_move_shifts_the_box_by_the_canvas_delta() {
+    let delta = PointF::new(37.5, -12.25);
+    for start in variants().into_iter().flat_map(|t| [single(t), grouped(t)]) {
+        let after = relaid(&start, moved(&start, delta));
+        for fractions in [(0.0, 0.0), (1.0, 0.3), (0.5, 1.0)] {
+            let before = start.point(fractions);
+            assert_close(
+                after.point(fractions),
+                PointF::new(before.x + delta.x, before.y + delta.y),
+                "moved point",
+            );
+        }
+    }
+}
+
+#[test]
+fn a_group_moves_with_its_members() {
+    let collection = collection(
+        vec![color(1, 100, 50)],
+        vec![group(
+            2,
+            Transform {
+                position: Vec2::new(10.0, 10.0),
+                rotation_deg: 20.0,
+                ..Transform::IDENTITY
+            },
+            vec![item(1, 1, Transform::IDENTITY)],
+        )],
+    );
+    let layout = lay_out(&collection);
+    let group = layout.item(id(2)).unwrap();
+    let after = relaid(group, moved(group, PointF::new(5.0, 7.0)));
+    let before = group.point((1.0, 1.0));
+    assert_close(
+        after.point((1.0, 1.0)),
+        PointF::new(before.x + 5.0, before.y + 7.0),
+        "corner",
+    );
+}
+
+// ---------------------------------------------------------------------
+// Resize
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_resize_keeps_the_opposite_handle_in_place() {
+    for start in variants().into_iter().flat_map(|t| [single(t), grouped(t)]) {
+        for handle in Handle::ALL {
+            let grabbed = start.point(handle.fractions());
+            let pointer = PointF::new(grabbed.x + 23.0, grabbed.y + 17.0);
+            for keep_aspect in [false, true] {
+                let resized = resized(&start, handle, pointer, keep_aspect).unwrap();
+                let after = relaid(&start, resized);
+                let (hx, hy) = handle.fractions();
+                assert_close(
+                    after.point((1.0 - hx, 1.0 - hy)),
+                    start.point((1.0 - hx, 1.0 - hy)),
+                    &format!("{handle:?} of {:?}", start.transform),
+                );
+                assert_eq!(after.transform.scale.x < 0.0, start.transform.scale.x < 0.0);
+                assert_eq!(after.transform.scale.y < 0.0, start.transform.scale.y < 0.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_free_resize_brings_the_handle_to_the_pointer() {
+    let start = single(transform(
+        Alignment::Center,
+        37.0,
+        Vec2::new(-1.0, 1.0),
+        None,
+    ));
+    let handle = Handle::new(Side::End, Side::End).unwrap();
+    let grabbed = start.point(handle.fractions());
+    let pointer = PointF::new(grabbed.x + 40.0, grabbed.y - 10.0);
+    let after = relaid(&start, resized(&start, handle, pointer, false).unwrap());
+    assert_close(after.point(handle.fractions()), pointer, "handle");
+}
+
+#[test]
+fn a_corner_keeps_the_aspect_ratio_unless_freed() {
+    let start = single(Transform::IDENTITY);
+    let handle = Handle::new(Side::End, Side::End).unwrap();
+    let kept = relaid(
+        &start,
+        resized(&start, handle, PointF::new(300.0, 120.0), true).unwrap(),
+    );
+    assert!(
+        (kept.size.0 / kept.size.1 - 2.0).abs() < 1e-6,
+        "{:?}",
+        kept.size
+    );
+    let free = relaid(
+        &start,
+        resized(&start, handle, PointF::new(300.0, 120.0), false).unwrap(),
+    );
+    assert!((free.size.0 - 300.0).abs() < 1e-3 && (free.size.1 - 120.0).abs() < 1e-3);
+}
+
+#[test]
+fn an_edge_changes_one_side() {
+    let start = single(Transform::IDENTITY);
+    let right = Handle::new(Side::End, Side::Middle).unwrap();
+    let after = relaid(
+        &start,
+        resized(&start, right, PointF::new(250.0, 400.0), true).unwrap(),
+    );
+    assert!((after.size.0 - 250.0).abs() < 1e-3);
+    assert!((after.size.1 - 100.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_resize_never_flips_or_vanishes() {
+    let start = single(Transform::IDENTITY);
+    for handle in Handle::ALL {
+        let far = start.point((1.0 - handle.fractions().0, 1.0 - handle.fractions().1));
+        let past = PointF::new(far.x * 3.0 - 400.0, far.y * 3.0 - 400.0);
+        for keep_aspect in [false, true] {
+            let after = relaid(&start, resized(&start, handle, past, keep_aspect).unwrap());
+            assert!(after.size.0 >= MIN_SIDE - 1e-6 && after.size.1 >= MIN_SIDE - 1e-6);
+            assert!(after.transform.scale.x > 0.0 && after.transform.scale.y > 0.0);
+        }
+    }
+}
+
+#[test]
+fn a_bounded_resize_changes_the_bounds_not_the_scale() {
+    let start = single(Transform {
+        scale: Vec2::new(-1.0, 1.0),
+        bounds: Some(Bounds {
+            size: Vec2::new(400.0, 300.0),
+            fit: BoundsFit::Contain,
+            align: Alignment::Center,
+        }),
+        ..Transform::IDENTITY
+    });
+    let handle = Handle::new(Side::End, Side::Middle).unwrap();
+    let after = resized(&start, handle, PointF::new(600.0, 10.0), false).unwrap();
+    assert_eq!(after.scale, Vec2::new(-1.0, 1.0));
+    assert_eq!(after.bounds.unwrap().size, Vec2::new(600.0, 300.0));
+}
+
+#[test]
+fn a_group_has_no_handles() {
+    let collection = collection(
+        vec![color(1, 100, 50)],
+        vec![group(
+            2,
+            Transform::IDENTITY,
+            vec![item(1, 1, Transform::IDENTITY)],
+        )],
+    );
+    let layout = lay_out(&collection);
+    let group = layout.item(id(2)).unwrap();
+    assert_eq!(handle_at(group, PointF::new(0.0, 0.0), 10.0), None);
+    let corner = Handle::new(Side::End, Side::End).unwrap();
+    assert_eq!(resized(group, corner, PointF::new(5.0, 5.0), false), None);
+}
+
+#[test]
+fn the_nearest_handle_within_reach_is_found() {
+    let start = single(Transform::IDENTITY);
+    assert_eq!(
+        handle_at(&start, PointF::new(198.0, 52.0), 6.0),
+        Handle::new(Side::End, Side::Middle)
+    );
+    assert_eq!(handle_at(&start, PointF::new(150.0, 52.0), 6.0), None);
+}
+
+// ---------------------------------------------------------------------
+// Crop
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_crop_keeps_the_remaining_pixels_in_place() {
+    for start in variants().into_iter().flat_map(|t| [single(t), grouped(t)]) {
+        for handle in Handle::ALL.into_iter().filter(|handle| !handle.is_corner()) {
+            let grabbed = start.point(handle.fractions());
+            let inward = start.point((0.5, 0.5));
+            let pointer = PointF::new(
+                grabbed.x + (inward.x - grabbed.x) * 0.3,
+                grabbed.y + (inward.y - grabbed.y) * 0.3,
+            );
+            let Some(cropped) = cropped(&start, handle, pointer) else {
+                panic!("no crop for {handle:?} of {:?}", start.transform);
+            };
+            assert!(cropped.bounds.is_none());
+            assert_ne!(
+                cropped.crop, start.transform.crop,
+                "{handle:?} cropped nothing"
+            );
+            // A source pixel that survives on every side: the centre of
+            // what remains.
+            let crop = cropped.crop;
+            let source = start.content.unwrap().uncropped;
+            let u = f64::from(crop.left) + f64::from(source.width - crop.left - crop.right) / 2.0;
+            let v = f64::from(crop.top) + f64::from(source.height - crop.top - crop.bottom) / 2.0;
+            let before = source_point(&start, &start.transform, u, v);
+            let after = relaid(&start, cropped);
+            assert_close(
+                source_point(&after, &cropped, u, v),
+                before,
+                &format!("{handle:?} of {:?}", start.transform),
+            );
+        }
+    }
+}
+
+#[test]
+fn a_crop_takes_the_edge_under_the_handle() {
+    let start = single(Transform::IDENTITY);
+    let left = Handle::new(Side::Start, Side::Middle).unwrap();
+    let cropped_left = cropped(&start, left, PointF::new(30.4, 50.0)).unwrap();
+    assert_eq!(
+        cropped_left.crop,
+        Crop {
+            left: 30,
+            ..Crop::NONE
+        }
+    );
+    assert_close(
+        relaid(&start, cropped_left).point((0.0, 0.0)),
+        PointF::new(30.0, 0.0),
+        "the left edge follows",
+    );
+    let mirrored = single(Transform {
+        scale: Vec2::new(-1.0, 1.0),
+        ..Transform::IDENTITY
+    });
+    let mirrored = cropped(&mirrored, left, PointF::new(30.0, 50.0)).unwrap();
+    assert_eq!(
+        mirrored.crop,
+        Crop {
+            right: 30,
+            ..Crop::NONE
+        },
+        "a mirror swaps the edges"
+    );
+}
+
+#[test]
+fn a_crop_leaves_at_least_one_pixel_and_can_be_undone_outward() {
+    let start = single(Transform {
+        crop: Crop {
+            left: 20,
+            ..Crop::NONE
+        },
+        ..Transform::IDENTITY
+    });
+    let left = Handle::new(Side::Start, Side::Middle).unwrap();
+    let all = cropped(&start, left, PointF::new(5000.0, 50.0)).unwrap();
+    assert_eq!(all.crop.left, 199);
+    let back = cropped(&start, left, PointF::new(-5000.0, 50.0)).unwrap();
+    assert_eq!(back.crop.left, 0);
+    let corner = Handle::new(Side::Start, Side::Start).unwrap();
+    assert_eq!(cropped(&start, corner, PointF::new(10.0, 10.0)), None);
+}
+
+// ---------------------------------------------------------------------
+// Snapping
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_move_snaps_to_the_canvas_centre_and_draws_its_guide() {
+    let collection = collection(
+        vec![color(1, 200, 100)],
+        vec![item(1, 1, Transform::IDENTITY)],
+    );
+    let layout = lay_out(&collection);
+    let start = layout.item(id(1)).unwrap().clone();
+    let drag = Drag::new(
+        start.clone(),
+        Action::Move,
+        PointF::new(10.0, 10.0),
+        CANVAS,
+        &layout,
+    );
+    // The box's centre, at (100, 50), comes 4 pixels short of 960.
+    let (transform, guides) = drag.to(PointF::new(866.0, 10.0), false, 8.0).unwrap();
+    assert_eq!(transform.position, Vec2::new(860.0, 0.0));
+    assert_eq!(guides, [Guide::Vertical(960.0), Guide::Horizontal(0.0)]);
+    let (far, none) = drag.to(PointF::new(850.0, 300.0), false, 8.0).unwrap();
+    assert_eq!(far.position, Vec2::new(840.0, 290.0));
+    assert_eq!(none, Vec::<Guide>::new());
+}
+
+#[test]
+fn a_move_snaps_to_another_box_but_not_to_itself() {
+    let collection = collection(
+        vec![color(1, 200, 100), color(2, 50, 50)],
+        vec![
+            item(1, 1, Transform::IDENTITY),
+            item(
+                2,
+                2,
+                Transform {
+                    position: Vec2::new(500.0, 500.0),
+                    ..Transform::IDENTITY
+                },
+            ),
+        ],
+    );
+    let layout = lay_out(&collection);
+    let start = layout.item(id(2)).unwrap().clone();
+    let drag = Drag::new(
+        start,
+        Action::Move,
+        PointF::new(510.0, 510.0),
+        CANVAS,
+        &layout,
+    );
+    // Its left edge comes 3 pixels past item 1's right edge, at 200.
+    let (transform, guides) = drag.to(PointF::new(213.0, 610.0), false, 8.0).unwrap();
+    assert_eq!(transform.position.x, 200.0);
+    assert!(guides.contains(&Guide::Vertical(200.0)));
+}
+
+#[test]
+fn a_turned_box_does_not_snap() {
+    let collection = collection(
+        vec![color(1, 200, 100)],
+        vec![item(
+            1,
+            1,
+            Transform {
+                rotation_deg: 37.0,
+                ..Transform::IDENTITY
+            },
+        )],
+    );
+    let layout = lay_out(&collection);
+    let start = layout.item(id(1)).unwrap().clone();
+    assert!(upright(&start).is_none());
+    let drag = Drag::new(start, Action::Move, PointF::default(), CANVAS, &layout);
+    let (transform, guides) = drag.to(PointF::new(3.0, 2.0), false, 8.0).unwrap();
+    assert_eq!(transform.position, Vec2::new(3.0, 2.0));
+    assert_eq!(guides, Vec::<Guide>::new());
+}
+
+#[test]
+fn a_resize_snaps_its_moving_edge() {
+    let collection = collection(
+        vec![color(1, 200, 100)],
+        vec![item(1, 1, Transform::IDENTITY)],
+    );
+    let layout = lay_out(&collection);
+    let start = layout.item(id(1)).unwrap().clone();
+    let right = Handle::new(Side::End, Side::Middle).unwrap();
+    let drag = Drag::new(
+        start.clone(),
+        Action::Resize(right),
+        PointF::new(200.0, 50.0),
+        CANVAS,
+        &layout,
+    );
+    let (transform, guides) = drag.to(PointF::new(955.0, 50.0), false, 8.0).unwrap();
+    let after = relaid(&start, transform);
+    assert!((after.size.0 - 960.0).abs() < 1e-3, "{:?}", after.size);
+    assert_eq!(guides, [Guide::Vertical(960.0)]);
+    // A corner keeping the aspect ratio snaps the nearer edge.
+    let corner = Handle::new(Side::End, Side::End).unwrap();
+    let drag = Drag::new(
+        start.clone(),
+        Action::Resize(corner),
+        PointF::new(200.0, 100.0),
+        CANVAS,
+        &layout,
+    );
+    let (transform, guides) = drag.to(PointF::new(1915.0, 957.5), false, 8.0).unwrap();
+    let after = relaid(&start, transform);
+    assert!((after.size.0 - 1920.0).abs() < 1e-3, "{:?}", after.size);
+    assert!((after.size.0 / after.size.1 - 2.0).abs() < 1e-6);
+    assert_eq!(guides, [Guide::Vertical(1920.0)]);
+}
+
+// ---------------------------------------------------------------------
+// Press and drag
+// ---------------------------------------------------------------------
+
+#[test]
+fn a_press_prefers_a_selected_handle_then_the_item_under_it() {
+    let mut locked = item(
+        2,
+        2,
+        Transform {
+            position: Vec2::new(500.0, 500.0),
+            ..Transform::IDENTITY
+        },
+    );
+    locked.locked = true;
+    let collection = collection(
+        vec![color(1, 200, 100), color(2, 50, 50)],
+        vec![item(1, 1, Transform::IDENTITY), locked],
+    );
+    let layout = lay_out(&collection);
+    let right = Handle::new(Side::End, Side::Middle).unwrap();
+    let corner = Handle::new(Side::End, Side::End).unwrap();
+    let at_edge = PointF::new(201.0, 50.0);
+    assert_eq!(
+        press(&layout, &[id(1)], at_edge, 6.0, false, false),
+        Press::Select {
+            item: id(1),
+            drag: Some(Action::Resize(right))
+        }
+    );
+    assert_eq!(
+        press(&layout, &[id(1)], at_edge, 6.0, false, true),
+        Press::Select {
+            item: id(1),
+            drag: Some(Action::Crop(right))
+        }
+    );
+    assert_eq!(
+        press(
+            &layout,
+            &[id(1)],
+            PointF::new(199.0, 99.0),
+            6.0,
+            false,
+            true
+        ),
+        Press::Select {
+            item: id(1),
+            drag: Some(Action::Resize(corner))
+        },
+        "Alt does not crop from a corner"
+    );
+    assert_eq!(
+        press(&layout, &[], at_edge, 6.0, false, false),
+        Press::Clear,
+        "an unselected item shows no handles"
+    );
+    assert_eq!(
+        press(&layout, &[], PointF::new(20.0, 20.0), 6.0, false, false),
+        Press::Select {
+            item: id(1),
+            drag: Some(Action::Move)
+        }
+    );
+    assert_eq!(
+        press(&layout, &[], PointF::new(520.0, 520.0), 6.0, false, false),
+        Press::Select {
+            item: id(2),
+            drag: None
+        },
+        "a locked item is selected but not dragged"
+    );
+    assert_eq!(
+        press(
+            &layout,
+            &[id(1)],
+            PointF::new(520.0, 520.0),
+            6.0,
+            true,
+            false
+        ),
+        Press::Toggle(id(2))
+    );
+    assert_eq!(
+        press(
+            &layout,
+            &[id(1)],
+            PointF::new(900.0, 900.0),
+            6.0,
+            true,
+            false
+        ),
+        Press::Nothing
+    );
+}
+
+#[test]
+fn grabbing_a_handle_off_centre_does_not_jump() {
+    let collection = collection(
+        vec![color(1, 200, 100)],
+        vec![item(1, 1, Transform::IDENTITY)],
+    );
+    let layout = lay_out(&collection);
+    let start = layout.item(id(1)).unwrap().clone();
+    let right = Handle::new(Side::End, Side::Middle).unwrap();
+    let drag = Drag::new(
+        start.clone(),
+        Action::Resize(right),
+        PointF::new(204.0, 47.0),
+        CANVAS,
+        &layout,
+    );
+    let (transform, _) = drag.to(PointF::new(204.0, 47.0), false, 0.0).unwrap();
+    assert_eq!(relaid(&start, transform).size, start.size);
+}
+
+// ---------------------------------------------------------------------
+// Placing on the canvas
+// ---------------------------------------------------------------------
+
+#[test]
+fn centring_puts_the_box_centre_on_the_canvas_centre() {
+    for start in variants().into_iter().flat_map(|t| [single(t), grouped(t)]) {
+        let after = relaid(&start, centered(&start, CANVAS));
+        assert_close(after.point((0.5, 0.5)), PointF::new(960.0, 540.0), "centre");
+    }
+}
+
+#[test]
+fn filling_covers_the_canvas_even_inside_a_turned_group() {
+    for start in [single(Transform::IDENTITY), grouped(Transform::IDENTITY)] {
+        for fit in [BoundsFit::Contain, BoundsFit::Stretch] {
+            let after = relaid(&start, filled(start.transform, start.parent, CANVAS, fit));
+            assert_close(after.point((0.0, 0.0)), PointF::new(0.0, 0.0), "top-left");
+            assert_close(
+                after.point((1.0, 1.0)),
+                PointF::new(1920.0, 1080.0),
+                "bottom-right",
+            );
+            assert_eq!(after.transform.crop, start.transform.crop);
+            assert_eq!(after.transform.bounds.unwrap().fit, fit);
+        }
+    }
+    // At the root, the same transform the menu has always given.
+    let root = filled(
+        Transform::IDENTITY,
+        Affine2::IDENTITY,
+        CANVAS,
+        BoundsFit::Contain,
+    );
+    assert_eq!(root.position, Vec2::ZERO);
+    assert_eq!(root.rotation_deg, 0.0);
+    // Saved as 0, not -0.
+    assert!(root.rotation_deg.is_sign_positive());
+    assert_eq!(root.bounds.unwrap().size, Vec2::new(1920.0, 1080.0));
+}
+
+#[test]
+fn the_parent_of_a_member_is_its_group() {
+    let group_transform = Transform {
+        position: Vec2::new(300.0, 200.0),
+        rotation_deg: 30.0,
+        ..Transform::IDENTITY
+    };
+    let collection = collection(
+        vec![color(1, 10, 10), color(2, 10, 10)],
+        vec![
+            item(1, 1, Transform::IDENTITY),
+            group(3, group_transform, vec![item(2, 2, Transform::IDENTITY)]),
+        ],
+    );
+    let scene = collection.scene(SceneId::from_raw(SCENE)).unwrap();
+    assert_eq!(parent_of(scene, id(1)), Some(Affine2::IDENTITY));
+    assert_eq!(parent_of(scene, id(3)), Some(Affine2::IDENTITY));
+    assert_eq!(
+        parent_of(scene, id(2)),
+        Some(group_transform.group_matrix())
+    );
+    assert_eq!(parent_of(scene, id(9)), None);
+}

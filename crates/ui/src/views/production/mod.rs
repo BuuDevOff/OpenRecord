@@ -12,6 +12,7 @@
 //! shows changes: no animation, no continuous repaint.
 
 mod actions;
+mod arrange;
 mod channels;
 mod controls;
 #[cfg(debug_assertions)]
@@ -148,11 +149,13 @@ impl ProductionView {
         actions::bind_keys(cx);
         let appearance =
             cx.observe_global::<Appearance>(|view: &mut Self, cx| view.request_redraw(cx));
+        let scenes = cx.new(ScenesRail::new);
+        let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
         Self {
             focus: cx.focus_handle(),
             surfaces: Surfaces::default(),
-            scenes: cx.new(ScenesRail::new),
-            stage: cx.new(PreviewStage::new),
+            scenes,
+            stage,
             channels: ChannelList::default(),
             readout: ResourceReadout::default(),
             gate: SamplerGate::default(),
