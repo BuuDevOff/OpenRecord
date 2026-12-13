@@ -72,11 +72,12 @@ or recovery yet.
     and pixel limits before decoding, folders, and formats outside the
     list (PPM, text); preview stop/start race; the stage's show gate (4)
     and stage (7); source settings lines and Fit to canvas (3).
-  - Live check, Windows 11, release build, scratch config folder; input
-    posted to the app's own window only; window captures kept outside
-    the repository and read by pixel counts. Scene: the primary display
-    (3440×1440) fitted, a 400×300 BMP of four colored quadrants, and a
-    400×300 chroma green patch.
+  - Live check, Windows 11, release builds of this branch (started at
+    `3bf29cc` for the first three items, at `5f9258f` for the rest);
+    scratch config folder; input posted to the app's own window only;
+    window captures kept outside the repository and read by pixel
+    counts. Scene: the primary display (3440×1440) fitted, a 400×300 BMP
+    of four colored quadrants, and a 400×300 chroma green patch.
     - The patch drew as a 128×96 block (the well's scale is 0.32) and
       the four quadrants appeared. The display area held 3,410 distinct
       colors, and a 22×16 copy of the patch showed the capture holding
@@ -90,15 +91,24 @@ or recovery yet.
     - Settings tab and back: 61 → 50 → 62 threads (capture closed, then
       opened again), and the display drew again (3,929 colors with the
       picture hidden).
-    - Cost (`docs/benchmarks.md`): release, display live, 37.3 % of one
-      core and 125 MiB working set; display hidden, 1.6 % and 75 MiB.
-      The CPU renderer draws a fitted 3440×1440 display in 5.1 ms at
-      640×360 and 41.4 ms at 1920×1080.
+    - Hide cursor saved `cursor: false`, and the log shows the capture
+      reopened. "Choose image…" opened the system file dialog; closing
+      it changed nothing, and choosing a 300×300 magenta PNG in it saved
+      the file and drew it (95×96 at scale 0.32).
+    - Cost (`docs/benchmarks.md`), release `5f9258f`, three runs each:
+      display live, 35.3, 27.7 and 38.0 % of one core, 120–144 MiB
+      working set; display hidden, 19.1 (first launch after the build),
+      1.1 and 0.9 %, 69–77 MiB. The CPU renderer draws a fitted
+      3440×1440 display in 5.1 ms at 640×360 and 41.4 ms at 1920×1080.
+    - Twice the window got clicks the scripts did not send: a menu was
+      open during one cost run (marked in `docs/benchmarks.md`), and two
+      items were hidden during the dialog check (shown again before the
+      picture was checked). Two posted right-clicks on the display row
+      did not open its menu; after a left click on the row, one did.
+      Not investigated.
 - Not done:
   - Linux and macOS were not run locally; CI builds and tests them.
     Display capture there is not wired.
-  - "Choose image…" (the system file dialog) was not driven; the image
-    came from the seeded scene file.
   - Window, video device and text sources are not drawn, the Mobile
     canvas stays empty, and there are no transform handles.
   - The preview is composed on the CPU, which cannot hold 30 frames a

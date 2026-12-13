@@ -73,24 +73,28 @@ Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
 processors), NVIDIA RTX 3090 Ti. The app ran with a scratch config
 folder holding one scene: the primary display (3440×1440, 99 Hz) fitted
 to the canvas, a 400×300 BMP and a 400×300 color patch. The window was
-1456×939 at 100 % scale, so the PC canvas well was 614×345 logical
-pixels. Process CPU comes from
-`TotalProcessorTime` over 20 s, after 8 s of warm-up; memory is the
-working set and private bytes at the end. The app was on the display it
-captured, so the preview kept changing. One run each, not repeated.
+1456×939 at 100 % scale, so the PC canvas well was 614×345 pixels.
+Process CPU comes from `TotalProcessorTime` over 20 s, after 8 s of
+warm-up; memory is the working set and private bytes at the end of each
+run. The app was on the display it captured, so the preview kept
+changing.
 
-| Build | What was shown | Process CPU | Working set / private bytes |
-|-------|----------------|-------------|-----------------------------|
-| release | the scene, display live | 37.3 % of one core (2.3 % of the machine) | 125 / 148 MiB |
-| release | the scene with the display item hidden (drawn once) | 1.6 % of one core | 75 / 87 MiB |
-| debug (compositor and image decoders optimized) | the scene, display live | 50.0 % of one core | 183 / 184 MiB |
-| debug | the Settings tab, no preview (window 1550×830) | 57.2 % of one core | 157 / 172 MiB |
+| Build | What was shown | Process CPU, % of one core, per run | Working set / private bytes |
+|-------|----------------|-------------------------------------|-----------------------------|
+| release `5f9258f` | the scene, display live | 35.3, 27.7 (a), 38.0 | 120–144 / 144–166 MiB |
+| release `5f9258f` | the scene with the display item hidden (drawn once) | 19.1 (b), 1.1, 0.9 | 69–77 / 86–89 MiB |
+| debug `3bf29cc` (compositor and image decoders optimized) | the scene, display live | 50.0 | 183 / 184 MiB |
+| debug `3bf29cc` | the Settings tab, no preview (window 1550×830) | 57.2 | 157 / 172 MiB |
+
+(a) A menu was open in the window during this run; the script did not
+open it. (b) The first launch after the build.
 
 The debug app costs about half a core with or without the preview, so
-its figures say nothing about the preview. The release pair does: a live
-3440×1440 display costs about 36 % of one core. Most of it is the read
-back of every captured frame (5.5 ms per 3440×1440 frame, see above) and
-the composition. The CPU renderer draws the fitted display in 5.1 ms at
+its figures say nothing about the preview. The release runs do: a live
+3440×1440 display costs about a third of one core (2.2 % of the
+machine). It was not profiled; the likely costs are the read back of
+every captured frame (5.5 ms per 3440×1440 frame, see above) and the
+composition. The CPU renderer draws the fitted display in 5.1 ms at
 640×360, 22.1 ms at 1280×720 and 41.4 ms at 1920×1080 (release,
 `cargo test --release -p openrecord-compositor --lib -- --ignored --nocapture render_time`).
 A preview larger than about 1280×720 therefore cannot keep 30 frames a
