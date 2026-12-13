@@ -177,30 +177,46 @@ fn relaid(placed: &Placed, transform: Transform) -> Placed {
 // ---------------------------------------------------------------------
 
 #[test]
-fn an_unbounded_box_is_the_drawn_content() {
-    for transform in variants().into_iter().filter(|t| t.bounds.is_none()) {
-        let collection = collection(vec![color(1, 200, 100)], vec![item(1, 1, transform)]);
-        let placed = lay_out(&collection).item(id(1)).unwrap().clone();
-        let list = render_list(&collection, SceneId::from_raw(SCENE), CANVAS, &no_sizes).unwrap();
-        let layer = &list.layers[0];
-        let (width, height) = (
-            f64::from(layer.content_size.width),
-            f64::from(layer.content_size.height),
-        );
-        let drawn = [(0.0, 0.0), (width, 0.0), (width, height), (0.0, height)]
-            .map(|(x, y)| layer.transform.apply(PointF::new(x, y)));
-        for corner in placed.corners() {
-            assert!(
-                drawn.iter().any(|point| close(*point, corner)),
-                "{transform:?}: corner {corner:?} not drawn"
+fn every_box_is_the_drawn_content() {
+    let group_transform = Transform {
+        position: Vec2::new(300.0, 200.0),
+        rotation_deg: 30.0,
+        scale: Vec2::new(1.5, 1.5),
+        ..Transform::IDENTITY
+    };
+    for transform in variants() {
+        for in_group in [false, true] {
+            let member = item(1, 1, transform);
+            let items = if in_group {
+                vec![group(2, group_transform, vec![member])]
+            } else {
+                vec![member]
+            };
+            let collection = collection(vec![color(1, 200, 100)], items);
+            let placed = lay_out(&collection).item(id(1)).unwrap().clone();
+            let list =
+                render_list(&collection, SceneId::from_raw(SCENE), CANVAS, &no_sizes).unwrap();
+            let layer = &list.layers[0];
+            let (width, height) = (
+                f64::from(layer.content_size.width),
+                f64::from(layer.content_size.height),
             );
+            let drawn = [(0.0, 0.0), (width, 0.0), (width, height), (0.0, height)]
+                .map(|(x, y)| layer.transform.apply(PointF::new(x, y)));
+            for corner in placed.corners() {
+                assert!(
+                    drawn.iter().any(|point| close(*point, corner)),
+                    "{transform:?} (in a group: {in_group}): corner {corner:?} not drawn"
+                );
+            }
         }
     }
 }
 
 #[test]
-fn a_bounded_box_is_its_bounds_around_the_anchor() {
-    let placed = single(Transform {
+fn a_bounded_box_hugs_the_fitted_content() {
+    // 200 × 100 contained in 400 × 300 bounds centred on (100, 50).
+    let contained = single(Transform {
         position: Vec2::new(100.0, 50.0),
         alignment: Alignment::Center,
         bounds: Some(Bounds {
@@ -210,13 +226,40 @@ fn a_bounded_box_is_its_bounds_around_the_anchor() {
         }),
         ..Transform::IDENTITY
     });
-    assert_eq!(placed.size, (400.0, 300.0));
+    assert_eq!(contained.size, (400.0, 200.0));
     assert_close(
-        placed.point((0.0, 0.0)),
-        PointF::new(-100.0, -100.0),
+        contained.point((0.0, 0.0)),
+        PointF::new(-100.0, -50.0),
         "top-left",
     );
-    assert_close(placed.point((0.5, 0.5)), PointF::new(100.0, 50.0), "centre");
+    assert_close(
+        contained.point((0.5, 0.5)),
+        PointF::new(100.0, 50.0),
+        "centre",
+    );
+    // Covering 100 × 100 bounds from their top-left, it overflows them.
+    let covering = single(Transform {
+        bounds: Some(Bounds {
+            size: Vec2::new(100.0, 100.0),
+            fit: BoundsFit::Cover,
+            align: Alignment::TopLeft,
+        }),
+        ..Transform::IDENTITY
+    });
+    assert_eq!(covering.size, (200.0, 100.0));
+    assert_close(
+        covering.point((1.0, 1.0)),
+        PointF::new(200.0, 100.0),
+        "bottom-right",
+    );
+    // A press hits the picture, not the empty part of the bounds.
+    let collection = collection(
+        vec![color(1, 200, 100)],
+        vec![item(1, 1, contained.transform)],
+    );
+    let layout = lay_out(&collection);
+    assert_eq!(layout.hit(PointF::new(100.0, -75.0)), None);
+    assert_eq!(layout.hit(PointF::new(100.0, -40.0)), Some(&[id(1)][..]));
 }
 
 #[test]
@@ -462,7 +505,8 @@ fn a_resize_never_flips_or_vanishes() {
 }
 
 #[test]
-fn a_bounded_resize_changes_the_bounds_not_the_scale() {
+fn a_bounded_resize_makes_the_new_box_the_bounds() {
+    // 200 × 100 contained in 400 × 300: drawn 400 × 200, from y = 50.
     let start = single(Transform {
         scale: Vec2::new(-1.0, 1.0),
         bounds: Some(Bounds {
@@ -472,10 +516,40 @@ fn a_bounded_resize_changes_the_bounds_not_the_scale() {
         }),
         ..Transform::IDENTITY
     });
-    let handle = Handle::new(Side::End, Side::Middle).unwrap();
-    let after = resized(&start, handle, PointF::new(600.0, 10.0), false).unwrap();
-    assert_eq!(after.scale, Vec2::new(-1.0, 1.0));
-    assert_eq!(after.bounds.unwrap().size, Vec2::new(600.0, 300.0));
+    // A corner that keeps the aspect ratio keeps the fit.
+    let corner = Handle::new(Side::End, Side::End).unwrap();
+    let kept = resized(&start, corner, PointF::new(600.0, 300.0), true).unwrap();
+    let bounds = kept.bounds.unwrap();
+    assert_eq!(
+        (bounds.fit, kept.scale),
+        (BoundsFit::Contain, Vec2::new(-1.0, 1.0))
+    );
+    let after = relaid(&start, kept);
+    assert!(
+        (after.size.0 / after.size.1 - 2.0).abs() < 1e-6,
+        "{after:?}"
+    );
+    assert!((f64::from(bounds.size.x) - after.size.0).abs() < EPSILON);
+    assert!((f64::from(bounds.size.y) - after.size.1).abs() < EPSILON);
+    assert_close(
+        after.point((0.0, 0.0)),
+        PointF::new(0.0, 50.0),
+        "fixed corner",
+    );
+    // An edge changes the aspect ratio: the content is stretched.
+    let edge = Handle::new(Side::End, Side::Middle).unwrap();
+    let stretched = resized(&start, edge, PointF::new(600.0, 10.0), false).unwrap();
+    let bounds = stretched.bounds.unwrap();
+    assert_eq!(stretched.scale, Vec2::new(-1.0, 1.0));
+    assert_eq!(bounds.size, Vec2::new(600.0, 200.0));
+    assert_eq!(bounds.fit, BoundsFit::Stretch);
+    let after = relaid(&start, stretched);
+    assert_close(after.point((1.0, 0.5)), PointF::new(600.0, 150.0), "handle");
+    assert_close(
+        after.point((0.0, 0.5)),
+        PointF::new(0.0, 150.0),
+        "fixed edge",
+    );
 }
 
 #[test]
@@ -840,14 +914,20 @@ fn centring_puts_the_box_centre_on_the_canvas_centre() {
 }
 
 #[test]
-fn filling_covers_the_canvas_even_inside_a_turned_group() {
+fn filling_fits_the_canvas_even_inside_a_turned_group() {
     for start in [single(Transform::IDENTITY), grouped(Transform::IDENTITY)] {
         for fit in [BoundsFit::Contain, BoundsFit::Stretch] {
             let after = relaid(&start, filled(start.transform, start.parent, CANVAS, fit));
-            assert_close(after.point((0.0, 0.0)), PointF::new(0.0, 0.0), "top-left");
+            // The 2:1 content fits the canvas's width, centred; stretched,
+            // it covers the canvas.
+            let (top, bottom) = match fit {
+                BoundsFit::Contain => (60.0, 1020.0),
+                _ => (0.0, 1080.0),
+            };
+            assert_close(after.point((0.0, 0.0)), PointF::new(0.0, top), "top-left");
             assert_close(
                 after.point((1.0, 1.0)),
-                PointF::new(1920.0, 1080.0),
+                PointF::new(1920.0, bottom),
                 "bottom-right",
             );
             assert_eq!(after.transform.crop, start.transform.crop);
