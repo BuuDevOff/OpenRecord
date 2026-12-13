@@ -47,9 +47,9 @@ pub fn run(services: UiServices) {
             ..Default::default()
         };
 
-        cx.open_window(options, move |_, cx| {
+        cx.open_window(options, move |window, cx| {
             cx.new(move |cx| {
-                let mut shell = Shell::new(settings, cx);
+                let mut shell = Shell::new(settings, window, cx);
                 if let Some(error) = load_error {
                     shell.report_preferences_error(format!(
                         "Could not read the saved appearance, so defaults are used: {error}."

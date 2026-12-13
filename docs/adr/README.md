@@ -38,6 +38,7 @@ supersede an earlier one; we never edit history.
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
 | [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
+| [0032](0032-keeping-the-blur-through-maximize-and-restore.md) | Keeping the blur through maximize and restore | proposed |
 | [0060](0060-graphics-backend-per-platform.md) | Graphics backend per platform | proposed |
 | [0061](0061-media-pipeline-canvases-scene-compositor-and-output-fan-out.md) | Media pipeline: canvases, scene compositor and output fan-out | proposed |
 | [0062](0062-hardware-encoder-backends-selection-probing-and-loading.md) | Hardware encoder backends: selection, probing and loading | proposed |

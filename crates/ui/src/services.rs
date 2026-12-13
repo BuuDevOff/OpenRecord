@@ -20,6 +20,7 @@ use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
+use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
 use openrecord_application::services::scene::SceneService;
 
 /// Where a port keeps what it is given, as the composition root wired it.
@@ -110,6 +111,9 @@ pub struct UiServices {
     /// repair and removal block, so the views call them on the background
     /// executor.
     pub recovery: Arc<dyn StartupRecovery>,
+    /// Whether the compositor animates the window's size changes, off while
+    /// its backdrop is blurred (ADR-0032).
+    pub window_backdrop: Arc<dyn WindowBackdrop>,
 }
 
 impl UiServices {
@@ -139,6 +143,7 @@ impl UiServices {
             recovery: Arc::new(UnavailableStartupRecovery::new(
                 "Recovery is not available in this build.",
             )),
+            window_backdrop: Arc::new(ToolkitBackdrop),
         }
     }
 }

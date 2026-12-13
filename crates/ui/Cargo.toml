@@ -22,6 +22,12 @@ unicode-segmentation = "1.10"
 # itself depends on the same version.
 image.workspace = true
 
+# The window's operating-system handle, for the compositor settings of its
+# backdrop (ADR-0032): GPUI's `Window` implements `HasWindowHandle` but does
+# not re-export the crate. Already in the lock file through GPUI (MIT OR
+# Apache-2.0 OR Zlib); same requirement as GPUI's.
+raw-window-handle = "0.6"
+
 # GPUI 0.3.0 crates.io pin (see ADR-0004).
 # Default features disabled so platform-specific features are selected
 # below per target. Keep in step with ADR-0004 whenever bumping.

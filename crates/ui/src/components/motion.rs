@@ -1,8 +1,8 @@
 //! Motion: short transitions that show what changed (owner request,
-//! 2026-12-13). Each one plays once, when its element first appears or
-//! its key changes, and none loops, so an idle window draws nothing. GPUI
-//! draws the end state straight away when the system asks for reduced
-//! motion.
+//! 2026-12-13). Each one plays once, when its element first appears, its
+//! key changes or the window changes size mode, and none loops, so an idle
+//! window draws nothing. GPUI, and [`ResizeSettle`] likewise, draws the end
+//! state straight away when the system asks for reduced motion.
 
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
@@ -46,6 +46,64 @@ pub fn arrive(element: impl IntoElement, key: impl Into<ElementId>) -> impl Into
         .with_animation(key, entrance(ARRIVE), |wrapper, at| {
             wrapper.opacity(at).left(px(-(1.0 - at) * SLIDE))
         })
+}
+
+/// The window settling into a new size: a maximize, a restore, full screen.
+pub const SETTLE: Duration = Duration::from_millis(240);
+/// The share of the window the content starts from as it settles.
+const SETTLE_FROM_SCALE: f32 = 0.96;
+/// The opacity the content starts from as it settles.
+const SETTLE_FROM_OPACITY: f32 = 0.7;
+
+/// The content's scale and opacity `elapsed` into settling into a new
+/// window size; `None` once settled.
+pub fn settle_look(elapsed: Duration) -> Option<(f32, f32)> {
+    if elapsed >= SETTLE {
+        return None;
+    }
+    let at = ease_out_quint()(elapsed.as_secs_f32() / SETTLE.as_secs_f32());
+    Some((
+        SETTLE_FROM_SCALE + (1.0 - SETTLE_FROM_SCALE) * at,
+        SETTLE_FROM_OPACITY + (1.0 - SETTLE_FROM_OPACITY) * at,
+    ))
+}
+
+/// The window content settling, scaled up into place, each time the window
+/// is maximized, restored, or enters or leaves full screen, whether by its
+/// button or by a double-click on the title bar. The app draws it where the
+/// compositor does not animate the change itself: on Windows that animation
+/// is off while the backdrop is blurred, as the compositor drops the blur
+/// while it animates (ADR-0032).
+/// GPUI has no scale transform for a tree of elements, so the content is
+/// inset by the share it lacks; the tree stays the same, so no element state
+/// is lost.
+#[derive(Debug, Default)]
+pub struct ResizeSettle {
+    /// Whether the window was maximized or full screen when last drawn.
+    large: Option<bool>,
+    /// When the window last changed between those.
+    since: Option<Instant>,
+}
+
+impl ResizeSettle {
+    /// Note whether the window is `large` (maximized or full screen), drawn
+    /// at `now`, and return the content's scale and opacity while it
+    /// settles; `None` when settled. The first call only notes the window's
+    /// state, and a change made while `hold` is set does not settle: under
+    /// reduced motion, or while the compositor animates the change itself.
+    pub fn note(&mut self, large: bool, now: Instant, hold: bool) -> Option<(f32, f32)> {
+        if self.large.is_some_and(|was| was != large) && !hold {
+            self.since = Some(now);
+        }
+        self.large = Some(large);
+        let look = self
+            .since
+            .and_then(|since| settle_look(now.saturating_duration_since(since)));
+        if look.is_none() {
+            self.since = None;
+        }
+        look
+    }
 }
 
 /// The rows of a list as last drawn, to tell which ones are new.
@@ -97,6 +155,46 @@ mod tests {
 
     fn set(keys: &[u64]) -> HashSet<u64> {
         keys.iter().copied().collect()
+    }
+
+    #[test]
+    fn the_content_settles_from_smaller_and_fainter_to_full() {
+        assert_eq!(
+            settle_look(Duration::ZERO),
+            Some((SETTLE_FROM_SCALE, SETTLE_FROM_OPACITY))
+        );
+        let mut last = (0.0, 0.0);
+        for step in 0..12 {
+            let (scale, opacity) = settle_look(SETTLE / 12 * step).expect("still settling");
+            assert!(scale >= last.0 && opacity >= last.1, "step {step}");
+            assert!(scale <= 1.0 && opacity <= 1.0, "step {step}");
+            last = (scale, opacity);
+        }
+        assert_eq!(settle_look(SETTLE), None);
+    }
+
+    #[test]
+    fn the_window_settles_when_its_size_mode_changes() {
+        let mut settle = ResizeSettle::default();
+        let start = Instant::now();
+        // The first frame only notes the window's state.
+        assert_eq!(settle.note(false, start, false), None);
+        assert_eq!(settle.note(false, start, false), None);
+        // Maximized: the content settles, then stays settled.
+        assert!(settle.note(true, start, false).is_some());
+        assert!(settle.note(true, start + SETTLE / 2, false).is_some());
+        assert_eq!(settle.note(true, start + SETTLE, false), None);
+        assert_eq!(settle.note(true, start + SETTLE * 2, false), None);
+        // Restored: it settles again.
+        assert!(settle.note(false, start + SETTLE * 3, false).is_some());
+    }
+
+    #[test]
+    fn nothing_settles_while_held() {
+        let mut settle = ResizeSettle::default();
+        let start = Instant::now();
+        settle.note(false, start, true);
+        assert_eq!(settle.note(true, start, true), None);
     }
 
     #[test]

@@ -4013,6 +4013,7 @@ dependencies = [
  "image",
  "openrecord-application",
  "openrecord-domain",
+ "raw-window-handle",
  "unicode-segmentation",
 ]
 

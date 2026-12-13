@@ -17,9 +17,11 @@ tracing.workspace = true
 [target.'cfg(windows)'.dependencies]
 # Official Microsoft bindings (MIT OR Apache-2.0), already used by
 # openrecord-capture. Process and system CPU and memory, PDH GPU engine
-# counters and DXGI video memory for the resource monitor (ADR-0015).
+# counters and DXGI video memory for the resource monitor (ADR-0015); the
+# DWM transitions of the window, off while its backdrop is blurred (ADR-0032).
 windows = { version = "0.101", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_System_Performance",
     "Win32_System_ProcessStatus",

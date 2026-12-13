@@ -95,7 +95,18 @@ pub fn title_bar(
                 .child(brand),
         )
         .child(drag_area("title-space").flex_1().h_full())
-        .child(div().flex_none().h_full().flex().items_end().child(tabs));
+        // The tabs sit at the foot of the bar: the space above and between
+        // them moves the window, and a double-click there maximizes it, as
+        // on the rest of the bar. Each tab occludes it, so a click on a tab
+        // only picks the tab.
+        .child(
+            drag_area("title-tabs")
+                .flex_none()
+                .h_full()
+                .flex()
+                .items_end()
+                .child(tabs),
+        );
     if draws_buttons() {
         bar = bar
             .child(drag_area("title-gap").w(px(spacing::M)).h_full())

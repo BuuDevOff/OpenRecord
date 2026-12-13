@@ -3,7 +3,7 @@
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, App, BoxShadow, Context, Div, Entity, Hsla, Image, ImageFormat, Render,
@@ -15,6 +15,7 @@ use super::recovery::RecoveryView;
 use super::settings::SettingsCategory;
 use super::title_bar::title_bar;
 use super::{marketplace, ProductionView, SettingsView};
+use crate::backdrop;
 use crate::components::{motion, tab_bar, OnChange};
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -78,6 +79,11 @@ pub struct Shell {
     save_task: Option<Task<()>>,
     /// Why the settings could not be read or saved, for the Appearance page.
     preferences_error: Option<String>,
+    /// Whether the compositor animates the window's size changes, as it
+    /// last took it (ADR-0032).
+    resize_animation: Option<bool>,
+    /// The content settling after a maximize or a restore.
+    settle: motion::ResizeSettle,
 }
 
 impl fmt::Debug for Shell {
@@ -90,9 +96,15 @@ impl fmt::Debug for Shell {
 }
 
 impl Shell {
-    /// A shell showing the Production tab with `settings`.
-    pub fn new(settings: ThemeSettings, cx: &mut Context<'_, Self>) -> Self {
+    /// A shell showing the Production tab with `settings`, in `window`.
+    pub fn new(settings: ThemeSettings, window: &mut Window, cx: &mut Context<'_, Self>) -> Self {
         cx.set_global(Appearance { settings });
+        let resize_animation = backdrop::sync(
+            backdrop::native_window(window),
+            &*backdrop::port(cx),
+            None,
+            backdrop::animate_resizes(settings),
+        );
         let production = cx.new(ProductionView::new);
         cx.subscribe(&production, |shell, _, event, cx| match event {
             ProductionEvent::OpenDestinationSettings => {
@@ -136,6 +148,8 @@ impl Shell {
             saved_edits: 0,
             save_task: None,
             preferences_error: None,
+            resize_animation,
+            settle: motion::ResizeSettle::default(),
         }
     }
 
@@ -248,6 +262,12 @@ impl Shell {
             }
             window.set_background_appearance(after);
         }
+        self.resize_animation = backdrop::sync(
+            backdrop::native_window(window),
+            &*backdrop::port(cx),
+            self.resize_animation,
+            backdrop::animate_resizes(self.settings),
+        );
         cx.notify();
     }
 
@@ -284,8 +304,19 @@ impl Render for Shell {
         };
         let tabs = tab_bar(&labels, self.tab.index(), &palette, &on_tab);
 
+        let large = window.is_maximized() || window.is_fullscreen();
+        // Nothing settles where the compositor animates the change itself:
+        // on Windows while the backdrop is opaque or clear.
+        let hold = cx.reduce_motion() || self.resize_animation == Some(true);
+        let settle = self.settle.note(large, Instant::now(), hold);
+        if settle.is_some() {
+            window.request_animation_frame();
+        }
+        let (scale, opacity) = settle.unwrap_or((1.0, 1.0));
+        let viewport = window.viewport_size();
+
         let [violet, indigo] = palette.lights;
-        div()
+        let surface = div()
             .relative()
             .overflow_hidden()
             .size_full()
@@ -332,7 +363,20 @@ impl Render for Shell {
                             .child(content),
                         ("tab-content", self.tab.index()),
                     )),
-            )
+            );
+        // The surface settles, scaled up into place, after a maximize or a
+        // restore. The wrapper stays when settled, so the tree never changes.
+        // Around a blurred surface the margin is the bare glass; around an
+        // opaque one it takes the window's colour, as the system would
+        // otherwise show the desktop through pixels the app does not paint.
+        let margin = (self.settings.background_appearance() == WindowBackgroundAppearance::Opaque)
+            .then_some(palette.window);
+        div()
+            .size_full()
+            .when_some(margin, Styled::bg)
+            .px(viewport.width * ((1.0 - scale) / 2.0))
+            .py(viewport.height * ((1.0 - scale) / 2.0))
+            .child(surface.opacity(opacity))
     }
 }
 /// A soft coloured light: the blurred shadow of an ellipse that draws
