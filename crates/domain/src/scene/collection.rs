@@ -1,0 +1,414 @@
+//! The scene collection and its atomic mutators (ADR-0026).
+
+use std::sync::Arc;
+
+use crate::ids::{SceneId, SceneItemId, SourceId};
+use crate::source::{Source, SourceKind};
+
+use super::check::{self, SceneError};
+use super::item::{ItemContent, Scene, SceneItem};
+use super::transform::Transform;
+
+/// Shared source definitions and ordered scenes: everything a user
+/// arranged for one show.
+///
+/// The fields are private: [`SceneCollection::from_parts`] and every
+/// mutator check the invariants of [`super::check`] before anything is
+/// written, so a value of this type is always valid and a refused change
+/// leaves it as it was. Mutators return what they replaced, which is
+/// what an undo needs.
+///
+/// Scenes are shared through [`Arc`], so a clone costs one pointer per
+/// scene and a change copies only the scene it touches.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneCollection {
+    name: String,
+    sources: Vec<Source>,
+    scenes: Vec<Arc<Scene>>,
+}
+
+/// One place where a scene or a source is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Placement {
+    /// The scene holding the item.
+    pub scene: SceneId,
+    /// The item.
+    pub item: SceneItemId,
+}
+
+impl SceneCollection {
+    /// An empty collection named `name` (trimmed and checked).
+    pub fn empty(name: &str) -> Result<Self, SceneError> {
+        let name = check::normalize_name(name).map_err(SceneError::InvalidName)?;
+        Self::from_parts(name, Vec::new(), Vec::new())
+    }
+
+    /// A collection from its parts, if they satisfy every invariant.
+    pub fn from_parts(
+        name: String,
+        sources: Vec<Source>,
+        scenes: Vec<Scene>,
+    ) -> Result<Self, SceneError> {
+        let scenes: Vec<Arc<Scene>> = scenes.into_iter().map(Arc::new).collect();
+        let collection = Self {
+            name,
+            sources,
+            scenes,
+        };
+        collection.check()?;
+        Ok(collection)
+    }
+
+    /// The parts of the collection.
+    #[must_use]
+    pub fn into_parts(self) -> (String, Vec<Source>, Vec<Scene>) {
+        let scenes = self.scenes.into_iter().map(Arc::unwrap_or_clone).collect();
+        (self.name, self.sources, scenes)
+    }
+
+    fn check(&self) -> Result<(), SceneError> {
+        let scenes: Vec<&Scene> = self.scenes.iter().map(AsRef::as_ref).collect();
+        check::collection(&self.name, &self.sources, &scenes)
+    }
+
+    /// Apply `change` to a copy, check the copy, and keep it only if it is
+    /// valid.
+    fn commit<T>(
+        &mut self,
+        change: impl FnOnce(&mut Self) -> Result<T, SceneError>,
+    ) -> Result<T, SceneError> {
+        let mut candidate = self.clone();
+        let output = change(&mut candidate)?;
+        candidate.check()?;
+        *self = candidate;
+        Ok(output)
+    }
+
+    /// Name of the collection.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Every source, in the order they were added.
+    #[must_use]
+    pub fn sources(&self) -> &[Source] {
+        &self.sources
+    }
+
+    /// Every scene, in the order the user arranged them.
+    #[must_use]
+    pub fn scenes(&self) -> &[Arc<Scene>] {
+        &self.scenes
+    }
+
+    /// The scene `id`.
+    #[must_use]
+    pub fn scene(&self, id: SceneId) -> Option<&Scene> {
+        self.scenes
+            .iter()
+            .find(|scene| scene.id == id)
+            .map(AsRef::as_ref)
+    }
+
+    /// Position of the scene `id`.
+    #[must_use]
+    pub fn scene_index(&self, id: SceneId) -> Option<usize> {
+        self.scenes.iter().position(|scene| scene.id == id)
+    }
+
+    /// The source `id`.
+    #[must_use]
+    pub fn source(&self, id: SourceId) -> Option<&Source> {
+        self.sources.iter().find(|source| source.id == id)
+    }
+
+    /// Position of the source `id`.
+    #[must_use]
+    pub fn source_index(&self, id: SourceId) -> Option<usize> {
+        self.sources.iter().position(|source| source.id == id)
+    }
+
+    /// The item `item` of the scene `scene`.
+    #[must_use]
+    pub fn item(&self, scene: SceneId, item: SceneItemId) -> Option<&SceneItem> {
+        self.scene(scene)?.item(item)
+    }
+
+    /// Number of items in every scene, members of groups included.
+    #[must_use]
+    pub fn item_count(&self) -> usize {
+        self.scenes.iter().map(|scene| scene.item_count()).sum()
+    }
+
+    /// Largest identifier in use, or 0 when the collection is empty.
+    #[must_use]
+    pub fn max_id(&self) -> u64 {
+        let sources = self.sources.iter().map(|source| source.id.get());
+        let scenes = self.scenes.iter().flat_map(|scene| {
+            std::iter::once(scene.id.get()).chain(scene.walk().map(|item| item.id.get()))
+        });
+        sources.chain(scenes).max().unwrap_or(0)
+    }
+
+    /// Every item that places the scene `id`, in collection order.
+    #[must_use]
+    pub fn references_to_scene(&self, id: SceneId) -> Vec<Placement> {
+        self.placements(|content| matches!(content, ItemContent::Scene(nested) if *nested == id))
+    }
+
+    /// Every item that places the source `id`, in collection order.
+    #[must_use]
+    pub fn references_to_source(&self, id: SourceId) -> Vec<Placement> {
+        self.placements(|content| matches!(content, ItemContent::Source(source) if *source == id))
+    }
+
+    /// Whether any item places the source `id`.
+    #[must_use]
+    pub fn is_source_placed(&self, id: SourceId) -> bool {
+        self.scenes
+            .iter()
+            .any(|scene| scene.placed_sources().any(|placed| placed == id))
+    }
+
+    fn placements(&self, matches: impl Fn(&ItemContent) -> bool) -> Vec<Placement> {
+        self.scenes
+            .iter()
+            .flat_map(|scene| {
+                scene
+                    .walk()
+                    .filter(|item| matches(&item.content))
+                    .map(|item| Placement {
+                        scene: scene.id,
+                        item: item.id,
+                    })
+            })
+            .collect()
+    }
+
+    /// Whether `host` may place `nested`: both exist, and the result has
+    /// no cycle and no nesting deeper than the limit.
+    pub fn can_nest(&self, host: SceneId, nested: SceneId) -> Result<(), SceneError> {
+        if self.scene_index(host).is_none() {
+            return Err(SceneError::UnknownScene(host));
+        }
+        if self.scene_index(nested).is_none() {
+            return Err(SceneError::UnknownScene(nested));
+        }
+        if host == nested {
+            return Err(SceneError::Cycle);
+        }
+        let scenes: Vec<&Scene> = self.scenes.iter().map(AsRef::as_ref).collect();
+        check::nesting(&scenes, Some((host, nested)))
+    }
+
+    /// Whether a scene other than `except` is named `name` exactly.
+    #[must_use]
+    pub fn scene_name_taken(&self, name: &str, except: Option<SceneId>) -> bool {
+        self.scenes
+            .iter()
+            .any(|scene| Some(scene.id) != except && scene.name == name)
+    }
+
+    /// Rename the collection; returns the previous name.
+    pub fn rename(&mut self, name: &str) -> Result<String, SceneError> {
+        let name = check::normalize_name(name).map_err(SceneError::InvalidName)?;
+        Ok(std::mem::replace(&mut self.name, name))
+    }
+
+    /// Insert `scene` at `index`.
+    pub fn insert_scene(&mut self, index: usize, scene: Scene) -> Result<(), SceneError> {
+        if index > self.scenes.len() {
+            return Err(SceneError::IndexOutOfRange);
+        }
+        self.commit(|candidate| {
+            candidate.scenes.insert(index, Arc::new(scene));
+            Ok(())
+        })
+    }
+
+    /// Remove the scene `id`, which no item may place; returns where it
+    /// was and the scene.
+    pub fn remove_scene(&mut self, id: SceneId) -> Result<(usize, Scene), SceneError> {
+        let index = self.scene_index(id).ok_or(SceneError::UnknownScene(id))?;
+        if !self.references_to_scene(id).is_empty() {
+            return Err(SceneError::SceneInUse);
+        }
+        let scene = self.scenes.remove(index);
+        Ok((index, Arc::unwrap_or_clone(scene)))
+    }
+
+    /// Move the scene `id` to `to`, counted after it was taken out;
+    /// returns where it was.
+    pub fn move_scene(&mut self, id: SceneId, to: usize) -> Result<usize, SceneError> {
+        let from = self.scene_index(id).ok_or(SceneError::UnknownScene(id))?;
+        if to >= self.scenes.len() {
+            return Err(SceneError::IndexOutOfRange);
+        }
+        let scene = self.scenes.remove(from);
+        self.scenes.insert(to, scene);
+        Ok(from)
+    }
+
+    /// Rename the scene `id` (the name is trimmed and checked); returns
+    /// the previous name. Names need not be unique here: the application
+    /// decides.
+    pub fn rename_scene(&mut self, id: SceneId, name: &str) -> Result<String, SceneError> {
+        let index = self.scene_index(id).ok_or(SceneError::UnknownScene(id))?;
+        let name = check::normalize_name(name).map_err(SceneError::InvalidName)?;
+        let scene = Arc::make_mut(&mut self.scenes[index]);
+        Ok(std::mem::replace(&mut scene.name, name))
+    }
+
+    /// Insert `source` at `index`.
+    pub fn insert_source(&mut self, index: usize, source: Source) -> Result<(), SceneError> {
+        if index > self.sources.len() {
+            return Err(SceneError::IndexOutOfRange);
+        }
+        self.commit(|candidate| {
+            candidate.sources.insert(index, source);
+            Ok(())
+        })
+    }
+
+    /// Remove the source `id`, which no item may place; returns where it
+    /// was and the source.
+    pub fn remove_source(&mut self, id: SourceId) -> Result<(usize, Source), SceneError> {
+        let index = self.source_index(id).ok_or(SceneError::UnknownSource(id))?;
+        if self.is_source_placed(id) {
+            return Err(SceneError::SourceInUse);
+        }
+        Ok((index, self.sources.remove(index)))
+    }
+
+    /// Rename the source `id` (the name is trimmed and checked); returns
+    /// the previous name.
+    pub fn rename_source(&mut self, id: SourceId, name: &str) -> Result<String, SceneError> {
+        let index = self.source_index(id).ok_or(SceneError::UnknownSource(id))?;
+        let name = check::normalize_name(name).map_err(SceneError::InvalidName)?;
+        Ok(std::mem::replace(&mut self.sources[index].name, name))
+    }
+
+    /// Replace the settings of the source `id`; the kind itself cannot
+    /// change. Returns the previous settings.
+    pub fn set_source_kind(
+        &mut self,
+        id: SourceId,
+        kind: SourceKind,
+    ) -> Result<SourceKind, SceneError> {
+        let index = self.source_index(id).ok_or(SceneError::UnknownSource(id))?;
+        if self.sources[index].kind.tag() != kind.tag() {
+            return Err(SceneError::KindChanged);
+        }
+        check::source_kind(&kind)?;
+        Ok(std::mem::replace(&mut self.sources[index].kind, kind))
+    }
+
+    /// Replace every item of the scene `scene`; returns the previous
+    /// items. This is how items are added, removed, reordered, grouped
+    /// and ungrouped.
+    pub fn replace_items(
+        &mut self,
+        scene: SceneId,
+        items: Vec<SceneItem>,
+    ) -> Result<Vec<SceneItem>, SceneError> {
+        let index = self
+            .scene_index(scene)
+            .ok_or(SceneError::UnknownScene(scene))?;
+        self.commit(|candidate| {
+            let target = Arc::make_mut(&mut candidate.scenes[index]);
+            Ok(std::mem::replace(&mut target.items, items))
+        })
+    }
+
+    fn item_mut(
+        &mut self,
+        scene: SceneId,
+        id: SceneItemId,
+        check: impl FnOnce(&SceneItem) -> Result<(), SceneError>,
+    ) -> Result<&mut SceneItem, SceneError> {
+        let index = self
+            .scene_index(scene)
+            .ok_or(SceneError::UnknownScene(scene))?;
+        let current = self.scenes[index]
+            .item(id)
+            .ok_or(SceneError::UnknownItem(id))?;
+        check(current)?;
+        let target = Arc::make_mut(&mut self.scenes[index]);
+        find_mut(&mut target.items, id).ok_or(SceneError::UnknownItem(id))
+    }
+
+    /// Name the item, or clear its name with `None`; returns the previous
+    /// name.
+    pub fn set_item_name(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        name: Option<&str>,
+    ) -> Result<Option<String>, SceneError> {
+        let name = name
+            .map(check::normalize_name)
+            .transpose()
+            .map_err(SceneError::InvalidName)?;
+        let target = self.item_mut(scene, item, |_| Ok(()))?;
+        Ok(std::mem::replace(&mut target.name, name))
+    }
+
+    /// Show or hide the item; returns the previous value.
+    pub fn set_item_visible(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        visible: bool,
+    ) -> Result<bool, SceneError> {
+        let target = self.item_mut(scene, item, |_| Ok(()))?;
+        Ok(std::mem::replace(&mut target.visible, visible))
+    }
+
+    /// Lock or unlock the item; returns the previous value.
+    pub fn set_item_locked(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        locked: bool,
+    ) -> Result<bool, SceneError> {
+        let target = self.item_mut(scene, item, |_| Ok(()))?;
+        Ok(std::mem::replace(&mut target.locked, locked))
+    }
+
+    /// Replace the transform of the item; returns the previous one. The
+    /// lock flag is not checked here: the application refuses user edits
+    /// of locked items, while an undo must always apply.
+    pub fn set_item_transform(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        transform: Transform,
+    ) -> Result<Transform, SceneError> {
+        let target = self.item_mut(scene, item, |current| {
+            if current.is_group() {
+                check::group_transform(&transform)
+            } else {
+                check::transform(&transform)
+            }
+        })?;
+        Ok(std::mem::replace(&mut target.transform, transform))
+    }
+}
+
+fn find_mut(items: &mut [SceneItem], id: SceneItemId) -> Option<&mut SceneItem> {
+    for item in items {
+        if item.id == id {
+            return Some(item);
+        }
+        if let ItemContent::Group(members) = &mut item.content {
+            if let Some(member) = members.iter_mut().find(|member| member.id == id) {
+                return Some(member);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests;

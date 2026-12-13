@@ -12,6 +12,7 @@ pub mod plugins;
 pub mod preferences;
 pub mod recovery;
 pub mod resources;
+pub mod scenes;
 pub mod storage;
 pub mod streaming;
 pub mod virtual_camera;

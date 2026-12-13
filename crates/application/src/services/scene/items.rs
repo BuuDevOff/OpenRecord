@@ -1,0 +1,292 @@
+//! Pure operations on item lists and names, used by the intents.
+
+use std::collections::HashSet;
+
+use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
+use openrecord_domain::scene::limits::MAX_NAME_CHARS;
+use openrecord_domain::scene::{ItemContent, ItemLocation, SceneError, SceneItem};
+
+/// Hands out identifiers. Only grows; the service commits it only when an
+/// edit succeeds.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Ids {
+    pub(super) next: u64,
+}
+
+impl Ids {
+    fn take(&mut self) -> u64 {
+        let id = self.next;
+        // At the very top, the same identifier is handed out again and the
+        // collection refuses it as a duplicate.
+        self.next = self.next.saturating_add(1);
+        id
+    }
+
+    pub(super) fn scene(&mut self) -> SceneId {
+        SceneId::from_raw(self.take())
+    }
+
+    pub(super) fn source(&mut self) -> SourceId {
+        SourceId::from_raw(self.take())
+    }
+
+    pub(super) fn item(&mut self) -> SceneItemId {
+        SceneItemId::from_raw(self.take())
+    }
+}
+
+/// `item` with fresh identifiers for itself and its members, depth first.
+pub(super) fn with_fresh_ids(item: &SceneItem, ids: &mut Ids) -> SceneItem {
+    let id = ids.item();
+    let content = match &item.content {
+        ItemContent::Group(members) => ItemContent::Group(
+            members
+                .iter()
+                .map(|member| with_fresh_ids(member, ids))
+                .collect(),
+        ),
+        other => other.clone(),
+    };
+    SceneItem {
+        id,
+        content,
+        ..item.clone()
+    }
+}
+
+/// The list holding items at `group` (the root for `None`).
+pub(super) fn list_mut(
+    items: &mut Vec<SceneItem>,
+    group: Option<SceneItemId>,
+) -> Result<&mut Vec<SceneItem>, SceneError> {
+    let Some(group) = group else {
+        return Ok(items);
+    };
+    let item = items
+        .iter_mut()
+        .find(|item| item.id == group)
+        .ok_or(SceneError::UnknownItem(group))?;
+    match &mut item.content {
+        ItemContent::Group(members) => Ok(members),
+        ItemContent::Source(_) | ItemContent::Scene(_) => Err(SceneError::NotAGroup),
+    }
+}
+
+/// Take the item `id` out of `items`; returns it and where it was.
+pub(super) fn take(
+    items: &mut Vec<SceneItem>,
+    id: SceneItemId,
+) -> Result<(SceneItem, ItemLocation), SceneError> {
+    let location =
+        openrecord_domain::scene::locate(items, id).ok_or(SceneError::UnknownItem(id))?;
+    let list = list_mut(items, location.group)?;
+    Ok((list.remove(location.index), location))
+}
+
+/// Insert `item` at `location`.
+pub(super) fn insert(
+    items: &mut Vec<SceneItem>,
+    location: ItemLocation,
+    item: SceneItem,
+) -> Result<(), SceneError> {
+    let list = list_mut(items, location.group)?;
+    if location.index > list.len() {
+        return Err(SceneError::IndexOutOfRange);
+    }
+    list.insert(location.index, item);
+    Ok(())
+}
+
+/// Remove every item whose identifier is in `ids`, at the root or in a
+/// group; a removed group takes its members. Returns the removed items.
+pub(super) fn remove(items: &mut Vec<SceneItem>, ids: &HashSet<SceneItemId>) -> Vec<SceneItem> {
+    let mut removed = Vec::new();
+    let mut kept = Vec::with_capacity(items.len());
+    for mut item in items.drain(..) {
+        if ids.contains(&item.id) {
+            removed.push(item);
+            continue;
+        }
+        if let ItemContent::Group(members) = &mut item.content {
+            let (gone, stay): (Vec<_>, Vec<_>) = members
+                .drain(..)
+                .partition(|member| ids.contains(&member.id));
+            *members = stay;
+            removed.extend(gone);
+        }
+        kept.push(item);
+    }
+    *items = kept;
+    removed
+}
+
+/// Remove every item that places the scene `scene`, at the root or in a
+/// group.
+pub(super) fn remove_scene_placements(items: &[SceneItem], scene: SceneId) -> Vec<SceneItem> {
+    let ids: HashSet<SceneItemId> = openrecord_domain::scene::walk(items)
+        .filter(|item| matches!(item.content, ItemContent::Scene(nested) if nested == scene))
+        .map(|item| item.id)
+        .collect();
+    let mut items = items.to_vec();
+    remove(&mut items, &ids);
+    items
+}
+
+/// The sources `items` place, once each, in draw order.
+pub(super) fn placed_sources(items: &[SceneItem]) -> Vec<SourceId> {
+    let mut sources = Vec::new();
+    for item in openrecord_domain::scene::walk(items) {
+        if let ItemContent::Source(source) = item.content {
+            if !sources.contains(&source) {
+                sources.push(source);
+            }
+        }
+    }
+    sources
+}
+
+/// `base` followed by ` n`, with `base` shortened so the result fits the
+/// name limit.
+fn numbered(base: &str, n: usize) -> String {
+    let suffix = format!(" {n}");
+    let keep = MAX_NAME_CHARS.saturating_sub(suffix.chars().count());
+    let base: String = base.chars().take(keep).collect();
+    format!("{}{suffix}", base.trim_end())
+}
+
+/// `base` if it is free, otherwise the first free `base 2`, `base 3`…
+pub(super) fn unique_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    if taken(base) {
+        next_free_name(base, taken)
+    } else {
+        base.to_owned()
+    }
+}
+
+/// The first free `base 2`, `base 3`…, for a copy of something named
+/// `base`. A collection holds far fewer names than numbers, so one is
+/// always free; the last number is only a formal fallback.
+pub(super) fn next_free_name(base: &str, taken: impl Fn(&str) -> bool) -> String {
+    (2..=usize::MAX)
+        .map(|n| numbered(base, n))
+        .find(|candidate| !taken(candidate))
+        .unwrap_or_else(|| numbered(base, usize::MAX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn item(id: u64) -> SceneItem {
+        SceneItem::new(
+            SceneItemId::from_raw(id),
+            ItemContent::Source(SourceId::from_raw(1)),
+        )
+    }
+
+    fn group(id: u64, members: Vec<SceneItem>) -> SceneItem {
+        SceneItem::new(SceneItemId::from_raw(id), ItemContent::Group(members))
+    }
+
+    fn ids(items: &[SceneItem]) -> Vec<u64> {
+        openrecord_domain::scene::walk(items)
+            .map(|item| item.id.get())
+            .collect()
+    }
+
+    #[test]
+    fn names_get_the_first_free_number_and_fit_the_limit() {
+        let taken = |name: &str| ["Scene", "Scene 2"].contains(&name);
+        assert_eq!(unique_name("Intro", taken), "Intro");
+        assert_eq!(unique_name("Scene", taken), "Scene 3");
+        assert_eq!(next_free_name("Intro", taken), "Intro 2");
+        let long = "x".repeat(100);
+        let copy = next_free_name(&long, |_| false);
+        assert_eq!(copy.chars().count(), 100);
+        assert!(copy.ends_with("x 2"));
+        // A base cut before a space does not leave a double space.
+        let spaced = format!("{} y", "x".repeat(97));
+        assert_eq!(
+            next_free_name(&spaced, |_| false),
+            format!("{} 2", "x".repeat(97))
+        );
+    }
+
+    #[test]
+    fn fresh_ids_are_depth_first() {
+        let mut next = Ids { next: 50 };
+        let copy = with_fresh_ids(&group(1, vec![item(2), item(3)]), &mut next);
+        assert_eq!(ids(&[copy]), [50, 51, 52]);
+        assert_eq!(next.next, 53);
+    }
+
+    #[test]
+    fn take_insert_and_remove_reach_group_members() {
+        let mut items = vec![item(1), group(2, vec![item(3), item(4)]), item(5)];
+        let (taken, location) = take(&mut items, SceneItemId::from_raw(3)).unwrap();
+        assert_eq!(taken.id.get(), 3);
+        assert_eq!(location.group, Some(SceneItemId::from_raw(2)));
+        insert(
+            &mut items,
+            ItemLocation {
+                group: None,
+                index: 3,
+            },
+            taken,
+        )
+        .unwrap();
+        assert_eq!(ids(&items), [1, 2, 4, 5, 3]);
+        assert_eq!(
+            insert(
+                &mut items,
+                ItemLocation {
+                    group: None,
+                    index: 9
+                },
+                item(6)
+            ),
+            Err(SceneError::IndexOutOfRange)
+        );
+        assert_eq!(
+            insert(
+                &mut items,
+                ItemLocation {
+                    group: Some(SceneItemId::from_raw(1)),
+                    index: 0
+                },
+                item(6)
+            ),
+            Err(SceneError::NotAGroup)
+        );
+        let removed = remove(
+            &mut items,
+            &[SceneItemId::from_raw(4), SceneItemId::from_raw(5)]
+                .into_iter()
+                .collect(),
+        );
+        assert_eq!(ids(&removed), [4, 5]);
+        assert_eq!(ids(&items), [1, 2, 3]);
+        let removed = remove(
+            &mut items,
+            &[SceneItemId::from_raw(2)].into_iter().collect(),
+        );
+        assert_eq!(ids(&removed), [2]);
+        assert_eq!(ids(&items), [1, 3]);
+    }
+
+    #[test]
+    fn scene_placements_are_removed_everywhere() {
+        let nested = |id| {
+            SceneItem::new(
+                SceneItemId::from_raw(id),
+                ItemContent::Scene(SceneId::from_raw(9)),
+            )
+        };
+        let items = vec![nested(1), group(2, vec![nested(3), item(4)]), item(5)];
+        assert_eq!(
+            ids(&remove_scene_placements(&items, SceneId::from_raw(9))),
+            [2, 4, 5]
+        );
+        assert_eq!(placed_sources(&items), [SourceId::from_raw(1)]);
+    }
+}

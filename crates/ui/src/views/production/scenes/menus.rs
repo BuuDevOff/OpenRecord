@@ -1,0 +1,652 @@
+//! The menus of the scenes rail: what each one offers, and how it is
+//! drawn and driven by pointer and keyboard.
+//!
+//! A row's context menu opens with a right click, Shift+F10 or the Menu
+//! key; the header buttons open the others. Up and Down move through the
+//! available entries, Home and End jump, Enter or Space runs one, Escape
+//! closes the menu and gives the focus back.
+
+use gpui::{
+    anchored, deferred, div, point, prelude::*, Anchor, AnyElement, Context, Div, FocusHandle,
+    KeyDownEvent, Pixels, Point, SharedString,
+};
+use openrecord_application::services::scene::EditLabel;
+use openrecord_domain::ids::{SceneId, SceneItemId};
+use openrecord_domain::scene::{Scene, SceneCollection};
+use openrecord_domain::source::SourceKindTag;
+
+use super::keys;
+use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
+use super::ScenesRail;
+use crate::components::{
+    menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
+};
+use crate::theme::Palette;
+use crate::tokens::px;
+
+/// Room kept between a menu and the window's edges.
+const WINDOW_MARGIN: f32 = 8.0;
+/// Gap between a menu and the row or button it opens from.
+const OFFSET: f32 = 4.0;
+
+/// Which menu is open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum MenuKind {
+    /// The context menu of a scene.
+    Scene(SceneId),
+    /// The context menu of an item of the active scene.
+    Item(SceneItemId),
+    /// What can be added to the active scene.
+    AddSource,
+    /// More scene actions: import, export, undo, redo.
+    SceneMore,
+}
+
+/// Where a menu opens.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum MenuAnchor {
+    /// At the pointer, for a right click.
+    Pointer(Point<Pixels>),
+    /// Under the row or the button it belongs to.
+    Element,
+}
+
+/// An open menu.
+#[derive(Debug, Clone)]
+pub(super) struct OpenMenu {
+    pub(super) kind: MenuKind,
+    pub(super) anchor: MenuAnchor,
+    /// The entry the pointer or the keyboard is on, counted among entries.
+    pub(super) highlighted: Option<usize>,
+    /// Where the focus goes back when the menu closes from the keyboard.
+    pub(super) return_focus: FocusHandle,
+}
+
+/// What an entry does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Command {
+    RenameScene(SceneId),
+    DuplicateScene(SceneId),
+    MoveScene(SceneId, bool),
+    RemoveScene(SceneId),
+    Import,
+    Export,
+    Undo,
+    Redo,
+    AddSource(SourceKindTag),
+    NestScene(SceneId),
+    RenameItem(SceneItemId),
+    DuplicateItem(SceneItemId),
+    SetVisible(SceneItemId, bool),
+    SetLocked(SceneItemId, bool),
+    Group,
+    Ungroup(SceneItemId),
+    MoveItem(SceneItemId, bool),
+    RemoveItems,
+}
+
+/// One entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct MenuEntry {
+    pub(super) label: String,
+    /// Its keys on this platform, if it has any.
+    pub(super) keys: &'static [&'static str],
+    /// Why it is unavailable.
+    pub(super) disabled: Option<String>,
+    pub(super) command: Command,
+}
+
+/// One line of a menu.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum MenuLine {
+    Entry(MenuEntry),
+    Separator,
+    Section(&'static str),
+    Caption(&'static str),
+}
+
+fn entry(label: impl Into<String>, keys: &'static [&'static str], command: Command) -> MenuLine {
+    MenuLine::Entry(MenuEntry {
+        label: label.into(),
+        keys,
+        disabled: None,
+        command,
+    })
+}
+
+fn entry_unless(
+    label: impl Into<String>,
+    keys: &'static [&'static str],
+    command: Command,
+    blocked: Option<String>,
+) -> MenuLine {
+    MenuLine::Entry(MenuEntry {
+        label: label.into(),
+        keys,
+        disabled: blocked,
+        command,
+    })
+}
+
+/// The context menu of `scene`.
+pub(super) fn scene_menu(collection: &SceneCollection, scene: SceneId) -> Vec<MenuLine> {
+    let index = collection.scene_index(scene).unwrap_or(0);
+    let len = collection.scenes().len();
+    let up = model::scene_step_index(index, len, true);
+    let down = model::scene_step_index(index, len, false);
+    vec![
+        entry("Rename", keys::RENAME_KEYS, Command::RenameScene(scene)),
+        entry(
+            "Duplicate",
+            keys::DUPLICATE_KEYS,
+            Command::DuplicateScene(scene),
+        ),
+        entry_unless(
+            "Move up",
+            keys::MOVE_UP_KEYS,
+            Command::MoveScene(scene, true),
+            up.is_none().then(|| "Already first".to_owned()),
+        ),
+        entry_unless(
+            "Move down",
+            keys::MOVE_DOWN_KEYS,
+            Command::MoveScene(scene, false),
+            down.is_none().then(|| "Already last".to_owned()),
+        ),
+        MenuLine::Separator,
+        entry("Remove…", keys::REMOVE_KEYS, Command::RemoveScene(scene)),
+    ]
+}
+
+/// The context menu of `item` in `scene`, with `selection` selected.
+pub(super) fn item_menu(
+    scene: &Scene,
+    item: SceneItemId,
+    selection: &[SceneItemId],
+) -> Vec<MenuLine> {
+    let Some(found) = scene.item(item) else {
+        return Vec::new();
+    };
+    let mut lines = vec![
+        entry("Rename", keys::RENAME_KEYS, Command::RenameItem(item)),
+        entry(
+            "Duplicate",
+            keys::DUPLICATE_KEYS,
+            Command::DuplicateItem(item),
+        ),
+        entry(
+            if found.visible { "Hide" } else { "Show" },
+            &[],
+            Command::SetVisible(item, !found.visible),
+        ),
+        entry(
+            if found.locked { "Unlock" } else { "Lock" },
+            &[],
+            Command::SetLocked(item, !found.locked),
+        ),
+        MenuLine::Separator,
+    ];
+    if let Some(group) = group_to_ungroup(scene, &[item]) {
+        lines.push(entry("Ungroup", &[], Command::Ungroup(group)));
+    } else {
+        let blocked = if can_group(scene, selection) {
+            None
+        } else {
+            Some("Select items that are not in a group".to_owned())
+        };
+        let label = if selection.len() > 1 {
+            format!("Group {} items", selection.len())
+        } else {
+            "Group".to_owned()
+        };
+        lines.push(entry_unless(label, &[], Command::Group, blocked));
+    }
+    lines.extend([
+        entry_unless(
+            "Move up",
+            keys::MOVE_UP_KEYS,
+            Command::MoveItem(item, true),
+            item_step(scene, item, true)
+                .is_none()
+                .then(|| "Already in front".to_owned()),
+        ),
+        entry_unless(
+            "Move down",
+            keys::MOVE_DOWN_KEYS,
+            Command::MoveItem(item, false),
+            item_step(scene, item, false)
+                .is_none()
+                .then(|| "Already at the back".to_owned()),
+        ),
+        MenuLine::Separator,
+        entry(
+            if selection.len() > 1 {
+                format!("Remove {} items…", selection.len())
+            } else {
+                "Remove…".to_owned()
+            },
+            keys::REMOVE_KEYS,
+            Command::RemoveItems,
+        ),
+    ]);
+    lines
+}
+
+/// What can be added to `host`: the six kinds of source, then the other
+/// scenes, then a note on what a source does today.
+pub(super) fn add_source_menu(collection: &SceneCollection, host: SceneId) -> Vec<MenuLine> {
+    let mut lines = vec![MenuLine::Section("Source")];
+    lines.extend(
+        SourceKindTag::ALL
+            .iter()
+            .map(|tag| entry(tag.label(), &[], Command::AddSource(*tag))),
+    );
+    let choices = nest_choices(collection, host);
+    if !choices.is_empty() {
+        lines.push(MenuLine::Section("Scene"));
+        lines.extend(choices.into_iter().map(|choice| {
+            entry_unless(
+                choice.name,
+                &[],
+                Command::NestScene(choice.scene),
+                choice.blocked.map(str::to_owned),
+            )
+        }));
+    }
+    lines.push(MenuLine::Separator);
+    lines.push(MenuLine::Caption(
+        "Saved in the scene. Nothing is captured or drawn until the scene compositor is \
+         wired; choosing a display, window or device comes later.",
+    ));
+    lines
+}
+
+/// Import, export, undo and redo. `import` and `export` carry why they
+/// are unavailable, if they are.
+pub(super) fn more_menu(
+    undo: Option<EditLabel>,
+    redo: Option<EditLabel>,
+    import: Option<String>,
+    export: Option<String>,
+) -> Vec<MenuLine> {
+    let history = |verb: &str, label: Option<EditLabel>| {
+        label.map_or_else(
+            || verb.to_owned(),
+            |label| format!("{verb} {}", lower_first(label.text())),
+        )
+    };
+    vec![
+        entry_unless("Import scenes…", &[], Command::Import, import),
+        entry_unless("Export scenes…", &[], Command::Export, export),
+        MenuLine::Separator,
+        entry_unless(
+            history("Undo", undo),
+            keys::UNDO_KEYS,
+            Command::Undo,
+            undo.is_none().then(|| "Nothing to undo".to_owned()),
+        ),
+        entry_unless(
+            history("Redo", redo),
+            keys::REDO_KEYS,
+            Command::Redo,
+            redo.is_none().then(|| "Nothing to redo".to_owned()),
+        ),
+    ]
+}
+
+/// `text` with its first letter in lower case, to follow a verb.
+pub(super) fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(chars).collect()
+    })
+}
+
+/// The available entries of `lines`, by entry index.
+fn available(lines: &[MenuLine]) -> Vec<usize> {
+    lines
+        .iter()
+        .filter_map(|line| match line {
+            MenuLine::Entry(entry) => Some(entry.disabled.is_none()),
+            _ => None,
+        })
+        .enumerate()
+        .filter_map(|(index, available)| available.then_some(index))
+        .collect()
+}
+
+/// The entry a key moves the highlight to.
+pub(super) fn highlight_step(
+    lines: &[MenuLine],
+    current: Option<usize>,
+    key: &str,
+) -> Option<usize> {
+    model::step(&available(lines), current, key)
+}
+
+/// The first available entry, for a menu opened from the keyboard.
+pub(super) fn first_available(lines: &[MenuLine]) -> Option<usize> {
+    available(lines).first().copied()
+}
+
+/// The entry at entry index `index`.
+pub(super) fn entry_at(lines: &[MenuLine], index: usize) -> Option<&MenuEntry> {
+    lines
+        .iter()
+        .filter_map(|line| match line {
+            MenuLine::Entry(entry) => Some(entry),
+            _ => None,
+        })
+        .nth(index)
+}
+
+impl ScenesRail {
+    /// The lines of the open menu, from the current state.
+    pub(super) fn menu_lines(&self, kind: MenuKind) -> Vec<MenuLine> {
+        match kind {
+            MenuKind::Scene(scene) => scene_menu(&self.snapshot, scene),
+            MenuKind::Item(item) => self
+                .active_scene()
+                .map_or_default(|scene| item_menu(scene, item, self.selection.items())),
+            MenuKind::AddSource => self
+                .active
+                .map_or_default(|host| add_source_menu(&self.snapshot, host)),
+            MenuKind::SceneMore => {
+                let files = &self.scenes.files;
+                let unavailable = files.unavailable_reason();
+                let export = unavailable.clone().or_else(|| {
+                    self.snapshot
+                        .scenes()
+                        .is_empty()
+                        .then(|| "There are no scenes to export".to_owned())
+                });
+                more_menu(self.undo, self.redo, unavailable, export)
+            }
+        }
+    }
+
+    /// The open menu of `kind` anchored to its element, ready to place
+    /// under that element; `None` when another menu or none is open.
+    pub(super) fn element_menu(
+        &self,
+        kind: MenuKind,
+        corner: Anchor,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<Div> {
+        let open = self.menu.as_ref()?;
+        if open.kind != kind || open.anchor != MenuAnchor::Element {
+            return None;
+        }
+        let panel = self.menu_panel(open, palette, cx);
+        let at = div().absolute().top(gpui::relative(1.0));
+        let at = if corner == Anchor::TopRight {
+            at.right_0()
+        } else {
+            at.left_0()
+        };
+        Some(
+            at.child(
+                deferred(
+                    anchored()
+                        .anchor(corner)
+                        .offset(point(px(0.0), px(OFFSET)))
+                        .snap_to_window_with_margin(px(WINDOW_MARGIN))
+                        .child(panel),
+                )
+                .with_priority(1),
+            ),
+        )
+    }
+
+    /// The open menu when it opened at the pointer.
+    pub(super) fn pointer_menu(
+        &self,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let open = self.menu.as_ref()?;
+        let MenuAnchor::Pointer(position) = open.anchor else {
+            return None;
+        };
+        let panel = self.menu_panel(open, palette, cx);
+        Some(
+            deferred(
+                anchored()
+                    .position(position)
+                    .snap_to_window_with_margin(px(WINDOW_MARGIN))
+                    .child(panel),
+            )
+            .with_priority(1)
+            .into_any_element(),
+        )
+    }
+
+    fn menu_panel(
+        &self,
+        open: &OpenMenu,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
+        let kind = open.kind;
+        let label: SharedString = match kind {
+            MenuKind::Scene(_) => "Scene actions".into(),
+            MenuKind::Item(_) => "Source actions".into(),
+            MenuKind::AddSource => "Add to the scene".into(),
+            MenuKind::SceneMore => "More scene actions".into(),
+        };
+        let lines = self.menu_lines(kind);
+        let mut panel = menu_panel("scene-rail-menu", label, palette)
+            .track_focus(&self.focus.menu)
+            .key_context(keys::MENU_CONTEXT)
+            .on_key_down(cx.listener(Self::on_menu_key))
+            .on_mouse_down_out(
+                cx.listener(move |rail, event: &gpui::MouseDownEvent, _, cx| {
+                    rail.dismiss_menu(kind, event.position, cx);
+                }),
+            );
+        let mut index = 0;
+        for line in lines {
+            panel = match line {
+                MenuLine::Entry(entry) => {
+                    let look = MenuItemLook {
+                        label: entry.label.clone().into(),
+                        shortcut: keys::label(entry.keys).map(Into::into),
+                        disabled: entry.disabled.clone().map(Into::into),
+                        highlighted: open.highlighted == Some(index),
+                    };
+                    let mut item = menu_item(("scene-rail-menu-item", index), &look, palette);
+                    if let Some(aria) = keys::aria(entry.keys) {
+                        item = item.aria_keyshortcuts(aria);
+                    }
+                    if entry.disabled.is_none() {
+                        let command = entry.command;
+                        let hovered = index;
+                        item = item
+                            .on_hover(cx.listener(move |rail, hovering: &bool, _, cx| {
+                                rail.hover_menu_entry(hovered, *hovering, cx);
+                            }))
+                            .on_click(cx.listener(move |rail, _, window, cx| {
+                                rail.run_command(command, window, cx);
+                            }));
+                    }
+                    index += 1;
+                    panel.child(item)
+                }
+                MenuLine::Separator => panel.child(menu_separator(palette)),
+                MenuLine::Section(title) => panel.child(menu_section(title, palette)),
+                MenuLine::Caption(text) => panel.child(menu_caption(text, palette)),
+            };
+        }
+        panel
+    }
+
+    fn hover_menu_entry(&mut self, index: usize, hovering: bool, cx: &mut Context<'_, Self>) {
+        let Some(open) = self.menu.as_mut() else {
+            return;
+        };
+        let next = if hovering {
+            Some(index)
+        } else if open.highlighted == Some(index) {
+            None
+        } else {
+            return;
+        };
+        if open.highlighted != next {
+            open.highlighted = next;
+            cx.notify();
+        }
+    }
+
+    fn on_menu_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(open) = self.menu.as_ref() else {
+            return;
+        };
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.modified() && keystroke.key != "tab" {
+            return;
+        }
+        let lines = self.menu_lines(open.kind);
+        match keystroke.key.as_str() {
+            "up" | "down" | "home" | "end" => {
+                cx.stop_propagation();
+                let next = highlight_step(&lines, open.highlighted, &keystroke.key);
+                if let Some(open) = self.menu.as_mut() {
+                    if next.is_some() && open.highlighted != next {
+                        open.highlighted = next;
+                        cx.notify();
+                    }
+                }
+            }
+            "enter" | "space" => {
+                cx.stop_propagation();
+                let command = open
+                    .highlighted
+                    .and_then(|index| entry_at(&lines, index))
+                    .filter(|entry| entry.disabled.is_none())
+                    .map(|entry| entry.command);
+                if let Some(command) = command {
+                    self.run_command(command, window, cx);
+                }
+            }
+            "tab" => {
+                // Tab leaves the menu as Escape does, back to its opener.
+                cx.stop_propagation();
+                self.close_menu(true, cx);
+            }
+            _ => {}
+        }
+    }
+
+    /// A press outside the open menu closes it, and remembers where, so
+    /// the press on the button that opened it does not open it again.
+    fn dismiss_menu(
+        &mut self,
+        kind: MenuKind,
+        position: Point<Pixels>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.menu.as_ref().is_some_and(|open| open.kind == kind) {
+            self.menu = None;
+            self.dismissed = Some((kind, position));
+            cx.notify();
+        }
+    }
+
+    /// Close the menu; give the focus back to its opener when `refocus`.
+    pub(super) fn close_menu(&mut self, refocus: bool, cx: &mut Context<'_, Self>) {
+        if let Some(open) = self.menu.take() {
+            if refocus {
+                self.pending_focus = Some(open.return_focus);
+            }
+            cx.notify();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::services::scene::SceneService;
+
+    use super::*;
+
+    fn entries(lines: &[MenuLine]) -> Vec<(String, bool)> {
+        lines
+            .iter()
+            .filter_map(|line| match line {
+                MenuLine::Entry(entry) => Some((entry.label.clone(), entry.disabled.is_none())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_first_scene_cannot_move_up() {
+        let service = SceneService::in_memory();
+        let first = service.add_scene(Some("A")).unwrap();
+        service.add_scene(Some("B")).unwrap();
+        let lines = scene_menu(&service.snapshot(), first);
+        let entries = entries(&lines);
+        assert!(entries.contains(&("Move up".to_owned(), false)));
+        assert!(entries.contains(&("Move down".to_owned(), true)));
+        assert_eq!(first_available(&lines), Some(0));
+    }
+
+    #[test]
+    fn the_item_menu_offers_group_or_ungroup() {
+        let service = SceneService::in_memory();
+        let scene = service.add_scene(Some("Main")).unwrap();
+        let add = |name| {
+            service
+                .add_source(scene, SourceKindTag::Text.default_kind(), Some(name))
+                .unwrap()
+                .1
+        };
+        let (a, b) = (add("A"), add("B"));
+        let snapshot = service.snapshot();
+        let main = snapshot.scene(scene).unwrap();
+        let lines = item_menu(main, a, &[a, b]);
+        assert!(entries(&lines).contains(&("Group 2 items".to_owned(), true)));
+        assert!(entries(&lines).contains(&("Remove 2 items…".to_owned(), true)));
+
+        let group = service.group_items(scene, &[a, b]).unwrap();
+        let snapshot = service.snapshot();
+        let main = snapshot.scene(scene).unwrap();
+        let lines = item_menu(main, group, &[group]);
+        assert!(entries(&lines).contains(&("Ungroup".to_owned(), true)));
+        let lines = item_menu(main, a, &[a]);
+        assert!(entries(&lines).contains(&("Group".to_owned(), false)));
+    }
+
+    #[test]
+    fn the_add_menu_lists_every_kind_and_blocks_cycles() {
+        let service = SceneService::in_memory();
+        let overlay = service.add_scene(Some("Overlay")).unwrap();
+        let main = service.add_scene(Some("Main")).unwrap();
+        service.add_nested_scene(main, overlay).unwrap();
+        let lines = add_source_menu(&service.snapshot(), overlay);
+        let entries = entries(&lines);
+        assert_eq!(entries.len(), SourceKindTag::ALL.len() + 1);
+        assert_eq!(entries[0], ("Display".to_owned(), true));
+        assert_eq!(entries.last().unwrap(), &("Main".to_owned(), false));
+        assert!(matches!(lines.last(), Some(MenuLine::Caption(_))));
+    }
+
+    #[test]
+    fn the_more_menu_names_the_edit_to_undo() {
+        let lines = more_menu(Some(EditLabel::RenameScene), None, None, None);
+        let entries = entries(&lines);
+        assert!(entries.contains(&("Undo rename scene".to_owned(), true)));
+        assert!(entries.contains(&("Redo".to_owned(), false)));
+        // Keys skip the disabled redo.
+        assert_eq!(highlight_step(&lines, Some(2), "down"), Some(2));
+        assert_eq!(highlight_step(&lines, Some(2), "up"), Some(1));
+        let lines = more_menu(None, None, Some("Not here".into()), Some("Not here".into()));
+        assert_eq!(first_available(&lines), None);
+    }
+}

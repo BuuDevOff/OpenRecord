@@ -53,7 +53,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
-use crate::destinations::{set_aside, unix_seconds};
+use crate::claim::{set_aside, unix_seconds};
 
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";

@@ -6,29 +6,35 @@
 //!
 //! See `TASK.md` section 3 (Settings) and section 8 (library).
 //!
-//! Implemented so far (ADR-0014):
+//! Implemented so far:
 //!
-//! - [`paths`]: the per-user configuration directory;
+//! - [`paths`]: the per-user configuration directory (ADR-0014);
 //! - [`destinations`]: the user's streaming destinations in a versioned
-//!   JSON file, written atomically;
+//!   JSON file, written atomically (ADR-0014);
 //! - [`credentials`]: stream keys and tokens in the operating system's
-//!   credential store;
+//!   credential store (ADR-0014);
 //! - [`preferences`]: the user's preferences (the window's appearance) in
-//!   a versioned JSON file, written atomically.
+//!   a versioned JSON file, written atomically;
+//! - [`scenes`]: the user's scene collection in a versioned JSON file,
+//!   with migrations, and the import and export of collection files
+//!   (ADR-0026).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 mod atomic;
+mod claim;
 pub mod credentials;
 pub mod destinations;
 pub mod paths;
 pub mod preferences;
+pub mod scenes;
 
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
 pub use paths::config_dir;
 pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};
+pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
 
 /// Placeholder for the storage facade.
 #[derive(Debug, Default)]

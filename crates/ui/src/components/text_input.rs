@@ -46,7 +46,7 @@ use crate::tokens::{font_size, px, radius, spacing};
 
 /// Field height: the height of a button, so rows of fields and buttons
 /// line up.
-const HEIGHT: f32 = 34.0;
+pub const FIELD_HEIGHT: f32 = 34.0;
 /// Width of the caret.
 const CARET_WIDTH: f32 = 2.0;
 /// Room kept between the caret and the edges of a scrolled field.
@@ -218,6 +218,14 @@ impl TextInput {
     pub fn with_text(mut self, text: &str) -> Self {
         debug_assert!(!self.buffer.is_secret(), "secrets are not loaded back");
         self.buffer.set_text(text);
+        self
+    }
+
+    /// This field with its whole text selected, so typing replaces it: for
+    /// a rename, where the old name is usually typed over.
+    #[must_use]
+    pub fn with_all_selected(mut self) -> Self {
+        self.buffer.select_all();
         self
     }
 
@@ -720,7 +728,7 @@ impl Render for TextInput {
             .items_center()
             .gap(px(spacing::XS))
             .w_full()
-            .h(px(HEIGHT))
+            .h(px(FIELD_HEIGHT))
             .px(px(spacing::M))
             .rounded(px(radius::MD))
             .border_1()

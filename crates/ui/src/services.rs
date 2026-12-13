@@ -9,12 +9,14 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    UnavailableResourceMonitor, UnavailableVirtualCamera,
+    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::resources::ResourceMonitor;
+use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
+use openrecord_application::services::scene::SceneService;
 
 /// Where a port keeps what it is given, as the composition root wired it.
 /// The pages say it to the user, so it must match the adapters.
@@ -25,6 +27,53 @@ pub enum Persistence {
     /// Saved on this computer: in the per-user settings folder, and for
     /// secrets in the operating system's credential store.
     Saved,
+}
+
+/// Where [`SceneServices::service`] saves the scene collection, as the
+/// composition root wired it (ADR-0026). The scenes rail says it to the
+/// user, so it must match the adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScenePersistence {
+    /// Kept in memory, and lost when Open Record closes.
+    Memory,
+    /// Saved in the per-user settings folder.
+    Saved,
+}
+
+/// The scene collection, and the files it is imported from and exported
+/// to (ADR-0026).
+#[derive(Clone)]
+pub struct SceneServices {
+    /// The one place that edits the scene collection. Its edits change
+    /// memory only; `flush` saves and blocks on the disk, so the views
+    /// call it on the background executor.
+    pub service: Arc<SceneService>,
+    /// Import and export.
+    pub files: Arc<dyn SceneCollectionFiles>,
+    /// Where `service` saves.
+    pub persistence: ScenePersistence,
+}
+
+impl SceneServices {
+    /// A collection kept in memory, with import and export unavailable.
+    #[must_use]
+    pub fn in_memory() -> Self {
+        Self {
+            service: Arc::new(SceneService::in_memory()),
+            files: Arc::new(UnavailableSceneFiles::new(
+                "Importing and exporting scenes is not available in this build.",
+            )),
+            persistence: ScenePersistence::Memory,
+        }
+    }
+}
+
+impl std::fmt::Debug for SceneServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SceneServices")
+            .field("persistence", &self.persistence)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Ports the views call.
@@ -44,6 +93,8 @@ pub struct UiServices {
     pub resources: Arc<dyn ResourceMonitor>,
     /// The virtual camera.
     pub virtual_camera: Arc<dyn VirtualCameraPort>,
+    /// The scene collection and its files.
+    pub scenes: SceneServices,
 }
 
 impl UiServices {
@@ -61,6 +112,7 @@ impl UiServices {
             virtual_camera: Arc::new(UnavailableVirtualCamera::new(
                 "The virtual camera is not available in this build yet.",
             )),
+            scenes: SceneServices::in_memory(),
         }
     }
 }
@@ -72,3 +124,19 @@ impl std::fmt::Debug for UiServices {
 }
 
 impl Global for UiServices {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn in_memory_scenes_are_not_saved_and_their_files_say_why() {
+        let services = UiServices::in_memory();
+        assert_eq!(services.scenes.persistence, ScenePersistence::Memory);
+        assert!(services.scenes.files.unavailable_reason().is_some());
+        assert_eq!(services.scenes.service.revision(), 0);
+        assert_eq!(services.scenes.service.snapshot().scenes().len(), 0);
+        let debug = format!("{:?}", services.scenes);
+        assert!(debug.contains("Memory"), "{debug}");
+    }
+}
