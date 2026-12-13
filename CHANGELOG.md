@@ -191,10 +191,29 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- The Display tab is gone: theme and glass settings are on the
+  Appearance page of Settings, which scrolls when the window is short.
+  The tabs are Production, Settings and Marketplace.
+- Open Record draws its own title bar on Windows: logo, name, the tabs,
+  and minimise, maximise and close buttons in the theme (close turns
+  red). Windows still handles dragging, snapping, double-click and
+  resizing at the edges. macOS keeps its traffic lights. Seen on Windows
+  11 only; Linux and macOS only compile. The window is at least
+  960 × 600.
+- Sliders move by 1 % (arrows), 10 % (Page Up and Page Down) or to an
+  end (Home and End); a click or drag picks the nearest whole percent,
+  and the fill and thumb glide to the new value.
+- Shorter copy: settings captions, Production status lines, destination
+  and account pages are cut to one short sentence where they can be.
+- Motion: tabs and settings pages fade in as they rise into place, the
+  tab underline and settings streak grow from their middle, switches
+  slide, and a scene or source just created slides into its list. Each
+  plays once; nothing loops.
+- Debug builds show a "developer-mode" badge next to "pre-alpha".
 - Dark Glass background: a black tint, RGB 10, 8, 10, at every window
   opacity, so a see-through window reads as tinted black glass; the
   frost veil only makes it denser. Panels stay graphite.
-- Display has an "Opaque canvases" switch, on by default: the preview
+- Appearance has an "Opaque canvases" switch, on by default: the preview
   canvases stay solid whatever the window opacity. The preferences file
   moves to format version 2; version 1 files are read with the switch on.
 - `FrameConverter` and `VideoEncoder` declare the frame storage they
