@@ -1,22 +1,26 @@
 //! Percentage slider.
 //!
-//! The visible parts are one continuous rail, a fill and a pearl thumb,
-//! all placed at the same fraction of the rail, so nothing is assembled
-//! from per-step pieces. GPUI has no slider, so input comes from a
-//! transparent overlay of one hit area per step: pressing or dragging over
-//! a step selects it. The arrow, Page, Home and End keys move the value
-//! when the slider has focus.
+//! The visible parts are one continuous rail, a fill and a pearl thumb.
+//! Pressing anywhere on the slider takes the value under the pointer;
+//! dragging follows the pointer, beyond the rail too, until the button is
+//! released. Values are whole percents. The thumb and the fill glide to a
+//! new value on a critically damped spring, so a jump reads as a short
+//! slide and a drag stays smooth. The arrow, Page, Home and End keys move
+//! the value when the slider has focus.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
-    div, linear_color_stop, linear_gradient, prelude::*, relative, AnyElement, BoxShadow, Div,
-    ElementId, FocusHandle, Hsla, KeyDownEvent, MouseButton, SharedString,
+    canvas, div, linear_color_stop, linear_gradient, prelude::*, relative, AnimationExt,
+    AnyElement, Bounds, BoxShadow, Div, ElementId, FocusHandle, Hsla, KeyDownEvent, MouseButton,
+    Pixels, Render, SharedString, SpringAnimation, SpringConfig, Window,
 };
 
 use super::OnChange;
 use crate::theme::{Palette, Percent};
 use crate::tokens::{px, radius, spacing};
 
-const STEPS: u8 = 100 / Percent::STEP;
 /// Height of the interactive band, in logical pixels.
 const BAND: f32 = 24.0;
 /// Rail thickness.
@@ -27,33 +31,70 @@ const THUMB: f32 = 18.0;
 const CORE: f32 = 6.0;
 /// Width of the value readout.
 const READOUT: f32 = 56.0;
-/// Ids of the hit areas over the margins the thumb overhangs at each end,
-/// after those of the steps.
-const LEFT_MARGIN: usize = STEPS as usize + 1;
-const RIGHT_MARGIN: usize = STEPS as usize + 2;
+/// Percents the Page keys move.
+const PAGE: i8 = 10;
+/// The glide of the thumb and the fill: critically damped (no overshoot
+/// past the target), settling in about 0.2 s.
+const GLIDE: SpringConfig = SpringConfig::new(900.0, 60.0, 1.0);
 
 /// Value a key moves the slider to, or `None` for keys it ignores.
 pub fn slider_step_for_key(value: Percent, key: &str) -> Option<Percent> {
     match key {
         "left" | "down" => Some(value.stepped(-1)),
         "right" | "up" => Some(value.stepped(1)),
-        "pageup" => Some(value.stepped(4)),
-        "pagedown" => Some(value.stepped(-4)),
+        "pageup" => Some(value.stepped(PAGE)),
+        "pagedown" => Some(value.stepped(-PAGE)),
         "home" => Some(Percent::new(0)),
         "end" => Some(Percent::new(100)),
         _ => None,
     }
 }
 
-/// Width of the hit area of `step`, as a fraction of the rail. Each step
-/// owns the half-steps on either side of its position, so the first and
-/// last own half as much: the areas tile the rail exactly.
-fn hit_fraction(step: u8) -> f32 {
-    let full = 1.0 / f32::from(STEPS);
-    if step == 0 || step == STEPS {
-        full / 2.0
+/// The whole percent nearest to the pointer at `x` on a rail that starts
+/// at `start` and is `width` long; the ends beyond the rail clamp.
+fn value_at(x: f32, start: f32, width: f32) -> Percent {
+    let fraction = if width > 0.0 {
+        ((x - start) / width).clamp(0.0, 1.0)
     } else {
-        full
+        0.0
+    };
+    let target = fraction * 100.0;
+    let nearest = (0..=100_u8)
+        .min_by(|a, b| {
+            let distance = |value: &u8| (f32::from(*value) - target).abs();
+            distance(a).total_cmp(&distance(b))
+        })
+        .unwrap_or_default();
+    Percent::new(nearest)
+}
+
+/// The value under the pointer at `x` on the slider band `bounds`: the
+/// rail is inset from the band by half a thumb at each end, where the
+/// thumb overhangs it.
+fn value_in(x: Pixels, bounds: Bounds<Pixels>) -> Percent {
+    let half_thumb = THUMB / 2.0;
+    value_at(
+        f32::from(x),
+        f32::from(bounds.origin.x) + half_thumb,
+        f32::from(bounds.size.width) - THUMB,
+    )
+}
+
+/// What a slider drag carries: the id of the slider it started on, so
+/// that only that slider follows it.
+#[derive(Debug, Clone)]
+struct SliderDrag(SharedString);
+
+/// What a drag shows under the pointer: nothing, the thumb moves instead.
+struct NoPreview;
+
+impl Render for NoPreview {
+    fn render(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut gpui::Context<'_, Self>,
+    ) -> impl IntoElement {
+        gpui::Empty
     }
 }
 
@@ -66,43 +107,7 @@ pub fn slider(
     on_change: &OnChange<Percent>,
 ) -> AnyElement {
     let id: SharedString = id.into();
-    let fraction = value.fraction();
-    let rail_top = (BAND - RAIL) / 2.0;
-    let half_thumb = THUMB / 2.0;
     let accent = palette.shared;
-
-    let rail = div()
-        .absolute()
-        .left_0()
-        .right_0()
-        .top(px(rail_top))
-        .h(px(RAIL))
-        .rounded_full()
-        .bg(palette.well)
-        .shadow(vec![BoxShadow::new(px(0.0), px(1.0), palette.well_shade)
-            .blur_radius(px(2.0))
-            .inset()]);
-    let fill = fill(fraction, rail_top, palette);
-    let thumb = thumb(&id, fraction, palette);
-
-    let mut steps = div().flex().flex_1().h_full();
-    for step in 0..=STEPS {
-        let area = hit_area(&id, usize::from(step), step, on_change);
-        steps = steps.child(area.w(relative(hit_fraction(step))));
-    }
-    // The thumb overhangs the rail ends by half its width; those margins
-    // select the end values.
-    let overlay = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left(px(-half_thumb))
-        .right(px(-half_thumb))
-        .flex()
-        .child(hit_area(&id, LEFT_MARGIN, 0, on_change).w(px(half_thumb)))
-        .child(steps)
-        .child(hit_area(&id, RIGHT_MARGIN, STEPS, on_change).w(px(half_thumb)));
-
     let on_key = on_change.clone();
     let transparent = Hsla {
         a: 0.0,
@@ -112,7 +117,7 @@ pub fn slider(
     div()
         .id(ElementId::from((id.clone(), usize::MAX)))
         .track_focus(focus)
-        .group(id)
+        .group(id.clone())
         .flex()
         .items_center()
         .gap(px(spacing::M))
@@ -125,34 +130,119 @@ pub fn slider(
         .focus(move |style| style.border_color(ring))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             if let Some(next) = slider_step_for_key(value, event.keystroke.key.as_str()) {
-                on_key(next, window, cx);
+                if next != value {
+                    on_key(next, window, cx);
+                }
                 cx.stop_propagation();
             }
         })
-        .child(
-            div()
-                .relative()
-                .flex_1()
-                .h(px(BAND))
-                .mx(px(half_thumb))
-                .child(rail)
-                .child(fill)
-                .child(thumb)
-                .child(overlay),
-        )
+        .child(band(&id, value, palette, on_change))
         .child(readout(value, palette))
         .into_any_element()
 }
 
+/// The band the rail, the fill and the thumb sit in, and that takes the
+/// pointer: a press sets the value, a drag follows it.
+fn band(
+    id: &SharedString,
+    value: Percent,
+    palette: &Palette,
+    on_change: &OnChange<Percent>,
+) -> impl IntoElement {
+    let fraction = value.fraction();
+    let half_thumb = THUMB / 2.0;
+    let rail_top = (BAND - RAIL) / 2.0;
+    // Where the band was laid out this frame, for presses: a press event
+    // carries the pointer, not the bounds of what was pressed.
+    let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::new(Cell::new(None));
+    let measure = {
+        let bounds = Rc::clone(&bounds);
+        canvas(
+            move |laid_out, _, _| bounds.set(Some(laid_out)),
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_full()
+    };
+    let on_press = on_change.clone();
+    let on_drag = on_change.clone();
+    let dragged = id.clone();
+    let rail = div()
+        .absolute()
+        .left(px(half_thumb))
+        .right(px(half_thumb))
+        .top(px(rail_top))
+        .h(px(RAIL))
+        .rounded_full()
+        .bg(palette.well)
+        .shadow(vec![BoxShadow::new(px(0.0), px(1.0), palette.well_shade)
+            .blur_radius(px(2.0))
+            .inset()]);
+    div()
+        .id(ElementId::from((id.clone(), usize::MAX - 1)))
+        .relative()
+        .flex_1()
+        .h(px(BAND))
+        .cursor_pointer()
+        .child(measure)
+        .child(rail)
+        .child(
+            div()
+                .absolute()
+                .left(px(half_thumb))
+                .right(px(half_thumb))
+                .top_0()
+                .bottom_0()
+                .child(glide(id, "fill", fraction, fill(rail_top, palette)))
+                .child(glide(id, "thumb", fraction, thumb(id, palette))),
+        )
+        .on_mouse_down(MouseButton::Left, move |event, window, cx| {
+            if let Some(laid_out) = bounds.get() {
+                let next = value_in(event.position.x, laid_out);
+                if next != value {
+                    on_press(next, window, cx);
+                }
+            }
+        })
+        .on_drag(SliderDrag(id.clone()), |_, _, _, cx| cx.new(|_| NoPreview))
+        .on_drag_move(move |event: &gpui::DragMoveEvent<SliderDrag>, window, cx| {
+            if event.drag(cx).0 != dragged {
+                return;
+            }
+            let next = value_in(event.event.position.x, event.bounds);
+            if next != value {
+                on_drag(next, window, cx);
+            }
+        })
+}
+
+/// `part` of slider `id`, placed at `fraction` of the rail through a
+/// spring: the fill takes it as its width, the thumb as its position.
+fn glide(id: &SharedString, part: &'static str, fraction: f32, element: Div) -> impl IntoElement {
+    let key = ElementId::from(SharedString::from(format!("{id}-{part}")));
+    let is_fill = part == "fill";
+    element.with_spring(
+        key,
+        SpringAnimation::new(GLIDE).to(fraction),
+        move |element, at: f32| {
+            let at = relative(at.clamp(0.0, 1.0));
+            if is_fill {
+                element.w(at)
+            } else {
+                element.left(at)
+            }
+        },
+    )
+}
+
 /// The lit part of the rail, from its start to the value.
-fn fill(fraction: f32, rail_top: f32, palette: &Palette) -> Div {
+fn fill(rail_top: f32, palette: &Palette) -> Div {
     let accent = palette.shared;
     div()
         .absolute()
         .left_0()
         .top(px(rail_top))
         .h(px(RAIL))
-        .w(relative(fraction))
         .rounded_full()
         .bg(linear_gradient(
             90.0,
@@ -166,12 +256,11 @@ fn fill(fraction: f32, rail_top: f32, palette: &Palette) -> Div {
 }
 
 /// The pearl thumb with its violet core, centred on the value.
-fn thumb(id: &SharedString, fraction: f32, palette: &Palette) -> Div {
+fn thumb(id: &SharedString, palette: &Palette) -> Div {
     let accent = palette.shared;
     div()
         .absolute()
         .top(px((BAND - THUMB) / 2.0))
-        .left(relative(fraction))
         .ml(px(-THUMB / 2.0))
         .size(px(THUMB))
         .flex()
@@ -201,32 +290,6 @@ pub(super) fn pearl(top: Hsla, bottom: Hsla) -> gpui::Background {
     )
 }
 
-/// The hit area number `index` of slider `id`, which selects `step` when
-/// pressed or dragged over.
-fn hit_area(
-    id: &SharedString,
-    index: usize,
-    step: u8,
-    on_change: &OnChange<Percent>,
-) -> gpui::Stateful<Div> {
-    let step_value = Percent::new(step * Percent::STEP);
-    let on_press = on_change.clone();
-    let on_drag = on_change.clone();
-    div()
-        .id(ElementId::from((id.clone(), index)))
-        .flex_none()
-        .h_full()
-        .cursor_pointer()
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            on_press(step_value, window, cx);
-        })
-        .on_mouse_move(move |event, window, cx| {
-            if event.pressed_button == Some(MouseButton::Left) {
-                on_drag(step_value, window, cx);
-            }
-        })
-}
-
 /// The value, in a small sunken readout of fixed width so the layout does
 /// not move as the value changes.
 fn readout(value: Percent, palette: &Palette) -> Div {
@@ -248,38 +311,57 @@ fn readout(value: Percent, palette: &Palette) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use gpui::{point, size};
+
     use super::*;
 
     #[test]
-    fn keys_move_the_value_by_steps_and_clamp() {
+    fn keys_move_the_value_by_one_and_clamp() {
         let value = Percent::new(50);
-        assert_eq!(slider_step_for_key(value, "right"), Some(Percent::new(55)));
-        assert_eq!(slider_step_for_key(value, "left"), Some(Percent::new(45)));
-        assert_eq!(slider_step_for_key(value, "pageup"), Some(Percent::new(70)));
+        assert_eq!(slider_step_for_key(value, "right"), Some(Percent::new(51)));
+        assert_eq!(slider_step_for_key(value, "left"), Some(Percent::new(49)));
+        assert_eq!(slider_step_for_key(value, "pageup"), Some(Percent::new(60)));
+        assert_eq!(
+            slider_step_for_key(value, "pagedown"),
+            Some(Percent::new(40))
+        );
         assert_eq!(slider_step_for_key(value, "home"), Some(Percent::new(0)));
         assert_eq!(slider_step_for_key(value, "end"), Some(Percent::new(100)));
         assert_eq!(
             slider_step_for_key(Percent::new(100), "up"),
             Some(Percent::new(100))
         );
+        assert_eq!(
+            slider_step_for_key(Percent::new(3), "pagedown"),
+            Some(Percent::new(0))
+        );
         assert_eq!(slider_step_for_key(value, "a"), None);
     }
 
     #[test]
-    fn the_hit_areas_tile_the_rail_and_centre_on_their_steps() {
-        assert_eq!(STEPS, 20);
-        let total: f32 = (0..=STEPS).map(hit_fraction).sum();
-        assert!((total - 1.0).abs() < 1e-6);
-        // Each step's area is centred on the step's position on the rail,
-        // which is where the thumb is drawn for that value.
-        let mut start = 0.0;
-        for step in 0..=STEPS {
-            let width = hit_fraction(step);
-            let centre = start + width / 2.0;
-            let position = f32::from(step) / f32::from(STEPS);
-            let expected = position.clamp(width / 2.0, 1.0 - width / 2.0);
-            assert!((centre - expected).abs() < 1e-6, "step {step}");
-            start += width;
-        }
+    fn the_pointer_picks_the_nearest_whole_percent() {
+        // A 200 px rail from x = 100.
+        assert_eq!(value_at(100.0, 100.0, 200.0), Percent::new(0));
+        assert_eq!(value_at(300.0, 100.0, 200.0), Percent::new(100));
+        assert_eq!(value_at(200.0, 100.0, 200.0), Percent::new(50));
+        assert_eq!(value_at(201.2, 100.0, 200.0), Percent::new(51));
+        assert_eq!(value_at(200.9, 100.0, 200.0), Percent::new(50));
+        // Beyond the ends, and a rail with no length.
+        assert_eq!(value_at(-40.0, 100.0, 200.0), Percent::new(0));
+        assert_eq!(value_at(900.0, 100.0, 200.0), Percent::new(100));
+        assert_eq!(value_at(150.0, 100.0, 0.0), Percent::new(0));
+    }
+
+    #[test]
+    fn the_rail_is_inset_from_the_band_by_half_a_thumb() {
+        let band = Bounds {
+            origin: point(gpui::px(10.0), gpui::px(0.0)),
+            size: size(gpui::px(100.0 + THUMB), gpui::px(BAND)),
+        };
+        let start = 10.0 + THUMB / 2.0;
+        assert_eq!(value_in(gpui::px(start), band), Percent::new(0));
+        assert_eq!(value_in(gpui::px(start + 25.0), band), Percent::new(25));
+        assert_eq!(value_in(gpui::px(start + 100.0), band), Percent::new(100));
+        assert_eq!(value_in(gpui::px(10.0), band), Percent::new(0));
     }
 }

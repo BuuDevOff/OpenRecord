@@ -1,7 +1,7 @@
 //! Themes and the user's appearance settings (TASK.md 11.2,
 //! `docs/design/visual-direction.md`).
 //!
-//! [`ThemeSettings`] is what the Display tab edits. It resolves into a
+//! [`ThemeSettings`] is what the Appearance page of Settings edits. It resolves into a
 //! [`Palette`] for the views and a [`WindowBackgroundAppearance`] for the
 //! window, and is kept through the preferences port as
 //! [`AppearancePreferences`].
@@ -72,8 +72,8 @@ impl BlurMaterial {
 pub struct Percent(u8);
 
 impl Percent {
-    /// Step used by sliders and arrow keys.
-    pub const STEP: u8 = 5;
+    /// Step used by sliders and arrow keys: one whole percent.
+    pub const STEP: u8 = 1;
 
     /// `value`, clamped to 100.
     pub const fn new(value: u8) -> Self {
@@ -99,7 +99,7 @@ impl Percent {
     }
 }
 
-/// What the Display tab edits.
+/// What the Appearance page of Settings edits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ThemeSettings {
     /// Active theme.
@@ -492,9 +492,10 @@ mod tests {
     #[test]
     fn percent_clamps_and_steps() {
         assert_eq!(Percent::new(250).get(), 100);
-        assert_eq!(Percent::new(40).stepped(1).get(), 45);
-        assert_eq!(Percent::new(3).stepped(-1).get(), 0);
-        assert_eq!(Percent::new(98).stepped(2).get(), 100);
+        assert_eq!(Percent::new(40).stepped(1).get(), 41);
+        assert_eq!(Percent::new(0).stepped(-1).get(), 0);
+        assert_eq!(Percent::new(95).stepped(10).get(), 100);
+        assert_eq!(Percent::new(3).stepped(-10).get(), 0);
         assert!((Percent::new(25).fraction() - 0.25).abs() < f32::EPSILON);
     }
 
