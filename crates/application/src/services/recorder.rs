@@ -7,6 +7,9 @@
 //! composition root's [`RecordingLauncher`]. The lock is never held while
 //! the launcher opens or drains a pipeline, so the status stays readable
 //! during both.
+//!
+//! Logs carry counts and outcomes, never a file name or a folder: both
+//! hold user content (the folder holds the account name).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
@@ -22,8 +25,10 @@ use crate::ports::recorder::{
 pub const NAME_ATTEMPTS: u32 = 99;
 
 /// What the status says after a recording that did not finish cleanly.
-pub const INCOMPLETE: &str =
-    "The recording ended with an error; the file keeps what was written before it.";
+pub const INCOMPLETE: &str = "The recording ended with an error; the file was kept.";
+
+/// Why nothing started when every name of this second is taken.
+pub const NAMES_TAKEN: &str = "Every file name for this second is taken.";
 
 /// The file name of a recording started at `time`. `attempt` 1 is the plain
 /// name; later attempts add ` (attempt)`.
@@ -113,10 +118,7 @@ impl RecorderService {
                 Err(LaunchError::Failed(reason)) => return Err(RecorderError::Failed(reason)),
             }
         }
-        Err(RecorderError::Failed(format!(
-            "Every name for a recording started at this second is taken in {}.",
-            directory.display()
-        )))
+        Err(RecorderError::Failed(NAMES_TAKEN.to_owned()))
     }
 }
 
@@ -165,7 +167,7 @@ impl Recorder for RecorderService {
         };
         match launched {
             Ok((path, run)) => {
-                info!(path = %path.display(), "recording started");
+                info!("recording started");
                 *state = State::Recording {
                     path: path.clone(),
                     run,
@@ -184,7 +186,7 @@ impl Recorder for RecorderService {
     }
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
-        let (path, run) = {
+        let run = {
             let mut state = self.lock();
             match &*state {
                 State::Recording { .. } => {}
@@ -197,15 +199,14 @@ impl Recorder for RecorderService {
             let State::Recording { path, run } = std::mem::replace(&mut *state, placeholder) else {
                 unreachable!("checked above while holding the lock");
             };
-            *state = State::Stopping { path: path.clone() };
-            (path, run)
+            *state = State::Stopping { path };
+            run
         };
         let stopped = run.stop();
         let mut state = self.lock();
         match stopped {
             Ok(file) => {
                 info!(
-                    path = %file.path.display(),
                     recorded_ms = file.recorded.as_millis(),
                     bytes = file.bytes,
                     frames = file.frames,
@@ -220,7 +221,7 @@ impl Recorder for RecorderService {
                 Ok(file)
             }
             Err(reason) => {
-                warn!(path = %path.display(), %reason, "the recording did not stop cleanly");
+                warn!(%reason, "the recording did not stop cleanly");
                 *state = State::Idle {
                     last: None,
                     problem: Some(format!("Could not stop recording: {reason}")),
@@ -441,7 +442,13 @@ mod tests {
                 .insert(named(&recording_file_name(TIME, attempt)));
         }
         let recorder = recorder(launcher);
-        assert!(matches!(recorder.start(), Err(RecorderError::Failed(_))));
+        assert_eq!(
+            recorder.start(),
+            Err(RecorderError::Failed(NAMES_TAKEN.into()))
+        );
+        // The sentence names no folder: it is logged, and the folder holds
+        // the account name.
+        assert!(!NAMES_TAKEN.contains("videos"));
         assert!(matches!(
             recorder.status(),
             RecorderStatus::Ready {
