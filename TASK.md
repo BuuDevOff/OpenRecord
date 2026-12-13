@@ -194,6 +194,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 7.2b AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox.
 - [ ] Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes, B-frames and encoder latency controls.
   - [x] 7.3a The encoder's latency mode drives canvas pacing: `ZeroLatency` and `LowLatency` present each captured frame in the call that delivers it, `Balanced` and `HighQuality` keep the newest frame of a slot at one frame of latency; a source at the canvas rate fills one slot per frame at any phase (ADR-0050, proposed). Evidence: pacer unit tests (phases 0 to 75 % of a slot with ±0.5 ms jitter over 1000 frames: 0 superseded, 0 repeats) and the end-to-end bench in `docs/benchmarks.md`.
+  - [x] 7.3b Adaptive quantization in the NVENC mapping (ADR-0052, proposed): spatial AQ under every rate control but a fixed QP, temporal AQ with high-quality tuning and a variable rate when the GPU reports it; the bit positions named in `sys.rs` from the D11 sources. Checked on an RTX 3090 Ti: the presets leave AQ off, clips with AQ on decode in Media Foundation and CBR stays within its buffer bound. The quality gain is not measured (`docs/progress.md`, 2026-12-13).
 - [ ] Implement audio codecs AAC, Opus, FLAC and PCM where container permits.
   - [x] 7.4a AAC-LC encoder and decoder through Windows Media Foundation: 44.1 and 48 kHz, mono, stereo and 5.1, encoder delay measured (ADR-0022).
   - [ ] 7.4b Opus, FLAC and PCM, and AAC off Windows.

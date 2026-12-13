@@ -40,6 +40,54 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Adaptive quantization in the NVENC mapping
+
+- Task / milestone: `TASK.md` 7.3b (new): adaptive quantization chosen
+  from the rate control and the latency mode, part of 7.3.
+- Implementation (branch `wf/encoding-output`):
+  - `9e71d43`: `crates/nvenc/src/sys.rs` names the bit fields of
+    `NV_ENC_RC_PARAMS` (`rc_flag`), the multi-pass values and the
+    lookahead and temporal-AQ caps, with where each was read (owner
+    decision D11: the MIT crates on docs.rs, nothing downloaded). The
+    mapping sets spatial AQ under every rate control but a fixed QP and
+    temporal AQ with high-quality tuning and a variable rate, when the
+    GPU reports it. It replaces the preset's AQ bits and keeps its other
+    bits. The probe now reads back the preset's bit fields and
+    multi-pass.
+  - `1b52e5d`: ADR-0052 (proposed) adds the two rows to the ADR-0018
+    table.
+- Tests (Windows 11, RTX 3090 Ti, driver API 13.0):
+  - `cargo test -q -p openrecord-nvenc --lib`: `44 passed` (three new:
+    the AQ choice per latency and rate control, a GPU without temporal
+    AQ, and the AQ bits replacing a preset's at strength 8 while its
+    lookahead bits stay).
+  - `cargo test -q -p openrecord-nvenc --test nvenc_live -- --nocapture`:
+    `1 passed`. H.264 and HEVC report temporal AQ and lookahead; the P4
+    low-latency preset reads back `rc_flags: 0` and `multi_pass: 0`
+    for both, so AQ was off before this change.
+  - `cargo test -q -p openrecord-tests --test nvenc_clips_live --test
+    nvenc_records_fmp4 --test nvenc_alloc_live -- --nocapture`: all
+    passed with AQ on. Media Foundation decodes 60 pictures of each
+    H.264 and HEVC clip at 256 x 144 and 1920 x 1080 with every bar edge
+    within 0 px. CBR on noise: H.264 1000 kb/s gives 999 and 4000 gives
+    4058; HEVC 1000 gives 1030 and 4000 gives 4061 (−0.1 % to +3.0 %,
+    inside the ±4.7 % its 250 ms buffer allows; +0.7 % to +2.8 % before).
+  - Gate on `1b52e5d` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1540 passed, 0 failed, 29 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11 with one NVIDIA GPU. Linux NVENC not
+  run.
+- Limitations:
+  - The quality gain is not measured: there is no PSNR or SSIM check in
+    the repository yet.
+  - Lookahead, minimum and maximum QP, multi-pass, B-frames as
+    references and intra refresh are named in `sys.rs` but not used.
+    Dynamic bitrate (`nvEncReconfigureEncoder`) stays blocked: the
+    positions of `resetEncoder` and `forceIDR` in
+    `NV_ENC_RECONFIGURE_PARAMS` were not seen in either source.
+- Commit / PR: `9e71d43`, `1b52e5d` on `wf/encoding-output`, not merged.
+
 ### 2026-12-13 — Mux and write path: one-copy packets, reused fragment buffers, durability thread (ADR-0051, proposed)
 
 - Task / milestone: `TASK.md` 7.5e, 8.2c, 9.6b and 13.2b (sub-items of
