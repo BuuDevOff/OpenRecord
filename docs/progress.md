@@ -40,6 +40,80 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Motion choice and layout presets in Settings > Appearance
+
+- Task / milestone: `TASK.md` 11.8c (the part left: the layout on the
+  Display settings) and 11.8e (new): the motion choice.
+- Implementation (branch `wf/ui-design-system`):
+  - `a106ca0`: `DisplayPreferences` gains `motion`, Full (the default)
+    or Reduced. `workspace.json` moves to format version 2 with
+    `display.motion`. A version 1 file still reads, as full motion, and
+    the next save writes version 2. An unknown motion value makes the
+    file unreadable (defaults, file kept until the next save), as an
+    unknown dock does. ADR-0041 (Proposed) says so.
+  - `f65e782`: a Display section on the Appearance page, with a Motion
+    row (Full or Reduced, a segmented control). Production keeps the
+    value with the layout, so a delayed layout save never writes an
+    older motion back. It calls GPUI's `set_reduce_motion` when it loads
+    the workspace and on each change, then saves after the usual delay.
+    Settings reaches it through the shell (`Shell::motion`,
+    `Shell::set_motion`). With Reduced, GPUI's springs and animations
+    draw their end state, and the pointer light stays off
+    (`production/light.rs` already reads the flag).
+  - `55be6b5`: a Layout row in the same section with three presets:
+    Default (`WorkspaceLayout::DEFAULT`, so a reset), Focus on the
+    preview (both rails and the mixer folded) and Large mixer (320 px).
+    A preset replaces the Production layout through the shell, closes
+    an open layout menu or drag, and is saved like any change. The
+    saved named layouts stay in the Production layout menu.
+  - `b4881ca`: the pointer-light test sets Reduced in the workspace, as
+    the user does; setting GPUI's flag before the shell opened no longer
+    holds, since Production applies the saved motion when it loads.
+  - `8e3a908`: `Shell::set_motion` redraws through the shell, as
+    `update_settings` does, instead of updating the Settings view that
+    calls it.
+  - `01bad37`: the Motion caption says the system setting is not read.
+- Tests (Windows 11):
+  - `cargo test -q -p openrecord-storage --lib workspace`: `8 passed`
+    (a version 1 file reads with full motion and is written back as
+    version 2; `"motion": "reduced"` round-trips; `"motion":"slow"` is
+    corrupt; a version 3 file is refused).
+  - `cargo test -q -p openrecord-application --lib ports::workspace`:
+    `5 passed` (the presets are valid, distinct and not preview only;
+    Default comes first).
+  - Production in a headless 1440 x 900 window
+    (`workspace::window_tests`): Reduced applies at once, is kept by a
+    later layout save, and a new Production view reading the store
+    applies it again; each preset shows its layout exactly and is
+    saved; the last one applied, Default, resets the layout.
+  - `components::toggle`, `components::motion`: with reduced motion the
+    switch knob asks for no frame and lands at its end; page entrances
+    and arriving rows ask for no frame. The segmented control's test
+    already covered it.
+  - `views::settings::appearance`: the Display section driven from the
+    keyboard against the real shell, in a 960 x 600 window: Right moves
+    Motion to Reduced and GPUI's flag follows; Enter on Focus on the
+    preview arranges Production; both reach the workspace store.
+  - `cargo test -q -p openrecord-ui --lib`: `388 passed`.
+  - `cargo test -q -p openrecord-ui --test pointer_light`: `1 passed`
+    (with Reduced kept in the workspace, the light draws nothing more).
+  - Gate on `01bad37` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1596 passed, 0 failed, 22 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok. The gate on `55be6b5` had failed on that test (1595
+    passed, 1 failed).
+- Platform coverage: Windows 11 headless tests. Not looked at on
+  screen. macOS and Linux not compiled or run.
+- Limitations:
+  - The system's reduced-motion setting is not read: GPUI 0.3.0 has no
+    reader on any platform, so motion is Full until the user picks
+    Reduced, whatever the system says.
+  - A new workspace format: a build without this change reads a
+    version 2 file as unreadable and starts from the defaults.
+  - Preview quality and UI scaling (the rest of 11.8) are not done.
+- Commit / PR: `a106ca0`, `f65e782`, `55be6b5`, `b4881ca`, `8e3a908`,
+  `01bad37` on `wf/ui-design-system`, not merged.
+
 ### 2026-12-13 — Hotkeys page built from the binding tables
 
 - Task / milestone: `TASK.md` 11.7f (new): the Hotkeys category of
