@@ -934,8 +934,10 @@ fn canvas(
 
 #[cfg(test)]
 mod tests {
-    use openrecord_application::ports::program::NotDrawn;
+    use openrecord_application::ports::program::{DrawnFrame, NotDrawn};
     use openrecord_domain::ids::SourceId;
+    use openrecord_domain::scene::{Transform, Vec2};
+    use openrecord_domain::source::SourceKindTag;
 
     use super::*;
 
@@ -999,6 +1001,70 @@ mod tests {
             ..frame
         };
         assert!(render_image(&short).is_none(), "rows shorter than the size");
+    }
+
+    /// A running preview that drew `0`.
+    struct Drew(DrawnFrame);
+
+    impl ProgramPreview for Drew {
+        fn status(&self) -> PreviewStatus {
+            PreviewStatus::Running {
+                not_drawn: Vec::new(),
+                problem: None,
+            }
+        }
+        fn start(&self, _: u32, _: u32) {}
+        fn stop(&self) {}
+        fn latest(&self) -> Option<Arc<PreviewFrame>> {
+            Some(Arc::clone(&self.0.frame))
+        }
+        fn drawn(&self) -> Option<DrawnFrame> {
+            Some(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn a_frame_is_outlined_where_it_was_drawn() {
+        let scenes = SceneService::in_memory();
+        let scene = scenes.add_scene(Some("Main")).unwrap();
+        scenes.set_active(scene).unwrap();
+        let (source, item) = scenes
+            .add_source(scene, SourceKindTag::Color.default_kind(), None)
+            .unwrap();
+        let at = |x| Transform {
+            position: Vec2::new(x, 50.0),
+            ..Transform::IDENTITY
+        };
+        scenes
+            .set_item_transform(scene, item, at(100.0), None)
+            .unwrap();
+        let drawn_from = scenes.snapshot();
+        // The scenes moved on after the frame was drawn.
+        scenes
+            .set_item_transform(scene, item, at(700.0), None)
+            .unwrap();
+        let preview = Drew(DrawnFrame {
+            frame: Arc::new(PreviewFrame {
+                width: 1,
+                height: 1,
+                bgra: Arc::from(vec![0; 4].into_boxed_slice()),
+                sequence: 3,
+            }),
+            collection: drawn_from,
+            scene: Some(scene),
+            sizes: Arc::new(HashMap::from([(source, CanvasSize::new(400, 300))])),
+            revision: 2,
+        });
+        let shown = poll(&preview, None, Some((1, 1)), None)
+            .frame
+            .expect("a new frame");
+        assert_eq!((shown.sequence, shown.revision), (3, 2));
+        let placed = shown.layout.item(item).expect("the item, as drawn");
+        assert_eq!(placed.transform.position, Vec2::new(100.0, 50.0));
+        assert!(
+            poll(&preview, None, Some((1, 1)), Some(3)).frame.is_none(),
+            "a frame on screen is not read again"
+        );
     }
 
     #[test]
