@@ -8,15 +8,21 @@
 //! tries again. The composition root calls [`StayAwake::set`] around the
 //! recorder's start and stop and the streaming service's start and stop,
 //! from a control thread, never a real-time one.
+//!
+//! Taking and releasing a hold may wait for the system (a D-Bus round
+//! trip on Linux), so both happen with the lock released: a query, or
+//! the other reason, never waits behind them.
 
 use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::ports::keep_awake::{AwakeHold, AwakeReason, KeepAwake};
 
-/// One reason's hold. A reason that ended is back to the default.
+/// One reason's state. A reason that ended is back to the default.
 #[derive(Default)]
 struct Slot {
+    /// The reason is active: a hold is wanted.
+    wanted: bool,
     hold: Option<AwakeHold>,
     /// A refusal was logged since the reason started.
     failure_logged: bool,
@@ -57,38 +63,64 @@ impl StayAwake {
     /// `reason` started (`true`) or ended (`false`). Never fails: a hold
     /// the system refuses is logged and the caller goes on.
     pub fn set(&self, reason: AwakeReason, active: bool) {
-        let mut slots = self.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        let slot = &mut slots[index(reason)];
         if !active {
-            // Dropping the hold releases it.
-            *slot = Slot::default();
+            // Taken out under the lock and dropped after it: dropping the
+            // hold releases it, which may wait for the system.
+            let ended = std::mem::take(&mut self.slots()[index(reason)]);
+            drop(ended);
             return;
         }
-        if slot.hold.is_some() {
-            return;
+        {
+            let mut slots = self.slots();
+            let slot = &mut slots[index(reason)];
+            slot.wanted = true;
+            if slot.hold.is_some() {
+                return;
+            }
         }
-        match self.keep_awake.hold(reason) {
-            Ok(hold) => slot.hold = Some(hold),
+        // Asked with the lock released: the system may take its time.
+        let taken = self.keep_awake.hold(reason);
+        let mut slots = self.slots();
+        let slot = &mut slots[index(reason)];
+        let surplus = match taken {
+            Ok(hold) if slot.wanted && slot.hold.is_none() => {
+                slot.hold = Some(hold);
+                None
+            }
+            // The reason ended while the system answered, or a concurrent
+            // start stored its hold first: this one is not needed.
+            Ok(hold) => Some(hold),
             Err(error) => {
-                if !slot.failure_logged {
+                if slot.wanted && !slot.failure_logged {
                     slot.failure_logged = true;
                     tracing::warn!(?reason, %error, "could not keep the system awake");
                 }
+                None
             }
-        }
+        };
+        drop(slots);
+        drop(surplus);
     }
 
     /// Whether a hold is taken for `reason`.
     #[must_use]
     pub fn is_held(&self, reason: AwakeReason) -> bool {
-        self.slots.lock().unwrap_or_else(PoisonError::into_inner)[index(reason)]
-            .hold
-            .is_some()
+        self.slots()[index(reason)].hold.is_some()
+    }
+
+    fn slots(&self) -> MutexGuard<'_, [Slot; 2]> {
+        self.slots.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::thread;
+    use std::time::Duration;
+
+    use crossbeam_channel::{unbounded, Receiver, Sender};
+
     use super::*;
     use crate::ports::keep_awake::KeepAwakeError;
     use crate::stand_ins::InMemoryKeepAwake;
@@ -183,6 +215,120 @@ mod tests {
         assert!(format!("{stay:?}").contains("recording_held: true"));
         drop(stay);
         assert_eq!(live(&keep_awake), 0);
+    }
+
+    /// A system that answers a hold only when the test lets it.
+    struct GatedKeepAwake {
+        entered: Sender<()>,
+        answer: Receiver<()>,
+        live: Arc<AtomicUsize>,
+        taken: AtomicUsize,
+    }
+
+    impl GatedKeepAwake {
+        fn new() -> (Arc<Self>, Receiver<()>, Sender<()>) {
+            let (entered, entries) = unbounded();
+            let (go, answer) = unbounded();
+            let gate = Arc::new(Self {
+                entered,
+                answer,
+                live: Arc::default(),
+                taken: AtomicUsize::new(0),
+            });
+            (gate, entries, go)
+        }
+
+        fn live(&self) -> usize {
+            self.live.load(Ordering::SeqCst)
+        }
+    }
+
+    impl KeepAwake for GatedKeepAwake {
+        fn hold(&self, _reason: AwakeReason) -> Result<AwakeHold, KeepAwakeError> {
+            self.entered.send(()).unwrap();
+            self.answer
+                .recv()
+                .map_err(|_| KeepAwakeError::Unavailable)?;
+            self.taken.fetch_add(1, Ordering::SeqCst);
+            self.live.fetch_add(1, Ordering::SeqCst);
+            let live = Arc::clone(&self.live);
+            Ok(AwakeHold::new(move || {
+                live.fetch_sub(1, Ordering::SeqCst);
+            }))
+        }
+    }
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    #[test]
+    fn a_slow_system_blocks_neither_queries_nor_the_end_of_the_reason() {
+        let (gate, entries, go) = GatedKeepAwake::new();
+        let stay = Arc::new(StayAwake::new(gate.clone()));
+        let starter = {
+            let stay = Arc::clone(&stay);
+            thread::spawn(move || stay.set(AwakeReason::Recording, true))
+        };
+        entries.recv_timeout(WAIT).unwrap();
+
+        // The system has not answered: a query, the other reason and the
+        // end of this one go through meanwhile.
+        let (done, finished) = unbounded();
+        let other = {
+            let stay = Arc::clone(&stay);
+            thread::spawn(move || {
+                let held = stay.is_held(AwakeReason::Recording);
+                assert!(format!("{stay:?}").contains("recording_held: false"));
+                stay.set(AwakeReason::Streaming, false);
+                stay.set(AwakeReason::Recording, false);
+                done.send(held).unwrap();
+            })
+        };
+        let held = finished
+            .recv_timeout(WAIT)
+            .expect("waited behind the system's answer");
+        assert!(!held);
+        other.join().unwrap();
+
+        // The answer comes after the reason ended: the hold is released,
+        // not kept.
+        go.send(()).unwrap();
+        starter.join().unwrap();
+        assert!(!stay.is_held(AwakeReason::Recording));
+        assert_eq!(gate.taken.load(Ordering::SeqCst), 1);
+        assert_eq!(gate.live(), 0);
+
+        // A later start takes a hold again.
+        go.send(()).unwrap();
+        stay.set(AwakeReason::Recording, true);
+        assert!(stay.is_held(AwakeReason::Recording));
+        assert_eq!(gate.live(), 1);
+    }
+
+    #[test]
+    fn two_starts_racing_keep_one_hold() {
+        let (gate, entries, go) = GatedKeepAwake::new();
+        let stay = Arc::new(StayAwake::new(gate.clone()));
+        let starters: Vec<_> = (0..2)
+            .map(|_| {
+                let stay = Arc::clone(&stay);
+                thread::spawn(move || stay.set(AwakeReason::Streaming, true))
+            })
+            .collect();
+        // Both asked the system before either got an answer.
+        for _ in 0..2 {
+            entries.recv_timeout(WAIT).unwrap();
+        }
+        for _ in 0..2 {
+            go.send(()).unwrap();
+        }
+        for starter in starters {
+            starter.join().unwrap();
+        }
+        assert!(stay.is_held(AwakeReason::Streaming));
+        assert_eq!(gate.taken.load(Ordering::SeqCst), 2);
+        assert_eq!(gate.live(), 1, "the second hold is released");
+        stay.set(AwakeReason::Streaming, false);
+        assert_eq!(gate.live(), 0);
     }
 
     #[test]
