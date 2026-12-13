@@ -31,7 +31,7 @@
 
 mod recording;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -159,12 +159,12 @@ fn with_persistent_destinations(services: UiServices) -> (UiServices, bool) {
         Ok(opened) => {
             if let Some(aside) = &opened.set_aside {
                 warn!(
-                    moved_to = %aside.display(),
+                    moved_to = %file_name(aside),
                     "the destination list was unreadable and was moved aside; starting with an empty list"
                 );
             }
             let repository = opened.repository;
-            info!(path = %repository.path().display(), "destination list");
+            info!("destination list opened");
             let credentials = OsCredentialStore::new(repository.profile_id());
             let services = UiServices {
                 destinations: Arc::new(repository),
@@ -220,11 +220,11 @@ fn with_persistent_preferences(services: UiServices) -> UiServices {
         Ok(opened) => {
             if let Some(aside) = &opened.set_aside {
                 warn!(
-                    moved_to = %aside.display(),
+                    moved_to = %file_name(aside),
                     "the preferences file was unreadable and was moved aside; using the defaults"
                 );
             }
-            info!(path = %opened.store.path().display(), "preferences");
+            info!("preferences opened");
             UiServices {
                 preferences: Arc::new(opened.store),
                 preferences_persistence: Persistence::Saved,
@@ -266,13 +266,13 @@ fn with_persistent_scenes(mut services: UiServices) -> UiServices {
     let opened = match JsonSceneRepository::open(&path) {
         Ok(opened) => opened,
         Err(error) => {
-            warn!(path = %path.display(), %error, "scenes are kept in memory for this session");
+            warn!(%error, "scenes are kept in memory for this session");
             return services;
         }
     };
     if let Some(aside) = &opened.set_aside {
         warn!(
-            moved_to = %aside.display(),
+            moved_to = %file_name(aside),
             "the scene collection was unreadable and was moved aside; starting with an empty collection"
         );
     }
@@ -285,7 +285,6 @@ fn with_persistent_scenes(mut services: UiServices) -> UiServices {
     match SceneService::new(Arc::new(opened.repository)) {
         Ok(service) => {
             info!(
-                path = %path.display(),
                 scenes = service.snapshot().scenes().len(),
                 sources = service.snapshot().sources().len(),
                 revision = service.revision(),
@@ -340,6 +339,13 @@ fn display_capture() -> (Option<Arc<dyn VideoCapturePort>>, String) {
 /// Save the scene collection once more after the window closed: the UI
 /// saves shortly after each change, and this catches the last ones. It is
 /// skipped when the operating system ends the process instead.
+/// The last component of `path`, for a log line: logs never carry a
+/// directory, which holds the user's name.
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map_or_default(|name| name.to_string_lossy().into_owned())
+}
+
 fn flush_scenes_on_exit(service: &SceneService) {
     if service.save_state() == SaveState::Saved {
         info!(
@@ -378,11 +384,11 @@ fn with_audio_routing(services: UiServices) -> UiServices {
     };
     if let Some(aside) = &opened.set_aside {
         warn!(
-            moved_to = %aside.display(),
+            moved_to = %file_name(aside),
             "the audio routing was unreadable and was moved aside; starting with the default routing"
         );
     }
-    info!(path = %opened.repository.path().display(), "audio routing");
+    info!("audio routing opened");
     let routing = match AudioRoutingService::open(
         Arc::new(opened.repository),
         Arc::new(JsonAudioPresetCodec),
