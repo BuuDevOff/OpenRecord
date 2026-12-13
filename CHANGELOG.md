@@ -13,6 +13,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Record button in Production (ADR-0027, proposed): on Windows it
+  records the primary display, video only, at 30 fps into a fragmented
+  MP4 with its recovery journal in `Videos\Open Record`, named after the
+  local date and time. NVENC H.264 at 1920×1080 when an NVIDIA GPU
+  offers it, otherwise software AV1 at 640×360. The button shows the
+  time recorded; the status line shows the file's name or why it
+  failed. Not available on macOS and Linux yet; no pause, splitting or
+  scene recording.
 - Progress treemap of `TASK.md` in `docs/progress/treemap.svg`, shown in
   the README: one tile per section, sized by its checklist items
   (sub-items included) and coloured by the share checked.

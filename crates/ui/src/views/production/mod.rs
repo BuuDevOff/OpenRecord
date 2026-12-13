@@ -20,6 +20,7 @@ mod drawers;
 mod layout;
 mod mixer;
 mod readout;
+mod record;
 mod sampling;
 mod scenes;
 mod stage;
@@ -41,6 +42,7 @@ use self::actions::{CloseDrawer, ToggleChat, ToggleMixer, TogglePerformance, KEY
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
 use self::readout::ResourceReadout;
+use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
 use self::scenes::ScenesRail;
 use self::stage::PreviewStage;
@@ -118,6 +120,8 @@ pub struct ProductionView {
     /// The sampling loop; dropping it cancels the loop.
     sampler: Option<Task<()>>,
     camera: CameraState,
+    /// The Record control's recorder (ADR-0027).
+    record: RecordState,
     /// The transport control under the pointer.
     hint: Option<Hint>,
     /// Whether the window-dependent observers are installed.
@@ -158,6 +162,7 @@ impl ProductionView {
             gate: SamplerGate::default(),
             sampler: None,
             camera: CameraState::default(),
+            record: RecordState::default(),
             hint: None,
             window_wired: false,
             subscriptions: vec![appearance],
@@ -238,26 +243,35 @@ impl ProductionView {
         }
     }
 
+    /// The sampling loop: each tick samples the resources and reads the
+    /// recorder's status (the time recorded, ADR-0027) on the background
+    /// executor.
     fn spawn_sampler(window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
-        let monitor = Arc::clone(&cx.global::<UiServices>().resources);
+        let services = cx.global::<UiServices>();
+        let monitor = Arc::clone(&services.resources);
+        let recorder = Arc::clone(&services.recorder);
         cx.spawn_in(window, async move |this, cx| {
             // The first sample after a (re)start only primes the monitor.
             let mut priming = true;
             loop {
                 let tick = cx.update(|window, cx| {
                     let visible = window.is_visible();
-                    this.update(cx, |view, cx| view.tick(visible, cx))
+                    this.update(cx, |view, cx| (view.tick(visible, cx), view.record.actions))
                 });
-                if !matches!(tick, Ok(Ok(Tick::Sample))) {
+                let Ok(Ok((Tick::Sample, actions))) = tick else {
                     break;
-                }
+                };
                 let monitor = Arc::clone(&monitor);
-                let snapshot = cx
+                let recorder = Arc::clone(&recorder);
+                let (snapshot, record) = cx
                     .background_executor()
-                    .spawn(async move { monitor.sample() })
+                    .spawn(async move { (monitor.sample(), recorder.status()) })
                     .await;
                 let applied = this.update(cx, |view, cx| {
                     view.apply_snapshot(&snapshot, priming, cx);
+                    if view.record.apply_refresh(actions, record) {
+                        view.request_redraw(cx);
+                    }
                 });
                 if applied.is_err() {
                     break;

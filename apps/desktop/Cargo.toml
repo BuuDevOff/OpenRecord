@@ -37,5 +37,13 @@ openrecord-virtual-camera.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# The Record control's launcher (ADR-0027): the shared Direct3D 11 device
+# and NVENC for the GPU path, and a block-on executor for the async
+# pipeline start, which the recorder runs on a background thread.
+openrecord-gpu.workspace = true
+openrecord-nvenc.workspace = true
+futures.workspace = true
+
 [lints]
 workspace = true

@@ -16,6 +16,10 @@ pub const PREFERENCES_FILE: &str = "preferences.json";
 /// Name of the scene collection inside [`config_dir`] (ADR-0026).
 pub const SCENES_FILE: &str = "scenes.json";
 
+/// Name of the folder inside the user's Videos folder that recordings go
+/// to (ADR-0027).
+pub const RECORDINGS_FOLDER: &str = "Open Record";
+
 /// Name of Open Record's directory inside the per-user config directory.
 #[cfg(any(windows, target_os = "macos"))]
 const APP_DIR: &str = "OpenRecord";
@@ -54,6 +58,29 @@ fn resolve_config_dir(
     }
 }
 
+/// The folder recordings go to, [`RECORDINGS_FOLDER`] inside the user's
+/// Videos folder, or `None` when the system names no Videos folder.
+///
+/// The Videos folder is [`dirs::video_dir`]:
+///
+/// | System  | Videos folder                                   |
+/// | ------- | ----------------------------------------------- |
+/// | Windows | `FOLDERID_Videos` (`SHGetKnownFolderPath`)      |
+/// | macOS   | `~/Movies`                                      |
+/// | Linux   | `XDG_VIDEOS_DIR` from `user-dirs.dirs`, if set  |
+///
+/// The folder is not created here; the recorder creates it when a
+/// recording starts.
+#[must_use]
+pub fn recordings_dir() -> Option<PathBuf> {
+    resolve_recordings_dir(dirs::video_dir())
+}
+
+/// [`recordings_dir`] with the Videos folder passed in.
+fn resolve_recordings_dir(videos: Option<PathBuf>) -> Option<PathBuf> {
+    videos.map(|videos| videos.join(RECORDINGS_FOLDER))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -78,6 +105,15 @@ mod tests {
             resolve_config_dir(Some("custom".into()), None),
             Some(PathBuf::from("custom"))
         );
+    }
+
+    #[test]
+    fn recordings_go_to_a_folder_of_their_own_in_videos() {
+        assert_eq!(
+            resolve_recordings_dir(Some(PathBuf::from("Videos"))),
+            Some(PathBuf::from("Videos").join("Open Record"))
+        );
+        assert_eq!(resolve_recordings_dir(None), None);
     }
 
     #[test]

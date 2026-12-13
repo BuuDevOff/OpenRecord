@@ -1,6 +1,6 @@
 //! In-memory stand-ins for the destination, credential, preferences,
-//! audio routing, resource, virtual camera, program preview and scene
-//! collection ports.
+//! audio routing, resource, virtual camera, program preview, recorder and
+//! scene collection ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
@@ -22,6 +22,7 @@ use crate::ports::audio_routing::AudioRoutingRepository;
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::preferences::{AppearancePreferences, PreferencesStore};
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
+use crate::ports::recorder::{RecordedFile, Recorder, RecorderError, RecorderStatus};
 use crate::ports::resources::{ResourceMonitor, ResourceSnapshot};
 use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, SceneDocument};
 use crate::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
@@ -264,6 +265,38 @@ impl CaptureTargets for UnavailableProgramPreview {
     }
 }
 
+/// A recorder that this build does not have.
+#[derive(Debug, Clone)]
+pub struct UnavailableRecorder {
+    reason: String,
+}
+
+impl UnavailableRecorder {
+    /// A recorder reporting `reason` as why nothing can be recorded.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl Recorder for UnavailableRecorder {
+    fn status(&self) -> RecorderStatus {
+        RecorderStatus::Unavailable {
+            reason: self.reason.clone(),
+        }
+    }
+
+    fn start(&self) -> Result<PathBuf, RecorderError> {
+        Err(RecorderError::Unavailable(self.reason.clone()))
+    }
+
+    fn stop(&self) -> Result<RecordedFile, RecorderError> {
+        Err(RecorderError::NotRecording)
+    }
+}
+
 /// A scene collection kept in memory: it is lost when the process exits.
 #[derive(Debug, Default)]
 pub struct InMemorySceneRepository {
@@ -394,6 +427,22 @@ mod tests {
             .write(Path::new("scenes.json"), &SceneDocument::empty())
             .is_err());
         assert_eq!(files.suggested_directory(), None);
+    }
+
+    #[test]
+    fn an_unavailable_recorder_says_why_and_records_nothing() {
+        let recorder = UnavailableRecorder::new("Not in this build.");
+        assert_eq!(
+            recorder.status(),
+            RecorderStatus::Unavailable {
+                reason: "Not in this build.".into()
+            }
+        );
+        assert_eq!(
+            recorder.start(),
+            Err(RecorderError::Unavailable("Not in this build.".into()))
+        );
+        assert_eq!(recorder.stop(), Err(RecorderError::NotRecording));
     }
 
     #[test]
