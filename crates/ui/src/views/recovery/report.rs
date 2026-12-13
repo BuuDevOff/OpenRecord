@@ -14,7 +14,7 @@ use crate::tokens::{font_size, px, radius, spacing};
 const NOTICE_HEIGHT: f32 = 40.0;
 /// The tallest the list grows before it scrolls, so the tab keeps most of
 /// the window.
-const LIST_MAX_HEIGHT: f32 = 280.0;
+const LIST_MAX_HEIGHT: f32 = 240.0;
 /// Room above a status dot, to sit on the first line of its row.
 const DOT_TOP: f32 = 6.0;
 
@@ -120,11 +120,26 @@ impl RecoveryView {
             .max_h(px(LIST_MAX_HEIGHT))
             .overflow_y_scroll()
             .children(rows.iter().map(|row| Self::row(row, palette, cx)));
-        panel.child(list)
+        let panel = panel.child(list);
+        // Under the list rather than in it, so the whole question shows
+        // however far the list is scrolled.
+        match rows
+            .iter()
+            .find_map(|row| row.question.as_ref().map(|question| (row, question)))
+        {
+            Some((row, question)) => panel.child(Self::confirmation(
+                u64::from(row.key.index),
+                question,
+                row.enabled,
+                palette,
+                cx,
+            )),
+            None => panel,
+        }
     }
 
-    /// One recording: its name, where it stands, what the scan found, its
-    /// button, and the removal question while it is asked.
+    /// One recording: its name, where it stands, what the scan found and
+    /// its button. It takes the selected fill while its removal is asked.
     fn row(row: &Row, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
         let id = u64::from(row.key.index);
         let asking = row.question.is_some();
@@ -173,14 +188,8 @@ impl RecoveryView {
             .flex_col()
             .rounded(px(radius::MD))
             .child(main);
-        if let Some(question) = &row.question {
-            item.bg(palette.selected).child(Self::confirmation(
-                id,
-                question,
-                row.enabled,
-                palette,
-                cx,
-            ))
+        if asking {
+            item.bg(palette.selected)
         } else {
             let hover = palette.raised;
             item.hover(move |style| style.bg(hover))
@@ -235,8 +244,9 @@ impl RecoveryView {
         Some(element.into_any_element())
     }
 
-    /// The question under a row before its original is removed. Keep comes
-    /// first; Escape keeps too.
+    /// The question asked before an original is removed, at the foot of
+    /// the report on the selected fill of its row. Keep comes first;
+    /// Escape keeps too.
     fn confirmation(
         id: u64,
         question: &str,
@@ -266,10 +276,12 @@ impl RecoveryView {
         };
         div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(spacing::M))
-            .px(px(spacing::M))
-            .pb(px(spacing::M))
+            .p(px(spacing::M))
+            .rounded(px(radius::MD))
+            .bg(palette.selected)
             .child(
                 div()
                     .id(("recovery-question", id))
