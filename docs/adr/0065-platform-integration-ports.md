@@ -341,7 +341,9 @@ pub struct Chord { pub modifiers: Modifiers, pub key: ChordKey }
 impl Chord {
     /// At least one of control, alt or platform, or a function key, so
     /// that a plain letter is never taken from every application. The key
-    /// must also be within its documented range.
+    /// must also be within its documented range. Adapters may refuse more:
+    /// on Windows, chords with the Windows key and F12, which the system
+    /// reserves (ADR-0065).
     pub fn is_allowed(&self) -> bool;
 }
 
@@ -421,9 +423,12 @@ pub trait GlobalHotkeys: Send + Sync {
   - macOS (later): not decided. The documented route, an `NSEvent`
     global monitor, needs accessibility trust and only observes; the
     Carbon route was not read. `NeedsPermission` exists for it.
-- **Stand-in.** `InMemoryGlobalHotkeys` marks every allowed chord
-  `Active` (trigger text such as "Ctrl+Shift+R") and every other one
-  `Refused`, and has `press(id)` for tests.
+- **Stand-in.** `InMemoryGlobalHotkeys` follows the Windows adapter's
+  rule, so that use cases and UI tested against it offer only chords the
+  shipped adapter takes: it marks every allowed chord without `platform`
+  and other than F12 `Active` (trigger text such as "Ctrl+Shift+R") and
+  every other one `Refused`, and has `press(id)` for tests.
+  `Chord::is_allowed` says that adapters may refuse more.
 
 #### `ports/system_permissions.rs`
 

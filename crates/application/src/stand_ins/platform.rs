@@ -156,8 +156,10 @@ struct LiveHotkeys {
     active: Vec<HotkeyId>,
 }
 
-/// Marks every allowed chord active and every other one refused, and lets
-/// a test press them. It registers nothing with the system.
+/// Follows the Windows adapter of ADR-0065: marks active every allowed
+/// chord without the Windows key and other than F12, both reserved by the
+/// system, and refused every other one; lets a test press them. It
+/// registers nothing with the system.
 #[derive(Debug, Default)]
 pub struct InMemoryGlobalHotkeys {
     live: Arc<Mutex<Option<LiveHotkeys>>>,
@@ -191,7 +193,7 @@ impl GlobalHotkeys for InMemoryGlobalHotkeys {
         let states: Vec<(HotkeyId, HotkeyState)> = bindings
             .iter()
             .map(|binding| {
-                let state = if binding.chord.is_allowed() {
+                let state = if windows_accepts(binding.chord) {
                     HotkeyState::Active {
                         trigger: trigger(binding.chord),
                     }
@@ -215,14 +217,22 @@ impl GlobalHotkeys for InMemoryGlobalHotkeys {
     }
 }
 
-/// The chord as Windows users read it, for example "Ctrl+Shift+R".
+/// What the Windows adapter registers (ADR-0065): an allowed chord, not
+/// with the Windows key and not F12, which `RegisterHotKey`'s page
+/// reserves for the system and the debugger. The adapter refuses the
+/// others without asking the system.
+fn windows_accepts(chord: Chord) -> bool {
+    chord.is_allowed() && !chord.modifiers.platform && chord.key != ChordKey::Function(12)
+}
+
+/// The chord as Windows users read it, for example "Ctrl+Shift+R". Never
+/// called with the Windows key, which [`windows_accepts`] refuses.
 fn trigger(chord: Chord) -> String {
     let modifiers = chord.modifiers;
     let mut parts: Vec<String> = [
         (modifiers.control, "Ctrl"),
         (modifiers.alt, "Alt"),
         (modifiers.shift, "Shift"),
-        (modifiers.platform, "Win"),
     ]
     .into_iter()
     .filter(|(held, _)| *held)
@@ -428,7 +438,6 @@ mod tests {
                 7,
                 Modifiers {
                     alt: true,
-                    platform: true,
                     ..Modifiers::default()
                 },
                 ChordKey::Digit(4),
@@ -439,10 +448,56 @@ mod tests {
             vec![(
                 HotkeyId(7),
                 HotkeyState::Active {
-                    trigger: "Alt+Win+4".into()
+                    trigger: "Alt+4".into()
                 }
             )]
         );
+    }
+
+    #[test]
+    fn hotkeys_refuse_what_the_windows_adapter_refuses() {
+        let hotkeys = InMemoryGlobalHotkeys::default();
+        let alt_win = Modifiers {
+            alt: true,
+            platform: true,
+            ..Modifiers::default()
+        };
+        let control = Modifiers {
+            control: true,
+            ..Modifiers::default()
+        };
+        let registration = hotkeys
+            .register(&[
+                binding(1, alt_win, ChordKey::Digit(4)),
+                binding(2, Modifiers::default(), ChordKey::Function(12)),
+                binding(3, control, ChordKey::Function(12)),
+                binding(4, Modifiers::default(), ChordKey::Function(11)),
+            ])
+            .unwrap();
+        // Allowed by the port, reserved on Windows: the Windows key and
+        // F12 with any modifiers.
+        assert!(Chord {
+            modifiers: alt_win,
+            key: ChordKey::Digit(4)
+        }
+        .is_allowed());
+        assert_eq!(
+            registration.states,
+            vec![
+                (HotkeyId(1), HotkeyState::Refused),
+                (HotkeyId(2), HotkeyState::Refused),
+                (HotkeyId(3), HotkeyState::Refused),
+                (
+                    HotkeyId(4),
+                    HotkeyState::Active {
+                        trigger: "F11".into()
+                    }
+                ),
+            ]
+        );
+        assert!(!hotkeys.press(HotkeyId(1)));
+        assert!(!hotkeys.press(HotkeyId(2)));
+        assert!(hotkeys.press(HotkeyId(4)));
     }
 
     #[test]

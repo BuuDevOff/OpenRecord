@@ -53,7 +53,9 @@ pub struct Chord {
 impl Chord {
     /// At least one of control, alt or platform, or a function key, so
     /// that a plain letter is never taken from every application. The key
-    /// must also be within its documented range.
+    /// must also be within its documented range. Adapters may refuse more:
+    /// on Windows, chords with the Windows key and F12, which the system
+    /// reserves (ADR-0065).
     #[must_use]
     pub fn is_allowed(&self) -> bool {
         let key_in_range = match self.key {
