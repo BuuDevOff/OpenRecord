@@ -161,13 +161,14 @@ fn run(shared: &Shared) {
         }
     }
     drop(listener);
-    let (events, relevant) = ffi::events();
+    let (events, relevant, display_reports) = ffi::events();
     debug!(
         checks = stats.checks,
         changes = stats.changes,
         slowest_us = stats.slowest.as_micros(),
         events,
         relevant,
+        display_reports,
         "exposure tracker stopped"
     );
 }

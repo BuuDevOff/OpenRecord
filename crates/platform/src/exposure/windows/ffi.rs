@@ -103,6 +103,9 @@ struct Recorded {
     events: u64,
     /// Window events about a top-level window.
     relevant: u64,
+    /// Display state reports received (Windows sends the current state
+    /// once on registration).
+    display_reports: u64,
 }
 
 thread_local! {
@@ -112,6 +115,7 @@ thread_local! {
             session: Session { locked: false, display_off: false },
             events: 0,
             relevant: 0,
+            display_reports: 0,
         })
     };
 }
@@ -140,11 +144,11 @@ pub(super) fn session() -> Session {
     RECORDED.with(Cell::get).session
 }
 
-/// The window events this thread received, and how many of them were about
-/// a top-level window.
-pub(super) fn events() -> (u64, u64) {
+/// The window events this thread received, how many of them were about a
+/// top-level window, and the display state reports it received.
+pub(super) fn events() -> (u64, u64, u64) {
     let recorded = RECORDED.with(Cell::get);
-    (recorded.events, recorded.relevant)
+    (recorded.events, recorded.relevant, recorded.display_reports)
 }
 
 fn hwnd(window: NativeWindow) -> HWND {
@@ -307,6 +311,7 @@ unsafe extern "system" fn on_message(
                     ((*setting).PowerSetting, data)
                 };
                 if guid == GUID_SESSION_DISPLAY_STATUS {
+                    record(|recorded| recorded.display_reports += 1);
                     if let Some(off) = occlusion::display_off(data) {
                         record(|recorded| {
                             recorded.session.display_off = off;

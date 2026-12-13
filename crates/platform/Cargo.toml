@@ -51,6 +51,8 @@ mach2 = "0.6"
 # Prints the monitor's debug log (adapter classification) in the live
 # test and the probe example.
 tracing-subscriber.workspace = true
+# The exposure probe example waits on the tracker's change stream.
+futures.workspace = true
 
 [target.'cfg(windows)'.dev-dependencies]
 # A Direct3D 11 load for the live GPU test and the probe example.
