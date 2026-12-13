@@ -11,12 +11,12 @@ use gpui::{
     div, ease_out_quint, prelude::*, Animation, AnimationExt, App, ElementId, Styled, Window,
 };
 
-use crate::tokens::px;
+use crate::tokens::{self, px};
 
 /// Content taking the place of other content: a tab, a settings page.
-pub const ENTER: Duration = Duration::from_millis(220);
+pub const ENTER: Duration = tokens::motion::ENTER;
 /// A small piece of the interface arriving: a new row, an indicator.
-pub const ARRIVE: Duration = Duration::from_millis(180);
+pub const ARRIVE: Duration = tokens::motion::ARRIVE;
 /// How far entering content rises into place, in logical pixels.
 const RISE: f32 = 6.0;
 /// How far an arriving row slides in from the left.
