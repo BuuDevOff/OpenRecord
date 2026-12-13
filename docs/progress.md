@@ -40,6 +40,55 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Headless UI tests and the UI rendering baseline (ADR-0040, proposed)
+
+- Task / milestone: `TASK.md` 11.10a (headless render-cost harness with
+  recorded baseline numbers); ADR-0040.
+- Implementation (branch `wf/ui-design-system`):
+  - `28b6741`: GPUI's test platform (`test-support`) as a dev-dependency
+    of `openrecord-ui` and `openrecord-tests`; the `render-probe`
+    feature (off by default) counting the renders of `Shell`,
+    `ProductionView`, `ScenesRail`, `PreviewStage`, `SettingsView` and
+    `RecoveryView` and the allocations of each render; the headless
+    smoke test; ADR-0040.
+  - The commit adding this entry: `tests/tests/ui_render_cost.rs`, a
+    counting global allocator, a fake program preview and five
+    scenarios driven through simulated clicks, pointer moves and keys,
+    with the table recorded in `docs/benchmarks.md` ("UI rendering").
+- Tests and actual results (Windows 11 Pro 10.0.26300, AMD Ryzen 7
+  7800X3D, debug build):
+  - `cargo test -p openrecord-ui --test headless_smoke -- --nocapture`:
+    `opening: Shell 2, ProductionView 2, ScenesRail 2, PreviewStage 2,
+    SettingsView 0, RecoveryView 2`; `2 s idle: Shell 0, ...` (all 0);
+    `one frame: Shell 1, ProductionView 1, ScenesRail 1, PreviewStage 1,
+    SettingsView 0, RecoveryView 1`; `test result: ok. 1 passed`.
+  - `cargo test -p openrecord-tests --test ui_render_cost --
+    --nocapture`, run twice: the same render counts and allocations
+    both times (2 s idle: 0 renders; one preview frame: 1 render of each
+    view on screen; 100 pointer moves: 3; Production to Settings: 16
+    shell renders; one slider step: 10; `Shell` 57 allocations and
+    24,316 bytes per render, `ProductionView` 139 and 38,613; 661
+    allocations and 130,369 bytes per whole frame); frame time median
+    2.918 / 2.516 ms, p95 4.061 / 3.004 ms. Full table in
+    `docs/benchmarks.md`.
+  - `cargo clippy -p openrecord-desktop -- -D warnings` (the app build,
+    probe and test support off): exit 0.
+  - `cargo deny check`: advisories, bans, licenses and sources ok.
+- Platforms verified: Windows 11 only. Not verified: Linux and macOS
+  (the test platform and the title-bar click positions of
+  `ui_render_cost`, which assume the Windows window buttons elsewhere
+  than on Windows, have not run there).
+- Benchmark evidence: `docs/benchmarks.md`, "UI rendering (ADR-0040)".
+- Known limitations / blockers:
+  - The shell renders twice, not once, when its window opens: the first
+    frame of the Production subtree asks for a second one. The cause
+    was narrowed to that subtree (a plain root view renders once;
+    `ProductionView` as root renders twice) but not found.
+  - Test windows draw at every update that changed them, so render
+    counts are upper bounds of a real window's; frame times exclude
+    text shaping, rasterisation and the GPU.
+- Commit / PR: see the implementation list; not pushed.
+
 ### 2026-12-13 — Recovery at startup and the recovery report (ADR-0031, proposed)
 
 - Task / milestone: `TASK.md` 8.6d, desktop startup wiring and the

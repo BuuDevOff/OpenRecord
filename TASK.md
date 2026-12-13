@@ -301,6 +301,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement Marketplace browsing, search, categories, installed plugins, permissions, updates and uninstall.
   - [x] 11.9a Marketplace tab placeholder with categories and a not-implemented state; nothing is downloaded or installed.
 - [ ] Validate UI at 720p/1080p/1440p/4K and multiple DPI settings; test keyboard-only workflows and layout persistence.
+  - [x] 11.10a Headless render-cost harness (ADR-0040): GPUI test windows (`test-support`, dev-only), render counters for the six main views behind the off-by-default `render-probe` feature, a counting allocator, and baseline renders, allocations and frame times recorded in `docs/benchmarks.md` ("UI rendering"). Debug build with the no-op text system; verified on Windows 11 only.
 
 ## 12. Plugin architecture and marketplace
 - [ ] Define versioned plugin manifest, capability model, SDK and stable host interface; avoid unstable Rust ABI across binaries.

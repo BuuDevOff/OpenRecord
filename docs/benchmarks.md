@@ -102,6 +102,70 @@ A preview larger than about 1280×720 therefore cannot keep 30 frames a
 second on the CPU; the Direct3D 11 output that ADR-0028 lists as a
 follow-up removes both the full read back and the CPU composition.
 
+## UI rendering (ADR-0040)
+
+The "before" figures for the design-system work of `TASK.md` section
+11, taken on 2026-12-13 on the tree of the commit that adds this
+section: Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
+processors), Rust 1.100.1, `dev` profile (opt-level 0 for our crates and
+GPUI). Nothing was optimised yet.
+
+`cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`
+opens the shell over in-memory services and a fake program preview in a
+1440×900 GPUI test window (`TestAppContext`): drawn into memory, text
+laid out by GPUI's `NoopTextSystem`, nothing on screen. Time is GPUI's
+fake clock, advanced one 60 Hz frame at a time, each step delivering the
+frame callbacks animations wait for. The second of two consecutive runs:
+
+```text
+UI render cost: GPUI test window 1440 x 900, NoopTextSystem, simulated 60 Hz frames, debug build
+renders per view                                      Shell ProductionView     ScenesRail   PreviewStage   SettingsView   RecoveryView
+(a) 2 s idle, preview stopped                             0              0              0              0              0              0
+(b) one preview frame (+100 ms)                           1              1              1              1              0              1
+(c) 100 pointer moves over the left rail                  3              3              3              3              0              3
+(d) Production -> Settings (+1 s)                        16              1              1              1             15             16
+(e) one slider key step (+1 s)                           10              0              0              0             10             10
+allocations inside render() (element tree only: no layout, paint or child views), mean of 200 frames on Production:
+  Shell          57.0 allocations, 24316.0 bytes per render
+  ProductionView 139.0 allocations, 38613.0 bytes per render
+allocations per frame (whole window), median of 200: 661 allocations, 130369 bytes
+frame time over 200 frames (layout + element tree only, NoopTextSystem): median 2.516 ms, p95 3.004 ms
+```
+
+The render counts and allocations were identical in both runs; the
+first run's frame times were a median of 2.918 ms and a p95 of 4.061 ms.
+
+How to read it:
+
+- A row counts the `render` calls of each view during the scenario
+  (`openrecord_ui::probe`). (a) is 2 s with nothing happening, the fake
+  preview stopped and the resource monitor of the in-memory services
+  unavailable, so it is not the idle of the real app with live meters.
+  (b) is one new frame of a running preview, counted over the 100 ms
+  that follow it. (c) moves the pointer 100 times over the left rail,
+  one frame apart; its points come from layout figures, not from a hit
+  test. (d) clicks the Settings tab and (e) presses Right on the focused
+  window-opacity slider; both count the second that follows.
+- Every row renders every view on screen together: one change anywhere
+  redraws the whole window from the shell down.
+- The test platform draws at the end of every update that changed the
+  window; a real window draws at most once per display frame, so these
+  counts are upper bounds of a real window's.
+- "Allocations inside render()" is what the body of `render` allocates
+  while it builds the view's element tree: layout, paint and the child
+  views' own renders are not in it. "Allocations per frame" is the
+  whole window's draw (every render, layout, prepaint and paint), with
+  the counting allocator of the test.
+- Frame time is the wall-clock time of one full redraw started by a
+  change of the shell. It covers the element tree and layout with no
+  glyph shaping, no rasterisation and no GPU, in an unoptimised build:
+  compare it with itself across changes, not with the app.
+- The headless smoke test (`cargo test -p openrecord-ui --test
+  headless_smoke -- --nocapture`) adds the opening: the shell renders
+  twice when the window opens (the first frame of the Production tab
+  asks for a second one), 8 times until the in-memory services have all
+  answered, then once per change.
+
 ## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
 
 Whole-pipeline measurement, not a scenario result: it records whatever
