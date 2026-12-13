@@ -15,7 +15,9 @@
 //!   to memory, to a file, to a file synced after every fragment, and
 //!   through `run_mux_loop` into a recording file and journal synced at
 //!   every checkpoint, on the durability thread (the mux thread's time per
-//!   packet). CPU is counted in thread cycles.
+//!   packet, and `write` calls of 1 ms or more, during a sync or not); also
+//!   the NVENC readout's copy of those packets with and without its
+//!   conversion to 4-byte lengths. CPU is counted in thread cycles.
 //! - `c_e2e`: a synthetic 60 fps GPU capture through `Recording::start`
 //!   (canvas, compositor, NVENC, muxer, recording file and journal synced
 //!   at every checkpoint) for 10 s: capture to packet in the muxer,
@@ -56,7 +58,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use crossbeam_channel::{bounded, Sender};
 use futures::executor::block_on;
 use openrecord_application::cancellation::cancellation_pair;
@@ -90,7 +92,7 @@ use openrecord_media_core::{
     SystemMediaClock, Timestamp, VideoFrame,
 };
 use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer, Muxer};
-use openrecord_nvenc::{NvencBackend, NVENC_BACKEND_ID};
+use openrecord_nvenc::{bitstream, NvencBackend, NVENC_BACKEND_ID};
 use openrecord_recovery::{
     create_durable_file, create_journal_file, create_recording_file, journal_path_for,
     JournalHeader, RecordingFile,
@@ -684,13 +686,54 @@ fn a_direct_encode() {
 // b. Muxer throughput
 // ---------------------------------------------------------------------------
 
+/// A `write` call at least this long is noted with its time span.
+const SLOW_WRITE: Duration = Duration::from_millis(1);
+
 #[derive(Debug, Default)]
 struct SinkLog {
     writes: u64,
     syncs: Vec<Duration>,
+    /// When each sync started and ended.
+    sync_spans: Vec<(Instant, Instant)>,
+    /// When each `write` call of [`SLOW_WRITE`] or more started and ended.
+    slow_writes: Vec<(Instant, Instant)>,
 }
 
-/// A sink that counts `write` calls and times `sync_data`.
+impl SinkLog {
+    fn synced(&mut self, started: Instant) {
+        let ended = Instant::now();
+        self.syncs.push(ended - started);
+        self.sync_spans.push((started, ended));
+    }
+
+    /// The slow `write` calls: how many, the longest, and how many ran
+    /// while a sync did.
+    fn slow_writes(&self) -> String {
+        let longest = self
+            .slow_writes
+            .iter()
+            .map(|(started, ended)| *ended - *started)
+            .max()
+            .unwrap_or_default();
+        let during_sync = self
+            .slow_writes
+            .iter()
+            .filter(|(started, ended)| {
+                self.sync_spans
+                    .iter()
+                    .any(|(from, to)| started < to && from < ended)
+            })
+            .count();
+        format!(
+            "write() calls of {} ms or more {} (longest {:.3} ms, {during_sync} during a sync)",
+            SLOW_WRITE.as_millis(),
+            self.slow_writes.len(),
+            ms(longest),
+        )
+    }
+}
+
+/// A sink that counts and times `write` calls and times `sync_data`.
 struct CountingSink<W> {
     inner: W,
     log: Arc<Mutex<SinkLog>>,
@@ -699,8 +742,14 @@ struct CountingSink<W> {
 
 impl<W: Write> Write for CountingSink<W> {
     fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        let started = Instant::now();
         let written = self.inner.write(buffer)?;
-        self.log.lock().unwrap().writes += 1;
+        let ended = Instant::now();
+        let mut log = self.log.lock().unwrap();
+        log.writes += 1;
+        if ended - started >= SLOW_WRITE {
+            log.slow_writes.push((started, ended));
+        }
         Ok(written)
     }
 
@@ -714,7 +763,7 @@ impl SyncWrite for CountingSink<std::fs::File> {
         if self.sync {
             let started = Instant::now();
             self.inner.sync_data()?;
-            self.log.lock().unwrap().syncs.push(started.elapsed());
+            self.log.lock().unwrap().synced(started);
         }
         Ok(())
     }
@@ -730,7 +779,7 @@ impl SyncWrite for CountingSink<RecordingFile> {
     fn sync_data(&mut self) -> std::io::Result<()> {
         let started = Instant::now();
         SyncWrite::sync_data(&mut self.inner)?;
-        self.log.lock().unwrap().syncs.push(started.elapsed());
+        self.log.lock().unwrap().synced(started);
         Ok(())
     }
 
@@ -755,7 +804,7 @@ impl DataSync for CountingSync {
     fn sync_data(&mut self) -> std::io::Result<()> {
         let started = Instant::now();
         self.inner.sync_data()?;
-        self.log.lock().unwrap().syncs.push(started.elapsed());
+        self.log.lock().unwrap().synced(started);
         Ok(())
     }
 }
@@ -841,7 +890,7 @@ fn mux_run<S: SyncWrite + 'static>(
     println!(
         "  {label}: {} packets, {megabytes:.2} MB, {} fragments in {:.3} ms = {:.0} MB/s; CPU \
          {:.3} ms, {:.1} kcycles/packet; write_packet {}; write() calls {} ({:.2}/packet); \
-         allocations {:.2}/packet ({:.0} B/packet){syncs}",
+         allocations {:.2}/packet ({:.0} B/packet){syncs}; {}",
         packets.len(),
         summary.fragments,
         ms(wall),
@@ -853,6 +902,7 @@ fn mux_run<S: SyncWrite + 'static>(
         float(log.writes) / count,
         float(count_after - count_before) / count,
         float(bytes_after - bytes_before) / count,
+        log.slow_writes(),
     );
     summary
 }
@@ -951,7 +1001,7 @@ fn mux_loop_run(label: &str, path: &Path, packets: &[EncodedPacket], track: Vide
         "  {label}: {} packets, {megabytes:.2} MB in {:.3} ms = {:.0} MB/s (finish called after \
          {:.3} ms = {:.0} MB/s); mux thread {:.1} kcycles/packet; mux thread per packet {}; syncs \
          {} {}; journal records {} (mean {:.3} ms, max {:.3} ms); checkpoints {} ({} \
-         coalesced); durability thread {}",
+         coalesced); durability thread {}; {}",
         report.packets_written,
         ms(wall),
         megabytes / wall.as_secs_f64(),
@@ -967,9 +1017,57 @@ fn mux_loop_run(label: &str, path: &Path, packets: &[EncodedPacket], track: Vide
         durability.checkpoints,
         durability.checkpoints_coalesced,
         durability.asynchronous,
+        log.slow_writes(),
     );
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(journal_path_for(path));
+}
+
+/// What the NVENC readout's conversion costs on this thread: the packets
+/// as NVENC writes them (Annex B, 4-byte start codes) copied into an arena
+/// as they are, then converted to 4-byte lengths while copied (ADR-0051).
+/// The best and the median of 5 passes, each over every packet.
+fn readout_cost(packets: &[EncodedPacket]) {
+    let annex_b: Vec<Vec<u8>> = packets
+        .iter()
+        .map(|packet| {
+            let mut data = Vec::with_capacity(packet.data.len());
+            for unit in bitstream::split_length_prefixed(&packet.data).expect("length-prefixed") {
+                data.extend_from_slice(&[0, 0, 0, 1]);
+                data.extend_from_slice(unit);
+            }
+            data
+        })
+        .collect();
+    let room: usize = annex_b
+        .iter()
+        .map(|data| bitstream::length_prefixed_bound(data.len()))
+        .sum();
+    let mut arena = BytesMut::with_capacity(room);
+    let count = float_len(packets.len());
+    let mut pass = |convert: bool| -> f64 {
+        arena.clear();
+        let before = thread_cycles();
+        for data in &annex_b {
+            if convert {
+                bitstream::annex_b_to_length_prefixed(data, &mut arena).expect("convert");
+            } else {
+                arena.extend_from_slice(data);
+            }
+        }
+        float(thread_cycles().saturating_sub(before)) / count / 1e3
+    };
+    let mut figures = |convert: bool| {
+        let mut passes: Vec<f64> = (0..5).map(|_| pass(convert)).collect();
+        passes.sort_by(f64::total_cmp);
+        (passes[0], passes[2])
+    };
+    let (copy_best, copy_median) = figures(false);
+    let (convert_best, convert_median) = figures(true);
+    println!(
+        "  readout: copy as it is {copy_best:.1} kcycles/packet (median {copy_median:.1}), \
+         copy converting to 4-byte lengths {convert_best:.1} (median {convert_median:.1})"
+    );
 }
 
 #[test]
@@ -1001,12 +1099,13 @@ fn b_mux_throughput() {
         let (packets, codec_config) = encode_packets(&device, &backend, &case, 1_200);
         let total: usize = packets.iter().map(|packet| packet.data.len()).sum();
         println!(
-            "\n== mux {}: {} packets, {:.2} MB of Annex B, {:.0} kb/s",
+            "\n== mux {}: {} packets, {:.2} MB, {:.0} kb/s",
             case.label,
             packets.len(),
             float_len(total) / 1e6,
             float_len(total) * 8.0 / 20.0 / 1000.0
         );
+        readout_cost(&packets);
         for run in 1..=runs().max(3) {
             let log = Arc::new(Mutex::new(SinkLog::default()));
             let sink = CountingSink {
