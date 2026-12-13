@@ -50,8 +50,10 @@ recovery yet.
     file is 1374 × 1278 pixels, so Contain draws it 728.2 × 677.29 in
     the middle of the bounds. At the 0.967 screen pixels per canvas
     pixel of the owner's screenshot that is 704 × 655 inside 1164 × 655,
-    the 703 × 654 picture in a 1165 × 655 outline it shows. The file has
-    no black margins.
+    the 703 × 654 picture in a 1165 × 655 outline it shows: the black
+    bands lie inside the bounds but outside the drawn picture, which has
+    the whole file's aspect ratio. The file's pixels were not
+    inspected.
   - "The size box moves faster than the item": the outline was laid out
     from the scenes as they are now, and the picture is a frame drawn
     earlier: the preview drew on a 30 fps tick and the stage read it on
@@ -119,17 +121,25 @@ recovery yet.
     and app windows that could not be controlled, and some drags were
     disturbed by input from outside and dropped (a move count other
     than the one posted).
-    - First runs, before the other sessions' builds were noticed (not
-      checked per drag):
+    - First runs, one after the other, not checked per drag for
+      builds (another session's build was seen running from 08:52:05
+      UTC, during the last run):
 
-      | Build | Slow: drags, median, p95, max (ms) | Fast: drags, median, p95, max (ms) |
+      | Build, time (UTC) | Slow: drags, median, p95, max (ms) | Fast: drags, median, p95, max (ms) |
       |---|---|---|
-      | `dd4a4c8` debug (before) | 6, 48.5, 103.0, 108.1 | 4, 62.6, 233.8, 273.5 |
-      | `dd4a4c8` release (before) | 6, 46.0, 72.6, 82.8 | 6, 51.5, 77.7, 82.6 |
-      | `fc821e2` debug | 6, 14.9, 19.3, 28.1 | 6, 14.6, 36.8, 59.8 |
+      | `dd4a4c8` debug (before), 08:41 | 6, 48.5, 103.0, 108.1 | 4, 62.6, 233.8, 273.5 |
+      | `dd4a4c8` release (before), 08:42 | 6, 46.0, 72.6, 82.8 | 6, 51.5, 77.7, 82.6 |
+      | `fc821e2` debug, 08:47 | 6, 31.8, 138.0, 181.1 | 6, 14.4, 18.1, 28.0 |
+      | `fc821e2` debug, 08:48 | 6, 14.9, 19.3, 28.1 | 6, 14.6, 36.8, 59.8 |
+      | `3a8d808` debug, 08:52 | 6, 18.6, 85.9, 117.7 | 6, 52.7, 108.6, 110.3 |
 
-    - One later round, the builds run back to back, with 2 to 4 build
-      processes of other sessions running during every drag:
+      The per-drag medians of the slow drags at 08:47 were 47.3, 33.3,
+      30.3, 77.5, 29.5 and 17.3 ms; at 08:52 they were 6.8, 6.5 and
+      10.8 ms for the first three, then 26.4, 40.2 and 38.3 ms.
+
+    - One later round, 09:09 to 09:11 UTC, the builds run back to back,
+      with 2 to 4 build processes of other sessions running during
+      every drag:
 
       | Build | Slow: drags, median, p95, max (ms) | Fast: drags, median, p95, max (ms) |
       |---|---|---|
@@ -143,10 +153,14 @@ recovery yet.
       ran about 40 to 60 ms of motion ahead of the picture, as the owner
       saw. After it, both are timed from the same frame and are equal by
       construction.
-    - Reached: in the quiet runs a move reaches the stage's render in
-      about 15 ms at the median (1.5 refreshes), from about 50 ms; it is
-      not one refresh yet. `3a8d808` was not timed without load, and
-      the release build after the fix was not timed at all.
+    - Reached: after the fix, the fast drags' median was about 15 ms
+      (1.5 refreshes) in three runs and about 52 ms in two (`3a8d808`
+      at 08:52 and `fc821e2` in the later round), which is no better
+      than the 46 to 63 ms before the fix in the first runs. Why some
+      runs stay near 52 ms is not established. It is not one refresh.
+      `3a8d808` has no run that shows it helps, and the release build
+      after the fix was not timed at all; the drags should be timed
+      again when the app may be launched.
 - Not done / limits:
   - The timings end when the stage renders the frame that shows a move,
     not when it reaches the screen: presenting it adds up to one more
@@ -160,9 +174,10 @@ recovery yet.
     corner (the picture itself stays where it was); and a free-aspect
     resize turns Contain or Cover into Stretch.
   - Timed on Windows 11 only, with the CPU renderer: before the fix in
-    debug and release, after it in debug only; the Direct3D 11 renderer (in progress on another branch)
-    will change the draw time, so the drag timings should be taken
-    again with it. Linux and macOS were not run locally.
+    debug and release, after it in debug only. The Direct3D 11 renderer
+    (in progress on another branch) will change the draw time, so the
+    drag timings should be taken again with it. Linux and macOS were
+    not run locally.
   - Shift, Alt and Ctrl were not pressed in the app (posted messages do
     not change `GetKeyState`); free-aspect resizes and crops are
     unit-tested only.
