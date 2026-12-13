@@ -25,9 +25,10 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::backtrace::Backtrace;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use openrecord_application::ports::audio::{
@@ -49,6 +50,11 @@ struct CountingAllocator;
 static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 static DEALLOCATIONS: AtomicU64 = AtomicU64::new(0);
 
+/// Where the first armed allocation or deallocation happened, so that a
+/// failure names the code (this test runs on platforms the developer may
+/// not have at hand).
+static FIRST_SEEN: Mutex<Option<String>> = Mutex::new(None);
+
 thread_local! {
     // Const-initialised and without a destructor: reading it never
     // allocates, so the allocator can consult it.
@@ -63,13 +69,34 @@ fn arm(on: bool) {
     ARMED.with(|armed| armed.set(on));
 }
 
+/// Count an armed allocation or deallocation and keep the backtrace of
+/// the first one. The thread is disarmed while the backtrace is taken, so
+/// its own allocations are not counted.
+fn record(counter: &AtomicU64, what: &str, layout: Layout) {
+    counter.fetch_add(1, Ordering::Relaxed);
+    arm(false);
+    if let Ok(mut first) = FIRST_SEEN.try_lock() {
+        if first.is_none() {
+            *first = Some(format!(
+                "{what} of {} bytes (align {}) at:\n{}",
+                layout.size(),
+                layout.align(),
+                Backtrace::force_capture()
+            ));
+        }
+    }
+    arm(true);
+}
+
 // SAFETY: every method forwards to the system allocator with the same
-// arguments, so its contract is the system allocator's. Counting only
-// touches atomics and a const thread-local, which never allocate.
+// arguments, so its contract is the system allocator's. Counting touches
+// atomics and a const thread-local, which never allocate; the one
+// backtrace `record` keeps is taken disarmed, and its allocations go to
+// `System` through this allocator like any other.
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         if armed() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            record(&ALLOCATIONS, "allocation", layout);
         }
         // SAFETY: forwarded unchanged; the caller upholds `alloc`'s contract.
         unsafe { System.alloc(layout) }
@@ -77,7 +104,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         if armed() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            record(&ALLOCATIONS, "zeroed allocation", layout);
         }
         // SAFETY: forwarded unchanged; the caller upholds the contract.
         unsafe { System.alloc_zeroed(layout) }
@@ -85,7 +112,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         if armed() {
-            DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            record(&DEALLOCATIONS, "deallocation", layout);
         }
         // SAFETY: `ptr` came from this allocator, which got it from
         // `System` with the same layout.
@@ -94,8 +121,8 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         if armed() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
             DEALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            record(&ALLOCATIONS, "reallocation", layout);
         }
         // SAFETY: `ptr` came from `System` with `layout`; the caller
         // upholds `realloc`'s contract for `new_size`.
@@ -294,6 +321,7 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
     arm(false);
     assert_eq!(ALLOCATIONS.swap(0, Ordering::Relaxed), 1);
     assert_eq!(DEALLOCATIONS.swap(0, Ordering::Relaxed), 1);
+    assert!(FIRST_SEEN.lock().unwrap().take().is_some());
 
     let backend = FakeDeviceBackend::new();
     backend.add_endpoint(
@@ -396,8 +424,15 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
          tap frames: {received}, mixer commands: {}, garbage deferred: {}, leaked: {}",
         metrics.mixer.commands, metrics.mixer.garbage_deferred, metrics.mixer.garbage_leaked
     );
-    assert_eq!(allocations, 0, "allocations on the real-time path");
-    assert_eq!(deallocations, 0, "deallocations on the real-time path");
+    let first = FIRST_SEEN.lock().unwrap().take().unwrap_or_default();
+    assert_eq!(
+        allocations, 0,
+        "allocations on the real-time path; the first {first}"
+    );
+    assert_eq!(
+        deallocations, 0,
+        "deallocations on the real-time path; the first {first}"
+    );
 
     check_work(&metrics, received, armed_blocks);
 
