@@ -417,9 +417,9 @@ BSL-1.0 and GPL-2.0-only.
   `src/impl.rs`, 20 lines), used unmodified from crates.io (repository
   `https://github.com/soc/option-ext.git` per its manifest). It reaches
   the binary through `dirs` 6.0.0 and `dirs-sys` 0.5.0
-  (`openrecord-storage`, ADR-0014), and through GPUI. The duty that
-  remains is §3.2(a): a source offer, or a pointer to the crates.io
-  source, in the notices that ship with the binary.
+  (`openrecord-storage`, ADR-0014), and through GPUI. On our reading,
+  the duty that remains is §3.2(a): a source offer, or a pointer to the
+  crates.io source, in the notices that ship with the binary.
 - **`cbindgen` 0.28.0** runs only at build time, on a macOS host, to
   generate headers for `gpui_platform_apple`; it is not distributed.
 - **`dwrote` 0.11.5** (MPL-2.0) is in cargo-deny's graph only, through
@@ -568,8 +568,9 @@ the package) says new code is under an ISC-style licence
 (`LICENSE-other-bits`), code taken from BoringSSL is under Apache-2.0
 (`LICENSE-BoringSSL`), some BoringSSL code is under ISC, and a polyfill
 taken from `once_cell` is under MIT or Apache-2.0; `third_party/fiat`
-carries Apache-2.0. The package has no `NOTICE` file. A binary
-distribution therefore needs the ISC notice and the Apache-2.0 text.
+carries Apache-2.0. The package has no `NOTICE` file. On our reading, a
+binary distribution therefore needs the ISC notice and the Apache-2.0
+text (analysis, not legal advice; see the top of this document).
 
 ### AND and WITH expressions
 

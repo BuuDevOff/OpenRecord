@@ -90,8 +90,10 @@ Already audited elsewhere, not re-audited here:
   33.0.2, 33.0.3) within a month. Major releases go through public betas
   and release candidates.
 - **MSRV:** not applicable (C and C++).
-- **Role in Open Record:** a behaviour reference only. Its licence is
-  incompatible with the Source Available draft, so no OBS code is copied,
+- **Role in Open Record:** a behaviour reference only. On the reading in
+  [`codec-patents-and-redistribution.md`](../licensing/codec-patents-and-redistribution.md#gpl-incompatibilities)
+  (analysis, not legal advice), its licence is incompatible with the
+  Source Available draft. As project policy, no OBS code is copied,
   translated or adapted (`NOTICE`). OBS is never a dependency.
 - **Where the repository already relies on OBS behaviour:**
   - [ADR-0023](../adr/0023-stream-output-transports-fan-out-and-failure-isolation.md):
@@ -177,7 +179,9 @@ Already audited elsewhere, not re-audited here:
   not this tag; ADR-0010 recorded ffmpeg 8.0.1 on a CI run. Its build
   configuration does not matter while it is only run as a test tool. Any
   future link to FFmpeg libraries needs an ADR that names the configure
-  flags and the resulting licence, and a GPL or non-free build cannot be
+  flags and the resulting licence. On the reading in
+  [`codec-patents-and-redistribution.md`](../licensing/codec-patents-and-redistribution.md#gpl-incompatibilities)
+  (analysis, not legal advice), a GPL or non-free build cannot be
   combined with the Source Available draft (`NOTICE`).
 - **Re-audit when:** anyone proposes linking or shipping FFmpeg; CI
   starts to depend on a feature of a specific FFmpeg version; or a

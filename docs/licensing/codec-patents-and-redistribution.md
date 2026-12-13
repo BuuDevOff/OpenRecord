@@ -3,8 +3,8 @@
 This document is the reference for `TASK.md` 2.4b. It covers the codecs
 Open Record produces or names, the patent licensing published for each,
 the redistribution terms of the platform and vendor binaries the encoders
-load, and why GPL components cannot be combined with the project
-licence. Crate licences are in
+load, and why, on our reading, GPL components cannot be combined with
+the project licence. Crate licences are in
 [`dependency-license-matrix.md`](dependency-license-matrix.md).
 
 - **Not legal advice.** This is an analysis for the owner, built from
@@ -53,12 +53,13 @@ licence. Crate licences are in
   the drivers and Media Foundation with Windows (ADR-0062). Windows N
   editions lack Media Foundation until the user installs the Media
   Feature Pack.
-- **GPL code cannot be combined with `LICENSE` 0.2-DRAFT.** §3.3 (no
-  Commercial Sale) and §3.6 (no Competing Products) are further
-  restrictions that GPL-2.0 §6 and GPL-3.0 §10 forbid. This rules out
-  copying from OBS Studio, linking x264, x265, a GPL FFmpeg build or the
-  GPL-3.0 Zed editor's crates. GPUI, the Apache-2.0 part of Zed, is not
-  affected. libfdk-aac is excluded for other reasons: no patent grant and
+- **On our reading, GPL code cannot be combined with `LICENSE`
+  0.2-DRAFT.** §3.3 (no Commercial Sale) and §3.6 (no Competing
+  Products) read as further restrictions that GPL-2.0 §6 and GPL-3.0
+  §10 forbid. That reading rules out copying from OBS Studio, linking
+  x264, x265, a GPL FFmpeg build or the GPL-3.0 Zed editor's crates;
+  counsel to confirm (see "Not legal advice" above). GPUI, the
+  Apache-2.0 part of Zed, is not affected. libfdk-aac is excluded for other reasons: no patent grant and
   a non-free FFmpeg build.
 
 ## What Open Record produces today
@@ -178,9 +179,11 @@ these formats is produced.
     licensee, not through distributors.
   - §1.3: defensive termination if the licensee sues over an
     Implementation.
-- **Duty for Open Record:** the `openrecord` executable contains rav1e,
-  an Encoder, on every target. A binary release must reproduce the
-  AOMedia licence in its documentation or legal notices. `NOTICE` names
+- **Duty for Open Record, on our reading:** the `openrecord` executable
+  contains rav1e, an Encoder, on every target. Our reading of §1.2.1 is
+  that a binary release must reproduce the AOMedia licence in its
+  documentation or legal notices; counsel to confirm (see "Not legal
+  advice" above). `NOTICE` names
   the licence but does not reproduce it; the notices file of `TASK.md`
   1.9 is the natural place.
 - **Sisvel AV1 pool** ("Video Coding Platform: AV1"): royalty-bearing
@@ -271,6 +274,9 @@ encoder runtimes. This section records what the vendors' own pages say.
 
 ### Why GPL code cannot be combined with LICENSE 0.2-DRAFT
 
+This section is our reading of the texts below, not legal advice:
+counsel to confirm before the owner relies on it.
+
 - **GPL-2.0** (text read from the `LICENSE-GPLv2` file in the `self_cell`
   1.3.0 package):
   - §2(b): a work that contains or is derived from the Program must be
@@ -295,21 +301,22 @@ encoder runtimes. This section records what the vendors' own pages say.
   linking. A GPL program may ship next to a non-free one only when they
   stay separate programs.
 
-Clause by clause, for a binary that includes or links GPL code:
+Clause by clause, on our reading, for a binary that includes or links
+GPL code:
 
 | `LICENSE` 0.2-DRAFT | Effect against the GPL |
 |---|---|
 | §3.1 Attribution (keep the licence, `NOTICE`, a reference to the upstream project, and a statement of modifications) | Close to GPL-2.0 §1 (keep notices) and §2(a) (mark changed files), and to the additional terms GPL-3.0 §7 allows (preserving author attributions, marking modified versions). The required reference to the upstream repository and the name may go beyond what GPL-2.0 permits, which has no list of allowed additional terms. Not the blocking clause. |
 | §3.2 Source of Modifications offered to binary recipients | Narrower than the GPL: GPL-2.0 §3 requires the complete corresponding source, meaning all the source code for all modules of the executable, with the binary or by a written offer valid for three years. Combining would extend the source duty to all of Open Record. |
-| §3.3 No Commercial Sale | A further restriction: the GPL lets any recipient sell copies. Incompatible. |
-| §3.6 No Competing Products | A restriction on the field of use; Open Record's own field (capture, encoding, streaming) is the one forbidden to competitors. A further restriction under GPL-2.0 §6 and GPL-3.0 §10. Incompatible. |
-| §3.9 Preservation of third-party licences | Lets a component keep its own licence, but the GPL reaches the whole work based on the Program, not only the component (GPL-2.0 §2). §3.9 cannot make the combination compatible. |
+| §3.3 No Commercial Sale | A further restriction: the GPL lets any recipient sell copies. Incompatible on this reading; for counsel to confirm. |
+| §3.6 No Competing Products | A restriction on the field of use; Open Record's own field (capture, encoding, streaming) is the one forbidden to competitors. A further restriction under GPL-2.0 §6 and GPL-3.0 §10. Incompatible on this reading; for counsel to confirm. |
+| §3.9 Preservation of third-party licences | Lets a component keep its own licence, but the GPL reaches the whole work based on the Program, not only the component (GPL-2.0 §2). On this reading, §3.9 cannot make the combination compatible. |
 
 ### Components
 
 | Component | Licence (source) | Status in Open Record |
 |---|---|---|
-| OBS Studio | GPL-2.0-or-later ([upstream audit](../research/upstream-audit.md#obs-studio)) | Read for behaviour only; no code copied, translated or adapted (`NOTICE`). Any OBS code in Open Record would require the whole program under the GPL, against §3.3 and §3.6. |
+| OBS Studio | GPL-2.0-or-later ([upstream audit](../research/upstream-audit.md#obs-studio)) | Read for behaviour only; no code copied, translated or adapted (`NOTICE`). On our reading, any OBS code in Open Record would require the whole program under the GPL, against §3.3 and §3.6. |
 | x264 | GNU GPL; VideoLAN also offers a commercial licence (videolan.org x264 page) | Rejected in ADR-0009. The commercial licence is a copyright route that would avoid the GPL; H.264 patents stay separate. |
 | x265 | GPL (ADR-0009; the x265 pages could not be read: HTTP 429 and an empty page) | Rejected in ADR-0009. Whether a commercial licence is offered was not verified. |
 | FFmpeg built with `--enable-gpl` | GPL-2.0-or-later; `--enable-nonfree` builds are not redistributable ([upstream audit](../research/upstream-audit.md#ffmpeg)) | Not linked; used as a CI test tool only. Running it as a separate program could be aggregation, but the GPL FAQ makes that depend on how the programs exchange data. |
@@ -325,7 +332,8 @@ Clause by clause, for a binary that includes or links GPL code:
      ADR-0018's compliance note, which needs the owner's view (and a
      correction in a later ADR, not here).
    - HEVC: decide before it is exposed; two pools apply.
-   - AV1: the AOMedia licence text must ship with binaries. Sisvel's
+   - AV1: on our reading of the AOMedia licence (§1.2.1), its text must
+     ship with binaries; counsel to confirm. Sisvel's
      pool targets consumer products; whether it reaches a free software
      encoder was not answered by the page.
    - AAC: decide whether calling the Windows encoder needs a Via LA
