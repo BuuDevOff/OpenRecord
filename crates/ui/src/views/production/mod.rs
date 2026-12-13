@@ -43,6 +43,7 @@ use self::controls::{CameraAction, Hint};
 use self::readout::ResourceReadout;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
 use self::scenes::ScenesRail;
+use self::stage::PreviewStage;
 use self::surfaces::{Drawer, Surfaces};
 use super::shell::Shell;
 use crate::services::UiServices;
@@ -109,6 +110,8 @@ pub struct ProductionView {
     surfaces: Surfaces,
     /// The scenes and sources rail on the left.
     scenes: Entity<ScenesRail>,
+    /// The preview stage in the centre.
+    stage: Entity<PreviewStage>,
     channels: ChannelList,
     readout: ResourceReadout,
     gate: SamplerGate,
@@ -149,6 +152,7 @@ impl ProductionView {
             focus: cx.focus_handle(),
             surfaces: Surfaces::default(),
             scenes: cx.new(ScenesRail::new),
+            stage: cx.new(PreviewStage::new),
             channels: ChannelList::default(),
             readout: ResourceReadout::default(),
             gate: SamplerGate::default(),

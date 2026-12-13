@@ -18,6 +18,10 @@ openrecord-domain.workspace = true
 # Already in the lock file through GPUI; same requirement as GPUI's.
 unicode-segmentation = "1.10"
 
+# Preview frames are handed to GPUI as `image::Frame` (ADR-0028); GPUI
+# itself depends on the same version.
+image.workspace = true
+
 # GPUI 0.3.0 crates.io pin (see ADR-0004).
 # Default features disabled so platform-specific features are selected
 # below per target. Keep in step with ADR-0004 whenever bumping.

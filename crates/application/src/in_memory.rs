@@ -1,5 +1,6 @@
 //! In-memory stand-ins for the destination, credential, preferences,
-//! audio routing, resource, virtual camera and scene collection ports.
+//! audio routing, resource, virtual camera, program preview and scene
+//! collection ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
@@ -8,10 +9,11 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use openrecord_domain::audio_routing::AudioRoutingState;
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::source::CaptureTarget;
 use openrecord_domain::stream::Destination;
 use openrecord_media_core::VideoFrame;
 
@@ -19,6 +21,7 @@ use crate::errors::ApplicationError;
 use crate::ports::audio_routing::AudioRoutingRepository;
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::preferences::{AppearancePreferences, PreferencesStore};
+use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::resources::{ResourceMonitor, ResourceSnapshot};
 use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, SceneDocument};
 use crate::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
@@ -220,6 +223,44 @@ impl VirtualCameraPort for UnavailableVirtualCamera {
 
     fn push_frame(&self, _frame: &VideoFrame) -> Result<(), ApplicationError> {
         Ok(())
+    }
+}
+
+/// A program preview, and capture targets, that this build does not have.
+#[derive(Debug, Clone)]
+pub struct UnavailableProgramPreview {
+    reason: String,
+}
+
+impl UnavailableProgramPreview {
+    /// A preview reporting `reason` as why it is unavailable.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl ProgramPreview for UnavailableProgramPreview {
+    fn status(&self) -> PreviewStatus {
+        PreviewStatus::Unavailable {
+            reason: self.reason.clone(),
+        }
+    }
+
+    fn start(&self, _width: u32, _height: u32) {}
+
+    fn stop(&self) {}
+
+    fn latest(&self) -> Option<Arc<PreviewFrame>> {
+        None
+    }
+}
+
+impl CaptureTargets for UnavailableProgramPreview {
+    fn displays(&self) -> Result<Vec<CaptureTarget>, String> {
+        Err(self.reason.clone())
     }
 }
 

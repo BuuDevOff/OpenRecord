@@ -1,0 +1,411 @@
+//! The program preview (ADR-0028): the active scene drawn at the size of
+//! the preview well, at most 30 times a second, on a thread of its own.
+//!
+//! The thread runs only between [`ProgramPreview::start`] and
+//! [`ProgramPreview::stop`], which the preview stage calls as it is shown
+//! and hidden. Each tick it takes the newest frame of every input, and
+//! draws again only when the scene, the size or an input changed, so a
+//! still scene costs nothing after its first frame. Captures are opened
+//! for the sources the active scene shows, and closed as soon as it stops
+//! showing them.
+
+mod inputs;
+mod layers;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{RecvTimeoutError, Sender};
+use openrecord_domain::canvas::Size;
+use openrecord_domain::ids::SourceId;
+use openrecord_domain::source::CaptureTarget;
+use openrecord_media_core::FrameRate;
+use tracing::warn;
+
+use self::inputs::{InputPorts, Inputs};
+use self::layers::preview_scene;
+use crate::ports::capture::{VideoCapturePort, VideoSourceKind};
+use crate::ports::program::{
+    CaptureTargets, NotDrawn, PreviewFrame, PreviewRenderer, PreviewStatus, ProgramPreview,
+    StillImageLoader,
+};
+use crate::services::scene::SceneService;
+
+/// How the preview draws.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PreviewConfig {
+    /// Size of the program canvas the scenes are laid out on.
+    pub canvas: Size,
+    /// Largest preview drawn; larger requests are scaled down to fit.
+    pub max_size: Size,
+    /// Frame rate of the preview and of the captures it opens.
+    pub frame_rate: FrameRate,
+    /// R'G'B' under every layer.
+    pub background: [u8; 3],
+}
+
+impl PreviewConfig {
+    /// A 1920 × 1080 canvas, previewed at up to 1920 × 1080 and 30 frames
+    /// per second, over black.
+    pub const DEFAULT: Self = Self {
+        canvas: Size::new(1920, 1080),
+        max_size: Size::new(1920, 1080),
+        frame_rate: FrameRate::FPS_30,
+        background: [0, 0, 0],
+    };
+}
+
+/// What the preview is built from.
+pub struct PreviewPorts {
+    /// Display capture, if this build has it.
+    pub capture: Option<Arc<dyn VideoCapturePort>>,
+    /// Why there is no display capture, in one sentence for the user.
+    pub capture_unavailable: String,
+    /// Still images.
+    pub images: Arc<dyn StillImageLoader>,
+    /// Draws the layers.
+    pub renderer: Arc<dyn PreviewRenderer>,
+}
+
+impl std::fmt::Debug for PreviewPorts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreviewPorts")
+            .field("capture", &self.capture.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the stage reads, under a short lock.
+struct Shared {
+    status: PreviewStatus,
+    latest: Option<Arc<PreviewFrame>>,
+    size: Size,
+    sequence: u64,
+}
+
+struct Worker {
+    stop: Sender<()>,
+    thread: JoinHandle<()>,
+}
+
+struct Inner {
+    scenes: Arc<SceneService>,
+    capture: Option<Arc<dyn VideoCapturePort>>,
+    capture_unavailable: String,
+    images: Arc<dyn StillImageLoader>,
+    renderer: Arc<dyn PreviewRenderer>,
+    config: PreviewConfig,
+    shared: Mutex<Shared>,
+}
+
+/// The program preview.
+pub struct ProgramPreviewService {
+    inner: Arc<Inner>,
+    worker: Mutex<Option<Worker>>,
+}
+
+impl std::fmt::Debug for ProgramPreviewService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProgramPreviewService")
+            .field("config", &self.inner.config)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProgramPreviewService {
+    /// A stopped preview of the active scene of `scenes`.
+    #[must_use]
+    pub fn new(scenes: Arc<SceneService>, ports: PreviewPorts, config: PreviewConfig) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                scenes,
+                capture: ports.capture,
+                capture_unavailable: ports.capture_unavailable,
+                images: ports.images,
+                renderer: ports.renderer,
+                config,
+                shared: Mutex::new(Shared {
+                    status: PreviewStatus::Stopped,
+                    latest: None,
+                    size: Size::new(0, 0),
+                    sequence: 0,
+                }),
+            }),
+            worker: Mutex::new(None),
+        }
+    }
+
+    fn worker(&self) -> MutexGuard<'_, Option<Worker>> {
+        self.worker.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for ProgramPreviewService {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl ProgramPreview for ProgramPreviewService {
+    fn status(&self) -> PreviewStatus {
+        self.inner.shared().status.clone()
+    }
+
+    fn start(&self, width: u32, height: u32) {
+        let size = fit(Size::new(width, height), self.inner.config.max_size);
+        self.inner.shared().size = size;
+        let mut worker = self.worker();
+        if worker
+            .as_ref()
+            .is_some_and(|running| !running.thread.is_finished())
+        {
+            return;
+        }
+        let (stop, stopped) = crossbeam_channel::bounded(1);
+        let inner = Arc::clone(&self.inner);
+        let spawned = std::thread::Builder::new()
+            .name("openrecord-preview".into())
+            .spawn(move || inner.run(&stopped));
+        match spawned {
+            Ok(thread) => {
+                self.inner.shared().status = PreviewStatus::Running {
+                    not_drawn: Vec::new(),
+                    problem: None,
+                };
+                *worker = Some(Worker { stop, thread });
+            }
+            Err(error) => {
+                warn!(%error, "could not start the preview thread");
+                self.inner.shared().status = PreviewStatus::Unavailable {
+                    reason: "The preview could not start.".into(),
+                };
+            }
+        }
+    }
+
+    fn stop(&self) {
+        // The worker lock is held until the thread is joined and the state
+        // reset, so a start that comes meanwhile waits and is not undone.
+        let mut worker = self.worker();
+        let Some(running) = worker.take() else {
+            return;
+        };
+        let _ = running.stop.send(());
+        if running.thread.join().is_err() {
+            warn!("the preview thread panicked");
+        }
+        let mut shared = self.inner.shared();
+        shared.status = PreviewStatus::Stopped;
+        shared.latest = None;
+        drop(shared);
+        drop(worker);
+    }
+
+    fn latest(&self) -> Option<Arc<PreviewFrame>> {
+        self.inner.shared().latest.clone()
+    }
+}
+
+impl CaptureTargets for ProgramPreviewService {
+    fn displays(&self) -> Result<Vec<CaptureTarget>, String> {
+        let Some(capture) = &self.inner.capture else {
+            return Err(self.inner.capture_unavailable.clone());
+        };
+        let sources = futures::executor::block_on(capture.enumerate()).map_err(|error| {
+            warn!(%error, "listing displays failed");
+            "The displays could not be listed.".to_owned()
+        })?;
+        Ok(sources
+            .into_iter()
+            .filter(|source| source.kind == VideoSourceKind::Display)
+            .map(|source| CaptureTarget {
+                key: source.id.as_str().to_owned(),
+                label: source.display_name,
+            })
+            .collect())
+    }
+}
+
+/// What the last drawn frame was drawn from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Drawn {
+    revision: u64,
+    size: Size,
+    generation: u64,
+}
+
+impl Inner {
+    fn shared(&self) -> MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The preview thread: tick until told to stop.
+    fn run(&self, stop: &crossbeam_channel::Receiver<()>) {
+        let mut inputs = Inputs::new(InputPorts {
+            capture: self.capture.clone(),
+            capture_unavailable: self.capture_unavailable.clone(),
+            images: Arc::clone(&self.images),
+            frame_rate: self.config.frame_rate,
+        });
+        let interval = frame_interval(self.config.frame_rate);
+        let mut drawn: Option<Drawn> = None;
+        let mut next = Instant::now();
+        loop {
+            inputs.poll();
+            let now = Drawn {
+                revision: self.scenes.revision(),
+                size: self.shared().size,
+                generation: inputs.generation(),
+            };
+            if drawn != Some(now) {
+                self.draw(&mut inputs, now.size);
+                drawn = Some(Drawn {
+                    generation: inputs.generation(),
+                    ..now
+                });
+            }
+            next += interval;
+            let wait = next.saturating_duration_since(Instant::now());
+            if wait.is_zero() {
+                next = Instant::now();
+            }
+            match stop.recv_timeout(wait) {
+                Err(RecvTimeoutError::Timeout) => {}
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        inputs.close_all();
+    }
+
+    /// Draw the active scene at `size` and publish it.
+    fn draw(&self, inputs: &mut Inputs, size: Size) {
+        let collection = self.scenes.snapshot();
+        let mut not_drawn = Vec::new();
+        let mut problem = None;
+        let scale = scale_of(size, self.config.canvas);
+        let mut scene = crate::ports::compositor::Scene {
+            background: self.config.background,
+            layers: Vec::new(),
+        };
+        let mut frames = Vec::new();
+        match self.scenes.active() {
+            None => inputs.reconcile(&collection, &HashSet::new()),
+            Some(active) => {
+                let list = openrecord_domain::scene::render_list(
+                    &collection,
+                    active,
+                    self.config.canvas,
+                    &|source| inputs.size_of(source),
+                );
+                match list {
+                    Err(error) => {
+                        warn!(%error, "the active scene could not be laid out");
+                        problem = Some("The scene could not be laid out.".to_owned());
+                    }
+                    Ok(list) => {
+                        let needed: HashSet<SourceId> = list
+                            .layers
+                            .iter()
+                            .map(|layer| layer.source)
+                            .chain(list.unsized_sources.iter().copied())
+                            .collect();
+                        inputs.reconcile(&collection, &needed);
+                        let (sources, infos) = inputs.frames();
+                        let (built, skipped) =
+                            preview_scene(&list, scale, self.config.background, &|source| {
+                                infos.get(&source).copied()
+                            });
+                        scene = built;
+                        frames = sources;
+                        not_drawn = reasons(inputs, skipped);
+                    }
+                }
+            }
+        }
+        let bgra = match self
+            .renderer
+            .render(&scene, &frames, size.width, size.height)
+        {
+            Ok(bgra) => Some(bgra),
+            Err(error) => {
+                warn!(%error, "the preview could not be drawn");
+                problem = Some("The preview could not be drawn.".to_owned());
+                None
+            }
+        };
+        let mut shared = self.shared();
+        if let Some(bgra) = bgra {
+            shared.sequence += 1;
+            shared.latest = Some(Arc::new(PreviewFrame {
+                width: size.width,
+                height: size.height,
+                bgra: Arc::from(bgra.into_boxed_slice()),
+                sequence: shared.sequence,
+            }));
+        }
+        shared.status = PreviewStatus::Running { not_drawn, problem };
+    }
+}
+
+/// The sources that are not drawn: those whose input reports a problem,
+/// then the layers that could not be drawn for another reason than a
+/// missing first frame. One entry per source, in source order.
+fn reasons(inputs: &Inputs, skipped: Vec<(SourceId, layers::Skipped)>) -> Vec<NotDrawn> {
+    let mut by_source: HashMap<SourceId, String> = inputs
+        .problems()
+        .map(|(source, reason)| (source, reason.to_owned()))
+        .collect();
+    for (source, why) in skipped {
+        if why != layers::Skipped::NoFrame {
+            by_source
+                .entry(source)
+                .or_insert_with(|| why.reason().to_owned());
+        }
+    }
+    let mut not_drawn: Vec<NotDrawn> = by_source
+        .into_iter()
+        .map(|(source, reason)| NotDrawn { source, reason })
+        .collect();
+    not_drawn.sort_by_key(|entry| entry.source);
+    not_drawn
+}
+
+/// `size` scaled down, keeping its aspect ratio, to fit `max`; at least
+/// 2 × 2.
+fn fit(size: Size, max: Size) -> Size {
+    let width = size.width.max(2);
+    let height = size.height.max(2);
+    if width <= max.width && height <= max.height {
+        return Size::new(width, height);
+    }
+    let scale =
+        (f64::from(max.width) / f64::from(width)).min(f64::from(max.height) / f64::from(height));
+    Size::new(scaled(width, scale), scaled(height, scale))
+}
+
+/// `value · scale`, floored, at least 2.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+fn scaled(value: u32, scale: f64) -> u32 {
+    ((f64::from(value) * scale).floor() as u32).max(2)
+}
+
+/// How much smaller than the canvas the preview is drawn: the largest
+/// scale at which the canvas fits in `size`.
+fn scale_of(size: Size, canvas: Size) -> f64 {
+    let x = f64::from(size.width) / f64::from(canvas.width.max(1));
+    let y = f64::from(size.height) / f64::from(canvas.height.max(1));
+    x.min(y)
+}
+
+/// Time between two frames at `rate`; 30 fps for an invalid rate.
+fn frame_interval(rate: FrameRate) -> Duration {
+    if rate.is_valid() {
+        Duration::from_secs_f64(f64::from(rate.den) / f64::from(rate.num))
+    } else {
+        Duration::from_secs(1) / 30
+    }
+}

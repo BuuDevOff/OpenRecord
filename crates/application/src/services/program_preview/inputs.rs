@@ -1,0 +1,408 @@
+//! What feeds the preview: one input per source of the active scene
+//! (ADR-0028).
+//!
+//! A colour is a small uniform frame. An image is decoded once, on a
+//! thread of its own. A display is captured through the capture port,
+//! opened on a thread of its own so the preview never waits for it, and
+//! closed as soon as the active scene stops showing it. The other kinds
+//! are reported as not drawn.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crossbeam_channel::{Receiver, TryRecvError};
+use openrecord_domain::canvas::Size;
+use openrecord_domain::ids::SourceId;
+use openrecord_domain::scene::SceneCollection;
+use openrecord_domain::source::{CaptureTarget, SourceKind};
+use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
+use tracing::warn;
+
+use super::layers::FrameInfo;
+use crate::ports::capture::{
+    CaptureEvent, CaptureEventReceiver, VideoCaptureConfig, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSession, VideoFrameReceiver, VideoFrameReceiverExt,
+    VideoSourceKind,
+};
+use crate::ports::program::StillImageLoader;
+
+/// Side of the uniform frame a colour source is drawn from.
+const COLOR_FRAME_SIDE: u32 = 2;
+
+/// What the inputs are built with.
+pub(super) struct InputPorts {
+    /// Display capture, if this build has it.
+    pub capture: Option<Arc<dyn VideoCapturePort>>,
+    /// Why there is no display capture, for the user.
+    pub capture_unavailable: String,
+    /// Still images.
+    pub images: Arc<dyn StillImageLoader>,
+    /// Frame rate asked of captures.
+    pub frame_rate: FrameRate,
+}
+
+/// What a helper thread hands back.
+enum Opened {
+    Image(VideoFrame),
+    Capture(Box<Live>),
+}
+
+/// A running capture. Dropping it stops the session, wherever it is
+/// dropped: in the input, or unread in a helper's channel when the input
+/// was closed while the capture was opening.
+struct Live {
+    session: Box<dyn VideoCaptureSession>,
+    frames: VideoFrameReceiver,
+    events: CaptureEventReceiver,
+}
+
+impl Live {
+    fn new(opened: VideoCaptureOpenResult) -> Self {
+        Self {
+            session: opened.session,
+            frames: opened.frames,
+            events: opened.events,
+        }
+    }
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        if let Err(error) = self.session.stop() {
+            warn!(%error, "a preview capture did not stop cleanly");
+        }
+    }
+}
+
+enum State {
+    /// Nothing more to wait for: a colour, a decoded image.
+    Ready,
+    /// A helper thread is decoding or opening.
+    Waiting(Receiver<Result<Opened, String>>),
+    /// A capture delivering frames.
+    Live(Box<Live>),
+    /// Not drawn, and why.
+    Problem(String),
+}
+
+struct Input {
+    /// The settings the input was built from; new settings rebuild it.
+    kind: SourceKind,
+    state: State,
+    frame: Option<VideoFrame>,
+    /// Whether every pixel of `frame` has the same colour.
+    uniform: bool,
+}
+
+/// The inputs of the sources the preview shows.
+pub(super) struct Inputs {
+    ports: InputPorts,
+    entries: HashMap<SourceId, Input>,
+    /// Grows whenever a frame, a state or the set of inputs changes.
+    generation: u64,
+}
+
+impl Inputs {
+    pub(super) fn new(ports: InputPorts) -> Self {
+        Self {
+            ports,
+            entries: HashMap::new(),
+            generation: 0,
+        }
+    }
+
+    /// Grows whenever what the inputs would draw changes.
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Take what the helper threads and the captures delivered since the
+    /// last call.
+    pub(super) fn poll(&mut self) {
+        let mut changed = false;
+        for input in self.entries.values_mut() {
+            changed |= input.poll();
+        }
+        if changed {
+            self.generation += 1;
+        }
+    }
+
+    /// Keep exactly the inputs of `needed`, built from their settings in
+    /// `collection`.
+    pub(super) fn reconcile(&mut self, collection: &SceneCollection, needed: &HashSet<SourceId>) {
+        let before = self.entries.len();
+        self.entries.retain(|id, input| {
+            let keep = needed.contains(id)
+                && collection
+                    .source(*id)
+                    .is_some_and(|source| source.kind == input.kind);
+            if !keep {
+                input.close();
+            }
+            keep
+        });
+        let mut changed = self.entries.len() != before;
+        for id in needed {
+            if self.entries.contains_key(id) {
+                continue;
+            }
+            let Some(source) = collection.source(*id) else {
+                continue;
+            };
+            let input = Input::open(&source.kind, &self.ports);
+            self.entries.insert(*id, input);
+            changed = true;
+        }
+        if changed {
+            self.generation += 1;
+        }
+    }
+
+    /// Size of the pixels `source` delivers, for the sources that are not
+    /// sized by their settings.
+    pub(super) fn size_of(&self, source: SourceId) -> Option<Size> {
+        let input = self.entries.get(&source)?;
+        if input.kind.intrinsic_size().is_some() {
+            return None;
+        }
+        input.frame.as_ref().map(frame_size)
+    }
+
+    /// The frames to draw, and where each source's frame is among them.
+    pub(super) fn frames(&self) -> (Vec<VideoFrame>, HashMap<SourceId, FrameInfo>) {
+        let mut frames = Vec::with_capacity(self.entries.len());
+        let mut infos = HashMap::with_capacity(self.entries.len());
+        for (id, input) in &self.entries {
+            if let Some(frame) = &input.frame {
+                infos.insert(
+                    *id,
+                    FrameInfo {
+                        index: frames.len(),
+                        size: frame_size(frame),
+                        uniform: input.uniform,
+                    },
+                );
+                frames.push(frame.clone());
+            }
+        }
+        (frames, infos)
+    }
+
+    /// The sources that are not drawn, and why.
+    pub(super) fn problems(&self) -> impl Iterator<Item = (SourceId, &str)> {
+        self.entries
+            .iter()
+            .filter_map(|(id, input)| match &input.state {
+                State::Problem(reason) => Some((*id, reason.as_str())),
+                _ => None,
+            })
+    }
+
+    /// Close every capture.
+    pub(super) fn close_all(&mut self) {
+        for input in self.entries.values_mut() {
+            input.close();
+        }
+        self.entries.clear();
+    }
+}
+
+impl Drop for Inputs {
+    fn drop(&mut self) {
+        self.close_all();
+    }
+}
+
+impl Input {
+    fn open(kind: &SourceKind, ports: &InputPorts) -> Self {
+        let mut input = Self {
+            kind: kind.clone(),
+            state: State::Ready,
+            frame: None,
+            uniform: false,
+        };
+        input.state = match kind {
+            SourceKind::Color { rgba, .. } => {
+                input.frame = Some(solid_frame(*rgba));
+                input.uniform = true;
+                State::Ready
+            }
+            SourceKind::Image { file: None } => State::Problem("Choose an image file.".into()),
+            SourceKind::Image { file: Some(path) } => {
+                let images = Arc::clone(&ports.images);
+                let path = PathBuf::from(path);
+                helper("openrecord-preview-image", move || {
+                    images.load(&path).map(Opened::Image)
+                })
+            }
+            SourceKind::Display { target: None, .. } => State::Problem("Choose a display.".into()),
+            SourceKind::Display {
+                target: Some(target),
+                cursor,
+            } => match &ports.capture {
+                None => State::Problem(ports.capture_unavailable.clone()),
+                Some(capture) => {
+                    let capture = Arc::clone(capture);
+                    let target = target.clone();
+                    let config = VideoCaptureConfig {
+                        frame_rate: ports.frame_rate,
+                        capture_cursor: *cursor,
+                        frame_queue_capacity: 2,
+                        event_queue_capacity: 8,
+                    };
+                    helper("openrecord-preview-capture", move || {
+                        open_display(capture.as_ref(), &target, config)
+                            .map(|opened| Opened::Capture(Box::new(Live::new(opened))))
+                    })
+                }
+            },
+            SourceKind::Window { .. } => {
+                State::Problem("Window capture is not available yet.".into())
+            }
+            SourceKind::VideoDevice { .. } => {
+                State::Problem("Video devices are not available yet.".into())
+            }
+            SourceKind::Text { .. } => State::Problem("Text is not drawn yet.".into()),
+        };
+        input
+    }
+
+    /// Take what arrived; `true` when something changed.
+    fn poll(&mut self) -> bool {
+        match &mut self.state {
+            State::Ready | State::Problem(_) => false,
+            State::Waiting(receiver) => match receiver.try_recv() {
+                Err(TryRecvError::Empty) => false,
+                Err(TryRecvError::Disconnected) => {
+                    self.state = State::Problem("The source stopped before it was ready.".into());
+                    true
+                }
+                Ok(Err(reason)) => {
+                    self.state = State::Problem(reason);
+                    true
+                }
+                Ok(Ok(Opened::Image(frame))) => {
+                    self.frame = Some(frame);
+                    self.state = State::Ready;
+                    true
+                }
+                Ok(Ok(Opened::Capture(live))) => {
+                    self.state = State::Live(live);
+                    true
+                }
+            },
+            State::Live(live) => {
+                let ended = live.events.try_iter().any(|event| {
+                    matches!(event, CaptureEvent::SourceClosed | CaptureEvent::DeviceLost)
+                });
+                if ended {
+                    self.close();
+                    self.state = State::Problem("The display is no longer available.".into());
+                    return true;
+                }
+                match live.frames.drain_to_latest() {
+                    Some(captured) if is_cpu_rgba(&captured.frame) => {
+                        self.frame = Some(captured.frame);
+                        true
+                    }
+                    Some(_) => {
+                        self.close();
+                        self.state = State::Problem(
+                            "The capture delivered frames the preview cannot draw.".into(),
+                        );
+                        true
+                    }
+                    None => false,
+                }
+            }
+        }
+    }
+
+    /// Drop the frame and whatever is running; a capture stops as it is
+    /// dropped.
+    fn close(&mut self) {
+        self.state = State::Ready;
+        self.frame = None;
+    }
+}
+
+/// Run `work` on a named thread; its result arrives on the returned state.
+fn helper(name: &str, work: impl FnOnce() -> Result<Opened, String> + Send + 'static) -> State {
+    let (sender, receiver) = crossbeam_channel::bounded(1);
+    let spawned = std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            // When the input was closed meanwhile, the result is dropped
+            // here, which stops a capture.
+            let _ = sender.send(work());
+        });
+    match spawned {
+        Ok(_) => State::Waiting(receiver),
+        Err(error) => {
+            warn!(%error, "could not start a preview helper thread");
+            State::Problem("The source could not be opened.".into())
+        }
+    }
+}
+
+/// Find the display `target` names and start capturing it.
+fn open_display(
+    capture: &dyn VideoCapturePort,
+    target: &CaptureTarget,
+    config: VideoCaptureConfig,
+) -> Result<VideoCaptureOpenResult, String> {
+    futures::executor::block_on(async {
+        let sources = capture.enumerate().await.map_err(|error| {
+            warn!(%error, "listing displays for the preview failed");
+            "The displays could not be listed.".to_owned()
+        })?;
+        let descriptor = sources
+            .into_iter()
+            .find(|source| {
+                source.kind == VideoSourceKind::Display && source.id.as_str() == target.key
+            })
+            .ok_or_else(|| "This display is not connected.".to_owned())?;
+        let mut opened = capture.open(&descriptor, config).await.map_err(|error| {
+            warn!(%error, "the preview could not open a display capture");
+            "The display could not be captured.".to_owned()
+        })?;
+        opened.session.start().map_err(|error| {
+            warn!(%error, "the preview could not start a display capture");
+            "The display could not be captured.".to_owned()
+        })?;
+        Ok(opened)
+    })
+}
+
+/// A uniform BGRA frame of `rgba` (`0xRRGGBBAA`, straight alpha).
+fn solid_frame(rgba: u32) -> VideoFrame {
+    let [red, green, blue, alpha] = rgba.to_be_bytes();
+    let pixels = (COLOR_FRAME_SIDE * COLOR_FRAME_SIDE) as usize;
+    let data: Vec<u8> = [blue, green, red, alpha].repeat(pixels);
+    VideoFrame::Cpu {
+        format: PixelFormat::Bgra8,
+        width: COLOR_FRAME_SIDE,
+        height: COLOR_FRAME_SIDE,
+        stride: COLOR_FRAME_SIDE * 4,
+        data: Arc::from(data.into_boxed_slice()),
+        color_space: ColorSpace::SRGB,
+        pts: Timestamp::from_nanos(0),
+    }
+}
+
+fn is_cpu_rgba(frame: &VideoFrame) -> bool {
+    matches!(
+        frame,
+        VideoFrame::Cpu {
+            format: PixelFormat::Bgra8 | PixelFormat::Rgba8,
+            ..
+        }
+    )
+}
+
+fn frame_size(frame: &VideoFrame) -> Size {
+    let (width, height) = frame.size();
+    Size::new(width, height)
+}

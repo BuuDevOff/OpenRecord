@@ -1,102 +1,13 @@
 //! Scene model of the layer compositor: sources drawn as layers, back to
-//! front, over a solid background (ADR-0017).
+//! front, over a solid background (ADR-0017). The value types live in the
+//! compositor port (ADR-0028) and are re-exported here.
 //!
 //! Both compositors derive the same [`LayerGeometry`] from a layer, in
 //! `f32`, so the GPU shader and the CPU reference start from identical
 //! numbers.
 
 use openrecord_application::ports::compositor::CompositorError;
-
-/// How a layer is mixed with what lies under it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub enum BlendMode {
-    /// Source over: `color · alpha + below · (1 − alpha)`, where `alpha` is
-    /// the source's straight alpha times the layer opacity.
-    #[default]
-    Normal,
-}
-
-/// A rectangle on the canvas, in pixels. It may be fractional and may
-/// extend past the canvas.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Rect {
-    /// Left edge.
-    pub x: f32,
-    /// Top edge.
-    pub y: f32,
-    /// Width, greater than zero.
-    pub width: f32,
-    /// Height, greater than zero.
-    pub height: f32,
-}
-
-impl Rect {
-    /// The rectangle at `(x, y)` of `width` × `height`.
-    #[must_use]
-    pub fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
-        Self {
-            x,
-            y,
-            width,
-            height,
-        }
-    }
-}
-
-/// A rectangle of a source, in whole pixels.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Crop {
-    /// Left edge.
-    pub x: u32,
-    /// Top edge.
-    pub y: u32,
-    /// Width, at least 1.
-    pub width: u32,
-    /// Height, at least 1.
-    pub height: u32,
-}
-
-/// One source drawn on the canvas.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Layer {
-    /// Index of the layer's source in the slice given to `compose`.
-    pub source: usize,
-    /// Part of the source to draw; `None` draws all of it.
-    pub crop: Option<Crop>,
-    /// Where the cropped source lands before rotation. The crop is scaled
-    /// to the rectangle's size.
-    pub rect: Rect,
-    /// Clockwise rotation about the rectangle's center, in degrees.
-    pub rotation_degrees: f32,
-    /// From 0 (invisible) to 1 (opaque); multiplies the source's alpha.
-    pub opacity: f32,
-    /// How the layer is mixed with the layers below.
-    pub blend: BlendMode,
-}
-
-impl Layer {
-    /// All of source `source`, opaque and unrotated, scaled to `rect`.
-    #[must_use]
-    pub fn new(source: usize, rect: Rect) -> Self {
-        Self {
-            source,
-            crop: None,
-            rect,
-            rotation_degrees: 0.0,
-            opacity: 1.0,
-            blend: BlendMode::Normal,
-        }
-    }
-}
-
-/// Layers drawn back to front over a solid background.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct Scene {
-    /// R'G'B' of the canvas under every layer.
-    pub background: [u8; 3],
-    /// Layers, back to front.
-    pub layers: Vec<Layer>,
-}
+pub use openrecord_application::ports::compositor::{BlendMode, Crop, Layer, Rect, Scene};
 
 /// How a layer samples its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

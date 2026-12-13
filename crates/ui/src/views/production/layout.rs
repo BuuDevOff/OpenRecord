@@ -9,7 +9,7 @@
 use gpui::{div, prelude::*, Context, Div, FontWeight, SharedString};
 
 use super::surfaces::Drawer;
-use super::{channels, drawers, mixer, stage, transport, ProductionView};
+use super::{channels, drawers, mixer, transport, ProductionView};
 use crate::components::{GHOST_HEIGHT, GHOST_LINE_HEIGHT};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
@@ -46,7 +46,7 @@ pub(super) fn render(
                         .flex()
                         .flex_col()
                         .gap(px(spacing::M))
-                        .child(stage::render(palette))
+                        .child(view.stage.clone())
                         .child(mixer::render(view, palette, cx)),
                 )
                 .child(right_rail(view, palette, cx)),

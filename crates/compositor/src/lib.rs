@@ -21,6 +21,7 @@ mod cpu;
 mod cpu_scene;
 #[cfg(windows)]
 mod d3d11;
+mod preview;
 mod scene;
 
 pub use cpu::CpuConverter;
@@ -29,4 +30,5 @@ pub use cpu_scene::CpuSceneCompositor;
 pub use d3d11::{D3d11Compositor, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES};
 #[cfg(windows)]
 pub use openrecord_gpu::d3d11::GpuPassTimes;
+pub use preview::CpuPreviewRenderer;
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};

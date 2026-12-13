@@ -3783,6 +3783,7 @@ dependencies = [
  "async-trait",
  "crossbeam-channel",
  "futures",
+ "image",
  "openrecord-application",
  "openrecord-domain",
  "openrecord-gpu",
@@ -3814,6 +3815,7 @@ dependencies = [
  "openrecord-compositor",
  "openrecord-domain",
  "openrecord-encoding",
+ "openrecord-media-core",
  "openrecord-muxing",
  "openrecord-platform",
  "openrecord-plugins",
@@ -4005,6 +4007,7 @@ version = "0.0.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "image",
  "openrecord-application",
  "openrecord-domain",
  "unicode-segmentation",

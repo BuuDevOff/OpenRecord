@@ -69,7 +69,7 @@ impl<'a> RgbaImage<'a> {
     }
 
     /// The texel at `(x, y)`, premultiplied: as `texel()` in layer.hlsl.
-    fn texel(&self, x: i32, y: i32) -> [f32; 4] {
+    pub(crate) fn texel(&self, x: i32, y: i32) -> [f32; 4] {
         let (red, blue) = if self.format == PixelFormat::Bgra8 {
             (2, 0)
         } else {
