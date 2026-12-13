@@ -77,8 +77,20 @@ original only after a confirmation that says when the copy is partial.
   --workspace` 1755 passed, 0 failed, 31 ignored, architecture check
   passed (25 crates), cargo deny advisories, bans, licenses and sources
   ok.
-- Platform coverage: Windows 11 only. No live NVENC test or benchmark
-  was run on the merged tree, and the app was not opened.
+- The gate's `cargo test --workspace` also ran the live NVENC clip tests
+  on the RTX 3090 Ti. Run again by name on `b192524`:
+  `nvenc_clips_live` 5 passed, 1 ignored, with the same byte counts and
+  edits as on the encoding branch.
+- Read in the merged tree:
+  - The desktop composition root passes the JSON workspace store, the
+    system window backdrop and the update services.
+  - `crates/ui/src/backdrop.rs` and `app.rs` are as on `main`.
+  - No hunk of `theme.rs` or `views/shell.rs` falls in
+    `background_appearance` or the backdrop sync.
+- Platform coverage: Windows 11 only. Linux and macOS CI have not run on
+  the merged tree. No benchmark was run, and the app was not opened, so
+  tab clicks against the title bar's drag area and the blur through
+  maximize were not looked at.
 - Commit / PR: `wf/integration`, not merged into `main`, not pushed.
 
 ### 2026-12-13 — H.264 P6 and P7 gave no packet; what the AQ bits change
