@@ -2,9 +2,17 @@
 //!
 //! Synchronous mode. `feed` maps the frame's texture and submits it under
 //! the device's context guard; `drain` waits for each encoded picture in
-//! submission order, outside the guard, and unmaps its input. With
-//! B-frames, `nvEncEncodePicture` queues pictures until a reference
-//! arrives; their inputs stay mapped and their textures alive until then.
+//! submission order, outside the guard, and copies its packet into an
+//! arena. With B-frames, `nvEncEncodePicture` queues pictures until a
+//! reference arrives; their inputs stay mapped and their textures alive
+//! until then.
+//!
+//! The hot path allocates nothing once warm (ADR-0050): the session reuses
+//! its call parameters, the timeline its lists, and packets are slices of
+//! two arenas used in turn, so the only copy of a payload is the one out
+//! of the locked bitstream. The inputs of pictures read by `drain` are
+//! unmapped in the next guard section (`feed` or `flush`), so each frame
+//! takes the context guard once and `drain` never waits for it.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -13,7 +21,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::sync::Arc;
 
-use bytes::Bytes;
+use bytes::{Bytes, BytesMut};
 use openrecord_application::ports::encoding::{
     BackendId, EncodedPacket, EncoderError, VideoEncoder, VideoEncoderConfig,
 };
@@ -44,6 +52,48 @@ const COPY_TEXTURES: usize = 4;
 /// Bitstream buffers beyond `1 + B-frames`, so `feed` can run ahead of
 /// `drain` by a picture or two.
 const EXTRA_BITSTREAMS: usize = 2;
+
+/// Size of each packet arena: tens of packets at the bitrates of
+/// ADR-0018 (a 2160p60 frame at 40 Mb/s is about 85 KB).
+const ARENA_BYTES: usize = 4 << 20;
+
+/// Two buffers the packets are copied into, used in turn. A packet is a
+/// frozen slice of one (`split().freeze()`), which allocates nothing once
+/// the buffer is shared; a buffer whose packets have all been dropped is
+/// reused from its start. A new buffer is allocated only when the other
+/// one still has packets alive and no room left, or for a packet larger
+/// than a buffer.
+struct Arenas {
+    buffers: [BytesMut; 2],
+    current: usize,
+}
+
+impl Arenas {
+    fn new() -> Self {
+        Self {
+            buffers: [
+                BytesMut::with_capacity(ARENA_BYTES),
+                BytesMut::with_capacity(ARENA_BYTES),
+            ],
+            current: 0,
+        }
+    }
+
+    /// A copy of `payload` as a packet.
+    fn copy(&mut self, payload: &[u8]) -> Bytes {
+        let len = payload.len();
+        if !self.buffers[self.current].try_reclaim(len) {
+            self.current ^= 1;
+            let other = &mut self.buffers[self.current];
+            if !other.try_reclaim(len) {
+                *other = BytesMut::with_capacity(ARENA_BYTES.max(len));
+            }
+        }
+        let arena = &mut self.buffers[self.current];
+        arena.extend_from_slice(payload);
+        arena.split().freeze()
+    }
+}
 
 /// The GUID of `codec`.
 pub(crate) fn codec_guid(codec: Codec) -> GUID {
@@ -220,10 +270,14 @@ pub struct NvencEncoder {
     pending: VecDeque<Pending>,
     /// Leading entries of `pending` whose packets are ready.
     ready: usize,
+    /// Pictures whose packets were read and whose inputs are still mapped,
+    /// until the next guard section; their textures are released after it.
+    done: Vec<Pending>,
     /// Registered textures by address. The session holds a reference to
     /// each, so an address is never reused while it is listed.
     registered: Vec<(usize, Registration)>,
     copies: TexturePool,
+    arenas: Arenas,
     keyframe_requested: bool,
     frame_idx: u32,
 }
@@ -315,10 +369,12 @@ impl NvencEncoder {
             settings,
             codec_config: Bytes::from(record),
             free,
-            pending: VecDeque::new(),
+            pending: VecDeque::with_capacity(buffers),
             ready: 0,
-            registered: Vec::new(),
+            done: Vec::with_capacity(buffers),
+            registered: Vec::with_capacity(MAX_REGISTRATIONS),
             copies,
+            arenas: Arenas::new(),
             keyframe_requested: false,
             frame_idx: 0,
         })
@@ -460,7 +516,24 @@ impl NvencEncoder {
         }
     }
 
-    /// The packet of the oldest ready picture.
+    /// Unmap the inputs of the pictures in `done`. Their textures stay
+    /// listed until the caller has released `guard` and clears the list:
+    /// returning a texture to its pool takes the pool's lock, which is
+    /// taken before the context guard elsewhere.
+    fn unmap_done(&mut self, guard: &ContextGuard<'_>) -> Result<(), EncoderError> {
+        let mut result = Ok(());
+        for entry in &self.done {
+            if let Err(failure) = self.session.unmap(guard, entry.mapping) {
+                if result.is_ok() {
+                    result = Err(self.encode_error(&failure));
+                }
+            }
+        }
+        result
+    }
+
+    /// The packet of the oldest ready picture. Its input is unmapped in the
+    /// next guard section.
     fn read_next(&mut self) -> Result<Option<EncodedPacket>, EncoderError> {
         if self.ready == 0 {
             return Ok(None);
@@ -470,29 +543,25 @@ impl NvencEncoder {
             return Ok(None);
         };
         self.ready -= 1;
-        let read = self.session.read(entry.output);
-        let device = self.device();
-        let unmapped = {
-            let guard = device.lock_context();
-            self.session.unmap(&guard, entry.mapping)
-        };
+        let arenas = &mut self.arenas;
+        let read = self
+            .session
+            .read(entry.output, |payload| arenas.copy(payload));
         self.free.push(entry.output);
-        drop(entry);
-        let packet = read.map_err(|failure| self.encode_error(&failure))?;
-        unmapped.map_err(|failure| self.encode_error(&failure))?;
-        let (pts, dts) =
-            self.timeline
-                .packet(packet.timestamp)
-                .map_err(|error| EncoderError::BackendError {
-                    backend: BackendId::new(NVENC_BACKEND_ID),
-                    message: error.to_string(),
-                })?;
+        self.done.push(entry);
+        let (data, readout) = read.map_err(|failure| self.encode_error(&failure))?;
+        let (pts, dts) = self.timeline.packet(readout.timestamp).map_err(|error| {
+            EncoderError::BackendError {
+                backend: BackendId::new(NVENC_BACKEND_ID),
+                message: error.to_string(),
+            }
+        })?;
         Ok(Some(EncodedPacket {
             video_codec: Some(self.settings.codec.video_codec()),
-            data: Bytes::from(packet.data),
+            data,
             pts,
             dts,
-            is_keyframe: packet.picture_type == sys::pic_type::IDR,
+            is_keyframe: readout.picture_type == sys::pic_type::IDR,
         }))
     }
 }
@@ -539,8 +608,11 @@ impl VideoEncoder for NvencEncoder {
             return Err(EncoderError::EncoderBusy);
         };
         let guard = device.lock_context();
-        let submitted = self.submit(&guard, texture, handle, *pts, output);
+        let submitted = self
+            .unmap_done(&guard)
+            .and_then(|()| self.submit(&guard, texture, handle, *pts, output));
         drop(guard);
+        self.done.clear();
         if submitted.is_err() {
             self.free.push(output);
         }
@@ -556,13 +628,22 @@ impl VideoEncoder for NvencEncoder {
 
     fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
         let device = self.device();
-        let ended = {
-            let guard = device.lock_context();
-            self.session.end_of_stream(&guard)
-        };
-        ended.map_err(|failure| self.encode_error(&failure))?;
+        let guard = device.lock_context();
+        let ended = self.unmap_done(&guard).and_then(|()| {
+            self.session
+                .end_of_stream(&guard)
+                .map_err(|failure| self.encode_error(&failure))
+        });
+        drop(guard);
+        self.done.clear();
+        ended?;
         self.ready = self.pending.len();
-        self.drain(out)
+        let drained = self.drain(out);
+        let guard = device.lock_context();
+        let unmapped = self.unmap_done(&guard);
+        drop(guard);
+        self.done.clear();
+        drained.and(unmapped)
     }
 
     fn request_keyframe(&mut self) {

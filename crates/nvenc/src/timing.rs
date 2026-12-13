@@ -9,10 +9,18 @@
 //! frame minus the reorder delay, `max_b_frames` frame durations. For
 //! frames at a constant rate this keeps decoding times increasing and
 //! never after the presentation time.
+//!
+//! A handful of pictures are in flight at once (one per bitstream
+//! buffer), so both lists are small vectors sized up front: submitting a
+//! picture and reading its packet allocate nothing.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use openrecord_media_core::{FrameRate, Timestamp};
+
+/// Pictures in flight the lists hold before they grow; the encoder keeps
+/// at most `1 + B-frames + 2` (seven).
+pub const IN_FLIGHT_CAPACITY: usize = 16;
 
 /// Why a packet's timestamps could not be found.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,9 +58,9 @@ pub struct Timeline {
     frame_rate: FrameRate,
     reorder_frames: u32,
     next_index: u64,
-    /// Presentation time of each picture whose packet has not come out,
-    /// by submission index.
-    presentation: BTreeMap<u64, Timestamp>,
+    /// `(submission index, presentation time)` of each picture whose
+    /// packet has not come out, in no particular order.
+    presentation: Vec<(u64, Timestamp)>,
     /// Presentation times in submission order, consumed one per packet to
     /// give its decoding time.
     decode_order: VecDeque<Timestamp>,
@@ -60,16 +68,26 @@ pub struct Timeline {
 
 impl Timeline {
     /// A timeline for frames at `frame_rate`, reordered by up to
-    /// `b_frames` B-frames.
+    /// `b_frames` B-frames, with room for [`IN_FLIGHT_CAPACITY`] pictures
+    /// in flight before its lists grow.
     #[must_use]
     pub fn new(frame_rate: FrameRate, b_frames: u8) -> Self {
         Self {
             frame_rate,
             reorder_frames: u32::from(b_frames),
             next_index: 0,
-            presentation: BTreeMap::new(),
-            decode_order: VecDeque::new(),
+            presentation: Vec::with_capacity(IN_FLIGHT_CAPACITY),
+            decode_order: VecDeque::with_capacity(IN_FLIGHT_CAPACITY),
         }
+    }
+
+    /// Remove and return the presentation time of picture `index`.
+    fn take(&mut self, index: u64) -> Option<Timestamp> {
+        let position = self
+            .presentation
+            .iter()
+            .position(|(known, _)| *known == index)?;
+        Some(self.presentation.swap_remove(position).1)
     }
 
     /// [`TimelineError::OutOfRange`] when a frame at `pts` would get a
@@ -87,14 +105,14 @@ impl Timeline {
     pub fn submit(&mut self, pts: Timestamp) -> u64 {
         let index = self.next_index;
         self.next_index += 1;
-        self.presentation.insert(index, pts);
+        self.presentation.push((index, pts));
         self.decode_order.push_back(pts);
         index
     }
 
     /// Forget the picture last submitted, when the driver refused it.
     pub fn cancel(&mut self, index: u64) {
-        if index + 1 == self.next_index && self.presentation.remove(&index).is_some() {
+        if index + 1 == self.next_index && self.take(index).is_some() {
             self.decode_order.pop_back();
             self.next_index = index;
         }
@@ -113,8 +131,7 @@ impl Timeline {
         output_timestamp: u64,
     ) -> Result<(Timestamp, Timestamp), TimelineError> {
         let pts = self
-            .presentation
-            .remove(&output_timestamp)
+            .take(output_timestamp)
             .ok_or(TimelineError::UnknownPicture(output_timestamp))?;
         let Some(nth) = self.decode_order.pop_front() else {
             // Keep the state consistent: the picture is gone either way.
@@ -224,6 +241,34 @@ mod tests {
         timeline.submit(rate.pts(10));
         let (_, dts) = timeline.packet(1).unwrap();
         assert_eq!(dts, rate.pts(9));
+    }
+
+    #[test]
+    fn pictures_in_flight_fit_in_the_lists_sized_up_front() {
+        let rate = FrameRate::FPS_60;
+        let mut timeline = Timeline::new(rate, 2);
+        let capacity = (
+            timeline.presentation.capacity(),
+            timeline.decode_order.capacity(),
+        );
+        for round in 0..100_i64 {
+            for index in 0..7 {
+                timeline.submit(rate.pts(round * 7 + index));
+            }
+            for index in [0, 3, 1, 2, 6, 4, 5] {
+                let picture = u64::try_from(round * 7 + index).unwrap();
+                let (pts, _) = timeline.packet(picture).unwrap();
+                assert_eq!(pts, rate.pts(round * 7 + index));
+            }
+        }
+        assert_eq!(timeline.in_flight(), 0);
+        assert_eq!(
+            (
+                timeline.presentation.capacity(),
+                timeline.decode_order.capacity()
+            ),
+            capacity
+        );
     }
 
     #[test]
