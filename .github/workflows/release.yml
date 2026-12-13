@@ -29,8 +29,11 @@ on:
 permissions:
   contents: read
 
+# Runs after `ci` wait for each other, so two of them never publish at once.
+# A run by hand has a group of its own: it never publishes, and a waiting
+# run after `ci` must not cancel it.
 concurrency:
-  group: release
+  group: ${{ github.event_name == 'workflow_dispatch' && format('release-dry-run-{0}', github.run_id) || 'release' }}
   cancel-in-progress: false
 
 jobs:
@@ -184,8 +187,12 @@ jobs:
         with:
           toolchain: 1.100.1
 
+      # The `cargo-about` command needs the `cli` feature: without it,
+      # `cargo install` builds the library and installs nothing.
       - name: Install cargo-about
-        run: cargo install --locked cargo-about --version 0.9.3
+        run: |
+          cargo install --locked cargo-about --version 0.9.3 --features cli
+          cargo about --version
 
       # The licenses of everything linked into the program on the three
       # targets (tools/release/about.toml). Fails when a license cannot be
