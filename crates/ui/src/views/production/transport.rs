@@ -260,6 +260,8 @@ fn output_button(
     }
     .role(Role::Button)
     .aria_label(output.label);
+    #[cfg(test)]
+    let element = element.debug_selector(|| output.id.to_owned());
     let element = reachable(element, focus, radius::MD, palette, window);
     let element = match &availability.reason {
         Some(reason) => {
@@ -331,6 +333,8 @@ fn record_button(
     .on_hover(cx.listener(|view, hovered: &bool, _, cx| {
         view.hover(Hint::Record, *hovered, cx);
     }));
+    #[cfg(test)]
+    let element = element.debug_selector(|| "record".to_owned());
     let element = reachable(element, focus, radius::MD, palette, window);
     match record.action {
         Some(action) => {

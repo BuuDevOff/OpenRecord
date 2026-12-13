@@ -249,3 +249,18 @@ fn the_smallest_window_fits_the_bar_with_a_recording_running() {
         .expect("the status line is drawn");
     assert!(f32::from(status.size.width) >= 24.0, "{status:?}");
 }
+
+#[test]
+fn a_tooltip_in_the_bar_opens_above_its_control() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, view } = open(&recorder);
+    // The keyboard moves the focus to Replay: a key, then the focus.
+    press(&mut cx, "tab");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.transport.replay.focus(window, cx));
+    });
+    frames(&mut cx, 2);
+    let replay = cx.debug_bounds("replay").expect("Replay is drawn");
+    let tip = cx.debug_bounds("tooltip").expect("the tooltip shows");
+    assert!(tip.bottom() <= replay.top(), "{tip:?} covers {replay:?}");
+}

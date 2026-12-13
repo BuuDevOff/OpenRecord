@@ -1,4 +1,6 @@
-//! Tooltip: a short text in a small glass bubble under a control.
+//! Tooltip: a short text in a small glass bubble under a control, or
+//! above it when the window has no room below (a control in the transport
+//! bar).
 //!
 //! It shows when the pointer rests on the control for
 //! [`motion::TOOLTIP_DELAY`](crate::tokens::motion::TOOLTIP_DELAY), and at
@@ -9,9 +11,12 @@
 //! The tooltip's state lives in element state; nothing runs while no
 //! tooltip shows.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    anchored, deferred, div, point, prelude::*, Anchor, App, Div, FocusHandle, KeyDownEvent, Role,
-    SharedString, Stateful, Subscription, Task, Window,
+    anchored, canvas, deferred, div, point, prelude::*, Anchor, App, Bounds, Div, FocusHandle,
+    KeyDownEvent, Pixels, Role, SharedString, Stateful, Subscription, Task, Window,
 };
 
 use super::panel::lift;
@@ -35,6 +40,9 @@ struct TooltipState {
     delay: Option<Task<()>>,
     /// Escape for a tooltip the pointer shows: held while it shows.
     escape: Option<Subscription>,
+    /// Where the control was last laid out, in window coordinates: the
+    /// bubble goes to the side of it that has room.
+    control: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 /// `element` with a tooltip saying `text`. `key` names the tooltip's
@@ -62,9 +70,20 @@ pub fn tooltip(
     }
     let current = state.read(cx);
     let visible = (current.hovered || by_keyboard) && !current.dismissed;
+    let control = Rc::clone(&current.control);
+    let laid_out = control.get();
     let on_hover = state.clone();
     let on_escape = state.clone();
     let element = element
+        .relative()
+        // Remembers where the control is, for the bubble of a later frame.
+        .child(
+            canvas(move |bounds, _, _| control.set(Some(bounds)), |_, (), _, _| {})
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+        )
         .on_hover(move |inside: &bool, _, cx| hover(&on_hover, *inside, cx))
         .on_key_down(move |event: &KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" && visible {
@@ -73,7 +92,7 @@ pub fn tooltip(
             }
         });
     if visible {
-        element.child(bubble(text.into(), palette))
+        element.child(bubble(text.into(), laid_out, palette))
     } else {
         element
     }
@@ -121,8 +140,10 @@ fn dismiss(state: &gpui::Entity<TooltipState>, cx: &mut App) {
     });
 }
 
-/// The bubble, centred under the control, kept inside the window.
-fn bubble(text: SharedString, palette: &Palette) -> Div {
+/// The bubble, under the control or above it when there is no room
+/// below, kept inside the window. `control` is where the control was laid
+/// out; until it is known the bubble goes under it.
+fn bubble(text: SharedString, control: Option<Bounds<Pixels>>, palette: &Palette) -> Div {
     let bubble = div()
         .id("tooltip")
         .role(Role::Tooltip)
@@ -142,16 +163,21 @@ fn bubble(text: SharedString, palette: &Palette) -> Div {
         .child(text);
     #[cfg(test)]
     let bubble = bubble.debug_selector(|| "tooltip".to_owned());
-    div().absolute().top(gpui::relative(1.0)).left_0().child(
-        deferred(
-            anchored()
-                .anchor(Anchor::TopLeft)
-                .offset(point(px(0.0), px(GAP)))
-                .snap_to_window_with_margin(px(spacing::S))
-                .child(bubble),
-        )
-        .with_priority(2),
-    )
+    let placed = anchored()
+        .anchor(Anchor::TopLeft)
+        .offset(point(px(0.0), px(GAP)))
+        .snap_to_window_with_margin(px(spacing::S));
+    // Attached to the control, GPUI moves it above when it does not fit
+    // below, and the offset with it.
+    let placed = match control {
+        Some(control) => placed.attach(control, Anchor::BottomLeft),
+        None => placed,
+    };
+    div()
+        .absolute()
+        .top(gpui::relative(1.0))
+        .left_0()
+        .child(deferred(placed.child(bubble)).with_priority(2))
 }
 
 #[cfg(test)]
@@ -213,6 +239,13 @@ mod tests {
         press(&mut cx, "tab");
         cx.update(|window, cx| window.focus(&focus, cx));
         assert!(shown(&mut cx), "shown on keyboard focus");
+        // Room below the control: the bubble opens there.
+        let control = cx.debug_bounds("control").expect("the control is drawn");
+        let bubble = cx.debug_bounds("tooltip").expect("the bubble is drawn");
+        assert!(
+            bubble.top() >= control.bottom(),
+            "{bubble:?} under {control:?}"
+        );
         press(&mut cx, "escape");
         assert!(!shown(&mut cx), "hidden after Escape");
     }
