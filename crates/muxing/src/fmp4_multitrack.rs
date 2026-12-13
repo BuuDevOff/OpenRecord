@@ -39,8 +39,8 @@ use openrecord_application::ports::encoding::{
     AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
 };
 use openrecord_application::ports::muxing::{
-    AudioTrackConfig, Checkpoint, ContainerWriter, MuxError, MuxSummary, SyncWrite, TrackConfig,
-    TrackIndex, VideoTrackConfig,
+    AudioTrackConfig, Checkpoint, ContainerWriter, DataSync, MuxError, MuxSummary, SyncWrite,
+    TrackConfig, TrackIndex, VideoTrackConfig,
 };
 use openrecord_media_core::{Timestamp, NANOSECOND_TIME_BASE};
 use tracing::warn;
@@ -755,6 +755,10 @@ impl<W: SyncWrite> ContainerWriter for Fmp4MultitrackWriter<W> {
 
     fn sync(&mut self) -> Result<(), MuxError> {
         Ok(self.sink.sync_data()?)
+    }
+
+    fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+        Ok(self.sink.sync_handle()?)
     }
 }
 

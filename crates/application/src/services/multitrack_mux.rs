@@ -1,7 +1,7 @@
 //! Mux thread for several tracks (ADR-0022): the video packets and the
 //! packets of every audio track go into one container, with the same
 //! checkpoint, sync and journal handling as the single-track loop
-//! (ADR-0013).
+//! (ADR-0013), on a durability thread when the sink allows (ADR-0051).
 //!
 //! Packets of different tracks arrive in any order: the container writer
 //! orders them into fragments. The loop finishes the container once every
@@ -40,7 +40,7 @@ pub fn run_multitrack_mux_loop(
     durability: Durability,
     cancel: &CancellationToken,
 ) -> MuxLoopReport {
-    let mut durable = Durable::new(durability);
+    let mut durable = Durable::new(durability, &*writer);
     let mut packets_written = 0;
     let exit = loop {
         if inputs.is_empty() {
@@ -85,6 +85,9 @@ pub fn run_multitrack_mux_loop(
             inputs.remove(index);
         }
     };
+    if let Some(error) = durable.close() {
+        warn!(%error, "durability failed after the multitrack mux loop stopped");
+    }
     let durability = durable.stats;
     match &exit {
         MuxLoopExit::Failed(error) => {

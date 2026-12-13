@@ -19,9 +19,11 @@ use openrecord_application::ports::encoding::{
     RateControlMode, VideoCodec, VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::{
-    Container, MuxingPort, SyncWrite, TrackConfig, VideoTrackConfig,
+    Container, DataSync, MuxingPort, SyncWrite, TrackConfig, VideoTrackConfig,
 };
-use openrecord_application::services::mux_loop::{run_mux_loop, Durability, SyncPolicy};
+use openrecord_application::services::mux_loop::{
+    run_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
+};
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, VideoFrame};
 use openrecord_muxing::{scan_fragmented_mp4, Muxer};
@@ -193,6 +195,27 @@ impl Model {
 struct ModelSink {
     model: Arc<Mutex<Model>>,
     journal: bool,
+    /// Offer a [`ModelSync`] to sync the media from another thread.
+    sync_handle: bool,
+}
+
+/// Syncs the media from another thread, as a second file handle does: the
+/// sync covers what was written when it started, and the mux thread keeps
+/// writing meanwhile.
+#[derive(Debug)]
+struct ModelSync {
+    model: Arc<Mutex<Model>>,
+}
+
+impl DataSync for ModelSync {
+    fn sync_data(&mut self) -> std::io::Result<()> {
+        let started = self.model.lock().unwrap().media.written.len();
+        std::thread::sleep(Duration::from_millis(2));
+        let mut model = self.model.lock().unwrap();
+        model.media.durable = model.media.durable.max(started);
+        model.point();
+        Ok(())
+    }
 }
 
 impl ModelSink {
@@ -225,6 +248,14 @@ impl SyncWrite for ModelSink {
         self.with(|file| file.durable = file.written.len());
         Ok(())
     }
+
+    fn sync_handle(&self) -> std::io::Result<Option<Box<dyn DataSync>>> {
+        Ok(self.sync_handle.then(|| {
+            Box::new(ModelSync {
+                model: Arc::clone(&self.model),
+            }) as Box<dyn DataSync>
+        }))
+    }
 }
 
 /// What may survive a power cut of a file written up to `written` and
@@ -245,16 +276,50 @@ fn survivors(data: &[u8], written: usize, durable: usize) -> Vec<Vec<u8>> {
 
 #[test]
 fn a_modelled_power_loss_never_leaves_the_journal_ahead_of_the_file() {
+    let (report, recovered_samples) = power_loss(false);
+    assert!(!report.durability.asynchronous);
+    assert_eq!(
+        report.durability.checkpoints, 5,
+        "init segment and 4 fragments"
+    );
+    assert_eq!(recovered_samples, vec![0, 15, 30, 45, 60]);
+}
+
+#[test]
+fn a_modelled_power_loss_with_syncs_beside_the_writes_never_leaves_the_journal_ahead() {
+    let (report, recovered_samples) = power_loss(true);
+    let durability = report.durability;
+    assert!(durability.asynchronous);
+    assert_eq!(durability.checkpoints, 5, "init segment and 4 fragments");
+    assert_eq!(
+        durability.journal_records,
+        durability.checkpoints - durability.checkpoints_coalesced + 1
+    );
+    // Checkpoints replaced while a sync was in flight are never journaled;
+    // the last one always is.
+    assert!(recovered_samples
+        .iter()
+        .all(|samples| [0, 15, 30, 45, 60].contains(samples)));
+    assert_eq!(recovered_samples.last(), Some(&60));
+}
+
+/// Record through the mux loop into a modelled file and journal, syncing
+/// every checkpoint, from another thread when `beside`; then check every
+/// state a power cut could leave after each write and sync. The report and
+/// the sample counts recoverable from those states.
+fn power_loss(beside: bool) -> (MuxLoopReport, Vec<u64>) {
     let (packets, av1c) = encode();
     let model = Arc::new(Mutex::new(Model::default()));
     let media = ModelSink {
         model: Arc::clone(&model),
         journal: false,
+        sync_handle: beside,
     };
     let journal = JournalWriter::new(
         ModelSink {
             model: Arc::clone(&model),
             journal: true,
+            sync_handle: false,
         },
         &JournalHeader {
             session: 1,
@@ -288,10 +353,7 @@ fn a_modelled_power_loss_never_leaves_the_journal_ahead_of_the_file() {
         &token,
     );
     println!("{report:?}");
-    assert_eq!(
-        report.durability.checkpoints, 5,
-        "init segment and 4 fragments"
-    );
+    assert!(matches!(report.exit, MuxLoopExit::Finished(_)));
 
     let model = model.lock().unwrap();
     let (media, journal) = (&model.media.written, &model.journal.written);
@@ -341,5 +403,6 @@ fn a_modelled_power_loss_never_leaves_the_journal_ahead_of_the_file() {
         "{} crash points, {cases} surviving states checked; recoverable sample counts {recovered_samples:?}",
         model.points.len()
     );
-    assert_eq!(recovered_samples, vec![0, 15, 30, 45, 60]);
+    drop(model);
+    (report, recovered_samples)
 }

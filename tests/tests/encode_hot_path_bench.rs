@@ -13,14 +13,14 @@
 //!   two B-frames).
 //! - `b_mux_throughput`: 1200 real NVENC packets written by `Fmp4Writer`
 //!   to memory, to a file, to a file synced after every fragment, and
-//!   through `run_mux_loop` into a durable file and journal synced at
-//!   every checkpoint (the mux thread's time per packet). CPU is counted
-//!   in thread cycles.
+//!   through `run_mux_loop` into a recording file and journal synced at
+//!   every checkpoint, on the durability thread (the mux thread's time per
+//!   packet). CPU is counted in thread cycles.
 //! - `c_e2e`: a synthetic 60 fps GPU capture through `Recording::start`
-//!   (canvas, compositor, NVENC, muxer, durable file and journal synced at
-//!   every checkpoint) for 10 s: capture to packet in the muxer, capture
-//!   to fragment synced, encode latency, frame counters, process CPU and
-//!   steady-state allocations of the whole process.
+//!   (canvas, compositor, NVENC, muxer, recording file and journal synced
+//!   at every checkpoint) for 10 s: capture to packet in the muxer,
+//!   capture to fragment synced, encode latency, frame counters, process
+//!   CPU and steady-state allocations of the whole process.
 //! - `d_depth`: throughput when up to 1, 2, 3 or 5 frames are fed before
 //!   draining.
 //! - `e_e2e_short`: `c_e2e` for 1080p and 1440p only.
@@ -72,8 +72,8 @@ use openrecord_application::ports::encoding::{
     VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::{
-    Checkpoint, Container, ContainerWriter, MuxError, MuxSink, MuxSummary, MuxingPort, SyncWrite,
-    TrackConfig, TrackIndex, VideoTrackConfig,
+    Checkpoint, Container, ContainerWriter, DataSync, MuxError, MuxSink, MuxSummary, MuxingPort,
+    SyncWrite, TrackConfig, TrackIndex, VideoTrackConfig,
 };
 use openrecord_application::services::mux_loop::{
     run_mux_loop, Durability, MuxLoopExit, SyncPolicy,
@@ -92,7 +92,8 @@ use openrecord_media_core::{
 use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer, Muxer};
 use openrecord_nvenc::{NvencBackend, NVENC_BACKEND_ID};
 use openrecord_recovery::{
-    create_durable_file, create_journal_file, journal_path_for, JournalHeader,
+    create_durable_file, create_journal_file, create_recording_file, journal_path_for,
+    JournalHeader, RecordingFile,
 };
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{
@@ -725,6 +726,40 @@ impl SyncWrite for CountingSink<Vec<u8>> {
     }
 }
 
+impl SyncWrite for CountingSink<RecordingFile> {
+    fn sync_data(&mut self) -> std::io::Result<()> {
+        let started = Instant::now();
+        SyncWrite::sync_data(&mut self.inner)?;
+        self.log.lock().unwrap().syncs.push(started.elapsed());
+        Ok(())
+    }
+
+    fn sync_handle(&self) -> std::io::Result<Option<Box<dyn DataSync>>> {
+        Ok(self.inner.sync_handle()?.map(|inner| {
+            Box::new(CountingSync {
+                inner,
+                log: Arc::clone(&self.log),
+            }) as Box<dyn DataSync>
+        }))
+    }
+}
+
+/// The sync handle of a [`CountingSink`]: times each sync.
+#[derive(Debug)]
+struct CountingSync {
+    inner: Box<dyn DataSync>,
+    log: Arc<Mutex<SinkLog>>,
+}
+
+impl DataSync for CountingSync {
+    fn sync_data(&mut self) -> std::io::Result<()> {
+        let started = Instant::now();
+        self.inner.sync_data()?;
+        self.log.lock().unwrap().syncs.push(started.elapsed());
+        Ok(())
+    }
+}
+
 /// `frames` packets of `case` and the encoder's codec configuration.
 fn encode_packets(
     device: &Arc<D3d11Device>,
@@ -854,15 +889,19 @@ impl ContainerWriter for LoopTimer {
     fn sync(&mut self) -> Result<(), MuxError> {
         self.inner.sync()
     }
+
+    fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+        self.inner.sync_handle()
+    }
 }
 
-/// `packets` through `run_mux_loop` into a durable file with its journal,
-/// synced at every checkpoint, as a recording does.
+/// `packets` through `run_mux_loop` into a recording file with its
+/// journal, synced at every checkpoint, as a recording does.
 fn mux_loop_run(label: &str, path: &Path, packets: &[EncodedPacket], track: VideoTrackConfig) {
     let _ = std::fs::remove_file(journal_path_for(path));
     let log = Arc::new(Mutex::new(SinkLog::default()));
     let sink = CountingSink {
-        inner: create_durable_file(path).expect("create"),
+        inner: create_recording_file(path).expect("create"),
         log: Arc::clone(&log),
         sync: true,
     };
@@ -907,7 +946,7 @@ fn mux_loop_run(label: &str, path: &Path, packets: &[EncodedPacket], track: Vide
     println!(
         "  {label}: {} packets, {megabytes:.2} MB in {:.3} ms = {:.0} MB/s; mux thread {:.1} \
          kcycles/packet; mux thread per packet {}; syncs {} {}; journal records {} (mean {:.3} \
-         ms, max {:.3} ms)",
+         ms, max {:.3} ms); checkpoints {} ({} coalesced); durability thread {}",
         report.packets_written,
         ms(wall),
         megabytes / wall.as_secs_f64(),
@@ -918,6 +957,9 @@ fn mux_loop_run(label: &str, path: &Path, packets: &[EncodedPacket], track: Vide
         durability.journal_records,
         ms(durability.journal_total) / float(durability.journal_records.max(1)),
         ms(durability.journal_max),
+        durability.checkpoints,
+        durability.checkpoints_coalesced,
+        durability.asynchronous,
     );
     let _ = std::fs::remove_file(path);
     let _ = std::fs::remove_file(journal_path_for(path));
@@ -1037,7 +1079,8 @@ struct E2eLog {
     captured: Vec<Instant>,
     /// `(pts in 60 fps ticks, write instant, samples committed after it)`.
     written: Vec<(i64, Instant, u64)>,
-    syncs: Vec<Instant>,
+    /// When each sync of the file started and returned.
+    syncs: Vec<(Instant, Instant)>,
     sync_costs: Vec<Duration>,
     writes: u64,
 }
@@ -1217,9 +1260,10 @@ impl VideoCaptureSession for SynthSession {
     }
 }
 
-/// The file sink: counts writes and times syncs.
+/// The file sink: counts writes and times syncs, on the mux thread or
+/// through its sync handle.
 struct TimedSink {
-    file: std::fs::File,
+    file: RecordingFile,
     log: Arc<Mutex<E2eLog>>,
 }
 
@@ -1235,13 +1279,44 @@ impl Write for TimedSink {
     }
 }
 
+/// Note a sync that started at `started` and just returned.
+fn log_sync(log: &Mutex<E2eLog>, started: Instant) {
+    let mut log = log.lock().unwrap();
+    let now = Instant::now();
+    log.syncs.push((started, now));
+    log.sync_costs.push(now - started);
+}
+
 impl SyncWrite for TimedSink {
     fn sync_data(&mut self) -> std::io::Result<()> {
         let started = Instant::now();
-        self.file.sync_data()?;
-        let mut log = self.log.lock().unwrap();
-        log.syncs.push(Instant::now());
-        log.sync_costs.push(started.elapsed());
+        SyncWrite::sync_data(&mut self.file)?;
+        log_sync(&self.log, started);
+        Ok(())
+    }
+
+    fn sync_handle(&self) -> std::io::Result<Option<Box<dyn DataSync>>> {
+        Ok(self.file.sync_handle()?.map(|inner| {
+            Box::new(TimedSync {
+                inner,
+                log: Arc::clone(&self.log),
+            }) as Box<dyn DataSync>
+        }))
+    }
+}
+
+/// The sync handle of a [`TimedSink`].
+#[derive(Debug)]
+struct TimedSync {
+    inner: Box<dyn DataSync>,
+    log: Arc<Mutex<E2eLog>>,
+}
+
+impl DataSync for TimedSync {
+    fn sync_data(&mut self) -> std::io::Result<()> {
+        let started = Instant::now();
+        self.inner.sync_data()?;
+        log_sync(&self.log, started);
         Ok(())
     }
 }
@@ -1286,6 +1361,10 @@ impl ContainerWriter for TimingWriter {
 
     fn sync(&mut self) -> Result<(), MuxError> {
         self.inner.sync()
+    }
+
+    fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+        self.inner.sync_handle()
     }
 }
 
@@ -1484,7 +1563,7 @@ fn e2e(
     let _ = std::fs::remove_file(journal_path_for(&path));
     let output = RecordingOutput {
         sink: Box::new(TimedSink {
-            file: create_durable_file(&path).expect("create"),
+            file: create_recording_file(&path).expect("create"),
             log: Arc::clone(&log),
         }),
         journal: Some(Box::new(
@@ -1548,8 +1627,10 @@ fn e2e(
             continue;
         };
         to_muxer.push(at.saturating_duration_since(*captured));
+        // Durable once a sync that started after its fragment was written
+        // has returned.
         if let Some(Some(committed)) = committed_at.get(index) {
-            if let Some(synced) = log.syncs.iter().find(|synced| **synced >= *committed) {
+            if let Some((_, synced)) = log.syncs.iter().find(|(started, _)| started >= committed) {
                 to_disk.push(synced.saturating_duration_since(*captured));
             }
         }
@@ -1606,6 +1687,17 @@ fn e2e(
         println!("  capture -> fragment synced to disk: {}", show(&to_disk));
     }
     println!("  fsync cost: {}", show(&log.sync_costs));
+    let durability = report.mux.durability;
+    println!(
+        "  durability: checkpoints {} ({} coalesced), syncs {}, journal records {} (max {:.3} \
+         ms), durability thread {}",
+        durability.checkpoints,
+        durability.checkpoints_coalesced,
+        durability.syncs,
+        durability.journal_records,
+        ms(durability.journal_max),
+        durability.asynchronous,
+    );
     let window_frames = float_len(captured_after - captured_before).max(1.0);
     println!(
         "  file {} bytes, {} fragments; write() calls {} ({:.2} per encoded frame); process CPU \

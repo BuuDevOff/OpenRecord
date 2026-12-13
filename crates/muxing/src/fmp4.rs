@@ -22,7 +22,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 use openrecord_application::ports::muxing::{
-    Checkpoint, ContainerWriter, MuxError, MuxSummary, SyncWrite, TrackIndex, VideoTrackConfig,
+    Checkpoint, ContainerWriter, DataSync, MuxError, MuxSummary, SyncWrite, TrackIndex,
+    VideoTrackConfig,
 };
 use openrecord_media_core::{ColorRange, Timestamp, NANOSECOND_TIME_BASE};
 
@@ -546,6 +547,10 @@ impl<W: SyncWrite> ContainerWriter for Fmp4Writer<W> {
 
     fn sync(&mut self) -> Result<(), MuxError> {
         Ok(self.sink.sync_data()?)
+    }
+
+    fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+        Ok(self.sink.sync_handle()?)
     }
 }
 
