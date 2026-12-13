@@ -90,6 +90,10 @@ rubato = { version = "5.1", default-features = false }
 # GPUI (ADR-0028). Already in the build through GPUI; each crate lists the
 # formats it decodes.
 image = { version = "0.25", default-features = false }
+# Build-time only (MIT): compiles the icon and version resource into the
+# Windows executable (ADR-0035). The `toml` feature, which reads
+# `package.metadata`, is off.
+winresource = { version = "0.1.34", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "warn"

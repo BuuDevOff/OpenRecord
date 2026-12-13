@@ -45,5 +45,10 @@ openrecord-gpu.workspace = true
 openrecord-nvenc.workspace = true
 futures.workspace = true
 
+# The program's icon and version information on Windows (build.rs,
+# ADR-0035).
+[build-dependencies]
+winresource.workspace = true
+
 [lints]
 workspace = true
