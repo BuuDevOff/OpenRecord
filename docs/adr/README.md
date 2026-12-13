@@ -36,6 +36,7 @@ supersede an earlier one; we never edit history.
 | [0026](0026-scene-model-collections-undo-and-persistence.md) | Scene model, collections, undo/redo and persistence | proposed |
 | [0027](0027-record-control-from-the-app.md) | Record control from the app | proposed |
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
+| [0030](0030-gpu-program-preview.md) | Program preview drawn on the GPU | proposed |
 
 ## Writing a new ADR
 

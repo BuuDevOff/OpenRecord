@@ -30,12 +30,107 @@ to an AV1 video track. An RTMP/RTMPS client publishes to several
 destinations with per-destination congestion control. The desktop app
 shows the Glass UI shell (Windows verified) with the Production
 workspace, the scenes rail and the settings pages, and draws the active
-scene's display, image and color sources in the PC preview (display
-capture on Windows only). Its Record button records the primary display
-on Windows (video only, not the scene); it does not drive audio,
-streaming or recovery yet.
+scene's display, image and color sources in the PC preview, with
+Direct3D 11 on Windows (display capture on Windows only). Its Record
+button records the primary display on Windows (video only, not the
+scene); it does not drive audio, streaming or recovery yet.
 
 ## Entries
+
+### 2026-12-13 — Program preview drawn on the GPU (ADR-0030, proposed)
+
+- Task / milestone: owner request of 2026-12-13 for a faster program
+  preview, phase 1; `TASK.md` 4.7a; ADR-0030.
+- Implementation (branch `feat/gpu-preview`, from `main` at `4a7c7b4`):
+  - `ec43e34`: `TimedPreviewRenderer` times each render and the age of
+    the capture it draws, and logs a summary at debug level every 5 s
+    without any source name; the app and the live harness use it.
+  - `af82614`: in `openrecord-gpu`, `LayerPipeline` (the layer shaders,
+    shared by `ComposeEngine` and the new `PreviewEngine`); a float
+    canvas at the preview's size, `to_bgra.hlsl` and a ring of three
+    staging textures read with `D3D11_MAP_FLAG_DO_NOT_WAIT`, the context
+    guard taken only per try. The area filter's limit applies to
+    area-filtered layers only.
+  - `1939a25`: `D3d11PreviewRenderer` behind the unchanged
+    `PreviewRenderer`: GPU frames of its device drawn in place, CPU
+    frames uploaded once and kept while the same buffer comes back,
+    textures no layer uses released; layers past the area limit drawn
+    bilinear.
+  - `843fc5f`: the desktop app draws the preview with Direct3D 11 on the
+    default adapter on Windows, created on the first frame; the CPU
+    renderer when the device cannot be created or is lost, and on other
+    systems.
+  - `014d453`: map and row-copy times in `PreviewStats`. `b36507d`: the
+    measurement tests and the live harness's GPU runs.
+  - The docs commit: ADR-0030, the benchmarks, this entry, `TASK.md`,
+    the changelog and the treemap.
+- Tests and actual results (Windows 11, NVIDIA GeForce RTX 3090 Ti and
+  WARP):
+  - `cargo test -p openrecord-compositor --test d3d11_preview_parity`:
+    7 passed, on WARP and the default adapter. Against
+    `CpuSceneCompositor::compose_rgb` (ADR-0017 tolerance: |Δ| ≤ 1
+    outside the edge band, ≤ 8 inside, at most 0.5 % of samples over 1,
+    mean ≤ 0.25): WARP bit-exact everywhere; the RTX 3090 Ti off by 1 on
+    at most 49 samples of a frame (21 at 1920×1080), never in the edge
+    band. Sizes: 640×360, 1280×720, 1920×1080, 2560×1440, 641×361,
+    1001×563 and 7×5, and 1×1, 2×1, 3×2 past the area limit. Against
+    `CpuPreviewRenderer` (stated tolerance: max ≤ 1 where both sample
+    alike, else mean ≤ 2 and at most 5 % of samples over 2): identical on
+    scenes both sample alike; on a fitted sawtooth display mean |Δ| 0.04
+    to 0.50, about 1 % of samples over 2 at most, where the CPU
+    renderer's four-tap shrink and the GPU's filter differ. Also: uploads
+    reused
+    while a CPU source does not change, the ring in order until it wraps,
+    bad sizes, foreign textures and missing sources refused.
+  - Timings, `docs/benchmarks.md` "Program preview on the GPU": before,
+    the CPU renderer drew a 1080p preview in 38.3 ms and the service
+    published 20 frames a second at 1920×1080. After, release: 2.0 ms
+    from a GPU texture (0.5 ms of GPU work), 4.9 ms from a read-back CPU
+    frame; 1277 frames a second pipelined, 432 blocking, over 10 s at
+    1080p (debug: 1292 and 448). Through the service, 30 frames a second
+    at every size up to 2560×1440, capture to published 20.9 ms at
+    1920×1080 against 69.9 ms with the CPU renderer in the same session.
+  - Zero copy outside the service: Windows capture textures of the
+    renderer's device drawn as they arrive, 48 to 49 frames a second,
+    arrival to published 4.6 ms at 1920×1080, no frame read back.
+  - Gate on the branch, docs included (Windows 11): `cargo fmt --all --
+    --check` clean; `cargo clippy --workspace --all-targets -- -D
+    warnings` clean; `cargo test --workspace` 1438 passed, 0 failed, 26
+    ignored (93 test binaries); `cargo run -p xtask --
+    check-architecture` passed (24 crates); `cargo deny check`
+    advisories, bans, licenses and sources ok; `cargo run -p xtask --
+    treemap --check` up to date.
+  - In the app: my own release instance, scratch configuration folder
+    (`OPENRECORD_CONFIG_DIR`) whose scene fits the primary display,
+    nothing clicked, closed with `WM_CLOSE`. The log said the preview
+    draws on the GPU (ready 51 to 140 ms after its first frame, 11
+    starts). At the stage's 613×344 preview, render averaged 3.7 to
+    7.4 ms per 5 s summary in two runs, against 3.8 to 12.9 ms for the
+    CPU renderer in two alternated runs (a temporary switch, not
+    committed); two earlier GPU runs averaged 12.5 to 55.9 ms, for a
+    reason I did not find. Uploading the 3440×1440 frame took 2.3 to
+    3.6 ms of each GPU render. In 3 of 19 closes the process ended with
+    an access violation after the preview had stopped, with either
+    renderer (1 of 8 with the CPU one); not investigated.
+- Platforms verified / not verified: Windows 11 only. Linux and macOS
+  keep the CPU renderer; they were not compiled here (only the Windows
+  target is installed), so their build is left to CI.
+- Known limitations / blockers:
+  - The preview's capture still reads every frame back: the service
+    accepts only CPU BGRA or RGBA frames
+    (`program_preview/inputs.rs`, `is_cpu_rgba`), and that file was out
+    of this change's scope. The renderer uploads those frames.
+  - What the preview shows is capped by the service's 30 fps tick, the
+    capture's minimum update interval (from the same frame rate), the
+    stage's 33 ms wait after each poll and its copy of every frame into
+    a new GPUI image, and the service's copy of each frame into a new
+    `Arc<[u8]>` (2.2 ms at 1080p).
+  - Phase 2 (in `stage/` and `program_preview*`): accept GPU frames and
+    open the preview's capture on the renderer's device; draw when a
+    frame arrives, at the source's rate; notify the stage instead of
+    polling; reuse frame buffers; show frame N − 1 through
+    `submit`/`read`.
+- Commit / PR: branch `feat/gpu-preview`, not merged, not pushed.
 
 ### 2026-12-13 — Record button records the primary display (ADR-0027, proposed)
 

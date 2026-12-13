@@ -212,6 +212,17 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- The program preview draws on the GPU on Windows (ADR-0030, proposed):
+  Direct3D 11 composes the scene at the preview's size and only that
+  image is read back. In release, a 3440×1440 display fills a 1920×1080
+  preview in 4.9 ms from the read-back capture the app uses (2.0 ms
+  from a GPU texture), where the CPU renderer took 38 ms, and the
+  preview keeps 30 frames a second at every size up to 2560×1440. At
+  the app's default preview size it is about as fast as the CPU
+  renderer, as long as the capture's frames are uploaded. The CPU
+  renderer remains the fallback, and the renderer on macOS and Linux.
+  The preview still shows at most 30 frames a second, and its capture
+  still reads every frame back to the CPU.
 - The Display tab is gone: theme and glass settings are on the
   Appearance page of Settings, which scrolls when the window is short.
   The tabs are Production, Settings and Marketplace.
