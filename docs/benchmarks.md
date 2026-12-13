@@ -339,9 +339,12 @@ are therefore lower than the "before" runs above and are not comparable
 with them. Before and after were compared in interleaved pairs instead:
 the bench binary of the before runs above (`7af8869` with the bench as
 it was before `9b7b473` committed it with the note on approximate
-matching, so its logs never print that note) and the one built at
-`c747743` were copied out of the target folder and run one after the
-other, three rounds, alternating which went first:
+matching, so its logs never print that note; its source was not kept
+apart) and the one built at `c747743` were copied out of the target
+folder and run one after the other, three rounds, alternating which
+went first. Between `9b7b473` and `c747743` the bench only gained
+printed fields (`git diff 9b7b473 c747743 --
+tests/tests/encode_hot_path_bench.rs`). Each round ran:
 
 ```text
 OPENRECORD_BENCH_RUNS=1 bench-before.exe a_direct_encode --ignored --nocapture --test-threads=1
@@ -443,9 +446,9 @@ written by the muxer, mean / p95 / p99 in ms:
 (repeats, superseded or late frames, skipped slots or dropped captures),
 so matching packets to captures by slot index is approximate; for the
 before build this is read from its counters, since its logs do not print
-the note. (b) One fsync took 2.44 s (other builds were writing to the
-same disk); 70 frames were dropped at the capture queue behind it; the
-median was 5.1 ms.
+the note. (b) One fsync took 2.44 s, for a cause not established (other
+builds and tests were running on the machine); 70 frames were dropped
+at the capture queue behind it; the median was 5.1 ms.
 
 - The canvas no longer holds a frame until its slot ends. In the runs
   where matching was exact, capture to muxer was 16.9 to 19.0 ms longer
@@ -462,8 +465,9 @@ median was 5.1 ms.
   placement tolerates. Before, 1080p and 1440p runs lost 0 to 195
   frames in 10 s to supersession, with as many repeats, including runs
   whose producer was late by 1.1 ms (2 frames) and 4.1 ms (60 frames)
-  on average. After, no frame was superseded; late frames whose slot
-  had already been presented were discarded, with as many repeats, only
+  on average. After, no 1080p or 1440p frame was superseded; late
+  frames whose slot had already been presented were discarded, with as
+  many repeats (lost frames all the same), only
   in the 4 of 9 runs whose producer was late by 4.5 to 9.3 ms on
   average (8 to 76 frames), and none in the 5 runs at 1.6 ms or less.
   At 1080p and 1440p with exact timestamps, neither build lost a frame

@@ -66,7 +66,11 @@ original only after a confirmation that says when the copy is partial.
     `docs/benchmarks.md`, `docs/architecture/threading.md`, `TASK.md`,
     the treemap and one sentence of the NVENC encoder's module docs.
   - Deviation from the plan: placement hysteresis instead of locking the
-    grid's phase to the first frame (ADR-0050, section 1, says why).
+    grid's phase to the first frame (ADR-0050, section 1, says why). It
+    applies in both pacing modes, so `HighQuality` keeps its mode and
+    its one frame of latency but a frame can now sit up to three
+    quarters of a slot from its capture time there too; this awaits the
+    owner with ADR-0050.
 - Verification (Windows 11, AMD Ryzen 7 7800X3D, NVIDIA RTX 3090 Ti,
   driver 621.40, rustc 1.100.1; raw figures and commands in
   `docs/benchmarks.md`, "Encode hot path"):
@@ -93,8 +97,9 @@ original only after a confirmation that says when the copy is partial.
     allocations for H.264 and HEVC with and without B-frames, keeping 0
     or 64 packets: at most 0.01 per frame. With packets dropped after
     each frame the largest allocation was 40 bytes (smallest packets 832
-    to 22,378 bytes); the one 4 MiB allocation (an arena's size) came
-    with 64 HEVC B-frame packets held.
+    to 22,378 bytes). With 64 HEVC B-frame packets held, one allocation
+    was 4 MiB (an arena's size), in both runs; why the other arena still
+    held packets there is not explained yet.
   - Interleaved pairs: `feed` + `drain` 0.00 allocations per frame after
     in all 27 case runs (3.00 before); whole-process allocations per
     captured frame 7.6 to 8.7 after against 12.3 to 13.8 before;
@@ -104,16 +109,20 @@ original only after a confirmation that says when the copy is partial.
   - Capture to muxer at 1080p60 H.264 LL, runs with exact matching:
     16.9 to 19.0 ms above NVENC's feed to packet time before, 0.2 to
     2.4 ms after (means 22.2 to 29.6 ms before, 4.8 to 10.1 ms after).
-    Pacing: no frame superseded after; late frames of a slot already
-    presented (with as many repeats) only in the 4 of 9 media-clock runs
-    whose producer woke up 4.5 to 9.3 ms late on average; none with
-    exact timestamps at 1080p and 1440p.
+    Pacing at 1080p and 1440p: 0 superseded after (0 to 195 before), but
+    8 to 76 late frames of a slot already presented were discarded, with
+    as many repeats (lost frames all the same, which the desktop's
+    lost-frame figure no longer counts), in the 4 of 9 media-clock runs
+    whose producer woke up 4.5 to 9.3 ms late on average; none in the
+    others nor with exact timestamps. 2160p HQ, encoding about 35 fps,
+    still had 18 and 58 superseded in two of its six after runs.
   - At `78e50d5`: `cargo test -p openrecord-tests --test
     nvenc_clips_live -- --nocapture`: 2 passed, 1 ignored; H.264 and
     HEVC at 256×144 and 1920×1080, 60 pictures each decoded by Media
     Foundation, bar edges within 0 px. `cargo test -p openrecord-nvenc
     --lib`: 36 passed. `cargo test -p openrecord-audio --test
-    drift_sim`: 24 passed, the tests unchanged. `cargo test -p
+    drift_sim`: 24 passed (the file now states the pacing mode,
+    `NewestInSlot`; nothing else changed). `cargo test -p
     openrecord-application --lib canvas_loop`: 13 passed; `--lib
     encode_loop`: 9 passed. The pacer tests place frames at 0 to 75 % of
     a slot with ±0.5 ms of jitter over 1000 frames: 0 superseded, 0
@@ -130,9 +139,10 @@ original only after a confirmation that says when the copy is partial.
     tests, with the CPU at 100 % from other builds; NVENC code is not on
     their path), they passed on three reruns and the second gate passed
     with 1501; before `c747743` 1504 passed; before `78e50d5` 1505
-    passed. Last gate, at `78e50d5` with this entry's documentation in
-    the tree: fmt exit 0; clippy exit 0; tests 1505 passed, 0 failed, 27
-    ignored; architecture check passed (24 crates); `cargo deny check`
+    passed; before `7afe177` (documentation) the same. Last gate, at
+    `7afe177` with the corrections to this documentation in the tree:
+    fmt exit 0; clippy exit 0; tests 1505 passed, 0 failed, 27 ignored;
+    architecture check passed (24 crates); `cargo deny check`
     advisories, bans, licenses and sources ok; `treemap --check` up to
     date (120 of 316 items).
 - Not done: the absolute targets could not be checked on a quiet
@@ -143,11 +153,18 @@ original only after a confirmation that says when the copy is partial.
   had a mean of 9 ms or less in 7 of 11 after runs and a p99 of 15 ms or
   less in 4 (NVENC's own p99 was 15.8 to 23.8 ms in the others); the
   encode thread's CPU was 0.208 ms per frame at the median for both
-  builds, at a 15.6 ms timer resolution, not the 0.18 ms aimed at. A
-  producer whose timestamps jitter by more than a quarter slot still
-  loses frames to pacing. The compositor's conversion still allocates
-  once per frame. Asynchronous NVENC is rejected (ADR-0050). ADR-0050
-  awaits the owner. No other GPU vendor and no other OS were run.
+  builds, at a 15.6 ms timer resolution, not the 0.18 ms aimed at. The
+  after figures are single runs in interleaved rounds, not
+  `OPENRECORD_BENCH_RUNS=3` on a quiet machine. A producer whose
+  timestamps jitter by more than a quarter slot still loses frames to
+  pacing, and whether the desktop should count late frames of a
+  presented slot as lost is for the owner to decide with ADR-0050. The
+  4 MiB allocation with held HEVC B-frame packets is not explained.
+  `ZeroLatency` was not benched (it shares `OnArrival` with
+  `LowLatency`); `nvenc_alloc_live`'s SKIPPED path was not run here.
+  The compositor's conversion still allocates once per frame.
+  Asynchronous NVENC is rejected (ADR-0050). ADR-0050 awaits the owner.
+  No other GPU vendor and no other OS were run.
 
 ### 2026-12-13 — Recovery at startup and the recovery report (ADR-0031, proposed)
 

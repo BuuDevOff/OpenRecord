@@ -186,9 +186,10 @@ cannot keep.
   stayed within 1.3 %.
 - The worst-case distance between a frame's capture time and its slot
   grows from half to three quarters of a slot (12.5 ms at 60 fps), only
-  for frames that arrive one slot after the previous one. The A/V drift
-  simulations (`crates/audio/tests/drift_sim.rs`, 24 tests) still pass
-  unchanged.
+  for frames that arrive one slot after the previous one, in both modes.
+  The A/V drift simulations (`crates/audio/tests/drift_sim.rs`, 24
+  tests) still pass; their only change is stating the pacing mode
+  (`NewestInSlot`) where they build `PacingConfig`.
 - `PacingConfig` has a new field; code that builds it states the mode.
 - `PacingStats` has `frames_late_same_slot`; the desktop's lost-frame
   figure subtracts it.
@@ -198,7 +199,10 @@ cannot keep.
   SKIPPED elsewhere) fails if feed + drain make more than 0.1 heap
   allocations per frame, or, with packets dropped after each frame, any
   allocation as large as the smallest packet. With the last 64 packets
-  held, a new arena may be allocated (amortized).
+  held it only bounds the count: there, HEVC with two B-frames made one
+  4 MiB allocation (an arena's size) in 300 frames in both runs, which
+  the arithmetic of the arenas does not explain yet (64 packets at
+  12 Mb/s fill well under one arena).
 - Packets hold a reference to an arena: a consumer that keeps packets
   for long (a replay buffer) keeps up to one 4 MiB arena alive per
   arena's worth of packets it holds.
