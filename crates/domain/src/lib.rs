@@ -24,5 +24,6 @@ pub mod recording;
 pub mod scene;
 pub mod source;
 pub mod stream;
+pub mod version;
 
 pub use errors::DomainError;
