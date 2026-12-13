@@ -1,19 +1,25 @@
-//! The Record control's state in the view, and its start and stop
-//! (ADR-0027).
+//! The Record control's state in the view, its start and stop (ADR-0027),
+//! and what the status area offers after a recording: "Show in folder",
+//! or a link to the Recording settings when a start failed on the folder.
 //!
 //! The status is read with each resource sample, so only while the tab is
 //! shown in a window that is not minimised (see [`super::sampling`]); the
 //! first read probes the hardware, on the background executor like every
 //! recorder call. Start and stop block (opening the encoder, draining the
 //! pipeline) and run there too; the control is disabled until they return.
+//!
+//! "Show in folder" looks for the file on the background executor first:
+//! a file that was moved or deleted is said on the status line, and the
+//! system is only asked to show a file that is there.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use gpui::Context;
-use openrecord_application::ports::recorder::RecorderStatus;
+use gpui::{Context, SharedString};
+use openrecord_application::ports::recorder::{RecorderError, RecorderStatus};
 
-use super::controls::RecordAction;
-use super::ProductionView;
+use super::controls::{RecordAction, RecordFollowUp, RECORDING_MISSING};
+use super::{ProductionEvent, ProductionView};
 use crate::services::UiServices;
 
 /// The recorder as the view knows it.
@@ -27,6 +33,11 @@ pub(super) struct RecordState {
     /// status read remembers this count, so a read made before or during a
     /// start or stop never replaces the status read after it.
     pub actions: u64,
+    /// The last start failed on the recordings folder; cleared by the
+    /// next start or stop.
+    pub folder_problem: bool,
+    /// The recording "Show in folder" last found gone.
+    pub missing: Option<PathBuf>,
 }
 
 impl RecordState {
@@ -38,15 +49,48 @@ impl RecordState {
         }
         self.actions += 1;
         self.pending = Some(action);
+        self.folder_problem = false;
+        self.missing = None;
         true
     }
 
-    /// The start or stop in flight returned; `status` was read after it.
-    /// A failure is part of the status (the recorder keeps the sentence).
-    pub fn finish(&mut self, status: RecorderStatus) {
+    /// The start or stop in flight returned `error`, if it failed;
+    /// `status` was read after it. The failure's sentence is part of the
+    /// status (the recorder keeps it); the view keeps only whether it was
+    /// about the folder.
+    pub fn finish(&mut self, status: RecorderStatus, error: Option<&RecorderError>) {
         self.actions += 1;
         self.pending = None;
         self.status = Some(status);
+        self.folder_problem = matches!(error, Some(RecorderError::Folder(_)));
+    }
+
+    /// What the status area offers after the recorder's sentence.
+    pub fn follow_up(&self) -> Option<RecordFollowUp> {
+        RecordFollowUp::from_status(self.status.as_ref(), self.pending, self.folder_problem)
+    }
+
+    /// What the status line says in place of the recorder's sentence: that
+    /// the last recording was moved or deleted, while it is the last one.
+    pub fn note(&self) -> Option<SharedString> {
+        let missing = self.missing.as_ref()?;
+        match &self.status {
+            Some(RecorderStatus::Ready {
+                last: Some(last), ..
+            }) if &last.path == missing => Some(RECORDING_MISSING.into()),
+            _ => None,
+        }
+    }
+
+    /// "Show in folder" looked for `path`: it is there when `exists`.
+    /// Returns whether what is shown changed.
+    pub fn looked_for(&mut self, path: PathBuf, exists: bool) -> bool {
+        let missing = (!exists).then_some(path);
+        if self.missing == missing {
+            return false;
+        }
+        self.missing = missing;
+        true
     }
 
     /// Apply `status`, read when the count was `actions`. Returns whether
@@ -69,21 +113,51 @@ impl ProductionView {
         self.request_redraw(cx);
         let recorder = Arc::clone(&cx.global::<UiServices>().recorder);
         cx.spawn(async move |this, cx| {
-            let status = cx
+            let (status, error) = cx
                 .background_executor()
                 .spawn(async move {
                     // A failed start or stop leaves its sentence in the
                     // status read just after.
-                    let _failed = match action {
+                    let error = match action {
                         RecordAction::Start => recorder.start().err(),
                         RecordAction::Stop => recorder.stop().err(),
                     };
-                    recorder.status()
+                    (recorder.status(), error)
                 })
                 .await;
             this.update(cx, |view, cx| {
-                view.record.finish(status);
+                view.record.finish(status, error.as_ref());
                 view.request_redraw(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Do what the status area offers.
+    pub(super) fn run_follow_up(follow_up: RecordFollowUp, cx: &mut Context<'_, Self>) {
+        match follow_up {
+            RecordFollowUp::ShowInFolder(path) => Self::show_in_folder(path, cx),
+            RecordFollowUp::OpenSettings => cx.emit(ProductionEvent::OpenRecordingSettings),
+        }
+    }
+
+    /// Open `path`'s folder with the file selected, once the background
+    /// executor has found it there.
+    fn show_in_folder(path: PathBuf, cx: &mut Context<'_, Self>) {
+        cx.spawn(async move |this, cx| {
+            let looked_up = path.clone();
+            let exists = cx
+                .background_executor()
+                .spawn(async move { looked_up.is_file() })
+                .await;
+            this.update(cx, |view, cx| {
+                if exists {
+                    cx.reveal_path(&path);
+                }
+                if view.record.looked_for(path, exists) {
+                    view.request_redraw(cx);
+                }
             })
             .ok();
         })
@@ -93,8 +167,9 @@ impl ProductionView {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
     use std::time::Duration;
+
+    use openrecord_application::ports::recorder::RecordedFile;
 
     use super::*;
 
@@ -127,7 +202,7 @@ mod tests {
         assert!(record.begin(RecordAction::Start));
         assert!(!record.begin(RecordAction::Start));
         assert!(!record.begin(RecordAction::Stop));
-        record.finish(recording(0));
+        record.finish(recording(0), None);
         assert_eq!(record.pending, None);
         assert!(record.begin(RecordAction::Stop));
     }
@@ -138,7 +213,7 @@ mod tests {
         let before = record.actions;
         record.begin(RecordAction::Start);
         let during = record.actions;
-        record.finish(recording(0));
+        record.finish(recording(0), None);
         assert!(!record.apply_refresh(before, ready()));
         assert!(!record.apply_refresh(during, ready()));
         assert_eq!(record.status, Some(recording(0)));
@@ -148,10 +223,87 @@ mod tests {
     fn reads_after_a_start_follow_the_time_recorded() {
         let mut record = RecordState::default();
         record.begin(RecordAction::Start);
-        record.finish(recording(0));
+        record.finish(recording(0), None);
         let after = record.actions;
         assert!(record.apply_refresh(after, recording(1)));
         assert!(record.apply_refresh(after, recording(2)));
         assert_eq!(record.status, Some(recording(2)));
+    }
+
+    fn saved(name: &str, problem: Option<&str>) -> RecorderStatus {
+        RecorderStatus::Ready {
+            setup: "Primary display.".into(),
+            last: Some(RecordedFile {
+                path: PathBuf::from(name),
+                recorded: Duration::from_secs(3),
+                bytes: 1,
+                frames: 90,
+                dropped: 0,
+                complete: true,
+            }),
+            problem: problem.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_stopped_recording_can_be_shown_in_its_folder_until_the_next_start() {
+        let mut record = RecordState::default();
+        record.begin(RecordAction::Start);
+        record.finish(recording(0), None);
+        assert_eq!(record.follow_up(), None);
+        record.begin(RecordAction::Stop);
+        record.finish(saved("Clip.mp4", None), None);
+        assert_eq!(
+            record.follow_up(),
+            Some(RecordFollowUp::ShowInFolder(PathBuf::from("Clip.mp4")))
+        );
+        // Reads while idle keep it.
+        let after = record.actions;
+        record.apply_refresh(after, saved("Clip.mp4", None));
+        assert!(record.follow_up().is_some());
+        // The next start takes it away.
+        record.begin(RecordAction::Start);
+        assert_eq!(record.follow_up(), None);
+    }
+
+    #[test]
+    fn a_start_that_failed_on_the_folder_offers_the_settings_until_the_next_one() {
+        let mut record = RecordState::default();
+        record.begin(RecordAction::Start);
+        let problem = "Could not start recording: The folder is not available.";
+        let error = RecorderError::Folder("The folder is not available.".into());
+        record.finish(saved("Clip.mp4", Some(problem)), Some(&error));
+        assert_eq!(record.follow_up(), Some(RecordFollowUp::OpenSettings));
+        // Another kind of failure keeps the last file at hand.
+        record.begin(RecordAction::Start);
+        let error = RecorderError::Failed("The encoder could not open.".into());
+        record.finish(saved("Clip.mp4", Some("Could not start…")), Some(&error));
+        assert_eq!(
+            record.follow_up(),
+            Some(RecordFollowUp::ShowInFolder(PathBuf::from("Clip.mp4")))
+        );
+    }
+
+    #[test]
+    fn a_recording_found_gone_is_said_until_another_is_saved() {
+        let mut record = RecordState::default();
+        record.begin(RecordAction::Stop);
+        record.finish(saved("Clip.mp4", None), None);
+        assert_eq!(record.note(), None);
+        assert!(record.looked_for(PathBuf::from("Clip.mp4"), false));
+        assert_eq!(record.note().as_deref(), Some(RECORDING_MISSING));
+        assert!(!record.looked_for(PathBuf::from("Clip.mp4"), false));
+        // Put back, and found.
+        assert!(record.looked_for(PathBuf::from("Clip.mp4"), true));
+        assert_eq!(record.note(), None);
+        // Gone again, then another recording is saved.
+        record.looked_for(PathBuf::from("Clip.mp4"), false);
+        let after = record.actions;
+        record.apply_refresh(after, saved("Next.mp4", None));
+        assert_eq!(record.note(), None);
+        // A new start clears it too.
+        record.looked_for(PathBuf::from("Next.mp4"), false);
+        record.begin(RecordAction::Start);
+        assert_eq!(record.missing, None);
     }
 }

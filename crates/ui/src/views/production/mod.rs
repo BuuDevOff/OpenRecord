@@ -57,6 +57,8 @@ use crate::theme::Appearance;
 pub enum ProductionEvent {
     /// Show the settings where channels are added and edited.
     OpenDestinationSettings,
+    /// Show the settings where the recordings folder is chosen.
+    OpenRecordingSettings,
 }
 
 /// The virtual camera as the view knows it.

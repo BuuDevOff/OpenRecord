@@ -1,13 +1,14 @@
 //! Transport bar along the bottom of the Production tab (TASK.md 11.6):
-//! the output controls, a status line explaining them, the compact
-//! resource readout and the chat toggle.
+//! the output controls, a status line explaining them (with "Show in
+//! folder" after a recording), the compact resource readout and the chat
+//! toggle.
 
 use gpui::{div, prelude::*, Context, Div, Pixels, Role, SharedString, Stateful};
 
 use super::actions::{aria_shortcut, CHAT_KEYS, PERFORMANCE_KEYS};
 use super::controls::{
-    self, Availability, Hint, RecordControl, StatusLine, VirtualCameraControl, PIPELINE_WIRED,
-    REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
+    self, Availability, Hint, RecordControl, RecordFollowUp, StatusLine, VirtualCameraControl,
+    PIPELINE_WIRED, REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
 use super::surfaces::Drawer;
 use super::ProductionView;
@@ -44,16 +45,23 @@ pub(super) fn render(
 ) -> Div {
     let go_live = controls::go_live(PIPELINE_WIRED, view.channels.enabled_count());
     let record = RecordControl::from_status(view.record.status.as_ref(), view.record.pending);
+    let record_note = view.record.note();
+    let follow_up = view.record.follow_up();
     let camera =
         VirtualCameraControl::from_status(view.camera.status.as_ref(), view.camera.pending);
-    let status: SharedString = StatusLine {
+    let line = StatusLine {
         hovered: view.hint,
         camera_error: view.camera.error.as_ref(),
         go_live: &go_live,
         record: &record,
+        record_note: record_note.as_ref(),
+        follow_up: follow_up.as_ref(),
         camera: &camera,
-    }
-    .text();
+    };
+    let status: SharedString = line.text();
+    let follow_up = line
+        .shown_follow_up()
+        .map(|follow_up| follow_up_button(follow_up.clone(), palette, cx));
 
     glass_panel(palette)
         .flex_none()
@@ -109,6 +117,7 @@ pub(super) fn render(
                 .aria_label(status.clone())
                 .child(status),
         )
+        .children(follow_up)
         .child(readout_button(view, palette, compact, cx))
         .child(chat_button(view, palette, cx))
 }
@@ -167,6 +176,29 @@ fn record_button(
         }
         None => element,
     }
+}
+
+/// What the status area offers after the recorder's sentence: "Show in
+/// folder" after a recording, or "Settings" after a start that failed on
+/// the recordings folder. A quiet button, so it reads as part of the
+/// status rather than as an output control.
+fn follow_up_button(
+    follow_up: RecordFollowUp,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let id = match follow_up {
+        RecordFollowUp::ShowInFolder(_) => "show-in-folder",
+        RecordFollowUp::OpenSettings => "recording-settings",
+    };
+    ghost_button(id, false, false, palette)
+        .role(Role::Button)
+        .aria_label(follow_up.label())
+        .aria_description(follow_up.description())
+        .child(follow_up.label())
+        .on_click(cx.listener(move |_, _, _, cx| {
+            ProductionView::run_follow_up(follow_up.clone(), cx);
+        }))
 }
 
 fn camera_button(
