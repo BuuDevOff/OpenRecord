@@ -40,6 +40,64 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Transport bar: icons, recording timer, Record shortcut, Tab stops
+
+- Task / milestone: `TASK.md` 11.6c (new). The parent 11.6 stays open:
+  the streaming, replay and screenshot timers wait for their pipelines.
+- Implementation (branch `wf/ui-design-system`):
+  - `fa68c8b`: Go Live and Record lead their label with an icon (Record
+    turns to a stop square while a recording runs); Replay and
+    Screenshot, not available yet, are icon buttons named by their
+    tooltip. While a recording runs, a chip beside Record shows the time
+    recorded (`M:SS`, then `H:MM:SS`) in tabular figures (`tnum`), with
+    the role timer. Ctrl+Shift+R (Cmd+Shift+R on macOS) starts or stops a
+    recording and does nothing while the control is disabled. Every
+    control of the bar is a Tab stop with the shared focus ring, a
+    pointer press keeps the focus where it is, and the disabled outputs
+    say why in a tooltip as well as in the status line. Drawing the bar
+    builds no text: static shortcut labels (`actions::Shortcut`), the
+    Record control kept by the view (`RecordState::shown`, worked out
+    when the status or the action in flight changes), the readout's
+    accessible name made with its figures. The button component gains
+    `icon_only_button` and `content_color`.
+  - `5a2605d`: a tooltip remembers where its control was laid out and
+    attaches its bubble to it, so the bubble opens above a control at
+    the bottom of the window. Before, it was pushed back over the
+    control: in a 1440 x 900 window the Replay tooltip spanned y 868 to
+    892 over a button spanning y 853 to 887.
+  - `dd567de`: a pointer press on Record, and the widest timer.
+- Tests and actual results (Windows 11 Pro 10.0.26300):
+  - `cargo test -q -p openrecord-ui --lib transport_tests`: `7 passed`
+    (headless window, a fake recorder that writes nothing: the shortcut
+    starts and stops a recording and the timer chip shows meanwhile; it
+    does nothing while recording is unavailable; Enter on the focused
+    Record starts one; Enter and Space on a disabled Record do nothing
+    and Tab moves on to the virtual camera; a press on Record starts one
+    and leaves the focus where it was; at 926 x 540 with 99:59:59
+    recorded the Layout button ends at x 913; the Replay tooltip opens
+    above Replay).
+  - `cargo test -q -p openrecord-ui --lib tooltip`: `3 passed` (with
+    room below, the bubble opens under its control).
+  - `cargo test -q -p openrecord-ui --lib actions`: `5 passed` (written
+    out labels match their keystrokes, no two shortcuts share one);
+    `--lib controls`: `19 passed` (the timer reads 0:00, 0:59, 1:00,
+    59:59, 1:00:00 and 99:59:59; only a running recording has one).
+  - `cargo test -q -p openrecord-ui --test transport_fit`: `1 passed`;
+    the Layout button ends at x 1170 in a 1200 px window (limit 1184),
+    1169 at 1199 px and 930 at 960 px (limit 944).
+  - Gate on `dd567de`: `cargo fmt --check`, `cargo clippy --workspace
+    --all-targets` (pedantic, `-D warnings`), `cargo test --workspace`:
+    `1580 passed, 0 failed, 22 ignored`; the architecture check (24
+    crates) and `cargo deny check`: passed.
+- Platforms verified / not verified: headless test windows on Windows 11
+  only. Nothing was looked at on screen. The widths are Segoe UI
+  measurements; Linux and macOS not verified.
+- Known limitations / blockers: at the smallest window with a recording
+  running, the status line keeps 25 px (an ellipsis); its sentence stays
+  in its accessible name. The Replay and Screenshot labels are now only
+  in their tooltips and accessible names.
+- Commit / PR: `fa68c8b`, `5a2605d`, `dd567de` on `wf/ui-design-system`,
+  not merged.
 ### 2026-12-13 — Resizable Production workspace and its persistence (ADR-0041, proposed)
 
 - Task / milestone: `TASK.md` 11.5a to 11.5d (resizable splits, hidden
