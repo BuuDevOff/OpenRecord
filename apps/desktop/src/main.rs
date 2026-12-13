@@ -4,7 +4,8 @@
 //!
 //! - Initialize telemetry (tracing subscribers, structured logs).
 //! - Wire the persistent destination list and the operating system's
-//!   credential store (ADR-0014), and the preferences file.
+//!   credential store (ADR-0014), the preferences file and the workspace
+//!   layout file (ADR-0041).
 //! - Wire the persistent audio routing and keep its destination mixes in
 //!   step with the destination list (ADR-0021). The audio engine itself
 //!   is not started yet.
@@ -59,6 +60,7 @@ use openrecord_compositor::CpuPreviewRenderer;
 use openrecord_domain::version::Version;
 use openrecord_platform::{SystemResourceMonitor, SystemWindowBackdrop};
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
+use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
     JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonDestinationRepository,
     JsonPreferencesStore, JsonSceneFiles, JsonSceneRepository, OsCredentialStore,
@@ -90,8 +92,10 @@ fn main() {
         with_audio_routing(services)
     } else {
         services
-    };
+    }
+    .with_destination_service();
     let services = with_persistent_preferences(services);
+    let services = with_persistent_workspace(services);
     let services = with_persistent_scenes(services);
     let mut services = with_program_preview(services);
     // Nothing is probed until the Production tab first asks for the
@@ -290,6 +294,53 @@ fn with_persistent_preferences(services: UiServices) -> UiServices {
         }
         Err(error) => {
             warn!(%error, "preferences are kept in memory for this session");
+            services
+        }
+    }
+}
+
+/// Replace the in-memory workspace layout of `services` with
+/// `workspace.json` in the per-user config directory (ADR-0041), the
+/// directory of [`with_persistent_destinations`]. The file is read here,
+/// once, so the Production tab never reads the disk on the UI thread. A
+/// corrupt file or one of another format version is not read: the layout
+/// starts from the defaults and the file is kept until the user changes
+/// the layout. Debug UI variables keep the layout in memory, as they keep
+/// the preferences.
+fn with_persistent_workspace(services: UiServices) -> UiServices {
+    if cfg!(debug_assertions)
+        && DEBUG_UI_VARIABLES
+            .iter()
+            .any(|name| debug_variable_set(name))
+    {
+        warn!(
+            "a debug UI variable is set: the workspace layout is kept in memory for this session"
+        );
+        return services;
+    }
+    let Some(dir) = openrecord_storage::config_dir() else {
+        warn!(
+            "no per-user config directory: the workspace layout is kept in memory for this session"
+        );
+        return services;
+    };
+    match JsonWorkspaceStore::open(dir.join(WORKSPACE_FILE)) {
+        Ok(opened) => {
+            if let Some(unread) = opened.unread {
+                warn!(
+                    file = WORKSPACE_FILE,
+                    reason = %unread,
+                    "the workspace layout was not read; using the default layout until it changes"
+                );
+            }
+            info!("workspace layout opened");
+            UiServices {
+                workspace: Arc::new(opened.store),
+                ..services
+            }
+        }
+        Err(error) => {
+            warn!(%error, "the workspace layout is kept in memory for this session");
             services
         }
     }

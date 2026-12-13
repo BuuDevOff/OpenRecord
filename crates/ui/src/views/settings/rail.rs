@@ -9,8 +9,8 @@ use gpui::{
 };
 
 use super::category::SettingsCategory;
-use super::page::{focus_ring, CONTROL_BORDER};
-use crate::components::{glass_panel, motion, OnChange};
+use super::page::CONTROL_BORDER;
+use crate::components::{focus_ring, glass_panel, motion, OnChange};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 

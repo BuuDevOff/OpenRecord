@@ -29,3 +29,4 @@ pub mod updates;
 pub mod virtual_camera;
 pub mod volume_space;
 pub mod window_backdrop;
+pub mod workspace;

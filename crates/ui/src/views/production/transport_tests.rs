@@ -1,0 +1,281 @@
+//! The transport bar in a headless window (ADR-0040): the Production view
+//! at 1440 x 900 over in-memory services and a recorder that records
+//! nothing, drawn into memory, nothing on screen.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use gpui::{
+    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    VisualTestContext, Window,
+};
+use openrecord_application::ports::recorder::{
+    RecordedFile, Recorder, RecorderError, RecorderStatus,
+};
+
+use super::controls::RecordAction;
+use super::ProductionView;
+use crate::services::UiServices;
+use crate::theme::{Appearance, ThemeSettings};
+
+/// One display frame at 60 Hz.
+const FRAME: Duration = Duration::from_micros(16_667);
+
+/// The Record shortcut on the test platform's system.
+const RECORD: &str = if cfg!(target_os = "macos") {
+    "cmd-shift-r"
+} else {
+    "ctrl-shift-r"
+};
+
+/// A recorder that answers at once and writes nothing.
+struct FakeRecorder {
+    status: Mutex<RecorderStatus>,
+    starts: AtomicUsize,
+    stops: AtomicUsize,
+}
+
+impl FakeRecorder {
+    fn with(status: RecorderStatus) -> Arc<Self> {
+        Arc::new(Self {
+            status: Mutex::new(status),
+            starts: AtomicUsize::new(0),
+            stops: AtomicUsize::new(0),
+        })
+    }
+
+    fn ready() -> RecorderStatus {
+        RecorderStatus::Ready {
+            setup: "Primary display.".into(),
+            last: None,
+            problem: None,
+        }
+    }
+
+    fn set(&self, status: RecorderStatus) {
+        *self.status.lock().expect("the status lock") = status;
+    }
+}
+
+impl Recorder for FakeRecorder {
+    fn status(&self) -> RecorderStatus {
+        self.status.lock().expect("the status lock").clone()
+    }
+
+    fn start(&self) -> Result<PathBuf, RecorderError> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        let path = PathBuf::from("Clip.mp4");
+        self.set(RecorderStatus::Recording {
+            path: path.clone(),
+            recorded: Duration::ZERO,
+        });
+        Ok(path)
+    }
+
+    fn stop(&self) -> Result<RecordedFile, RecorderError> {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        self.set(Self::ready());
+        Ok(RecordedFile {
+            path: PathBuf::from("Clip.mp4"),
+            recorded: Duration::ZERO,
+            bytes: 0,
+            frames: 0,
+            dropped: 0,
+            complete: true,
+        })
+    }
+}
+
+struct Opened {
+    cx: VisualTestContext,
+    view: Entity<ProductionView>,
+}
+
+fn open(recorder: &Arc<FakeRecorder>) -> Opened {
+    open_at(recorder, 1440.0, 900.0)
+}
+
+fn open_at(recorder: &Arc<FakeRecorder>, width: f32, height: f32) -> Opened {
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        recorder: Arc::clone(recorder) as Arc<dyn Recorder>,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(width), px(height)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 30);
+    Opened { cx, view }
+}
+
+fn frames(cx: &mut VisualTestContext, count: u32) {
+    for _ in 0..count {
+        cx.executor().advance_clock(FRAME);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        cx.run_until_parked();
+    }
+}
+
+/// Press and release `key`, as a keyboard does: a button acts on the
+/// release.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("a keystroke");
+    cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(KeyUpEvent { keystroke });
+}
+
+/// Move the focus onto the Record control, then draw.
+fn focus_record(view: &Entity<ProductionView>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.transport.record.focus(window, cx));
+    });
+    frames(cx, 1);
+    let focused = cx.update(|window, cx| {
+        view.read_with(cx, |view, _| view.transport.record.is_focused(window))
+    });
+    assert!(focused, "Record takes the focus");
+}
+
+fn shortcut_action(
+    view: &Entity<ProductionView>,
+    cx: &mut VisualTestContext,
+) -> Option<RecordAction> {
+    view.read_with(cx, |view, _| view.record.shortcut_action())
+}
+
+#[test]
+fn the_record_shortcut_starts_and_stops_and_the_timer_shows_meanwhile() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, view } = open(&recorder);
+    assert_eq!(shortcut_action(&view, &mut cx), Some(RecordAction::Start));
+    assert_eq!(cx.debug_bounds("record-timer"), None);
+
+    cx.simulate_keystrokes(RECORD);
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(shortcut_action(&view, &mut cx), Some(RecordAction::Stop));
+    let shown = view.read_with(&cx, |view, _| view.record.shown.clone());
+    assert_eq!(shown.label.as_ref(), "Stop");
+    assert_eq!(shown.elapsed.as_deref(), Some("0:00"));
+    assert!(
+        cx.debug_bounds("record-timer").is_some(),
+        "no timer while recording"
+    );
+
+    cx.simulate_keystrokes(RECORD);
+    frames(&mut cx, 2);
+    assert_eq!(recorder.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(shortcut_action(&view, &mut cx), Some(RecordAction::Start));
+    assert_eq!(cx.debug_bounds("record-timer"), None);
+}
+
+#[test]
+fn the_record_shortcut_does_nothing_while_recording_is_unavailable() {
+    let recorder = FakeRecorder::with(RecorderStatus::Unavailable {
+        reason: "No encoder.".into(),
+    });
+    let Opened { mut cx, view } = open(&recorder);
+    assert_eq!(shortcut_action(&view, &mut cx), None);
+    cx.simulate_keystrokes(RECORD);
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn enter_on_the_focused_record_control_starts_a_recording() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, view } = open(&recorder);
+    focus_record(&view, &mut cx);
+    press(&mut cx, "enter");
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn enter_on_a_disabled_control_does_nothing_and_tab_moves_on() {
+    let recorder = FakeRecorder::with(RecorderStatus::Unavailable {
+        reason: "No encoder.".into(),
+    });
+    let Opened { mut cx, view } = open(&recorder);
+    focus_record(&view, &mut cx);
+    press(&mut cx, "enter");
+    press(&mut cx, "space");
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 0);
+
+    // Tab moves on from Record to the next control of the bar.
+    cx.simulate_keystrokes("tab");
+    let moved = cx.update(|window, cx| {
+        view.read_with(cx, |view, _| view.transport.camera.is_focused(window))
+    });
+    assert!(moved, "Tab goes from Record to the virtual camera");
+}
+
+#[test]
+fn the_smallest_window_fits_the_bar_with_a_recording_running() {
+    // The window's smallest size (`app.rs`), less the shell's border and
+    // padding around the tab: about 926 x 540.
+    // The widest time the timer shows: 99:59:59.
+    let recorder = FakeRecorder::with(RecorderStatus::Recording {
+        path: PathBuf::from("Clip.mp4"),
+        recorded: Duration::from_secs(99 * 3_600 + 59 * 60 + 59),
+    });
+    let Opened { mut cx, .. } = open_at(&recorder, 926.0, 540.0);
+    assert!(
+        cx.debug_bounds("record-timer").is_some(),
+        "the timer is drawn"
+    );
+    let menu = cx
+        .debug_bounds("layout-menu-button")
+        .expect("the layout menu button is drawn");
+    assert!(f32::from(menu.right()) <= 926.0, "{menu:?}");
+    // The status line takes what is left: 25 px measured here, an
+    // ellipsis. Its sentence stays in its accessible name.
+    assert!(cx.debug_bounds("transport-status").is_some());
+}
+
+#[test]
+fn a_tooltip_in_the_bar_opens_above_its_control() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, view } = open(&recorder);
+    // The keyboard moves the focus to Replay: a key, then the focus.
+    press(&mut cx, "tab");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.transport.replay.focus(window, cx));
+    });
+    frames(&mut cx, 2);
+    let replay = cx.debug_bounds("replay").expect("Replay is drawn");
+    let tip = cx.debug_bounds("tooltip").expect("the tooltip shows");
+    assert!(tip.bottom() <= replay.top(), "{tip:?} covers {replay:?}");
+}
+
+#[test]
+fn a_click_on_record_starts_once_and_leaves_the_focus_where_it_was() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, view } = open(&recorder);
+    let before = cx.update(|window, cx| window.focused(cx));
+    let record = cx.debug_bounds("record").expect("Record is drawn");
+    cx.simulate_click(record.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+    let on_record = cx.update(|window, cx| {
+        view.read_with(cx, |view, _| view.transport.record.is_focused(window))
+    });
+    assert!(!on_record, "the press keeps the focus off Record");
+    let after = cx.update(|window, cx| window.focused(cx));
+    assert_eq!(before, after);
+}

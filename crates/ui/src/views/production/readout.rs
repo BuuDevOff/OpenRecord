@@ -80,6 +80,17 @@ pub struct ResourceReadout {
     pub system_gpu: SharedString,
     /// Physical memory in use, of the installed total.
     pub system_memory: SharedString,
+    /// The compact readout's accessible name, made from the process
+    /// figures when they change rather than on every frame.
+    pub label: SharedString,
+}
+
+/// The compact readout's accessible name for these process figures.
+fn readout_label(cpu: &str, gpu: &str, memory: &str, vram: &str) -> SharedString {
+    format!(
+        "Open Record uses CPU {cpu}, GPU {gpu}, memory {memory}, video memory {vram}. Shows details."
+    )
+    .into()
 }
 
 impl Default for ResourceReadout {
@@ -94,6 +105,7 @@ impl Default for ResourceReadout {
             system_cpu: dash.clone(),
             system_gpu: dash.clone(),
             system_memory: dash,
+            label: readout_label(DASH, DASH, DASH, DASH),
         }
     }
 }
@@ -111,11 +123,16 @@ impl ResourceReadout {
                 percent(value).into()
             }
         };
+        let cpu = rate(snapshot.process_cpu_percent);
+        let gpu = rate(snapshot.process_gpu_percent);
+        let memory: SharedString = bytes(snapshot.process_memory_bytes).into();
+        let vram: SharedString = bytes(snapshot.process_gpu_memory_bytes).into();
         Self {
-            process_cpu: rate(snapshot.process_cpu_percent),
-            process_gpu: rate(snapshot.process_gpu_percent),
-            process_memory: bytes(snapshot.process_memory_bytes).into(),
-            process_vram: bytes(snapshot.process_gpu_memory_bytes).into(),
+            label: readout_label(&cpu, &gpu, &memory, &vram),
+            process_cpu: cpu,
+            process_gpu: gpu,
+            process_memory: memory,
+            process_vram: vram,
             system_cpu: rate(snapshot.system_cpu_percent),
             system_gpu: rate(snapshot.system_gpu_percent),
             system_memory: memory_of(
@@ -137,6 +154,7 @@ impl ResourceReadout {
             process_gpu: dash.clone(),
             system_cpu: dash.clone(),
             system_gpu: dash,
+            label: readout_label(DASH, DASH, &self.process_memory, &self.process_vram),
             ..self.clone()
         }
     }
@@ -212,6 +230,11 @@ mod tests {
         assert_eq!(readout.system_cpu, "17 %");
         assert_eq!(readout.system_gpu, "21 %");
         assert_eq!(readout.system_memory, "12.0 GiB of 64.0 GiB");
+        assert_eq!(
+            readout.label,
+            "Open Record uses CPU 3 %, GPU 8 %, memory 300 MiB, video memory 512 MiB. \
+             Shows details."
+        );
     }
 
     #[test]

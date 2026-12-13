@@ -47,6 +47,9 @@ pub struct AppearancePreferences {
     /// Preview canvases drawn opaque, so the desktop never shows through
     /// them, whatever the window opacity.
     pub opaque_canvases: bool,
+    /// Glass panels catch a light from where the pointer is, besides their
+    /// fixed sheen.
+    pub pointer_sheen: bool,
 }
 
 impl AppearancePreferences {
@@ -94,6 +97,7 @@ mod tests {
             light: 50,
             opaque: false,
             opaque_canvases: true,
+            pointer_sheen: false,
         };
         assert!(valid.is_valid());
         for invalid in [

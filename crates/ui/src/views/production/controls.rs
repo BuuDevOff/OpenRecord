@@ -11,7 +11,6 @@ use gpui::SharedString;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 
-use super::actions::{shortcut_label, CHAT_KEYS, PERFORMANCE_KEYS};
 use crate::components::ButtonKind;
 
 /// Whether the stream pipeline is wired to the app. It is not on this
@@ -30,10 +29,30 @@ pub const GO_LIVE_UNWIRED: &str = "Streaming is not available yet.";
 pub const GO_LIVE_NO_CHANNEL: &str = "Turn on a channel first.";
 /// Why Record waits, before the recorder's first status.
 pub const RECORD_CHECKING: &str = "Checking the recorder…";
-/// What Record does when pressed.
-const RECORD_START: &str = "Start recording.";
-/// What Record does while a recording runs.
-const RECORD_STOP: &str = "Stop recording.";
+/// What Record does when pressed, and its shortcut.
+const RECORD_START: &str = if cfg!(target_os = "macos") {
+    "Start recording (Cmd+Shift+R)."
+} else {
+    "Start recording (Ctrl+Shift+R)."
+};
+/// What Record does while a recording runs, and its shortcut.
+const RECORD_STOP: &str = if cfg!(target_os = "macos") {
+    "Stop recording (Cmd+Shift+R)."
+} else {
+    "Stop recording (Ctrl+Shift+R)."
+};
+/// What the readout says under the pointer, with the panel's shortcut.
+const READOUT_HINT: &str = if cfg!(target_os = "macos") {
+    "Resource use. Click for details (Cmd+Shift+P)."
+} else {
+    "Resource use. Click for details (Ctrl+Shift+P)."
+};
+/// What the chat button says under the pointer, with its shortcut.
+const CHAT_HINT: &str = if cfg!(target_os = "macos") {
+    "Show or hide chat (Cmd+Shift+C)."
+} else {
+    "Show or hide chat (Ctrl+Shift+C)."
+};
 /// While a recording starts.
 const RECORD_STARTING: &str = "Starting the recording…";
 /// While a recording stops.
@@ -94,9 +113,12 @@ pub enum RecordAction {
 /// The Record control, derived from the recorder's status (ADR-0027).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordControl {
-    /// Button label: "Record", "Stop" and the time recorded while a
-    /// recording runs, or what is in progress.
+    /// Button label: "Record", "Stop" while a recording runs, or what is
+    /// in progress.
     pub label: SharedString,
+    /// The time recorded, `m:ss` or `h:mm:ss`, while a recording runs: the
+    /// timer beside the button.
+    pub elapsed: Option<SharedString>,
     /// Accessible name.
     pub name: &'static str,
     /// What a press does; `None` when the control is disabled.
@@ -115,6 +137,7 @@ impl RecordControl {
     pub fn from_status(status: Option<&RecorderStatus>, pending: Option<RecordAction>) -> Self {
         let busy = |label: &'static str, reason: &'static str| Self {
             label: label.into(),
+            elapsed: None,
             name: "Record",
             action: None,
             reason: Some(reason.into()),
@@ -122,6 +145,7 @@ impl RecordControl {
         };
         let disabled = |reason: SharedString| Self {
             label: "Record".into(),
+            elapsed: None,
             name: "Record",
             action: None,
             reason: Some(reason),
@@ -143,6 +167,7 @@ impl RecordControl {
                 }),
             ) => Self {
                 label: "Record".into(),
+                elapsed: None,
                 name: "Record",
                 action: Some(RecordAction::Start),
                 reason: None,
@@ -153,7 +178,8 @@ impl RecordControl {
                 }),
             },
             (None, Some(RecorderStatus::Recording { path, recorded })) => Self {
-                label: format!("Stop · {}", elapsed(*recorded)).into(),
+                label: "Stop".into(),
+                elapsed: Some(elapsed(*recorded).into()),
                 name: "Stop recording",
                 action: Some(RecordAction::Stop),
                 reason: None,
@@ -329,12 +355,8 @@ impl StatusLine<'_> {
             Hint::VirtualCamera => self.camera.hint(),
             Hint::Replay => REPLAY_UNWIRED.into(),
             Hint::Screenshot => SCREENSHOT_UNWIRED.into(),
-            Hint::Readout => format!(
-                "Resource use. Click for details ({}).",
-                shortcut_label(PERFORMANCE_KEYS)
-            )
-            .into(),
-            Hint::Chat => format!("Show or hide chat ({}).", shortcut_label(CHAT_KEYS)).into(),
+            Hint::Readout => READOUT_HINT.into(),
+            Hint::Chat => CHAT_HINT.into(),
         }
     }
 }
@@ -352,6 +374,7 @@ mod tests {
 
     use openrecord_application::ports::recorder::RecordedFile;
 
+    use super::super::actions::{CHAT, PERFORMANCE, RECORD};
     use super::*;
 
     /// Longest fixed text the status line may show, in characters, a proxy
@@ -362,6 +385,17 @@ mod tests {
     /// disabled control's reason is visible. Reasons that come from a port
     /// or an error are not covered.
     const STATUS_BUDGET: usize = 58;
+
+    #[test]
+    fn written_out_hints_name_their_shortcuts() {
+        assert_eq!(RECORD_START, format!("Start recording ({}).", RECORD.label));
+        assert_eq!(RECORD_STOP, format!("Stop recording ({}).", RECORD.label));
+        assert_eq!(
+            READOUT_HINT,
+            format!("Resource use. Click for details ({}).", PERFORMANCE.label)
+        );
+        assert_eq!(CHAT_HINT, format!("Show or hide chat ({}).", CHAT.label));
+    }
 
     #[test]
     fn go_live_waits_for_the_pipeline_then_for_a_channel() {
@@ -448,10 +482,36 @@ mod tests {
     }
 
     #[test]
+    fn the_timer_reads_minutes_then_hours() {
+        for (seconds, text) in [
+            (0, "0:00"),
+            (59, "0:59"),
+            (60, "1:00"),
+            (3_599, "59:59"),
+            (3_600, "1:00:00"),
+            (359_999, "99:59:59"),
+        ] {
+            assert_eq!(elapsed(Duration::from_secs(seconds)), text);
+        }
+        // Part of a second is not shown yet.
+        assert_eq!(elapsed(Duration::from_millis(1_999)), "0:01");
+    }
+
+    #[test]
+    fn only_a_running_recording_has_a_timer() {
+        for status in [ready(None, None), RecorderStatus::Starting] {
+            let control = RecordControl::from_status(Some(&status), None);
+            assert_eq!(control.elapsed, None, "{status:?}");
+        }
+        assert_eq!(RecordControl::from_status(None, None).elapsed, None);
+    }
+
+    #[test]
     fn a_running_recording_shows_its_time_and_stops() {
         let control = RecordControl::from_status(Some(&recording(65)), None);
         assert_eq!(control.action, Some(RecordAction::Stop));
-        assert_eq!(control.label, "Stop · 1:05");
+        assert_eq!(control.label, "Stop");
+        assert_eq!(control.elapsed.as_deref(), Some("1:05"));
         assert_eq!(control.name, "Stop recording");
         assert_eq!(control.hint(), RECORD_STOP);
         assert_eq!(control.idle.as_deref(), Some("Recording to Clip.mp4"));

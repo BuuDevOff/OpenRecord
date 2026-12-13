@@ -15,13 +15,19 @@ pub const VIOLET_500: u32 = 0x008B_5CF6;
 pub const VIOLET_700: u32 = 0x006D_28D9;
 /// Lighter accent, used for hover and the end of accent gradients.
 pub const VIOLET_400: u32 = 0x00A7_8BFA;
+/// Focus ring on dark glass: 3:1 over any backdrop (the contrast sweep
+/// in `theme.rs`).
+pub const VIOLET_300: u32 = 0x00C4_B5FD;
 /// Pale accent for text on dark glass.
 pub const VIOLET_200: u32 = 0x00DD_D6FE;
+/// Accent text on light glass: 4.5:1 over any backdrop, where the brand
+/// violet falls under it on a well.
+pub const VIOLET_800: u32 = 0x005B_21B6;
 
 /// Near-black violet, sampled from the logo background.
 pub const INK_950: u32 = 0x000B_0614;
-/// Muted text on dark glass.
-pub const INK_300: u32 = 0x00B9_B2CC;
+/// Muted text on dark glass: 4.5:1 over any backdrop.
+pub const INK_200: u32 = 0x00CF_CADC;
 /// Faint text on dark glass: 5:1 on a graphite panel, for captions.
 pub const INK_400: u32 = 0x00A9_A6B8;
 
@@ -41,8 +47,8 @@ pub const MIST_100: u32 = 0x00E7_E6ED;
 pub const SNOW_100: u32 = 0x00F1_ECFB;
 /// Primary text on light glass.
 pub const SLATE_900: u32 = 0x0017_1224;
-/// Muted text on light glass.
-pub const SLATE_600: u32 = 0x004E_4762;
+/// Muted text on light glass: 4.5:1 over any backdrop.
+pub const SLATE_700: u32 = 0x004A_435E;
 /// Faint text on light glass: 5:1 on a white panel, for captions.
 pub const SLATE_400: u32 = 0x006E_6884;
 
@@ -65,9 +71,18 @@ pub const METER_OK: u32 = 0x0034_D399;
 pub const METER_WARN: u32 = 0x00FB_BF24;
 /// Clipping.
 pub const METER_CLIP: u32 = 0x00F8_7171;
-/// Error text on light glass: 6.5:1 on white, where the meter red only
-/// reaches 2.8:1.
+/// Error text on dark glass: 4.5:1 over any backdrop, where the meter
+/// red falls under it on a well.
+pub const RED_200: u32 = 0x00FE_CACA;
+/// Error text on light glass: 4.5:1 over any backdrop, where the meter
+/// red reaches only 2.8:1 on white.
+pub const RED_900: u32 = 0x007F_1D1D;
+/// Upper stop of Danger buttons: white on it reaches 4.8:1.
+pub const RED_600: u32 = 0x00DC_2626;
+/// Lower stop of Danger buttons.
 pub const RED_700: u32 = 0x00B9_1C1C;
+/// A Danger button while pressed.
+pub const RED_800: u32 = 0x0099_1B1B;
 /// Close button under the pointer, the red Windows 11 uses there.
 pub const CLOSE_RED: u32 = 0x00C4_2B1C;
 
@@ -95,10 +110,13 @@ pub mod radius {
     pub const LG: f32 = 14.0;
 }
 
-/// Type scale, in logical pixels.
+/// Type scale, in logical pixels. Every size has its line box in
+/// [`line_height`].
 pub mod font_size {
-    /// Labels, badges, metadata.
+    /// Captions, badges, metadata.
     pub const CAPTION: f32 = 11.0;
+    /// Small labels: section headers, readouts, tooltips.
+    pub const LABEL: f32 = 12.0;
     /// Body text and controls.
     pub const BODY: f32 = 13.0;
     /// Section titles.
@@ -106,6 +124,179 @@ pub mod font_size {
     /// Page headings.
     pub const HEADING: f32 = 20.0;
 }
+
+/// Line boxes of the type scale, on the 4 px grid, in logical pixels. A
+/// line box on the grid centres on a whole pixel in controls whose height
+/// is even, so baselines of neighbouring rows meet.
+pub mod line_height {
+    /// For [`super::font_size::CAPTION`].
+    pub const CAPTION: f32 = 16.0;
+    /// For [`super::font_size::LABEL`].
+    pub const LABEL: f32 = 16.0;
+    /// For [`super::font_size::BODY`].
+    pub const BODY: f32 = 20.0;
+    /// For [`super::font_size::TITLE`].
+    pub const TITLE: f32 = 24.0;
+    /// For [`super::font_size::HEADING`].
+    pub const HEADING: f32 = 28.0;
+}
+
+/// Heights of controls, in logical pixels. Each is the control's hit
+/// target too, never under [`control::MIN_TARGET`].
+pub mod control {
+    /// Switches, slider bands, compact icon buttons.
+    pub const SM: f32 = 24.0;
+    /// Quiet buttons and the options of a segmented control.
+    pub const MD: f32 = 28.0;
+    /// Buttons and the well of a segmented control.
+    pub const LG: f32 = 34.0;
+    /// The smallest pointer target, WCAG 2.2 success criterion 2.5.8.
+    pub const MIN_TARGET: f32 = 24.0;
+}
+
+/// Icon sizes, in logical pixels: one per control height.
+pub mod icon_size {
+    /// In a [`super::control::SM`] control.
+    pub const SM: f32 = 12.0;
+    /// In a [`super::control::MD`] control, and beside body text.
+    pub const MD: f32 = 16.0;
+    /// In a [`super::control::LG`] control.
+    pub const LG: f32 = 20.0;
+
+    /// The icon size that fits a control `height` high.
+    pub const fn for_control(height: f32) -> f32 {
+        if height >= super::control::LG {
+            LG
+        } else if height >= super::control::MD {
+            MD
+        } else {
+            SM
+        }
+    }
+}
+
+/// A drop shadow cast by a surface above what is under it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Elevation {
+    /// Downward offset, in logical pixels.
+    pub y: f32,
+    /// Blur radius, in logical pixels.
+    pub blur: f32,
+    /// Opacity of the black shadow.
+    pub alpha: f32,
+}
+
+/// Elevation levels, lowest first.
+pub mod elevation {
+    use super::Elevation;
+
+    /// Controls resting on a panel: buttons, the segmented thumb.
+    pub const CONTROL: Elevation = Elevation {
+        y: 1.0,
+        blur: 2.0,
+        alpha: 0.40,
+    };
+    /// Knobs and thumbs held above their track.
+    pub const KNOB: Elevation = Elevation {
+        y: 1.0,
+        blur: 3.0,
+        alpha: 0.45,
+    };
+    /// Surfaces floating over the window: tooltips, the slider's value
+    /// bubble.
+    pub const OVERLAY: Elevation = Elevation {
+        y: 6.0,
+        blur: 16.0,
+        alpha: 0.45,
+    };
+}
+
+/// Strength of the violet glow of a control, as a fraction of the glow
+/// the user set (`Shared::glow`): a fixed, subtle halo at rest, brighter
+/// under the pointer and while pressed.
+pub mod glow {
+    /// At rest.
+    pub const REST: f32 = 0.6;
+    /// Under the pointer or the keyboard focus.
+    pub const HOVER: f32 = 0.85;
+    /// Pressed, or dragged.
+    pub const ACTIVE: f32 = 1.0;
+}
+
+/// Durations and springs of motion.
+pub mod motion {
+    use std::time::Duration;
+
+    use gpui::SpringConfig;
+
+    /// Content taking the place of other content: a tab, a settings page.
+    pub const ENTER: Duration = Duration::from_millis(220);
+    /// A small piece of the interface arriving: a new row, an indicator.
+    pub const ARRIVE: Duration = Duration::from_millis(180);
+    /// How long the pointer rests on a control before its tooltip shows.
+    pub const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
+    /// The glide of slider thumbs and the segmented thumb: critically
+    /// damped (no overshoot), settling in about 0.2 s.
+    pub const GLIDE: SpringConfig = SpringConfig::new(900.0, 60.0, 1.0);
+    /// The snap of a switch knob: critically damped, about 0.15 s.
+    pub const SNAP: SpringConfig = SpringConfig::new(1600.0, 80.0, 1.0);
+}
+
+/// The keyboard focus ring (`components::focus_ring`), in logical pixels.
+pub mod focus {
+    /// Width of the ring's band.
+    pub const RING_WIDTH: f32 = 2.0;
+    /// Gap between a control's border and its ring.
+    pub const RING_OFFSET: f32 = 1.0;
+}
+
+/// Whether `value` is a whole multiple of 4.
+const fn on_grid(value: f32) -> bool {
+    value % 4.0 == 0.0
+}
+
+/// Whether `spring` is critically damped: damping squared equals four
+/// times stiffness times mass, so it settles as fast as it can without
+/// overshooting its target.
+const fn critically_damped(spring: gpui::SpringConfig) -> bool {
+    let difference = spring.damping * spring.damping - 4.0 * spring.stiffness * spring.mass;
+    difference * difference < 1e-6
+}
+
+// The scales grow, line boxes sit on the 4 px grid and hold their text,
+// every control is a WCAG 2.5.8 target, icons fit their controls and the
+// springs never overshoot. Checked at compile time.
+const _: () = {
+    assert!(spacing::XS < spacing::S && spacing::S < spacing::M);
+    assert!(spacing::M < spacing::L && spacing::L < spacing::XL);
+    assert!(radius::SM < radius::MD && radius::MD < radius::LG);
+    assert!(font_size::CAPTION < font_size::LABEL && font_size::LABEL < font_size::BODY);
+    assert!(font_size::BODY < font_size::TITLE && font_size::TITLE < font_size::HEADING);
+    assert!(on_grid(line_height::CAPTION) && on_grid(line_height::LABEL));
+    assert!(on_grid(line_height::BODY) && on_grid(line_height::TITLE));
+    assert!(on_grid(line_height::HEADING));
+    assert!(line_height::CAPTION >= font_size::CAPTION * 1.25);
+    assert!(line_height::LABEL >= font_size::LABEL * 1.25);
+    assert!(line_height::BODY >= font_size::BODY * 1.25);
+    assert!(line_height::TITLE >= font_size::TITLE * 1.25);
+    assert!(line_height::HEADING >= font_size::HEADING * 1.25);
+    assert!(control::SM < control::MD && control::MD < control::LG);
+    assert!(control::SM >= control::MIN_TARGET);
+    assert!(icon_size::SM < icon_size::MD && icon_size::MD < icon_size::LG);
+    assert!(icon_size::for_control(control::SM) == icon_size::SM);
+    assert!(icon_size::for_control(control::MD) == icon_size::MD);
+    assert!(icon_size::for_control(control::LG) == icon_size::LG);
+    assert!(icon_size::SM + 2.0 * spacing::XS <= control::SM);
+    assert!(icon_size::MD + 2.0 * spacing::XS <= control::MD);
+    assert!(icon_size::LG + 2.0 * spacing::XS <= control::LG);
+    assert!(elevation::CONTROL.blur < elevation::KNOB.blur);
+    assert!(elevation::KNOB.blur < elevation::OVERLAY.blur);
+    assert!(elevation::CONTROL.y <= elevation::KNOB.y && elevation::KNOB.y < elevation::OVERLAY.y);
+    assert!(glow::REST < glow::HOVER && glow::HOVER < glow::ACTIVE && glow::ACTIVE <= 1.0);
+    assert!(critically_damped(motion::GLIDE) && critically_damped(motion::SNAP));
+    assert!(motion::ARRIVE.as_millis() < motion::ENTER.as_millis());
+    assert!(motion::ENTER.as_millis() < motion::TOOLTIP_DELAY.as_millis());
+};
 
 /// `hex` (0xRRGGBB) with `alpha` clamped to 0..=1.
 pub fn with_alpha(hex: u32, alpha: f32) -> Hsla {
@@ -139,12 +330,14 @@ mod tests {
         assert!((opaque.h - clear.h).abs() < f32::EPSILON);
     }
 
-    // The scales must grow; checked at compile time.
-    const _: () = {
-        assert!(spacing::XS < spacing::S && spacing::S < spacing::M);
-        assert!(spacing::M < spacing::L && spacing::L < spacing::XL);
-        assert!(radius::SM < radius::MD && radius::MD < radius::LG);
-        assert!(font_size::CAPTION < font_size::BODY);
-        assert!(font_size::BODY < font_size::TITLE && font_size::TITLE < font_size::HEADING);
-    };
+    #[test]
+    fn the_grid_and_damping_checks_reject_what_they_should() {
+        // The compile-time checks above rely on these two predicates.
+        assert!(on_grid(16.0) && on_grid(28.0));
+        assert!(!on_grid(18.0) && !on_grid(21.0));
+        assert!(critically_damped(motion::GLIDE));
+        assert!(!critically_damped(gpui::SpringConfig::new(
+            900.0, 30.0, 1.0
+        )));
+    }
 }

@@ -3,26 +3,17 @@
 
 use std::collections::HashMap;
 
-use gpui::{
-    div, prelude::*, App, Div, FocusHandle, FontWeight, KeyDownEvent, Role, SharedString, Stateful,
-};
+use gpui::{div, prelude::*, App, Div, FocusHandle, FontWeight, Role, SharedString, Stateful};
 
 use super::SettingsView;
-use crate::components::{glass_panel, section_header, OnChange};
+use crate::components::{focus_ring, glass_panel, section_header};
 use crate::theme::Palette;
-use crate::tokens::{font_size, px, radius, spacing};
+use crate::tokens::{font_size, px, spacing};
 
 /// Widest a page grows, so lines stay readable on wide windows.
 pub(super) const MAX_WIDTH: f32 = 720.0;
-/// Width of the keyboard focus ring.
-const RING_WIDTH: f32 = 2.0;
-/// Gap between a control's border and its focus ring.
-const RING_GAP: f32 = 1.0;
 /// Border width of the controls that take a ring.
 pub(super) const CONTROL_BORDER: f32 = 1.0;
-/// How far a focus ring reaches outside its control: containers that clip
-/// leave this much room around their content.
-pub(super) const RING_ROOM: f32 = RING_GAP + RING_WIDTH;
 
 /// The column a page is laid out in.
 pub(super) fn column() -> Div {
@@ -157,48 +148,9 @@ impl SettingsView {
         )
     }
 
-    /// `choices`, a segmented control showing option `selected` of
-    /// `count`, made one Tab stop and ringed like the other controls.
-    /// Left and Up pick the option before, Right and Down the one after,
-    /// as in a radio group; picking calls `on_select`. The shared
-    /// segmented control takes no keyboard focus of its own.
-    pub(super) fn choice_group(
-        &self,
-        id: &'static str,
-        choices: Div,
-        (selected, count): (usize, usize),
-        focus: &FocusHandle,
-        palette: &Palette,
-        on_select: OnChange<usize>,
-    ) -> Stateful<Div> {
-        let group = div()
-            .id(id)
-            .self_start()
-            .role(Role::RadioGroup)
-            .track_focus(focus)
-            .on_key_down(move |event: &KeyDownEvent, window, cx| {
-                let keystroke = &event.keystroke;
-                if keystroke.modifiers.modified() {
-                    return;
-                }
-                let target = match keystroke.key.as_str() {
-                    "left" | "up" => selected.checked_sub(1),
-                    "right" | "down" => Some(selected + 1).filter(|next| *next < count),
-                    _ => return,
-                };
-                cx.stop_propagation();
-                if let Some(index) = target {
-                    on_select(index, window, cx);
-                }
-            })
-            .child(choices);
-        // The well of the segmented control draws its own border, inside
-        // this group.
-        self.ringed(group, focus, radius::MD, 0.0, palette)
-    }
-
-    /// `element` with a focus ring while the keyboard has moved focus to
-    /// `focus`. `border` is the width of the element's own border.
+    /// `element` with the shared focus ring while the keyboard has moved
+    /// focus to `focus`. `border` is the width of the element's own
+    /// border.
     fn ringed(
         &self,
         element: Stateful<Div>,
@@ -215,25 +167,4 @@ impl SettingsView {
             element
         }
     }
-}
-
-/// The keyboard focus ring of a control with corner radius `radius`: a
-/// band in the focus colour just outside its border, concentric with its
-/// corners. It is a child laid over the control rather than a style: a
-/// border colour alone barely changes on a primary button or a switch
-/// that is on, whose border is violet already, and a spread shadow would
-/// show through translucent glass. `border` is the width of the control's
-/// own border.
-pub(super) fn focus_ring(radius: f32, border: f32, palette: &Palette) -> Div {
-    // Offsets count from inside the control's border.
-    let outset = px(-(border + RING_ROOM));
-    div()
-        .absolute()
-        .top(outset)
-        .left(outset)
-        .right(outset)
-        .bottom(outset)
-        .rounded(px(radius + RING_ROOM))
-        .border_2()
-        .border_color(palette.focus_ring)
 }

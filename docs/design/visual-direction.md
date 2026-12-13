@@ -34,6 +34,7 @@ it must follow it or record why it cannot.
 | Ambient light | 0–100 %, default 50 % | two coloured lights behind the glass, and the specular rim and sheen on glass surfaces |
 | Glow intensity | 0–100 %, default 20 % | the violet halo around active controls; light and steady by default |
 | Opaque fallback | on / off | used when transparency is unavailable or disabled |
+| Pointer light | on / off, default off | a light on the Production tab's glass panels from where the pointer is (see "Glass surfaces and controls") |
 
 ## What each platform allows
 
@@ -82,19 +83,93 @@ sliders, switches and buttons.
   its top edge (an inset shadow, so it follows the rounded corners) and a
   faint diagonal sheen from the upper left. Both scale with Ambient
   light; a faint rim stays at 0.
+- **Pointer light (opt-in).** Added on 2026-12-13 from the owner's
+  brief, which asked for a sheen that follows the pointer. It departs
+  from the static lights above, so it is off by default and stays an
+  option until the owner decides whether to keep it (Settings >
+  Appearance, "Pointer light"). When it is on, with glass surfaces and
+  GPUI's reduce-motion flag clear, each glass panel of the Production
+  tab catches a light from where the pointer is: a linear gradient on
+  the panel's rounded rectangle, under its content, brightest on the
+  side facing the pointer and gone by the middle of the panel. It is
+  strongest with the pointer on the panel's edge and gone 160 px away or
+  at the panel's centre, never stronger than the fixed sheen and in its
+  colour, so Ambient light scales both. The preview stage never catches
+  it. A view is drawn again only for a pointer move of 2 px or more
+  within 160 px of one of its panels; the stage is never drawn again for
+  it (`crates/ui/tests/pointer_light.rs`). Open Record does not yet set
+  the reduce-motion flag from the system setting. Not looked at on
+  screen.
 - **What this is not.** GPUI 0.3 cannot run custom shaders or sample the
   desktop behind the window, so the lights and reflections do not react
   to what is actually behind the window. Only the system blur does. The
   effect is drawn, not computed from the backdrop.
-- **Controls.** Sliders have one continuous sunken rail, a fill lit from
-  deep to light violet, a pearl thumb with a violet core, a fixed-width
-  readout and a visible focus ring. Switches have a sunken track and a
-  pearl knob 3 px from every edge; when on, the track fills with lit
-  violet glass. Segmented controls are a sunken well whose corners are
-  concentric with the raised selected option. Primary buttons are lit
-  violet glass with a specular top edge; secondary buttons are raised
-  clear glass. Labels keep one weight in every state, so selecting never
-  shifts the layout.
+- **Controls.** Redesigned on 2026-12-13 (`TASK.md` 11.3, 11.3b). The
+  sizes below come from `crates/ui/src/tokens.rs` and are checked by
+  headless GPUI tests (bounds of the laid-out elements); they were not
+  captured on screen.
+  - *Sizes.* Three control heights: 24 px (switches, slider bands,
+    tooltips), 28 px (quiet and icon buttons, segmented options), 34 px
+    (buttons, the segmented well, text fields). Icons are 12, 16 or
+    20 px, one per height. Every pointer target is at least 24 × 24 px
+    (WCAG 2.2, 2.5.8). Type: 11, 12, 13, 15 and 20 px on line boxes of
+    16, 16, 20, 24 and 28 px, on a 4 px grid, so text centres on a whole
+    pixel in an even control. Labels keep one weight in every state, so
+    selecting never shifts the layout.
+  - *Outlines.* The outline of every control (rails, tracks, wells,
+    secondary buttons, the thumb, the bubbles) is
+    `Palette::control_border`, 3:1 against its surface over any backdrop
+    (below); `Palette::border` stays for decorative hairlines.
+  - *Buttons.* Primary: violet 600 to 700 glass with a 1 px specular top
+    edge, a faint inner rim, the control drop shadow (1 px down, 2 px
+    blur, 40 % black) and the fixed violet glow at its resting level;
+    under the pointer the fill turns flat violet 600, pressed violet 700.
+    Danger: red 600 to 700, pressed red 800, no glow; it confirms a
+    removal (scene, destination, original recording). White text keeps
+    4.5:1 on every stop (lowest: red 600, 4.83). Secondary: raised clear
+    glass with the control outline. Quiet: no fill until the pointer is
+    over it (Cancel). Icon button: a 28 px square quiet button with a
+    16 px icon, an accessible name and a tooltip. Disabled: 45 %
+    opacity; Enter and Space never click it, even focused, and callers
+    give it no click handler.
+  - *Switch.* A 44 × 24 px track and an 18 px pearl knob with a specular
+    highlight, 3 px from every edge (20 px of travel), on the snap
+    spring. Off: a sunken well with the control outline. On: violet 700
+    to 500 with the resting glow; under the pointer its edge lights.
+  - *Slider.* A 24 px band holds a 6 px rail with the control outline, a
+    fill from violet 700 to 400 with the resting glow, and an 18 px pearl
+    thumb with a specular highlight, the outline, the knob shadow and the
+    glow, brighter while dragged. The thumb travels the band width less
+    one thumb. While the thumb is dragged, a 48 × 24 px bubble 6 px above
+    it shows the value. The readout is 56 px wide. Drawing a slider
+    formats nothing: "0 %" to "100 %" come from a table built at compile
+    time.
+  - *Segmented control.* A 34 px well (1 px outline, 2 px inset) of 28 px
+    options. One violet 600 to 700 glass thumb slides between options on
+    the glide spring (stiffness 900, damping 60, mass 1: critically
+    damped), painted from the bounds the options were laid out at, so
+    each option keeps the width of its label. One Tab stop: Left and Up,
+    Right and Down, Home and End.
+  - *Tab bar.* One Tab stop: Left and Right (round the ends), Home and
+    End move a ringed cursor; Enter or Space opens the tab under it; Tab
+    and Shift+Tab leave it.
+  - *Tooltip.* A 24 px bubble (`panel_strong`, the control outline, the
+    overlay shadow of 6 px down and 16 px blur at 45 %, 12 px text), 6 px
+    under its control. It shows after the pointer rests 500 ms, at once
+    on keyboard focus, and Escape hides it (WCAG 2.2, 1.4.13).
+  - *Motion.* Springs run only while something moves: a settled control
+    asks for no frame, and with reduced motion none animates (measured,
+    `docs/benchmarks.md`).
+- **Contrast over any backdrop.** Computed, not captured: a test
+  (`theme::tests::contrast_sweep_over_any_backdrop`) composites 517
+  backdrops (an 8 × 8 × 8 RGB grid, black, white and saturated
+  primaries) under the window tint and `panel`, `panel_strong` and
+  `well`, at the minimum panel density (`MIN_TEXT_PANEL_ALPHA`, now 80 %)
+  and at the frost limit, in both themes. Lowest ratios, Dark / Light:
+  text 7.18 / 9.96, muted text 4.84 / 5.07, accent text 5.57 / 4.89,
+  error text 5.35 / 5.46, control outline 3.28 / 3.45, focus ring
+  4.19 / 3.87. Faint text is not held to 4.5:1 over every backdrop
+  (lowest 3.26 / 2.88).
 - **Type.** Panel titles are in sentence case, not capitals.
 
 ## Production workspace
@@ -106,14 +181,41 @@ compact, or opened on demand.
 ### Anatomy
 
 At the default 1440×900 window, inside the shell's 16 px padding, with
-12 px gaps:
+12 px gaps, in the default layout:
 
 | Region | Size | Holds |
 |---|---|---|
-| Left rail | 232 px | Scenes (content height), Sources (the rest) |
+| Left rail | 232 px (200 to 360) | Scenes (content height), Sources (the rest) |
 | Centre | flexible | Preview stage (all remaining height), mixer dock below it |
-| Right rail | 296 px | Channels, plus at most one drawer below them |
-| Transport bar | full width, 60 px | output controls, status line, resource readout, chat toggle |
+| Right rail | 296 px (200 to 360) | Channels, plus at most one drawer below them, and the mixer when it is docked there |
+| Mixer | 160 px high (120 to half its column), or its 54 px header when folded | under the preview, or at the foot of the right rail |
+| Transport bar | full width, 60 px | output controls, status line, resource readout, chat toggle, layout buttons |
+
+The layout is the user's (ADR-0041, `TASK.md` 11.5):
+
+- **Splitters.** The 12 px gaps beside the rails and above the mixer are
+  splitters: drag them, or Tab to one and use the arrows (8 px), Shift
+  and an arrow (32 px), Home (the default size). The grip is a 2×32 px
+  line, faint at rest and accent while dragged or focused by keyboard;
+  the pointer shows the resize cursor.
+- **The preview keeps the most room.** From 1280 px of room up, the
+  rails and their gaps take at most 40 % of the width; under it at most
+  512 px, and never so much that the preview is under 480 px. Rails that
+  do not fit shrink in proportion, then the right rail, then the left
+  one, are left out until the window is wider again; what the user set
+  is kept.
+- **Layout buttons** at the end of the transport bar: the left rail, the
+  right rail, preview only and the Layout menu. Under 1200 px of window
+  only preview only and the menu stay; the menu has the rails too.
+- **Preview only** (Ctrl+Shift+F, Cmd+Shift+F on macOS) shows the stage
+  alone over the transport bar; Esc or the same button brings the layout
+  back.
+- **The Layout menu** resets the layout, saves it as "Layout N" (8 at
+  most; a ninth replaces the oldest), shows a saved one, shows or hides
+  each rail and moves the mixer. The mixer's header has the same dock
+  button (Dock right, Dock below).
+- The layout is saved 400 ms after the last change, so a drag writes
+  `workspace.json` once.
 
 Surfaces dock in the right rail instead of floating, so nothing ever
 covers the program preview. The PC 16:9 and Mobile 9:16 canvases sit side
@@ -136,7 +238,7 @@ drawer included.
 | Preview stage | Chat drawer |
 | Scenes and sources | Performance panel (detailed figures) |
 | Channels with a go-live switch and status per channel | Mixer body (the dock collapses to a 54 px bar holding its header) |
-| Mixer dock, expanded or collapsed | Live and recording timers, and a Dropped chip in the readout, while live or recording (designed, not built: no such state exists yet) |
+| Mixer dock, expanded or collapsed (hidden in preview only, and with the right rail when docked there) | Live and recording timers, and a Dropped chip in the readout, while live or recording (designed, not built: no such state exists yet) |
 | Transport bar | Source properties in the right dock (designed, not built: there is no source inspector yet) |
 
 One drawer is open at a time: opening the chat replaces the performance
@@ -153,6 +255,10 @@ focus whenever it is shown without holding it.
 | Open or close the performance panel | Ctrl+Shift+P | Cmd+Shift+P | clicking the resource readout |
 | Collapse or expand the mixer | Ctrl+Shift+M | Cmd+Shift+M | Hide / Show in the mixer header |
 | Close the open drawer | Esc | Esc | the × in the drawer header |
+| Show the preview only, or the whole layout again | Ctrl+Shift+F | Cmd+Shift+F | the preview-only button in the transport bar; Esc leaves it |
+
+Esc closes the Layout menu first, then leaves preview only, then closes
+the open drawer.
 
 ### Channels
 
@@ -303,6 +409,9 @@ percentages as dashes, because they would average over the pause.
 No animation and no continuous repaint. The view redraws only when what
 it shows changes: a formatted figure, the channel list, the virtual
 camera status, an open surface, or the control under the pointer.
+The scenes rail, the stage and the layout buttons are cached views: a
+preview frame redraws the stage and the views above it, never the
+scenes rail or the layout buttons (ADR-0041).
 
 ### Debug demo switch
 
@@ -350,10 +459,13 @@ lists it. Other scales, macOS and Linux are not checked.
   border takes `Palette::focus_ring` and the glow, 5.3:1 or more against
   the panel in both themes (it was 2.3:1 with the translucent accent
   edge). An invalid field gets an error-coloured border.
-- **Error colour.** `Palette::error_text`: `#F87171` on Dark Glass
-  (5.4:1 on the graphite panel) and `#B91C1C` on Light Glass (6.5:1 on
-  white), because the meter red reaches only 2.8:1 on white. Red stays a
-  functional signal.
+- **Error colour.** `Palette::error_text`: `#FECACA` (red 200) on Dark
+  Glass and `#7F1D1D` (red 900) on Light Glass since 2026-12-13, the
+  lightest and darkest reds that keep 4.5:1 over any backdrop in the
+  contrast sweep (5.35 and 5.46 at worst, computed). The earlier
+  `#F87171` and `#B91C1C`, measured here at 5.4:1 and 6.5:1 over black
+  and white, fell under it over some backdrops. Red stays a functional
+  signal.
 - **Stream keys.** Key fields show one bullet per character (captured)
   until the user presses Show inside the field. By the code, they hide
   again as soon as focus leaves the field (including when the window or
@@ -376,16 +488,20 @@ lists it. Other scales, macOS and Linux are not checked.
   settings yet say what is true of this build and what will come, with
   no control that would do nothing.
 - **Keyboard.** Tab moves between the controls of the tab; the protocol
-  choice and the category filter are one Tab stop each, moved with the
-  arrow keys like a radio group (both captured). By the code: the rail
+  choice, the category filter and the blur material are segmented
+  controls, one Tab stop each, moved with the arrow keys like a radio
+  group (captured before the redesign), and since 2026-12-13 with Home
+  and End too (headless tests). By the code: the rail
   moves with Up, Down, Home and End, Shift+Tab moves back, Escape leaves
   the picker, the form or a removal question, and buttons, switches,
   tiles and rows take Enter and Space (GPUI 0.3 turns them into a click
   on a focused element).
 - **Focus ring.** When the keyboard moved focus, the control gets a 2 px
   ring in `Palette::focus_ring`, 1 px outside its border and concentric
-  with its corners: violet 400 on Dark Glass (6.0:1 on the window),
-  violet 600 on Light Glass (4.5:1 on the window, 5.7:1 on white). A
+  with its corners: violet 300 on Dark Glass and violet 700 on Light
+  Glass since 2026-12-13, 4.19:1 and 3.87:1 at worst over any backdrop
+  in the contrast sweep (computed; it was violet 400 and 600, measured
+  at 6.0:1 and 4.5:1 on the window over black). A
   violet border alone was not enough: on the primary button the focused
   border moved from #936AF1 to #A78BFA, 1.4:1. The ring is an element
   drawn over the control, not a spread shadow, which showed through the

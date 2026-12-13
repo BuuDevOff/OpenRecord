@@ -8,35 +8,45 @@ mod empty_state;
 mod field;
 mod focus_ring;
 mod ghost_button;
+#[cfg(test)]
+mod headless;
 mod icon;
 mod menu;
 pub mod motion;
 mod panel;
 mod platform_badge;
+mod pointer_sheen;
 mod segmented;
 mod slider;
+mod splitter;
 mod stat;
 mod status_pill;
 mod tab_bar;
 mod text_input;
 mod toggle;
+mod tooltip;
 
-pub use button::{button, ButtonKind};
+pub use button::{button, content_color, icon_only_button, ButtonKind};
 pub use empty_state::empty_state;
 pub use field::{field, FieldMessage};
 pub use focus_ring::{focus_ring, RING_ROOM};
-pub use ghost_button::{ghost_button, GHOST_HEIGHT, GHOST_LINE_HEIGHT};
+pub use ghost_button::{ghost_button, icon_button, GHOST_HEIGHT, GHOST_LINE_HEIGHT};
 pub use icon::{chevron, icon, IconName};
 pub use menu::{menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
 pub use panel::{glass_panel, rim, section_header, sheen};
 pub use platform_badge::platform_badge;
+pub use pointer_sheen::{paint_pointer_sheen, REACH as POINTER_REACH};
 pub use segmented::segmented;
 pub use slider::slider;
+pub use splitter::{
+    splitter, splitter_drag_value, Grows, Splitter, SplitterAxis, SplitterInput, SplitterValue,
+};
 pub use stat::{stat, stat_row};
 pub use status_pill::{status_dot, status_pill, StatusTone};
 pub use tab_bar::tab_bar;
 pub use text_input::{FieldState, TextInput, TextInputEvent, FIELD_HEIGHT};
-pub use toggle::toggle;
+pub use toggle::{toggle, SWITCH_RADIUS};
+pub use tooltip::tooltip;
 
 use std::rc::Rc;
 

@@ -23,18 +23,84 @@ pub enum IconName {
     Chevron,
     /// A menu of more actions.
     More,
+    /// Start recording: a filled dot.
+    Record,
+    /// Stop recording or streaming: a filled square.
+    Stop,
+    /// Go live, or a channel that is live: a dot sending waves.
+    Live,
+    /// Save the replay buffer: an arrow turning back.
+    Replay,
+    /// Take a screenshot: a frame's corners around a lens.
+    Screenshot,
+    /// A microphone.
+    Mic,
+    /// A muted microphone.
+    MicOff,
+    /// An output, or desktop audio.
+    Speaker,
+    /// A muted output.
+    SpeakerOff,
+    /// Settings: a gear.
+    Settings,
+    /// Add an item.
+    Plus,
+    /// Close or remove.
+    Close,
+    /// Done, or a chosen option.
+    Check,
+    /// A warning: a triangle with an exclamation mark.
+    Warning,
+    /// Information: an "i" in a circle.
+    Info,
+    /// Show full screen: corners pointing out.
+    Fullscreen,
+    /// Leave full screen: corners pointing in.
+    ExitFullscreen,
+    /// Show or hide the left rail.
+    SidebarLeft,
+    /// Show or hide the right rail.
+    SidebarRight,
+    /// The audio mixer: three faders.
+    Mixer,
+    /// A handle to drag a row or a panel.
+    Grip,
+    /// The workspace layout: a window split into panels.
+    Layout,
 }
 
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 28] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
         Self::LockOpen,
         Self::Chevron,
         Self::More,
+        Self::Record,
+        Self::Stop,
+        Self::Live,
+        Self::Replay,
+        Self::Screenshot,
+        Self::Mic,
+        Self::MicOff,
+        Self::Speaker,
+        Self::SpeakerOff,
+        Self::Settings,
+        Self::Plus,
+        Self::Close,
+        Self::Check,
+        Self::Warning,
+        Self::Info,
+        Self::Fullscreen,
+        Self::ExitFullscreen,
+        Self::SidebarLeft,
+        Self::SidebarRight,
+        Self::Mixer,
+        Self::Grip,
+        Self::Layout,
     ];
 
     /// File name of the drawing, without the folder.
@@ -46,6 +112,28 @@ impl IconName {
             Self::LockOpen => "lock-open.svg",
             Self::Chevron => "chevron.svg",
             Self::More => "more.svg",
+            Self::Record => "record.svg",
+            Self::Stop => "stop.svg",
+            Self::Live => "live.svg",
+            Self::Replay => "replay.svg",
+            Self::Screenshot => "screenshot.svg",
+            Self::Mic => "mic.svg",
+            Self::MicOff => "mic-off.svg",
+            Self::Speaker => "speaker.svg",
+            Self::SpeakerOff => "speaker-off.svg",
+            Self::Settings => "settings.svg",
+            Self::Plus => "plus.svg",
+            Self::Close => "close.svg",
+            Self::Check => "check.svg",
+            Self::Warning => "warning.svg",
+            Self::Info => "info.svg",
+            Self::Fullscreen => "fullscreen.svg",
+            Self::ExitFullscreen => "exit-fullscreen.svg",
+            Self::SidebarLeft => "sidebar-left.svg",
+            Self::SidebarRight => "sidebar-right.svg",
+            Self::Mixer => "mixer.svg",
+            Self::Grip => "grip.svg",
+            Self::Layout => "layout.svg",
         }
     }
 }

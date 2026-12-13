@@ -12,6 +12,7 @@
 //!   for a caller:
 //!   <https://github.com/Haivision/srt/blob/master/docs/apps/srt-live-transmit.md>.
 
+use openrecord_application::services::destinations::DestinationDraft;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{AuthMethod, IngestEndpoint, PlatformId, PlatformInfo};
 use openrecord_domain::stream::{Destination, Protocol};
@@ -263,6 +264,21 @@ pub(in crate::views::settings) struct Valid {
     pub ingest_url: Option<String>,
     /// Whether the key field holds a key to save.
     pub key_given: bool,
+}
+
+impl Valid {
+    /// What the destination service saves for these fields on the
+    /// platform `platform`. The draft is enabled, as a new destination
+    /// starts; an edit keeps the switch as it is stored instead.
+    pub fn into_draft(self, platform: PlatformId) -> DestinationDraft {
+        DestinationDraft {
+            platform,
+            channel: self.channel,
+            protocol: self.protocol,
+            ingest_url: self.ingest_url,
+            enabled: true,
+        }
+    }
 }
 
 /// The state of the destination form, everything but its text fields.
@@ -1161,8 +1177,8 @@ mod tests {
     // ----- Streaming reads what Settings saves -----
 
     /// Every destination this form accepts on the real catalog, saved
-    /// through the Settings store, is resolved by the application's
-    /// `DestinationService` (what a stream start reads) with the same key
+    /// through the `DestinationService` as the form saves it, is resolved
+    /// by the same service (what a stream start reads) with the same key
     /// and the server the form showed.
     #[test]
     fn the_destination_service_resolves_whatever_settings_saves() {
@@ -1171,21 +1187,16 @@ mod tests {
         use openrecord_application::in_memory::{
             InMemoryCredentialStore, InMemoryDestinationRepository,
         };
-        use openrecord_application::ports::destinations::{DestinationRepository, Secret};
+        use openrecord_application::ports::destinations::Secret;
         use openrecord_application::services::destinations::DestinationService;
         use openrecord_domain::platform::PLATFORMS;
 
-        use super::super::store::{add, IdMinter, Ports};
-
         const KEY: &str = "live_4815162342_abcdefghijkl";
 
-        let repository = Arc::new(InMemoryDestinationRepository::default());
-        let credentials = Arc::new(InMemoryCredentialStore::default());
-        let ports = Ports {
-            destinations: repository.as_ref(),
-            credentials: credentials.as_ref(),
-        };
-        let mut ids = IdMinter::default();
+        let service = DestinationService::new(
+            Arc::new(InMemoryDestinationRepository::default()),
+            Arc::new(InMemoryCredentialStore::default()),
+        );
         // What each saved destination must resolve to: its server, and
         // whether a key was saved.
         let mut expected = Vec::new();
@@ -1204,7 +1215,7 @@ mod tests {
                         ""
                     };
                     let channel = format!("Channel {}", expected.len() + 1);
-                    let listed = repository.list().unwrap();
+                    let listed = service.list().unwrap();
                     let valid =
                         form.validate(&channel, typed, KEY, &listed)
                             .unwrap_or_else(|errors| {
@@ -1214,28 +1225,17 @@ mod tests {
                         Some(documented) => documented.url.to_owned(),
                         None => typed.to_owned(),
                     };
-                    let platform_id = form.platform_id.clone();
-                    let id = add(
-                        ports,
-                        &mut ids,
-                        |id| Destination {
-                            id,
-                            platform: platform_id,
-                            channel: valid.channel.clone(),
-                            protocol: valid.protocol,
-                            ingest_url: valid.ingest_url.clone(),
-                            enabled: true,
-                        },
-                        valid.key_given.then(|| Secret::new(KEY)),
-                    )
-                    .unwrap();
-                    expected.push((id, server, valid.key_given));
+                    let key_given = valid.key_given;
+                    let draft = valid.into_draft(form.platform_id.clone());
+                    let id = service
+                        .add(&draft, key_given.then(|| Secret::new(KEY)))
+                        .unwrap_or_else(|error| panic!("{} {protocol:?}: {error}", platform.id));
+                    expected.push((id, server, key_given));
                 }
             }
         }
         assert!(expected.len() > PLATFORMS.len(), "{}", expected.len());
 
-        let service = DestinationService::new(repository, credentials);
         let resolved = service.resolve_enabled().unwrap();
         assert_eq!(resolved.len(), expected.len());
         for ((id, outcome), (expected_id, server, key_given)) in resolved.into_iter().zip(expected)

@@ -9,8 +9,9 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    UnavailableProgramPreview, UnavailableRecorder, UnavailableResourceMonitor,
-    UnavailableSceneFiles, UnavailableStartupRecovery, UnavailableVirtualCamera,
+    InMemoryWorkspaceStore, UnavailableProgramPreview, UnavailableRecorder,
+    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableStartupRecovery,
+    UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -22,6 +23,8 @@ use openrecord_application::ports::startup_recovery::StartupRecovery;
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::ports::virtual_camera::VirtualCameraPort;
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
+use openrecord_application::ports::workspace::WorkspaceStore;
+use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::updates::UpdateCheck;
 
@@ -127,6 +130,13 @@ pub struct UiServices {
     pub credentials: Arc<dyn CredentialStore>,
     /// Where the two ports above keep their data.
     pub persistence: Persistence,
+    /// Adds, edits, removes and switches destinations through the two
+    /// ports above, one change at a time. Its calls block on the disk and
+    /// the credential store, so the views make them on the background
+    /// executor. After replacing either port, build it again with
+    /// [`UiServices::with_destination_service`]: until then it still
+    /// writes to the old ones.
+    pub destination_service: Arc<DestinationService>,
     /// The user's preferences, such as the window's appearance.
     pub preferences: Arc<dyn PreferencesStore>,
     /// Where [`UiServices::preferences`] keeps its data.
@@ -153,6 +163,10 @@ pub struct UiServices {
     pub window_backdrop: Arc<dyn WindowBackdrop>,
     /// The update check and installer (ADR-0036).
     pub updates: UpdateServices,
+    /// The Production workspace's layout and saved layouts (ADR-0041).
+    /// Loading answers from memory; saving syncs the disk, so the views
+    /// call it on the background executor.
+    pub workspace: Arc<dyn WorkspaceStore>,
 }
 
 impl UiServices {
@@ -163,9 +177,16 @@ impl UiServices {
         let preview = Arc::new(UnavailableProgramPreview::new(
             "The preview is not available in this build.",
         ));
+        let destinations: Arc<dyn DestinationRepository> =
+            Arc::new(InMemoryDestinationRepository::default());
+        let credentials: Arc<dyn CredentialStore> = Arc::new(InMemoryCredentialStore::default());
         Self {
-            destinations: Arc::new(InMemoryDestinationRepository::default()),
-            credentials: Arc::new(InMemoryCredentialStore::default()),
+            destination_service: Arc::new(DestinationService::new(
+                Arc::clone(&destinations),
+                Arc::clone(&credentials),
+            )),
+            destinations,
+            credentials,
             persistence: Persistence::Memory,
             preferences: Arc::new(InMemoryPreferencesStore::default()),
             preferences_persistence: Persistence::Memory,
@@ -184,6 +205,21 @@ impl UiServices {
             )),
             window_backdrop: Arc::new(ToolkitBackdrop),
             updates: UpdateServices::none("0.0.0"),
+            workspace: Arc::new(InMemoryWorkspaceStore::default()),
+        }
+    }
+
+    /// These services, with [`UiServices::destination_service`] built
+    /// again over the destinations and credentials they hold now. The
+    /// composition root calls it once both ports are final.
+    #[must_use]
+    pub fn with_destination_service(self) -> Self {
+        Self {
+            destination_service: Arc::new(DestinationService::new(
+                Arc::clone(&self.destinations),
+                Arc::clone(&self.credentials),
+            )),
+            ..self
         }
     }
 }
@@ -199,6 +235,34 @@ impl Global for UiServices {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_destination_service_writes_through_the_ports_set_last() {
+        use openrecord_application::services::destinations::DestinationDraft;
+        use openrecord_domain::platform::PlatformId;
+        use openrecord_domain::stream::Protocol;
+
+        let draft = DestinationDraft {
+            platform: PlatformId::custom(),
+            channel: "Sample".to_owned(),
+            protocol: Protocol::Rtmps,
+            ingest_url: Some("rtmps://live.example.invalid/app".to_owned()),
+            enabled: true,
+        };
+        let services = UiServices::in_memory();
+        services.destination_service.add(&draft, None).unwrap();
+        assert_eq!(services.destinations.list().unwrap().len(), 1);
+
+        let fresh: Arc<dyn DestinationRepository> =
+            Arc::new(InMemoryDestinationRepository::default());
+        let services = UiServices {
+            destinations: Arc::clone(&fresh),
+            ..services
+        }
+        .with_destination_service();
+        services.destination_service.add(&draft, None).unwrap();
+        assert_eq!(fresh.list().unwrap().len(), 1);
+    }
 
     #[test]
     fn in_memory_scenes_are_not_saved_and_their_files_say_why() {

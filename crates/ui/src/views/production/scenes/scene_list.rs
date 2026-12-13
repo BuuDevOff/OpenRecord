@@ -18,8 +18,8 @@ use super::widgets::{caption, error_line, streak, DragPreview, ROW_GAP, SCENE_RO
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::motion;
 use crate::components::{
-    button, empty_state, focus_ring, ghost_button, glass_panel, icon, ButtonKind, IconName,
-    FIELD_HEIGHT, GHOST_HEIGHT, RING_ROOM,
+    button, empty_state, focus_ring, ghost_button, glass_panel, icon_button, tooltip, ButtonKind,
+    IconName, FIELD_HEIGHT, RING_ROOM,
 };
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -76,9 +76,10 @@ impl ScenesRail {
         }
         header = header
             .child(self.add_scene_button(palette, cx))
-            .child(self.more_button(palette, cx));
+            .child(self.more_button(palette, window, cx));
 
         let mut panel = glass_panel(palette)
+            .child(self.lights[0].clone())
             .flex_shrink(1.0)
             .min_h(px(0.0))
             .max_h(relative(MAX_SHARE))
@@ -162,33 +163,43 @@ impl ScenesRail {
         add
     }
 
-    fn more_button(&self, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn more_button(
+        &self,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
         let open = self
             .menu
             .as_ref()
             .is_some_and(|open| open.kind == MenuKind::SceneMore);
-        let color = if open {
-            palette.accent_text
-        } else {
-            palette.text_muted
-        };
         let opener = self.focus.more.clone();
-        let mut more = ghost_button("scene-rail-more", open, false, palette)
+        let mut more = icon_button("scene-rail-more", IconName::More, open, palette)
             .relative()
-            .w(px(GHOST_HEIGHT))
-            .px(px(0.0))
             .track_focus(&self.focus.more)
             .role(Role::Button)
             .aria_label("More scene actions")
             .aria_expanded(open)
             .on_click(cx.listener(move |rail, event: &ClickEvent, _, cx| {
                 rail.toggle_header_menu(MenuKind::SceneMore, opener.clone(), event, cx);
-            }))
-            .child(icon(IconName::More, 16.0, color));
+            }));
         if self.visible_focus.as_ref() == Some(&self.focus.more) {
             more = more.child(focus_ring(radius::SM, BUTTON_BORDER, palette));
         }
-        more.children(self.element_menu(MenuKind::SceneMore, Anchor::TopRight, palette, cx))
+        let menu = self.element_menu(MenuKind::SceneMore, Anchor::TopRight, palette, cx);
+        if menu.is_some() {
+            // The open menu says the same, and more.
+            return more.children(menu);
+        }
+        tooltip(
+            more,
+            "scene-rail-more-tooltip",
+            "More scene actions",
+            &self.focus.more,
+            palette,
+            window,
+            cx,
+        )
     }
 
     fn scene_row(
@@ -330,7 +341,7 @@ impl ScenesRail {
         let mut remove = button(
             "scene-rail-confirm-remove",
             "Remove",
-            ButtonKind::Secondary,
+            ButtonKind::Danger,
             false,
             palette,
         )

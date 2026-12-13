@@ -1,28 +1,39 @@
 //! Percentage slider.
 //!
-//! The visible parts are one continuous rail, a fill and a pearl thumb.
+//! The visible parts are one continuous rail with a 3:1 outline, a lit
+//! violet fill and a pearl thumb that catches a specular highlight.
 //! Pressing anywhere on the slider takes the value under the pointer;
 //! dragging follows the pointer, beyond the rail too, until the button is
-//! released. Values are whole percents. The thumb and the fill glide to a
-//! new value on a critically damped spring, so a jump reads as a short
-//! slide and a drag stays smooth. The arrow, Page, Home and End keys move
-//! the value when the slider has focus.
+//! released, and a bubble over the thumb shows the value meanwhile.
+//! Values are whole percents. The thumb and the fill glide to a new value
+//! on a critically damped spring, so a jump reads as a short slide and a
+//! drag stays smooth; with reduced motion they move at once. The arrow,
+//! Page, Home and End keys move the value when the slider has focus, and
+//! the shared focus ring shows it.
+//!
+//! Drawing a slider formats nothing: the readout and the bubble take
+//! their text from a table built at compile time, and the springs have
+//! fixed names under the slider's own id.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
     canvas, div, linear_color_stop, linear_gradient, prelude::*, relative, AnimationExt,
-    AnyElement, Bounds, BoxShadow, Div, ElementId, FocusHandle, Hsla, KeyDownEvent, MouseButton,
-    Pixels, Render, SharedString, SpringAnimation, SpringConfig, Window,
+    AnyElement, App, Bounds, Div, ElementId, FocusHandle, Global, Hsla, KeyDownEvent, MouseButton,
+    Pixels, Render, SharedString, SpringAnimation, Window,
 };
 
+use super::focus_ring::focus_ring;
+use super::panel::{halo, lift, specular};
 use super::OnChange;
 use crate::theme::{Palette, Percent};
-use crate::tokens::{px, radius, spacing};
+use crate::tokens::{
+    control, elevation, font_size, glow, line_height, motion, px, radius, spacing,
+};
 
-/// Height of the interactive band, in logical pixels.
-const BAND: f32 = 24.0;
+/// Height of the band the pointer takes: the slider's hit target.
+const BAND: f32 = control::SM;
 /// Rail thickness.
 const RAIL: f32 = 6.0;
 /// Thumb diameter.
@@ -31,11 +42,12 @@ const THUMB: f32 = 18.0;
 const CORE: f32 = 6.0;
 /// Width of the value readout.
 const READOUT: f32 = 56.0;
+/// Width of the value bubble shown while the thumb is dragged.
+const BUBBLE: f32 = 48.0;
+/// Gap between the bubble and the thumb under it.
+const BUBBLE_GAP: f32 = 6.0;
 /// Percents the Page keys move.
 const PAGE: i8 = 10;
-/// The glide of the thumb and the fill: critically damped (no overshoot
-/// past the target), settling in about 0.2 s.
-const GLIDE: SpringConfig = SpringConfig::new(900.0, 60.0, 1.0);
 
 /// Value a key moves the slider to, or `None` for keys it ignores.
 pub fn slider_step_for_key(value: Percent, key: &str) -> Option<Percent> {
@@ -80,10 +92,59 @@ fn value_in(x: Pixels, bounds: Bounds<Pixels>) -> Percent {
     )
 }
 
+/// "0 %" to "100 %", each as its bytes and their length.
+static READOUTS: [([u8; 5], u8); 101] = readouts();
+
+/// Build [`READOUTS`].
+const fn readouts() -> [([u8; 5], u8); 101] {
+    let mut table = [([0_u8; 5], 0_u8); 101];
+    let mut value: u8 = 0;
+    while value <= 100 {
+        let mut bytes = [0_u8; 5];
+        let mut len: u8 = 0;
+        if value >= 100 {
+            bytes[len as usize] = b'1';
+            len += 1;
+        }
+        if value >= 10 {
+            bytes[len as usize] = b'0' + (value / 10) % 10;
+            len += 1;
+        }
+        bytes[len as usize] = b'0' + value % 10;
+        bytes[len as usize + 1] = b' ';
+        bytes[len as usize + 2] = b'%';
+        table[value as usize] = (bytes, len + 3);
+        value += 1;
+    }
+    table
+}
+
+/// The text of `value`, "72 %", from [`READOUTS`]: no allocation.
+fn readout_text(value: Percent) -> SharedString {
+    let (bytes, len) = &READOUTS[usize::from(value.get().min(100))];
+    SharedString::new_static(std::str::from_utf8(&bytes[..usize::from(*len)]).unwrap_or(""))
+}
+
 /// What a slider drag carries: the id of the slider it started on, so
 /// that only that slider follows it.
 #[derive(Debug, Clone)]
 struct SliderDrag(SharedString);
+
+/// The slider the last pointer drag started on. It counts only while a
+/// drag runs (`App::has_active_drag`): every drag ends with a mouse up,
+/// which redraws the window.
+#[derive(Debug, Default)]
+struct DraggedSlider(Option<SharedString>);
+
+impl Global for DraggedSlider {}
+
+/// Whether the thumb of slider `id` is being dragged.
+fn dragging(id: &SharedString, cx: &App) -> bool {
+    cx.has_active_drag()
+        && cx
+            .try_global::<DraggedSlider>()
+            .is_some_and(|dragged| dragged.0.as_ref() == Some(id))
+}
 
 /// What a drag shows under the pointer: nothing, the thumb moves instead.
 struct NoPreview;
@@ -98,26 +159,25 @@ impl Render for NoPreview {
     }
 }
 
-/// A slider showing `value`; every change goes to `on_change`.
+/// A slider showing `value`; every change goes to `on_change`. `ringed`
+/// draws the focus ring: the keyboard moved the focus to `focus`.
 pub fn slider(
     id: impl Into<SharedString>,
     value: Percent,
     focus: &FocusHandle,
+    ringed: bool,
     palette: &Palette,
     on_change: &OnChange<Percent>,
+    cx: &App,
 ) -> AnyElement {
     let id: SharedString = id.into();
-    let accent = palette.shared;
     let on_key = on_change.clone();
-    let transparent = Hsla {
-        a: 0.0,
-        ..accent.accent
-    };
-    let ring = accent.accent_edge;
-    div()
+    let dragged = dragging(&id, cx);
+    let slider = div()
         .id(ElementId::from((id.clone(), usize::MAX)))
         .track_focus(focus)
         .group(id.clone())
+        .relative()
         .flex()
         .items_center()
         .gap(px(spacing::M))
@@ -125,9 +185,6 @@ pub fn slider(
         .px(px(spacing::XS))
         .py(px(2.0))
         .rounded(px(radius::MD))
-        .border_1()
-        .border_color(transparent)
-        .focus(move |style| style.border_color(ring))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             if let Some(next) = slider_step_for_key(value, event.keystroke.key.as_str()) {
                 if next != value {
@@ -136,9 +193,15 @@ pub fn slider(
                 cx.stop_propagation();
             }
         })
-        .child(band(&id, value, palette, on_change))
-        .child(readout(value, palette))
-        .into_any_element()
+        .child(band(&id, value, dragged, palette, on_change))
+        .child(readout(value, palette));
+    if ringed {
+        slider
+            .child(focus_ring(radius::MD, 0.0, palette))
+            .into_any_element()
+    } else {
+        slider.into_any_element()
+    }
 }
 
 /// The band the rail, the fill and the thumb sit in, and that takes the
@@ -146,6 +209,7 @@ pub fn slider(
 fn band(
     id: &SharedString,
     value: Percent,
+    dragged: bool,
     palette: &Palette,
     on_change: &OnChange<Percent>,
 ) -> impl IntoElement {
@@ -166,7 +230,7 @@ fn band(
     };
     let on_press = on_change.clone();
     let on_drag = on_change.clone();
-    let dragged = id.clone();
+    let followed = id.clone();
     let rail = div()
         .absolute()
         .left(px(half_thumb))
@@ -175,11 +239,13 @@ fn band(
         .h(px(RAIL))
         .rounded_full()
         .bg(palette.well)
-        .shadow(vec![BoxShadow::new(px(0.0), px(1.0), palette.well_shade)
-            .blur_radius(px(2.0))
-            .inset()]);
+        .border_1()
+        .border_color(palette.control_border);
     div()
         .id(ElementId::from((id.clone(), usize::MAX - 1)))
+        // Headless tests find the band by the slider's id; GPUI records
+        // the selector only in debug builds with its test support.
+        .debug_selector(|| id.to_string())
         .relative()
         .flex_1()
         .h(px(BAND))
@@ -193,8 +259,12 @@ fn band(
                 .right(px(half_thumb))
                 .top_0()
                 .bottom_0()
-                .child(glide(id, "fill", fraction, fill(rail_top, palette)))
-                .child(glide(id, "thumb", fraction, thumb(id, palette))),
+                .child(glide(true, fraction, fill(rail_top, palette)))
+                .child(glide(
+                    false,
+                    fraction,
+                    thumb(id, value, dragged, palette),
+                )),
         )
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             if let Some(laid_out) = bounds.get() {
@@ -204,9 +274,12 @@ fn band(
                 }
             }
         })
-        .on_drag(SliderDrag(id.clone()), |_, _, _, cx| cx.new(|_| NoPreview))
+        .on_drag(SliderDrag(id.clone()), |drag: &SliderDrag, _, _, cx| {
+            cx.set_global(DraggedSlider(Some(drag.0.clone())));
+            cx.new(|_| NoPreview)
+        })
         .on_drag_move(move |event: &gpui::DragMoveEvent<SliderDrag>, window, cx| {
-            if event.drag(cx).0 != dragged {
+            if event.drag(cx).0 != followed {
                 return;
             }
             let next = value_in(event.event.position.x, event.bounds);
@@ -216,14 +289,19 @@ fn band(
         })
 }
 
-/// `part` of slider `id`, placed at `fraction` of the rail through a
-/// spring: the fill takes it as its width, the thumb as its position.
-fn glide(id: &SharedString, part: &'static str, fraction: f32, element: Div) -> impl IntoElement {
-    let key = ElementId::from(SharedString::from(format!("{id}-{part}")));
-    let is_fill = part == "fill";
+/// The fill (`is_fill`) or the thumb, placed at `fraction` of the rail
+/// through a spring: the fill takes it as its width, the thumb as its
+/// position. The springs are named once per slider: the band's id sets
+/// them apart.
+fn glide(is_fill: bool, fraction: f32, element: Div) -> impl IntoElement {
+    let key = if is_fill {
+        "slider-fill"
+    } else {
+        "slider-thumb"
+    };
     element.with_spring(
         key,
-        SpringAnimation::new(GLIDE).to(fraction),
+        SpringAnimation::new(motion::GLIDE).to(fraction),
         move |element, at: f32| {
             let at = relative(at.clamp(0.0, 1.0));
             if is_fill {
@@ -237,7 +315,7 @@ fn glide(id: &SharedString, part: &'static str, fraction: f32, element: Div) -> 
 
 /// The lit part of the rail, from its start to the value.
 fn fill(rail_top: f32, palette: &Palette) -> Div {
-    let accent = palette.shared;
+    let shared = palette.shared;
     div()
         .absolute()
         .left_0()
@@ -246,19 +324,21 @@ fn fill(rail_top: f32, palette: &Palette) -> Div {
         .rounded_full()
         .bg(linear_gradient(
             90.0,
-            linear_color_stop(accent.accent_bottom, 0.0),
-            linear_color_stop(accent.accent_hover, 1.0),
+            linear_color_stop(shared.accent_bottom, 0.0),
+            linear_color_stop(shared.accent_hover, 1.0),
         ))
         .shadow(vec![
-            BoxShadow::new(px(0.0), px(1.0), accent.accent_rim).inset(),
-            BoxShadow::new(px(0.0), px(0.0), accent.glow).blur_radius(accent.glow_radius),
+            gpui::BoxShadow::new(px(0.0), px(1.0), shared.accent_rim).inset(),
+            halo(&shared, glow::REST),
         ])
 }
 
-/// The pearl thumb with its violet core, centred on the value.
-fn thumb(id: &SharedString, palette: &Palette) -> Div {
-    let accent = palette.shared;
-    div()
+/// The pearl thumb with its highlight and violet core, centred on the
+/// value; the value bubble rides on it while it is dragged.
+fn thumb(id: &SharedString, value: Percent, dragged: bool, palette: &Palette) -> Div {
+    let shared = palette.shared;
+    let level = if dragged { glow::ACTIVE } else { glow::REST };
+    let thumb = div()
         .absolute()
         .top(px((BAND - THUMB) / 2.0))
         .ml(px(-THUMB / 2.0))
@@ -267,18 +347,52 @@ fn thumb(id: &SharedString, palette: &Palette) -> Div {
         .items_center()
         .justify_center()
         .rounded_full()
-        .bg(pearl(accent.knob_top, accent.knob_bottom))
-        .shadow(vec![
-            BoxShadow::new(px(0.0), px(1.0), accent.drop).blur_radius(px(3.0)),
-            BoxShadow::new(px(0.0), px(0.0), accent.glow).blur_radius(accent.glow_radius),
-        ])
+        .bg(pearl(shared.knob_top, shared.knob_bottom))
+        .border_1()
+        .border_color(palette.control_border)
+        .shadow(vec![lift(elevation::KNOB), halo(&shared, level)])
+        .child(specular(THUMB))
         .child(
             div()
                 .size(px(CORE))
                 .rounded_full()
-                .bg(accent.accent)
-                .group_hover(id.clone(), move |style| style.bg(accent.accent_hover)),
-        )
+                .bg(shared.accent)
+                .group_hover(id.clone(), move |style| style.bg(shared.accent_hover)),
+        );
+    #[cfg(test)]
+    let thumb = thumb.debug_selector(|| "slider-thumb".to_owned());
+    if dragged {
+        thumb.child(bubble(value, palette))
+    } else {
+        thumb
+    }
+}
+
+/// The value in a small floating bubble over the thumb.
+fn bubble(value: Percent, palette: &Palette) -> Div {
+    // Positions count from inside the thumb's 1 px border.
+    let inner = THUMB - 2.0;
+    let bubble = div()
+        .absolute()
+        .bottom(px(inner + BUBBLE_GAP))
+        .left(px((inner - BUBBLE) / 2.0))
+        .w(px(BUBBLE))
+        .h(px(control::SM))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(radius::SM))
+        .bg(palette.panel_strong)
+        .border_1()
+        .border_color(palette.control_border)
+        .shadow(vec![lift(elevation::OVERLAY)])
+        .text_size(px(font_size::LABEL))
+        .line_height(px(line_height::LABEL))
+        .text_color(palette.text)
+        .child(readout_text(value));
+    #[cfg(test)]
+    let bubble = bubble.debug_selector(|| "slider-bubble".to_owned());
+    bubble
 }
 
 /// The pearl gradient of knobs: light from above.
@@ -304,15 +418,19 @@ fn readout(value: Percent, palette: &Palette) -> Div {
         .bg(palette.well)
         .border_1()
         .border_color(palette.border)
-        .text_size(px(12.0))
+        .text_size(px(font_size::LABEL))
+        .line_height(px(line_height::LABEL))
         .text_color(palette.text)
-        .child(format!("{} %", value.get()))
+        .child(readout_text(value))
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::{point, size};
+    use std::cell::RefCell;
 
+    use gpui::{point, size, Modifiers};
+
+    use super::super::headless::{self, bounds, centre, frames};
     use super::*;
 
     #[test]
@@ -363,5 +481,139 @@ mod tests {
         assert_eq!(value_in(gpui::px(start + 25.0), band), Percent::new(25));
         assert_eq!(value_in(gpui::px(start + 100.0), band), Percent::new(100));
         assert_eq!(value_in(gpui::px(10.0), band), Percent::new(0));
+    }
+
+    #[test]
+    fn every_readout_reads_its_value() {
+        for value in 0..=100_u8 {
+            let expected = [value.to_string(), "%".to_owned()].join(" ");
+            assert_eq!(readout_text(Percent::new(value)).as_ref(), expected);
+        }
+    }
+
+    /// The host of the headless tests: the slider's value and how many
+    /// changes it reported.
+    struct State {
+        value: Percent,
+        changes: Rc<RefCell<Vec<Percent>>>,
+    }
+
+    /// A slider 300 px wide in a headless window, at `value`.
+    fn open(value: Percent) -> (gpui::VisualTestContext, gpui::Entity<headless::Host<State>>) {
+        let palette = headless::palette();
+        headless::open(
+            State {
+                value,
+                changes: Rc::default(),
+            },
+            move |state, _, cx| {
+                let focus = cx.focus_handle();
+                let changes = Rc::clone(&state.changes);
+                let entity = cx.entity();
+                let on_change: OnChange<Percent> = Rc::new(move |next, _, cx| {
+                    changes.borrow_mut().push(next);
+                    entity.update(cx, |host, cx| {
+                        host.state.value = next;
+                        cx.notify();
+                    });
+                });
+                div()
+                    .w(gpui::px(300.0))
+                    .child(slider(
+                        "test",
+                        state.value,
+                        &focus,
+                        false,
+                        &palette,
+                        &on_change,
+                        cx,
+                    ))
+                    .into_any_element()
+            },
+        )
+    }
+
+    #[test]
+    fn the_thumb_travels_the_band_less_one_thumb() {
+        for (value, at_end) in [(0, false), (100, true)] {
+            let (mut cx, _) = open(Percent::new(value));
+            let band = bounds(&mut cx, "test");
+            let thumb = bounds(&mut cx, "slider-thumb");
+            let left = f32::from(thumb.origin.x - band.origin.x);
+            let travel = f32::from(band.size.width) - THUMB;
+            let expected = if at_end { travel } else { 0.0 };
+            assert!(
+                (left - expected).abs() < 0.01,
+                "value {value}: thumb at {left}, expected {expected}"
+            );
+            assert!((f32::from(thumb.size.width) - THUMB).abs() < 0.01);
+            // The band is the hit target: a control height, at least
+            // 24 x 24 px (WCAG 2.5.8).
+            assert!((f32::from(band.size.height) - control::SM).abs() < 0.01);
+            assert!(f32::from(band.size.height) >= control::MIN_TARGET);
+            assert!(f32::from(band.size.width) >= control::MIN_TARGET);
+        }
+    }
+
+    #[test]
+    fn a_drag_shows_the_value_bubble_until_release() {
+        let (mut cx, host) = open(Percent::new(50));
+        assert!(cx.debug_bounds("slider-bubble").is_none());
+        let band = bounds(&mut cx, "test");
+        let rail = f32::from(band.size.width) - THUMB;
+        let at = |percent: f32| {
+            point(
+                band.origin.x + gpui::px(THUMB / 2.0 + rail * percent / 100.0),
+                band.origin.y + band.size.height / 2.0,
+            )
+        };
+        let left = MouseButton::Left;
+        cx.simulate_mouse_down(at(50.0), left, Modifiers::none());
+        cx.simulate_mouse_move(at(60.0), left, Modifiers::none());
+        cx.simulate_mouse_move(at(70.0), left, Modifiers::none());
+        frames(&mut cx, 30);
+        assert!(cx.debug_bounds("slider-bubble").is_some(), "bubble shown");
+        let bubble = centre(&mut cx, "slider-bubble");
+        let thumb = centre(&mut cx, "slider-thumb");
+        assert!(
+            (bubble.x - thumb.x).abs() < gpui::px(0.51),
+            "bubble centred"
+        );
+        assert!(bubble.y < thumb.y, "bubble above the thumb");
+        assert_eq!(
+            host.read_with(&cx, |host, _| host.state.value),
+            Percent::new(70)
+        );
+        cx.simulate_mouse_up(at(70.0), left, Modifiers::none());
+        frames(&mut cx, 1);
+        assert!(cx.debug_bounds("slider-bubble").is_none(), "bubble hidden");
+    }
+
+    #[test]
+    fn springs_stop_asking_for_frames_and_reduce_motion_jumps() {
+        let (mut cx, host) = open(Percent::new(10));
+        let step = |cx: &mut gpui::VisualTestContext, value: u8| {
+            host.update(cx, |host, cx| {
+                host.state.value = Percent::new(value);
+                cx.notify();
+            });
+        };
+        step(&mut cx, 90);
+        let gliding = frames(&mut cx, 60);
+        assert!(gliding > 0, "the thumb glides");
+        assert_eq!(frames(&mut cx, 60), 0, "a settled slider asks for nothing");
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        frames(&mut cx, 1);
+        step(&mut cx, 20);
+        assert_eq!(frames(&mut cx, 60), 0, "reduce motion: no animation");
+        let band = bounds(&mut cx, "test");
+        let thumb = bounds(&mut cx, "slider-thumb");
+        let expected = 0.2 * (f32::from(band.size.width) - THUMB);
+        let left = f32::from(thumb.origin.x - band.origin.x);
+        // Layout rounds positions to whole pixels.
+        assert!(
+            (left - expected).abs() <= 0.5,
+            "the thumb is at {left}, not at 20 % ({expected}), at once"
+        );
     }
 }

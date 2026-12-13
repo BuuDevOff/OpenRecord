@@ -69,7 +69,11 @@ impl ScenesRail {
         }
         header = header.child(self.add_source_button(palette, cx));
 
-        let mut panel = glass_panel(palette).flex_1().min_h(px(0.0)).child(header);
+        let mut panel = glass_panel(palette)
+            .child(self.lights[1].clone())
+            .flex_1()
+            .min_h(px(0.0))
+            .child(header);
         if let Some((Pane::Sources, notice)) = &self.notice {
             panel = panel.child(super::widgets::error_line(notice.clone(), palette));
         }

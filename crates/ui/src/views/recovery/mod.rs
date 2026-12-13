@@ -182,6 +182,7 @@ impl RecoveryView {
 
 impl Render for RecoveryView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let _probe = crate::probe::enter(crate::probe::View::RecoveryView);
         let root = div().flex_none().flex().flex_col();
         let Some(notice) = self.ui.notice() else {
             return root;

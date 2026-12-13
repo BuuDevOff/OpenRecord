@@ -18,6 +18,7 @@ mod app;
 mod assets;
 mod backdrop;
 mod components;
+pub mod probe;
 mod services;
 mod theme;
 mod tokens;

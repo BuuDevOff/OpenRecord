@@ -143,6 +143,50 @@ impl PreferencesStore for InMemoryPreferencesStore {
     }
 }
 
+/// The workspace state kept in memory, lost when the process ends. It
+/// counts its saves, so tests can tell how often the view wrote.
+#[derive(Debug, Default)]
+pub struct InMemoryWorkspaceStore {
+    state: Mutex<crate::ports::workspace::WorkspaceState>,
+    saves: AtomicU64,
+}
+
+impl InMemoryWorkspaceStore {
+    /// A store holding `state`, as if it had been saved before.
+    #[must_use]
+    pub fn with(state: crate::ports::workspace::WorkspaceState) -> Self {
+        Self {
+            state: Mutex::new(state),
+            saves: AtomicU64::new(0),
+        }
+    }
+
+    /// How many saves succeeded.
+    pub fn saves(&self) -> u64 {
+        self.saves.load(Ordering::SeqCst)
+    }
+}
+
+impl crate::ports::workspace::WorkspaceStore for InMemoryWorkspaceStore {
+    fn load(&self) -> Result<crate::ports::workspace::WorkspaceState, ApplicationError> {
+        Ok(self.state.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save(
+        &self,
+        state: &crate::ports::workspace::WorkspaceState,
+    ) -> Result<(), ApplicationError> {
+        if !state.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the workspace state is not valid".into(),
+            ));
+        }
+        *self.state.lock().map_err(|_| poisoned())? = state.clone();
+        self.saves.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+}
+
 /// The audio routing state kept in memory. It starts empty: loading
 /// returns the default state until something is saved.
 #[derive(Debug, Default)]

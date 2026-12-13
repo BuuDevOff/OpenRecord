@@ -1,23 +1,38 @@
-//! Production tab: page composition (TASK.md 11.4 to 11.6).
+//! Production tab: page composition (TASK.md 11.4 to 11.6, ADR-0041).
 //!
-//! Three columns over a transport bar. The left rail holds scenes and
+//! The workspace over a transport bar. The left rail holds scenes and
 //! sources; the centre holds the preview stage, which takes every pixel
-//! the rails leave, over the mixer dock; the right rail holds the channels
-//! and at most one on-demand drawer, so no surface ever covers the
-//! preview. See `docs/design/visual-direction.md`, "Production workspace".
+//! the rails leave, over the mixer when it is docked there; the right rail
+//! holds the channels, at most one on-demand drawer, and the mixer when it
+//! is docked there, so no surface ever covers the preview. Splitters sit
+//! in the gaps. See `docs/design/visual-direction.md`, "Production
+//! workspace".
+//!
+//! The sizes come from `workspace::model`, which needs the room the
+//! workspace has: a container query lays the parts out once that room is
+//! known, in the same frame. The scenes rail and the stage are embedded as
+//! cached views at definite sizes, so a frame that changes neither (a
+//! preview frame redraws the stage only) reuses what they drew.
 
-use gpui::{div, prelude::*, Context, Div, FontWeight, SharedString};
+use std::cell::Cell;
+use std::rc::Rc;
 
+use gpui::{
+    container_query, div, prelude::*, AnyElement, Context, Div, Entity, FocusHandle, FontWeight,
+    Pixels, SharedString, Size, StyleRefinement, Window,
+};
+use openrecord_application::ports::workspace::WorkspaceLayout;
+
+use super::scenes::ScenesRail;
 use super::surfaces::Drawer;
+use super::workspace::model::{self, Arrangement, MixerPlace, MixerShown, GAP};
+use super::workspace::{splitter_value, Handle, StageHost};
 use super::{channels, drawers, mixer, transport, ProductionView};
-use crate::components::{GHOST_HEIGHT, GHOST_LINE_HEIGHT};
+use crate::components::{
+    splitter, OnChange, Splitter, SplitterInput, GHOST_HEIGHT, GHOST_LINE_HEIGHT,
+};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
-
-/// Width of the left rail, in logical pixels.
-pub(super) const LEFT_RAIL: f32 = 232.0;
-/// Width of the right rail.
-pub(super) const RIGHT_RAIL: f32 = 296.0;
 
 /// Render the Production tab. A `compact` window gets the narrow
 /// transport bar.
@@ -25,33 +40,181 @@ pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
     compact: bool,
+    window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
+    let parts = Parts::new(view, palette, window, cx);
     div()
         .size_full()
         .flex()
         .flex_col()
         .gap(px(spacing::M))
         .child(
-            div()
-                .flex_1()
-                .min_h(px(0.0))
-                .flex()
-                .gap(px(spacing::M))
-                .child(view.scenes.clone())
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(spacing::M))
-                        .child(view.stage.clone())
-                        .child(mixer::render(view, palette, cx)),
-                )
-                .child(right_rail(view, palette, cx)),
+            div().relative().flex_1().min_h(px(0.0)).child(
+                container_query(move |size, _, _| parts.place(size))
+                    .absolute()
+                    .top_0()
+                    .left_0(),
+            ),
         )
-        .child(transport::render(view, palette, compact, cx))
+        .child(transport::render(view, palette, compact, window, cx))
+}
+
+/// One splitter, ready to be placed once its pane's size is known.
+struct SplitterPart {
+    focus: FocusHandle,
+    ringed: bool,
+    dragging: bool,
+    input: OnChange<SplitterInput>,
+}
+
+/// The workspace's parts, built before the room is known and placed in it.
+struct Parts {
+    layout: WorkspaceLayout,
+    scenes: Entity<ScenesRail>,
+    stage: Entity<StageHost>,
+    /// The channels and the drawer; `None` in preview only or when folded.
+    right: Option<Div>,
+    /// The mixer; `None` in preview only.
+    mixer: Option<Div>,
+    /// The splitters, in the order of [`Handle`].
+    splitters: [SplitterPart; 3],
+    palette: Palette,
+    /// Where the arrangement is written for the splitters' input.
+    arranged: Rc<Cell<Option<Arrangement>>>,
+}
+
+impl Parts {
+    fn new(
+        view: &ProductionView,
+        palette: &Palette,
+        window: &Window,
+        cx: &mut Context<'_, ProductionView>,
+    ) -> Self {
+        let workspace = &view.workspace;
+        let layout = workspace.layout();
+        let keyboard = window.last_input_was_keyboard();
+        let drag = workspace.drag.map(|drag| drag.handle);
+        let part = |handle: Handle| {
+            let focus = workspace.focus.splitter(handle).clone();
+            SplitterPart {
+                ringed: keyboard && focus.is_focused(window),
+                focus,
+                dragging: drag == Some(handle),
+                input: Rc::clone(workspace.inputs.of(handle)),
+            }
+        };
+        let shown = !layout.preview_only;
+        Self {
+            layout,
+            scenes: view.scenes.clone(),
+            stage: workspace.stage_host.clone(),
+            right: (shown && !layout.collapsed.right_rail).then(|| right_rail(view, palette, cx)),
+            mixer: shown.then(|| mixer::render(view, palette, cx)),
+            splitters: [part(Handle::Left), part(Handle::Right), part(Handle::Mixer)],
+            palette: *palette,
+            arranged: Rc::clone(&workspace.arranged),
+        }
+    }
+
+    /// The splitter of `handle` in `arranged`, or a plain gap when its
+    /// pane cannot be resized.
+    fn splitter(&self, handle: Handle, arranged: &Arrangement) -> AnyElement {
+        let Some(value) = splitter_value(arranged, handle) else {
+            return gap(handle);
+        };
+        let part = &self.splitters[handle.index()];
+        splitter(
+            &Splitter {
+                id: handle.id(),
+                label: handle.label(),
+                axis: handle.axis(),
+                grows: handle.grows(),
+                value,
+                dragging: part.dragging,
+                focus: &part.focus,
+                ringed: part.ringed,
+            },
+            GAP,
+            &self.palette,
+            &part.input,
+        )
+    }
+
+    /// Lay the parts out in a room of `size`.
+    fn place(self, size: Size<Pixels>) -> Div {
+        let arranged = model::arrange(&self.layout, f32::from(size.width), f32::from(size.height));
+        self.arranged.set(Some(arranged));
+        let left_bar = arranged
+            .left
+            .map(|_| self.splitter(Handle::Left, &arranged));
+        let right_bar = arranged
+            .right
+            .map(|_| self.splitter(Handle::Right, &arranged));
+        let mixer_bar = self.splitter(Handle::Mixer, &arranged);
+        let Self {
+            scenes,
+            stage,
+            right,
+            mixer,
+            ..
+        } = self;
+
+        // The mixer, sized when open, under the bar that resizes it.
+        let mut mixer = mixer.map(|panel| {
+            let panel = match arranged.mixer.shown() {
+                Some(MixerShown::Open(height)) => panel.h(px(height)),
+                _ => panel,
+            };
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(mixer_bar)
+                .child(panel)
+        });
+
+        let mut row = div().size_full().flex();
+        if let (Some(width), Some(bar)) = (arranged.left, left_bar) {
+            row = row
+                .child(scenes.cached(StyleRefinement::default().w(px(width)).h_full().flex_none()))
+                .child(bar);
+        }
+        let mut centre = div()
+            .w(px(arranged.stage_width))
+            .h_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .child(stage.cached(StyleRefinement::default().w_full().flex_1().min_h(px(0.0))));
+        if let MixerPlace::Bottom(_) = arranged.mixer {
+            centre = centre.children(mixer.take());
+        }
+        row = row.child(centre);
+        if let (Some(width), Some(bar), Some(rail)) = (arranged.right, right_bar, right) {
+            let mut column = div()
+                .w(px(width))
+                .h_full()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(rail.flex_1());
+            if let MixerPlace::Right(_) = arranged.mixer {
+                column = column.children(mixer.take());
+            }
+            row = row.child(bar).child(column);
+        }
+        row
+    }
+}
+
+/// A plain gap where a splitter would be, across the axis of `handle`.
+fn gap(handle: Handle) -> AnyElement {
+    match handle {
+        Handle::Left | Handle::Right => div().flex_none().w(px(GAP)).h_full(),
+        Handle::Mixer => div().flex_none().h(px(GAP)).w_full(),
+    }
+    .into_any_element()
 }
 
 fn right_rail(
@@ -61,15 +224,13 @@ fn right_rail(
 ) -> Div {
     let drawer = view.surfaces.drawer();
     let rail = div()
-        .w(px(RIGHT_RAIL))
-        .flex_none()
         .flex()
         .flex_col()
         .gap(px(spacing::M))
         .min_h(px(0.0))
         .child(channels::render(view, palette, drawer.is_some(), cx));
     match drawer {
-        Some(Drawer::Chat) => rail.child(drawers::chat(palette, cx)),
+        Some(Drawer::Chat) => rail.child(drawers::chat(view, palette, cx)),
         Some(Drawer::Performance) => rail.child(drawers::performance(view, palette, cx)),
         None => rail,
     }

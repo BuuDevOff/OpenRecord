@@ -32,6 +32,12 @@ bytes.workspace = true
 crossbeam-channel.workspace = true
 futures.workspace = true
 serde_json.workspace = true
+# The headless render-cost harness (ADR-0040): the UI with its render
+# counters, in GPUI test windows that never open on screen.
+openrecord-ui = { workspace = true, features = ["render-probe"] }
+gpui = { version = "0.3.0", default-features = false, features = [
+    "test-support",
+] }
 
 [target.'cfg(windows)'.dev-dependencies]
 # The NVENC live tests compose and encode on the shared Direct3D 11 device,

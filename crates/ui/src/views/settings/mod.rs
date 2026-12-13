@@ -19,6 +19,7 @@ mod category;
 #[cfg(debug_assertions)]
 mod debug_start;
 mod destinations;
+mod hotkeys;
 mod info_pages;
 mod page;
 mod rail;
@@ -36,7 +37,7 @@ pub use category::SettingsCategory;
 use self::destinations::DestinationsPage;
 use self::page::FocusPool;
 use super::Shell;
-use crate::components::{motion, OnChange};
+use crate::components::{motion, OnChange, RING_ROOM};
 use crate::theme::Appearance;
 use crate::tokens::{px, spacing};
 
@@ -120,6 +121,7 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let _probe = crate::probe::enter(crate::probe::View::SettingsView);
         if let Some(focus) = self.pending_focus.take() {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
@@ -136,6 +138,7 @@ impl Render for SettingsView {
             let _ = this.update(cx, |view, cx| view.select(category, cx));
         });
         let page = match self.category {
+            SettingsCategory::Hotkeys => hotkeys::render(&palette).into_any_element(),
             SettingsCategory::Destinations => self.render_destinations(&palette, cx),
             SettingsCategory::Accounts => self.render_accounts(&palette, cx),
             SettingsCategory::Appearance => self.render_appearance(&palette, cx),
@@ -157,8 +160,8 @@ impl Render for SettingsView {
             .id("settings-page")
             .flex_1()
             .min_w_0()
-            .m(px(-page::RING_ROOM))
-            .p(px(page::RING_ROOM))
+            .m(px(-RING_ROOM))
+            .p(px(RING_ROOM))
             .overflow_y_scroll();
         #[cfg(debug_assertions)]
         let scroller = scroller.children(debug_start::banner(&self.debug, &palette));

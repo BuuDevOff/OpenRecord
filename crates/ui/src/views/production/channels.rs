@@ -278,7 +278,10 @@ pub(super) fn render(
             .child("Manage"),
     );
 
-    let mut panel = glass_panel(palette).min_h(px(0.0)).child(header);
+    let mut panel = glass_panel(palette)
+        .children(view.light.overlay(palette))
+        .min_h(px(0.0))
+        .child(header);
     panel = if shares_rail {
         panel
             .flex_shrink(1.0)
@@ -697,5 +700,64 @@ mod tests {
         let printed = format!("{list:?}");
         assert!(!printed.contains("live_key"));
         assert!(!printed.contains("studio"));
+    }
+
+    /// The switch saves through the shared destination service, which
+    /// changes only whether the destination is enabled, on the destination
+    /// as stored: a rename made after the tab read the list is kept.
+    #[test]
+    fn a_switch_keeps_a_rename_made_since_the_list_was_read() {
+        use gpui::{px, size, TestAppContext, VisualTestContext};
+        use openrecord_application::services::destinations::{DestinationDraft, StreamKeyChange};
+
+        use crate::services::UiServices;
+        use crate::theme::{Appearance, ThemeSettings};
+        use crate::views::ProductionView;
+
+        let services = UiServices::in_memory();
+        let draft = DestinationDraft {
+            platform: PlatformId::custom(),
+            channel: "Before".to_owned(),
+            protocol: Protocol::Rtmps,
+            ingest_url: Some("rtmps://live.example.invalid/app".to_owned()),
+            enabled: true,
+        };
+        let id = services.destination_service.add(&draft, None).unwrap();
+        let mut app = TestAppContext::single();
+        app.set_global(services.clone());
+        app.set_global(Appearance {
+            settings: ThemeSettings::default(),
+        });
+        let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+        let view = window
+            .root(&mut app)
+            .expect("the window's root is the view");
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.run_until_parked();
+        assert_eq!(
+            view.read_with(&cx, |view, _| view.channels.enabled_count()),
+            1
+        );
+
+        let renamed = DestinationDraft {
+            channel: "After".to_owned(),
+            ..draft
+        };
+        services
+            .destination_service
+            .edit(id, &renamed, StreamKeyChange::Keep)
+            .unwrap();
+        view.update(&mut cx, |view, cx| view.toggle_channel(id, cx));
+        cx.run_until_parked();
+
+        let stored = services.destination_service.list().unwrap();
+        assert_eq!(stored[0].channel, "After");
+        assert!(!stored[0].enabled);
+        let rows = view.read_with(&cx, |view, _| view.channels.rows());
+        assert_eq!(rows[0].channel, "After");
+        assert_eq!(
+            view.read_with(&cx, |view, _| view.channels.errors().count()),
+            0
+        );
     }
 }

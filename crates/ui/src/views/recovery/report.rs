@@ -265,7 +265,7 @@ impl RecoveryView {
         let remove = button(
             ("recovery-confirm-remove", id),
             "Remove original",
-            ButtonKind::Secondary,
+            ButtonKind::Danger,
             !enabled,
             palette,
         );

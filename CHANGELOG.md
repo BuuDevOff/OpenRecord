@@ -254,8 +254,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - A release build of the Windows program opens no console window.
-- `preferences.json` moves to format version 3 with
-  `check_for_updates`; older files are read with the check on. The
+- `preferences.json` moves to format version 4: version 3 adds
+  `check_for_updates` and version 4 the pointer light's `pointer_sheen`.
+  Older files are read with the check on and the pointer light off. The
   Privacy page names the one connection Open Record opens on its own,
   the update check (ADR-0036).
 - The Display tab is gone: theme and glass settings are on the

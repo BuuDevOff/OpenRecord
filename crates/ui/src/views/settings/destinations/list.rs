@@ -12,7 +12,9 @@ use openrecord_domain::stream::Destination;
 use super::catalog::{find_in, UNKNOWN_PLATFORM};
 use super::form::{automatic_endpoint, protocol_label};
 use super::{current_persistence_note, services, Flow, NO_STORAGE};
-use crate::components::{button, glass_panel, platform_badge, section_header, toggle, ButtonKind};
+use crate::components::{
+    button, glass_panel, platform_badge, section_header, toggle, ButtonKind, SWITCH_RADIUS,
+};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
@@ -22,8 +24,6 @@ use crate::views::settings::{SettingsCategory, SettingsView};
 const ROW_HEIGHT: f32 = 56.0;
 /// Side of the platform badge in a row.
 const BADGE: f32 = 32.0;
-/// Corner radius of the on/off switch: it is 22 px high and fully round.
-const SWITCH_RADIUS: f32 = 11.0;
 
 /// The server a destination streams to, as the list shows it.
 fn server_text(platform: &PlatformInfo, destination: &Destination) -> String {
@@ -43,6 +43,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
+        self.refresh_listing(cx);
         match self.destinations.flow {
             Flow::List => self.render_list(palette, cx).into_any_element(),
             Flow::Picker(_) => self.render_picker(palette, cx).into_any_element(),
@@ -71,15 +72,18 @@ impl SettingsView {
     fn render_list(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let category = SettingsCategory::Destinations;
         let header = page_header(category.label(), category.summary(), palette);
-        let listed = services(cx).map(|services| services.destinations.list());
         let mut page = column();
-        let destinations = match listed {
+        if services(cx).is_none() {
+            return page
+                .child(header)
+                .child(error_note("destinations-error", NO_STORAGE, palette));
+        }
+        let destinations = match &self.destinations.listing.read {
+            // The first read has not answered yet, for a frame or so.
             None => {
-                return page.child(header).child(error_note(
-                    "destinations-error",
-                    NO_STORAGE,
-                    palette,
-                ));
+                return page
+                    .child(header)
+                    .child(note(current_persistence_note(cx), palette));
             }
             Some(Err(error)) => {
                 return page.child(header).child(error_note(
@@ -88,7 +92,7 @@ impl SettingsView {
                     palette,
                 ));
             }
-            Some(Ok(destinations)) => destinations,
+            Some(Ok(destinations)) => destinations.clone(),
         };
         // One Add button: in the header, or in the empty list.
         page = if destinations.is_empty() {
@@ -297,7 +301,7 @@ impl SettingsView {
                 button(
                     ("confirm-remove-destination", raw),
                     "Remove",
-                    ButtonKind::Secondary,
+                    ButtonKind::Danger,
                     false,
                     palette,
                 ),

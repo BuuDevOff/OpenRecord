@@ -1013,6 +1013,704 @@ original only after a confirmation that says when the copy is partial.
   it refreshes what lies behind with a lag.
 - Commit / PR: pushed to `main` after the gate.
 
+### 2026-12-13 — Tab reaches the tab bar; layout checked on four displays at four scales
+
+- Task / milestone: `TASK.md` 11.10d and 11.10e (new): the layout on
+  four display sizes at four scales, and the shell walked with the
+  keyboard alone.
+- Implementation (branch `wf/ui-design-system`):
+  - `19b091a`: the Production view takes the focus back whenever it
+    draws without holding it, so its shortcuts follow the focus. When
+    Tab moved the focus from the last layout button to the tab bar in
+    the title bar, the view took it back at once. The tab bar could not
+    be reached from the keyboard on that tab, and Shift+Tab stopped on
+    the view's own handle (found by the new walk test). The shell now
+    names its tab bar to the view (`ProductionView::keep_focus_on`),
+    which leaves the focus there.
+  - `0b36bbd`: a headless check of the Production view in the window
+    each display gives at 100, 125, 150 and 200 % (1280 x 720,
+    1920 x 1080, 2560 x 1440, 3840 x 2160, never below the 960 x 600
+    minimum window), with GPUI's scale factor set to match.
+- Tests (Windows 11):
+  - `cargo test -q -p openrecord-ui --lib keyboard_tests`: `2 passed`.
+    On Production, Tab visits every stop (the tab bar, the scenes rail,
+    the three splitters, the transport bar's seven controls and the
+    four layout buttons) and comes back to its start; Shift+Tab visits
+    them in reverse. From the tab bar, Right then Enter opens Settings
+    with the focus left on the bar; General has two stops (the bar and
+    the category rail); Down on the rail opens Appearance, whose 16
+    stops Tab and Shift+Tab walk both ways; Left then Enter goes back
+    to Production. Before `19b091a` the Production walk failed: the tab
+    bar was not among the stops and the second Shift+Tab stayed put.
+  - `cargo test -q -p openrecord-ui --lib the_layout_holds -- --nocapture`:
+    `1 passed`. In all 16 cases the stage, Record and the mixer bar lie
+    inside the window, the stage covers neither, the mixer bar is under
+    the stage, and the rail splitters that show stay clear of it. The
+    stage's share of the window, printed by the test:
+
+    | Display | 100 % | 125 % | 150 % | 200 % |
+    |---|---|---|---|---|
+    | 1280 x 720 | 40 % (768 x 476) | 30 % (512 x 357) | 30 % (480 x 357) | 30 % (480 x 356) |
+    | 1920 x 1080 | 55 % (1368 x 836) | 46 % (984 x 621) | 40 % (768 x 477) | 30 % (480 x 356) |
+    | 2560 x 1440 | 65 % (2008 x 1196) | 58 % (1496 x 909) | 51 % (1155 x 717) | 40 % (768 x 476) |
+    | 3840 x 2160 | 76 % (3288 x 1916) | 70 % (2520 x 1485) | 65 % (2008 x 1197) | 55 % (1368 x 836) |
+
+  - `cargo test -q -p openrecord-ui --lib`: `391 passed`.
+  - `cargo test -q -p openrecord-tests --test ui_render_cost -- --nocapture`:
+    2 s idle with the preview stopped draws none of the six views; one
+    preview frame draws neither the scenes rail nor Settings. These are
+    the figures of the existing harness, unchanged by this work.
+  - Gate on `0b36bbd` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1599 passed, 0 failed, 22 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11, headless (GPUI's test window, nothing
+  on screen). The scale factor is the test platform's; no real display
+  was used. macOS and Linux not compiled or run.
+- Limitations:
+  - At the 960 x 600 minimum window the stage gets 30 % of the window
+    (480 x 357); it passes 55 % only from 1920 x 1080 logical pixels.
+    Folding the rails by default on small windows is a design choice
+    left to the owner.
+  - With the focus on the tab bar, the Production tab's shortcuts do
+    not run: they follow the focus, which now stays on the bar until
+    Tab moves on.
+  - No render or allocation work was done: Shell and ProductionView
+    still allocate 59 and 169 times per render (render-cost harness).
+- Commit / PR: `19b091a`, `0b36bbd` on `wf/ui-design-system`, not
+  merged.
+
+### 2026-12-13 — Motion choice and layout presets in Settings > Appearance
+
+- Task / milestone: `TASK.md` 11.8c (the part left: the layout on the
+  Display settings) and 11.8e (new): the motion choice.
+- Implementation (branch `wf/ui-design-system`):
+  - `a106ca0`: `DisplayPreferences` gains `motion`, Full (the default)
+    or Reduced. `workspace.json` moves to format version 2 with
+    `display.motion`. A version 1 file still reads, as full motion, and
+    the next save writes version 2. An unknown motion value makes the
+    file unreadable (defaults, file kept until the next save), as an
+    unknown dock does. ADR-0041 (Proposed) says so.
+  - `f65e782`: a Display section on the Appearance page, with a Motion
+    row (Full or Reduced, a segmented control). Production keeps the
+    value with the layout, so a delayed layout save never writes an
+    older motion back. It calls GPUI's `set_reduce_motion` when it loads
+    the workspace and on each change, then saves after the usual delay.
+    Settings reaches it through the shell (`Shell::motion`,
+    `Shell::set_motion`). With Reduced, GPUI's springs and animations
+    draw their end state, and the pointer light stays off
+    (`production/light.rs` already reads the flag).
+  - `55be6b5`: a Layout row in the same section with three presets:
+    Default (`WorkspaceLayout::DEFAULT`, so a reset), Focus on the
+    preview (both rails and the mixer folded) and Large mixer (320 px).
+    A preset replaces the Production layout through the shell, closes
+    an open layout menu or drag, and is saved like any change. The
+    saved named layouts stay in the Production layout menu.
+  - `b4881ca`: the pointer-light test sets Reduced in the workspace, as
+    the user does; setting GPUI's flag before the shell opened no longer
+    holds, since Production applies the saved motion when it loads.
+  - `8e3a908`: `Shell::set_motion` redraws through the shell, as
+    `update_settings` does, instead of updating the Settings view that
+    calls it.
+  - `01bad37`: the Motion caption says the system setting is not read.
+- Tests (Windows 11):
+  - `cargo test -q -p openrecord-storage --lib workspace`: `8 passed`
+    (a version 1 file reads with full motion and is written back as
+    version 2; `"motion": "reduced"` round-trips; `"motion":"slow"` is
+    corrupt; a version 3 file is refused).
+  - `cargo test -q -p openrecord-application --lib ports::workspace`:
+    `5 passed` (the presets are valid, distinct and not preview only;
+    Default comes first).
+  - Production in a headless 1440 x 900 window
+    (`workspace::window_tests`): Reduced applies at once, is kept by a
+    later layout save, and a new Production view reading the store
+    applies it again; each preset shows its layout exactly and is
+    saved; the last one applied, Default, resets the layout.
+  - `components::toggle`, `components::motion`: with reduced motion the
+    switch knob asks for no frame and lands at its end; page entrances
+    and arriving rows ask for no frame. The segmented control's test
+    already covered it.
+  - `views::settings::appearance`: the Display section driven from the
+    keyboard against the real shell, in a 960 x 600 window: Right moves
+    Motion to Reduced and GPUI's flag follows; Enter on Focus on the
+    preview arranges Production; both reach the workspace store.
+  - `cargo test -q -p openrecord-ui --lib`: `388 passed`.
+  - `cargo test -q -p openrecord-ui --test pointer_light`: `1 passed`
+    (with Reduced kept in the workspace, the light draws nothing more).
+  - Gate on `01bad37` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1596 passed, 0 failed, 22 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok. The gate on `55be6b5` had failed on that test (1595
+    passed, 1 failed).
+- Platform coverage: Windows 11 headless tests. Not looked at on
+  screen. macOS and Linux not compiled or run.
+- Limitations:
+  - The system's reduced-motion setting is not read: GPUI 0.3.0 has no
+    reader on any platform, so motion is Full until the user picks
+    Reduced, whatever the system says.
+  - A new workspace format: a build without this change reads a
+    version 2 file as unreadable and starts from the defaults.
+  - Preview quality and UI scaling (the rest of 11.8) are not done.
+- Commit / PR: `a106ca0`, `f65e782`, `55be6b5`, `b4881ca`, `8e3a908`,
+  `01bad37` on `wf/ui-design-system`, not merged.
+
+### 2026-12-13 — Hotkeys page built from the binding tables
+
+- Task / milestone: `TASK.md` 11.7f (new): the Hotkeys category of
+  Settings lists the shortcuts this build binds.
+- Implementation (`575a3d0`, branch `wf/ui-design-system`):
+  - `views/production/hotkeys.rs`: `groups()` returns the shortcuts of
+    the Production tab (`actions.rs`), the scenes rail
+    (`scenes/keys.rs`) and the preview stage (`stage/keys.rs`), each
+    row with the labels of this system's keys (`Ctrl+Y` or
+    `Ctrl+Shift+Z` on Windows) and what they do; an action with no key
+    on this system (Duplicate on Windows) has no row.
+  - `views/settings/hotkeys.rs`: the page draws one panel per group, a
+    row per shortcut with its keys as key caps; screen readers read each
+    panel as a list and each row as "keys: action". The keys of text
+    fields, sliders and Settings follow as text, as before.
+  - The static Hotkeys text in `info_pages.rs` is gone. It named four
+    of the tab's six shortcuts (not Ctrl+Shift+F for preview only nor
+    Ctrl+Shift+R to record) and none of the rail's or the preview's.
+- Tests (Windows 11, at `575a3d0`):
+  - `cargo test -q -p openrecord-ui --lib hotkeys`: `8 passed`.
+    - `views::production::hotkeys` (3): the Production rows match the
+      six bindings one for one; every keystroke of the rail's nine
+      tables shows in a row and the rows match the tables that have
+      keys; every row reads as a short phrase.
+    - `stage::keys::the_hotkeys_page_has_a_row_for_each_binding`: the
+      stage's bindings are the eight arrows, Escape, undo and redo, and
+      the Preview rows show them.
+    - `views::settings::hotkeys` (4): the page draws its three panels
+      one under another, each within the 720 px page column, in a
+      headless 960 x 600 window; a row is read out with every key that
+      works; the Production group holds the preview-only and record
+      shortcuts; the fixed lines read as sentences.
+  - `--lib views::settings::info_pages`: `3 passed` (Hotkeys is no
+    longer an information page).
+  - `cargo test -q -p openrecord-ui --lib`: `383 passed`.
+  - Gate on `575a3d0` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1589 passed, 0 failed, 22 ignored, architecture
+    check passed (24 crates), cargo deny advisories, bans, licenses and
+    sources ok.
+- Platform coverage: Windows 11 headless tests. The macOS and Linux
+  rows come from the same tables but were not compiled or run there.
+  Not looked at on screen.
+- Limitations: the page shows no global hotkeys (there are none yet)
+  and nothing can be rebound. The text-field, slider and Settings lines
+  are still written by hand.
+- Commit / PR: `575a3d0` on `wf/ui-design-system`, not merged.
+### 2026-12-13 — Destinations read and written off the UI thread
+
+- Task / milestone: `TASK.md` 11.7e (the part left: writes through
+  `DestinationService` and off the UI thread).
+- Implementation (branch `wf/ui-design-system`):
+  - `2294560`: `DestinationService::edit` replaces a destination's
+    details and key like `update`, but keeps whether it is enabled as
+    stored when the edit is made, read and written under the service
+    lock.
+  - `6fdb23f`: `UiServices::destination_service`, one
+    `DestinationService` over the destinations and credentials ports.
+    The composition root builds it again once both ports are final,
+    after the audio-routing wrapper (`with_destination_service`), so its
+    writes reach the file Production lists and every caller shares its
+    lock. Production's channel switch calls `set_enabled` on the
+    background executor instead of saving the whole destination it read
+    earlier, so a rename saved since that read is kept.
+  - `0d93fe6`: the Settings Destinations page goes through the same
+    service on the background executor:
+    - the list is read when the page is first drawn, when it is shown
+      again and after each change; a render draws the list read last
+      and no longer reads the file, whose lock a write holds while it
+      syncs the disk;
+    - Save writes in the background and the form closes when the write
+      ends; Save and Enter do nothing meanwhile ("Saving…", disabled);
+      a result that comes back after the user left the form is said
+      above the list;
+    - Edit opens its form once the key check (a credential-store read,
+      which a keychain may turn into a prompt) has run;
+    - the switch and Remove act on the list at once and are put right
+      by the read that follows the write; a destination removed
+      meanwhile is not reported as a failure;
+    - the page's own copy of the write order (`store.rs`, 14 tests) is
+      removed: like it, the service stores a new destination's key
+      before the destination and deletes the key again if the
+      destination cannot be saved, deletes secrets before a removal, and
+      on a failed edit leaves the new key in place of the old one.
+- Tests (Windows 11, `cargo test`):
+  - `cargo test -q -p openrecord-application --lib
+    services::destinations`: `28 passed` (one new:
+    `edit_keeps_whether_the_destination_is_enabled_as_stored`).
+  - `cargo test -q -p openrecord-ui --lib tests_background`:
+    `5 passed`. A headless Settings window over ports that record each
+    call: no port is called while the switch, Edit, Save or Remove
+    handler runs, only once the background executor runs; Save pressed
+    twice before the first ends writes once; an edit keeps the switch
+    as stored; a failed save keeps the form open, clears the key field
+    and never quotes the key; a failure after the form closed is said
+    above the list; editing a destination whose platform left the
+    catalog fails with "Could not save this destination: the platform
+    is not in the catalog." and writes nothing (`af7dd72`). GPUI's
+    test dispatcher runs background tasks on the
+    test thread, so these tests show that handlers return before any
+    port call, not which thread a call runs on.
+  - `--lib a_switch_keeps_a_rename`: `1 passed` (Production's switch
+    keeps a rename saved after the tab read the list).
+  - `--lib services::`: `2 passed` (the service writes through the
+    ports set last).
+  - `--lib views::settings::destinations`: `48 passed` at `575a3d0`,
+    with `af7dd72`'s test; the form test now saves every platform,
+    protocol and server the form accepts through the service and
+    resolves them.
+  - Gate on `0d93fe6` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo
+    test --workspace` 1580 passed, 0 failed, 22 ignored (1587 before:
+    14 `store.rs` tests removed, 7 added), architecture check passed
+    (24 crates), cargo deny advisories, bans, licenses and sources ok.
+- Platform coverage: Windows 11 headless tests only. Not run against
+  the JSON file or the OS credential store, and not looked at on screen.
+- Limitations:
+  - Debug builds still read and write synchronously in their start
+    hooks (`OPENRECORD_UI_DEMO=destinations`), straight through the
+    ports: the service refuses the sample whose platform left the
+    catalog.
+  - The service refuses what it cannot stream to: a destination whose
+    platform left the catalog can no longer be edited and saved; it can
+    still be switched and removed, which do not check the platform
+    (`set_enabled`, `remove`). The debug test catalog
+    (`OPENRECORD_UI_DEMO=catalog`) lists made-up platforms the service
+    does not know, so adding one should fail the same way; not run.
+  - Identifiers follow the highest one in use, so removing the newest
+    destination and adding one reuses its number, now within a session
+    too (`store.rs` kept a high-water mark for the session). The
+    service deletes any secret left under the number first, and the page
+    tells late results apart by form number, not by identifier.
+  - No other part of the app streams yet; when one does, it must use
+    `UiServices::destination_service` rather than a second service, or
+    the lock is not shared.
+- Commit / PR: `2294560`, `6fdb23f`, `0d93fe6`, `af7dd72` on
+  `wf/ui-design-system`, not merged.
+
+### 2026-12-13 — Opt-in pointer light on the Production glass panels
+
+- Task / milestone: `TASK.md` 11.8d (new). Asked for in the owner's
+  glass brief ("pointer-reactive sheen"); it departs from the static
+  lights of `docs/design/visual-direction.md`, so it ships off and the
+  owner decides whether to keep it.
+- Implementation (branch `wf/ui-design-system`, `310500f`):
+  - Settings > Appearance gains a "Pointer light" switch, off by
+    default. `AppearancePreferences::pointer_sheen` is kept in
+    `preferences.json`, now format version 3; versions 1 and 2 read with
+    it off and are rewritten as version 3 on the next save.
+  - The light is on only with the switch on, glass rather than opaque
+    surfaces and GPUI's reduce-motion flag clear. Each glass panel of
+    the Production tab (scene list, sources, channels, chat,
+    performance, mixer, transport bar) then catches a light from where the pointer is: a linear gradient on
+    its rounded rectangle (GPUI has no radial gradient; a blurred shadow
+    would be clipped to a rectangle), under its content, brightest on
+    the side facing the pointer and gone by the middle of the panel. It
+    is strongest with the pointer on the panel's edge and gone 160 px
+    away or at the panel's centre, never stronger than the fixed sheen
+    and in its colour, so Ambient light scales both. The preview stage
+    never catches it.
+  - Cost: a tracker painted with the tab listens to pointer moves, so
+    nothing listens while Settings is shown. A view is drawn again only
+    for a move of 2 px or more, or the pointer leaving the window, with
+    one of its panels within 160 px of where the pointer was or is. The
+    scenes rail is drawn from its cache and the stage redraws whenever
+    the rail is notified; each rail panel therefore holds a small light
+    view of its own, whose notification draws the rail again as its
+    parent without notifying it.
+- Tests and actual results (Windows 11 Pro 10.0.26300):
+  - `cargo test -q -p openrecord-ui --test pointer_light`: `1 passed`.
+    Shell at 1440 x 900 in GPUI's test window, in-memory services, 20
+    pointer moves per path, renders counted by the render probe, each
+    path with the light off and on (hover changes draw the window
+    whatever the light, so the light's cost is the difference):
+
+    | Path | Production view | Scenes rail | Preview stage |
+    |---|---|---|---|
+    | Stage centre, 100 px | 20 → 20 | 0 → 0 | 20 → 20 |
+    | Channels, 100 px, then out of the window | 22 → 42 | 0 → 0 | 21 → 21 |
+    | Scene list, 100 px, then out of the window | 22 → 42 | 1 → 21 | 22 → 22 |
+    | 1 px in 20 moves, over the channels | 20 → 20 | 0 → 0 | 20 → 20 |
+
+    With reduced motion the light is off: every count is the same with
+    the switch off and on. Without reduced motion the stage and the
+    Production view are drawn on every test frame whatever the light:
+    the in-memory preview never starts and the stage animates meanwhile.
+  - `cargo test -q -p openrecord-ui --lib views::production::light`:
+    `3 passed` (a move
+    under 2 px does not redraw; only a move within reach of a panel
+    does, including from within reach to out of it and out of the
+    window; drawing with the light off, opaque surfaces or reduced
+    motion puts it out and lays no light);
+    `--lib components::pointer_sheen`: `2 passed` (strength 1 on the edge, 0.5 at 80 px outside, 0 at the
+    centre and at 160 px; the gradient runs from the pointer's side);
+    `--lib views::settings::appearance`: `2 passed` (the new switch
+    flips its own setting); `--lib theme::`: `19 passed` (the setting
+    survives the preferences round trip).
+  - `cargo test -q -p openrecord-storage --lib preferences`: `9 passed`
+    (a version 2 file reads with the light off and is rewritten as
+    version 3; a version 4 file is refused and left untouched).
+  - Gate on `310500f`: `cargo fmt --check`, `cargo clippy --workspace
+    --all-targets` (pedantic, `-D warnings`), `cargo test --workspace`:
+    `1587 passed, 0 failed, 22 ignored`; the architecture check (24
+    crates) and `cargo deny check`: passed.
+- Platforms verified / not verified: headless test windows on Windows 11
+  only. Nothing was looked at on screen: how the light looks over a real
+  backdrop, in both themes, is not verified. Linux and macOS not
+  verified.
+- Known limitations / blockers: the scenes rail is drawn again for each
+  move within reach of its panels; its render cost was not measured.
+  Open Record does not set GPUI's reduce-motion flag from the system
+  setting yet (only tests set it), so a system request to reduce motion
+  does not put the light out; the switch does. The Settings tab's panels
+  do not catch the light.
+- Commit / PR: `310500f` on `wf/ui-design-system`, not merged.
+
+### 2026-12-13 — Transport bar: icons, recording timer, Record shortcut, Tab stops
+
+- Task / milestone: `TASK.md` 11.6c (new). The parent 11.6 stays open:
+  the streaming, replay and screenshot timers wait for their pipelines.
+- Implementation (branch `wf/ui-design-system`):
+  - `fa68c8b`: Go Live and Record lead their label with an icon (Record
+    turns to a stop square while a recording runs); Replay and
+    Screenshot, not available yet, are icon buttons named by their
+    tooltip. While a recording runs, a chip beside Record shows the time
+    recorded (`M:SS`, then `H:MM:SS`) in tabular figures (`tnum`), with
+    the role timer. Ctrl+Shift+R (Cmd+Shift+R on macOS) starts or stops a
+    recording and does nothing while the control is disabled. Every
+    control of the bar is a Tab stop with the shared focus ring, a
+    pointer press keeps the focus where it is, and the disabled outputs
+    say why in a tooltip as well as in the status line. Drawing the bar
+    builds no text: static shortcut labels (`actions::Shortcut`), the
+    Record control kept by the view (`RecordState::shown`, worked out
+    when the status or the action in flight changes), the readout's
+    accessible name made with its figures. The button component gains
+    `icon_only_button` and `content_color`.
+  - `5a2605d`: a tooltip remembers where its control was laid out and
+    attaches its bubble to it, so the bubble opens above a control at
+    the bottom of the window. Before, it was pushed back over the
+    control: in a 1440 x 900 window the Replay tooltip spanned y 868 to
+    892 over a button spanning y 853 to 887.
+  - `dd567de`: a pointer press on Record, and the widest timer.
+- Tests and actual results (Windows 11 Pro 10.0.26300):
+  - `cargo test -q -p openrecord-ui --lib transport_tests`: `7 passed`
+    (headless window, a fake recorder that writes nothing: the shortcut
+    starts and stops a recording and the timer chip shows meanwhile; it
+    does nothing while recording is unavailable; Enter on the focused
+    Record starts one; Enter and Space on a disabled Record do nothing
+    and Tab moves on to the virtual camera; a press on Record starts one
+    and leaves the focus where it was; at 926 x 540 with 99:59:59
+    recorded the Layout button ends at x 913; the Replay tooltip opens
+    above Replay).
+  - `cargo test -q -p openrecord-ui --lib tooltip`: `3 passed` (with
+    room below, the bubble opens under its control).
+  - `cargo test -q -p openrecord-ui --lib actions`: `5 passed` (written
+    out labels match their keystrokes, no two shortcuts share one);
+    `--lib controls`: `19 passed` (the timer reads 0:00, 0:59, 1:00,
+    59:59, 1:00:00 and 99:59:59; only a running recording has one).
+  - `cargo test -q -p openrecord-ui --test transport_fit`: `1 passed`;
+    the Layout button ends at x 1170 in a 1200 px window (limit 1184),
+    1169 at 1199 px and 930 at 960 px (limit 944).
+  - Gate on `dd567de`: `cargo fmt --check`, `cargo clippy --workspace
+    --all-targets` (pedantic, `-D warnings`), `cargo test --workspace`:
+    `1580 passed, 0 failed, 22 ignored`; the architecture check (24
+    crates) and `cargo deny check`: passed.
+- Platforms verified / not verified: headless test windows on Windows 11
+  only. Nothing was looked at on screen. The widths are Segoe UI
+  measurements; Linux and macOS not verified.
+- Known limitations / blockers: at the smallest window with a recording
+  running, the status line keeps 25 px (an ellipsis); its sentence stays
+  in its accessible name. The Replay and Screenshot labels are now only
+  in their tooltips and accessible names.
+- Commit / PR: `fa68c8b`, `5a2605d`, `dd567de` on `wf/ui-design-system`,
+  not merged.
+
+### 2026-12-13 — Resizable Production workspace and its persistence (ADR-0041, proposed)
+
+- Task / milestone: `TASK.md` 11.5a to 11.5d (resizable splits, hidden
+  and folded panels, saved and reset layouts, in-window fullscreen
+  preview), 11.4d (mixer docked under the preview or on the right),
+  11.10c (layout persistence round trip). 11.5e (detachable windows)
+  is not started and 11.8c (the layout on the Display settings page)
+  stays open; the parent items 11.5 and 11.8 stay open.
+- Implementation (branch `wf/ui-design-system`):
+  - `5312074`: `ports::workspace::WorkspaceStore` (layout, at most 8
+    saved layouts, a `display` section kept for later), an in-memory
+    store, `JsonWorkspaceStore` writing `workspace.json` (format
+    `openrecord.workspace` version 1, atomic write; a corrupt file or one
+    of another version gives the defaults and is left unchanged until the
+    next save), wired in `apps/desktop`; `UiServices::workspace`.
+  - `89b5b29`: the splitter component, the pure layout model
+    (`views/production/workspace/model.rs`), the layout buttons and the
+    Layout menu, preview only (Ctrl+Shift+F, Cmd on macOS; Esc leaves
+    it), the mixer dock button, saves 400 ms after the last change on the
+    background executor; the scenes rail, the stage (through a host view,
+    `stage/` unchanged) and the layout buttons embedded as cached views.
+- Tests and actual results (Windows 11 Pro 10.0.26300):
+  - `cargo test -q -p openrecord-storage --lib workspace`: `7 passed`.
+  - `cargo test -q -p openrecord-application --lib workspace`:
+    `4 passed`.
+  - `cargo test -q -p openrecord-ui --lib workspace`: `22 passed` (the
+    layout model at every width from 960 to 3840 px for every panel
+    combination and both docks, the Layout menu, the saves, and eight
+    headless window tests: a 2 s splitter drag moves the rail 20 px and
+    is saved once, 400 ms after it; keyboard resizing of the three
+    splitters; preview only (Ctrl+Shift+F) gives the stage at least 90 %
+    of the tab and Esc restores the same bounds; the mixer docked right
+    sits right of the stage; the Layout menu saves and resets by
+    keyboard; the left rail button and the menu's rail entries hide and
+    show the rails; a narrow window leaves the rails to the menu; the
+    smallest window keeps the menu button inside and a 480 px stage).
+  - `cargo test -q -p openrecord-ui --lib`: `364 passed`.
+  - `cargo test -q -p openrecord-ui --test transport_fit -- --nocapture`:
+    in the shell the Layout button ends at x = 1170 in a 1200 px window
+    (all four layout buttons), 1169 at 1199 px and 930 at 960 px (preview
+    only and the menu); `1 passed`.
+  - `cargo test -q -p openrecord-ui --test production_gates -- --nocapture`:
+    `chat drawer: ProductionView 2, PreviewStage 1`, `1 passed`: the
+    resource sampler and the stage's show gate keep running while
+    Production is shown, through a change of the Production view alone
+    (the chat drawer) and through shell changes, past the gate's 500 ms
+    on the real clock; once Settings is shown the preview is stopped once
+    and the sampler takes at most 2 more samples. Without the Production
+    view passing shell changes on to the stage the test failed ("the
+    stage stopped the preview while it was shown"), which is why that
+    notify exists.
+  - `cargo test -q -p openrecord-ui --test headless_smoke -- --nocapture`:
+    `one frame: Shell 1, ProductionView 1, ScenesRail 1, PreviewStage 1,
+    SettingsView 0, RecoveryView 1`, then on the second shell change
+    `ScenesRail 0`; `1 passed`.
+  - Gate (fmt, clippy pedantic with `-D warnings`, `cargo test
+    --workspace`, architecture check, cargo deny) on the tree committed
+    as `e583ecc`: `tests: 1567 passed, 0 failed, 22 ignored; exit: 0`,
+    `architecture check passed: 24 workspace crates respect ADR-0002
+    and ADR-0004`, `advisories ok, bans ok, licenses ok, sources ok`;
+    `cargo run -q -p xtask -- treemap --check`: up to date. Earlier runs
+    this session failed on timing tests outside this work while other
+    builds held the machine at 85 to 96 % CPU:
+    `two_busy_threads_raise_process_cpu`
+    (`crates/platform/tests/cpu_load.rs`) once, and three
+    `recording_audio` tests and `a_waiting_worker_wakes_for_a_packet_and_for_the_close`
+    once; each passed when run alone (`cargo test -q -p
+    openrecord-application --lib`: `253 passed`) and in the next gate run.
+- Platforms verified / not verified: headless GPUI test windows on
+  Windows 11 only. Not checked in a real window (the look of the
+  splitters, the menu and preview only), on Linux or macOS, or with a
+  screen reader.
+- Benchmark evidence: `docs/benchmarks.md`, "The Production workspace
+  with cached views (ADR-0041)", from
+  `cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`:
+  one preview frame renders the scenes rail 0 times (1 before); the
+  Production view's render allocates 153 times, 42701 bytes (145 and
+  39789 before), the shell's 59, 24476 bytes (unchanged); a change of
+  the shell, whole window, 648 allocations, 121490 bytes (695 and
+  134921 before); one preview frame and the 100 ms after it, whole
+  window, 730 allocations, 126246 bytes; a 2 s splitter drag (120
+  moves) renders each Production view 0.2 times per move and saves
+  the workspace once.
+- Known limitations / blockers: saved layouts cannot be renamed or
+  deleted yet; the first shell change after the window settles still
+  renders the scenes rail once (cause not established);
+  detachable windows not started; ADR-0041 awaits the owner.
+- Commit / PR: `5312074`, `89b5b29`, `e583ecc` (tests), `5be3a8a` and
+  the docs commit that follows it; no PR.
+
+### 2026-12-13 — Glass design tokens v2, redesigned controls, tooltips and computed contrast
+
+- Task / milestone: `TASK.md` 11.3d (tokens v2 and the redesigned violet
+  and graphite glass controls), 11.3b.3 (tooltips), 11.3b.4 (keyboard
+  tab bar and segmented control), 11.3b.5 (contrast computed over
+  sampled backdrops), 11.10b (keyboard operation of the redesigned
+  controls, headless). 11.3b.2 stays open: the slider draws the shared
+  focus ring now, the text field still changes its border colour.
+- Implementation (branch `wf/ui-design-system`):
+  - `9be493d`: `ui_render_cost` measures the Appearance page, a slider
+    key step, a 20-step slider drag and animation frames after springs
+    settle and with reduced motion; numbers before the redesign in
+    `docs/benchmarks.md`.
+  - `7792f2a`: tokens v2 (type scale and line boxes on a 4 px grid,
+    control heights, icon sizes, elevation, glow levels, motion
+    durations and critically damped springs, with compile-time checks);
+    the palette changes found by the contrast sweep: minimum text panel
+    density 45 % to 80 %, `control_border` for control outlines, muted
+    text, error text, accent text (Light) and the focus ring.
+  - `3c37578`: slider (outlined rail, specular pearl thumb with glow,
+    value bubble while dragging, focus ring, static spring names and
+    readouts) and switch (44 x 24 px, 18 px specular knob, snap
+    spring).
+  - `906edeb`: segmented control with its own focus and keys and a
+    sliding glass thumb painted from the laid-out options; the Settings
+    `choice_group` wrapper removed.
+  - `3556103`: Primary, Secondary, Quiet and Danger buttons and the icon
+    button; disabled buttons swallow presses and Enter; Danger confirms
+    removals, Quiet is Cancel, the scene rail's More is an icon button.
+  - `71b8f6f`: keyboard-operable tab bar.
+  - `9da6463`: tooltip component, on the scene rail's More button.
+  - `b9545af`: hover and pressed states that change the fill only, to
+    save shadow lists on every render.
+  - `e39e569`: Tab and Shift+Tab leave the tab bar (it trapped the
+    keyboard: the views that move the focus with Tab are below the
+    title bar); disabled buttons no longer stop pointer presses in the
+    capture phase, which kept them from the menus' "pressed outside"
+    handlers; keyboard tests for the switch and the icon button.
+- Tests and actual results (Windows 11 Pro 10.0.26300, AMD Ryzen 7
+  7800X3D, debug build):
+  - Gate (`cargo fmt --all -- --check`, `cargo clippy --workspace
+    --all-targets -- -D warnings`, `cargo test --workspace`, `cargo run
+    -q -p xtask -- check-architecture`, `cargo deny check`) on the tree
+    of each commit, except `71b8f6f`, `9da6463` and `b9545af`: those
+    three were gated once together, on the tree of `b9545af`, then
+    committed one after the other. The last gate, on `e39e569`'s tree:
+    `tests: 1527 passed, 0 failed, 22 ignored`, every step exit 0;
+    `cargo run -q -p xtask -- treemap --check`: up to date.
+  - `cargo test -p openrecord-ui --lib -- theme::tests::contrast_sweep
+    --nocapture`: lowest ratios over 517 backdrops, Dark on `panel`:
+    text 7.18, muted 4.84, accent 5.57, error 5.35, control outline
+    3.28, focus ring 4.19 (all over a white backdrop); Light on `well`:
+    9.96, 5.07, 4.89, 5.46, 3.45, 3.87 (over black).
+  - Headless GPUI tests (`crates/ui/src/components`, test window
+    480 x 320): slider thumb travel = band width - 18 px; switch knob
+    3 px inside the track at both ends; the band, the switch, buttons,
+    segmented options, icon buttons and tabs at their token heights and
+    at least 24 x 24 px; ArrowRight on the segmented control reports
+    once, Home and End jump to the ends; tab bar Right then Enter opens
+    the next tab, Tab and Shift+Tab leave it (that test fails without
+    the fix, checked once); Enter and Space click an enabled button
+    once each, a focused disabled one ignores them (that test fails with
+    the guard removed, checked once); Enter and Space flip a focused
+    switch; Enter clicks a focused icon button; tooltip shown on keyboard focus
+    and after the 500 ms hover delay, hidden by Escape; springs ask for
+    no frame once settled and none with reduced motion.
+  - `grep -c "format!"` over `slider.rs`, `toggle.rs`, `segmented.rs`,
+    `tab_bar.rs`, `tooltip.rs` and `button.rs`: 0 in each.
+  - `cargo test -p openrecord-tests --test ui_render_cost --
+    --nocapture` at `e39e569`: Appearance page 308 allocations per
+    `SettingsView` render (348 before); slider key step 9954
+    allocations in the whole window (10356 before), 16 frame callbacks;
+    0 frame callbacks in the second after the springs settle and 0 with
+    reduced motion; 2 renders per drag step of `Shell`, `SettingsView`
+    and `RecoveryView`, none of the Production views. `ProductionView`
+    rose from 139 to 145 allocations per render and the whole frame
+    from 661 to 695 (hover and pressed styles, disabled-button key
+    guards, the tooltip). Full table and reasons in `docs/benchmarks.md`.
+- Platforms verified: Windows 11, headless only. Not verified: a real
+  window (no capture of the new controls was taken), Linux and macOS,
+  other scales, screen readers.
+- Benchmark evidence: `docs/benchmarks.md`, "After the redesigned
+  controls".
+- Known limitations / blockers:
+  - Faint text keeps 3.26:1 (Dark) and 2.88:1 (Light) at worst over busy
+    backdrops; text on the bare window (title bar, page titles) is not
+    in the sweep.
+  - The Production views render with every preview frame, so the
+    controls' per-render cost is paid per frame; a tab click draws one
+    extra frame because the tab bar takes the focus on mouse down.
+  - The text field still shows focus by its border colour (11.3b.2).
+  - `RecoveryView`, a sibling of the Settings page, renders with every
+    slider drag step because the shell renders it as an uncached child
+    view; only `SettingsView` and its ancestors should.
+  - The tab bar's 40 px height is a constant of its own, not a token.
+- Commit / PR: see the implementation list; not pushed.
+
+### 2026-12-13 — Interface icons and one focus ring
+
+- Task / milestone: `TASK.md` 11.3b.1; 11.3b.2 added for the slider and
+  the text field.
+- Implementation (branch `wf/ui-design-system`):
+  - `b2cc8e4`: 22 icons drawn by hand on the existing 16-unit grid
+    (record, stop, live, replay, screenshot, mic, mic-off, speaker,
+    speaker-off, settings, plus, close, check, warning, info, fullscreen,
+    exit-fullscreen, sidebar-left, sidebar-right, mixer, grip, layout),
+    28 with the six before; `IconName`, the asset table and the icons
+    README extended. Nothing downloaded.
+  - The commit adding this entry: `tokens::focus` (ring width 2 px,
+    offset 1 px); `components::focus_ring` drawn from it; the private
+    copy in `views/settings/page.rs` and its constants removed, the
+    Settings pages, rail and page scroller using the shared ring and
+    `RING_ROOM`.
+- Tests and actual results (Windows 11, debug build):
+  - `cargo test -p openrecord-ui --lib assets`: 8 passed, including
+    `icons_are_small_and_name_nothing_outside_themselves` (at most
+    1 KiB, the SVG namespace the only address, no `url(`, style sheet
+    or import) and `every_icon_parses_and_draws_something` (GPUI's
+    `SvgRenderer` parses each file and covers at least one pixel; it
+    failed as expected when `plus.svg` was given an invalid path, which
+    was then restored). The largest icon is `eye-off.svg`, 343 bytes;
+    the largest new one `settings.svg`, 333 bytes.
+  - `cargo test -p openrecord-ui --lib focus_ring`: 3 passed.
+    `focus_ring_stands_out_on_panels_and_wells` checks 108 cases (two
+    themes, glass and opaque, window opacity 0, 50 and 100 %, three
+    opaque bases, three surfaces). Lowest ratios, printed by a
+    temporary line removed before the commit: Dark Glass 5.05:1 on a
+    panel, 6.02:1 on a well on a panel, 5.79:1 on a well; Light Glass
+    5.07:1, 4.41:1 and 4.00:1.
+  - The icons were rendered by GPUI's `SvgRenderer` into a PNG by a
+    temporary test (not committed) and looked at: each reads at 48 px.
+- Platforms verified: Windows 11, headless only. Not verified: the icons
+  and the ring in a real window, at 16 px, on any platform.
+- Known limitations / blockers: the slider and the text field still
+  show focus by their border colour (11.3b.2). No view uses the new
+  icons yet.
+- Commit / PR: see the implementation list; not pushed.
+
+### 2026-12-13 — Headless UI tests and the UI rendering baseline (ADR-0040, proposed)
+
+- Task / milestone: `TASK.md` 11.10a (headless render-cost harness with
+  recorded baseline numbers); ADR-0040.
+- Implementation (branch `wf/ui-design-system`):
+  - `28b6741`: GPUI's test platform (`test-support`) as a dev-dependency
+    of `openrecord-ui` and `openrecord-tests`; the `render-probe`
+    feature (off by default) counting the renders of `Shell`,
+    `ProductionView`, `ScenesRail`, `PreviewStage`, `SettingsView` and
+    `RecoveryView` and the allocations of each render; the headless
+    smoke test; ADR-0040.
+  - The commit adding this entry: `tests/tests/ui_render_cost.rs`, a
+    counting global allocator, a fake program preview and five
+    scenarios driven through simulated clicks, pointer moves and keys,
+    with the table recorded in `docs/benchmarks.md` ("UI rendering").
+- Tests and actual results (Windows 11 Pro 10.0.26300, AMD Ryzen 7
+  7800X3D, debug build):
+  - `cargo test -p openrecord-ui --test headless_smoke -- --nocapture`:
+    `opening: Shell 2, ProductionView 2, ScenesRail 2, PreviewStage 2,
+    SettingsView 0, RecoveryView 2`; `until settled: Shell 8,
+    ProductionView 8, ScenesRail 8, PreviewStage 8, SettingsView 0,
+    RecoveryView 8` (this line was added to the test after the first
+    commit); `2 s idle: Shell 0, ...` (all 0);
+    `one frame: Shell 1, ProductionView 1, ScenesRail 1, PreviewStage 1,
+    SettingsView 0, RecoveryView 1`; `test result: ok. 1 passed`.
+  - `cargo test -p openrecord-tests --test ui_render_cost --
+    --nocapture`, run twice: the same render counts and allocations
+    both times (2 s idle: 0 renders; one preview frame: 1 render of each
+    view on screen; 100 pointer moves: 3; Production to Settings: 16
+    shell renders; one slider step: 10; `Shell` 57 allocations and
+    24,316 bytes per render, `ProductionView` 139 and 38,613; 661
+    allocations and 130,369 bytes per whole frame); frame time median
+    2.918 / 2.516 ms, p95 4.061 / 3.004 ms. Full table in
+    `docs/benchmarks.md`.
+  - `cargo clippy -p openrecord-desktop -- -D warnings` (the app build,
+    probe and test support off): exit 0, at `28b6741` and again at
+    `c59cfe9`. `cargo tree -p openrecord-desktop -e normal,build -f
+    "{p} {f}"` lists `openrecord-ui` with no feature and `gpui v0.3.0
+    default,font-kit,wayland,windows-manifest,x11`: neither
+    `render-probe` nor `test-support` reaches the app.
+  - `cargo deny check`: advisories, bans, licenses and sources ok.
+- Platforms verified: Windows 11 only. Not verified: Linux and macOS
+  (the test platform and the title-bar click positions of
+  `ui_render_cost`, which assume the Windows window buttons elsewhere
+  than on Windows, have not run there).
+- Benchmark evidence: `docs/benchmarks.md`, "UI rendering (ADR-0040)".
+- Known limitations / blockers:
+  - The shell renders twice, not once, when its window opens: the first
+    frame of the Production subtree asks for a second one. The cause
+    was narrowed to that subtree (a plain root view renders once;
+    `ProductionView` as root renders twice) but not found.
+  - Test windows draw at every update that changed them, so render
+    counts are upper bounds of a real window's; frame times exclude
+    text shaping, rasterisation and the GPU.
+- Commit / PR: see the implementation list; not pushed.
+
 ### 2026-12-13 — Recovery at startup and the recovery report (ADR-0031, proposed)
 
 - Task / milestone: `TASK.md` 8.6d, desktop startup wiring and the

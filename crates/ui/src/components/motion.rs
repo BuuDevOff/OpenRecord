@@ -11,12 +11,12 @@ use gpui::{
     div, ease_out_quint, prelude::*, Animation, AnimationExt, App, ElementId, Styled, Window,
 };
 
-use crate::tokens::px;
+use crate::tokens::{self, px};
 
 /// Content taking the place of other content: a tab, a settings page.
-pub const ENTER: Duration = Duration::from_millis(220);
+pub const ENTER: Duration = tokens::motion::ENTER;
 /// A small piece of the interface arriving: a new row, an indicator.
-pub const ARRIVE: Duration = Duration::from_millis(180);
+pub const ARRIVE: Duration = tokens::motion::ARRIVE;
 /// How far entering content rises into place, in logical pixels.
 const RISE: f32 = 6.0;
 /// How far an arriving row slides in from the left.
@@ -151,7 +151,33 @@ pub fn arrivals(
 
 #[cfg(test)]
 mod tests {
+    use super::super::headless;
     use super::*;
+
+    #[test]
+    fn with_reduced_motion_entrances_ask_for_no_frame() {
+        let (mut cx, host) = headless::open(0_usize, |key, _, _| {
+            div()
+                .child(enter(div().size(px(40.0)), ("page", *key)))
+                .child(arrive(div().size(px(40.0)), ("row", *key)))
+                .into_any_element()
+        });
+        let next = |cx: &mut gpui::VisualTestContext| {
+            host.update(cx, |host, cx| {
+                host.state += 1;
+                cx.notify();
+            });
+        };
+        headless::frames(&mut cx, 60);
+        next(&mut cx);
+        assert!(headless::frames(&mut cx, 60) > 0, "a new key plays them");
+        assert_eq!(headless::frames(&mut cx, 60), 0, "once");
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        headless::frames(&mut cx, 1);
+        next(&mut cx);
+        assert_eq!(headless::frames(&mut cx, 60), 0, "reduced: drawn in place");
+    }
 
     fn set(keys: &[u64]) -> HashSet<u64> {
         keys.iter().copied().collect()

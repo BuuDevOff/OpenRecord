@@ -18,24 +18,11 @@ struct InfoPage {
     later: &'static [&'static str],
 }
 
-/// The editing keys of text fields, as `components/text_input/keys.rs`
-/// maps them on Windows and Linux.
-const TEXT_KEYS: &str = "Text fields: Ctrl+arrows move by word; Ctrl+A, C, X and V select, copy, \
-     cut and paste; Enter confirms, Escape cancels.";
-/// The same on macOS.
-const TEXT_KEYS_MAC: &str = "Text fields: Option+arrows move by word; Command+A, C, X and V \
-     select, copy, cut and paste; Return confirms, Escape cancels.";
-/// The slider keys, as `components/slider.rs` maps them.
-const SLIDER_KEYS: &str =
-    "Sliders: arrows move by 1 %, Page Up and Page Down by 10 %, Home and End to the ends.";
-/// The keys of the Settings tab.
-const SETTINGS_KEYS: &str =
-    "Settings: Up and Down change page in the list; Tab and Shift+Tab move between controls.";
-
 /// The page of `category`, if it is one of the informational pages.
 fn info(category: SettingsCategory) -> Option<InfoPage> {
     let page = match category {
         SettingsCategory::Accounts
+        | SettingsCategory::Hotkeys
         | SettingsCategory::Destinations
         | SettingsCategory::Appearance
         | SettingsCategory::Updates => return None,
@@ -65,28 +52,6 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
         SettingsCategory::Audio => InfoPage {
             now: &["No audio capture or mixing yet."],
             later: &["Devices, tracks, routing and monitoring."],
-        },
-        SettingsCategory::Hotkeys => InfoPage {
-            now: if cfg!(target_os = "macos") {
-                &[
-                    "Production: Command+Shift+C chat, Command+Shift+P performance, \
-                     Command+Shift+M mixer; Escape closes a panel.",
-                    TEXT_KEYS_MAC,
-                    "Stream keys are never copied or cut.",
-                    SLIDER_KEYS,
-                    SETTINGS_KEYS,
-                ]
-            } else {
-                &[
-                    "Production: Ctrl+Shift+C chat, Ctrl+Shift+P performance, Ctrl+Shift+M \
-                     mixer; Escape closes a panel.",
-                    TEXT_KEYS,
-                    "Stream keys are never copied or cut.",
-                    SLIDER_KEYS,
-                    SETTINGS_KEYS,
-                ]
-            },
-            later: &["Global hotkeys and custom shortcuts."],
         },
         SettingsCategory::Advanced => InfoPage {
             now: &[
@@ -153,6 +118,7 @@ mod tests {
             let has_own_view = matches!(
                 category,
                 SettingsCategory::Accounts
+                    | SettingsCategory::Hotkeys
                     | SettingsCategory::Destinations
                     | SettingsCategory::Appearance
                     | SettingsCategory::Updates

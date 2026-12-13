@@ -88,6 +88,28 @@ const ICONS: &[IconAsset] = &[
     icon!(IconName::LockOpen, "lock-open.svg"),
     icon!(IconName::Chevron, "chevron.svg"),
     icon!(IconName::More, "more.svg"),
+    icon!(IconName::Record, "record.svg"),
+    icon!(IconName::Stop, "stop.svg"),
+    icon!(IconName::Live, "live.svg"),
+    icon!(IconName::Replay, "replay.svg"),
+    icon!(IconName::Screenshot, "screenshot.svg"),
+    icon!(IconName::Mic, "mic.svg"),
+    icon!(IconName::MicOff, "mic-off.svg"),
+    icon!(IconName::Speaker, "speaker.svg"),
+    icon!(IconName::SpeakerOff, "speaker-off.svg"),
+    icon!(IconName::Settings, "settings.svg"),
+    icon!(IconName::Plus, "plus.svg"),
+    icon!(IconName::Close, "close.svg"),
+    icon!(IconName::Check, "check.svg"),
+    icon!(IconName::Warning, "warning.svg"),
+    icon!(IconName::Info, "info.svg"),
+    icon!(IconName::Fullscreen, "fullscreen.svg"),
+    icon!(IconName::ExitFullscreen, "exit-fullscreen.svg"),
+    icon!(IconName::SidebarLeft, "sidebar-left.svg"),
+    icon!(IconName::SidebarRight, "sidebar-right.svg"),
+    icon!(IconName::Mixer, "mixer.svg"),
+    icon!(IconName::Grip, "grip.svg"),
+    icon!(IconName::Layout, "layout.svg"),
 ];
 
 /// Asset path of the icon `name`, which the `svg()` element loads.
@@ -168,6 +190,41 @@ mod tests {
         for icon in ICONS {
             let text = std::str::from_utf8(icon.bytes).expect("utf-8 svg");
             assert!(text.contains(r#"viewBox="0 0 16 16""#), "{}", icon.path);
+        }
+    }
+
+    #[test]
+    fn icons_are_small_and_name_nothing_outside_themselves() {
+        for icon in ICONS {
+            assert!(icon.bytes.len() <= 1024, "{} is over 1 KiB", icon.path);
+            let text = std::str::from_utf8(icon.bytes).expect("utf-8 svg");
+            // The only address is the SVG namespace; no `url(...)` paint,
+            // no other file, no style sheet.
+            assert!(
+                text.starts_with(r#"<svg xmlns="http://www.w3.org/2000/svg""#),
+                "{}",
+                icon.path
+            );
+            assert_eq!(text.matches("://").count(), 1, "{}", icon.path);
+            assert!(!text.contains("url("), "{}", icon.path);
+            assert!(!text.contains("<style"), "{}", icon.path);
+            assert!(!text.contains("@import"), "{}", icon.path);
+        }
+    }
+
+    #[test]
+    fn every_icon_parses_and_draws_something() {
+        // GPUI's own renderer, which draws the icons in the app.
+        let renderer = gpui::SvgRenderer::new(std::sync::Arc::new(Assets));
+        for icon in ICONS {
+            let image = renderer
+                .render_single_frame(icon.bytes, 1.0)
+                .unwrap_or_else(|error| panic!("{}: {error}", icon.path));
+            let pixels = image.as_bytes(0).expect("one frame");
+            // BGRA: every fourth byte is coverage.
+            let (bgra, _) = pixels.as_chunks::<4>();
+            let covered = bgra.iter().filter(|[_, _, _, alpha]| *alpha > 0).count();
+            assert!(covered > 0, "{} draws nothing", icon.path);
         }
     }
 

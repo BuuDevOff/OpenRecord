@@ -1,12 +1,15 @@
-//! Glass panels, the light they catch, and section headers.
+//! Glass panels, the light they catch, the shadows and glow of what sits
+//! on them, and section headers.
 
 use gpui::{
     div, linear_color_stop, linear_gradient, prelude::*, BoxShadow, Div, FontWeight, Hsla,
     SharedString,
 };
 
-use crate::theme::Palette;
-use crate::tokens::{px, radius, spacing};
+use crate::theme::{Palette, Shared};
+use crate::tokens::{
+    font_size, line_height, px, radius, spacing, with_alpha, Elevation, BLACK, WHITE,
+};
 
 /// Angle of the sheen across glass, in degrees: light falling from the
 /// upper left.
@@ -38,6 +41,42 @@ pub fn rim(color: Hsla) -> BoxShadow {
     BoxShadow::new(px(0.0), px(1.0), color).inset()
 }
 
+/// The drop shadow of a surface at `elevation` (`tokens::elevation`).
+pub fn lift(elevation: Elevation) -> BoxShadow {
+    BoxShadow::new(px(0.0), px(elevation.y), with_alpha(BLACK, elevation.alpha))
+        .blur_radius(px(elevation.blur))
+}
+
+/// The violet halo of a control at glow `level` (`tokens::glow`), a
+/// fraction of the glow the user set.
+pub fn halo(shared: &Shared, level: f32) -> BoxShadow {
+    let color = Hsla {
+        a: shared.glow.a * level,
+        ..shared.glow
+    };
+    BoxShadow::new(px(0.0), px(0.0), color).blur_radius(shared.glow_radius * level)
+}
+
+/// The specular highlight a round knob `diameter` px wide catches near
+/// its top: a soft white ellipse fading downwards. Add it as a child of
+/// the knob, which must be `relative()` or `absolute()` and have a 1 px
+/// border.
+pub fn specular(diameter: f32) -> Div {
+    let inner = diameter - 2.0;
+    div()
+        .absolute()
+        .top(px(inner * 0.08))
+        .left(px(inner * 0.2))
+        .w(px(inner * 0.6))
+        .h(px(inner * 0.36))
+        .rounded_full()
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(with_alpha(WHITE, 0.95), 0.0),
+            linear_color_stop(with_alpha(WHITE, 0.0), 1.0),
+        ))
+}
+
 /// A diagonal sheen laid over the whole of a glass surface with corner
 /// radius `outer_radius` and a 1 px border. It sits behind the surface's
 /// content and takes no input.
@@ -65,7 +104,8 @@ pub fn section_header(
 ) -> Div {
     let row = div().flex().items_center().justify_between().child(
         div()
-            .text_size(px(12.0))
+            .text_size(px(font_size::LABEL))
+            .line_height(px(line_height::LABEL))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(palette.text_muted)
             .child(title.into()),
@@ -73,7 +113,8 @@ pub fn section_header(
     match meta {
         Some(meta) => row.child(
             div()
-                .text_size(px(11.0))
+                .text_size(px(font_size::CAPTION))
+                .line_height(px(line_height::CAPTION))
                 .text_color(palette.text_faint)
                 .child(meta),
         ),

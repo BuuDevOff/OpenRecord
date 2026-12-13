@@ -1,4 +1,4 @@
-//! Production tab: the live workspace (TASK.md 11.4 to 11.6).
+//! Production tab: the live workspace (TASK.md 11.4 to 11.6, ADR-0041).
 //!
 //! [`ProductionView`] is its own GPUI entity so that it can hold its own
 //! state (open drawers, sampled figures, the channel list) without
@@ -18,7 +18,9 @@ mod controls;
 #[cfg(debug_assertions)]
 mod demo;
 mod drawers;
+pub(super) mod hotkeys;
 mod layout;
+mod light;
 mod mixer;
 mod readout;
 mod record;
@@ -27,27 +29,37 @@ mod scenes;
 mod stage;
 mod surfaces;
 mod transport;
+#[cfg(test)]
+mod transport_tests;
+mod workspace;
 
 use std::fmt;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Render,
-    SharedString, Subscription, Task, Window,
+    div, prelude::*, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Pixels,
+    Point, Render, SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::resources::ResourceSnapshot;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
+use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
 
-use self::actions::{CloseDrawer, ToggleChat, ToggleMixer, TogglePerformance, KEY_CONTEXT};
+use self::actions::{
+    CloseDrawer, ToggleChat, ToggleMixer, TogglePerformance, TogglePreviewOnly, ToggleRecord,
+    KEY_CONTEXT,
+};
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
+use self::light::PointerLight;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
 use self::scenes::ScenesRail;
 use self::stage::PreviewStage;
 use self::surfaces::{Drawer, Surfaces};
+use self::transport::TransportFocus;
+use self::workspace::{StageHost, Workspace};
 use super::shell::Shell;
 use crate::services::UiServices;
 use crate::theme::Appearance;
@@ -115,6 +127,9 @@ pub struct ProductionView {
     scenes: Entity<ScenesRail>,
     /// The preview stage in the centre.
     stage: Entity<PreviewStage>,
+    /// The layout of the tab: splits, folded panels, the mixer's dock,
+    /// preview only and saved layouts (ADR-0041).
+    workspace: Workspace,
     channels: ChannelList,
     readout: ResourceReadout,
     gate: SamplerGate,
@@ -125,9 +140,16 @@ pub struct ProductionView {
     record: RecordState,
     /// The transport control under the pointer.
     hint: Option<Hint>,
+    /// The transport bar's Tab stops.
+    transport: TransportFocus,
+    /// The pointer light on the glass panels, when it is on.
+    light: PointerLight,
     /// Whether the window-dependent observers are installed.
     window_wired: bool,
     subscriptions: Vec<Subscription>,
+    /// Tab stops outside the view (the shell's tab bar): when Tab moves
+    /// the focus to one, the view leaves it there.
+    outside_stops: Vec<FocusHandle>,
     /// Debug builds: seed the demo channels with the first reload.
     #[cfg(debug_assertions)]
     seed_demo_channels: bool,
@@ -137,6 +159,7 @@ impl fmt::Debug for ProductionView {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ProductionView")
             .field("surfaces", &self.surfaces)
+            .field("layout", &self.workspace.layout())
             .field("channels", &self.channels)
             .field("gate", &self.gate)
             .field("hint", &self.hint)
@@ -151,15 +174,32 @@ impl ProductionView {
     /// observers are installed by the first render.
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         actions::bind_keys(cx);
-        let appearance =
-            cx.observe_global::<Appearance>(|view: &mut Self, cx| view.request_redraw(cx));
+        // The scenes rail and the layout buttons read the appearance
+        // without observing it, and are drawn from their cache unless they
+        // are notified.
+        let appearance = cx.observe_global::<Appearance>(|view: &mut Self, cx| {
+            view.scenes.update(cx, |_, cx| cx.notify());
+            view.redraw_workspace(cx);
+        });
         let scenes = cx.new(ScenesRail::new);
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
+        let stage_host = cx.new(|_| StageHost::new(stage.clone()));
+        let workspace = Workspace::new(stage_host, cx);
+        // A change that has not been saved yet is saved as the view goes
+        // away and as the application quits.
+        cx.on_release(|view, cx| view.save_workspace_now(cx))
+            .detach();
+        cx.on_app_quit(|view, cx| {
+            view.save_workspace_now(cx);
+            async {}
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             surfaces: Surfaces::default(),
             scenes,
             stage,
+            workspace,
             channels: ChannelList::default(),
             readout: ResourceReadout::default(),
             gate: SamplerGate::default(),
@@ -167,8 +207,11 @@ impl ProductionView {
             camera: CameraState::default(),
             record: RecordState::default(),
             hint: None,
+            transport: TransportFocus::new(cx),
+            light: PointerLight::default(),
             window_wired: false,
             subscriptions: vec![appearance],
+            outside_stops: Vec::new(),
             #[cfg(debug_assertions)]
             seed_demo_channels: false,
         }
@@ -184,7 +227,8 @@ impl ProductionView {
             self.surfaces.toggle(drawer);
         }
         if flags.mixer_collapsed {
-            self.surfaces.toggle_mixer();
+            // For screenshots only: not saved.
+            self.workspace.state.layout.collapsed.mixer = true;
         }
         self
     }
@@ -202,6 +246,15 @@ impl ProductionView {
         cx.notify();
     }
 
+    /// The pointer moved to `at`, or left the window (`None`), while the
+    /// pointer light is on.
+    fn follow_pointer(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<'_, Self>) {
+        self.scenes.update(cx, |rail, cx| rail.catch_light(at, cx));
+        if self.light.follow(at) {
+            self.request_redraw(cx);
+        }
+    }
+
     /// Install the observers that need the window: the shell, whose every
     /// change may hide or show this tab, and the window's visibility.
     fn wire_window(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -212,9 +265,13 @@ impl ProductionView {
         // A shell change (a tab switch, a setting) redraws this view next
         // frame if it is shown; if no render follows, it is hidden. In any
         // other window only the view's own requests feed the gate.
+        // The stage is drawn from its cache unless it is notified, so it
+        // hears of the change too: its own shell observer only feeds its
+        // gate, which then expects a frame.
         if let Some(Some(shell)) = window.root::<Shell>() {
-            let shell = cx.observe_in(&shell, window, |view, _, _, _| {
+            let shell = cx.observe_in(&shell, window, |view, _, _, cx| {
                 view.gate.redraw_requested();
+                view.stage.update(cx, |_, cx| cx.notify());
             });
             self.subscriptions.push(shell);
         }
@@ -236,11 +293,24 @@ impl ProductionView {
         self.refresh_camera(cx);
     }
 
+    /// Leave the focus on `stop`, a Tab stop outside the view, when Tab
+    /// moves it there: the view would otherwise take it back as it draws.
+    pub(crate) fn keep_focus_on(&mut self, stop: FocusHandle) {
+        self.outside_stops.push(stop);
+    }
+
     /// Keyboard shortcuts follow the focus path, so the view takes focus
     /// whenever it is shown without holding it (on first show, and back
-    /// from a tab where a control took it).
+    /// from a tab where a control took it). An open layout menu takes the
+    /// focus before it is first drawn, so it is left alone.
     fn claim_focus(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
-        if !self.focus.contains_focused(window, cx) {
+        if self.workspace.menu.is_none()
+            && !self.focus.contains_focused(window, cx)
+            && !self
+                .outside_stops
+                .iter()
+                .any(|stop| stop.is_focused(window))
+        {
             let focus = self.focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
@@ -341,14 +411,16 @@ impl ProductionView {
             return;
         };
         self.request_redraw(cx);
-        let repository = Arc::clone(&cx.global::<UiServices>().destinations);
+        let service = Arc::clone(&cx.global::<UiServices>().destination_service);
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    repository
-                        .upsert(updated)
-                        .map_err(|error| error.to_string())
+                    match service.set_enabled(id, updated.enabled) {
+                        // Removed meanwhile: the reload below drops it.
+                        Ok(()) | Err(DestinationError::NotFound(_)) => Ok(()),
+                        Err(error) => Err(error.to_string()),
+                    }
                 })
                 .await;
             this.update(cx, |view, cx| {
@@ -432,18 +504,23 @@ impl ProductionView {
         self.request_redraw(cx);
     }
 
-    fn toggle_mixer(&mut self, cx: &mut Context<'_, Self>) {
-        self.surfaces.toggle_mixer();
-        self.request_redraw(cx);
-    }
-
     fn close_drawer(&mut self, cx: &mut Context<'_, Self>) {
         if self.surfaces.close() {
             self.request_redraw(cx);
         }
     }
 
-    fn on_close_drawer(&mut self, _: &CloseDrawer, _: &mut Window, cx: &mut Context<'_, Self>) {
+    /// Escape closes the layout menu, else leaves preview only, else
+    /// closes the open drawer.
+    fn on_close_drawer(
+        &mut self,
+        _: &CloseDrawer,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.close_layout_menu(window, cx) || self.leave_preview_only(cx) {
+            return;
+        }
         if self.surfaces.close() {
             self.request_redraw(cx);
         } else {
@@ -455,13 +532,16 @@ impl ProductionView {
 
 impl Render for ProductionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let _probe = crate::probe::enter(crate::probe::View::ProductionView);
         self.wire_window(window, cx);
         if self.gate.rendered(window.is_visible()) {
             self.activate(window, cx);
         }
         self.claim_focus(window, cx);
 
-        let palette = cx.global::<Appearance>().settings.palette();
+        let settings = cx.global::<Appearance>().settings;
+        let palette = settings.palette();
+        let lit = self.light.begin(&settings, cx);
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -473,6 +553,14 @@ impl Render for ProductionView {
                 view.toggle_drawer(Drawer::Performance, cx);
             }))
             .on_action(cx.listener(|view, _: &ToggleMixer, _, cx| view.toggle_mixer(cx)))
+            .on_action(cx.listener(|view, _: &TogglePreviewOnly, _, cx| {
+                view.toggle_preview_only(cx);
+            }))
+            .on_action(cx.listener(|view, _: &ToggleRecord, _, cx| {
+                if let Some(action) = view.record.shortcut_action() {
+                    view.run_record(action, cx);
+                }
+            }))
             .on_action(cx.listener(Self::on_close_drawer))
             .on_mouse_down(
                 MouseButton::Left,
@@ -500,8 +588,10 @@ impl Render for ProductionView {
                 self,
                 &palette,
                 transport::is_compact(window.viewport_size().width),
+                window,
                 cx,
             ))
+            .children(lit.then(|| light::tracker(cx.weak_entity())))
     }
 }
 

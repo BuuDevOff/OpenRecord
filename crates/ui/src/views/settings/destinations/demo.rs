@@ -4,16 +4,18 @@
 //!
 //! Everything here is made up: channels start with "Sample", servers end
 //! in `.invalid` (RFC 2606, a name that can never resolve), and the one
-//! stored key is the stand-in `not-a-real-key`. It goes through the same
-//! ports and the same input path as the user would.
+//! stored key is the stand-in `not-a-real-key`. The samples are written
+//! straight through the ports, not through the destination service, which
+//! refuses the third (its platform is not in the catalog); the typing goes
+//! through the same input path as the user's.
 
 use gpui::{App, Context, EntityInputHandler, FocusHandle, Focusable, Window};
-use openrecord_application::ports::destinations::Secret;
+use openrecord_application::errors::ApplicationError;
+use openrecord_application::ports::destinations::{CredentialKey, CredentialKind, Secret};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::{Destination, Protocol};
 
-use super::store::{self, Ports};
 use super::{services, Flow, NO_STORAGE};
 use crate::views::settings::SettingsView;
 
@@ -96,34 +98,42 @@ pub(in crate::views::settings) fn destination_at(
 
 impl SettingsView {
     /// Write the sample destinations through the ports, unless some are
-    /// configured already. Returns how many were written.
+    /// configured already, and show them at once. Returns how many were
+    /// written.
     pub(in crate::views::settings) fn demo_seed(
         &mut self,
         cx: &mut Context<'_, Self>,
     ) -> Result<usize, String> {
         let services = services(cx).ok_or_else(|| NO_STORAGE.to_owned())?;
-        let ports = Ports {
-            destinations: services.destinations.as_ref(),
-            credentials: services.credentials.as_ref(),
-        };
-        let listed = ports
-            .destinations
-            .list()
-            .map_err(|error| format!("Sample destinations not written: {error}."))?;
-        if !listed.is_empty() {
+        let failed = |error: ApplicationError| format!("Sample destinations not written: {error}.");
+        if !services.destinations.list().map_err(failed)?.is_empty() {
             return Ok(0);
         }
         let mut written = 0;
-        for (sample, key) in samples() {
-            store::add(
-                ports,
-                &mut self.destinations.ids,
-                |id| Destination { id, ..sample },
-                key,
-            )
-            .map_err(|error| format!("Sample destinations not written: {error}."))?;
+        for (number, (sample, key)) in (1..).zip(samples()) {
+            let id = DestinationId::from_raw(number);
+            // Nothing is inherited from a destination of an earlier session.
+            for kind in [CredentialKind::StreamKey, CredentialKind::OAuthRefreshToken] {
+                let secret = CredentialKey {
+                    destination: id,
+                    kind,
+                };
+                services.credentials.delete(secret).map_err(failed)?;
+            }
+            if let Some(key) = key {
+                let secret = CredentialKey {
+                    destination: id,
+                    kind: CredentialKind::StreamKey,
+                };
+                services.credentials.store(secret, &key).map_err(failed)?;
+            }
+            services
+                .destinations
+                .upsert(Destination { id, ..sample })
+                .map_err(failed)?;
             written += 1;
         }
+        self.destinations.listing.read = Some(Ok(services.destinations.list().map_err(failed)?));
         Ok(written)
     }
 

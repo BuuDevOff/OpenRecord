@@ -124,6 +124,10 @@ pub struct ThemeSettings {
     /// Draw the preview canvases opaque, so the desktop never shows
     /// through them whatever the window opacity. On by default.
     pub opaque_canvases: bool,
+    /// Glass panels catch a light from where the pointer is
+    /// (`components::pointer_sheen`), besides their fixed sheen. Off by
+    /// default.
+    pub pointer_sheen: bool,
 }
 
 impl Default for ThemeSettings {
@@ -137,6 +141,7 @@ impl Default for ThemeSettings {
             light: Percent::new(50),
             opaque: false,
             opaque_canvases: true,
+            pointer_sheen: false,
         }
     }
 }
@@ -160,6 +165,7 @@ impl ThemeSettings {
             light: Percent::new(saved.light),
             opaque: saved.opaque,
             opaque_canvases: saved.opaque_canvases,
+            pointer_sheen: saved.pointer_sheen,
         }
     }
 
@@ -181,6 +187,7 @@ impl ThemeSettings {
             light: self.light.get(),
             opaque: self.opaque,
             opaque_canvases: self.opaque_canvases,
+            pointer_sheen: self.pointer_sheen,
         }
     }
 }
@@ -197,7 +204,10 @@ impl Global for Appearance {}
 
 /// Panels that hold text never get thinner than this, whatever the window
 /// opacity, so text keeps its contrast (visual direction, Accessibility).
-pub const MIN_TEXT_PANEL_ALPHA: f32 = 0.45;
+/// At this density every text colour keeps 4.5:1, and borders and the
+/// focus ring 3:1, over any backdrop (the contrast sweep in the tests).
+/// The default window opacity (70 %) gives panels 0.82, above it.
+pub const MIN_TEXT_PANEL_ALPHA: f32 = 0.80;
 
 /// Density of the frost veil at full blur intensity.
 pub const MAX_FROST_ALPHA: f32 = 0.35;
@@ -284,6 +294,9 @@ impl ThemeSettings {
             glow: with_alpha(tokens::VIOLET_600, 0.55 * glow),
             glow_radius: tokens::px(4.0 + 14.0 * glow),
             drop: with_alpha(tokens::BLACK, 0.40),
+            danger: with_alpha(tokens::RED_600, 1.0),
+            danger_bottom: with_alpha(tokens::RED_700, 1.0),
+            danger_pressed: with_alpha(tokens::RED_800, 1.0),
             knob_top: with_alpha(tokens::WHITE, 1.0),
             knob_bottom: with_alpha(tokens::PEARL_300, 1.0),
             meter_ok: with_alpha(tokens::METER_OK, 1.0),
@@ -301,12 +314,13 @@ impl ThemeSettings {
                     panel: with_alpha(tokens::GRAPHITE_800, panel),
                     panel_strong: with_alpha(tokens::GRAPHITE_700, panel_strong),
                     border: with_alpha(tokens::WHITE, 0.10),
+                    control_border: with_alpha(tokens::WHITE, 0.50),
                     text: with_alpha(tokens::WHITE, 0.95),
-                    text_muted: with_alpha(tokens::INK_300, 1.0),
+                    text_muted: with_alpha(tokens::INK_200, 1.0),
                     text_faint: with_alpha(tokens::INK_400, 1.0),
-                    error_text: with_alpha(tokens::METER_CLIP, 1.0),
+                    error_text: with_alpha(tokens::RED_200, 1.0),
                     accent_text: with_alpha(tokens::VIOLET_200, 1.0),
-                    focus_ring: with_alpha(tokens::VIOLET_400, 1.0),
+                    focus_ring: with_alpha(tokens::VIOLET_300, 1.0),
                     selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
                     track: with_alpha(tokens::WHITE, 0.12),
                     well,
@@ -335,14 +349,16 @@ impl ThemeSettings {
                     panel_strong: with_alpha(tokens::SNOW_100, panel_strong),
                     // A slate hairline: white edges vanish on white panels.
                     border: with_alpha(tokens::SLATE_900, 0.10),
+                    control_border: with_alpha(tokens::SLATE_900, 0.56),
                     text: with_alpha(tokens::SLATE_900, 1.0),
-                    text_muted: with_alpha(tokens::SLATE_600, 1.0),
+                    text_muted: with_alpha(tokens::SLATE_700, 1.0),
                     text_faint: with_alpha(tokens::SLATE_400, 1.0),
-                    error_text: with_alpha(tokens::RED_700, 1.0),
-                    accent_text: accent,
+                    error_text: with_alpha(tokens::RED_900, 1.0),
+                    accent_text: with_alpha(tokens::VIOLET_800, 1.0),
                     // The dark theme's lighter violet reaches only 2.6:1 on
-                    // white.
-                    focus_ring: accent,
+                    // white; the brand violet falls under 3:1 on a well
+                    // over a bright backdrop.
+                    focus_ring: with_alpha(tokens::VIOLET_700, 1.0),
                     selected: with_alpha(tokens::VIOLET_600, SELECTED_ALPHA),
                     track: with_alpha(tokens::SLATE_900, 0.12),
                     well,
@@ -412,6 +428,12 @@ pub struct Shared {
     pub glow_radius: Pixels,
     /// Small drop shadows under knobs and raised controls.
     pub drop: Hsla,
+    /// Upper stop of Danger buttons, and their fill under the pointer.
+    pub danger: Hsla,
+    /// Lower stop of Danger buttons, and their border.
+    pub danger_bottom: Hsla,
+    /// A Danger button while pressed.
+    pub danger_pressed: Hsla,
     /// Upper stop of the pearl knob gradient.
     pub knob_top: Hsla,
     /// Lower stop of the pearl knob gradient.
@@ -433,8 +455,13 @@ pub struct Palette {
     pub panel: Hsla,
     /// Denser glass for raised elements and secondary buttons.
     pub panel_strong: Hsla,
-    /// Thin panel borders.
+    /// Thin panel borders: a decorative hairline, the panel's fill
+    /// already sets it apart.
     pub border: Hsla,
+    /// Outline of a control whose edge identifies it (a switch track, the
+    /// well of a segmented control, a readout): 3:1 against the surface
+    /// around it over any backdrop (WCAG 2.2 non-text contrast, 1.4.11).
+    pub control_border: Hsla,
     /// Primary text.
     pub text: Hsla,
     /// Secondary text.
@@ -510,6 +537,7 @@ mod tests {
             light: Percent::new(100),
             opaque: true,
             opaque_canvases: false,
+            pointer_sheen: true,
         };
         for each in [settings, ThemeSettings::default()] {
             let saved = each.to_preferences();
@@ -761,7 +789,7 @@ mod tests {
                 assert!(ratio >= 4.5, "{theme:?}: error text at {ratio:.2}:1");
             }
         }
-        // The meter red alone would fail on light glass, hence RED_700.
+        // The meter red alone would fail on light glass, hence RED_900.
         let meter_red = tokens::with_alpha(tokens::METER_CLIP, 1.0);
         assert!(contrast(meter_red, tokens::with_alpha(tokens::WHITE, 1.0)) < 3.0);
     }
@@ -777,6 +805,44 @@ mod tests {
             for base in opaque_bases(theme) {
                 let ratio = contrast(palette.focus_ring, base);
                 assert!(ratio >= 3.0, "{theme:?}: focus ring at {ratio:.2}:1");
+            }
+        }
+    }
+
+    /// WCAG 2.2 non-text contrast (1.4.11): the ring keeps 3:1 against
+    /// what it is drawn on, a glass panel or a control's well (on a panel
+    /// or straight on the window), at window opacities of 0, 50 and
+    /// 100 %, glass or opaque, over each opaque base.
+    #[test]
+    fn focus_ring_stands_out_on_panels_and_wells() {
+        for theme in ThemeKind::ALL {
+            for opaque in [false, true] {
+                for opacity in [0, 50, 100] {
+                    let palette = ThemeSettings {
+                        theme,
+                        opaque,
+                        window_opacity: Percent::new(opacity),
+                        ..ThemeSettings::default()
+                    }
+                    .palette();
+                    for base in opaque_bases(theme) {
+                        let panel = flatten(palette.panel, base);
+                        let surfaces = [
+                            ("panel", panel),
+                            ("well on a panel", flatten(palette.well, panel)),
+                            ("well", flatten(palette.well, base)),
+                        ];
+                        for (name, surface) in surfaces {
+                            let ring = flatten(palette.focus_ring, surface);
+                            let ratio = contrast(ring, surface);
+                            assert!(
+                                ratio >= 3.0,
+                                "{theme:?}, opaque {opaque}, opacity {opacity}: \
+                                 ring on {name} at {ratio:.2}:1"
+                            );
+                        }
+                    }
+                }
             }
         }
     }
@@ -822,6 +888,150 @@ mod tests {
             let [panel, ..] = opaque_bases(theme);
             let ratio = contrast(palette.text_faint, panel);
             assert!(ratio >= 4.5, "{theme:?}: faint text at {ratio:.2}:1");
+        }
+    }
+
+    /// What can show through a see-through window: every colour of an
+    /// 8 x 8 x 8 grid over the sRGB cube (which holds black, white and
+    /// the saturated primaries and secondaries), with black, white and
+    /// the primaries named again so that the sweep never loses them.
+    fn backdrops() -> Vec<Hsla> {
+        let level = |step: u8| f32::from(step) / 7.0;
+        let mut colors: Vec<Hsla> = (0..8_u8)
+            .flat_map(|r| (0..8_u8).flat_map(move |g| (0..8_u8).map(move |b| (r, g, b))))
+            .map(|(r, g, b)| {
+                Hsla::from(Rgba {
+                    r: level(r),
+                    g: level(g),
+                    b: level(b),
+                    a: 1.0,
+                })
+            })
+            .collect();
+        colors.extend(
+            [
+                tokens::BLACK,
+                tokens::WHITE,
+                0x00FF_0000,
+                0x0000_FF00,
+                0x0000_00FF,
+            ]
+            .map(|hex| tokens::with_alpha(hex, 1.0)),
+        );
+        colors
+    }
+
+    /// The lowest contrast of one colour of the palette on one surface.
+    struct Worst {
+        ratio: f32,
+        backdrop: Hsla,
+    }
+
+    /// WCAG 2.2 text contrast (1.4.3) and non-text contrast (1.4.11)
+    /// over any backdrop. With the window at 0 % opacity, panels sit at
+    /// their floor ([`MIN_TEXT_PANEL_ALPHA`]); blur off and at its limit
+    /// ([`MAX_FROST_ALPHA`]), the window tint lies between the backdrop
+    /// and the panels. Over every backdrop, through the tint, on a panel,
+    /// a raised panel and a well on a panel: text, muted text, accent
+    /// text and error text keep 4.5:1; control outlines and the focus
+    /// ring keep 3:1. The panel hairline (`border`) is decorative and
+    /// faint text is not covered (it is used for captions on solid
+    /// panels; `faint_text_keeps_aa_contrast_on_panels`). Text drawn
+    /// straight on the window, without a panel, is not covered either.
+    /// `cargo test -p openrecord-ui --lib contrast_sweep -- --nocapture`
+    /// prints the lowest ratio of each pair.
+    #[test]
+    fn white_text_keeps_four_and_a_half_to_one_on_every_lit_fill() {
+        // Primary buttons and the segmented thumb (violet 600 to 700, 700
+        // pressed), Danger buttons (red 600 to 700, 800 pressed): opaque
+        // fills, so the backdrop does not matter.
+        let shared = ThemeSettings::default().palette().shared;
+        let fills = [
+            shared.accent,
+            shared.accent_bottom,
+            shared.danger,
+            shared.danger_bottom,
+            shared.danger_pressed,
+        ];
+        for fill in fills {
+            let ratio = contrast(shared.on_accent, fill);
+            assert!(ratio >= 4.5, "white on {fill:?}: {ratio:.2}");
+        }
+    }
+
+    #[test]
+    fn contrast_sweep_over_any_backdrop() {
+        let backdrops = backdrops();
+        for theme in ThemeKind::ALL {
+            let mut worst: Vec<(&str, &str, Worst)> = Vec::new();
+            for blur in [0, 100] {
+                let settings = ThemeSettings {
+                    theme,
+                    window_opacity: Percent::new(0),
+                    blur: Percent::new(blur),
+                    ..ThemeSettings::default()
+                };
+                let palette = settings.palette();
+                assert!((palette.panel.a - MIN_TEXT_PANEL_ALPHA).abs() < 1e-6);
+                let required = [
+                    ("text", palette.text, 4.5),
+                    ("text_muted", palette.text_muted, 4.5),
+                    ("accent_text", palette.accent_text, 4.5),
+                    ("error_text", palette.error_text, 4.5),
+                    ("control_border", palette.control_border, 3.0),
+                    ("focus_ring", palette.focus_ring, 3.0),
+                ];
+                for backdrop in &backdrops {
+                    let tinted = flatten(palette.window, *backdrop);
+                    let panel = flatten(palette.panel, tinted);
+                    let surfaces = [
+                        ("panel", panel),
+                        ("panel_strong", flatten(palette.panel_strong, tinted)),
+                        ("well", flatten(palette.well, panel)),
+                    ];
+                    for (surface_name, surface) in surfaces {
+                        for (color_name, color, minimum) in required {
+                            let ratio = contrast(flatten(color, surface), surface);
+                            assert!(
+                                ratio >= minimum,
+                                "{theme:?}, blur {blur}: {color_name} on {surface_name} \
+                                 at {ratio:.2}:1 over {backdrop:?}"
+                            );
+                            let entry = worst
+                                .iter_mut()
+                                .find(|(c, s, _)| *c == color_name && *s == surface_name);
+                            match entry {
+                                Some((_, _, low)) if ratio < low.ratio => {
+                                    *low = Worst {
+                                        ratio,
+                                        backdrop: *backdrop,
+                                    };
+                                }
+                                Some(_) => {}
+                                None => worst.push((
+                                    color_name,
+                                    surface_name,
+                                    Worst {
+                                        ratio,
+                                        backdrop: *backdrop,
+                                    },
+                                )),
+                            }
+                        }
+                    }
+                }
+            }
+            println!("{theme:?}, {} backdrops, lowest ratios:", backdrops.len());
+            for (color, surface, low) in &worst {
+                let rgb = Rgba::from(low.backdrop);
+                println!(
+                    "  {color:<14} on {surface:<12} {:.2}:1 (backdrop {:.0} {:.0} {:.0})",
+                    low.ratio,
+                    rgb.r * 255.0,
+                    rgb.g * 255.0,
+                    rgb.b * 255.0
+                );
+            }
         }
     }
 
