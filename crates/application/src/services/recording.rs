@@ -31,7 +31,9 @@ use crate::ports::muxing::{
 };
 use crate::ports::recovery::RecoveryJournal;
 use crate::services::audio_encode_hub::{AudioStreamHandle, AudioStreamKey, Delivery};
-use crate::services::canvas_loop::{CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig};
+use crate::services::canvas_loop::{
+    CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMode,
+};
 use crate::services::encode_loop::{spawn_encode_loop, EncodeLoopExit, EncodeLoopReport};
 use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
 use crate::services::mux_loop::{
@@ -330,6 +332,7 @@ impl Recording {
             pacing: PacingConfig {
                 rate: plan.encoder.frame_rate,
                 repeat_after: plan.repeat_after,
+                mode: PacingMode::for_latency(plan.encoder.latency),
             },
             clock: Arc::clone(&clock),
             input: frames,

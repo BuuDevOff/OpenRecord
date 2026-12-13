@@ -288,6 +288,7 @@ fn log_counts(video: VideoPath, report: &RecordingReport) {
         repeated = pacing.repeats,
         superseded = pacing.frames_superseded,
         late = pacing.frames_late,
+        late_same_slot = pacing.frames_late_same_slot,
         slots_skipped = pacing.slots_skipped,
         encoded = report.encode.frames_encoded,
         skipped_busy = report.encode.frames_skipped_busy,
