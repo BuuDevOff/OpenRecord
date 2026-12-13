@@ -1,7 +1,8 @@
 //! Program preview ports (ADR-0028).
 //!
 //! The preview stage reads [`ProgramPreview`]: a status, start and stop,
-//! and the newest frame, which it never waits for. Behind it,
+//! and the newest frame, which it never waits for; a [`FrameSubscription`]
+//! tells it when a frame is published. Behind it,
 //! [`crate::services::program_preview::ProgramPreviewService`] draws the
 //! active scene with a [`PreviewRenderer`] and the still images a
 //! [`StillImageLoader`] decodes. [`CaptureTargets`] lists what a capture
@@ -14,6 +15,8 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+use futures::channel::mpsc;
+use futures::StreamExt;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SourceId};
 use openrecord_domain::scene::SceneCollection;
@@ -59,6 +62,48 @@ pub struct DrawnFrame {
     /// Revision of the scenes when the drawing began: `collection` is at
     /// this revision or a later one.
     pub revision: u64,
+}
+
+/// Wakes when the preview publishes a frame (see
+/// [`ProgramPreview::subscribe`]). Frames published while nobody waits
+/// wake once.
+#[derive(Debug)]
+pub struct FrameSubscription {
+    receiver: mpsc::Receiver<()>,
+    /// Holds the channel of a subscription that never wakes open.
+    _open: Option<mpsc::Sender<()>>,
+}
+
+impl FrameSubscription {
+    /// A subscription, and the sender a preview wakes it with.
+    pub(crate) fn channel() -> (mpsc::Sender<()>, Self) {
+        // No buffer: the one sender has one slot, so frames published
+        // while a wake is pending merge into it.
+        let (sender, receiver) = mpsc::channel(0);
+        (
+            sender,
+            Self {
+                receiver,
+                _open: None,
+            },
+        )
+    }
+
+    /// A subscription that never wakes.
+    #[must_use]
+    pub fn never() -> Self {
+        let (sender, receiver) = mpsc::channel(0);
+        Self {
+            receiver,
+            _open: Some(sender),
+        }
+    }
+
+    /// Wait for the next frame: `true` when one was published, `false`
+    /// once the preview is gone.
+    pub async fn next(&mut self) -> bool {
+        self.receiver.next().await.is_some()
+    }
 }
 
 /// A source of the active scene that the preview does not draw, and why.
@@ -117,6 +162,12 @@ pub trait ProgramPreview: Send + Sync {
     /// frames tells it.
     fn drawn(&self) -> Option<DrawnFrame> {
         None
+    }
+
+    /// Wakes whenever a frame is published, so that it can be shown at
+    /// once. By default it never wakes.
+    fn subscribe(&self) -> FrameSubscription {
+        FrameSubscription::never()
     }
 }
 

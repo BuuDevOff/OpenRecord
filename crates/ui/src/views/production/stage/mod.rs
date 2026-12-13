@@ -2,10 +2,11 @@
 //! large as the stage allows (TASK.md 11.4).
 //!
 //! The PC canvas shows the program preview (ADR-0028): the active scene,
-//! drawn at the canvas's size in physical pixels. [`PreviewStage`] polls
-//! it about 30 times a second on the background executor while the stage
-//! is on screen, and stops it, closing its captures, once the stage is
-//! not (see [`gate`]). The Mobile canvas stays empty until vertical scenes
+//! drawn at the canvas's size in physical pixels. While the stage is on
+//! screen, [`PreviewStage`] reads it on the background executor as soon
+//! as it publishes a frame, and at least about 30 times a second for its
+//! status; it stops it, closing its captures, once the stage is not (see
+//! [`gate`]). The Mobile canvas stays empty until vertical scenes
 //! exist. Sizes come from the stage's laid-out size through
 //! `gpui::container_query`
 //! (<https://docs.rs/gpui/0.3.0/gpui/fn.container_query.html>).
@@ -30,8 +31,8 @@ use std::time::Instant;
 
 use gpui::{
     container_query, div, img, linear_color_stop, linear_gradient, prelude::*, App, BoxShadow,
-    Context, CursorStyle, Div, Entity, FocusHandle, ImageSource, KeyUpEvent, Modifiers, Pixels,
-    RenderImage, SharedString, Size, Subscription, Task, Window,
+    Context, CursorStyle, Div, Entity, FocusHandle, FutureExt as _, ImageSource, KeyUpEvent,
+    Modifiers, Pixels, RenderImage, SharedString, Size, Subscription, Task, Window,
 };
 use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
 use openrecord_application::services::program_preview::PreviewConfig;
@@ -481,6 +482,7 @@ impl PreviewStage {
 
     fn spawn_poller(&mut self, window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
         let preview = Arc::clone(&cx.global::<UiServices>().preview);
+        let mut frames = preview.subscribe();
         let well = Rc::clone(&self.well);
         let stopping = self.stopping.take();
         cx.spawn_in(window, async move |this, cx| {
@@ -522,7 +524,12 @@ impl PreviewStage {
                 if !matches!(applied, Ok(Ok(()))) {
                     break;
                 }
-                cx.background_executor().timer(POLL_PERIOD).await;
+                // The next frame or the next poll, whichever comes first.
+                let executor = cx.background_executor().clone();
+                if let Ok(false) = frames.next().with_timeout(POLL_PERIOD, &executor).await {
+                    // No frame will wake the stage any more.
+                    executor.timer(POLL_PERIOD).await;
+                }
             }
         })
     }
