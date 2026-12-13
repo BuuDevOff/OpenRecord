@@ -188,16 +188,21 @@ impl ProgramPreview for ProgramPreviewService {
     }
 
     fn stop(&self) {
-        let Some(worker) = self.worker().take() else {
+        // The worker lock is held until the thread is joined and the state
+        // reset, so a start that comes meanwhile waits and is not undone.
+        let mut worker = self.worker();
+        let Some(running) = worker.take() else {
             return;
         };
-        let _ = worker.stop.send(());
-        if worker.thread.join().is_err() {
+        let _ = running.stop.send(());
+        if running.thread.join().is_err() {
             warn!("the preview thread panicked");
         }
         let mut shared = self.inner.shared();
         shared.status = PreviewStatus::Stopped;
         shared.latest = None;
+        drop(shared);
+        drop(worker);
     }
 
     fn latest(&self) -> Option<Arc<PreviewFrame>> {
