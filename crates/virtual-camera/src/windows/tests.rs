@@ -285,6 +285,72 @@ fn start_and_stop_drive_the_session() {
     assert_eq!(calls.shut_down.load(Ordering::SeqCst), 2, "Drop shuts down");
 }
 
+/// A fake environment the test changes while the camera holds it, as
+/// the install step (ADR-0033) changes the machine.
+#[derive(Debug, Clone)]
+struct Changing(Arc<Mutex<FakeEnvironment>>);
+
+impl Changing {
+    fn set(&self, env: FakeEnvironment) {
+        *self.0.lock().unwrap() = env;
+    }
+}
+
+impl Environment for Changing {
+    fn os_build(&self) -> Option<u32> {
+        self.0.lock().unwrap().os_build()
+    }
+
+    fn registered_server(&self) -> Option<PathBuf> {
+        self.0.lock().unwrap().registered_server()
+    }
+
+    fn file_exists(&self, path: &Path) -> bool {
+        self.0.lock().unwrap().file_exists(path)
+    }
+
+    fn allowed_users(&self) -> Option<Vec<String>> {
+        self.0.lock().unwrap().allowed_users()
+    }
+
+    fn current_user(&self) -> Option<String> {
+        self.0.lock().unwrap().current_user()
+    }
+}
+
+#[test]
+fn a_start_right_after_an_install_reads_the_installation_again() {
+    let nothing = FakeEnvironment {
+        server: None,
+        allowed: None,
+        ..FakeEnvironment::ready()
+    };
+    let env = Changing(Arc::new(Mutex::new(nothing.clone())));
+    let calls = Arc::new(Calls::default());
+    let mf = FakeMf {
+        calls: Arc::clone(&calls),
+        ..FakeMf::working()
+    };
+    let camera = WindowsVirtualCamera::new(env.clone(), mf, test_names("install"), small_layout());
+    let before = reason(camera.status());
+    assert!(before.contains("is not installed yet"), "{before}");
+
+    // The install step registers the component and allows this account;
+    // the status read just before is still cached, but a start reads the
+    // installation again.
+    env.set(FakeEnvironment::ready());
+    camera.start(&CameraName::default()).unwrap();
+    assert_eq!(camera.status(), VirtualCameraStatus::Running);
+    camera.stop().unwrap();
+
+    // After a removal, the status follows once the cached facts lapse.
+    env.set(nothing);
+    std::thread::sleep(INSTALL_CACHE + Duration::from_millis(50));
+    let after = reason(camera.status());
+    assert!(after.contains("is not installed yet"), "{after}");
+    assert_eq!(calls.started.load(Ordering::SeqCst), 1);
+}
+
 #[test]
 fn status_does_not_wait_for_a_start_inside_media_foundation() {
     let (entered_tx, entered_rx) = crossbeam_channel::bounded(1);

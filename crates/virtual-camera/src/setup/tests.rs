@@ -174,6 +174,32 @@ fn a_shared_vc_runtime_must_be_installed() {
     }
 }
 
+/// The real DLLs, when variables name them: the one `xtask camera-source`
+/// builds (static C runtime) in `OPENRECORD_STATIC_CAMERA_SOURCE_DLL`
+/// passes the check, and a debug build of the source (dynamic C runtime)
+/// in `OPENRECORD_DYNAMIC_CAMERA_SOURCE_DLL` is refused on a PC without
+/// the Visual C++ runtime. Without the variables the test checks nothing.
+#[test]
+fn the_built_components_meet_the_check() {
+    let native = if cfg!(target_arch = "aarch64") {
+        MACHINE_ARM64
+    } else {
+        MACHINE_X64
+    };
+    if let Some(path) = std::env::var_os("OPENRECORD_STATIC_CAMERA_SOURCE_DLL") {
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(check_component(&bytes, native, false), Ok(()));
+    }
+    if let Some(path) = std::env::var_os("OPENRECORD_DYNAMIC_CAMERA_SOURCE_DLL") {
+        let bytes = std::fs::read(path).unwrap();
+        assert_eq!(
+            check_component(&bytes, native, false),
+            Err(ComponentError::NeedsVcRuntime)
+        );
+        assert_eq!(check_component(&bytes, native, true), Ok(()));
+    }
+}
+
 // --- In-memory machine ------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Eq)]
