@@ -40,6 +40,90 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Glass design tokens v2, redesigned controls, tooltips and computed contrast
+
+- Task / milestone: `TASK.md` 11.3d (tokens v2 and the redesigned violet
+  and graphite glass controls), 11.3b.3 (tooltips), 11.3b.4 (keyboard
+  tab bar and segmented control), 11.3b.5 (contrast computed over
+  sampled backdrops), 11.10b (keyboard operation of the redesigned
+  controls, headless). 11.3b.2 stays open: the slider draws the shared
+  focus ring now, the text field still changes its border colour.
+- Implementation (branch `wf/ui-design-system`):
+  - `9be493d`: `ui_render_cost` measures the Appearance page, a slider
+    key step, a 20-step slider drag and animation frames after springs
+    settle and with reduced motion; numbers before the redesign in
+    `docs/benchmarks.md`.
+  - `7792f2a`: tokens v2 (type scale and line boxes on a 4 px grid,
+    control heights, icon sizes, elevation, glow levels, motion
+    durations and critically damped springs, with compile-time checks);
+    the palette changes found by the contrast sweep: minimum text panel
+    density 45 % to 80 %, `control_border` for control outlines, muted
+    text, error text, accent text (Light) and the focus ring.
+  - `3c37578`: slider (outlined rail, specular pearl thumb with glow,
+    value bubble while dragging, focus ring, static spring names and
+    readouts) and switch (44 x 24 px, 18 px specular knob, snap
+    spring).
+  - `906edeb`: segmented control with its own focus and keys and a
+    sliding glass thumb painted from the laid-out options; the Settings
+    `choice_group` wrapper removed.
+  - `3556103`: Primary, Secondary, Quiet and Danger buttons and the icon
+    button; disabled buttons swallow presses and Enter; Danger confirms
+    removals, Quiet is Cancel, the scene rail's More is an icon button.
+  - `71b8f6f`: keyboard-operable tab bar.
+  - `9da6463`: tooltip component, on the scene rail's More button.
+  - `b9545af`: hover and pressed states that change the fill only, to
+    save shadow lists on every render.
+- Tests and actual results (Windows 11 Pro 10.0.26300, AMD Ryzen 7
+  7800X3D, debug build):
+  - Gate (`cargo fmt --all -- --check`, `cargo clippy --workspace
+    --all-targets -- -D warnings`, `cargo test --workspace`, `cargo run
+    -q -p xtask -- check-architecture`, `cargo deny check`) before each
+    commit; the last, on `b9545af` with this entry's documents:
+    `tests: 1523 passed, 0 failed, 22 ignored`, every step exit 0;
+    `cargo run -q -p xtask -- treemap --check`: up to date.
+  - `cargo test -p openrecord-ui --lib -- theme::tests::contrast_sweep
+    --nocapture`: lowest ratios over 517 backdrops, Dark on `panel`:
+    text 7.18, muted 4.84, accent 5.57, error 5.35, control outline
+    3.28, focus ring 4.19 (all over a white backdrop); Light on `well`:
+    9.96, 5.07, 4.89, 5.46, 3.45, 3.87 (over black).
+  - Headless GPUI tests (`crates/ui/src/components`, test window
+    480 x 320): slider thumb travel = band width - 18 px; switch knob
+    3 px inside the track at both ends; the band, the switch, buttons,
+    segmented options, icon buttons and tabs at their token heights and
+    at least 24 x 24 px; ArrowRight on the segmented control reports
+    once, Home and End jump to the ends; tab bar Right then Enter opens
+    the next tab; Enter and Space click an enabled button once each, a
+    disabled one ignores them and the pointer (that test fails with the
+    Enter guard removed, checked once); tooltip shown on keyboard focus
+    and after the 500 ms hover delay, hidden by Escape; springs ask for
+    no frame once settled and none with reduced motion.
+  - `grep -c "format!"` over `slider.rs`, `toggle.rs`, `segmented.rs`,
+    `tab_bar.rs`, `tooltip.rs` and `button.rs`: 0 in each.
+  - `cargo test -p openrecord-tests --test ui_render_cost --
+    --nocapture` at `b9545af`: Appearance page 308 allocations per
+    `SettingsView` render (348 before); slider key step 9954
+    allocations in the whole window (10356 before), 16 frame callbacks;
+    0 frame callbacks in the second after the springs settle and 0 with
+    reduced motion; 2 renders per drag step of `Shell`, `SettingsView`
+    and `RecoveryView`, none of the Production views. `ProductionView`
+    rose from 139 to 150 allocations per render and the whole frame
+    from 661 to 705 (hover and pressed styles, disabled-button guards,
+    the tooltip). Full table and reasons in `docs/benchmarks.md`.
+- Platforms verified: Windows 11, headless only. Not verified: a real
+  window (no capture of the new controls was taken), Linux and macOS,
+  other scales, screen readers.
+- Benchmark evidence: `docs/benchmarks.md`, "After the redesigned
+  controls".
+- Known limitations / blockers:
+  - Faint text keeps 3.26:1 (Dark) and 2.88:1 (Light) at worst over busy
+    backdrops; text on the bare window (title bar, page titles) is not
+    in the sweep.
+  - The Production views render with every preview frame, so the
+    controls' per-render cost is paid per frame; a tab click draws one
+    extra frame because the tab bar takes the focus on mouse down.
+  - The text field still shows focus by its border colour (11.3b.2).
+- Commit / PR: see the implementation list; not pushed.
+
 ### 2026-12-13 — Interface icons and one focus ring
 
 - Task / milestone: `TASK.md` 11.3b.1; 11.3b.2 added for the slider and

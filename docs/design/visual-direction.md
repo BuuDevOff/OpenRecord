@@ -86,15 +86,70 @@ sliders, switches and buttons.
   desktop behind the window, so the lights and reflections do not react
   to what is actually behind the window. Only the system blur does. The
   effect is drawn, not computed from the backdrop.
-- **Controls.** Sliders have one continuous sunken rail, a fill lit from
-  deep to light violet, a pearl thumb with a violet core, a fixed-width
-  readout and a visible focus ring. Switches have a sunken track and a
-  pearl knob 3 px from every edge; when on, the track fills with lit
-  violet glass. Segmented controls are a sunken well whose corners are
-  concentric with the raised selected option. Primary buttons are lit
-  violet glass with a specular top edge; secondary buttons are raised
-  clear glass. Labels keep one weight in every state, so selecting never
-  shifts the layout.
+- **Controls.** Redesigned on 2026-12-13 (`TASK.md` 11.3, 11.3b). The
+  sizes below come from `crates/ui/src/tokens.rs` and are checked by
+  headless GPUI tests (bounds of the laid-out elements); they were not
+  captured on screen.
+  - *Sizes.* Three control heights: 24 px (switches, slider bands,
+    tooltips), 28 px (quiet and icon buttons, segmented options), 34 px
+    (buttons, the segmented well, text fields). Icons are 12, 16 or
+    20 px, one per height. Every pointer target is at least 24 × 24 px
+    (WCAG 2.2, 2.5.8). Type: 11, 12, 13, 15 and 20 px on line boxes of
+    16, 16, 20, 24 and 28 px, on a 4 px grid, so text centres on a whole
+    pixel in an even control. Labels keep one weight in every state, so
+    selecting never shifts the layout.
+  - *Outlines.* The outline of every control (rails, tracks, wells,
+    secondary buttons, the thumb, the bubbles) is
+    `Palette::control_border`, 3:1 against its surface over any backdrop
+    (below); `Palette::border` stays for decorative hairlines.
+  - *Buttons.* Primary: violet 600 to 700 glass with a 1 px specular top
+    edge, a faint inner rim, the control drop shadow (1 px down, 2 px
+    blur, 40 % black) and the fixed violet glow at its resting level;
+    under the pointer the fill turns flat violet 600, pressed violet 700.
+    Danger: red 600 to 700, pressed red 800, no glow; it confirms a
+    removal (scene, destination, original recording). White text keeps
+    4.5:1 on every stop (lowest: red 600, 4.83). Secondary: raised clear
+    glass with the control outline. Quiet: no fill until the pointer is
+    over it (Cancel). Icon button: a 28 px square quiet button with a
+    16 px icon, an accessible name and a tooltip. Disabled: 45 %
+    opacity; presses and Enter or Space never reach its click handler.
+  - *Switch.* A 44 × 24 px track and an 18 px pearl knob with a specular
+    highlight, 3 px from every edge (20 px of travel), on the snap
+    spring. Off: a sunken well with the control outline. On: violet 700
+    to 500 with the resting glow; under the pointer its edge lights.
+  - *Slider.* A 24 px band holds a 6 px rail with the control outline, a
+    fill from violet 700 to 400 with the resting glow, and an 18 px pearl
+    thumb with a specular highlight, the outline, the knob shadow and the
+    glow, brighter while dragged. The thumb travels the band width less
+    one thumb. While the thumb is dragged, a 48 × 24 px bubble 6 px above
+    it shows the value. The readout is 56 px wide. Drawing a slider
+    formats nothing: "0 %" to "100 %" come from a table built at compile
+    time.
+  - *Segmented control.* A 34 px well (1 px outline, 2 px inset) of 28 px
+    options. One violet 600 to 700 glass thumb slides between options on
+    the glide spring (stiffness 900, damping 60, mass 1: critically
+    damped), painted from the bounds the options were laid out at, so
+    each option keeps the width of its label. One Tab stop: Left and Up,
+    Right and Down, Home and End.
+  - *Tab bar.* One Tab stop: Left and Right (round the ends), Home and
+    End move a ringed cursor; Enter or Space opens the tab under it.
+  - *Tooltip.* A 24 px bubble (`panel_strong`, the control outline, the
+    overlay shadow of 6 px down and 16 px blur at 45 %, 12 px text), 6 px
+    under its control. It shows after the pointer rests 500 ms, at once
+    on keyboard focus, and Escape hides it (WCAG 2.2, 1.4.13).
+  - *Motion.* Springs run only while something moves: a settled control
+    asks for no frame, and with reduced motion none animates (measured,
+    `docs/benchmarks.md`).
+- **Contrast over any backdrop.** Computed, not captured: a test
+  (`theme::tests::contrast_sweep_over_any_backdrop`) composites 517
+  backdrops (an 8 × 8 × 8 RGB grid, black, white and saturated
+  primaries) under the window tint and `panel`, `panel_strong` and
+  `well`, at the minimum panel density (`MIN_TEXT_PANEL_ALPHA`, now 80 %)
+  and at the frost limit, in both themes. Lowest ratios, Dark / Light:
+  text 7.18 / 9.96, muted text 4.84 / 5.07, accent text 5.57 / 4.89,
+  error text 5.35 / 5.46, control outline 3.28 / 3.45, focus ring
+  4.19 / 3.87. Faint text is not held to 4.5:1 over every backdrop
+  (lowest 3.26 / 2.88).
 - **Type.** Panel titles are in sentence case, not capitals.
 
 ## Production workspace
@@ -350,10 +405,13 @@ lists it. Other scales, macOS and Linux are not checked.
   border takes `Palette::focus_ring` and the glow, 5.3:1 or more against
   the panel in both themes (it was 2.3:1 with the translucent accent
   edge). An invalid field gets an error-coloured border.
-- **Error colour.** `Palette::error_text`: `#F87171` on Dark Glass
-  (5.4:1 on the graphite panel) and `#B91C1C` on Light Glass (6.5:1 on
-  white), because the meter red reaches only 2.8:1 on white. Red stays a
-  functional signal.
+- **Error colour.** `Palette::error_text`: `#FECACA` (red 200) on Dark
+  Glass and `#7F1D1D` (red 900) on Light Glass since 2026-12-13, the
+  lightest and darkest reds that keep 4.5:1 over any backdrop in the
+  contrast sweep (5.35 and 5.46 at worst, computed). The earlier
+  `#F87171` and `#B91C1C`, measured here at 5.4:1 and 6.5:1 over black
+  and white, fell under it over some backdrops. Red stays a functional
+  signal.
 - **Stream keys.** Key fields show one bullet per character (captured)
   until the user presses Show inside the field. By the code, they hide
   again as soon as focus leaves the field (including when the window or
@@ -376,16 +434,20 @@ lists it. Other scales, macOS and Linux are not checked.
   settings yet say what is true of this build and what will come, with
   no control that would do nothing.
 - **Keyboard.** Tab moves between the controls of the tab; the protocol
-  choice and the category filter are one Tab stop each, moved with the
-  arrow keys like a radio group (both captured). By the code: the rail
+  choice, the category filter and the blur material are segmented
+  controls, one Tab stop each, moved with the arrow keys like a radio
+  group (captured before the redesign), and since 2026-12-13 with Home
+  and End too (headless tests). By the code: the rail
   moves with Up, Down, Home and End, Shift+Tab moves back, Escape leaves
   the picker, the form or a removal question, and buttons, switches,
   tiles and rows take Enter and Space (GPUI 0.3 turns them into a click
   on a focused element).
 - **Focus ring.** When the keyboard moved focus, the control gets a 2 px
   ring in `Palette::focus_ring`, 1 px outside its border and concentric
-  with its corners: violet 400 on Dark Glass (6.0:1 on the window),
-  violet 600 on Light Glass (4.5:1 on the window, 5.7:1 on white). A
+  with its corners: violet 300 on Dark Glass and violet 700 on Light
+  Glass since 2026-12-13, 4.19:1 and 3.87:1 at worst over any backdrop
+  in the contrast sweep (computed; it was violet 400 and 600, measured
+  at 6.0:1 and 4.5:1 on the window over black). A
   violet border alone was not enough: on the primary button the focused
   border moved from #936AF1 to #A78BFA, 1.4:1. The ring is an element
   drawn over the control, not a spread shadow, which showed through the

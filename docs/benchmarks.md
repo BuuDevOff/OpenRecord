@@ -198,6 +198,61 @@ Appearance page: SettingsView render() 348.0 allocations, 103288.0 bytes per ren
   with the shell because it is an uncached child view; the Production
   views are not on screen.
 
+### After the redesigned controls
+
+The same command on the redesigned controls (`TASK.md` 11.3, 11.3b),
+2026-12-13, commit b9545af, debug build:
+`cargo test -p openrecord-tests --test ui_render_cost -- --nocapture`.
+
+```text
+renders per view                                      Shell ProductionView     ScenesRail   PreviewStage   SettingsView   RecoveryView
+(a) 2 s idle, preview stopped                             0              0              0              0              0              0
+(b) one preview frame (+100 ms)                           1              1              1              1              0              1
+(c) 100 pointer moves over the left rail                  3              3              3              3              0              3
+(d) Production -> Settings (+1 s)                        17              2              2              2             15             17
+(e) one slider key step (+1 s)                           10              0              0              0             10             10
+(f) 20 slider drag steps, one frame apart                39              0              0              0             39             39
+allocations inside render() (element tree only: no layout, paint or child views), mean of 200 frames on Production:
+  Shell          59.0 allocations, 24476.0 bytes per render
+  ProductionView 150.0 allocations, 40109.0 bytes per render
+allocations per frame (whole window), median of 200: 705 allocations, 135561 bytes
+frame time over 200 frames (layout + element tree only, NoopTextSystem): median 2.908 ms, p95 4.106 ms
+Appearance page: SettingsView render() 308.0 allocations, 104460.0 bytes per render (mean of 50)
+  one slider key step (+1 s), whole window: 9954 allocations, 2143294 bytes; 16 frame callbacks
+  frame callbacks in the next 1 s (springs settled): 0; in 1 s after a key step with reduce motion: 0
+  slider drag, renders per step: Shell 2.0, ProductionView 0.0, ScenesRail 0.0, PreviewStage 0.0, SettingsView 2.0, RecoveryView 2.0
+  frame callbacks during the drag and 1 s after: 96
+```
+
+- **Appearance page:** 348 to 308 allocations per `SettingsView`
+  render (-11.5 %): the slider readouts come from a table built at
+  compile time instead of `format!`, its springs have fixed names
+  instead of formatted ones, and the setting labels are static strings
+  instead of owned copies. Bytes rose 1.1 % (103288 to 104460): the
+  thumb's highlight, outline and glow, the switch knob's highlight.
+- **Slider key step:** 10356 to 9954 allocations in the whole window
+  (-3.9 %), the same 16 frame callbacks; still 0 frame callbacks in the
+  second after the springs settle, and 0 with reduced motion.
+- **Drag:** still 2 renders per step of `Shell`, `SettingsView` and
+  `RecoveryView` and none of the Production views; the value bubble
+  adds no render (it reads GPUI's drag state while drawing).
+- **Production got dearer:** `ProductionView` 139 to 150 allocations
+  per render, the whole frame 661 to 705. GPUI builds the hover and
+  pressed styles of every button on each render (a boxed style each)
+  and registers two mouse listeners per pressed style at paint; a
+  disabled button adds its two guards; the scene rail's tooltip adds its
+  element state and two listeners. Shell: 57 to 59 (the tab bar's focus
+  and keys, less the vector of tab labels it no longer collects). Since
+  the Production views render with every preview frame (row b), this is
+  paid per preview frame; row (b) itself is unchanged.
+- **Tab switch (d):** one more render of each Production view: pressing
+  the Settings tab now focuses the tab bar on the mouse down (it is a
+  Tab stop), and that frame is drawn before the click switches tabs.
+- Frame-time medians ranged from 2.745 to 3.122 ms over the runs of this
+  session with no code change between some of them; they are layout and
+  element-tree time with no text shaping, not paint, and too noisy here
+  to compare the trees.
+
 ## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
 
 Whole-pipeline measurement, not a scenario result: it records whatever
