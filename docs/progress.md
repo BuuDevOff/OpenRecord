@@ -40,16 +40,103 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-13 — Review fixes on the research and architecture branch
+
+- Task / milestone: review of `wf/research-architecture`, `TASK.md`
+  section 2. Ticked: 2.1b.1, 2.1d.2b.1, 2.1g.1, 2.1h.1 and 2.6c.2a
+  (added). Opened again: 2.1b, 2.1d.2b, 2.1d.2, 2.1d, 2.1g, 2.1h,
+  2.6c.2 and 2.6c. Added open: 2.1b.2, 2.1d.2b.2, 2.1e.2b.2, 2.1g.2
+  and 2.1h.2 (the owner's acceptance of ADR-0060 to ADR-0064) and
+  2.6c.2b (`EmergencyReserve`, `SettingsArchive` and `RecordingLibrary`,
+  not written yet).
+- Implementation (branch `wf/research-architecture`):
+  - `7062f5d`: `main` at `4eb01b2` merged in (the window backdrop port,
+    ADR-0032). `git merge-tree --write-tree origin/main HEAD` reported
+    conflicts in `crates/application/src/ports.rs`, `docs/adr/README.md`
+    and `docs/progress.md`; each keeps both sides. A merge, as
+    `edbe5ee` did, because a rebase would rewrite the branch's history;
+    the owner may prefer another way to integrate.
+  - `9f6ce42`: ADR-0065's Context names `ports::window_backdrop` and
+    ADR-0032 beside the `PlatformPort` stub.
+  - `f41d119`: plugin names and publishers refuse format characters as
+    well as control characters: 21 runs, 170 code points, those the
+    .NET 11 runtime's `CharUnicodeInfo.GetUnicodeCategory` reports as
+    `Format` when run over every code point. ADR-0064 flags for the
+    owner that the joiners U+200C and U+200D are refused too.
+  - `cd6effa`: a storage quota above 1 GiB is refused
+    (`StorageQuotaOutOfRange`, which replaces `ZeroStorageQuota`); the
+    figure is for the owner to confirm.
+  - `d3beafd`: `StayAwake` takes and releases holds with its lock
+    released; a hold that comes back after its reason ended, or after a
+    concurrent start stored one, is dropped.
+  - `0fa4336`: `InMemoryGlobalHotkeys` refuses chords with the Windows
+    key and F12, as ADR-0065's Windows adapter does; `Chord::is_allowed`
+    says adapters may refuse more.
+  - `b07daaa`: ADR-0060's option D cites the CPU converter at 36.6 ms
+    (3440×1440 canvas) and the CPU scene compositor at 105 and 151 ms
+    (ADR-0017), not only the 12.2 ms of `docs/benchmarks.md`.
+  - `0c8f218`: ADR-0060 and ADR-0062 name their page reads neutrally.
+  - `e689ac9`: the licence conclusions of the codec document, the
+    matrix and the upstream audit read as our reading, for counsel to
+    confirm.
+  - `0c798d3`: the upstream audit states wasmtime's LTS exception to the
+    fixed MSRV and re-audits when the LTS line raises its MSRV.
+  - `c270571`: the `TASK.md` split above; treemap 127 of 330 items.
+- Sources: <https://docs.wasmtime.dev/stability-release.html>, read
+  again on 2026-12-13 (no version or date shown): the MSRV of a version
+  does not rise, but exceptions may be made for LTS branches whose build
+  tooling has fallen out of date. ADR-0017's measurement table and
+  `docs/benchmarks.md` for the CPU figures.
+- Tests and actual results (Windows 11, debug build):
+  - 5 new tests, 2 in `crates/domain` and 3 in `crates/application`;
+    the branch's ports, use cases and plugin types now have 58 (`#[test]`
+    lines added between `origin/main` and `c270571` in the two crates).
+  - Gate before every commit (`cargo fmt --all -- --check`, `cargo
+    clippy --workspace --all-targets -- -D warnings`, `cargo test
+    --workspace`, `cargo run -q -p xtask -- check-architecture`, `cargo
+    deny check`, then `cargo run -q -p xtask -- treemap --check`), all
+    exit 0: 1556 passed after the merge (1546 on the branch before it),
+    1561 from `0fa4336` on, 0 failed, 22 ignored. The first gate before
+    `d3beafd` failed `cargo fmt --check` on one line of a new test; it
+    was formatted and the gate run again before the commit.
+  - With `hold` called under the lock again (a temporary edit, not
+    committed), both new `StayAwake` tests fail: one times out after
+    10 s, the other never sees the second call reach the system.
+  - Before `0fa4336`, three gates in a row failed in timing tests that
+    this branch does not change, each in a different place;
+    `Win32_Processor.LoadPercentage` read 100 after the first two. The
+    cause is not established. (1) 6 failed in `openrecord-application`:
+    `encode_loop` cancellation, three `recording_audio` tests,
+    `streaming::lane` and
+    `streaming::tests::rejections_are_fatal_until_the_destination_was_live`;
+    (2) `a_stalled_consumer_pushes_backpressure_to_the_capture_queue` in
+    `tests/tests/pipeline.rs`; (3) `the_media_source_runs_in_process`
+    in `openrecord-virtual-camera-source` (frame spacing). The fourth
+    gate passed: 1561 passed, 0 failed.
+- Platforms verified / not verified: unit tests on Windows only; Linux
+  and macOS not run.
+- Known limitations / blockers:
+  - The owner decides how this branch is integrated (the merge above)
+    and whether ADR-0060 to ADR-0065 are accepted.
+  - Owner to confirm: the 1 GiB storage quota, and refusing U+200C and
+    U+200D in plugin names; look-alike letters of other scripts are not
+    stopped.
+  - The hotkey stand-in follows the Windows rule only; no Linux or macOS
+    adapter exists, and ADR-0065 leaves the macOS route undecided.
+- Commit / PR: the commits above on `wf/research-architecture`; not
+  pushed, not merged.
+
 ### 2026-12-13 — Research and architecture: ADR-0060 to ADR-0065 (proposed), upstream audit, SDK index, licence matrix and codec analysis
 
-- Task / milestone: `TASK.md` section 2. Ticked: 2.1b, 2.1d.2b (and with
-  it 2.1d.2 and 2.1d), 2.1e.2b.1 (added), 2.1g, 2.1h, 2.2b (and with it
-  2.2), 2.3a (added), 2.4a and 2.4b (added), 2.6c.2 (and with it 2.6c).
-  Added open: 2.3b (the standing SDK rule), 2.4c (owner decisions) and
-  2.6d (adapters). 2.1e.2b stays open: no backend is implemented. The
-  2.1 ticks rest on proposed ADRs, as 8.1c does; the earlier 2.1 ticks
-  rest on accepted ones, so they stand only once the owner accepts
-  ADR-0060 to ADR-0064.
+- Task / milestone: `TASK.md` section 2, as split after review
+  (`c270571`, the review entry above). Ticked: 2.1b.1, 2.1d.2b.1,
+  2.1e.2b.1, 2.1g.1 and 2.1h.1 (added; each records an ADR proposed, as
+  8.1c does), 2.2b (and with it 2.2), 2.3a (added), 2.4a and 2.4b
+  (added), 2.6c.2a (added). Added open: 2.1b.2, 2.1d.2b.2, 2.1e.2b.2,
+  2.1g.2 and 2.1h.2 (the owner's acceptance of ADR-0060 to ADR-0064),
+  2.3b (the standing SDK rule), 2.4c (owner decisions), 2.6c.2b (three
+  storage ports) and 2.6d (adapters). 2.1b, 2.1d, 2.1e.2b, 2.1g, 2.1h
+  and 2.6c stay open until those sub-items are done.
 - Implementation (branch `wf/research-architecture`):
   - Code, additive only in `crates/domain` and `crates/application`:
     `12da93d` (plugin identifier, version, capabilities and manifest),
@@ -95,7 +182,9 @@ original only after a confirmation that says when the copy is partial.
     future; ADR-0064 lists the manifest limits the code chose (name and
     publisher 64 characters, licence 128 bytes of printable ASCII,
     memory 64 KiB to 512 MiB, call budget 1 to 1000 ms, no zero storage
-    quota) for the owner to confirm.
+    quota) for the owner to confirm. Since the review (entry above): no
+    format character in the name or publisher, and a storage quota from
+    1 byte to 1 GiB.
   - The research documents link ADR-0062, ADR-0064 and
     `docs/licensing/` instead of saying they did not exist; the SDK
     index says ADR-0062 sets no minimum libva version yet.
