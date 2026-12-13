@@ -22,10 +22,16 @@ mod windows;
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 #[cfg(not(windows))]
 use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
-use openrecord_application::ports::recorder::{LocalTime, RecordingFolder, RecordingLauncher};
+use openrecord_application::ports::recorder::{
+    LocalTime, Recorder, RecorderError, RecordingFolder, RecordingLauncher,
+};
+
+/// How often a stop at exit asks again while a start or stop is in flight.
+const BUSY_RETRY: Duration = Duration::from_millis(50);
 
 // Why there is no folder to record to. The recorder shows each after
 // "Could not start recording: ", so each stays within 31 characters.
@@ -71,6 +77,34 @@ impl RecordingLauncher for Unavailable {
     }
 }
 
+/// Stop the recording still running after the window closed, so its file
+/// is finished rather than left for the recovery scanner. A start or stop
+/// in flight is waited for, up to `wait`. Returns whether a recording was
+/// stopped.
+pub fn stop_on_exit(recorder: &dyn Recorder, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        match recorder.stop() {
+            Ok(file) => {
+                tracing::info!(
+                    complete = file.complete,
+                    frames = file.frames,
+                    "the recording was stopped as the window closed"
+                );
+                return true;
+            }
+            Err(RecorderError::NotRecording | RecorderError::Unavailable(_)) => return false,
+            Err(RecorderError::Busy) if Instant::now() < deadline => {
+                std::thread::sleep(BUSY_RETRY);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the recording could not be stopped as the window closed");
+                return false;
+            }
+        }
+    }
+}
+
 /// Where recordings go, and the local time they are named after.
 #[derive(Debug, Clone)]
 pub struct RecordingsFolder {
@@ -107,7 +141,91 @@ impl RecordingFolder for RecordingsFolder {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    use openrecord_application::ports::recorder::{RecordedFile, RecorderStatus};
+
     use super::*;
+
+    /// A recorder whose stops answer in turn, then report busy.
+    struct Scripted {
+        answers: Mutex<Vec<Result<RecordedFile, RecorderError>>>,
+        stops: AtomicUsize,
+    }
+
+    impl Scripted {
+        fn new(mut answers: Vec<Result<RecordedFile, RecorderError>>) -> Self {
+            answers.reverse();
+            Self {
+                answers: Mutex::new(answers),
+                stops: AtomicUsize::new(0),
+            }
+        }
+    }
+
+    impl Recorder for Scripted {
+        fn status(&self) -> RecorderStatus {
+            RecorderStatus::Starting
+        }
+
+        fn start(&self) -> Result<PathBuf, RecorderError> {
+            Err(RecorderError::Busy)
+        }
+
+        fn stop(&self) -> Result<RecordedFile, RecorderError> {
+            self.stops.fetch_add(1, Ordering::SeqCst);
+            self.answers
+                .lock()
+                .unwrap()
+                .pop()
+                .unwrap_or(Err(RecorderError::Busy))
+        }
+    }
+
+    fn stopped() -> RecordedFile {
+        RecordedFile {
+            path: PathBuf::from("clip.mp4"),
+            recorded: Duration::from_secs(1),
+            bytes: 1,
+            frames: 30,
+            dropped: 0,
+            complete: true,
+        }
+    }
+
+    #[test]
+    fn closing_the_window_waits_for_a_start_then_stops_the_recording() {
+        let recorder = Scripted::new(vec![
+            Err(RecorderError::Busy),
+            Err(RecorderError::Busy),
+            Ok(stopped()),
+        ]);
+        assert!(stop_on_exit(&recorder, Duration::from_secs(10)));
+        assert_eq!(recorder.stops.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn closing_the_window_with_nothing_recording_returns_at_once() {
+        for answer in [
+            RecorderError::NotRecording,
+            RecorderError::Unavailable("Not here.".into()),
+            RecorderError::Failed("A recording thread failed.".into()),
+        ] {
+            let recorder = Scripted::new(vec![Err(answer)]);
+            assert!(!stop_on_exit(&recorder, Duration::from_secs(10)));
+            assert_eq!(recorder.stops.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    fn closing_the_window_gives_up_on_a_start_that_never_ends() {
+        let recorder = Scripted::new(Vec::new());
+        let started = Instant::now();
+        assert!(!stop_on_exit(&recorder, Duration::from_millis(120)));
+        assert!(started.elapsed() >= Duration::from_millis(120));
+        assert!(recorder.stops.load(Ordering::SeqCst) >= 2);
+    }
 
     /// A folder under the system's temporary directory, removed on drop.
     struct Scratch(PathBuf);

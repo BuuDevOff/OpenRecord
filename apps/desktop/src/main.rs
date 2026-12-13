@@ -33,10 +33,9 @@ mod recording;
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use openrecord_application::ports::capture::VideoCapturePort;
-use openrecord_application::ports::recorder::{Recorder, RecorderError};
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
 use openrecord_application::services::program_preview::{
@@ -101,7 +100,8 @@ fn main() {
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     openrecord_ui::run(services);
-    stop_recording_on_exit(recorder.as_ref());
+    // Skipped when the operating system ends the process instead.
+    recording::stop_on_exit(recorder.as_ref(), EXIT_WAIT);
     if let Some(scenes) = saved_scenes {
         flush_scenes_on_exit(&scenes);
     }
@@ -123,34 +123,6 @@ fn recordings_folder() -> RecordingsFolder {
         warn!("no Videos folder: the Record control cannot record");
     }
     RecordingsFolder::new(directory)
-}
-
-/// Stop the recording still running after the window closed, so its file
-/// is finished rather than left for the recovery scanner. A start or stop
-/// in flight is waited for, up to [`EXIT_WAIT`]. Skipped when the
-/// operating system ends the process instead.
-fn stop_recording_on_exit(recorder: &dyn Recorder) {
-    let deadline = Instant::now() + EXIT_WAIT;
-    loop {
-        match recorder.stop() {
-            Ok(file) => {
-                info!(
-                    complete = file.complete,
-                    frames = file.frames,
-                    "the recording was stopped as the window closed"
-                );
-                return;
-            }
-            Err(RecorderError::NotRecording | RecorderError::Unavailable(_)) => return,
-            Err(RecorderError::Busy) if Instant::now() < deadline => {
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(error) => {
-                warn!(%error, "the recording could not be stopped as the window closed");
-                return;
-            }
-        }
-    }
 }
 
 fn init_tracing() {
