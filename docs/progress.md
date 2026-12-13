@@ -34,6 +34,36 @@ recording, audio, streaming or recovery yet.
 
 ## Entries
 
+### 2026-12-13 — Black-tinted Dark Glass and opaque preview canvases
+
+- Task / milestone: owner requests of 2026-12-13 for the Glass UI
+  (`TASK.md` 11.2, `docs/design/visual-direction.md`): a really dark
+  background, RGB 10, 8, 10, so a see-through window reads as tinted
+  black glass; and a Display switch, on by default, that keeps the
+  preview canvases solid.
+- Implementation:
+  - `a93a664`: token `TINT_950` (`#0A080A`) replaces the graphite window
+    base (`#1E1E24`) in Dark Glass. The frost veil is the tint itself, so
+    blur only adds density. Panels keep their graphite tokens.
+  - `b279d6d`: `ThemeSettings::opaque_canvases` (default on), saved as
+    `opaque_canvases` in `preferences.json` format version 2. Version 1
+    files are still read, with the switch on, and rewritten as version 2;
+    an older build refuses a version 2 file and leaves it untouched, as
+    for any newer format. The palette gains `canvas` and `canvas_deep`:
+    opaque near-black when the switch is on, the theme's well otherwise.
+- Verification:
+  - Gate at `b279d6d` (Windows 11): fmt and clippy `-D warnings` clean;
+    `cargo test --workspace` 1325 passed, 0 failed, 19 ignored;
+    architecture check passed (24 crates); `cargo deny check` ok.
+  - New tests: the Dark Glass window is exactly RGB 10, 8, 10 and the
+    veil never lightens it; canvases are opaque by default in both themes
+    and follow the switch; a version 1 preferences file reads with the
+    switch on and is rewritten as version 2; a version 3 file is refused.
+  - The app was rebuilt and launched for the owner on Windows 11 with
+    both changes. Not checked by eye by the agent; panels were left
+    graphite and the owner was asked whether they should follow the tint.
+- Not done: Linux and macOS were not run locally; CI covers them.
+
 ### 2026-12-13 — Recovery, streaming, scenes and audio tracks merged into main
 
 - Task / milestone: integration of `track/recovery` (ADR-0025),

@@ -191,6 +191,12 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- Dark Glass background: a black tint, RGB 10, 8, 10, at every window
+  opacity, so a see-through window reads as tinted black glass; the
+  frost veil only makes it denser. Panels stay graphite.
+- Display has an "Opaque canvases" switch, on by default: the preview
+  canvases stay solid whatever the window opacity. The preferences file
+  moves to format version 2; version 1 files are read with the switch on.
 - `FrameConverter` and `VideoEncoder` declare the frame storage they
   produce and accept, and `Recording::start` refuses a plan whose
   converter and encoder disagree.
