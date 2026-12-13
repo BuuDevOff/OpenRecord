@@ -22,6 +22,7 @@ mod status_pill;
 mod tab_bar;
 mod text_input;
 mod toggle;
+mod tooltip;
 
 pub use button::{button, ButtonKind};
 pub use empty_state::empty_state;
@@ -39,6 +40,7 @@ pub use status_pill::{status_dot, status_pill, StatusTone};
 pub use tab_bar::tab_bar;
 pub use text_input::{FieldState, TextInput, TextInputEvent, FIELD_HEIGHT};
 pub use toggle::{toggle, SWITCH_RADIUS};
+pub use tooltip::tooltip;
 
 use std::rc::Rc;
 
