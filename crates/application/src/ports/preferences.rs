@@ -1,10 +1,12 @@
 //! The user's preferences that outlive a session (`TASK.md` 3.4, 11.7e).
 //!
-//! Only the window's appearance for now: what the Appearance page of
-//! Settings edits. The types are plain data, so that the storage adapter
-//! can validate and version them without knowing the UI's theme types.
+//! The window's appearance, what the Appearance page of Settings edits,
+//! and the virtual camera's name (ADR-0033). The types are plain data, so
+//! that the storage adapter can validate and version them without knowing
+//! the UI's theme types.
 
 use crate::errors::ApplicationError;
+use crate::ports::virtual_camera::CameraName;
 
 /// The two glass themes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,8 +61,9 @@ impl AppearancePreferences {
 
 /// Where preferences are kept.
 ///
-/// [`PreferencesStore::save_appearance`] may sync the disk: call it from a
-/// background executor, never from the UI thread.
+/// The `save_` methods may sync the disk: call them from a background
+/// executor, never from the UI thread. Saving one preference keeps the
+/// others.
 pub trait PreferencesStore: Send + Sync {
     /// The saved appearance, or `None` when none was saved.
     fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError>;
@@ -68,6 +71,13 @@ pub trait PreferencesStore: Send + Sync {
     /// Save `appearance`, replacing the saved one. Fails without changing
     /// anything when a percentage is above 100.
     fn save_appearance(&self, appearance: AppearancePreferences) -> Result<(), ApplicationError>;
+
+    /// The saved name of the virtual camera, or `None` when none was
+    /// saved.
+    fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError>;
+
+    /// Save the name of the virtual camera, replacing the saved one.
+    fn save_camera_name(&self, name: &CameraName) -> Result<(), ApplicationError>;
 }
 
 #[cfg(test)]

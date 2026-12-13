@@ -3,7 +3,7 @@
 //! registry. The data path uses a real `Local\` test ring.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use openrecord_media_core::{ColorSpace, GpuTextureHandle, PixelFormat, Timestamp};
 
@@ -63,6 +63,8 @@ impl Environment for FakeEnvironment {
 struct Calls {
     started: AtomicU32,
     shut_down: AtomicU32,
+    /// The name of every camera created.
+    names: Mutex<Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -108,7 +110,11 @@ impl MfApi for FakeMf {
         &self,
         request: &CameraRequest,
     ) -> Result<Box<dyn CameraSession>, ApplicationError> {
-        assert_eq!(request.friendly_name, "Open Record");
+        self.calls
+            .names
+            .lock()
+            .unwrap()
+            .push(request.friendly_name.clone());
         assert_eq!(request.source_clsid, ids::SOURCE_CLSID);
         if let Some((entered, release)) = &self.gate {
             entered.send(()).unwrap();
@@ -169,14 +175,14 @@ fn windows_10_and_missing_media_foundation_are_unsupported() {
 }
 
 #[test]
-fn a_missing_or_incomplete_installation_is_reported_with_its_fix() {
+fn a_missing_or_incomplete_installation_is_reported_plainly() {
     let cases = [
         (
             FakeEnvironment {
                 server: None,
                 ..FakeEnvironment::ready()
             },
-            "is not installed",
+            "is not installed yet",
         ),
         (
             FakeEnvironment {
@@ -190,21 +196,21 @@ fn a_missing_or_incomplete_installation_is_reported_with_its_fix() {
                 allowed: None,
                 ..FakeEnvironment::ready()
             },
-            "may not use",
+            "is not set up",
         ),
         (
             FakeEnvironment {
                 allowed: Some(vec!["S-1-5-21-1-2-3-500".into(), "not a sid".into()]),
                 ..FakeEnvironment::ready()
             },
-            "may not use",
+            "is not set up",
         ),
         (
             FakeEnvironment {
                 user: None,
                 ..FakeEnvironment::ready()
             },
-            "cannot be read",
+            "cannot be identified",
         ),
     ];
     for (env, expected) in cases {
@@ -217,9 +223,15 @@ fn a_missing_or_incomplete_installation_is_reported_with_its_fix() {
         let status = reason(camera.status());
         assert!(status.starts_with("not installed: "), "{status}");
         assert!(status.contains(expected), "{status}");
-        assert!(status.contains("install.ps1") || expected == "cannot be read");
+        // No script to run, no path and no account in the reason.
+        for word in ["ps1", "script", "administrator", "\\", USER, "S-1-"] {
+            assert!(!status.contains(word), "{status}");
+        }
         // start() never reaches Media Foundation unless the status is Ready.
-        let error = camera.start().unwrap_err().to_string();
+        let error = camera
+            .start(&CameraName::default())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("virtual camera unavailable"), "{error}");
         assert_eq!(calls.started.load(Ordering::SeqCst), 0);
     }
@@ -237,7 +249,7 @@ fn unsupported_systems_never_reach_media_foundation() {
         ..FakeEnvironment::ready()
     };
     let camera = camera(env, mf);
-    assert!(camera.start().is_err());
+    assert!(camera.start(&CameraName::default()).is_err());
     assert_eq!(calls.started.load(Ordering::SeqCst), 0);
 }
 
@@ -250,16 +262,25 @@ fn start_and_stop_drive_the_session() {
     };
     let camera = camera(FakeEnvironment::ready(), mf);
     assert_eq!(camera.status(), VirtualCameraStatus::Ready);
-    camera.start().unwrap();
-    camera.start().unwrap();
+    camera.start(&CameraName::default()).unwrap();
+    // A second start, under another name, leaves the running camera.
+    camera.start(&CameraName::parse("Studio").unwrap()).unwrap();
     assert_eq!(camera.status(), VirtualCameraStatus::Running);
     assert_eq!(calls.started.load(Ordering::SeqCst), 1);
+    assert_eq!(*calls.names.lock().unwrap(), ["Open Record"]);
     camera.stop().unwrap();
     camera.stop().unwrap();
     assert_eq!(camera.status(), VirtualCameraStatus::Ready);
     assert_eq!(calls.shut_down.load(Ordering::SeqCst), 1);
 
-    camera.start().unwrap();
+    camera
+        .start(&CameraName::parse("Studio cam").unwrap())
+        .unwrap();
+    assert_eq!(
+        *calls.names.lock().unwrap(),
+        ["Open Record", "Studio cam"],
+        "the camera is created under the name given"
+    );
     drop(camera);
     assert_eq!(calls.shut_down.load(Ordering::SeqCst), 2, "Drop shuts down");
 }
@@ -275,7 +296,7 @@ fn status_does_not_wait_for_a_start_inside_media_foundation() {
     let camera = Arc::new(camera(FakeEnvironment::ready(), mf));
     let starter = {
         let camera = Arc::clone(&camera);
-        std::thread::spawn(move || camera.start())
+        std::thread::spawn(move || camera.start(&CameraName::default()))
     };
     entered_rx.recv().unwrap();
     // start() holds the state lock and is "inside Media Foundation": the
@@ -302,7 +323,10 @@ fn a_failed_start_leaves_the_camera_ready() {
         ..FakeMf::working()
     };
     let camera = camera(FakeEnvironment::ready(), mf);
-    let error = camera.start().unwrap_err().to_string();
+    let error = camera
+        .start(&CameraName::default())
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("Privacy & security"), "{error}");
     assert_eq!(camera.status(), VirtualCameraStatus::Ready);
 }
@@ -352,7 +376,7 @@ fn frames_reach_a_streaming_reader_in_the_format_it_requested() {
         WindowsVirtualCamera::new(FakeEnvironment::ready(), FakeMf::working(), names, layout);
     // Stopped: frames are dropped without error.
     camera.push_frame(&bgra(64, 36, [255, 255, 255])).unwrap();
-    camera.start().unwrap();
+    camera.start(&CameraName::default()).unwrap();
 
     // The writer connects and reports itself alive even without frames.
     wait_until("the writer heartbeat", || {
@@ -408,7 +432,7 @@ fn push_frame_refuses_gpu_and_malformed_frames_while_running() {
         test_names("push"),
         small_layout(),
     );
-    camera.start().unwrap();
+    camera.start(&CameraName::default()).unwrap();
     let gpu = VideoFrame::Gpu {
         format: PixelFormat::Bgra8,
         width: 64,

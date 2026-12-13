@@ -10,7 +10,7 @@ use super::controls::{
     REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
 use super::surfaces::Drawer;
-use super::ProductionView;
+use super::{camera_setup, ProductionView};
 use crate::components::{button, ghost_button, glass_panel, stat, ButtonKind};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, spacing};
@@ -44,8 +44,11 @@ pub(super) fn render(
 ) -> Div {
     let go_live = controls::go_live(PIPELINE_WIRED, view.channels.enabled_count());
     let record = RecordControl::from_status(view.record.status.as_ref(), view.record.pending);
-    let camera =
-        VirtualCameraControl::from_status(view.camera.status.as_ref(), view.camera.pending);
+    let camera = VirtualCameraControl::from_status(
+        view.camera.status.as_ref(),
+        view.camera.pending,
+        view.camera.setup_offered,
+    );
     let status: SharedString = StatusLine {
         hovered: view.hint,
         camera_error: view.camera.error.as_ref(),
@@ -75,7 +78,14 @@ pub(super) fn render(
         ))
         .child(record_button(&record, palette, cx))
         .child(hairline(palette))
-        .child(camera_button(&camera, palette, cx))
+        .child(
+            // The setup dialog floats above the control it belongs to.
+            div()
+                .relative()
+                .flex_none()
+                .child(camera_button(&camera, palette, cx))
+                .children(camera_setup::render(view, palette, cx)),
+        )
         .child(output_button(
             button("replay", "Replay", ButtonKind::Secondary, true, palette),
             "Replay",
@@ -188,9 +198,8 @@ fn camera_button(
         view.hover(Hint::VirtualCamera, *hovered, cx);
     }));
     match camera.action {
-        Some(action) => {
-            element.on_click(cx.listener(move |view, _, _, cx| view.run_camera(action, cx)))
-        }
+        Some(action) => element
+            .on_click(cx.listener(move |view, _, window, cx| view.run_camera(action, window, cx))),
         None => element,
     }
 }

@@ -17,3 +17,4 @@ pub mod recording_audio;
 pub mod recovery;
 pub mod scene;
 pub mod streaming;
+pub mod virtual_camera;

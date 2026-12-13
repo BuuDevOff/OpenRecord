@@ -9,8 +9,8 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    UnavailableProgramPreview, UnavailableRecorder, UnavailableResourceMonitor,
-    UnavailableSceneFiles, UnavailableVirtualCamera,
+    UnavailableCameraSetup, UnavailableProgramPreview, UnavailableRecorder,
+    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -18,8 +18,9 @@ use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
-use openrecord_application::ports::virtual_camera::VirtualCameraPort;
+use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 use openrecord_application::services::scene::SceneService;
+use openrecord_application::services::virtual_camera::VirtualCameraService;
 
 /// Where a port keeps what it is given, as the composition root wired it.
 /// The pages say it to the user, so it must match the adapters.
@@ -94,8 +95,11 @@ pub struct UiServices {
     pub preferences_persistence: Persistence,
     /// CPU, memory and GPU measurements.
     pub resources: Arc<dyn ResourceMonitor>,
-    /// The virtual camera.
+    /// The virtual camera. The views reach it through
+    /// [`UiServices::camera`], which also knows its name.
     pub virtual_camera: Arc<dyn VirtualCameraPort>,
+    /// Installs and removes the virtual camera's component (ADR-0033).
+    pub camera_setup: Arc<dyn VirtualCameraSetup>,
     /// The scene collection and its files.
     pub scenes: SceneServices,
     /// The active scene drawn for the preview stage (ADR-0028).
@@ -125,6 +129,9 @@ impl UiServices {
             virtual_camera: Arc::new(UnavailableVirtualCamera::new(
                 "The virtual camera is not available in this build yet.",
             )),
+            camera_setup: Arc::new(UnavailableCameraSetup::new(
+                "The virtual camera is not available in this build yet.",
+            )),
             scenes: SceneServices::in_memory(),
             preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
             capture_targets: preview,
@@ -132,6 +139,19 @@ impl UiServices {
                 "Recording is not available in this build.",
             )),
         }
+    }
+}
+
+impl UiServices {
+    /// The virtual camera's use cases over the camera, its setup and the
+    /// preferences that keep its name. Cheap: it shares the ports.
+    #[must_use]
+    pub fn camera(&self) -> VirtualCameraService {
+        VirtualCameraService::new(
+            Arc::clone(&self.virtual_camera),
+            Arc::clone(&self.camera_setup),
+            Arc::clone(&self.preferences),
+        )
     }
 }
 

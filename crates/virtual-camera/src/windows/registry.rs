@@ -1,5 +1,6 @@
 //! Read-only access to `HKEY_LOCAL_MACHINE` values. Nothing here writes
-//! to the registry: installing is the job of `tools/virtual-camera`.
+//! to the registry: installing is the job of the elevated setup step
+//! (`setup.rs`, ADR-0033).
 
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::ERROR_SUCCESS;

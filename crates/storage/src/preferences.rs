@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 2:
+//! Format, version 3:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 2,
+//!   "version": 3,
 //!   "appearance": {
 //!     "theme": "dark",
 //!     "window_opacity": 70,
@@ -32,16 +32,22 @@
 //!     "light": 50,
 //!     "opaque": false,
 //!     "opaque_canvases": true
+//!   },
+//!   "virtual_camera": {
+//!     "name": "Open Record"
 //!   }
 //! }
 //! ```
 //!
-//! Version 1 is the same without `opaque_canvases`, which then reads as
-//! `true`, its default; it is read and rewritten as version 2.
+//! Version 2 is the same without `virtual_camera` (ADR-0033). Version 1
+//! also lacks `opaque_canvases`, which then reads as `true`, its default.
+//! Both are read and rewritten as version 3.
 //!
-//! `appearance` is `null` until the user changes it. Unknown fields are
-//! ignored when reading and lost when the file is written again: a change
-//! that adds a field must therefore raise `version`.
+//! `appearance` and `virtual_camera` are `null` until the user changes
+//! them. A camera name that is not valid (`CameraName::parse`) makes the
+//! file corrupt, like a percentage above 100. Unknown fields are ignored
+//! when reading and lost when the file is written again: a change that
+//! adds a field must therefore raise `version`.
 
 use std::fmt;
 use std::fs;
@@ -53,6 +59,7 @@ use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::preferences::{
     AppearancePreferences, AppearanceTheme, BackdropMaterial, PreferencesStore,
 };
+use openrecord_application::ports::virtual_camera::CameraName;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -62,7 +69,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -113,10 +120,17 @@ pub struct OpenedPreferences {
     pub set_aside: Option<PathBuf>,
 }
 
+/// Everything the file holds. Every save writes all of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Saved {
+    appearance: Option<AppearancePreferences>,
+    camera_name: Option<CameraName>,
+}
+
 /// The user's preferences, kept in a JSON file.
 pub struct JsonPreferencesStore {
     path: PathBuf,
-    appearance: Mutex<Option<AppearancePreferences>>,
+    saved: Mutex<Saved>,
 }
 
 impl fmt::Debug for JsonPreferencesStore {
@@ -136,9 +150,9 @@ impl JsonPreferencesStore {
             path: path.to_path_buf(),
             source,
         })?;
-        let (appearance, set_aside_to) = match fs::read(&path) {
+        let (saved, set_aside_to) = match fs::read(&path) {
             Ok(bytes) => match decode(&bytes) {
-                Ok(appearance) => (appearance, None),
+                Ok(saved) => (saved, None),
                 Err(DecodeError::Newer(found)) => {
                     return Err(PreferencesFileError::NewerSchema {
                         path,
@@ -147,17 +161,17 @@ impl JsonPreferencesStore {
                     })
                 }
                 Err(DecodeError::Corrupt) => match set_aside(&path, unix_seconds()) {
-                    Ok(aside) => (None, Some(aside)),
+                    Ok(aside) => (Saved::default(), Some(aside)),
                     Err(source) => return Err(PreferencesFileError::Corrupt { path, source }),
                 },
             },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (Saved::default(), None),
             Err(source) => return Err(PreferencesFileError::Io { path, source }),
         };
         Ok(OpenedPreferences {
             store: Self {
                 path,
-                appearance: Mutex::new(appearance),
+                saved: Mutex::new(saved),
             },
             set_aside: set_aside_to,
         })
@@ -168,18 +182,31 @@ impl JsonPreferencesStore {
         &self.path
     }
 
-    fn lock(&self) -> MutexGuard<'_, Option<AppearancePreferences>> {
+    fn lock(&self) -> MutexGuard<'_, Saved> {
         // Memory changes only after a successful write, so a panic while
         // the lock was held left memory consistent with the file.
-        self.appearance
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+        self.saved.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Write `next` to the file, then keep it in memory. Nothing changes
+    /// when the write fails.
+    fn save(&self, current: &mut Saved, next: Saved) -> Result<(), ApplicationError> {
+        let io_error = |source| PreferencesFileError::Io {
+            path: self.path.clone(),
+            source,
+        };
+        let adapter = |error: PreferencesFileError| ApplicationError::Adapter(error.to_string());
+        let bytes = encode(&next).map_err(|error| adapter(io_error(io::Error::other(error))))?;
+        create_private_dir_all(parent_dir(&self.path)).map_err(|e| adapter(io_error(e)))?;
+        write_atomic(&self.path, &bytes).map_err(|e| adapter(io_error(e)))?;
+        *current = next;
+        Ok(())
     }
 }
 
 impl PreferencesStore for JsonPreferencesStore {
     fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
-        Ok(*self.lock())
+        Ok(self.lock().appearance)
     }
 
     fn save_appearance(&self, appearance: AppearancePreferences) -> Result<(), ApplicationError> {
@@ -189,17 +216,24 @@ impl PreferencesStore for JsonPreferencesStore {
             ));
         }
         let mut current = self.lock();
-        let io_error = |source| PreferencesFileError::Io {
-            path: self.path.clone(),
-            source,
+        let next = Saved {
+            appearance: Some(appearance),
+            ..current.clone()
         };
-        let adapter = |error: PreferencesFileError| ApplicationError::Adapter(error.to_string());
-        let bytes =
-            encode(Some(appearance)).map_err(|error| adapter(io_error(io::Error::other(error))))?;
-        create_private_dir_all(parent_dir(&self.path)).map_err(|e| adapter(io_error(e)))?;
-        write_atomic(&self.path, &bytes).map_err(|e| adapter(io_error(e)))?;
-        *current = Some(appearance);
-        Ok(())
+        self.save(&mut current, next)
+    }
+
+    fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+        Ok(self.lock().camera_name.clone())
+    }
+
+    fn save_camera_name(&self, name: &CameraName) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            camera_name: Some(name.clone()),
+            ..current.clone()
+        };
+        self.save(&mut current, next)
     }
 }
 
@@ -219,13 +253,21 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 and 2: version 1 has no `opaque_canvases`.
+/// Versions 1 to 3: version 1 has no `opaque_canvases`, versions 1 and
+/// 2 no `virtual_camera`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
     version: u64,
     #[serde(default)]
     appearance: Option<StoredAppearance>,
+    #[serde(default)]
+    virtual_camera: Option<StoredCamera>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredCamera {
+    name: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -247,7 +289,7 @@ fn opaque_canvases_default() -> bool {
     true
 }
 
-fn decode(bytes: &[u8]) -> Result<Option<AppearancePreferences>, DecodeError> {
+fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
     if envelope.format != FORMAT {
         return Err(DecodeError::Corrupt);
@@ -258,9 +300,26 @@ fn decode(bytes: &[u8]) -> Result<Option<AppearancePreferences>, DecodeError> {
         _ => return Err(DecodeError::Corrupt),
     }
     let file: File = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
-    let Some(stored) = file.appearance else {
-        return Ok(None);
+    let camera_name = match file.virtual_camera {
+        // The same rule as a name typed in the app, trimming included: a
+        // name that reads back different from what is stored is corrupt.
+        Some(camera) => match CameraName::parse(&camera.name) {
+            Ok(name) if name.as_str() == camera.name => Some(name),
+            _ => return Err(DecodeError::Corrupt),
+        },
+        None => None,
     };
+    let appearance = match file.appearance {
+        Some(stored) => Some(decode_appearance(&stored)?),
+        None => None,
+    };
+    Ok(Saved {
+        appearance,
+        camera_name,
+    })
+}
+
+fn decode_appearance(stored: &StoredAppearance) -> Result<AppearancePreferences, DecodeError> {
     let theme = match stored.theme.as_str() {
         "dark" => AppearanceTheme::Dark,
         "light" => AppearanceTheme::Light,
@@ -284,15 +343,18 @@ fn decode(bytes: &[u8]) -> Result<Option<AppearancePreferences>, DecodeError> {
     if !appearance.is_valid() {
         return Err(DecodeError::Corrupt);
     }
-    Ok(Some(appearance))
+    Ok(appearance)
 }
 
 /// Serialise the preferences: pretty-printed, with a final newline.
-fn encode(appearance: Option<AppearancePreferences>) -> serde_json::Result<Vec<u8>> {
+fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
     let file = File {
         format: FORMAT.to_owned(),
         version: VERSION,
-        appearance: appearance.map(|appearance| StoredAppearance {
+        virtual_camera: saved.camera_name.as_ref().map(|name| StoredCamera {
+            name: name.as_str().to_owned(),
+        }),
+        appearance: saved.appearance.map(|appearance| StoredAppearance {
             theme: match appearance.theme {
                 AppearanceTheme::Dark => "dark",
                 AppearanceTheme::Light => "light",
@@ -370,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_2() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_3() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -382,10 +444,72 @@ mod tests {
         let read = store.appearance().unwrap().expect("an appearance");
         assert!(read.opaque_canvases);
         assert_eq!((read.window_opacity, read.light), (40, 60));
+        assert_eq!(store.camera_name().unwrap(), None);
         store.save_appearance(read).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
         assert!(text.contains("\"opaque_canvases\": true"), "{text}");
+        assert!(text.contains("\"virtual_camera\": null"), "{text}");
+    }
+
+    fn camera(name: &str) -> CameraName {
+        CameraName::parse(name).unwrap()
+    }
+
+    #[test]
+    fn a_version_2_file_reads_without_a_camera_name() {
+        let dir = TempDir::new("prefs-v2");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":2,"appearance":{"theme":"light","window_opacity":85,"blur":0,"material":"mica","glow":35,"light":100,"opaque":true,"opaque_canvases":false}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert_eq!(store.camera_name().unwrap(), None);
+    }
+
+    #[test]
+    fn the_camera_name_and_the_appearance_are_saved_together() {
+        let dir = TempDir::new("prefs-camera");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        store.save_camera_name(&camera("Studio cam")).unwrap();
+        // Saving one keeps the other, in memory and on disk.
+        store.save_appearance(sample()).unwrap();
+        store.save_camera_name(&camera("Desk")).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"name\": \"Desk\""), "{text}");
+    }
+
+    #[test]
+    fn an_invalid_camera_name_makes_the_file_corrupt() {
+        let long = "a".repeat(CameraName::MAX_CHARS + 1);
+        for (n, name) in [
+            "",
+            " padded ",
+            "bell\\u0007",
+            "evil\\u202egpj",
+            long.as_str(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = TempDir::new(&format!("prefs-bad-camera-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(
+                r#"{{"format":"openrecord.preferences","version":3,"appearance":null,"virtual_camera":{{"name":"{name}"}}}}"#
+            );
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            assert!(opened.set_aside.is_some(), "case {n}");
+            assert_eq!(opened.store.camera_name().unwrap(), None, "case {n}");
+        }
     }
 
     #[test]
@@ -426,12 +550,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":3,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":4,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (3, VERSION)),
+            }) => assert_eq!((found, supported), (4, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);
@@ -472,6 +596,8 @@ mod tests {
         let error = store.save_appearance(changed).unwrap_err();
         assert!(error.to_string().contains("cannot access"), "{error}");
         assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert!(store.save_camera_name(&camera("Desk")).is_err());
+        assert_eq!(store.camera_name().unwrap(), None);
 
         fs::remove_dir(&path).unwrap();
         let names: Vec<_> = fs::read_dir(dir.path())

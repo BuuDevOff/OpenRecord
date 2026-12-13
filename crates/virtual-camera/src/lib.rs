@@ -3,9 +3,12 @@
 //! Implements [`openrecord_application::ports::virtual_camera`]: other
 //! applications open the program output as a webcam.
 //!
-//! - [`platform_virtual_camera`] picks the backend of this OS.
+//! - [`platform_virtual_camera`] picks the backend of this OS, and
+//!   [`platform_camera_setup`] what the app can install for it.
 //! - `windows`: a Media Foundation virtual camera (Windows 11) fed through
-//!   a shared-memory frame ring.
+//!   a shared-memory frame ring, and the installation of its component
+//!   from the app (ADR-0033): [`run_setup_step`] is that installation's
+//!   elevated step, and [`setup`] its logic.
 //! - [`loopback`] (with `linux`) writes to a v4l2loopback device;
 //!   [`v4l2_abi`] mirrors the kernel structures it needs.
 //! - macOS and other systems report `Unsupported`.
@@ -19,10 +22,13 @@
 
 use std::sync::Arc;
 
-use openrecord_application::ports::virtual_camera::VirtualCameraPort;
+#[cfg(not(windows))]
+use openrecord_application::in_memory::UnavailableCameraSetup;
+use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 
 pub mod convert;
 pub mod loopback;
+pub mod setup;
 pub mod shared;
 pub mod v4l2_abi;
 pub mod worker;
@@ -40,6 +46,53 @@ pub const MACOS_REASON: &str = "macOS needs a Core Media I/O camera extension in
 
 /// Why other systems have no virtual camera.
 pub const OTHER_OS_REASON: &str = "This operating system has no supported virtual camera.";
+
+/// Why the app installs nothing on Linux.
+pub const LINUX_SETUP_REASON: &str = "On Linux the camera is a v4l2loopback device, which is \
+                                      loaded outside Open Record.";
+
+/// When this process was started as the camera component's setup step
+/// (`--vcam-install <SID>` or `--vcam-uninstall`, ADR-0033), do that step
+/// and return the process exit code; `None` for an ordinary start. Call it
+/// first in `main`, before anything else runs: the step runs elevated,
+/// opens no window and writes no log. A command line that mentions
+/// `--vcam-` without being exactly one of the two forms is refused, and
+/// on other systems than Windows the step is not supported.
+#[must_use]
+pub fn run_setup_step() -> Option<i32> {
+    let arguments = std::env::args_os().skip(1);
+    #[cfg(windows)]
+    let code = windows::setup::run_command_line(arguments);
+    #[cfg(not(windows))]
+    let code = match setup::parse_command_line(arguments) {
+        setup::CommandLine::App => None,
+        setup::CommandLine::Setup(_) => Some(setup::Outcome::Unsupported.code()),
+        setup::CommandLine::Refused => Some(setup::Outcome::BadArguments.code()),
+    };
+    code.map(i32::from)
+}
+
+/// What the app can install for the camera of this operating system.
+/// Construction is cheap and has no side effect.
+#[must_use]
+pub fn platform_camera_setup() -> Arc<dyn VirtualCameraSetup> {
+    #[cfg(windows)]
+    {
+        Arc::new(windows::WindowsCameraSetup::system())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Arc::new(UnavailableCameraSetup::new(LINUX_SETUP_REASON))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(UnavailableCameraSetup::new(MACOS_REASON))
+    }
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        Arc::new(UnavailableCameraSetup::new(OTHER_OS_REASON))
+    }
+}
 
 /// The virtual camera of the running operating system. Construction is
 /// cheap and has no side effect; the status is computed when asked.
@@ -72,7 +125,7 @@ pub fn unsupported_virtual_camera(reason: &str) -> Arc<dyn VirtualCameraPort> {
 
 #[cfg(test)]
 mod tests {
-    use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
+    use openrecord_application::ports::virtual_camera::{CameraName, VirtualCameraStatus};
 
     use super::*;
 
@@ -86,7 +139,7 @@ mod tests {
                     reason: reason.into()
                 }
             );
-            assert!(camera.start().is_err());
+            assert!(camera.start(&CameraName::default()).is_err());
             assert_eq!(
                 camera.status(),
                 VirtualCameraStatus::Unsupported {

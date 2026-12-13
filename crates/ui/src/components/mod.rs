@@ -27,7 +27,9 @@ pub use field::{field, FieldMessage};
 pub use focus_ring::{focus_ring, RING_ROOM};
 pub use ghost_button::{ghost_button, GHOST_HEIGHT, GHOST_LINE_HEIGHT};
 pub use icon::{chevron, icon, IconName};
-pub use menu::{menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
+pub use menu::{
+    menu_caption, menu_fill, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
+};
 pub use panel::{glass_panel, rim, section_header, sheen};
 pub use platform_badge::platform_badge;
 pub use segmented::segmented;
