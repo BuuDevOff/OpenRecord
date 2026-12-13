@@ -3,7 +3,7 @@
 use std::fmt;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     div, prelude::*, App, BoxShadow, Context, Div, Entity, Hsla, Image, ImageFormat, Render,
@@ -82,6 +82,8 @@ pub struct Shell {
     /// Whether the compositor animates the window's size changes, as it
     /// last took it (ADR-0032).
     resize_animation: Option<bool>,
+    /// The content settling after a maximize or a restore.
+    settle: motion::ResizeSettle,
 }
 
 impl fmt::Debug for Shell {
@@ -147,6 +149,7 @@ impl Shell {
             save_task: None,
             preferences_error: None,
             resize_animation,
+            settle: motion::ResizeSettle::default(),
         }
     }
 
@@ -301,8 +304,16 @@ impl Render for Shell {
         };
         let tabs = tab_bar(&labels, self.tab.index(), &palette, &on_tab);
 
+        let large = window.is_maximized() || window.is_fullscreen();
+        let settle = self.settle.note(large, Instant::now(), cx.reduce_motion());
+        if settle.is_some() {
+            window.request_animation_frame();
+        }
+        let (scale, opacity) = settle.unwrap_or((1.0, 1.0));
+        let viewport = window.viewport_size();
+
         let [violet, indigo] = palette.lights;
-        div()
+        let surface = div()
             .relative()
             .overflow_hidden()
             .size_full()
@@ -349,7 +360,14 @@ impl Render for Shell {
                             .child(content),
                         ("tab-content", self.tab.index()),
                     )),
-            )
+            );
+        // The surface settles, scaled up into place, after a maximize or a
+        // restore. The wrapper stays when settled, so the tree never changes.
+        div()
+            .size_full()
+            .px(viewport.width * ((1.0 - scale) / 2.0))
+            .py(viewport.height * ((1.0 - scale) / 2.0))
+            .child(surface.opacity(opacity))
     }
 }
 /// A soft coloured light: the blurred shadow of an ellipse that draws
