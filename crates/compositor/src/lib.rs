@@ -10,6 +10,9 @@
 //! - `D3d11Compositor` (Windows, ADR-0017): the same fit conversion and
 //!   scenes on the shared Direct3D 11 device, producing NV12 textures for
 //!   the hardware encoder without leaving the GPU.
+//! - [`CpuPreviewRenderer`] (ADR-0028): the program preview drawn on the
+//!   CPU, and [`TimedPreviewRenderer`], which measures any preview
+//!   renderer (ADR-0030).
 //!
 //! GPU compositing on Linux and macOS, masks, chroma key and color
 //! correction are later work (`TASK.md` section 4).
@@ -22,6 +25,7 @@ mod cpu_scene;
 #[cfg(windows)]
 mod d3d11;
 mod preview;
+mod preview_timing;
 mod scene;
 
 pub use cpu::CpuConverter;
@@ -31,4 +35,5 @@ pub use d3d11::{D3d11Compositor, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES};
 #[cfg(windows)]
 pub use openrecord_gpu::d3d11::GpuPassTimes;
 pub use preview::CpuPreviewRenderer;
+pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer, SUMMARY_PERIOD};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
