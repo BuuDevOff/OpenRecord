@@ -27,6 +27,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   installer (current user, no administrator rights, Start menu shortcut,
   uninstaller), a macOS disk image and a Linux AppImage, each built and
   checked on its CI runner (ADR-0035).
+- Update check (ADR-0036, proposed): a release build asks GitHub for the
+  list of releases once per start, with no account, token or identifier,
+  and shows a notice above every tab when a newer version is offered. On
+  Windows, Update downloads the installer, checks its SHA-256 against
+  the release's `SHA256SUMS.txt`, starts it and closes Open Record,
+  which the installer opens again; elsewhere Download opens the release
+  page. Nothing is installed while a recording runs. Settings > Updates
+  shows the version, turns the check at startup off and has Check now.
+  Development builds and version 0.0.0 never check.
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift
@@ -245,6 +254,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - A release build of the Windows program opens no console window.
+- `preferences.json` moves to format version 3 with
+  `check_for_updates`; older files are read with the check on. The
+  Privacy page names the one connection Open Record opens on its own,
+  the update check (ADR-0036).
 - The Display tab is gone: theme and glass settings are on the
   Appearance page of Settings, which scrolls when the window is short.
   The tabs are Production, Settings and Marketplace.

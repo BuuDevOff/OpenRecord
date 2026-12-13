@@ -200,7 +200,7 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 [ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
 [`docs/architecture/threading.md`](docs/architecture/threading.md) and the
 [ADR index](docs/adr/README.md). Most ADRs are accepted; ADR-0016, ADR-0023,
-ADR-0026 to ADR-0029 and ADR-0031 are still proposed.
+ADR-0026 to ADR-0029, ADR-0031, ADR-0035 and ADR-0036 are still proposed.
 
 ```text
 /
@@ -221,6 +221,7 @@ ADR-0026 to ADR-0029 and ADR-0031 are still proposed.
 │   ├── streaming/                 # RTMP/RTMPS client and fan-out
 │   ├── recovery/                  # Recovery scanner, repair and validation
 │   ├── storage/                   # Settings files and credential store
+│   ├── updates/                   # Update check (GitHub releases) and installer download
 │   ├── platform/                  # OS integration and resource monitor
 │   ├── virtual-camera/            # Virtual camera backends
 │   ├── virtual-camera-source/     # Windows camera media source DLL
