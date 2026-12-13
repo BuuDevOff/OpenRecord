@@ -2,6 +2,7 @@
 //! `hvc1` sample entry, and its samples (ISO/IEC 14496-15).
 
 use bytes::Bytes;
+use openrecord_application::ports::encoding::PacketFraming;
 
 use crate::annexb::{self, read_parameter_set, NalRole};
 
@@ -90,9 +91,13 @@ fn role(unit: &[u8]) -> NalRole {
     }
 }
 
-/// The MP4 sample of an Annex B HEVC access unit.
-pub(crate) fn sample(config: &HevcConfig, packet: &[u8]) -> Result<Bytes, String> {
-    annexb::sample(packet, role, &config.parameter_sets)
+/// The MP4 sample of an HEVC access unit framed as `framing`.
+pub(crate) fn sample(
+    config: &HevcConfig,
+    packet: &Bytes,
+    framing: PacketFraming,
+) -> Result<Bytes, String> {
+    annexb::sample(packet, framing, role, &config.parameter_sets)
 }
 
 #[cfg(test)]
@@ -140,6 +145,7 @@ pub(crate) mod tests {
         let config = parse(&record()).unwrap();
         let slice = [0x26, 0x01, 0xAF, 0x05];
         let mut packet = vec![0, 0, 0, 1, 0x46, 0x01, 0x10];
+        let mut length_prefixed = vec![0, 0, 0, 3, 0x46, 0x01, 0x10];
         for unit in [
             &VPS[..],
             &SPS[..],
@@ -149,13 +155,26 @@ pub(crate) mod tests {
         ] {
             packet.extend_from_slice(&[0, 0, 1]);
             packet.extend_from_slice(unit);
+            length_prefixed.extend_from_slice(&u32::try_from(unit.len()).unwrap().to_be_bytes());
+            length_prefixed.extend_from_slice(unit);
         }
-        let stored = sample(&config, &packet).unwrap();
+        let stored = sample(&config, &Bytes::from(packet), PacketFraming::AnnexB).unwrap();
         let mut expected = vec![0, 0, 0, 4];
         expected.extend_from_slice(&slice);
         assert_eq!(stored.as_ref(), expected.as_slice());
+        let lp = sample(
+            &config,
+            &Bytes::from(length_prefixed),
+            PacketFraming::LengthPrefixed4,
+        );
+        assert_eq!(lp.unwrap(), stored);
 
         let changed = [0, 0, 1, 0x42, 0x01, 0x01, 0x02, 0, 0, 1, 0x26, 0x01, 0xAF];
-        assert!(sample(&config, &changed).is_err());
+        assert!(sample(
+            &config,
+            &Bytes::copy_from_slice(&changed),
+            PacketFraming::AnnexB
+        )
+        .is_err());
     }
 }

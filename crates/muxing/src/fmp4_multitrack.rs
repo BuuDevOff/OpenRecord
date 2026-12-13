@@ -35,7 +35,9 @@ use std::fmt;
 use std::time::Duration;
 
 use bytes::Bytes;
-use openrecord_application::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
+use openrecord_application::ports::encoding::{
+    AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
+};
 use openrecord_application::ports::muxing::{
     AudioTrackConfig, Checkpoint, ContainerWriter, MuxError, MuxSummary, SyncWrite, TrackConfig,
     TrackIndex, VideoTrackConfig,
@@ -654,6 +656,18 @@ impl<W: SyncWrite> ContainerWriter for Fmp4MultitrackWriter<W> {
         if track >= self.tracks.len() {
             return Err(MuxError::InvalidPacket(format!("no track {track}")));
         }
+        // AV1 video holds OBUs; audio packets are plain frames.
+        let expected = if self.tracks[track].is_video() {
+            PacketFraming::Obu
+        } else {
+            PacketFraming::Raw
+        };
+        if packet.framing != expected {
+            return Err(MuxError::InvalidPacket(format!(
+                "track {track}: expected {expected:?} framing, not {:?}",
+                packet.framing
+            )));
+        }
         if self.tracks[0].origin.is_none() {
             if track != 0 {
                 if self.held.len() >= MAX_HELD_PACKETS {
@@ -856,7 +870,6 @@ mod tests {
     use super::*;
     use crate::fmp4::tests::packet;
     use crate::scan::scan_fragmented_mp4;
-    use openrecord_application::ports::encoding::PacketFraming;
 
     const AV1C: [u8; 4] = [0x81, 0x00, 0x0C, 0x00];
     const ASC: [u8; 2] = [0x11, 0x90];
@@ -1362,7 +1375,19 @@ mod tests {
             writer.write_packet(2, &packet(0, true)),
             Err(MuxError::InvalidPacket(_))
         ));
+        let mut annex_b = packet(0, true);
+        annex_b.framing = PacketFraming::AnnexB;
+        assert!(matches!(
+            writer.write_packet(0, &annex_b),
+            Err(MuxError::InvalidPacket(message)) if message.contains("AnnexB")
+        ));
         writer.write_packet(0, &packet(0, true)).unwrap();
+        let mut framed_audio = audio_packet(1, 0, 0, 1);
+        framed_audio.framing = PacketFraming::Obu;
+        assert!(matches!(
+            writer.write_packet(1, &framed_audio),
+            Err(MuxError::InvalidPacket(message)) if message.contains("Obu")
+        ));
         writer.write_packet(1, &audio_packet(1, 0, 0, 1)).unwrap();
         assert!(matches!(
             writer.write_packet(1, &audio_packet(1, 0, 0, 1)),

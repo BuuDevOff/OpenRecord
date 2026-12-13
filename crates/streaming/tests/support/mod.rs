@@ -172,6 +172,16 @@ pub fn annex_b_frame(keyframe: bool, size: usize, fill: u8) -> Vec<u8> {
     data
 }
 
+/// [`annex_b_frame`] as an encoder that writes 4-byte lengths hands it
+/// out: the delimiter, then the slice, each behind its length.
+pub fn length_prefixed_frame(keyframe: bool, size: usize, fill: u8) -> Vec<u8> {
+    let mut data = vec![0, 0, 0, 2, 0x09, 0xF0];
+    data.extend_from_slice(&u32::try_from(size).unwrap().to_be_bytes());
+    data.push(if keyframe { 0x65 } else { 0x41 });
+    data.extend(std::iter::repeat_n(fill, size.saturating_sub(1)));
+    data
+}
+
 /// The FLV body the client must send for [`annex_b_frame`]: the AUD is
 /// dropped and the slice gets a 4-byte length.
 pub fn expected_avc_body(keyframe: bool, composition_ms: i32, size: usize, fill: u8) -> Vec<u8> {
@@ -192,6 +202,18 @@ pub fn video(dts_ms: i64, pts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamP
         dts: millis(dts_ms),
         is_keyframe: keyframe,
     })
+}
+
+/// [`video`] for data from [`length_prefixed_frame`].
+pub fn length_prefixed_video(
+    dts_ms: i64,
+    pts_ms: i64,
+    keyframe: bool,
+    data: Vec<u8>,
+) -> StreamPacket {
+    let mut packet = video(dts_ms, pts_ms, keyframe, data);
+    packet.packet.framing = PacketFraming::LengthPrefixed4;
+    packet
 }
 
 pub fn hevc(dts_ms: i64, keyframe: bool, data: Vec<u8>) -> StreamPacket {

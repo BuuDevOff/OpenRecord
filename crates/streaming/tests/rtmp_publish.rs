@@ -18,7 +18,8 @@ use openrecord_streaming::{RtmpConfig, RtmpTransport, TlsTrust};
 use support::fake_rtmp::{Amf, Behavior, FakeRtmp, Session};
 use support::{
     annex_b_frame, audio, av1, av1_layout, config, expected_avc_body, h264_layout, hevc,
-    hevc_layout, obu, target, video, AUDIO_SPECIFIC_CONFIG, AV1C, AVCC, KEY,
+    hevc_layout, length_prefixed_frame, length_prefixed_video, obu, target, video,
+    AUDIO_SPECIFIC_CONFIG, AV1C, AVCC, KEY,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -265,6 +266,35 @@ fn publishes_the_whole_sequence_with_the_expected_bytes() {
     );
     assert!(session.client_closed);
     assert_eq!(session.extended_mismatches, 0);
+}
+
+#[test]
+fn length_prefixed_frames_go_out_as_annex_b_frames_do() {
+    let server = FakeRtmp::start(vec![Behavior::default()]);
+    let transport = transport();
+    let mut connection = connect(&transport, &server, "app").unwrap();
+    for (dts, pts, keyframe, size, fill) in [
+        (1_000, 1_000, true, 10_000, 0xAB),
+        (1_033, 1_066, false, 500, 0x22),
+    ] {
+        let data = length_prefixed_frame(keyframe, size, fill);
+        connection
+            .send(&length_prefixed_video(dts, pts, keyframe, data))
+            .unwrap();
+    }
+    connection.finish().unwrap();
+    let sessions = server.wait_until(WAIT, ended);
+    let media = sessions[0].media();
+    let video: Vec<&[u8]> = media
+        .iter()
+        .filter(|message| message.type_id == 9)
+        .map(|message| message.payload.as_slice())
+        .collect();
+    // The sequence header, then the bodies the Annex B frames of the
+    // first test give.
+    assert_eq!(video.len(), 3);
+    assert_eq!(video[1], expected_avc_body(true, 0, 10_000, 0xAB));
+    assert_eq!(video[2], expected_avc_body(false, 33, 500, 0x22));
 }
 
 #[test]

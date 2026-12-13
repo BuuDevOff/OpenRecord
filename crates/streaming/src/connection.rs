@@ -19,7 +19,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use openrecord_application::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
+use openrecord_application::ports::encoding::{
+    AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
+};
 use openrecord_application::ports::streaming::{
     AbortSignal, NalFraming, PublishConnection, PublishError, StreamFailure, StreamLayout,
     StreamPacket, Track,
@@ -50,20 +52,14 @@ const FLASH_VER: &str = concat!(
 /// `encoder` of `onMetaData`.
 const ENCODER: &str = concat!("OpenRecord ", env!("CARGO_PKG_VERSION"));
 
-/// How the video track is sent.
+/// How the video track is sent. H.264 and HEVC NAL units always go out
+/// behind 4-byte lengths, which `config` declares.
 #[derive(Debug, Clone)]
 enum VideoPlan {
-    /// Legacy AVC tags; `config` declares 4-byte lengths when packets are
-    /// converted from Annex B.
-    H264 {
-        framing: NalFraming,
-        config: Vec<u8>,
-    },
+    /// Legacy AVC tags.
+    H264 { config: Vec<u8> },
     /// Enhanced RTMP `hvc1`.
-    Hevc {
-        framing: NalFraming,
-        config: Vec<u8>,
-    },
+    Hevc { config: Vec<u8> },
     /// Enhanced RTMP `av01`; `configOBUs` may still be missing.
     Av1 { av1c: Bytes },
 }
@@ -105,7 +101,6 @@ impl MediaPlan {
         let (plan, codec_id) = match video.codec {
             VideoCodec::H264 => (
                 VideoPlan::H264 {
-                    framing: video.nal_framing,
                     config: nal_config(NalCodec::H264, video.nal_framing, config)
                         .map_err(|_| internal())?,
                 },
@@ -113,7 +108,6 @@ impl MediaPlan {
             ),
             VideoCodec::Hevc => (
                 VideoPlan::Hevc {
-                    framing: video.nal_framing,
                     config: nal_config(NalCodec::Hevc, video.nal_framing, config)
                         .map_err(|_| internal())?,
                 },
@@ -168,6 +162,11 @@ impl MediaPlan {
     }
 }
 
+/// The configuration record sent for `config`: one that declares 4-byte
+/// NAL unit lengths, the only size packets carry
+/// ([`PacketFraming::LengthPrefixed4`]). An encoder that writes Annex B
+/// may declare any size, which is rewritten; a length-prefixed encoder
+/// must declare 4 bytes.
 fn nal_config(
     codec: NalCodec,
     framing: NalFraming,
@@ -176,7 +175,9 @@ fn nal_config(
     match framing {
         NalFraming::AnnexB => nal::with_four_byte_lengths(codec, config),
         NalFraming::LengthPrefixed => {
-            nal::check_config(codec, config)?;
+            if nal::length_size(codec, config)? != 4 {
+                return Err(nal::NalError::InvalidConfig);
+            }
             Ok(config.to_vec())
         }
     }
@@ -617,23 +618,24 @@ impl RtmpConnection {
         let composition =
             i32::try_from(pts - dts).unwrap_or(if pts > dts { i32::MAX } else { i32::MIN });
         let data = packet.packet.data.as_ref();
+        let framing = packet.packet.framing;
         self.body.clear();
         let (csid, type_id) = match packet.track {
             Track::Video => {
                 let keyframe = packet.packet.is_keyframe;
                 match &self.plan.video {
-                    VideoPlan::H264 { framing, .. } => {
+                    VideoPlan::H264 { .. } => {
                         flv::avc_nalu_header(&mut self.body, keyframe, composition);
-                        append_nal_units(NalCodec::H264, *framing, data, &mut self.body)?;
+                        append_nal_units(NalCodec::H264, framing, data, &mut self.body)?;
                     }
-                    VideoPlan::Hevc { framing, .. } => {
+                    VideoPlan::Hevc { .. } => {
                         flv::ex_coded_frames_header(
                             &mut self.body,
                             FourCc::Hevc,
                             keyframe,
                             composition,
                         );
-                        append_nal_units(NalCodec::Hevc, *framing, data, &mut self.body)?;
+                        append_nal_units(NalCodec::Hevc, framing, data, &mut self.body)?;
                     }
                     VideoPlan::Av1 { .. } => {
                         flv::ex_coded_frames_header(&mut self.body, FourCc::Av1, keyframe, 0);
@@ -653,20 +655,21 @@ impl RtmpConnection {
     }
 }
 
+/// Append the NAL units of an H.264 or HEVC packet to `out` behind 4-byte
+/// lengths, without access unit delimiters: Annex B packets are converted,
+/// length-prefixed ones copied as they are (ADR-0051).
 fn append_nal_units(
     codec: NalCodec,
-    framing: NalFraming,
+    framing: PacketFraming,
     data: &[u8],
     out: &mut Vec<u8>,
 ) -> Result<(), PublishError> {
-    match framing {
-        NalFraming::AnnexB => nal::annex_b_to_length_prefixed(codec, data, out)
-            .map_err(|_| PublishError::fatal(StreamFailure::Internal)),
-        NalFraming::LengthPrefixed => {
-            out.extend_from_slice(data);
-            Ok(())
-        }
-    }
+    let appended = match framing {
+        PacketFraming::AnnexB => nal::annex_b_to_length_prefixed(codec, data, out),
+        PacketFraming::LengthPrefixed4 => nal::append_length_prefixed(codec, data, out),
+        PacketFraming::Raw | PacketFraming::Obu => Err(nal::NalError::NotAnnexB),
+    };
+    appended.map_err(|_| PublishError::fatal(StreamFailure::Internal))
 }
 
 /// The stream id of a `createStream` result: a whole number from 1 to
@@ -841,6 +844,57 @@ mod tests {
             panic!("not H.264");
         };
         assert_eq!(config[4], 0xFF);
+    }
+
+    #[test]
+    fn length_prefixed_plans_need_a_record_of_four_byte_lengths() {
+        let length_prefixed = |config| {
+            let mut layout = layout(VideoCodec::H264, config, None);
+            layout.video.nal_framing = NalFraming::LengthPrefixed;
+            MediaPlan::new(&layout)
+        };
+        // AVCC declares 1-byte lengths (0xFC).
+        assert_eq!(
+            length_prefixed(AVCC).unwrap_err(),
+            PublishError::fatal(StreamFailure::Internal)
+        );
+        let plan = length_prefixed(&[1, 0x42, 0xC0, 0x1E, 0xFF, 0xE0]).unwrap();
+        let VideoPlan::H264 { config } = plan.video else {
+            panic!("not H.264");
+        };
+        assert_eq!(config, [1, 0x42, 0xC0, 0x1E, 0xFF, 0xE0], "sent as it is");
+    }
+
+    #[test]
+    fn nal_units_of_either_framing_give_the_same_body() {
+        let units: [&[u8]; 4] = [&[0x09, 0xF0], &[0x67, 0x42], &[0x68, 0xCE], &[0x65, 0x88]];
+        let (mut annex_b, mut length_prefixed) = (Vec::new(), Vec::new());
+        for unit in units {
+            annex_b.extend_from_slice(&[0, 0, 1]);
+            annex_b.extend_from_slice(unit);
+            length_prefixed.extend_from_slice(&u32::try_from(unit.len()).unwrap().to_be_bytes());
+            length_prefixed.extend_from_slice(unit);
+        }
+        let body = |framing, data: &[u8]| {
+            let mut out = Vec::new();
+            append_nal_units(NalCodec::H264, framing, data, &mut out).map(|()| out)
+        };
+        let expected = body(PacketFraming::AnnexB, &annex_b).unwrap();
+        assert_eq!(
+            body(PacketFraming::LengthPrefixed4, &length_prefixed).unwrap(),
+            expected
+        );
+        assert_eq!(&expected[..4], &[0, 0, 0, 2], "the delimiter is dropped");
+        for framing in [PacketFraming::Raw, PacketFraming::Obu] {
+            assert_eq!(
+                body(framing, &length_prefixed).unwrap_err(),
+                PublishError::fatal(StreamFailure::Internal)
+            );
+        }
+        assert_eq!(
+            body(PacketFraming::LengthPrefixed4, &annex_b).unwrap_err(),
+            PublishError::fatal(StreamFailure::Internal)
+        );
     }
 
     #[test]

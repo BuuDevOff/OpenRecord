@@ -22,10 +22,13 @@
 //!
 //! # Framing contract for video encoders
 //!
-//! [`VideoTrackInfo::nal_framing`] says how H.264 and HEVC packets are
-//! framed: Annex B start codes or length prefixes of the size the
-//! decoder configuration declares. [`VideoTrackInfo::decoder_config`] is
-//! the `avcC`, `hvcC` or `av1C` record that `VideoEncoder::codec_config`
+//! Each packet says how it is framed (`EncodedPacket::framing`): H.264
+//! and HEVC NAL units behind Annex B start codes or behind 4-byte lengths
+//! (ADR-0051). [`VideoTrackInfo::nal_framing`] says how to read the
+//! length size of the decoder configuration: rewritten to 4 bytes for an
+//! Annex B encoder, which may declare any size, and required to be 4 bytes
+//! for a length-prefixed one. [`VideoTrackInfo::decoder_config`] is the
+//! `avcC`, `hvcC` or `av1C` record that `VideoEncoder::codec_config`
 //! already documents.
 
 use std::fmt;
@@ -46,13 +49,15 @@ use crate::services::destinations::PublishTarget;
 // Stream layout and packets
 // ---------------------------------------------------------------------------
 
-/// How the NAL units of an H.264 or HEVC packet are delimited.
+/// How an H.264 or HEVC encoder delimits NAL units, which says what the
+/// length size of its decoder configuration record means.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NalFraming {
-    /// Annex B start codes (`00 00 01` or `00 00 00 01`).
+    /// Annex B start codes (`00 00 01` or `00 00 00 01`); the record's
+    /// length size is not used and may be anything.
     AnnexB,
-    /// Big-endian length prefixes of the size declared in the decoder
-    /// configuration record (`lengthSizeMinusOne + 1` bytes).
+    /// Big-endian 4-byte length prefixes, which the record declares
+    /// (`lengthSizeMinusOne` 3).
     LengthPrefixed,
 }
 
@@ -72,7 +77,8 @@ pub struct VideoTrackInfo {
     /// Decoder configuration record: `avcC` for H.264, `hvcC` for HEVC,
     /// `av1C` for AV1 (its `configOBUs` may be empty).
     pub decoder_config: Bytes,
-    /// Framing of H.264 and HEVC packets; ignored for other codecs.
+    /// Framing of the H.264 or HEVC encoder, for its decoder configuration;
+    /// ignored for other codecs. Each packet carries its own framing.
     pub nal_framing: NalFraming,
 }
 
