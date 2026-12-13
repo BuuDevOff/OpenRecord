@@ -33,6 +33,7 @@ openrecord-storage.workspace = true
 openrecord-streaming.workspace = true
 openrecord-telemetry.workspace = true
 openrecord-ui.workspace = true
+openrecord-updates.workspace = true
 openrecord-virtual-camera.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

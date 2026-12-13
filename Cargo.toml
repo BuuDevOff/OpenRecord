@@ -61,6 +61,7 @@ openrecord-platform = { path = "crates/platform" }
 openrecord-ui = { path = "crates/ui" }
 openrecord-telemetry = { path = "crates/telemetry" }
 openrecord-virtual-camera = { path = "crates/virtual-camera" }
+openrecord-updates = { path = "crates/updates" }
 
 # Third-party dependencies in use today. Additional libraries (tokio,
 # bytes, parking_lot, crossbeam-channel, …) are added to this block when

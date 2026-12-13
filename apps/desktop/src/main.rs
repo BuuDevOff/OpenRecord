@@ -44,6 +44,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::ports::capture::VideoCapturePort;
+use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
 use openrecord_application::services::program_preview::{
@@ -52,8 +53,10 @@ use openrecord_application::services::program_preview::{
 use openrecord_application::services::recorder::RecorderService;
 use openrecord_application::services::scene::{SaveState, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
+use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::ImageFileLoader;
 use openrecord_compositor::CpuPreviewRenderer;
+use openrecord_domain::version::Version;
 use openrecord_platform::{SystemResourceMonitor, SystemWindowBackdrop};
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
 use openrecord_storage::{
@@ -62,7 +65,8 @@ use openrecord_storage::{
     AUDIO_ROUTING_FILE,
 };
 use openrecord_streaming::{RtmpConfig, RtmpTransport};
-use openrecord_ui::{Persistence, ScenePersistence, UiServices};
+use openrecord_ui::{Persistence, ScenePersistence, UiServices, UpdateServices};
+use openrecord_updates::{DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -105,6 +109,7 @@ fn main() {
     services.resources = Arc::new(SystemResourceMonitor::new());
     services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
+    services.updates = update_services();
     // Kept for the whole session. Nothing starts a stream yet: no UI
     // control is wired to it (ADR-0023).
     let _streaming = Arc::new(StreamingService::new(
@@ -120,6 +125,44 @@ fn main() {
         flush_scenes_on_exit(&scenes);
     }
     info!("openrecord desktop exiting");
+}
+
+/// The update check and installer (ADR-0036). A development build and
+/// the `0.0.0` placeholder version never look for updates. On Windows x64
+/// the release's setup program is downloaded into the temporary folder and
+/// started; elsewhere the release page opens.
+fn update_services() -> UpdateServices {
+    let version = env!("CARGO_PKG_VERSION");
+    let current = match version.parse::<Version>() {
+        Ok(current) => current,
+        Err(error) => {
+            warn!(%error, "the program's version is not SemVer: no update check");
+            return UpdateServices::none(version);
+        }
+    };
+    if !checks_for_updates(&current, cfg!(debug_assertions)) {
+        return UpdateServices::none(version);
+    }
+    let windows_x64 = cfg!(all(target_os = "windows", target_arch = "x86_64"));
+    let platform = if windows_x64 {
+        UpdatePlatform::WindowsX64
+    } else {
+        UpdatePlatform::DownloadPage
+    };
+    let installer = windows_x64.then(|| {
+        Arc::new(DownloadingInstaller::windows_setup(
+            std::env::temp_dir().join("OpenRecord-update"),
+        )) as Arc<dyn UpdateInstaller>
+    });
+    UpdateServices {
+        check: Some(Arc::new(UpdateCheck::new(
+            Arc::new(GithubReleases::new()),
+            current,
+            platform,
+        ))),
+        installer,
+        version: version.to_owned(),
+    }
 }
 
 /// Recordings go to `Open Record` in the user's Videos folder. Debug

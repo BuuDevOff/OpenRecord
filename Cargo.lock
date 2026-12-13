@@ -3833,6 +3833,7 @@ dependencies = [
  "openrecord-streaming",
  "openrecord-telemetry",
  "openrecord-ui",
+ "openrecord-updates",
  "openrecord-virtual-camera",
  "tracing",
  "tracing-subscriber",
