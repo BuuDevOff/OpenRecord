@@ -41,6 +41,7 @@ supersede an earlier one; we never edit history.
 | [0060](0060-graphics-backend-per-platform.md) | Graphics backend per platform | proposed |
 | [0061](0061-media-pipeline-canvases-scene-compositor-and-output-fan-out.md) | Media pipeline: canvases, scene compositor and output fan-out | proposed |
 | [0062](0062-hardware-encoder-backends-selection-probing-and-loading.md) | Hardware encoder backends: selection, probing and loading | proposed |
+| [0063](0063-storage-layout-formats-migrations-and-recording-library.md) | Storage layout, formats, migrations and the recording library | proposed |
 
 ## Writing a new ADR
 
