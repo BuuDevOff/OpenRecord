@@ -206,6 +206,39 @@ mod tests {
             .unwrap()
     }
 
+    /// Time to draw one 3440 × 1440 display, fitted, at three preview
+    /// sizes. Run in release:
+    /// `cargo test --release -p openrecord-compositor --lib -- --ignored --nocapture render_time`.
+    #[test]
+    #[ignore = "timing; run in release with --ignored --nocapture"]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    fn render_time_of_a_fitted_display() {
+        let display = frame(3440, 1440, |x, y| {
+            [(x % 251) as u8, (y % 241) as u8, 90, 255]
+        });
+        let renderer = CpuPreviewRenderer::new();
+        for (width, height) in [(640_u32, 360_u32), (1280, 720), (1920, 1080)] {
+            let drawn = width as f32 * 1440.0 / 3440.0;
+            let top = (height as f32 - drawn) / 2.0;
+            let scene = Scene {
+                background: [0, 0, 0],
+                layers: vec![Layer::new(0, Rect::new(0.0, top, width as f32, drawn))],
+            };
+            renderer
+                .render(&scene, std::slice::from_ref(&display), width, height)
+                .unwrap();
+            let runs = 30;
+            let start = std::time::Instant::now();
+            for _ in 0..runs {
+                renderer
+                    .render(&scene, std::slice::from_ref(&display), width, height)
+                    .unwrap();
+            }
+            let each = start.elapsed() / runs;
+            println!("3440x1440 display drawn at {width}x{height}: {each:?} per frame");
+        }
+    }
+
     #[test]
     fn an_empty_scene_is_the_opaque_background() {
         let scene = Scene {
