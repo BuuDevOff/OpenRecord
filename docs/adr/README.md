@@ -39,6 +39,7 @@ supersede an earlier one; we never edit history.
 | [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
 | [0060](0060-graphics-backend-per-platform.md) | Graphics backend per platform | proposed |
+| [0061](0061-media-pipeline-canvases-scene-compositor-and-output-fan-out.md) | Media pipeline: canvases, scene compositor and output fan-out | proposed |
 
 ## Writing a new ADR
 
