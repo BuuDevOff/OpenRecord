@@ -160,6 +160,8 @@ fragment); progress for long repairs.
   (`…recovered-2.mp4`), which the report lists as an earlier copy.
 - Escape is taken by the report while it is open, before any other view
   sees it.
+- The list shows no scrollbar: past 240 px, the last lines of the list
+  sit below its edge with nothing to say so.
 
 ## Verification
 

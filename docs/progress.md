@@ -116,9 +116,13 @@ copy is partial.
     `…09-26-23.mp4` (511,673 bytes, stopped 14.3 s after it was created)
     and showed "1 earlier recording needs attention."; then that
     instance logged a repair (`partial=false`) and a removal
-    (`removed=2`) that I did not click; its copy (511,673 bytes) stayed.
-    The clicks cannot be attributed: a later capture showed a real
-    pointer hovering the window. Another instance, minimized, exited
+    (`removed=2`) for which no click had been posted; its copy (511,673
+    bytes) stayed. The only path to a removal in the UI is the
+    question's "Remove original" button, so the repair, the question and
+    the confirmation were all clicked; the clicks cannot be attributed.
+    A later capture showed a real pointer hovering the window, and other
+    app instances, not started for this run, were running on the machine
+    at the same time; either may explain it, which is not proven. Another instance, minimized, exited
     without a log line. Both runs were set aside and the steps above
     were redone with a log check after each click.
   - The recordings, copies, captures and logs (the captures show the
@@ -130,7 +134,7 @@ copy is partial.
     (nothing found, scan failed, found, repairing, repaired full and
     partial, repair failed, refused, keep and Escape, removed, refused
     removal, done).
-  - Gate at `8387a0e` (the commit after it changes documentation only):
+  - Gate at `8387a0e` (the commits after it change documentation only):
     `cargo fmt --all -- --check` clean; `cargo clippy --workspace
     --all-targets -- -D warnings` clean; `cargo test --workspace` 1460
     passed, 0 failed, 22 ignored (35 tests added on the branch);
@@ -145,7 +149,11 @@ copy is partial.
   "dismiss", so unrepaired recordings come back at every start; a hidden
   notice forgets this session's checks, so the next start repairs again
   into `…recovered-2`; the copies were checked by byte comparison, not
-  played or decoded here; the preview area shrinks while the report is
+  played or decoded here; the list scrolls past 240 px with no visible
+  scrollbar, and after the fix row B's last detail line (the journal
+  line) sat below the fold on the captures: scrolling was not tried in
+  the app; the Marketplace tab was not looked at after the shell's tab
+  area became a flex column; the preview area shrinks while the report is
   open and the Mobile tile's label clipped at one size (the stage's own
   layout); release builds, macOS and Linux were not run.
 
