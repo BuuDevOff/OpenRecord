@@ -33,11 +33,9 @@
 //! let visible = self.exposed.read(cx).shows(window);
 //! ```
 
-use std::sync::Arc;
-
 use gpui::{canvas, prelude::*, Bounds, Context, Entity, Pixels, Task, Window};
 use openrecord_application::ports::exposure::{
-    ClientRect, Exposure, ExposureTracker, ExposureWatch, NativeWindow,
+    ClientRect, Exposure, ExposureChanges, ExposureTracker, ExposureWatch, NativeWindow,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -46,25 +44,17 @@ use crate::services::UiServices;
 /// Whether one element of a window can be seen. See the module
 /// documentation.
 pub struct Exposed {
-    /// The watch of the element's bounds, from the first layout on.
-    watching: Option<Watching>,
-    /// The newest answer.
-    exposure: Exposure,
-}
-
-/// A watch and the task that applies its changes.
-struct Watching {
-    watch: ExposureWatch,
-    /// Dropping it stops the changes.
-    _changes: Task<()>,
+    tracking: Tracking,
+    /// Applies the tracker's changes; dropping it stops them.
+    changes: Option<Task<()>>,
 }
 
 impl std::fmt::Debug for Exposed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Exposed")
-            .field("watching", &self.watching.is_some())
-            .field("exposure", &self.exposure)
-            .finish_non_exhaustive()
+            .field("tracking", &self.tracking)
+            .field("applying_changes", &self.changes.is_some())
+            .finish()
     }
 }
 
@@ -73,14 +63,14 @@ impl Exposed {
     /// out.
     pub fn new(_cx: &mut Context<'_, Self>) -> Self {
         Self {
-            watching: None,
-            exposure: Exposure::Unknown,
+            tracking: Tracking::default(),
+            changes: None,
         }
     }
 
     /// The newest answer.
     pub fn exposure(&self) -> Exposure {
-        self.exposure
+        self.tracking.exposure
     }
 
     /// Whether to draw the element in `window` now: GPUI says the window is
@@ -115,23 +105,17 @@ impl Exposed {
             bounds.size.height.as_f32(),
             window.scale_factor(),
         );
-        match &self.watching {
-            Some(watching) => watching.watch.set_region(region),
-            None => self.start(region, window, cx),
-        }
-    }
-
-    /// Watch `region` of `window`, when the window has a native handle the
-    /// tracker can use.
-    fn start(&mut self, region: ClientRect, window: &Window, cx: &mut Context<'_, Self>) {
-        let Some(native) = native_window(window) else {
+        let tracker = cx.global::<UiServices>().exposure.as_ref();
+        let Placed::Started {
+            mut changes,
+            redraw,
+        } = self
+            .tracking
+            .place(region, || native_window(window), tracker)
+        else {
             return;
         };
-        let tracker: Arc<dyn ExposureTracker> = Arc::clone(&cx.global::<UiServices>().exposure);
-        let watch = tracker.watch(native, region);
-        let mut changes = watch.changes();
-        let initial = watch.exposure();
-        let task = cx.spawn(async move |this, cx| {
+        self.changes = Some(cx.spawn(async move |this, cx| {
             while let Some(exposure) = changes.changed().await {
                 if this
                     .update(cx, |exposed, cx| exposed.set(exposure, cx))
@@ -140,24 +124,74 @@ impl Exposed {
                     break;
                 }
             }
-        });
-        self.watching = Some(Watching {
-            watch,
-            _changes: task,
-        });
-        // Laid out during a frame: notify only if drawing must change.
-        if initial.should_render() == self.exposure.should_render() {
-            self.exposure = initial;
-        } else {
-            self.set(initial, cx);
+        }));
+        if redraw {
+            cx.notify();
         }
     }
 
     fn set(&mut self, exposure: Exposure, cx: &mut Context<'_, Self>) {
-        if self.exposure != exposure {
-            self.exposure = exposure;
+        if self.tracking.set(exposure) {
             cx.notify();
         }
+    }
+}
+
+/// The part of [`Exposed`] that needs no GPUI: the watch and the newest
+/// answer.
+#[derive(Debug, Default)]
+struct Tracking {
+    /// The watch of the probe's bounds, from the first layout on.
+    watch: Option<ExposureWatch>,
+    /// The newest answer; [`Exposure::Unknown`] until a watch starts.
+    exposure: Exposure,
+}
+
+/// What a layout of the probe asks of the entity.
+enum Placed {
+    /// The watched region was moved, or there is nothing to watch.
+    Kept,
+    /// A watch started: apply its `changes`, and redraw now if `redraw`.
+    Started {
+        changes: ExposureChanges,
+        redraw: bool,
+    },
+}
+
+impl Tracking {
+    /// The probe was laid out over `region` of the window that `window`
+    /// names, if it has a native handle.
+    fn place(
+        &mut self,
+        region: ClientRect,
+        window: impl FnOnce() -> Option<NativeWindow>,
+        tracker: &dyn ExposureTracker,
+    ) -> Placed {
+        if let Some(watch) = &self.watch {
+            watch.set_region(region);
+            return Placed::Kept;
+        }
+        let Some(window) = window() else {
+            return Placed::Kept;
+        };
+        let watch = tracker.watch(window, region);
+        let changes = watch.changes();
+        let initial = watch.exposure();
+        self.watch = Some(watch);
+        // Laid out during a frame: redraw only if drawing must change.
+        let redraw = initial.should_render() != self.exposure.should_render();
+        self.exposure = initial;
+        Placed::Started { changes, redraw }
+    }
+
+    /// Take the tracker's newest answer. Returns whether it changed, so
+    /// that the views using it redraw.
+    fn set(&mut self, exposure: Exposure) -> bool {
+        if self.exposure == exposure {
+            return false;
+        }
+        self.exposure = exposure;
+        true
     }
 }
 
@@ -193,7 +227,119 @@ fn client_rect(left: f32, top: f32, width: f32, height: f32, scale: f32) -> Clie
 
 #[cfg(test)]
 mod tests {
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Poll, Waker};
+
+    use openrecord_application::ports::exposure::ManualExposureTracker;
+
     use super::*;
+
+    const WINDOW: NativeWindow = NativeWindow::from_raw(0x2a);
+
+    /// Poll `future` once, without waiting.
+    fn poll_now<F: Future>(future: F) -> Poll<F::Output> {
+        let mut future = pin!(future);
+        future
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(Waker::noop()))
+    }
+
+    /// The change stream of a probe laid out once, at `region`.
+    fn started(
+        tracking: &mut Tracking,
+        tracker: &ManualExposureTracker,
+        region: ClientRect,
+    ) -> (ExposureChanges, bool) {
+        match tracking.place(region, || Some(WINDOW), tracker) {
+            Placed::Started { changes, redraw } => (changes, redraw),
+            Placed::Kept => panic!("the first layout must start a watch"),
+        }
+    }
+
+    #[test]
+    fn the_first_layout_watches_the_probe_s_region() {
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        let mut tracking = Tracking::default();
+        let region = ClientRect::new(10, 20, 310, 220);
+        // Unknown and Visible both draw: no redraw needed.
+        let (_changes, redraw) = started(&mut tracking, &tracker, region);
+        assert!(!redraw);
+        assert_eq!(tracker.watched(), vec![(WINDOW, region)]);
+        assert_eq!(tracking.exposure, Exposure::Visible);
+    }
+
+    #[test]
+    fn a_hidden_first_answer_redraws_at_once() {
+        let tracker = ManualExposureTracker::new(Exposure::Covered);
+        let mut tracking = Tracking::default();
+        let (_changes, redraw) = started(&mut tracking, &tracker, ClientRect::new(0, 0, 8, 8));
+        assert!(redraw);
+        assert!(!tracking.exposure.should_render());
+    }
+
+    #[test]
+    fn later_layouts_move_the_region_and_start_nothing() {
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        let mut tracking = Tracking::default();
+        let _changes = started(&mut tracking, &tracker, ClientRect::new(0, 0, 8, 8));
+        let moved = ClientRect::new(4, 4, 12, 12);
+        let placed = tracking.place(moved, || panic!("not asked again"), &tracker);
+        assert!(matches!(placed, Placed::Kept));
+        assert_eq!(tracker.watched(), vec![(WINDOW, moved)]);
+        assert_eq!(tracker.wakes(), 1);
+        // The same bounds at the next frame wake nothing.
+        let _ = tracking.place(moved, || None, &tracker);
+        assert_eq!(tracker.wakes(), 1);
+    }
+
+    #[test]
+    fn a_window_without_a_native_handle_stays_unknown() {
+        let tracker = ManualExposureTracker::new(Exposure::Covered);
+        let mut tracking = Tracking::default();
+        let placed = tracking.place(ClientRect::new(0, 0, 8, 8), || None, &tracker);
+        assert!(matches!(placed, Placed::Kept));
+        assert_eq!(tracker.watched(), Vec::<(NativeWindow, ClientRect)>::new());
+        assert_eq!(tracking.exposure, Exposure::Unknown);
+        assert!(tracking.exposure.should_render());
+    }
+
+    #[test]
+    fn every_change_reaches_the_bridge_and_asks_for_a_redraw() {
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        let mut tracking = Tracking::default();
+        let (mut changes, _) = started(&mut tracking, &tracker, ClientRect::new(0, 0, 8, 8));
+        assert_eq!(poll_now(changes.changed()), Poll::Pending);
+
+        tracker.set(Exposure::Covered);
+        let Poll::Ready(Some(covered)) = poll_now(changes.changed()) else {
+            panic!("a change must be ready");
+        };
+        assert_eq!(covered, Exposure::Covered);
+        assert!(tracking.set(covered));
+        assert!(!tracking.exposure.should_render());
+        // The same answer again changes nothing.
+        assert!(!tracking.set(Exposure::Covered));
+
+        // Uncovered: drawing resumes.
+        tracker.set(Exposure::Visible);
+        assert_eq!(
+            poll_now(changes.changed()),
+            Poll::Ready(Some(Exposure::Visible))
+        );
+        assert!(tracking.set(Exposure::Visible));
+        assert!(tracking.exposure.should_render());
+    }
+
+    #[test]
+    fn dropping_the_bridge_ends_the_watch_and_its_changes() {
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        let mut tracking = Tracking::default();
+        let (mut changes, _) = started(&mut tracking, &tracker, ClientRect::new(0, 0, 8, 8));
+        drop(tracking);
+        assert_eq!(tracker.watched(), Vec::<(NativeWindow, ClientRect)>::new());
+        assert_eq!(poll_now(changes.changed()), Poll::Ready(None));
+    }
 
     #[test]
     fn whole_pixels_at_scale_one_are_kept() {
