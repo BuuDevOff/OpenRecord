@@ -26,6 +26,14 @@ supersede an earlier one; we never edit history.
 | [0016](0016-virtual-camera.md) | Virtual camera through the OS camera frameworks and a shared frame ring | proposed |
 | [0017](0017-gpu-texture-interop.md) | GPU texture interop: device ownership, texture handles, synchronization, threading | accepted |
 | [0018](0018-nvenc-hardware-encoding.md) | NVENC hardware encoding, and H.264/HEVC in fragmented MP4 | accepted |
+| [0019](0019-real-time-audio-engine-and-threading.md) | Real-time audio engine and threading | accepted |
+| [0020](0020-audio-video-sync-and-drift-correction.md) | Audio/video synchronization and drift correction | accepted |
+| [0021](0021-audio-routing-model-and-graph-engine.md) | Audio routing model and graph engine | accepted |
+| [0022](0022-multitrack-audio-encoding-and-output.md) | Multitrack audio encoding and output | accepted |
+| [0023](0023-stream-output-transports-fan-out-and-failure-isolation.md) | Stream output transports, fan-out and failure isolation | proposed |
+| 0024 | Not written: reserved for SRT, deferred by ADR-0023 | — |
+| [0025](0025-startup-recovery-scanner-and-repair.md) | Startup recovery scanner, repair to a separate file and validation | accepted |
+| [0026](0026-scene-model-collections-undo-and-persistence.md) | Scene model, collections, undo/redo and persistence | proposed |
 
 ## Writing a new ADR
 

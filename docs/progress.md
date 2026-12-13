@@ -19,16 +19,351 @@ Use the template from the bottom of `TASK.md` for each entry.
 
 ## Current status
 
-**Pre-alpha.** One captured source can be recorded into a fragmented MP4
-file (software AV1), headless, at a constant frame rate; complete
-fragments keep reaching the file while the screen is idle, and the
-readable prefix of a cut file can be found. Each fragment can be synced
-to stable storage and recorded in a checksummed recovery journal (no
-startup recovery scanner yet). The desktop app shows the Glass UI shell
-(Windows verified) with a Production workspace that lists the configured
-channels; it does not drive the recording pipeline yet.
+**Pre-alpha.** One captured source can be recorded headless into a
+fragmented MP4 file at a constant frame rate, with software AV1 or,
+on Windows with an NVIDIA GPU, H.264 or HEVC through NVENC. Each
+fragment can be synced to stable storage and recorded in a checksummed
+recovery journal, and a recovery scanner finds, repairs and validates
+recordings left by a crash. A real-time audio engine (WASAPI on
+Windows) mixes routed tracks that are encoded to AAC and written next
+to an AV1 video track. An RTMP/RTMPS client publishes to several
+destinations with per-destination congestion control. The desktop app
+shows the Glass UI shell (Windows verified) with the Production
+workspace, the scenes rail and the settings pages; it does not drive
+recording, audio, streaming or recovery yet.
 
 ## Entries
+
+### 2026-12-13 — Recovery, streaming, scenes and audio tracks merged into main
+
+- Task / milestone: integration of `track/recovery` (ADR-0025),
+  `track/streaming` (ADR-0023), `track/scenes` (ADR-0026) and
+  `track/audio` (ADR-0019 to ADR-0022) into `main`, one track at a time,
+  with the full gate before each push and CI after it. The `TASK.md`
+  boxes each track proposed are recorded in its own entry below; the ones
+  that depended on a Linux CI run cite it.
+- Implementation:
+  - Merge commits on `main`: `21f5858` (recovery), `a9ebc47`
+    (streaming), `27cd741` (scenes), `af386c0` (audio).
+  - `dce0285` fixes the recovery merge: a scan test imported
+    `RecoveryConfig` at the top of the file, but only its Windows-only
+    test uses it, so clippy `-D warnings` failed on Linux and macOS in
+    run 49064567066. The streaming and scenes merges were redone on top
+    of the fix with the same resolutions.
+  - The first CI runs of the track branches found three more failures,
+    fixed on the track branches before their merges:
+    - `d5d7d01` (streaming): macOS lets a connection to a bound socket
+      that does not listen time out instead of refusing it, so the
+      closed-port tests got `TimedOut` (run 49065316447). On macOS the
+      port is now released before connecting.
+    - `f654dff` (audio devices): off Windows the media clock was only
+      bound to `_`, so clippy's `needless_pass_by_value` failed the
+      Linux and macOS builds (run 49065327197).
+    - `783d4ec` and `47a93e1` (audio tests): on macOS `no_alloc` counted
+      one allocation on the real-time path (run 49066430547). The test
+      now prints the backtrace of the first one; a macOS-only run of it
+      showed std allocating the fake device's pthread mutex on its first
+      lock, inside the measured device-side `push`. The fake stream now
+      locks it once when it starts. The engine was not involved.
+  - Conflict resolutions:
+    - `apps/desktop/src/main.rs`: the composition root opens the
+      destination list, then the audio routing (only when the list is
+      the saved one), the preferences and the scene collection, and
+      builds the idle streaming service; the scene collection is still
+      flushed on exit.
+    - Storage: the scenes track had moved the claim and set-aside
+      helpers to `claim.rs`, so the preferences file imports them from
+      there. The audio track had added the same helpers as
+      `file_claim.rs`; `f98408f` drops that copy, so every settings file
+      shares one registry of open paths.
+    - Fragmented MP4: the GPU track's visual sample entry (`av01`,
+      `avc1`, `hvc1`) is kept, and the AV1 entry the audio track's
+      multitrack writer uses now goes through it. The multitrack writer
+      still takes AV1 video only.
+    - `recording.rs`: the GPU track's storage tests and the audio
+      track's audio open path are both kept.
+    - `Cargo.toml`, `in_memory.rs`, `services.rs`, `storage/src/lib.rs`,
+      `muxing/src/lib.rs`, `docs/architecture/threading.md` and
+      `docs/benchmarks.md`: both sides kept.
+- Tests and actual results (Windows 11 Pro 10.0.26300, rustc 1.100.1),
+  the gate after each merge (fmt, clippy `-D warnings`, `cargo test
+  --workspace`, the architecture check, `cargo deny check`):
+  - after recovery: every step exited 0 (test count not recorded);
+  - after streaming: 915 passed, 0 failed, 14 ignored;
+  - after scenes: 1,091 passed, 0 failed, 14 ignored;
+  - after audio and the claim refactor (`f98408f`): 1,323 passed,
+    0 failed, 19 ignored; 24 workspace crates; `cargo deny`:
+    advisories, bans, licenses and sources ok;
+  - the streaming and scenes counts were taken before the three track
+    fixes, which change test code and one non-Windows line; the count
+    after audio includes all three;
+  - CI on `main`: runs 49065380912 (`dce0285`, recovery), 49067038623
+    (`a9ebc47`, streaming), 49067975077 (`27cd741`, scenes) and
+    49068722273 (`f98408f`, audio) passed on Windows, Linux and macOS,
+    and cargo-deny passed on each push.
+- Platforms verified / not verified: the three CI operating systems
+  build, lint and test the merged tree. Nothing was checked by hand in
+  the app after the merges.
+- Known limitations / blockers:
+  - The desktop app wires the scene collection, the audio routing file
+    and an idle streaming service. It does not run the audio engine,
+    stream, scan for recoveries at startup or draw scenes yet.
+  - NVENC H.264/HEVC and AAC tracks are not in one file yet: the
+    single-video writer has no audio tracks, and the multitrack writer
+    has no H.264 or HEVC.
+  - ADR-0023 and ADR-0026 are still proposed and wait for the owner.
+- Commit / PR: merge commits above on `main`; no PR.
+
+### 2026-12-12 — Real-time audio engine, A/V sync, routing graph and multitrack output (ADR-0019 to ADR-0022)
+
+- Task / milestone: `TASK.md` §6 (audio backend, real-time thread, SRC
+  and drift, hotplug, the routing model of 6.1b to 6.1x) and §7 (AAC
+  encoding, multitrack fMP4, the shared audio encoder). The 6.1 parent
+  stays open: 6.1t needs editors and 6.1k covers fMP4 only.
+- Implementation (branch `track/audio`):
+  - Engine: `openrecord-audio` keeps `forbid(unsafe_code)` and mixes at
+    48 kHz, `f32`, in 480-frame blocks on an MMCSS mixer thread. rtrb
+    SPSC rings carry device blocks, commands and garbage; rubato sinc
+    SRC and a drift estimator with a PI phase controller (ADR-0020); a
+    compiled routing graph with ramped gains, ghost connections and at
+    most one swap per block (ADR-0021); lock-free meters and taps on a
+    bounded channel.
+  - Devices: `openrecord-audio-devices` provides WASAPI shared-mode,
+    event-driven loopback and capture, QPC-to-media-clock mapping and
+    IMMNotificationClient hotplug and format-change events; every
+    unsafe block is documented.
+  - Codecs: `openrecord-audio-codecs` provides Media Foundation AAC-LC
+    encode and decode in the MTA, with the encoder delay measured
+    rather than assumed (0 here).
+  - Routing: a domain routing document with validation, undo/redo and
+    presets, saved as `audio-routing.json`.
+  - Recording: `Recording::start_with_audio` with an origin probe and a
+    gate that cuts every track to the video's first and last frame to
+    the sample, plus a shared encoder hub.
+  - Muxing: `Fmp4MultitrackWriter` writes one AV1 track plus up to 32
+    AAC tracks, with an `elst` for priming, alternate group 1 and track
+    flags 0x7/0x6. Single-video files are unchanged byte for byte.
+  - Review fixes: `11be8c4` (the WASAPI mix-format copy ignores
+    `cbSize` for `WAVE_FORMAT_PCM`), `39c08cf` (the live A/V test
+    deletes its recording), `df73f79` (ADR-0021 wording).
+- Tests and actual results (Windows 11 Pro 10.0.26300, rustc 1.100.1,
+  Ryzen 7 7800X3D), at `df73f79`:
+  - `cargo test --workspace`: 566 passed, 0 failed, 12 ignored.
+  - `drift_sim` reproduced every ADR-0020 figure exactly, for example
+    44.1 kHz −100 ppm: mean +0.033, RMS 0.494, max 1.276 samples,
+    estimate −100.149 ppm.
+  - `no_alloc`: 0 allocations over 10,000 armed blocks with 1000 routing
+    changes and 752 graph swaps.
+  - The six-track fixture (13,156 bytes) was regenerated byte-identical
+    and decoded with the MF decoder; MF AAC delay 0 for 1, 2 and 6
+    channels.
+  - Locally the ffprobe step of `multitrack_fixture` printed SKIPPED
+    (not installed). It is required on the Linux CI runner
+    (`OPENRECORD_REQUIRE_FFPROBE=1`) and passed there in run
+    49068722273.
+  - fmt, clippy (pedantic, `-D warnings`), the architecture check and
+    `cargo deny check` passed.
+  - The first CI run of the branch (49065327197) failed clippy on Linux
+    and macOS: off Windows the media clock was only bound to `_`
+    (`needless_pass_by_value`); `f654dff` consumes it.
+  - The next run (49066430547) passed on Windows and Linux and failed
+    `no_alloc` on macOS with one allocation. `783d4ec` makes the test
+    print the backtrace of the first one; a macOS-only run showed std
+    allocating the fake device's pthread mutex on its first lock, in
+    the measured device-side `push`. `47a93e1` locks it once when the
+    fake stream starts; run 49067969042 on the branch then passed on Windows, Linux and macOS.
+- Platforms verified / not verified:
+  - Verified: Windows 11 (devices, codecs, live runs). The portable
+    suites (engine, routing, graph, gate, muxing, storage) also pass on
+    the Linux and macOS CI runners.
+  - Not verified: an audio backend and an AAC encoder on Linux and
+    macOS (none exist); microphones (never opened); hotplug on
+    hardware; a live run with real audio playing; editors (Resolve,
+    Premiere, VLC); Windows N editions.
+- Benchmark evidence (release; `docs/benchmarks.md`): mix median about
+  75 µs per 10 ms block with 1 track and about 97 µs with 16, 0
+  allocations; AAC encode at 0.28 % of real time mono, 0.66 % stereo,
+  1.6 % for 5.1 and 3.4 % for six stereo encoders on one thread.
+- Known limitations / blockers:
+  - The desktop app wires only the routing persistence: no engine runs
+    there, `UiServices` has no audio handle, and there is no matrix UI
+    or editor.
+  - No Opus, FLAC, MKV, MOV, WebM or classic MP4; 7.1 tracks are
+    refused; more than 16 tracks need a larger `max_taps`.
+  - `mfplat.dll` is a load-time import of anything that links
+    `openrecord-audio-codecs`.
+  - No multitrack kill-mid-recording test.
+- Commit / PR: 58 commits on `track/audio` (`49dab08`..`47a93e1`),
+  merged into `main` by `af386c0`; no PR.
+
+### 2026-12-12 — Scenes: collections, nested scenes, groups, undo/redo, persistence and the scenes rail (ADR-0026, proposed)
+
+- Task / milestone: `TASK.md` §5 (5.1a checked, 5.2a open, 5.4a
+  checked) and §11 (11.4c checked). ADR-0026 stays proposed.
+- Implementation (branch `track/scenes`):
+  - Domain (`crates/domain/src/scene/*`, `source.rs`, `ids.rs`): one
+    collection of shared sources and ordered scenes. Items are a
+    source, a nested scene or an inline group whose members cannot be
+    groups. Each item has a name, a transform (position, nine anchors,
+    scale, rotation, crop, bounds with five fit modes), visibility and
+    lock. Every invariant lives in `check.rs` (unique ids, references,
+    no cycle, depth at most 8, no group in a group, finite floats,
+    limits), and every mutator checks before writing. `render_list`
+    flattens a scene into ordered layers with composed `Affine2`
+    transforms, crop and a clip chain per nested scene.
+  - Application (`services/scene/*`, `ports/scenes.rs`): `SceneService`
+    with primitive edits that return their exact inverse, a history of
+    100 entries with deterministic gesture coalescing, notifications, a
+    lock-free revision, import as one undoable merge with every id
+    remapped, and `flush()` as the only blocking call.
+  - Storage: `JsonSceneRepository` (`scenes.json`, version 1, atomic
+    writes, a corrupt file set aside, a newer or over-16-MiB file
+    refused and left byte for byte, one open per path, a migration hook
+    with a backup) and `JsonSceneFiles` (untrusted reads, atomic
+    export). The path claim and set-aside helpers moved to `claim.rs`.
+  - Desktop: `scenes.json` is wired (in memory when
+    `OPENRECORD_UI_DEMO` is set in debug builds) and flushed on exit.
+  - UI: the Production scenes rail replaces `library.rs`: scene list
+    (active scene, add, rename in place, duplicate, reorder, removal
+    after a question), source tree (groups, eye and lock switches,
+    multi-selection, drag and drop), context menus, an Add menu with
+    nestable scenes (cycles disabled with the reason), named undo/redo,
+    per-OS shortcuts, import and export through the native dialogs, and
+    a save 500 ms after the last edit on the background executor.
+  - Review fixes: `flush` no longer holds the lock `save_state()` takes;
+    after a failed save the rail saves again on the next change; a file
+    dialog that does not open is reported.
+- Tests and actual results, at `d7b675a` (Windows 11 Pro 10.0.26300,
+  rustc 1.100.1): fmt and clippy clean; `cargo test --workspace` 707
+  passed, 0 failed, 7 ignored (domain 74, application 105, storage 75,
+  ui 234), including 300 seeded random edit sequences that undo and
+  redo exactly and a two-thread test of a flush in progress; the
+  architecture check passed. Earlier in the track: smoke runs of the
+  app with a scratch config directory, and rail runs with input posted
+  to the app's own window, captured with PrintWindow. CI run
+  49065321788 on the branch passed on Windows, Linux and macOS.
+- Platforms verified / not verified: the app was run on Windows 11
+  only; the test suites also pass on the Linux and macOS CI runners.
+  Not verified: Linux and macOS in the app, modifier shortcuts pressed
+  in the app, native file dialogs, screen readers, other DPI scales,
+  IME in the rename field, a failed save shown in the app.
+- Benchmark evidence: not applicable; performance at 20,000 items not
+  measured.
+- Known limitations / blockers: nothing is captured or drawn until the
+  compositor consumes the render list. One collection per file. The
+  rail passes no gestures, so each Alt+arrow move is one undo entry.
+  The Settings debug banner reports `scenes` as an unknown token.
+- Commit / PR: 37 commits on `track/scenes` (`adfb824`..`d7b675a`),
+  merged into `main` by `27cd741`; no PR.
+
+### 2026-12-12 — Stream output: RTMP/RTMPS publishing, fan-out, reconnect and live status (ADR-0023, proposed)
+
+- Task / milestone: `TASK.md` §9: 9.2a, 9.2b and 9.9a checked; 9.2c,
+  9.4a, 9.6a and 9.7a open; 9.5a amended. SRT and WHIP were evaluated
+  and deferred; ADR-0024 is reserved for them and not written.
+- Implementation (branch `track/streaming`):
+  - Port (`application::ports::streaming`): synchronous
+    `PublishTransport` / `PublishConnection`, cancelled by an
+    `AbortSignal`; `StreamStatusPort`; `StreamLayout`, `TransportCaps`,
+    `StreamPacket` with a disposable flag, and 15 fixed, secret-free
+    `StreamFailure` texts. These replace the uncalled async
+    `StreamingPort`.
+  - Adapter (`crates/streaming`): an in-house RTMP client on std
+    sockets: handshake, chunking with extended timestamps, AMF0,
+    FFmpeg's command order, `@setDataFrame onMetaData`, legacy AVC/AAC
+    tags and Enhanced RTMP for HEVC and AV1. RTMPS uses rustls 0.23
+    (ring) with the OS verifier or explicit roots; verification cannot
+    be turned off. The stream key stays in `Secret`; logs, errors and
+    `Debug` show only `scheme://host:port`.
+  - Service (`application::services::streaming`): one worker thread and
+    one bounded queue per destination (700 ms disposable, 900 ms GOP
+    drop, 32 MiB resync; audio never dropped on its own); `push` never
+    waits on a destination; reconnects with equal-jitter exponential
+    backoff (1 s to 30 s, 10 attempts); a status hub with bounded
+    subscribers; a graceful stop drains for 2 s, then aborts.
+  - Desktop: builds the service at startup; it stays idle.
+  - CI: `OPENRECORD_REQUIRE_FFMPEG` (1 on Linux, 0 elsewhere).
+- Tests and actual results, at `7906b3e` (Windows 11, rustc 1.100.1):
+  fmt, clippy, the architecture check and `cargo deny check` exit 0;
+  `cargo test --workspace` 581 passed, 0 failed, 7 ignored (streaming
+  unit 76, `rtmp_publish` 16, `rtmps_publish` 3, `secrets` 1, `fanout`
+  2, `receiver_e2e` 18 with its two ffmpeg tests skipped locally).
+  - The first CI run of the branch (49065316447) passed on Windows and
+    Linux and failed on macOS: macOS lets a connection to a bound
+    socket that does not listen time out, so the closed-port tests got
+    `TimedOut` instead of `ConnectionRefused`. `d5d7d01` releases the
+    port on macOS; run 49066261187 on the branch then
+    passed on Windows, Linux and macOS.
+  - The ffmpeg receiver tests (`ffmpeg -listen 1` on loopback, then an
+    ffprobe decode, for H.264 plus AAC and for AV1 over Enhanced RTMP)
+    are required on Linux and passed there in run 49067038623.
+- Platforms verified / not verified: the test suites pass on Windows,
+  Linux and macOS (loopback, in-process fake server, and ffmpeg as the
+  receiver on Linux). Not verified: any real platform; RTMPS through
+  the OS verifier against a real CA; HEVC against a real receiver;
+  real-network congestion and loss.
+- Benchmark evidence: none. ADR-0023 records `push()` timings on an
+  idle machine (34 µs to 8.87 ms slowest per run).
+- Known limitations / blockers: nothing feeds `StreamSession::push` yet
+  (no pipeline, UI control or status field). The reconnect attempt
+  count restarts after each Live, so a server that accepts the publish
+  and then drops is retried indefinitely. `LinkStatus::Idle` is never
+  emitted. A worker panic is recorded but not broadcast to
+  subscribers.
+- Commit / PR: 27 commits on `track/streaming` (`2633e02`..`d5d7d01`),
+  merged into `main` by `a9ebc47`; no PR.
+
+### 2026-12-12 — Startup recovery scanner, repair and validation (ADR-0025)
+
+- Task / milestone: `TASK.md` §8, sub-items 8.6a, 8.6b and 8.6c
+  checked, 8.6d and 8.6e open. The parent stays open: no report UI or
+  startup wiring yet.
+- Implementation (branch `track/recovery`):
+  - `openrecord-recovery`: a streaming ISO BMFF walker over
+    `Read + Seek` (codec- and track-agnostic, at most 64 tracks, 16 MiB
+    caps on `ftyp`, `moov`, `moof` and `mfra`); classification of each
+    recording against its ADR-0013 journal; repair to
+    `<stem>.recovered.mp4` (a byte-identical prefix reserved with
+    `create_new`, written as `.orpartial`, synced, re-walked and renamed
+    after a free-space check); validation by exact byte comparison
+    against a scan that still holds; `discard`, the only removal of an
+    original, after a passing validation by the same instance; a
+    headless `recover` example.
+  - `openrecord-application`: a synchronous `RecoveryPort` and
+    `RecoveryService` with a plain-language report.
+  - Review fixes: a bounded walker (a hostile 3.3 MB file used to make
+    it hold 320 MB); a journaled empty file is never a repair leftover;
+    a validation is refused when the recording or journal changed since
+    the scan; a later journal's version is read from any checksummed
+    first line.
+- Tests and actual results, Windows 11 x86_64, rustc 1.100.1, at
+  `cf8c657`: `cargo test --workspace` 634 passed, 0 failed, 7 ignored
+  (recovery unit 68, `tests/repair.rs` 18, `tests/scan.rs` 11,
+  `tests/tests/recovery_repair.rs` 1). Every scan, repair and
+  validation test compares the directory before and after. Mutation
+  checks of four fixes made their tests fail. clippy, fmt, the
+  architecture check and `cargo deny check` passed (`Cargo.lock` gains
+  `fs4` 1.1.1).
+  - On `main`, run 49064567066 (`21f5858`) failed clippy on Linux and
+    macOS: `tests/scan.rs` imported `RecoveryConfig` at the top, but
+    only its Windows-only test uses it. `dce0285` fixes it; run
+    49065380912 passed on Windows, Linux and macOS.
+  - In that run the Linux job requires ffprobe
+    (`OPENRECORD_REQUIRE_FFPROBE=1`), so `recovery_repair` decoded every
+    frame of the repaired copies there. Locally ffprobe is not
+    installed and the check printed SKIPPED.
+- Platforms verified / not verified: Windows 11 (NTFS) locally; the
+  test suites pass on the Linux and macOS CI runners. Not verified:
+  FAT32, exFAT and ReFS; real power loss during a repair; files over
+  4 GiB; H.264, HEVC and audio tracks from the real writers.
+- Benchmark evidence: none.
+- Known limitations / blockers: the desktop app does not scan at
+  startup and has no report UI. A validation with `complete` false
+  still allows a discard, which removes what the copy lacks; a UI must
+  say so first. Fingerprints are length and modification time only.
+  No progress reporting; no salvage past a damaged middle fragment.
+- Commit / PR: 29 commits on `track/recovery` (`3f0b370`..`cf8c657`),
+  merged into `main` by `21f5858`, fixed by `dce0285`; no PR.
 
 ### 2026-12-12 — GPU recording path: shared textures, GPU compositor, NVENC (ADR-0017, ADR-0018)
 
@@ -1145,8 +1480,10 @@ channels; it does not drive the recording pipeline yet.
 
 ## Checkpoint for the next session
 
-Pick up here. State on 2026-12-12: ADR-0001 to ADR-0011 accepted. The
-GPUI window opens on Windows; Windows display capture through WGC works
+Pick up here. State on 2026-12-13: ADR-0001 to ADR-0015, ADR-0017 to
+ADR-0022 and ADR-0025 accepted; ADR-0016, ADR-0023 and ADR-0026
+proposed. The paragraph below is the state of the first milestones.
+The GPUI window opens on Windows; Windows display capture through WGC works
 on real hardware; rav1e encodes AV1 on every platform; the in-house
 fragmented MP4 muxer writes files that ffprobe decodes in CI; the
 recording use case wires capture, CPU conversion, encoding and muxing
@@ -1168,14 +1505,17 @@ below refer to `TASK.md`.
 
 ### Immediate next tasks (in dependency order)
 
-1. **8.1 — Live recording on Windows**: WGC display capture through the
-   recording use case into a file, with measured throughput.
-2. **8.2 — Crash resistance**: truncation test of fragmented files and a
-   durable recovery journal.
+1. **Wire the merged services into the desktop app**: start the audio
+   engine and give `UiServices` an audio handle (6.1a matrix), scan for
+   recoveries at startup with a report (8.6d), stream controls and
+   per-channel status (9.4a, 9.5a), and draw the scene render list
+   through the compositor (5.x).
+2. **H.264 and HEVC in the multitrack writer**, so NVENC video and AAC
+   tracks share one file; today the multitrack writer takes AV1 only.
 3. **2.1e.2b — Media Foundation H.264** for GPUs other than NVIDIA
    (the `avcC` sample entry exists since ADR-0018); needs an ADR.
-4. **6.x — Audio capture (WASAPI) and the mixer core**, then an audio
-   track in the muxer.
+4. **Streaming reconnect budget**: the attempt count restarts after each
+   Live, so a server that accepts and then drops is retried forever.
 5. **3.1b / 3.1c — Open the GPUI window on Linux and macOS** on real
    hardware or a desktop session; CI only proves they build and test.
 6. **Virtual camera timing checks under load**: `in_process.rs:733`

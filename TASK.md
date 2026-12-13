@@ -50,7 +50,7 @@ _The first item is a one-time action. The others are standing rules that apply t
     - [ ] 2.1e.2 Hardware backends (Media Foundation, NVENC, AMF, Quick Sync, VA-API, VideoToolbox).
       - [x] 2.1e.2a NVENC H.264 and HEVC on Windows, reading the compositor's Direct3D 11 textures (ADR-0018). Live smoke gate with canary bytes, Media Foundation decode of 1080p clips with and without B-frames, 1080p60 screen recordings at 60 fps with 0 drops (`docs/benchmarks.md`; the HEVC runs saw a near-static screen, so HEVC under motion is unmeasured). RTX 3090 Ti only.
       - [ ] 2.1e.2b Media Foundation, AMF, Quick Sync, VA-API and VideoToolbox backends.
-  - [ ] 2.1f Audio backend.
+  - [x] 2.1f Audio backend: WASAPI shared-mode devices, the real-time engine and its threads (ADR-0019), A/V sync (ADR-0020), the routing graph (ADR-0021), audio encoding and multitrack output (ADR-0022).
   - [ ] 2.1g Storage.
   - [ ] 2.1h Plugin ABI.
 - [ ] Audit upstream repositories and pin reviewed versions: https://github.com/zed-industries/zed (GPUI), https://github.com/obsproject/obs-studio (behavior reference; GPL constraints), https://github.com/FFmpeg/FFmpeg (license varies by build), https://github.com/gfx-rs/wgpu, https://github.com/RustAudio/cpal, https://github.com/cisco/openh264 (review licensing and binary distribution), https://github.com/xiph/rav1e, https://github.com/bytecodealliance/wasmtime, https://github.com/getsentry/sentry-rust (optional opt-in diagnostics).
@@ -121,9 +121,12 @@ _The first item is a one-time action. The others are standing rules that apply t
 
 ## 5. Scenes, sources and multi-canvas
 - [ ] Implement scene collections, nested scenes, groups, ordering, visibility, lock, duplicate, rename, undo/redo and import/export.
+  - [x] 5.1a Scene collection model (one collection per file), nested scenes with cycle and depth checks, inline groups, ordering, visibility, lock, duplicate, rename, bounded undo/redo with exact inverses, `scenes.json` persistence (versioned, atomic, corrupt file set aside, newer file refused) and import/export as one undoable merge (ADR-0026). Evidence: 300 seeded random edit sequences undo and redo exactly; storage tests compare refused files byte for byte. Nothing is drawn yet, and there is no collection switching.
 - [ ] Implement sources: display, window, game, camera, capture card, image, slideshow, video, audio file, text, color, browser/widget, chat, alerts, media playlist, network source and plugin source.
+  - [ ] 5.2a Source kinds as data for display, window, video device, image, color and text (ADR-0026); no target picker, capture or rendering yet.
 - [ ] Browser source must be isolated optional media component, not a web UI shell; sandbox it, restrict permissions and provide disable switch.
 - [ ] Implement source inspector, filters, snapping, guides, safe areas, transform handles, context menus and keyboard shortcuts.
+  - [x] 5.4a Context menus and per-OS shortcuts of the scenes and sources rail (right click, Shift+F10 or the Menu key, F2 or Return, Delete, Duplicate, Alt+Up/Down, Ctrl+Z and Ctrl+Y). Windows 11 only; the modifier shortcuts are unit-tested, not pressed in the app.
 - [ ] Implement independent PC-only, mobile-only, dual-canvas and custom canvas modes; 16:9, 9:16, 1:1, 4:5, ultrawide and custom resolutions.
 - [ ] Share capture resources across canvases; allow independent layout, crop, overlay, resolution, FPS, color and output routing.
 - [ ] Implement per-canvas preview enable/disable, fullscreen projector, preview/program studio mode and transitions (cut, fade, wipe, stinger).
@@ -132,41 +135,50 @@ _The first item is a one-time action. The others are standing rules that apply t
 ## 6. Professional audio engine
 - [ ] Advanced audio track mapping (owner specification, 2026-12-12).
   - [ ] 6.1a Native GPUI routing matrix: audio sources as rows, output tracks as columns.
-  - [ ] 6.1b Six independent audio tracks by default; track count configurable within container and encoder limits.
-  - [ ] 6.1c One source assignable to several tracks at once.
-  - [ ] 6.1d Track names, order, colours and metadata.
-  - [ ] 6.1e Configurable Master Mix and default playback track.
+  - [x] 6.1b Six independent audio tracks by default; track count configurable within container and encoder limits. Six stereo tracks by default in the routing model; the count is limited by validation and the container limits of ADR-0022.
+  - [x] 6.1c One source assignable to several tracks at once (many-to-many connections, ADR-0021).
+  - [x] 6.1d Track names, order, colours and metadata; names, language and the default flag are written to the MP4 track boxes (ADR-0021, ADR-0022).
+  - [x] 6.1e Configurable Master Mix and default playback track (the default track is flagged enabled in the MP4, ADR-0022).
   - [ ] 6.1f Mono, stereo and multichannel configuration per track.
   - [ ] 6.1g Gain, mute, effects and routing per output bus.
-  - [ ] 6.1h Pre-fader and post-fader routing.
+  - [x] 6.1h Pre-fader and post-fader routing (ADR-0021); graph swaps between them are tested without a glitch.
   - [ ] 6.1i Separate monitoring, recording, live streaming and VOD routing.
   - [ ] 6.1j An independent mix per streaming destination.
   - [ ] 6.1k Multitrack audio in one MP4, fragmented MP4, MKV, MOV or WebM file, within codec compatibility.
-  - [ ] 6.1l Encoder settings per audio track.
+  - [x] 6.1l Encoder settings per audio track: codec, bitrate and channels from the routing, validated before a recording starts (ADR-0022).
   - [ ] 6.1m Encoded audio packets shared between compatible outputs.
-  - [ ] 6.1n Sample-accurate synchronization across all audio tracks.
-  - [ ] 6.1o Routing presets with import and export.
-  - [ ] 6.1p Routing persisted with stable source and track identifiers.
+  - [x] 6.1n Sample-accurate synchronization across all audio tracks: every track is cut to the video's first and last frame to the sample (ADR-0022); in the six-track pipeline test, clicks line up within 1.6 samples.
+  - [x] 6.1o Routing presets with import and export (ADR-0021).
+  - [x] 6.1p Routing persisted with stable source and track identifiers in `audio-routing.json` (versioned, atomic, corrupt file set aside, newer file refused; ADR-0021).
   - [ ] 6.1q Track isolation, solo monitoring and real-time stereo meters.
   - [ ] 6.1r Every audio track covered by Smart Recovery.
-  - [ ] 6.1s Six-track MP4 recording checked with ffprobe, each track decoded on its own.
+  - [x] 6.1s Six-track MP4 recording checked with ffprobe, each track decoded on its own: the committed six-track fixture (AV1 plus six AAC tracks of synthetic tones, regenerated byte for byte by this code) is read by ffprobe with every frame counted per stream and decoded by ffmpeg on the Linux CI runner (GitHub Actions run 49068722273).
   - [ ] 6.1t Compatibility checked with DaVinci Resolve, Adobe Premiere Pro, VLC and other supported applications.
   - [ ] 6.1u Tests for routing changes, device disconnection, clipping, drift and crash recovery.
   - [ ] 6.1v Benchmarks of CPU, memory, encoding overhead and latency with 1, 2, 6, 8 and 16 tracks.
-  - [ ] 6.1w Architecture, container limits, supported codecs and benchmark results documented.
+  - [x] 6.1w Architecture, container limits, supported codecs and benchmark results documented (ADR-0019 to ADR-0022, `docs/benchmarks.md`).
   - [ ] 6.1x Real-time routing graph engine: input, processing, routing and output nodes executed without allocation or locks on the audio thread; a graph is validated (port compatibility, channel layouts, feedback loops) before it replaces the running one, so an invalid graph never reaches the engine (`docs/specs/advanced-audio-routing-engine.md` sections 1 to 4).
   - [ ] 6.1y Native GPUI node editor: patchbay with Bézier links, per-connection gain and mute, activity indicators, and a graph workspace with zoom, pan, snapping, selection, clipboard, undo and redo, layout, groups, search, minimap and persistent positions, rendered with culling and selective redraws (same document, sections 3 to 5).
   - [ ] 6.1z Simple and Advanced modes over the same routing model (same document, section 6; the rest of the specification is pending from the owner).
 - [ ] Enumerate and capture microphones, system audio, application audio and external devices via WASAPI, PipeWire/PulseAudio and CoreAudio as supported.
-- [ ] Implement real-time audio thread with no blocking I/O, allocation or locks on callback path; use bounded buffers.
+  - [x] 6.2a WASAPI endpoint enumeration with stable ids, default-device following and shared-mode loopback of render endpoints on Windows (ADR-0019).
+  - [ ] 6.2b Microphone capture: the code path exists but no microphone has been opened.
+  - [ ] 6.2c Per-application audio; PipeWire/PulseAudio and CoreAudio backends.
+- [x] Implement real-time audio thread with no blocking I/O, allocation or locks on callback path; use bounded buffers.
+  - [x] 6.3a Mixer and device threads with no allocation, lock, blocking call or logging on the real-time path; bounded SPSC rings; MMCSS "Pro Audio" (ADR-0019). Evidence: `no_alloc` counts 0 allocations over 10,000 blocks with 1,000 routing changes and 752 graph swaps.
 - [ ] Implement sample-rate conversion, mono/stereo/multichannel layouts, channel mapping, clock drift correction and A/V sync.
+  - [x] 6.4a Sample-rate conversion to 48 kHz, mono/stereo/5.1 layouts and channel maps, drift estimation and correction through the resampling ratio, alignment with the video timeline (ADR-0019, ADR-0020). Evidence: simulated clocks at ±100 and ±1000 ppm and stalls (`drift_sim`). No A/V offset measured against ground truth on hardware.
 - [ ] Implement mixer strips with gain, fader, mute, solo, pan, stereo meters, peak hold, clipping indicator and monitoring.
 - [ ] Implement input/output buses, master bus, per-source monitoring, sends, routing matrix and independent recording/stream tracks.
 - [ ] Implement separate mixes per destination, VOD track where supported, track labels and multitrack export.
 - [ ] Implement EQ, compressor, limiter, gate, noise suppression, expander, delay and reverb; effects bypass and presets.
 - [ ] Evaluate VST3 and CLAP hosting, licensing, plugin scanning, crash isolation and latency compensation.
 - [ ] Implement audio device hotplug, reconnect, buffer size configuration, monitoring latency and feedback prevention.
+  - [x] 6.10a Default-device following, device removal and return, invalidation and format change without a graph rebuild (ADR-0019); tested with a fake backend only.
+  - [ ] 6.10b Buffer size configuration, monitoring latency and feedback prevention; hotplug on real hardware.
 - [ ] Test silence, clipping, channel isolation, drift, sample rate changes and long sessions.
+  - [x] 6.11a Simulated coverage: clipping and meters, device switches to 44.1 kHz and to 96 kHz 5.1, 10-minute drift runs, and 61.5 dB of channel isolation in the six-track pipeline test.
+  - [ ] 6.11b Long sessions on real devices.
 
 ## 7. Encoding and media output
 - [ ] Implement encoder abstraction and capability negotiation for H.264, HEVC, AV1, VP8/VP9 and software fallbacks where available.
@@ -180,15 +192,20 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [ ] 7.2b AMF, Intel Quick Sync/oneVPL, VA-API and VideoToolbox.
 - [ ] Implement bitrate control, quality presets, CBR/VBR/CQP or equivalent, GOP/keyframes, B-frames and encoder latency controls.
 - [ ] Implement audio codecs AAC, Opus, FLAC and PCM where container permits.
+  - [x] 7.4a AAC-LC encoder and decoder through Windows Media Foundation: 44.1 and 48 kHz, mono, stereo and 5.1, encoder delay measured (ADR-0022).
+  - [ ] 7.4b Opus, FLAC and PCM, and AAC off Windows.
 - [ ] Implement MP4/fMP4, MKV, WebM and MOV muxing with explicit codec/container compatibility matrix; reject invalid combinations.
   - [x] 7.5a Fragmented MP4 with one AV1 video track, written in-house (ADR-0010).
-  - [ ] 7.5b Classic MP4, MKV, WebM and MOV; audio tracks; codec/container compatibility matrix.
+  - [ ] 7.5b Classic MP4, MKV, WebM and MOV; audio tracks next to H.264 or HEVC; codec/container compatibility matrix.
   - [x] 7.5c H.264 and HEVC in fragmented MP4: `avc1`/`avcC` and `hvc1`/`hvcC` sample entries, length-prefixed samples, in-band parameter sets checked against the record, an edit list for B-frames (ADR-0018). Media Foundation decodes NVENC files on Windows; ffprobe on the Linux CI runner decodes the committed clips (`hw_codec_fixtures`, first passed in GitHub Actions run 49011673119).
+  - [x] 7.5d Fragmented MP4 with up to 32 AAC tracks next to an AV1 video track, or audio alone (ADR-0022). The multitrack writer takes AV1 video only.
 - [ ] Implement independent recording/stream encoder profiles, shared encoded packets only for compatible destinations, bounded packet fan-out and timestamp validation.
+  - [x] 7.6a Shared audio encoder hub with reliable and lossy subscribers (ADR-0022); unit-tested, not yet used by streaming outputs.
 - [ ] Implement output lifecycle, flush, cancellation, reconnect and error propagation without blocking unrelated outputs.
 - [ ] Verify files with ffprobe and playback/decode tests, including seeking, duration, A/V sync and metadata.
   - [x] 7.8a ffprobe decode check required on the Linux CI runner: codec, size, frame rate, every frame decoded, duration (ADR-0010).
   - [ ] 7.8b Seeking, A/V sync, metadata and playback tests.
+  - [x] 7.8c ffprobe and ffmpeg decode the six-track fixture on the Linux CI runner (GitHub Actions run 49068722273).
 - [ ] Virtual camera output: the program output exposed as a webcam other applications can open (owner request, 2026-12-12; ADR-0016).
   - [x] 7.9a Frame ring protocol v1 between the app and the camera source: a seqlock over shared memory, reader and writer heartbeats, a format request and a security descriptor builder. Evidence: ring, feed and security unit tests; in-process, Windows accepts the production SDDL, a listed user opens the ring and an unlisted SID is denied (same session only).
   - [x] 7.9b Windows media source DLL (class factory, IMFActivate, IMFMediaSourceEx, IKsControl, IMFGetService, IMFMediaStream2, 12 media types, pacing thread, Stop/Shutdown, DllCanUnloadNow), verified in-process only: the test loads the DLL and drives it without registration.
@@ -209,6 +226,11 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Implement disk space monitoring, configurable thresholds and preallocated emergency reserve where filesystem supports it.
 - [ ] On low space, stop safely and finalize using reserve; discard only uncommitted trailing segments if required. Never blindly truncate arbitrary MP4 bytes.
 - [ ] Implement startup recovery scanner, repair/remux to separate output, validation before deleting temporary files and user-facing recovery report.
+  - [x] 8.6a Startup recovery scanner: a read-only streaming ISO BMFF walker (codec-agnostic, up to 64 tracks, memory independent of the fragment count) and classification against the ADR-0013 journal (ADR-0025). Every scan test compares the directory before and after.
+  - [x] 8.6b Repair to a separate byte-prefix copy published with `create_new` and a rename after a free-space check; validation by exact byte comparison against a scan that still holds; the original and its journal are removed only on request, after a passing validation by the same instance (ADR-0025). Repaired copies are decoded by ffprobe on the Linux CI runner (GitHub Actions run 49065380912).
+  - [x] 8.6c Recovery use case (`RecoveryService`) with a plain-language report per recording and a headless `recover` example; nothing is removed on its own (ADR-0025).
+  - [ ] 8.6d Desktop startup wiring (scan at startup, with the outputs being recorded passed as in progress) and the recovery report UI, with an explicit confirmation before any removal that says when a copy is partial.
+  - [ ] 8.6e Salvage past a damaged middle fragment, progress reporting for repair and validation, recursive scan, and per-fragment content checksums in a journal v2.
 - [ ] Implement replay save, screenshot, recording library and optional automatic remux with free-space checks.
 - [ ] Fault-inject disk full, permission loss, abrupt process kill, unplugged disk, power-loss simulation, corrupted journal and failed finalization; document what cannot be guaranteed.
 
@@ -217,17 +239,24 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 9.1a Platform catalog: 23 platforms plus a custom server, every field taken from official pages read 2026-12-12, with ingest endpoints, auth method, limits, orientation and restrictions (ADR-0014). Evidence: catalog invariant tests, 21 entries re-read against their official pages in review. Brand marks from Simple Icons (CC0) for 16 of them in the UI badges (Telegram added on the owner's approval).
   - [ ] 9.1b DestinationService: catalog-based validation, key ordering (store, then save with rollback; delete secrets before the destination), stream-start resolution, key reads under one lock (ADR-0014). 27 service tests pass; the Settings editor does not call it yet.
 - [ ] Implement RTMP/RTMPS, SRT and WHIP where applicable; validate TLS and reconnect with bounded exponential backoff.
+  - [x] 9.2a RTMP and RTMPS publishing: an in-house client on std sockets; rustls with the OS verifier or explicit roots, with no way to turn verification off; legacy AVC/AAC plus Enhanced RTMP for HEVC and AV1 (ADR-0023). Tested against an in-process server on Windows, Linux and macOS, and against `ffmpeg -listen 1` on Linux (9.9a). No real platform tested.
+  - [x] 9.2b Bounded exponential reconnect with equal jitter (1 s to 30 s, 10 attempts); certificate failures and first rejections are never retried (ADR-0023). Known gap: the attempt count restarts after each Live, so a server that accepts and then drops is retried indefinitely.
+  - [ ] 9.2c SRT and WHIP: evaluated in ADR-0023 and deferred; SRT also needs 9.3b.
 - [ ] Implement OAuth/PKCE where supported, manual stream keys, secure credential storage, token refresh/revocation and redacted logs.
   - [ ] 9.3a Manual stream keys in the OS credential store (Windows Credential Manager, macOS Keychain, Linux Secret Service through keyring-core) with fixed redacted errors (ADR-0014). Mock-store tests pass; the live OS-store tests have not been run.
   - [ ] 9.3b SRT passphrase credential kind; until then SRT destinations that need a passphrase (Restream, Amazon IVS) cannot connect.
   - [x] 9.3c Manual stream key entry in Settings: masked, never logged or copied, written only through the credential store port (the OS store on `main`, whose live write is covered by 9.3a).
 - [ ] Implement independent destination activation, canvas assignment, codec/bitrate/FPS/audio profile, start/stop and connection status.
+  - [ ] 9.4a `StreamingService`: per-destination start, graceful stop (2 s drain) and abort, and connection status through `StreamStatusPort` (ADR-0023). Not wired to the UI; canvas assignment and per-destination profiles not started.
 - [ ] Keep all advanced stream configuration and credentials in Settings; production view shows only linked channels, toggles and compact status.
-  - [ ] 9.5a Production Channels panel shows linked channels and go-live switches (done, UI side); compact live status per channel awaits a streaming status port.
+  - [ ] 9.5a Production Channels panel shows linked channels and go-live switches (done, UI side); the `StreamStatusPort` exists (ADR-0023), and the UI binding for live status per channel remains.
 - [ ] Implement local direct fan-out and optional user-configured relay; estimate aggregate upload bandwidth and warn before starting.
+  - [ ] 9.6a Local direct fan-out: one encoded stream to N destinations, one bounded queue and one worker thread per destination, payloads shared (ADR-0023). Relay and the upload estimate are not started.
 - [ ] Isolate slow or failed destinations, report congestion/dropped frames, preserve healthy outputs and recording.
+  - [ ] 9.7a Per-destination isolation: `push` never waits; congestion drops disposable frames, then whole GOPs, then resyncs; counters are reported; healthy outputs keep every frame (ADR-0023). Preserving the recording is not exercised: nothing feeds both yet.
 - [ ] Implement provider metadata/title/category where official APIs permit; respect platform terms and simultaneous-stream restrictions.
 - [ ] Test against local RTMP/SRT/WHIP receivers; real platform tests require authorized accounts and must be recorded separately.
+  - [x] 9.9a Local RTMP receiver test: `ffmpeg -listen 1` on loopback with an ffprobe decode check, for H.264 plus AAC and for AV1 over Enhanced RTMP, required on the Linux CI runner (GitHub Actions run 49067038623) (ADR-0023).
 
 ## 10. Global chat and widgets
 - [ ] Implement provider chat adapters using authorized APIs; document unavailable read/write features.
@@ -250,6 +279,7 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Make preview dominant; use compact scene/source tree, dockable audio mixer and compact destination list; no recording configuration card in Production.
   - [x] 11.4a Production layout with placeholders: PC 16:9 and Mobile 9:16 canvases, scenes/sources sidebar, destinations and Chat Global panel with labeled sample data, mixer dock with placeholder strips. Nothing is wired to the pipeline.
   - [x] 11.4b Production workspace: preview-dominant three-column layout (scenes and sources rail, preview stage over a collapsible mixer dock, channels rail with one on-demand drawer); channels listed from the destination repository with platform badge, Offline status and a go-live switch saved through it; "Add a channel" and "Manage" hand off to Settings; honest empty states for scenes, sources, mixer and chat (no sample data, superseding 11.4a's); Chat and Performance drawers and mixer collapse by button or Ctrl+Shift+C/P/M (Cmd on macOS), Esc closes. Verified on Windows 11 at 100 % scale; Linux and macOS not verified.
+  - [x] 11.4c Scenes and sources rail on `SceneService`: scene list (active scene, add, rename in place, duplicate, reorder by menu or drag, removal after a question), source tree (groups, eye and lock switches, multi-select, drag in and out of groups), Add menu with nestable scenes (cycles disabled with the reason), named undo/redo, saving 500 ms after the last edit (retried after a failure). Verified on Windows 11 with input posted to the app's own window; macOS, Linux, file dialogs and screen readers not verified.
 - [ ] Implement resizable split panes, detachable windows, saved layouts, hide/collapse panels and fullscreen preview.
 - [ ] Implement bottom transport controls: stream, record, replay, screenshot, timers and compact resource indicators.
   - [x] 11.6a Transport bar layout: Go Live, Record, Replay, Screenshot shown disabled, resource indicators showing "—"; no timers.

@@ -13,6 +13,32 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Real-time audio engine on Windows (ADR-0019 to ADR-0022): WASAPI
+  loopback capture of output devices, drift-corrected A/V sync, a
+  routing graph (six tracks by default, buses, pre- and post-fader
+  sends, a mix per destination) with presets saved in
+  `audio-routing.json`, and multitrack recordings: each routed track is
+  encoded to AAC-LC with Windows Media Foundation and written next to
+  an AV1 video track in fragmented MP4, cut to the video to the sample.
+  The desktop app loads and saves the routing but does not run the
+  engine yet; there is no mixer or routing UI. No microphone is opened.
+- Stream output (ADR-0023, proposed): publishing to RTMP and RTMPS
+  (H.264 and AAC, and HEVC and AV1 over Enhanced RTMP) with verified
+  TLS, fan-out to several destinations with congestion control per
+  destination, jittered reconnects and live status. Tested against
+  local servers only; not reachable from the UI yet.
+- Scenes and sources in Production (ADR-0026, proposed): a scene
+  collection saved in `scenes.json`, with nested scenes, groups,
+  visibility, lock, duplicate, rename, reorder, undo and redo, import
+  and export of scene files, context menus and per-OS shortcuts. Adding
+  a source only records it: nothing is captured or drawn yet. Seen on
+  Windows 11 only.
+- Smart Recovery scanner and repair (ADR-0025): recordings left by a
+  crash are found and classified against their journal without being
+  modified. Each can be copied to `<name>.recovered.mp4` (its complete
+  fragments), and the copy is checked byte for byte against the
+  original. An original and its journal are removed only on request,
+  after that check passes. Not wired into the desktop app yet.
 - GPU recording path on Windows (ADR-0017, ADR-0018), verified on an
   NVIDIA RTX 3090 Ti only:
   - `openrecord-gpu`, a new GpuInterop layer: one shared Direct3D 11
