@@ -36,6 +36,9 @@ pub fn tab_bar(
         let hover = palette.text;
         let tab = div()
             .id(ElementId::from(("tab", index)))
+            // Above the title bar's drag area: a press on a tab is the
+            // tab's, never the start of a window move.
+            .occlude()
             .flex()
             .flex_col()
             .items_center()
