@@ -119,16 +119,29 @@ mod tests {
     use super::*;
     use crate::cancellation::cancellation_pair;
     use crate::ports::encoding::PacketFraming;
-    use crate::ports::muxing::{Checkpoint, MuxError, MuxSummary};
+    use crate::ports::muxing::{Checkpoint, DataSync, MuxError, MuxSummary};
     use crate::ports::recovery::RecoveryJournal;
     use crate::services::mux_loop::SyncPolicy;
 
     /// Logs `(track, ticks)` of each packet; every packet is a 10-byte
-    /// fragment, the finish a 5-byte tail.
+    /// fragment, the finish a 5-byte tail. `handle` is given out once as
+    /// the handle to sync from another thread.
     #[derive(Debug, Default)]
     struct LogWriter {
         written: Arc<Mutex<Vec<(TrackIndex, i64)>>>,
         finished: Arc<Mutex<bool>>,
+        handle: Mutex<Option<Box<dyn DataSync>>>,
+    }
+
+    /// Logs `sync` into the journal's log.
+    #[derive(Debug)]
+    struct LogSync(Arc<Mutex<Vec<String>>>);
+
+    impl DataSync for LogSync {
+        fn sync_data(&mut self) -> std::io::Result<()> {
+            self.0.lock().unwrap().push("sync".into());
+            Ok(())
+        }
     }
 
     impl LogWriter {
@@ -169,6 +182,10 @@ mod tests {
 
         fn sync(&mut self) -> Result<(), MuxError> {
             Ok(())
+        }
+
+        fn sync_handle(&self) -> Result<Option<Box<dyn DataSync>>, MuxError> {
+            Ok(self.handle.lock().unwrap().take())
         }
     }
 
@@ -296,5 +313,45 @@ mod tests {
         let report = run(writer, vec![(0, rx)], Durability::none(), token);
         assert!(matches!(report.exit, MuxLoopExit::Cancelled(Some(_))));
         assert!(*finished.lock().unwrap());
+    }
+
+    #[test]
+    fn with_a_sync_handle_every_record_follows_a_sync_on_the_durability_thread() {
+        let journal = Arc::new(Mutex::new(Vec::new()));
+        let writer = LogWriter::default();
+        *writer.handle.lock().unwrap() = Some(Box::new(LogSync(Arc::clone(&journal))));
+        let mut inputs = Vec::new();
+        for track in 0..3 {
+            let (tx, rx) = unbounded();
+            for ticks in 0..4 {
+                tx.send(packet(ticks)).unwrap();
+            }
+            inputs.push((track, rx));
+        }
+        let (_canceller, token) = cancellation_pair();
+        let durability = Durability {
+            policy: SyncPolicy::EveryCheckpoint,
+            journal: Some(Box::new(LogJournal(Arc::clone(&journal)))),
+        };
+        let report = run(writer, inputs, durability, token);
+        assert!(matches!(report.exit, MuxLoopExit::Finished(summary) if summary.samples == 12));
+        let stats = report.durability;
+        assert!(stats.asynchronous);
+        assert_eq!(
+            stats.checkpoints, 13,
+            "a checkpoint per packet and the finish"
+        );
+        assert_eq!(
+            stats.journal_records,
+            stats.checkpoints - stats.checkpoints_coalesced + 1
+        );
+        let journal = journal.lock().unwrap().clone();
+        assert_eq!(journal.last().unwrap(), "finalize 125 true");
+        for (index, record) in journal.iter().enumerate() {
+            if record.starts_with("checkpoint") {
+                assert!(record.ends_with("true"), "{journal:?}");
+                assert_eq!(journal[index - 1], "sync", "{journal:?}");
+            }
+        }
     }
 }

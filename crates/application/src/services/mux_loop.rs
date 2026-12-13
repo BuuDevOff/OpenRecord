@@ -11,6 +11,7 @@
 //! is written after the sync it relies on has returned, and covers only what
 //! was written before that sync started.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -401,7 +402,14 @@ fn work(shared: &Shared, mut tools: Tools) -> DurabilityStats {
                     .unwrap_or_else(PoisonError::into_inner);
             }
         };
-        if let Err(error) = tools.run(&task) {
+        // A panic in a sync or a record is reported like a failure, at the
+        // mux thread's next packet (in builds that unwind).
+        let ran = panic::catch_unwind(AssertUnwindSafe(|| tools.run(&task))).unwrap_or_else(|_| {
+            Err(MuxError::Io(std::io::Error::other(
+                "the durability thread panicked",
+            )))
+        });
+        if let Err(error) = ran {
             let mut mailbox = shared.lock();
             mailbox.failure = Some(error);
             mailbox.closed = true;
@@ -1204,5 +1212,52 @@ mod tests {
             ["sync 10"],
             "nothing journaled after the failure"
         );
+    }
+
+    #[test]
+    fn a_cancelled_recording_is_synced_and_journaled_on_the_durability_thread() {
+        let gated = gated();
+        // Syncs end at once.
+        drop(gated.release);
+        let (_tx, rx) = unbounded::<EncodedPacket>();
+        let (canceller, token) = cancellation_pair();
+        canceller.cancel();
+        let report = run_with(gated.writer, rx, every_checkpoint(gated.journal), token);
+        assert!(matches!(report.exit, MuxLoopExit::Cancelled(Some(_))));
+        assert!(report.durability.asynchronous);
+        assert_eq!(*gated.ops.lock().unwrap(), ["sync 5", "checkpoint 5 true"]);
+    }
+
+    /// Panics in every sync.
+    #[derive(Debug)]
+    struct PanickingSync;
+
+    impl DataSync for PanickingSync {
+        fn sync_data(&mut self) -> std::io::Result<()> {
+            panic!("scripted panic in a sync");
+        }
+    }
+
+    #[test]
+    fn a_panic_on_the_durability_thread_fails_the_loop() {
+        let writer = RecordingWriter::default();
+        *writer.handle.lock().unwrap() = Some(Box::new(PanickingSync));
+        let ops = Arc::clone(&writer.ops);
+        let journal = TestJournal {
+            ops: Arc::clone(&ops),
+        };
+        let (tx, rx) = unbounded();
+        for ticks in 0..3 {
+            tx.send(packet(ticks)).unwrap();
+        }
+        drop(tx);
+        let (_canceller, token) = cancellation_pair();
+        let report = run_with(writer, rx, every_checkpoint(journal), token);
+        assert!(
+            matches!(report.exit, MuxLoopExit::Failed(MuxError::Io(_))),
+            "{:?}",
+            report.exit
+        );
+        assert!(ops.lock().unwrap().is_empty(), "nothing journaled");
     }
 }
