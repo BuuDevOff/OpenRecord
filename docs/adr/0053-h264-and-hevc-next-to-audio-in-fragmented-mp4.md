@@ -38,19 +38,21 @@ earlier than the sound by the same amount.
 
 ## Consequences
 
-- NVENC recordings can carry audio tracks.
+- The writer accepts NVENC video next to audio tracks. No recording
+  through `Recording::start` with both was run, and the recording
+  service has no codec check that refuses them.
 - Audio stamped before the first presented picture is kept in the file
   but not presented, in the same way as the priming samples. With two
   B-frames at 30 fps that is 66.7 ms.
-- AV1 output is unchanged: rav1e's first packet has no composition
-  offset, so no edit moves.
+- For AV1 nothing changes while its first packet has no composition
+  offset; the existing AV1 and AAC tests pass unchanged.
 - The other containers of 7.5b (classic MP4, MOV, MKV, WebM) and the
   codec and container matrix are still to do.
 
 ## Alternatives considered
 
 - **No video edit list.** Presentation would start with an empty span the
-  length of the B-frame delay. Media Foundation already places the first
-  picture at 0 with the edit list, as for the single-track writer.
+  length of the B-frame delay. With the edit lists, Media Foundation
+  places the first picture at 0, as it does for the single-track writer.
 - **Moving the origin to the first presentation time.** The first decoding
   times would be negative, which `tfdt` cannot hold.
