@@ -278,7 +278,10 @@ pub(super) fn render(
             .child("Manage"),
     );
 
-    let mut panel = glass_panel(palette).min_h(px(0.0)).child(header);
+    let mut panel = glass_panel(palette)
+        .children(view.light.overlay(palette))
+        .min_h(px(0.0))
+        .child(header);
     panel = if shares_rail {
         panel
             .flex_shrink(1.0)

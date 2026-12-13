@@ -15,6 +15,7 @@ mod menu;
 pub mod motion;
 mod panel;
 mod platform_badge;
+mod pointer_sheen;
 mod segmented;
 mod slider;
 mod splitter;
@@ -34,6 +35,7 @@ pub use icon::{chevron, icon, IconName};
 pub use menu::{menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook};
 pub use panel::{glass_panel, rim, section_header, sheen};
 pub use platform_badge::platform_badge;
+pub use pointer_sheen::{paint_pointer_sheen, REACH as POINTER_REACH};
 pub use segmented::segmented;
 pub use slider::slider;
 pub use splitter::{

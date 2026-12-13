@@ -45,6 +45,7 @@ use self::keys::{
 use self::menus::{first_available, Command, MenuAnchor, MenuKind, OpenMenu};
 use self::model::{describe, item_drop, item_step, scene_step_index, Selection};
 use self::source_settings::Displays;
+use super::light::PanelLight;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::services::{SceneServices, UiServices};
 use crate::theme::Appearance;
@@ -151,6 +152,8 @@ pub struct ScenesRail {
     visible_focus: Option<FocusHandle>,
     /// The delayed save; replacing it restarts the delay.
     save_task: Option<Task<()>>,
+    /// The pointer light on the scene list and on the sources.
+    lights: [Entity<PanelLight>; 2],
     _watch: Task<()>,
     /// Debug builds: a state to open with the first render.
     #[cfg(debug_assertions)]
@@ -212,12 +215,26 @@ impl ScenesRail {
             pending_focus: None,
             visible_focus: None,
             save_task: None,
+            lights: [
+                cx.new(|_| PanelLight::default()),
+                cx.new(|_| PanelLight::default()),
+            ],
             _watch: watch,
             #[cfg(debug_assertions)]
             demo_start: demo.start,
         };
         rail.sync(cx);
         rail
+    }
+
+    /// The pointer moved to `at`, or left the window (`None`), while the
+    /// pointer light is on. The rail is drawn again, without being
+    /// notified, only when the light reaches its panels, before or after
+    /// the move.
+    pub(super) fn catch_light(&self, at: Option<Point<Pixels>>, cx: &mut Context<'_, Self>) {
+        for light in &self.lights {
+            light.update(cx, |light, cx| light.follow(at, cx));
+        }
     }
 
     fn service(&self) -> &Arc<openrecord_application::services::scene::SceneService> {

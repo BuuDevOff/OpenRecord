@@ -95,7 +95,7 @@ struct SwitchRow {
 }
 
 /// The switches, in page order.
-const SWITCHES: [SwitchRow; 2] = [
+const SWITCHES: [SwitchRow; 3] = [
     SwitchRow {
         id: "opaque",
         title: "Opaque mode",
@@ -109,6 +109,13 @@ const SWITCHES: [SwitchRow; 2] = [
         caption: "Previews never show the desktop.",
         get: |settings| settings.opaque_canvases,
         flip: |settings| settings.opaque_canvases = !settings.opaque_canvases,
+    },
+    SwitchRow {
+        id: "pointer-sheen",
+        title: "Pointer light",
+        caption: "Glass catches light from the pointer.",
+        get: |settings| settings.pointer_sheen,
+        flip: |settings| settings.pointer_sheen = !settings.pointer_sheen,
     },
 ];
 

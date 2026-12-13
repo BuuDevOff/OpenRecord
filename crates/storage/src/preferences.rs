@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 2:
+//! Format, version 3:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 2,
+//!   "version": 3,
 //!   "appearance": {
 //!     "theme": "dark",
 //!     "window_opacity": 70,
@@ -31,13 +31,15 @@
 //!     "glow": 20,
 //!     "light": 50,
 //!     "opaque": false,
-//!     "opaque_canvases": true
+//!     "opaque_canvases": true,
+//!     "pointer_sheen": false
 //!   }
 //! }
 //! ```
 //!
-//! Version 1 is the same without `opaque_canvases`, which then reads as
-//! `true`, its default; it is read and rewritten as version 2.
+//! Version 2 is the same without `pointer_sheen`, which then reads as
+//! `false`, its default; version 1 also lacks `opaque_canvases`, which
+//! reads as `true`. Both are read and rewritten as version 3.
 //!
 //! `appearance` is `null` until the user changes it. Unknown fields are
 //! ignored when reading and lost when the file is written again: a change
@@ -62,7 +64,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -219,7 +221,8 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 and 2: version 1 has no `opaque_canvases`.
+/// Versions 1 to 3: version 1 has no `opaque_canvases`, and versions 1
+/// and 2 no `pointer_sheen`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -240,6 +243,9 @@ struct StoredAppearance {
     /// Missing in version 1.
     #[serde(default = "opaque_canvases_default")]
     opaque_canvases: bool,
+    /// Missing in versions 1 and 2: off.
+    #[serde(default)]
+    pointer_sheen: bool,
 }
 
 /// Canvases are opaque unless the user turned that off.
@@ -280,6 +286,7 @@ fn decode(bytes: &[u8]) -> Result<Option<AppearancePreferences>, DecodeError> {
         light: stored.light,
         opaque: stored.opaque,
         opaque_canvases: stored.opaque_canvases,
+        pointer_sheen: stored.pointer_sheen,
     };
     if !appearance.is_valid() {
         return Err(DecodeError::Corrupt);
@@ -309,6 +316,7 @@ fn encode(appearance: Option<AppearancePreferences>) -> serde_json::Result<Vec<u
             light: appearance.light,
             opaque: appearance.opaque,
             opaque_canvases: appearance.opaque_canvases,
+            pointer_sheen: appearance.pointer_sheen,
         }),
     };
     let mut bytes = serde_json::to_vec_pretty(&file)?;
@@ -332,6 +340,7 @@ mod tests {
             light: 100,
             opaque: true,
             opaque_canvases: false,
+            pointer_sheen: true,
         }
     }
 
@@ -370,7 +379,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_2() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_3() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -381,11 +390,39 @@ mod tests {
         let store = open(&path);
         let read = store.appearance().unwrap().expect("an appearance");
         assert!(read.opaque_canvases);
+        assert!(!read.pointer_sheen);
         assert_eq!((read.window_opacity, read.light), (40, 60));
         store.save_appearance(read).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
         assert!(text.contains("\"opaque_canvases\": true"), "{text}");
+        assert!(text.contains("\"pointer_sheen\": false"), "{text}");
+    }
+
+    #[test]
+    fn a_version_2_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_3() {
+        let dir = TempDir::new("prefs-v2");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":2,"appearance":{"theme":"light","window_opacity":40,"blur":10,"material":"acrylic","glow":5,"light":60,"opaque":false,"opaque_canvases":false}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        let read = store.appearance().unwrap().expect("an appearance");
+        assert!(!read.pointer_sheen);
+        assert!(!read.opaque_canvases);
+        store
+            .save_appearance(AppearancePreferences {
+                pointer_sheen: true,
+                ..read
+            })
+            .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 3"), "{text}");
+        assert!(text.contains("\"pointer_sheen\": true"), "{text}");
+        drop(store);
+        assert!(open(&path).appearance().unwrap().unwrap().pointer_sheen);
     }
 
     #[test]
@@ -426,12 +463,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":3,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":4,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (3, VERSION)),
+            }) => assert_eq!((found, supported), (4, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);

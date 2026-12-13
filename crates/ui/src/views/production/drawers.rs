@@ -16,8 +16,13 @@ use crate::tokens::{font_size, px, spacing};
 const SECTION_TITLE: f32 = 24.0;
 
 /// Render the chat drawer.
-pub(super) fn chat(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
+pub(super) fn chat(
+    view: &ProductionView,
+    palette: &Palette,
+    cx: &mut Context<'_, ProductionView>,
+) -> Div {
     glass_panel(palette)
+        .children(view.light.overlay(palette))
         .flex_1()
         .min_h(px(0.0))
         .child(panel_header("Chat", palette).child(close_button(
@@ -81,6 +86,7 @@ pub(super) fn performance(
         ));
 
     glass_panel(palette)
+        .children(view.light.overlay(palette))
         .flex_1()
         .min_h(px(0.0))
         .child(panel_header("Performance", palette).child(close_button(

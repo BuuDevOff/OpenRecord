@@ -120,6 +120,7 @@ pub(super) fn render(
         cx,
     );
     glass_panel(palette)
+        .children(view.light.overlay(palette))
         .flex_none()
         .flex_row()
         .items_center()

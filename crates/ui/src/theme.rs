@@ -124,6 +124,10 @@ pub struct ThemeSettings {
     /// Draw the preview canvases opaque, so the desktop never shows
     /// through them whatever the window opacity. On by default.
     pub opaque_canvases: bool,
+    /// Glass panels catch a light from where the pointer is
+    /// (`components::pointer_sheen`), besides their fixed sheen. Off by
+    /// default.
+    pub pointer_sheen: bool,
 }
 
 impl Default for ThemeSettings {
@@ -137,6 +141,7 @@ impl Default for ThemeSettings {
             light: Percent::new(50),
             opaque: false,
             opaque_canvases: true,
+            pointer_sheen: false,
         }
     }
 }
@@ -160,6 +165,7 @@ impl ThemeSettings {
             light: Percent::new(saved.light),
             opaque: saved.opaque,
             opaque_canvases: saved.opaque_canvases,
+            pointer_sheen: saved.pointer_sheen,
         }
     }
 
@@ -181,6 +187,7 @@ impl ThemeSettings {
             light: self.light.get(),
             opaque: self.opaque,
             opaque_canvases: self.opaque_canvases,
+            pointer_sheen: self.pointer_sheen,
         }
     }
 }
@@ -530,6 +537,7 @@ mod tests {
             light: Percent::new(100),
             opaque: true,
             opaque_canvases: false,
+            pointer_sheen: true,
         };
         for each in [settings, ThemeSettings::default()] {
             let saved = each.to_preferences();

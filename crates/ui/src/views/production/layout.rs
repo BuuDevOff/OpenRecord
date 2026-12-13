@@ -230,7 +230,7 @@ fn right_rail(
         .min_h(px(0.0))
         .child(channels::render(view, palette, drawer.is_some(), cx));
     match drawer {
-        Some(Drawer::Chat) => rail.child(drawers::chat(palette, cx)),
+        Some(Drawer::Chat) => rail.child(drawers::chat(view, palette, cx)),
         Some(Drawer::Performance) => rail.child(drawers::performance(view, palette, cx)),
         None => rail,
     }

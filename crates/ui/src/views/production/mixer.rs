@@ -44,7 +44,10 @@ pub(super) fn render(
                 .on_click(cx.listener(|view, _, _, cx| view.toggle_mixer(cx)))
                 .child(if collapsed { "Show" } else { "Hide" }),
         );
-    let panel = glass_panel(palette).flex_none().child(header);
+    let panel = glass_panel(palette)
+        .children(view.light.overlay(palette))
+        .flex_none()
+        .child(header);
     if collapsed {
         panel
     } else {

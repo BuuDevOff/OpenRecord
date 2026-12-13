@@ -79,6 +79,7 @@ impl ScenesRail {
             .child(self.more_button(palette, window, cx));
 
         let mut panel = glass_panel(palette)
+            .child(self.lights[0].clone())
             .flex_shrink(1.0)
             .min_h(px(0.0))
             .max_h(relative(MAX_SHARE))

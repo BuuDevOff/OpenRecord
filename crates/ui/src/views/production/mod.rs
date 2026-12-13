@@ -19,6 +19,7 @@ mod controls;
 mod demo;
 mod drawers;
 mod layout;
+mod light;
 mod mixer;
 mod readout;
 mod record;
@@ -35,8 +36,8 @@ use std::fmt;
 use std::sync::Arc;
 
 use gpui::{
-    div, prelude::*, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Render,
-    SharedString, Subscription, Task, Window,
+    div, prelude::*, Context, Entity, EventEmitter, FocusHandle, KeyDownEvent, MouseButton, Pixels,
+    Point, Render, SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::resources::ResourceSnapshot;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
@@ -48,6 +49,7 @@ use self::actions::{
 };
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
+use self::light::PointerLight;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
@@ -138,6 +140,8 @@ pub struct ProductionView {
     hint: Option<Hint>,
     /// The transport bar's Tab stops.
     transport: TransportFocus,
+    /// The pointer light on the glass panels, when it is on.
+    light: PointerLight,
     /// Whether the window-dependent observers are installed.
     window_wired: bool,
     subscriptions: Vec<Subscription>,
@@ -199,6 +203,7 @@ impl ProductionView {
             record: RecordState::default(),
             hint: None,
             transport: TransportFocus::new(cx),
+            light: PointerLight::default(),
             window_wired: false,
             subscriptions: vec![appearance],
             #[cfg(debug_assertions)]
@@ -233,6 +238,15 @@ impl ProductionView {
     fn request_redraw(&mut self, cx: &mut Context<'_, Self>) {
         self.gate.redraw_requested();
         cx.notify();
+    }
+
+    /// The pointer moved to `at`, or left the window (`None`), while the
+    /// pointer light is on.
+    fn follow_pointer(&mut self, at: Option<Point<Pixels>>, cx: &mut Context<'_, Self>) {
+        self.scenes.update(cx, |rail, cx| rail.catch_light(at, cx));
+        if self.light.follow(at) {
+            self.request_redraw(cx);
+        }
     }
 
     /// Install the observers that need the window: the shell, whose every
@@ -505,7 +519,9 @@ impl Render for ProductionView {
         }
         self.claim_focus(window, cx);
 
-        let palette = cx.global::<Appearance>().settings.palette();
+        let settings = cx.global::<Appearance>().settings;
+        let palette = settings.palette();
+        let lit = self.light.begin(&settings, cx);
         div()
             .size_full()
             .track_focus(&self.focus)
@@ -555,6 +571,7 @@ impl Render for ProductionView {
                 window,
                 cx,
             ))
+            .children(lit.then(|| light::tracker(cx.weak_entity())))
     }
 }
 
