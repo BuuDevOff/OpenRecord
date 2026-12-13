@@ -24,6 +24,7 @@ openrecord-capture.workspace = true
 openrecord-compositor.workspace = true
 openrecord-domain.workspace = true
 openrecord-encoding.workspace = true
+openrecord-media-core.workspace = true
 openrecord-muxing.workspace = true
 openrecord-platform.workspace = true
 openrecord-plugins.workspace = true

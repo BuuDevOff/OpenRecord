@@ -11,6 +11,8 @@
 //! - Wire the persistent scene collection and the import and export of
 //!   scene files (ADR-0026), and save the collection once more when the
 //!   window closes.
+//! - Draw the active scene for the preview stage, with display capture on
+//!   Windows, still images and the CPU preview renderer (ADR-0028).
 //! - Wire the operating system's resource counters (ADR-0015).
 //! - Wire the platform's virtual camera backend (ADR-0016).
 //! - Build the stream fan-out service over the RTMP and RTMPS adapter
@@ -26,10 +28,16 @@
 
 use std::sync::Arc;
 
+use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
+use openrecord_application::services::program_preview::{
+    PreviewConfig, PreviewPorts, ProgramPreviewService,
+};
 use openrecord_application::services::scene::{SaveState, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
+use openrecord_capture::ImageFileLoader;
+use openrecord_compositor::CpuPreviewRenderer;
 use openrecord_platform::SystemResourceMonitor;
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
 use openrecord_storage::{
@@ -56,7 +64,8 @@ fn main() {
         services
     };
     let services = with_persistent_preferences(services);
-    let mut services = with_persistent_scenes(services);
+    let services = with_persistent_scenes(services);
+    let mut services = with_program_preview(services);
     services.resources = Arc::new(SystemResourceMonitor::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     // Kept for the whole session. Nothing starts a stream yet: no UI
@@ -248,6 +257,42 @@ fn with_persistent_scenes(mut services: UiServices) -> UiServices {
         }
     }
     services
+}
+
+/// Draw the active scene of the wired collection for the preview stage
+/// (ADR-0028). The preview runs only while the stage is on screen.
+fn with_program_preview(mut services: UiServices) -> UiServices {
+    let (capture, capture_unavailable) = display_capture();
+    let preview = Arc::new(ProgramPreviewService::new(
+        Arc::clone(&services.scenes.service),
+        PreviewPorts {
+            capture,
+            capture_unavailable,
+            images: Arc::new(ImageFileLoader::new()),
+            renderer: Arc::new(CpuPreviewRenderer::new()),
+        },
+        PreviewConfig::DEFAULT,
+    ));
+    services.capture_targets = Arc::clone(&preview) as _;
+    services.preview = preview;
+    services
+}
+
+/// Display capture through Windows.Graphics.Capture, frames on the CPU.
+#[cfg(windows)]
+fn display_capture() -> (Option<Arc<dyn VideoCapturePort>>, String) {
+    let clock = Arc::new(openrecord_media_core::SystemMediaClock::new());
+    let port = openrecord_capture::windows::WindowsCapturePort::new(clock);
+    (Some(Arc::new(port)), String::new())
+}
+
+/// Display capture is wired on Windows only so far.
+#[cfg(not(windows))]
+fn display_capture() -> (Option<Arc<dyn VideoCapturePort>>, String) {
+    (
+        None,
+        "Display capture is not available on this system yet.".to_owned(),
+    )
 }
 
 /// Save the scene collection once more after the window closed: the UI

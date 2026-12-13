@@ -3815,6 +3815,7 @@ dependencies = [
  "openrecord-compositor",
  "openrecord-domain",
  "openrecord-encoding",
+ "openrecord-media-core",
  "openrecord-muxing",
  "openrecord-platform",
  "openrecord-plugins",
