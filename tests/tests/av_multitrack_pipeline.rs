@@ -96,6 +96,9 @@ const TONES: [(&str, f64); 6] = [
 const TONE_LEVEL: f64 = 0.25;
 /// A click every this many device frames (100 ms).
 const CLICK_PERIOD: u64 = 4800;
+/// ADR-0020's tolerance between where a click is and where its capture
+/// time puts it: 1 ms at 48 kHz.
+const CLICK_TOLERANCE: f64 = 48.0;
 const CLICK_LEVEL: f64 = 0.5;
 /// Priming the PCM test encoder declares, like an AAC encoder would.
 const PCM_PRIMING: u32 = 1024;
@@ -921,30 +924,60 @@ fn engine_tracks_are_recorded_next_to_the_video() {
         );
         return;
     }
+    check_clicks(&tracks, &starts, origin, len);
+}
+
+/// Each click of `tracks` lands where its capture time puts it on the
+/// video's timeline: sample i of a track is presented with media time
+/// `origin + i`.
+fn check_clicks(tracks: &[Vec<f32>], starts: &HashMap<String, i64>, origin: i64, len: usize) {
     let mut worst = 0.0_f64;
     for (index, samples) in tracks.iter().enumerate() {
         let start_ns = starts[TONES[index].0];
         #[allow(clippy::cast_precision_loss)]
         let device_zero = start_ns as f64 * f64::from(RATE) / 1e9 - origin as f64;
         #[allow(clippy::cast_precision_loss)]
+        let end = len as f64;
+        // A click within the tolerance of either end may or may not be
+        // found, depending on where the track starts against the click
+        // grid: it is allowed, not required.
+        #[allow(clippy::cast_precision_loss)]
         let expected: Vec<f64> = (1..)
             .map(|k| device_zero + (k * CLICK_PERIOD) as f64)
-            .skip_while(|at| *at < 2.0)
-            .take_while(|at| *at < len as f64 - 2.0)
+            .skip_while(|at| *at < -CLICK_TOLERANCE)
+            .take_while(|at| *at < end + CLICK_TOLERANCE)
             .collect();
         let found = clicks(samples);
-        assert_eq!(
-            found.len(),
-            expected.len(),
-            "track {}: clicks {found:?}, expected {expected:?}",
-            index + 1
-        );
+        // Every click found is an expected one...
         #[allow(clippy::cast_precision_loss)]
         let errors: Vec<f64> = found
             .iter()
-            .zip(&expected)
-            .map(|(found, expected)| *found as f64 - expected)
+            .map(|found| {
+                let found = *found as f64;
+                expected
+                    .iter()
+                    .map(|at| found - at)
+                    .min_by(|a, b| a.abs().total_cmp(&b.abs()))
+                    .unwrap_or(f64::INFINITY)
+            })
             .collect();
+        // ... and every expected click away from the ends is found once.
+        for at in expected
+            .iter()
+            .filter(|at| **at >= CLICK_TOLERANCE && **at < end - CLICK_TOLERANCE)
+        {
+            #[allow(clippy::cast_precision_loss)]
+            let near = found
+                .iter()
+                .filter(|found| (**found as f64 - at).abs() <= CLICK_TOLERANCE)
+                .count();
+            assert_eq!(
+                near,
+                1,
+                "track {}: clicks {found:?}, expected one near {at} of {expected:?}",
+                index + 1
+            );
+        }
         println!(
             "track {}: {} clicks, offsets from their capture time {:?} samples",
             index + 1,
@@ -961,7 +994,7 @@ fn engine_tracks_are_recorded_next_to_the_video() {
     // 1.6 samples.
     println!("largest click offset: {worst:.1} samples");
     assert!(
-        worst <= 48.0,
+        worst <= CLICK_TOLERANCE,
         "a click is {worst} samples from its capture time"
     );
 }
