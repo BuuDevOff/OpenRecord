@@ -335,10 +335,14 @@ decides them.
 ### Option D: CPU frames off Windows
 
 - Pros: exists today (ADR-0011).
-- Cons: the CPU converter takes 12.2 ms per frame at the largest size
-  measured and the CPU preview renderer 41.4 ms at 1920×1080
-  (`docs/benchmarks.md`); scenes at 1080p60 are out of reach. It stays
-  the fallback when the Vulkan extensions are missing.
+- Cons: the CPU converter takes 12.2 ms per frame to turn a 3440×1440
+  capture into 1920×1080 I420 (`docs/benchmarks.md`; 14.0 ms in
+  ADR-0017's run) and 36.6 ms at a 3440×1440 canvas (ADR-0017); the CPU
+  scene compositor takes 105 ms per frame for a four-layer 1920×1080
+  scene and 151 ms at 3440×1440 (ADR-0017); the CPU preview renderer
+  takes 41.4 ms at 1920×1080 (`docs/benchmarks.md`). Scenes at 1080p60,
+  16.7 ms per frame, are out of reach. It stays the fallback when the
+  Vulkan extensions are missing.
 - License: no new code.
 
 ### Option E: OpenGL with EGL DMA-BUF import on Linux
