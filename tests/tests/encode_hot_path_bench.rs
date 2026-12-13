@@ -1421,7 +1421,8 @@ fn e2e(
     let pacing = report.canvas.pacing;
     println!(
         "\n== e2e {} for {seconds} s, fragments {fragment:?}: captured {} dropped {}; canvas \
-         presented {} repeats {} superseded {} late {} skipped {}; encoded {} busy {}",
+         presented {} repeats {} superseded {} late {} (same slot {}) skipped {}; encoded {} busy \
+         {} over budget {}",
         case.label,
         report.capture.frames_delivered,
         report.capture.frames_dropped,
@@ -1429,9 +1430,23 @@ fn e2e(
         pacing.repeats,
         pacing.frames_superseded,
         pacing.frames_late,
+        pacing.frames_late_same_slot,
         pacing.slots_skipped,
         report.encode.frames_encoded,
-        report.encode.frames_skipped_busy
+        report.encode.frames_skipped_busy,
+        report.encode.frames_over_budget
+    );
+    let histogram = report.encode.feed_to_packet;
+    let millis = |at: Option<Duration>| at.map_or(f64::NAN, |at| at.as_secs_f64() * 1e3);
+    println!(
+        "  encode loop feed->packet histogram: {} frames, mean {:.3} ms, p50 <= {:.3} ms, p95 <= \
+         {:.3} ms, p99 <= {:.3} ms, max {:.3} ms",
+        histogram.count(),
+        millis(histogram.mean()),
+        millis(histogram.quantile(500)),
+        millis(histogram.quantile(950)),
+        millis(histogram.quantile(990)),
+        millis(histogram.max())
     );
     let times = times.lock().unwrap();
     println!(

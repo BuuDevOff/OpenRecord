@@ -426,6 +426,10 @@ impl<S: EncodeSession<Input = CapturedVideoFrame>> EncodeSession for OriginProbe
         self.events = None;
         result
     }
+
+    fn input_pts(&self, input: &CapturedVideoFrame) -> Option<Timestamp> {
+        self.inner.input_pts(input)
+    }
 }
 
 impl<S> OriginProbe<S> {

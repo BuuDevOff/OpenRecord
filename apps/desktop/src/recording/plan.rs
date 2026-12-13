@@ -318,7 +318,9 @@ mod tests {
     use openrecord_application::services::canvas_loop::{
         CanvasLoopExit, CanvasLoopReport, PacingStats,
     };
-    use openrecord_application::services::encode_loop::{EncodeLoopExit, EncodeLoopReport};
+    use openrecord_application::services::encode_loop::{
+        EncodeLoopExit, EncodeLoopReport, LatencyHistogram,
+    };
     use std::path::Path;
     use std::sync::Arc;
 
@@ -372,6 +374,8 @@ mod tests {
                 frames_encoded: 150,
                 frames_skipped_busy: 1,
                 packets_forwarded: 150,
+                feed_to_packet: LatencyHistogram::default(),
+                frames_over_budget: 2,
                 exit: EncodeLoopExit::InputClosed,
             },
             mux: MuxLoopReport {

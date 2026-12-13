@@ -34,7 +34,9 @@ use crate::services::audio_encode_hub::{AudioStreamHandle, AudioStreamKey, Deliv
 use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMode,
 };
-use crate::services::encode_loop::{spawn_encode_loop, EncodeLoopExit, EncodeLoopReport};
+use crate::services::encode_loop::{
+    spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport,
+};
 use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
 use crate::services::mux_loop::{
     spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
@@ -345,15 +347,20 @@ impl Recording {
             policy: plan.sync_policy,
             journal,
         };
+        // One frame of the canvas is the time each frame may take to encode.
+        let encode_options = EncodeLoopOptions {
+            frame_budget: plan.encoder.frame_rate.frame_duration(),
+        };
         let (encode, mux, audio_runtime) = if let Some(opened) = audio_side {
             let (events_tx, events_rx) = timeline();
             let probe = OriginProbe::new(encoder, plan.encoder.frame_rate, events_tx);
-            let encode = spawn_encode_loop(
+            let encode = spawn_encode_loop_with(
                 "openrecord-encode",
                 probe,
                 canvas_rx,
                 packets_tx,
                 token.clone(),
+                encode_options,
             )
             .map_err(thread_error)?;
             let mut inputs = vec![(0, packets_rx)];
@@ -381,12 +388,13 @@ impl Recording {
             };
             (encode, mux, Some(runtime))
         } else {
-            let encode = spawn_encode_loop(
+            let encode = spawn_encode_loop_with(
                 "openrecord-encode",
                 encoder,
                 canvas_rx,
                 packets_tx,
                 token.clone(),
+                encode_options,
             )
             .map_err(thread_error)?;
             let mux = spawn_mux_loop("openrecord-mux", writer, 0, packets_rx, durability, token)

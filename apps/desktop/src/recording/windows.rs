@@ -278,6 +278,8 @@ impl LaunchedRecording for LiveRecording {
 /// The pipeline's counters, for diagnosing a recording that lost frames.
 fn log_counts(video: VideoPath, report: &RecordingReport) {
     let pacing = report.canvas.pacing;
+    let latency = report.encode.feed_to_packet;
+    let micros = |at: Option<Duration>| at.map_or(0, |at| at.as_micros());
     info!(
         path = video.name(),
         state = ?report.state,
@@ -292,6 +294,10 @@ fn log_counts(video: VideoPath, report: &RecordingReport) {
         slots_skipped = pacing.slots_skipped,
         encoded = report.encode.frames_encoded,
         skipped_busy = report.encode.frames_skipped_busy,
+        over_budget = report.encode.frames_over_budget,
+        encode_p50_us = micros(latency.quantile(500)),
+        encode_p99_us = micros(latency.quantile(990)),
+        encode_max_us = micros(latency.max()),
         lost = lost_frames(report),
         "recording pipeline counts"
     );
