@@ -19,7 +19,9 @@ use std::sync::Arc;
 
 use openrecord_domain::plugin::{Capability, PluginId, PluginManifest, PluginVersion};
 
-use crate::ports::plugin_host::{InstalledPlugin, PackageReview, PluginHostError, PluginHostPort};
+use crate::ports::plugin_host::{
+    InstalledPlugin, PackageReview, PluginHostError, PluginHostPort, PluginStatus,
+};
 
 /// Lists, installs and enables plugins through the host.
 pub struct PluginCatalog {
@@ -74,9 +76,11 @@ impl PluginCatalog {
         Ok(review)
     }
 
-    /// What the user must consent to before `review` is installed: every
-    /// capability of a new plugin, or those an update adds to the
-    /// installed version.
+    /// What the user must consent to before `review` is installed: the
+    /// capabilities an update adds to the installed version, when the
+    /// installed version's grants still cover it; otherwise every
+    /// capability, since consent is all or nothing (a new plugin, or one
+    /// whose grant was revoked).
     pub fn consent_needed(
         &self,
         review: &PackageReview,
@@ -87,8 +91,10 @@ impl PluginCatalog {
                 .iter()
                 .find(|plugin| plugin.manifest.id == review.manifest.id)
             {
-                Some(current) => review.manifest.added_since(&current.manifest),
-                None => review.manifest.capabilities.clone(),
+                Some(current) if current.manifest.consent_covers(&current.granted) => {
+                    review.manifest.added_since(&current.manifest)
+                }
+                _ => review.manifest.capabilities.clone(),
             },
         )
     }
@@ -127,11 +133,26 @@ impl PluginCatalog {
         self.host.set_enabled(id, false)
     }
 
-    /// Switch the plugin `id` back to its previous version. A previous
-    /// version that this host no longer supports is refused by
-    /// [`PluginCatalog::enable`].
+    /// Switch the plugin `id` back to its previous version. The previous
+    /// version is checked like any other: when its manifest is invalid or
+    /// incompatible with this host, or when the grants do not cover it,
+    /// the rollback stays, the plugin is disabled and the error says why.
     pub fn roll_back(&self, id: &PluginId) -> Result<InstalledPlugin, PluginHostError> {
-        self.host.roll_back(id)
+        let plugin = self.host.roll_back(id)?;
+        let checked = self.check(&plugin.manifest).and_then(|()| {
+            if plugin.manifest.consent_covers(&plugin.granted) {
+                Ok(())
+            } else {
+                Err(PluginHostError::NotGranted)
+            }
+        });
+        if let Err(error) = checked {
+            if plugin.status != PluginStatus::Disabled {
+                self.host.set_enabled(id, false)?;
+            }
+            return Err(error);
+        }
+        Ok(plugin)
     }
 
     /// Remove the plugin `id`; its data folder too if `delete_data`.
@@ -153,7 +174,7 @@ mod tests {
     use openrecord_domain::plugin::{PluginKind, PluginLimits, VersionRange};
 
     use super::*;
-    use crate::ports::plugin_host::{PluginStatus, SignatureState};
+    use crate::ports::plugin_host::SignatureState;
     use crate::stand_ins::{HostCalls, InMemoryPluginHost};
 
     const HOST_API: PluginVersion = PluginVersion::new(0, 1, 3);
@@ -319,9 +340,13 @@ mod tests {
             PluginStatus::Disabled
         );
 
-        // The user grants every capability again.
+        // The user grants every capability again: consent is all or
+        // nothing, so every capability is asked for.
         let review = catalog.review(Path::new(PACKAGE)).unwrap();
-        assert_eq!(catalog.consent_needed(&review), Ok(vec![]));
+        assert_eq!(
+            catalog.consent_needed(&review),
+            Ok(vec![Capability::ReadChat, storage()])
+        );
         catalog
             .install(review, &[Capability::ReadChat, storage()])
             .unwrap();
@@ -384,6 +409,42 @@ mod tests {
         assert_eq!(back.manifest.version, PluginVersion::new(1, 2, 0));
         assert_eq!(back.previous, None);
         assert_eq!(catalog.roll_back(&id()), Err(PluginHostError::NotInstalled));
+    }
+
+    #[test]
+    fn a_rollback_to_a_version_the_grants_do_not_cover_disables_the_plugin() {
+        // 1.3.0 drops the storage capability, and the user granted it
+        // chat only.
+        let next = manifest(PluginVersion::new(1, 3, 0), vec![Capability::ReadChat]);
+        let (host, catalog) = rig(vec![(PACKAGE, chat_filter()), ("next.orplugin", next)]);
+        let first = catalog.review(Path::new(PACKAGE)).unwrap();
+        catalog
+            .install(first, &[Capability::ReadChat, storage()])
+            .unwrap();
+        let update = catalog.review(Path::new("next.orplugin")).unwrap();
+        catalog.install(update, &[Capability::ReadChat]).unwrap();
+        catalog.enable(&id()).unwrap();
+        assert_eq!(
+            catalog.installed().unwrap()[0].status,
+            PluginStatus::Running
+        );
+
+        assert_eq!(catalog.roll_back(&id()), Err(PluginHostError::NotGranted));
+        let plugin = &catalog.installed().unwrap()[0];
+        assert_eq!(plugin.manifest.version, PluginVersion::new(1, 2, 0));
+        assert_eq!(plugin.status, PluginStatus::Disabled);
+        assert_eq!(host.calls().disables, 1);
+        assert_eq!(catalog.enable(&id()), Err(PluginHostError::NotGranted));
+        // Granting storage again through a review makes it enabled-able.
+        let review = catalog.review(Path::new(PACKAGE)).unwrap();
+        assert_eq!(
+            catalog.consent_needed(&review),
+            Ok(vec![Capability::ReadChat, storage()])
+        );
+        catalog
+            .install(review, &[Capability::ReadChat, storage()])
+            .unwrap();
+        catalog.enable(&id()).unwrap();
     }
 
     #[test]

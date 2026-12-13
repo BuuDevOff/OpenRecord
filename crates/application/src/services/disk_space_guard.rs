@@ -11,7 +11,9 @@
 //! - While writing: [`SpaceAction::Warn`] once when space falls below the
 //!   low level, again only after it rose above it;
 //!   [`SpaceAction::StopWithReserve`] once when it falls below the critical
-//!   level.
+//!   level. After a stop, reads only follow the level until the next
+//!   [`DiskSpaceGuard::before_start`]: space freed by the released reserve
+//!   and lost again does not ask for a second stop.
 //! - A failed read is returned as the error and changes nothing: before a
 //!   start the outputs do not start, while writing they go on and the next
 //!   read decides.
@@ -55,6 +57,8 @@ pub struct DiskSpaceGuard {
     probe: Arc<dyn VolumeSpaceProbe>,
     thresholds: SpaceThresholds,
     level: SpaceLevel,
+    /// A stop was asked for since the last start.
+    stopping: bool,
 }
 
 impl fmt::Debug for DiskSpaceGuard {
@@ -62,6 +66,7 @@ impl fmt::Debug for DiskSpaceGuard {
         f.debug_struct("DiskSpaceGuard")
             .field("thresholds", &self.thresholds)
             .field("level", &self.level)
+            .field("stopping", &self.stopping)
             .finish_non_exhaustive()
     }
 }
@@ -83,6 +88,7 @@ impl DiskSpaceGuard {
             probe,
             thresholds,
             level: SpaceLevel::Ample,
+            stopping: false,
         })
     }
 
@@ -99,7 +105,8 @@ impl DiskSpaceGuard {
     }
 
     /// Read free space on `folder` before outputs writing
-    /// `bytes_per_second` in total start there.
+    /// `bytes_per_second` in total start there. A successful read starts a
+    /// new session: a stop asked for earlier no longer counts.
     pub fn before_start(
         &mut self,
         folder: &Path,
@@ -107,6 +114,7 @@ impl DiskSpaceGuard {
     ) -> Result<StartDecision, VolumeSpaceError> {
         let level = self.read(folder, bytes_per_second)?;
         self.level = level;
+        self.stopping = false;
         Ok(match level {
             SpaceLevel::Ample => StartDecision::Start,
             SpaceLevel::Low => StartDecision::StartAndWarn,
@@ -116,20 +124,25 @@ impl DiskSpaceGuard {
 
     /// Read free space on `folder` while outputs write `bytes_per_second`
     /// there in total. An action is returned once per crossing, never on
-    /// every read at the same level.
+    /// every read at the same level, and nothing after a stop.
     pub fn poll(
         &mut self,
         folder: &Path,
         bytes_per_second: u64,
     ) -> Result<SpaceAction, VolumeSpaceError> {
         let level = self.read(folder, bytes_per_second)?;
-        let action = match (self.level, level) {
-            (SpaceLevel::Ample | SpaceLevel::Low, SpaceLevel::Critical) => {
-                SpaceAction::StopWithReserve
+        let action = if self.stopping {
+            SpaceAction::Continue
+        } else {
+            match (self.level, level) {
+                (SpaceLevel::Ample | SpaceLevel::Low, SpaceLevel::Critical) => {
+                    SpaceAction::StopWithReserve
+                }
+                (SpaceLevel::Ample, SpaceLevel::Low) => SpaceAction::Warn,
+                _ => SpaceAction::Continue,
             }
-            (SpaceLevel::Ample, SpaceLevel::Low) => SpaceAction::Warn,
-            _ => SpaceAction::Continue,
         };
+        self.stopping |= action == SpaceAction::StopWithReserve;
         self.level = level;
         Ok(action)
     }
@@ -249,6 +262,18 @@ mod tests {
         // outputs are already stopping.
         probe.set(Ok(free(2 * GIB)));
         assert_eq!(guard.poll(&folder(), 0), Ok(SpaceAction::Continue));
+        // Lost again while the outputs finish: no second stop, and none
+        // after space comes back and goes again.
+        for available in [GIB / 2, 10 * GIB, 3 * GIB, GIB / 4] {
+            probe.set(Ok(free(available)));
+            assert_eq!(guard.poll(&folder(), 0), Ok(SpaceAction::Continue));
+        }
+        assert_eq!(guard.level(), SpaceLevel::Critical);
+        // A new start re-arms the guard.
+        probe.set(Ok(free(10 * GIB)));
+        assert_eq!(guard.before_start(&folder(), 0), Ok(StartDecision::Start));
+        probe.set(Ok(free(GIB / 2)));
+        assert_eq!(guard.poll(&folder(), 0), Ok(SpaceAction::StopWithReserve));
     }
 
     #[test]

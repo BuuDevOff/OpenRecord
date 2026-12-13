@@ -14,10 +14,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::ports::keep_awake::{AwakeHold, AwakeReason, KeepAwake};
 
+/// One reason's hold. A reason that ended is back to the default.
 #[derive(Default)]
 struct Slot {
-    active: bool,
     hold: Option<AwakeHold>,
+    /// A refusal was logged since the reason started.
     failure_logged: bool,
 }
 
@@ -63,7 +64,6 @@ impl StayAwake {
             *slot = Slot::default();
             return;
         }
-        slot.active = true;
         if slot.hold.is_some() {
             return;
         }
