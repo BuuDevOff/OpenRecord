@@ -51,14 +51,17 @@ wildcards = "deny"
 allow-wildcard-paths = true
 highlight = "all"
 # Deny any transitive dependency whose license would conflict with the Open
-# Record license draft. GPL is tracked explicitly here; add others as they
-# are evaluated in the dependency matrix (TASK.md section 2).
+# Record license draft. Today GPL-only crates are rejected by the
+# [licenses] allow-list below; a proposal for this list, for the owner,
+# is in the dependency matrix (docs/licensing/dependency-license-matrix.md).
 deny = []
 
 [licenses]
 version = 2
 # Allowed-list approach: only licenses explicitly reviewed for compatibility
 # with the Open Record Source Available draft may ship. Audited in ADRs.
+# Which crates use each license, and its duties for a binary release:
+# docs/licensing/dependency-license-matrix.md.
 allow = [
     "MIT",
     "Apache-2.0",
