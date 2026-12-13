@@ -139,6 +139,12 @@ cargo check --workspace
 Build commands for the desktop app will appear once the GPUI shell is
 runnable. See [`docs/progress.md`](docs/progress.md) for the latest state.
 
+## Progress
+
+![Progress treemap of TASK.md: one tile per section, sized by its checklist items and coloured by the share checked](docs/progress/treemap.svg)
+
+One tile per [`TASK.md`](TASK.md) section, sized by its checklist items (sub-items included) and coloured by the share checked; regenerated with `cargo run -p xtask -- treemap`.
+
 ## Roadmap
 
 The authoritative roadmap is [`TASK.md`](TASK.md). It is a dependency-ordered
