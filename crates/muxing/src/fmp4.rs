@@ -44,7 +44,7 @@ const TRACK_ID: u32 = 1;
 
 /// What the track's codec needs from the writer.
 #[derive(Debug)]
-enum CodecTrack {
+pub(crate) enum CodecTrack {
     /// AV1: the 4-byte `av1C` header from the encoder; the sequence header
     /// OBU is taken from the first keyframe.
     Av1 { config_obus: Option<Bytes> },
@@ -55,7 +55,7 @@ enum CodecTrack {
 }
 
 impl CodecTrack {
-    fn new(track: &VideoTrackConfig) -> Result<Self, MuxError> {
+    pub(crate) fn new(track: &VideoTrackConfig) -> Result<Self, MuxError> {
         let record = |name: &str| {
             track.codec_config.clone().ok_or_else(|| {
                 MuxError::Unsupported(format!(
@@ -83,7 +83,7 @@ impl CodecTrack {
     }
 
     /// `ftyp` compatible brands of the codec.
-    fn brands(&self) -> &'static [&'static [u8; 4]] {
+    pub(crate) fn brands(&self) -> &'static [&'static [u8; 4]] {
         match self {
             Self::Av1 { .. } => &[b"av01"],
             Self::Avc(_) => &[b"avc1"],
@@ -92,7 +92,7 @@ impl CodecTrack {
     }
 
     /// The visual sample entry of `track`.
-    fn sample_entry(&self, track: &VideoTrackConfig) -> SampleEntry {
+    pub(crate) fn sample_entry(&self, track: &VideoTrackConfig) -> SampleEntry {
         match self {
             Self::Av1 { config_obus } => {
                 let mut av1c = track.codec_config.clone().unwrap_or_default().to_vec();
@@ -122,8 +122,23 @@ impl CodecTrack {
         }
     }
 
+    /// Keep what the sample entry needs from the stream's first keyframe
+    /// `packet`: the sequence header OBU for AV1. H.264 and HEVC carry
+    /// theirs in the record.
+    pub(crate) fn take_config(&mut self, packet: &EncodedPacket) -> Result<(), MuxError> {
+        if let Self::Av1 { config_obus } = self {
+            let header = av1::sequence_header(&packet.data)
+                .map_err(|reason| MuxError::InvalidPacket(reason.into()))?
+                .ok_or_else(|| {
+                    MuxError::InvalidPacket("first keyframe carries no sequence header".into())
+                })?;
+            *config_obus = Some(Bytes::copy_from_slice(header));
+        }
+        Ok(())
+    }
+
     /// The MP4 sample of `packet`.
-    fn sample(&self, packet: &EncodedPacket) -> Result<Bytes, MuxError> {
+    pub(crate) fn sample(&self, packet: &EncodedPacket) -> Result<Bytes, MuxError> {
         let (data, framing) = (&packet.data, packet.framing);
         match self {
             Self::Av1 { .. } => {
@@ -495,14 +510,7 @@ impl<W: SyncWrite> ContainerWriter for Fmp4Writer<W> {
         // even the init segment.
         let data = self.codec.sample(packet)?;
         if !self.init_written {
-            if let CodecTrack::Av1 { config_obus } = &mut self.codec {
-                let header = av1::sequence_header(&packet.data)
-                    .map_err(|reason| MuxError::InvalidPacket(reason.into()))?
-                    .ok_or_else(|| {
-                        MuxError::InvalidPacket("first keyframe carries no sequence header".into())
-                    })?;
-                *config_obus = Some(Bytes::copy_from_slice(header));
-            }
+            self.codec.take_config(packet)?;
             self.write_init(pts)?;
         }
 
@@ -563,7 +571,7 @@ fn ticks(at: Timestamp, timescale: u32) -> Result<i64, MuxError> {
 
 /// A visual sample entry: its type, compressor name and configuration
 /// record box.
-struct SampleEntry {
+pub(crate) struct SampleEntry {
     kind: [u8; 4],
     compressor: &'static [u8],
     config_kind: [u8; 4],
@@ -592,7 +600,7 @@ fn write_sample_table(out: &mut Vec<u8>, track: &VideoTrackConfig, entry: &Sampl
 /// (track ticks): the composition time of the first sample when B-frames
 /// delay it. `segment_duration` 0 lets the edit run to the end of the
 /// fragments, whose total duration the `moov` cannot know.
-fn write_edit_list(out: &mut Vec<u8>, media_time: i32) {
+pub(crate) fn write_edit_list(out: &mut Vec<u8>, media_time: i32) {
     write_box(out, *b"edts", |out| {
         write_full_box(out, *b"elst", 0, 0, |out| {
             out.put_u32(1); // entry_count
@@ -604,24 +612,9 @@ fn write_edit_list(out: &mut Vec<u8>, media_time: i32) {
     });
 }
 
-/// The `av01` visual sample entry with its `av1C` box, for the
-/// multitrack writer.
-pub(crate) fn write_av01_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, av1c: &[u8]) {
-    write_visual_entry(
-        out,
-        track,
-        &SampleEntry {
-            kind: *b"av01",
-            compressor: b"AOM Coding",
-            config_kind: *b"av1C",
-            config: av1c.to_vec(),
-        },
-    );
-}
-
 /// The visual sample entry (`av01`, `avc1` or `hvc1`) with its
 /// configuration record and `colr` boxes.
-fn write_visual_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, entry: &SampleEntry) {
+pub(crate) fn write_visual_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, entry: &SampleEntry) {
     write_box(out, entry.kind, |out| {
         out.extend_from_slice(&[0; 6]);
         out.put_u16(1); // data_reference_index
@@ -983,7 +976,7 @@ pub(crate) mod tests {
         Bytes::from(out)
     }
 
-    fn nal_track(codec: VideoCodec) -> VideoTrackConfig {
+    pub(crate) fn nal_track(codec: VideoCodec) -> VideoTrackConfig {
         VideoTrackConfig {
             codec,
             codec_config: Some(match codec {
@@ -996,7 +989,7 @@ pub(crate) mod tests {
 
     /// The access unit `display` of an H.264 or HEVC stream as an encoder
     /// writes it: a delimiter, the parameter sets on keyframes, one slice.
-    fn nal_packet(
+    pub(crate) fn nal_packet(
         codec: VideoCodec,
         display: i64,
         decode: i64,
@@ -1048,7 +1041,7 @@ pub(crate) mod tests {
 
     /// `packet` as an encoder that writes 4-byte lengths hands it out:
     /// every NAL unit kept, in order.
-    fn length_prefixed(packet: &EncodedPacket) -> EncodedPacket {
+    pub(crate) fn length_prefixed(packet: &EncodedPacket) -> EncodedPacket {
         let mut data = Vec::new();
         for unit in annexb::split(&packet.data).unwrap() {
             data.extend_from_slice(&u32::try_from(unit.len()).unwrap().to_be_bytes());

@@ -1,5 +1,6 @@
 //! Fragmented MP4 writer with several tracks (ADR-0022): at most one
-//! video track, first, and any number of audio tracks.
+//! video track (AV1, H.264 or HEVC), first, and any number of audio
+//! tracks.
 //!
 //! Layout:
 //!
@@ -29,15 +30,19 @@
 //! starts late begins with a later `tfdt`. Packets of other tracks that
 //! arrive before the lead's first one wait for it.
 //!
+//! When B-frames present the first video picture `c` after its decoding
+//! time, the video edit list starts presentation at media time `c` and
+//! every audio edit list starts `c` later than its priming, as the
+//! single-track writer does for video alone: the first picture is
+//! presented at 0 and audio keeps its offset to the video.
+//!
 //! [`Fmp4Writer`]: crate::Fmp4Writer
 
 use std::fmt;
 use std::time::Duration;
 
 use bytes::Bytes;
-use openrecord_application::ports::encoding::{
-    AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
-};
+use openrecord_application::ports::encoding::{AudioCodec, EncodedPacket, PacketFraming};
 use openrecord_application::ports::muxing::{
     AudioTrackConfig, Checkpoint, ContainerWriter, DataSync, MuxError, MuxSummary, SyncWrite,
     TrackConfig, TrackIndex, VideoTrackConfig,
@@ -46,11 +51,10 @@ use openrecord_media_core::{Timestamp, NANOSECOND_TIME_BASE};
 use tracing::warn;
 
 use crate::audio_entry::{pack_language, write_mp4a_entry, write_priming_edit};
-use crate::av1;
 use crate::boxes::{
     put_mdat_header, put_unity_matrix, write_box, write_fragment, write_full_box, Put,
 };
-use crate::fmp4::write_av01_entry;
+use crate::fmp4::{write_edit_list, write_visual_entry, CodecTrack};
 
 /// `trun` sample flags of a sync sample: depends on no other sample.
 const SYNC_SAMPLE_FLAGS: u32 = 0x0200_0000;
@@ -79,7 +83,7 @@ struct Sample {
 enum Kind {
     Video {
         config: VideoTrackConfig,
-        config_obus: Option<Bytes>,
+        codec: CodecTrack,
     },
     Audio(AudioTrackConfig),
 }
@@ -90,6 +94,9 @@ struct Track {
     timescale: u32,
     /// Packet decoding time (track ticks) of media time 0.
     origin: Option<i64>,
+    /// Media time where presentation starts (track ticks): the audio
+    /// priming, plus the first video picture's composition offset.
+    edit: i64,
     last_dts: Option<i64>,
     pending: Vec<Sample>,
     /// Media time where the written samples end.
@@ -110,9 +117,15 @@ impl Track {
         matches!(self.kind, Kind::Video { .. })
     }
 
-    /// Presentation time the written samples cover, in track ticks.
+    /// Presentation time the written samples cover, in track ticks:
+    /// video pictures last one frame each in any order, audio starts at
+    /// its edit.
     fn presented(&self) -> i64 {
-        (self.end - self.priming()).max(0)
+        if self.is_video() {
+            self.end
+        } else {
+            (self.end - self.edit).max(0)
+        }
     }
 }
 
@@ -174,13 +187,8 @@ fn ticks(at: Timestamp, timescale: u32) -> Result<i64, MuxError> {
         .map_err(|error| MuxError::InvalidPacket(format!("timestamp {at}: {error}")))
 }
 
-fn check_video(video: &VideoTrackConfig) -> Result<(), MuxError> {
-    if video.codec != VideoCodec::Av1 {
-        return Err(unsupported(format!(
-            "fragmented MP4 writer supports AV1 only for now, not {:?}",
-            video.codec
-        )));
-    }
+/// Check `video` and read its codec record.
+fn check_video(video: &VideoTrackConfig) -> Result<CodecTrack, MuxError> {
     if video.timescale == 0 || !video.frame_rate.is_valid() {
         return Err(unsupported(
             "track needs a positive timescale and frame rate",
@@ -189,16 +197,7 @@ fn check_video(video: &VideoTrackConfig) -> Result<(), MuxError> {
     if video.width == 0 || video.height == 0 {
         return Err(unsupported("track needs a non-zero size"));
     }
-    if video
-        .codec_config
-        .as_ref()
-        .is_none_or(|config| config.len() < 4)
-    {
-        return Err(unsupported(
-            "AV1 track needs the 4-byte av1C record from the encoder",
-        ));
-    }
-    Ok(())
+    CodecTrack::new(video)
 }
 
 fn check_audio(audio: &AudioTrackConfig) -> Result<(), MuxError> {
@@ -247,12 +246,12 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                     if index != 0 {
                         return Err(unsupported("the video track must be the first track"));
                     }
-                    check_video(&video)?;
+                    let codec = check_video(&video)?;
                     let timescale = video.timescale;
                     (
                         Kind::Video {
                             config: video,
-                            config_obus: None,
+                            codec,
                         },
                         timescale,
                     )
@@ -264,10 +263,15 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
                     (Kind::Audio(audio), timescale)
                 }
             };
+            let edit = match &kind {
+                Kind::Video { .. } => 0,
+                Kind::Audio(audio) => i64::from(audio.priming_samples),
+            };
             built.push(Track {
                 kind,
                 timescale,
                 origin: None,
+                edit,
                 last_dts: None,
                 pending: Vec::new(),
                 end: 0,
@@ -353,22 +357,40 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
         // decoding time, plus its priming for an audio lead.
         let origin = ticks(lead_first.dts, lead_scale)? + self.tracks[0].priming();
         let origin = Timestamp::new(origin, lead_scale);
+        // How much later than its decoding time the first picture is
+        // presented: B-frames make it positive.
+        let delay =
+            (ticks(lead_first.pts, lead_scale)? - ticks(lead_first.dts, lead_scale)?).max(0);
+        let delay = Timestamp::new(delay, lead_scale);
         for track in &mut self.tracks {
             track.origin = Some(ticks(origin, track.timescale)? - track.priming());
+            track.edit = track.priming() + ticks(delay, track.timescale)?;
         }
         Ok(())
     }
 
     fn write_init(&mut self) -> Result<(), MuxError> {
         let mut out = Vec::with_capacity(1024 + 512 * self.tracks.len());
-        let has_video = self.tracks[0].is_video();
+        let brands = match &self.tracks[0].kind {
+            Kind::Video { codec, .. } => codec.brands(),
+            Kind::Audio(_) => &[],
+        };
+        let edits = self
+            .tracks
+            .iter()
+            .map(|track| {
+                i32::try_from(track.edit).map_err(|_| {
+                    MuxError::InvalidPacket("first composition offset out of range".into())
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         write_box(&mut out, *b"ftyp", |out| {
             out.extend_from_slice(b"iso6");
             out.put_u32(0);
             out.extend_from_slice(b"iso6");
             out.extend_from_slice(b"mp41");
-            if has_video {
-                out.extend_from_slice(b"av01");
+            for brand in brands {
+                out.extend_from_slice(*brand);
             }
         });
         let tracks = &self.tracks;
@@ -389,11 +411,10 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             for (index, track) in tracks.iter().enumerate() {
                 let id = u32::try_from(index + 1).unwrap_or(u32::MAX);
                 match &track.kind {
-                    Kind::Video {
-                        config,
-                        config_obus,
-                    } => write_video_trak(out, id, config, config_obus.as_ref()),
-                    Kind::Audio(audio) => write_audio_trak(out, id, audio),
+                    Kind::Video { config, codec } => {
+                        write_video_trak(out, id, config, codec, edits[index]);
+                    }
+                    Kind::Audio(audio) => write_audio_trak(out, id, audio, edits[index]),
                 }
             }
             write_box(out, *b"mvex", |out| {
@@ -633,22 +654,16 @@ impl<W: SyncWrite> Fmp4MultitrackWriter<W> {
             self.dropped += 1;
             return Ok(());
         }
-        let data = if let Kind::Video { config_obus, .. } = &mut self.tracks[index].kind {
-            if config_obus.is_none() {
+        let data = if let Kind::Video { codec, .. } = &mut self.tracks[index].kind {
+            if last_dts.is_none() {
                 if !packet.is_keyframe {
                     return Err(MuxError::InvalidPacket(
                         "the stream must start with a keyframe".into(),
                     ));
                 }
-                let header = av1::sequence_header(&packet.data)
-                    .map_err(|reason| MuxError::InvalidPacket(reason.into()))?
-                    .ok_or_else(|| {
-                        MuxError::InvalidPacket("first keyframe carries no sequence header".into())
-                    })?;
-                *config_obus = Some(Bytes::copy_from_slice(header));
+                codec.take_config(packet)?;
             }
-            av1::sample_payload(&packet.data)
-                .map_err(|reason| MuxError::InvalidPacket(reason.into()))?
+            codec.sample(packet)?
         } else {
             packet.data.clone()
         };
@@ -683,15 +698,11 @@ impl<W: SyncWrite> ContainerWriter for Fmp4MultitrackWriter<W> {
         if track >= self.tracks.len() {
             return Err(MuxError::InvalidPacket(format!("no track {track}")));
         }
-        // AV1 video holds OBUs; audio packets are plain frames.
-        let expected = if self.tracks[track].is_video() {
-            PacketFraming::Obu
-        } else {
-            PacketFraming::Raw
-        };
-        if packet.framing != expected {
+        // The video codec checks its packets' framing when it stores
+        // them; audio packets are plain frames.
+        if !self.tracks[track].is_video() && packet.framing != PacketFraming::Raw {
             return Err(MuxError::InvalidPacket(format!(
-                "track {track}: expected {expected:?} framing, not {:?}",
+                "track {track}: expected Raw framing, not {:?}",
                 packet.framing
             )));
         }
@@ -766,13 +777,10 @@ fn write_video_trak(
     out: &mut Vec<u8>,
     track_id: u32,
     track: &VideoTrackConfig,
-    config_obus: Option<&Bytes>,
+    codec: &CodecTrack,
+    edit: i32,
 ) {
-    let mut av1c = track.codec_config.clone().unwrap_or_default().to_vec();
-    av1c.truncate(4);
-    if let Some(obus) = config_obus {
-        av1c.extend_from_slice(obus);
-    }
+    let entry = codec.sample_entry(track);
     write_box(out, *b"trak", |out| {
         write_full_box(out, *b"tkhd", 0, TKHD_ENABLED | TKHD_IN_MOVIE, |out| {
             out.put_u32(0);
@@ -789,6 +797,9 @@ fn write_video_trak(
             out.put_u32(track.width << 16);
             out.put_u32(track.height << 16);
         });
+        if edit > 0 {
+            write_edit_list(out, edit);
+        }
         write_box(out, *b"mdia", |out| {
             write_full_box(out, *b"mdhd", 0, 0, |out| {
                 out.put_u32(0);
@@ -812,7 +823,7 @@ fn write_video_trak(
                 write_box(out, *b"stbl", |out| {
                     write_full_box(out, *b"stsd", 0, 0, |out| {
                         out.put_u32(1);
-                        write_av01_entry(out, track, &av1c);
+                        write_visual_entry(out, track, &entry);
                     });
                     write_empty_sample_tables(out);
                 });
@@ -821,7 +832,9 @@ fn write_video_trak(
     });
 }
 
-fn write_audio_trak(out: &mut Vec<u8>, track_id: u32, track: &AudioTrackConfig) {
+/// An audio `trak` whose edit list starts presentation at media time
+/// `edit`.
+fn write_audio_trak(out: &mut Vec<u8>, track_id: u32, track: &AudioTrackConfig, edit: i32) {
     let asc = track.codec_config.clone().unwrap_or_default();
     let flags = TKHD_IN_MOVIE | TKHD_IN_PREVIEW | if track.default { TKHD_ENABLED } else { 0 };
     write_box(out, *b"trak", |out| {
@@ -840,7 +853,7 @@ fn write_audio_trak(out: &mut Vec<u8>, track_id: u32, track: &AudioTrackConfig) 
             out.put_u32(0); // width
             out.put_u32(0); // height
         });
-        write_priming_edit(out, track.priming_samples);
+        write_priming_edit(out, u32::try_from(edit).unwrap_or(0));
         write_box(out, *b"mdia", |out| {
             write_full_box(out, *b"mdhd", 0, 0, |out| {
                 out.put_u32(0);
@@ -896,6 +909,7 @@ fn write_empty_sample_tables(out: &mut Vec<u8>) {
 
 #[cfg(test)]
 mod tests {
+    use openrecord_application::ports::encoding::VideoCodec;
     use openrecord_media_core::{ColorSpace, FrameRate};
 
     use super::*;
@@ -1167,6 +1181,128 @@ mod tests {
         assert_eq!(scan.samples, summary.samples);
         // The scan reads the first track: the video.
         assert_eq!(scan.duration, Some(Duration::from_millis(200)));
+    }
+
+    #[test]
+    fn h264_with_b_frames_shifts_the_video_and_audio_edits_alike() {
+        use crate::fmp4::tests::{length_prefixed, nal_packet, nal_track};
+        // Two B-frames, as in the single-track test: decode order
+        // 0 3 1 2 6 4 5, decoding times two frames before the presentation
+        // time of the i-th frame; the first picture is presented 2 ticks
+        // after its decoding time.
+        let order = [0, 3, 1, 2, 6, 4, 5];
+        let mut packets: Vec<(usize, EncodedPacket)> = order
+            .iter()
+            .zip(0..)
+            .map(|(&display, decode)| {
+                let annex_b = nal_packet(VideoCodec::H264, display, decode - 2, display == 0).0;
+                (0, length_prefixed(&annex_b))
+            })
+            .collect();
+        // Audio whose first input sample lands on the first decoding time
+        // (-2/30 s = -3200 samples at 48 kHz), with 1024 samples of priming.
+        packets.extend((0..12).map(|k| (1, audio_packet(1, -3200, 1024, k))));
+        let (out, summary) = write_all(
+            vec![
+                TrackConfig::Video(nal_track(VideoCodec::H264)),
+                audio(1024, true),
+            ],
+            &packets,
+        );
+        let top = boxes(&out);
+        assert_eq!(&top[0].1[8..], b"iso6mp41avc1");
+        let moov = top[1].1;
+        let traks = children(moov, *b"trak", 0);
+        let edit = |trak: &[u8]| {
+            let elst = child(child(trak, *b"edts", 0), *b"elst", 0);
+            (
+                u32_at(elst, 8),
+                i32::from_be_bytes(elst[12..16].try_into().unwrap()),
+            )
+        };
+        assert_eq!(edit(traks[0]), (0, 2), "video starts at its first picture");
+        assert_eq!(
+            edit(traks[1]),
+            (0, 1024 + 3200),
+            "audio starts as much later, after its priming"
+        );
+        assert!(moov.windows(4).any(|kind| kind == b"avcC"));
+
+        let fragment = top[2].1;
+        let video = child(fragment, *b"traf", 0);
+        let trun = child(video, *b"trun", 0);
+        assert_eq!(trun[0], 1, "signed composition offsets (trun version 1)");
+        let count = u32_at(trun, 4) as usize;
+        let offsets: Vec<i32> = (0..count)
+            .map(|i| i32::from_be_bytes(trun[24 + i * 16..28 + i * 16].try_into().unwrap()))
+            .collect();
+        assert_eq!(offsets, vec![2, 4, 1, 1, 4, 1, 1]);
+        let presented: Vec<i64> = offsets
+            .iter()
+            .zip(0..)
+            .map(|(&offset, decode)| decode + i64::from(offset) - 2)
+            .collect();
+        assert_eq!(presented, order.to_vec(), "display order after the edit");
+
+        let scan = scan_fragmented_mp4(&out).unwrap();
+        assert_eq!(scan.samples, 7 + 12, "every track's samples: {scan:?}");
+        assert_eq!(summary.samples, 7 + 12);
+        assert_eq!(summary.duration, Duration::from_nanos(233_333_333));
+    }
+
+    #[test]
+    fn hevc_without_b_frames_needs_no_edit_on_either_track() {
+        use crate::fmp4::tests::{length_prefixed, nal_packet, nal_track};
+        let mut packets: Vec<(usize, EncodedPacket)> = (0..6)
+            .map(|index| {
+                let annex_b = nal_packet(VideoCodec::Hevc, index, index, index == 0).0;
+                (0, length_prefixed(&annex_b))
+            })
+            .collect();
+        packets.extend((0..8).map(|k| (1, audio_packet(1, 0, 1024, k))));
+        let (out, _) = write_all(
+            vec![
+                TrackConfig::Video(nal_track(VideoCodec::Hevc)),
+                audio(1024, true),
+            ],
+            &packets,
+        );
+        let top = boxes(&out);
+        assert_eq!(&top[0].1[8..], b"iso6mp41", "no HEVC brand, as alone");
+        let moov = top[1].1;
+        let traks = children(moov, *b"trak", 0);
+        assert_eq!(children(traks[0], *b"edts", 0).len(), 0, "no video edit");
+        let elst = child(child(traks[1], *b"edts", 0), *b"elst", 0);
+        assert_eq!(i32::from_be_bytes(elst[12..16].try_into().unwrap()), 1024);
+        assert!(moov.windows(4).any(|kind| kind == b"hvcC"));
+        assert_eq!(scan_fragmented_mp4(&out).unwrap().samples, 6 + 8);
+    }
+
+    #[test]
+    fn video_codecs_without_a_record_or_a_writer_are_refused() {
+        let mut vp9 = nal_track_for(VideoCodec::Vp9);
+        vp9.codec_config = None;
+        let mut no_record = nal_track_for(VideoCodec::H264);
+        no_record.codec_config = None;
+        for track in [vp9, no_record] {
+            let codec = track.codec;
+            let opened = Fmp4MultitrackWriter::new(
+                Vec::new(),
+                vec![TrackConfig::Video(track), audio(1024, true)],
+                Duration::from_secs(2),
+            );
+            assert!(
+                matches!(opened, Err(MuxError::Unsupported(_))),
+                "{codec:?}: {opened:?}"
+            );
+        }
+    }
+
+    fn nal_track_for(codec: VideoCodec) -> VideoTrackConfig {
+        VideoTrackConfig {
+            codec,
+            ..crate::fmp4::tests::nal_track(VideoCodec::H264)
+        }
     }
 
     #[test]
