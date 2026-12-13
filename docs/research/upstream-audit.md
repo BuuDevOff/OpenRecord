@@ -373,7 +373,12 @@ Already audited elsewhere, not re-audited here:
 - **MSRV:** crates.io `rust_version` 1.97.0 for 51.0.1, 1.95.0 for
   48.0.11, 1.86.0 for 36.0.24 and 1.98.0 for 52.0.0-rc.1. The
   release-process page says the MSRV of a given version does not rise
-  during its lifetime. All are below 1.100.1. The values rise from line
+  during its lifetime, with one exception: an LTS branch may move to
+  newer tooling when the tooling it was built with has fallen out of
+  date (its example is a CI runner image that is no longer available).
+  ADR-0064 picks an LTS line, so that exception is the one that applies;
+  the page, read again on 2026-12-13, shows no version or date. The four
+  MSRVs above are below 1.100.1. The values rise from line
   to line (1.86.0 for 36, 1.95.0 for 48, 1.97.0 for 51, 1.98.0 for the
   52 candidate), so a later line may need a newer toolchain than the
   one pinned.
@@ -383,8 +388,9 @@ Already audited elsewhere, not re-audited here:
   dependency. Which release line to track is for ADR-0064, not for this
   audit; ADR-0064 (proposed) picks the LTS line, 48.x today.
 - **Re-audit when:** ADR-0064 picks a version; every month while it is a
-  dependency (a new major, and possibly advisories); or the pinned Rust
-  toolchain falls below the MSRV of the chosen line.
+  dependency (a new major, and possibly advisories); the LTS line raises
+  its MSRV; or the pinned Rust toolchain falls below the MSRV of the
+  chosen line.
 
 ## sentry-rust
 
