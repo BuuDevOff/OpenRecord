@@ -134,6 +134,12 @@ recovery yet.
     activation. When `WM_CLOSE` was posted at the end, the process was
     already gone and its log has no exit line, so how it ended is not
     known.
+  - Likely defect, not measured: the follow-up button is not shrunk
+    (Show in folder about 105 px, Settings about 65 px), and the status
+    line was about 288 px wide at a 1280 px window before it. So below
+    roughly 1320 px a long "Saved …" name or a folder failure sentence
+    is probably cut off with an ellipsis (the accessible name keeps the
+    whole text). At the default 1440×900 window both fitted whole.
   - GPUI logs the path at error level if revealing or opening fails
     inside the system call ("Revealing path … in explorer", "Opening …
     with system"), and the log bridge forwards it. The app checks the
