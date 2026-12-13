@@ -1,0 +1,103 @@
+//! Whether a region of one of the app's windows can be seen: the platform
+//! implementation of [`ExposureTracker`] (ADR-0034).
+//!
+//! GPUI reports a window as hidden only when it is minimised or not shown.
+//! On Windows it has no occlusion notification, so a window under another
+//! one, a cloaked window, a display turned off or a locked session all
+//! read as visible to it. [`SystemExposureTracker`] tells those apart on
+//! Windows:
+//!
+//! - **Occlusion.** The watched region is mapped to the screen, clipped to
+//!   the displays, and every opaque top-level window above the watched one
+//!   in Z order is taken away from it, by its DWM frame. Covered means
+//!   nothing is left. Windows that are not shown, minimised or cloaked,
+//!   click-through windows, layered windows that are not clearly opaque,
+//!   empty windows, the shell's desktop window and the windows of the
+//!   watched window's own process never cover.
+//! - **Triggers.** Out-of-context WinEvent hooks on a dedicated thread
+//!   with a message loop: foreground, move and size end, minimise start
+//!   and end, show, hide and reorder, location changes of top-level
+//!   windows, cloak and uncloak. Checks are spaced at least 16 ms apart
+//!   while every region is drawn; a region that is not drawn is checked at
+//!   once on a change, and every 2 s without one.
+//! - **Display and session.** `GUID_SESSION_DISPLAY_STATUS` power
+//!   notifications and `WTSRegisterSessionNotification`, received by a
+//!   hidden window of the same thread.
+//!
+//! When unsure, the answer is "visible". Linux and macOS answer
+//! [`Exposure::Unknown`], and callers rely on GPUI's own visibility there.
+//!
+//! The rectangle arithmetic ([`region`]), the decisions ([`occlusion`]) and
+//! the schedule ([`schedule`]) are pure and tested on every platform.
+
+#[cfg(any(windows, test))]
+mod occlusion;
+#[cfg(any(windows, test))]
+mod region;
+#[cfg(any(windows, test))]
+mod schedule;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(not(windows))]
+use openrecord_application::ports::exposure::UnknownExposure;
+use openrecord_application::ports::exposure::{
+    ClientRect, Exposure, ExposureTracker, ExposureWatch, NativeWindow,
+};
+
+/// The operating system's exposure tracker. See the module documentation.
+///
+/// Creating one is cheap: the thread and its hooks start with the first
+/// watch and end with the last one.
+#[derive(Debug)]
+pub struct SystemExposureTracker {
+    #[cfg(windows)]
+    inner: windows::Tracker,
+}
+
+impl SystemExposureTracker {
+    /// A tracker for the windows of this desktop.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            #[cfg(windows)]
+            inner: windows::Tracker::new(),
+        }
+    }
+
+    /// One check of `region` of `window`, now, on the calling thread: what
+    /// the tracker's thread does after each change, without the display
+    /// and session state, which only its notifications tell. For
+    /// diagnostics and measurements; views use [`ExposureTracker::watch`].
+    #[must_use]
+    pub fn check_now(window: NativeWindow, region: ClientRect) -> Exposure {
+        #[cfg(windows)]
+        {
+            windows::check_now(window, region)
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (window, region);
+            Exposure::Unknown
+        }
+    }
+}
+
+impl Default for SystemExposureTracker {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ExposureTracker for SystemExposureTracker {
+    fn watch(&self, window: NativeWindow, region: ClientRect) -> ExposureWatch {
+        #[cfg(windows)]
+        {
+            self.inner.watch(window, region)
+        }
+        #[cfg(not(windows))]
+        {
+            UnknownExposure.watch(window, region)
+        }
+    }
+}
