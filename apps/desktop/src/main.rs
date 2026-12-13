@@ -17,6 +17,9 @@
 //!   NVENC H.264 or the software AV1 encoder, into the user's Videos
 //!   folder; elsewhere the control says recording is not available yet.
 //!   A recording still running when the window closes is stopped.
+//! - Check the recordings folder for interrupted recordings at startup,
+//!   on a thread of its own, and wire the recovery report that repairs
+//!   them to copies (ADR-0025). The file being recorded is never touched.
 //! - Wire the operating system's resource counters (ADR-0015).
 //! - Wire the platform's virtual camera backend (ADR-0016).
 //! - Build the stream fan-out service over the RTMP and RTMPS adapter
@@ -24,12 +27,13 @@
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
 //! The remaining adapter wiring (audio, the stream controls and status,
-//! recovery at startup, plugins) lands in later ADRs.
+//! plugins) lands in later ADRs.
 //! See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
 
 mod recording;
+mod recovery;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -84,11 +88,14 @@ fn main() {
     let mut services = with_program_preview(services);
     // Nothing is probed until the Production tab first asks for the
     // status, on a background thread.
+    let folder = recordings_folder();
+    let outputs = Arc::new(recovery::OutputsInUse::default());
     let recorder = Arc::new(RecorderService::new(
-        recording::launcher(),
-        Arc::new(recordings_folder()),
+        recovery::track(recording::launcher(), &outputs),
+        Arc::new(folder.clone()),
     ));
     services.recorder = Arc::clone(&recorder) as _;
+    services.recovery = recovery::start(folder.path(), outputs);
     services.resources = Arc::new(SystemResourceMonitor::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     // Kept for the whole session. Nothing starts a stream yet: no UI

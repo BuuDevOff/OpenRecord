@@ -118,6 +118,12 @@ impl RecordingsFolder {
     pub fn new(directory: Option<PathBuf>) -> Self {
         Self { directory }
     }
+
+    /// The folder, without creating it: what the recovery scan reads.
+    #[must_use]
+    pub fn path(&self) -> Option<&std::path::Path> {
+        self.directory.as_deref()
+    }
 }
 
 impl RecordingFolder for RecordingsFolder {
@@ -250,6 +256,8 @@ mod tests {
         let scratch = Scratch::new("recordings-folder");
         let nested = scratch.0.join("Videos").join("Open Record");
         let folder = RecordingsFolder::new(Some(nested.clone()));
+        assert_eq!(folder.path(), Some(nested.as_path()));
+        assert!(!nested.exists(), "naming the folder does not create it");
         assert_eq!(folder.directory(), Ok(nested.clone()));
         assert!(nested.is_dir());
         // Asking again finds it.

@@ -1,0 +1,445 @@
+//! Recovery at startup (ADR-0025, `TASK.md` 8.6d).
+//!
+//! - [`start`] builds the recovery report's use case over the recovery
+//!   adapter for the recordings folder and scans that folder on a thread
+//!   of its own, so the window never waits on the disk. The report in the
+//!   UI then drives repairs and removals through the same use case, and so
+//!   through the same adapter, which only removes an original after a
+//!   validation it made itself.
+//! - [`OutputsInUse`] lists the files the Record control is writing, from
+//!   before each file is created until it is closed ([`track`] wraps the
+//!   launcher). Every scan passes them as in progress, so a later scan
+//!   never reads, repairs or removes a file being written. None is being
+//!   written at startup.
+//!
+//! Logs carry counts and states only, never a path or a file name: the
+//! folder holds the account name.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use openrecord_application::ports::recorder::{
+    LaunchError, LaunchedRecording, RecordedFile, RecordingLauncher,
+};
+use openrecord_application::ports::recovery::RecoveryPort;
+use openrecord_application::ports::startup_recovery::{
+    ActiveOutputs, OutputsInProgress, StartupRecovery,
+};
+use openrecord_application::services::startup_recovery::StartupRecoveryService;
+use openrecord_recovery::FileRecovery;
+use tracing::{info, warn};
+
+use crate::recording::NO_FOLDER;
+
+/// The name of the startup scan's thread.
+const SCAN_THREAD: &str = "recovery-scan";
+
+/// The recovery report for the recordings in `folder` (`None` when the
+/// system names no Videos folder), leaving the files `outputs` lists alone,
+/// with its first scan started in the background.
+pub fn start(folder: Option<&Path>, outputs: Arc<OutputsInUse>) -> Arc<dyn StartupRecovery> {
+    let recovery = wire(
+        Arc::new(FileRecovery::default()),
+        folder.map(Path::to_path_buf),
+        outputs,
+    );
+    if scan_in_background(Arc::clone(&recovery)).is_none() {
+        warn!("the startup recovery scan could not start");
+    }
+    recovery
+}
+
+/// The recovery report's use case over `port`. Nothing is read yet.
+fn wire(
+    port: Arc<dyn RecoveryPort>,
+    folder: Option<PathBuf>,
+    outputs: Arc<OutputsInUse>,
+) -> Arc<dyn StartupRecovery> {
+    let folder = folder.ok_or_else(|| NO_FOLDER.to_owned());
+    if folder.is_err() {
+        info!("no Videos folder: nothing to recover");
+    }
+    Arc::new(StartupRecoveryService::new(port, folder, outputs))
+}
+
+/// Scan on a thread of its own. Returns the thread, or `None` when it
+/// could not be started.
+fn scan_in_background(recovery: Arc<dyn StartupRecovery>) -> Option<JoinHandle<()>> {
+    std::thread::Builder::new()
+        .name(SCAN_THREAD.into())
+        .spawn(move || {
+            let started = Instant::now();
+            // The use case logs what it found, as counts.
+            match recovery.scan() {
+                Ok(()) => info!(
+                    elapsed_ms = started.elapsed().as_millis(),
+                    "startup recovery scan done"
+                ),
+                // Fixed sentences: no path, no file name.
+                Err(error) => info!(%error, "no startup recovery scan"),
+            }
+        })
+        .ok()
+}
+
+/// The files being recorded.
+#[derive(Debug, Default)]
+pub struct OutputsInUse {
+    state: Mutex<OutputsInProgress>,
+}
+
+impl OutputsInUse {
+    fn lock(&self) -> MutexGuard<'_, OutputsInProgress> {
+        // Each change below is complete before anything that can panic.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// List `path` until the returned guard is dropped.
+    fn begin(self: &Arc<Self>, path: &Path) -> InUse {
+        let mut state = self.lock();
+        state.generation += 1;
+        state.files.push(path.to_owned());
+        InUse {
+            outputs: Arc::clone(self),
+            path: path.to_owned(),
+        }
+    }
+}
+
+impl ActiveOutputs for OutputsInUse {
+    fn in_progress(&self) -> OutputsInProgress {
+        self.lock().clone()
+    }
+}
+
+/// A file listed as being recorded while this lives.
+struct InUse {
+    outputs: Arc<OutputsInUse>,
+    path: PathBuf,
+}
+
+impl Drop for InUse {
+    fn drop(&mut self) {
+        let mut state = self.outputs.lock();
+        if let Some(index) = state.files.iter().position(|file| *file == self.path) {
+            state.files.remove(index);
+        }
+        state.generation += 1;
+    }
+}
+
+/// `launcher`, with each file it records to listed in `outputs` from
+/// before the file is created until it is closed.
+pub fn track(
+    launcher: Arc<dyn RecordingLauncher>,
+    outputs: &Arc<OutputsInUse>,
+) -> Arc<dyn RecordingLauncher> {
+    Arc::new(Tracked {
+        inner: launcher,
+        outputs: Arc::clone(outputs),
+    })
+}
+
+struct Tracked {
+    inner: Arc<dyn RecordingLauncher>,
+    outputs: Arc<OutputsInUse>,
+}
+
+impl RecordingLauncher for Tracked {
+    fn setup(&self) -> Result<String, String> {
+        self.inner.setup()
+    }
+
+    fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        let in_use = self.outputs.begin(path);
+        // On failure the guard goes with the error: the launcher removed
+        // what it created.
+        let run = self.inner.launch(path)?;
+        Ok(Box::new(TrackedRun { run, in_use }))
+    }
+}
+
+/// A recording whose file stays listed until it is stopped.
+struct TrackedRun {
+    run: Box<dyn LaunchedRecording>,
+    in_use: InUse,
+}
+
+impl LaunchedRecording for TrackedRun {
+    fn recorded(&self) -> Duration {
+        self.run.recorded()
+    }
+
+    fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+        let Self { run, in_use } = *self;
+        // Closed (or given up) once `stop` returns.
+        let stopped = run.stop();
+        drop(in_use);
+        stopped
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use openrecord_application::cancellation::CancellationToken;
+    use openrecord_application::ports::recorder::{LocalTime, Recorder, RecordingFolder};
+    use openrecord_application::ports::recovery::{
+        Discarded, RecoveryError, RecoveryScan, RepairExtent, RepairOutput, SessionScan, Validation,
+    };
+    use openrecord_application::ports::startup_recovery::{RecoveryList, RecoveryStatus};
+    use openrecord_application::services::recorder::RecorderService;
+
+    use super::*;
+
+    const FOLDER: &str = "C:/Users/someone/Videos/Open Record";
+
+    /// What a scan was given, and on which thread it ran.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    struct ScanCall {
+        directory: PathBuf,
+        in_progress: Vec<PathBuf>,
+        thread: Option<String>,
+    }
+
+    /// A recovery port that finds nothing and remembers its scans.
+    #[derive(Default)]
+    struct Port {
+        scans: Mutex<Vec<ScanCall>>,
+    }
+
+    impl Port {
+        fn scans(&self) -> Vec<ScanCall> {
+            self.scans.lock().unwrap().clone()
+        }
+    }
+
+    impl RecoveryPort for Port {
+        fn scan(
+            &self,
+            directory: &Path,
+            in_progress: &[PathBuf],
+        ) -> Result<RecoveryScan, RecoveryError> {
+            self.scans.lock().unwrap().push(ScanCall {
+                directory: directory.to_owned(),
+                in_progress: in_progress.to_vec(),
+                thread: std::thread::current().name().map(str::to_owned),
+            });
+            Ok(RecoveryScan {
+                directory: directory.to_owned(),
+                ..RecoveryScan::default()
+            })
+        }
+
+        fn repair(
+            &self,
+            _session: &SessionScan,
+            _extent: RepairExtent,
+            _cancel: &CancellationToken,
+        ) -> Result<RepairOutput, RecoveryError> {
+            unreachable!("nothing to repair")
+        }
+
+        fn validate(
+            &self,
+            _session: &SessionScan,
+            _output: &Path,
+            _cancel: &CancellationToken,
+        ) -> Result<Validation, RecoveryError> {
+            unreachable!("nothing to validate")
+        }
+
+        fn discard(
+            &self,
+            _session: &SessionScan,
+            _validation: &Validation,
+        ) -> Result<Discarded, RecoveryError> {
+            unreachable!("nothing is removed")
+        }
+    }
+
+    struct Run;
+
+    impl LaunchedRecording for Run {
+        fn recorded(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+
+        fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+            Ok(RecordedFile {
+                path: PathBuf::from("clip.mp4"),
+                recorded: Duration::from_secs(1),
+                bytes: 1,
+                frames: 30,
+                dropped: 0,
+                complete: true,
+            })
+        }
+    }
+
+    /// A launcher that reports, at each launch, whether the file was
+    /// already listed as being recorded.
+    struct Launcher {
+        outputs: Arc<OutputsInUse>,
+        listed_at_launch: mpsc::Sender<bool>,
+        fail: bool,
+    }
+
+    impl RecordingLauncher for Launcher {
+        fn setup(&self) -> Result<String, String> {
+            Ok("Primary display.".into())
+        }
+
+        fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            let listed = self.outputs.in_progress().files.contains(&path.to_owned());
+            self.listed_at_launch.send(listed).unwrap();
+            if self.fail {
+                return Err(LaunchError::Failed("The encoder could not open.".into()));
+            }
+            Ok(Box::new(Run))
+        }
+    }
+
+    struct Folder;
+
+    impl RecordingFolder for Folder {
+        fn directory(&self) -> Result<PathBuf, String> {
+            Ok(PathBuf::from(FOLDER))
+        }
+
+        fn local_time(&self) -> LocalTime {
+            LocalTime {
+                year: 2026,
+                month: 12,
+                day: 13,
+                hour: 14,
+                minute: 5,
+                second: 9,
+            }
+        }
+    }
+
+    fn launcher(
+        outputs: &Arc<OutputsInUse>,
+        fail: bool,
+    ) -> (Arc<dyn RecordingLauncher>, mpsc::Receiver<bool>) {
+        let (listed_at_launch, listed) = mpsc::channel();
+        let inner = Arc::new(Launcher {
+            outputs: Arc::clone(outputs),
+            listed_at_launch,
+            fail,
+        });
+        (track(inner, outputs), listed)
+    }
+
+    #[test]
+    fn a_file_is_listed_from_before_it_is_created_until_it_is_closed() {
+        let outputs = Arc::new(OutputsInUse::default());
+        let (launcher, listed) = launcher(&outputs, false);
+        let path = Path::new(FOLDER).join("clip.mp4");
+        let run = launcher.launch(&path).unwrap();
+        assert_eq!(listed.recv(), Ok(true));
+        assert_eq!(
+            outputs.in_progress(),
+            OutputsInProgress {
+                generation: 1,
+                files: vec![path.clone()],
+            }
+        );
+        assert_eq!(run.recorded(), Duration::from_secs(1));
+        run.stop().unwrap();
+        assert_eq!(
+            outputs.in_progress(),
+            OutputsInProgress {
+                generation: 2,
+                files: Vec::new(),
+            }
+        );
+    }
+
+    #[test]
+    fn a_launch_that_fails_leaves_nothing_listed() {
+        let outputs = Arc::new(OutputsInUse::default());
+        let (launcher, listed) = launcher(&outputs, true);
+        assert!(launcher
+            .launch(&Path::new(FOLDER).join("clip.mp4"))
+            .is_err());
+        assert_eq!(listed.recv(), Ok(true));
+        assert_eq!(outputs.in_progress().files, Vec::<PathBuf>::new());
+        assert_eq!(launcher.setup(), Ok("Primary display.".into()));
+    }
+
+    #[test]
+    fn the_startup_scan_runs_on_its_own_thread_with_nothing_in_progress() {
+        let port = Arc::new(Port::default());
+        let recovery = wire(
+            Arc::clone(&port) as _,
+            Some(PathBuf::from(FOLDER)),
+            Arc::new(OutputsInUse::default()),
+        );
+        assert_eq!(recovery.status(), RecoveryStatus::NotScanned);
+        scan_in_background(Arc::clone(&recovery))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(
+            port.scans(),
+            [ScanCall {
+                directory: PathBuf::from(FOLDER),
+                in_progress: Vec::new(),
+                thread: Some(SCAN_THREAD.into()),
+            }]
+        );
+        assert_eq!(
+            recovery.status(),
+            RecoveryStatus::Scanned(RecoveryList::default())
+        );
+    }
+
+    #[test]
+    fn a_later_scan_leaves_the_recording_being_written_alone() {
+        let port = Arc::new(Port::default());
+        let outputs = Arc::new(OutputsInUse::default());
+        let (launcher, _listed) = launcher(&outputs, false);
+        let recorder = RecorderService::new(launcher, Arc::new(Folder));
+        let recovery = wire(
+            Arc::clone(&port) as _,
+            Some(PathBuf::from(FOLDER)),
+            Arc::clone(&outputs),
+        );
+        let path = recorder.start().unwrap();
+        recovery.scan().unwrap();
+        recorder.stop().unwrap();
+        recovery.scan().unwrap();
+        let in_progress: Vec<Vec<PathBuf>> = port
+            .scans()
+            .into_iter()
+            .map(|call| call.in_progress)
+            .collect();
+        assert_eq!(in_progress, [vec![path], Vec::new()]);
+    }
+
+    #[test]
+    fn without_a_videos_folder_nothing_is_scanned() {
+        let port = Arc::new(Port::default());
+        let recovery = wire(
+            Arc::clone(&port) as _,
+            None,
+            Arc::new(OutputsInUse::default()),
+        );
+        scan_in_background(Arc::clone(&recovery))
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(
+            recovery.status(),
+            RecoveryStatus::Unavailable {
+                reason: NO_FOLDER.into()
+            }
+        );
+        assert_eq!(port.scans(), Vec::new());
+    }
+}
