@@ -281,6 +281,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- Canvas: the outline and handles of an item with bounds hug the
+  picture drawn inside them, so a picture contained in wider bounds no
+  longer shows empty bands inside its outline; clicks, snapping and
+  Center follow the picture too. Resizing such an item makes the new box
+  its bounds, and switches it to Stretch when the box no longer has the
+  picture's aspect ratio.
+- Canvas: during a fast drag the outline no longer runs ahead of the
+  picture; both show the frame on screen. The preview draws an edit as
+  soon as it is made instead of at its next tick, and the canvas shows a
+  frame as soon as it is published.
 - CI: Windows `cargo fmt` (CRLF checkouts, fixed with `.gitattributes`),
   Ubuntu build (GPUI's Linux system libraries now installed) and
   cargo-deny (private crates and workspace path dependencies). CI is
