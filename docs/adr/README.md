@@ -36,6 +36,7 @@ supersede an earlier one; we never edit history.
 | [0026](0026-scene-model-collections-undo-and-persistence.md) | Scene model, collections, undo/redo and persistence | proposed |
 | [0027](0027-record-control-from-the-app.md) | Record control from the app | proposed |
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
+| [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
 
 ## Writing a new ADR
 
