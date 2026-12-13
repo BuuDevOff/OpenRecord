@@ -9,8 +9,13 @@
 //! which wipes that buffer before the field is dropped; saving moves the
 //! key out with [`TextInput::take_secret`] instead of copying it.
 //!
-//! Writes go through the application ports in [`store`]; the list is read
-//! again on every render, so changes made in Production show at once.
+//! Reads and writes go through the shared `DestinationService`
+//! ([`UiServices::destination_service`]) on the background executor: the
+//! destination file and the credential store block, and a keychain may
+//! ask the user. The page draws the list it read last, and reads it again
+//! when it is shown again and after each change it makes, so a change
+//! made in Production shows when the user comes back. A change from the
+//! list shows at once and is put right by the read that follows it.
 
 pub(super) mod catalog;
 #[cfg(debug_assertions)]
@@ -19,16 +24,19 @@ pub(super) mod form;
 mod form_view;
 mod list;
 mod picker;
-pub(super) mod store;
+#[cfg(test)]
+mod tests_background;
+
+use std::fmt;
 
 use gpui::{prelude::*, App, Context, Entity, Focusable, Subscription};
+use openrecord_application::services::destinations::{DestinationError, StreamKeyChange};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{PlatformCategory, PlatformInfo};
 use openrecord_domain::stream::{Destination, Protocol};
 
 use self::catalog::{find_in, is_selectable, visible, UNKNOWN_PLATFORM};
 use self::form::{key_label, FormMode, FormModel, Valid, URL_MAX_LEN};
-use self::store::{IdMinter, Ports};
 use super::SettingsView;
 use crate::components::{FieldState, TextInput, TextInputEvent};
 use crate::services::{Persistence, UiServices};
@@ -73,7 +81,47 @@ pub(super) struct DestinationsPage {
     confirm_remove: Option<DestinationId>,
     /// Why the last change made from the list failed.
     notice: Option<String>,
-    ids: IdMinter,
+    /// The destinations as read last.
+    listing: Listing,
+    /// Destinations whose switch or removal is being written. Each takes
+    /// no other change from the list until its write ends.
+    pending: Vec<DestinationId>,
+    /// Numbers the forms and the presses of Edit, so a save or a key
+    /// check that ends after the user moved on finds out.
+    forms: u64,
+    /// The press of Edit whose key check is running: its form opens when
+    /// the check ends, unless the user did something else meanwhile.
+    awaited_edit: Option<u64>,
+}
+
+/// The destinations as read last, off the UI thread.
+#[derive(Default)]
+struct Listing {
+    /// The last answer; `None` until the first one.
+    read: Option<Result<Vec<Destination>, String>>,
+    /// Reads started.
+    issued: u64,
+    /// The newest read whose answer was taken: an older answer arriving
+    /// late is dropped.
+    applied: u64,
+    /// Whether to read again when the page is drawn next.
+    stale: bool,
+}
+
+impl fmt::Debug for Listing {
+    // Destinations are not printed: a custom server address may hold a
+    // key.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count = match &self.read {
+            Some(Ok(destinations)) => Some(destinations.len()),
+            _ => None,
+        };
+        f.debug_struct("Listing")
+            .field("count", &count)
+            .field("issued", &self.issued)
+            .field("stale", &self.stale)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What the page shows.
@@ -101,6 +149,10 @@ struct Picker {
 /// with it.
 #[derive(Debug)]
 struct Form {
+    /// Tells this form from one opened later.
+    number: u64,
+    /// Its save is being written: Save does nothing until it ends.
+    saving: bool,
     model: FormModel,
     channel: Entity<TextInput>,
     url: Entity<TextInput>,
@@ -134,12 +186,43 @@ impl Form {
 
 impl DestinationsPage {
     /// Back to the list, closing the picker or the form. A key typed into
-    /// the form is overwritten before its field is dropped.
+    /// the form is overwritten before its field is dropped. The list is
+    /// read again when the page is drawn next, for changes made elsewhere
+    /// meanwhile.
     pub(super) fn close(&mut self, cx: &mut App) {
         if let Flow::Form(form) = std::mem::take(&mut self.flow) {
             form.wipe(cx);
         }
         self.confirm_remove = None;
+        self.awaited_edit = None;
+        self.listing.stale = true;
+    }
+
+    /// The destinations as read last: none before the first answer or
+    /// after a failed read.
+    fn listed(&self) -> &[Destination] {
+        match &self.listing.read {
+            Some(Ok(destinations)) => destinations,
+            _ => &[],
+        }
+    }
+
+    /// A write ended: answers to reads started before now may predate it,
+    /// so they are dropped, and the list is read again.
+    fn wrote(&mut self) {
+        self.listing.applied = self.listing.issued;
+        self.listing.stale = true;
+    }
+}
+
+/// What a failed save says. A destination removed while its form was
+/// open is not called by its number.
+fn save_failure(error: &DestinationError) -> String {
+    match error {
+        DestinationError::NotFound(_) => {
+            "Could not save this destination: it was removed meanwhile.".to_owned()
+        }
+        other => format!("Could not save this destination: {other}."),
     }
 }
 
@@ -171,6 +254,51 @@ fn url_placeholder(protocol: Protocol) -> &'static str {
 }
 
 impl SettingsView {
+    // ----- Reading -----
+
+    /// Read the list on the background executor if it was never read or
+    /// may have changed since.
+    fn refresh_listing(&mut self, cx: &mut Context<'_, Self>) {
+        let listing = &mut self.destinations.listing;
+        if listing.issued > 0 && !listing.stale {
+            return;
+        }
+        let Some(services) = services(cx) else {
+            return;
+        };
+        listing.stale = false;
+        listing.issued += 1;
+        let sequence = listing.issued;
+        let service = services.destination_service;
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { service.list().map_err(|error| error.to_string()) })
+                .await;
+            view.update(cx, |view, cx| view.apply_listing(sequence, result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Take the answer to read `sequence`, unless a newer one was taken or
+    /// a write from the list is still running: the read that follows the
+    /// write gives the answer then.
+    fn apply_listing(
+        &mut self,
+        sequence: u64,
+        result: Result<Vec<Destination>, String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let page = &mut self.destinations;
+        if sequence <= page.listing.applied || !page.pending.is_empty() {
+            return;
+        }
+        page.listing.applied = sequence;
+        page.listing.read = Some(result);
+        cx.notify();
+    }
+
     // ----- Picker -----
 
     /// Open the platform picker.
@@ -235,35 +363,71 @@ impl SettingsView {
         self.open_form(FormModel::add(platform), "", "", cx);
     }
 
-    /// Open the form editing the destination `id`.
+    /// Open the form editing the destination `id`, as the list shows it,
+    /// once the credential store has said whether a key is saved for it.
+    /// That check runs on the background executor: a keychain may ask
+    /// the user first.
     pub(super) fn open_edit(&mut self, id: DestinationId, cx: &mut Context<'_, Self>) {
         let Some(services) = services(cx) else {
             self.destinations.notice = Some(NO_STORAGE.to_owned());
             cx.notify();
             return;
         };
-        let destination = match services.destinations.list() {
-            Ok(list) => list.into_iter().find(|destination| destination.id == id),
-            Err(error) => {
-                self.destinations.notice =
-                    Some(format!("Could not read this destination: {error}."));
+        let Some(destination) = self
+            .destinations
+            .listed()
+            .iter()
+            .find(|destination| destination.id == id)
+            .cloned()
+        else {
+            return;
+        };
+        self.destinations.forms += 1;
+        let number = self.destinations.forms;
+        self.destinations.awaited_edit = Some(number);
+        let service = services.destination_service;
+        cx.spawn(async move |view, cx| {
+            let saved = cx
+                .background_executor()
+                .spawn(async move { service.has_stream_key(id) })
+                .await;
+            view.update(cx, |view, cx| {
+                view.finish_open_edit(number, &destination, &saved, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn finish_open_edit(
+        &mut self,
+        number: u64,
+        destination: &Destination,
+        saved: &Result<bool, DestinationError>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if self.destinations.awaited_edit != Some(number) {
+            return;
+        }
+        self.destinations.awaited_edit = None;
+        let key_saved = match saved {
+            Ok(saved) => *saved,
+            Err(DestinationError::NotFound(_)) => {
+                // Removed meanwhile; the list shows it gone.
+                self.destinations.listing.stale = true;
                 cx.notify();
                 return;
             }
-        };
-        let Some(destination) = destination else {
-            // Removed meanwhile; the list shows it gone.
-            cx.notify();
-            return;
+            // If the check fails, assume a key is saved: an empty field
+            // then keeps whatever is there rather than forcing the key
+            // again.
+            Err(_) => true,
         };
         let platform = find_in(self.catalog, &destination.platform)
             .copied()
             .unwrap_or(UNKNOWN_PLATFORM);
-        // If the check fails, assume a key is saved: an empty field then
-        // keeps whatever is there rather than forcing the key again.
-        let key_saved = store::has_saved_key(services.credentials.as_ref(), id).unwrap_or(true);
         self.destinations.close(cx);
-        let (model, url) = FormModel::edit(&destination, &platform, key_saved);
+        let (model, url) = FormModel::edit(destination, &platform, key_saved);
         self.open_form(model, &destination.channel, &url, cx);
     }
 
@@ -310,7 +474,10 @@ impl SettingsView {
             })
             .collect();
         self.pending_focus = Some(channel.read(cx).focus_handle(cx));
+        self.destinations.forms += 1;
         self.destinations.flow = Flow::Form(Box::new(Form {
+            number: self.destinations.forms,
+            saving: false,
             model,
             channel,
             url,
@@ -385,10 +552,12 @@ impl SettingsView {
     /// Validate the open form, show the result on its fields, and return
     /// what to save if it is valid.
     fn validate_form(&mut self, cx: &mut Context<'_, Self>) -> Option<Valid> {
-        let existing = services(cx)
-            .and_then(|services| services.destinations.list().ok())
-            .unwrap_or_default();
-        let Flow::Form(form) = &mut self.destinations.flow else {
+        let page = &mut self.destinations;
+        let existing = match &page.listing.read {
+            Some(Ok(destinations)) => destinations.as_slice(),
+            _ => &[],
+        };
+        let Flow::Form(form) = &mut page.flow else {
             return None;
         };
         let form = form.as_mut();
@@ -398,17 +567,22 @@ impl SettingsView {
         let result = form
             .key
             .read(cx)
-            .with_secret(|key| model.validate(&channel, &url, key, &existing));
+            .with_secret(|key| model.validate(&channel, &url, key, existing));
         form.show_field_states(cx);
         result.ok()
     }
 
-    /// Validate the form and, if it is valid, save it and go back to the
-    /// list. On failure the form stays open with the reason.
+    /// Validate the form and, if it is valid, save it on the background
+    /// executor; the form goes back to the list once the save ends. On
+    /// failure the form stays open with the reason. Save and Enter do
+    /// nothing while a save of the form runs.
     pub(super) fn save_form(&mut self, cx: &mut Context<'_, Self>) {
         let Flow::Form(form) = &mut self.destinations.flow else {
             return;
         };
+        if form.saving {
+            return;
+        }
         form.model.attempted = true;
         form.model.save_error = None;
         let Some(valid) = self.validate_form(cx) else {
@@ -428,44 +602,66 @@ impl SettingsView {
             .key_given
             .then(|| form.key.update(cx, TextInput::take_secret));
         let key_taken = key.is_some();
-        let ports = Ports {
-            destinations: services.destinations.as_ref(),
-            credentials: services.credentials.as_ref(),
+        let mode = form.model.mode;
+        let draft = valid.into_draft(form.model.platform_id.clone());
+        let number = form.number;
+        form.saving = true;
+        cx.notify();
+        let service = services.destination_service;
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    match mode {
+                        FormMode::Add => service.add(&draft, key).map(|_id| ()),
+                        // The switch stays as it is stored now.
+                        FormMode::Edit(id) => service.edit(
+                            id,
+                            &draft,
+                            key.map_or(StreamKeyChange::Keep, StreamKeyChange::Replace),
+                        ),
+                    }
+                })
+                .await;
+            view.update(cx, |view, cx| {
+                view.finish_save(
+                    number,
+                    result.map_err(|error| save_failure(&error)),
+                    key_taken,
+                    cx,
+                );
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The save of form `number` ended. If that form is still open, it
+    /// closes on success and shows the reason on failure; if the user
+    /// left it meanwhile, a failure shows above the list.
+    fn finish_save(
+        &mut self,
+        number: u64,
+        result: Result<(), String>,
+        key_taken: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.destinations.wrote();
+        let open = match &mut self.destinations.flow {
+            Flow::Form(form) if form.number == number => {
+                form.saving = false;
+                true
+            }
+            _ => false,
         };
-        let platform = form.model.platform_id.clone();
-        let outcome = match form.model.mode {
-            FormMode::Add => store::add(
-                ports,
-                &mut self.destinations.ids,
-                |id| Destination {
-                    id,
-                    platform,
-                    channel: valid.channel.clone(),
-                    protocol: valid.protocol,
-                    ingest_url: valid.ingest_url.clone(),
-                    enabled: true,
-                },
-                key,
-            )
-            .map(|_id| ()),
-            FormMode::Edit(id) => store::edit(
-                ports,
-                id,
-                |destination| {
-                    destination.channel.clone_from(&valid.channel);
-                    destination.protocol = valid.protocol;
-                    destination.ingest_url.clone_from(&valid.ingest_url);
-                },
-                key,
-            ),
-        };
-        match outcome {
-            Ok(()) => self.close_destination_flow(cx),
-            Err(error) => self.form_failed(
-                format!("Could not save this destination: {error}."),
-                key_taken,
-                cx,
-            ),
+        match (result, open) {
+            (Ok(()), true) => self.close_destination_flow(cx),
+            (Err(message), true) => self.form_failed(message, key_taken, cx),
+            (Ok(()), false) => cx.notify(),
+            (Err(message), false) => {
+                self.destinations.notice = Some(message);
+                cx.notify();
+            }
         }
     }
 
@@ -486,23 +682,64 @@ impl SettingsView {
 
     // ----- List -----
 
-    /// Switch the destination `id` on or off.
+    /// Switch the destination `id` on or off. The switch moves at once;
+    /// the change is written on the background executor, and the read
+    /// that follows shows what was saved.
     pub(super) fn toggle_destination(&mut self, id: DestinationId, cx: &mut Context<'_, Self>) {
-        let result = services(cx).map(|services| {
-            store::toggle(
-                Ports {
-                    destinations: services.destinations.as_ref(),
-                    credentials: services.credentials.as_ref(),
-                },
-                id,
-            )
-        });
-        self.destinations.notice = match result {
-            None => Some(NO_STORAGE.to_owned()),
-            Some(Err(error)) => Some(format!("Could not change this destination: {error}.")),
-            Some(Ok(())) => None,
+        let Some(services) = services(cx) else {
+            self.destinations.notice = Some(NO_STORAGE.to_owned());
+            cx.notify();
+            return;
         };
+        let page = &mut self.destinations;
+        if page.pending.contains(&id) {
+            return;
+        }
+        let Some(Ok(destinations)) = &mut page.listing.read else {
+            return;
+        };
+        let Some(destination) = destinations.iter_mut().find(|d| d.id == id) else {
+            return;
+        };
+        destination.enabled = !destination.enabled;
+        let enabled = destination.enabled;
+        let service = services.destination_service;
+        self.write_from_list(
+            id,
+            move || service.set_enabled(id, enabled),
+            "Could not change this destination",
+            cx,
+        );
+    }
+
+    /// Write a change to the destination `id` made from the list, on the
+    /// background executor. A failure is said above the list, after
+    /// `failed`; a destination removed meanwhile is not a failure.
+    fn write_from_list(
+        &mut self,
+        id: DestinationId,
+        write: impl FnOnce() -> Result<(), DestinationError> + Send + 'static,
+        failed: &'static str,
+        cx: &mut Context<'_, Self>,
+    ) {
+        self.destinations.pending.push(id);
+        self.destinations.notice = None;
         cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = cx.background_executor().spawn(async move { write() }).await;
+            view.update(cx, |view, cx| {
+                let page = &mut view.destinations;
+                page.pending.retain(|pending| *pending != id);
+                page.wrote();
+                page.notice = match result {
+                    Ok(()) | Err(DestinationError::NotFound(_)) => None,
+                    Err(error) => Some(format!("{failed}: {error}.")),
+                };
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Ask to confirm the removal of the destination `id`.
@@ -520,25 +757,32 @@ impl SettingsView {
         cx.notify();
     }
 
-    /// Remove the destination `id` and its secrets.
+    /// Remove the destination `id` and its secrets. The row goes at once;
+    /// the removal is written on the background executor, and if it
+    /// fails, the read that follows brings the row back.
     pub(super) fn remove_destination(&mut self, id: DestinationId, cx: &mut Context<'_, Self>) {
-        let result = services(cx).map(|services| {
-            store::remove(
-                Ports {
-                    destinations: services.destinations.as_ref(),
-                    credentials: services.credentials.as_ref(),
-                },
-                id,
-            )
-        });
         self.destinations.confirm_remove = None;
-        self.destinations.notice = match result {
-            None => Some(NO_STORAGE.to_owned()),
-            Some(Err(error)) => Some(format!("Could not remove this destination: {error}.")),
-            Some(Ok(())) => None,
-        };
         self.pending_focus = Some(self.focus.get("add-destination", 0, cx));
-        cx.notify();
+        let Some(services) = services(cx) else {
+            self.destinations.notice = Some(NO_STORAGE.to_owned());
+            cx.notify();
+            return;
+        };
+        let page = &mut self.destinations;
+        if page.pending.contains(&id) {
+            cx.notify();
+            return;
+        }
+        if let Some(Ok(destinations)) = &mut page.listing.read {
+            destinations.retain(|destination| destination.id != id);
+        }
+        let service = services.destination_service;
+        self.write_from_list(
+            id,
+            move || service.remove(id),
+            "Could not remove this destination",
+            cx,
+        );
     }
 }
 

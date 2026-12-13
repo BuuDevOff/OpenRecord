@@ -88,6 +88,7 @@ impl SettingsView {
             return div();
         };
         let model = form.model.clone();
+        let form_saving = form.saving;
         let (channel, url, key) = (form.channel.clone(), form.url.clone(), form.key.clone());
         let adding = model.mode == FormMode::Add;
         let platform = model.platform;
@@ -179,7 +180,7 @@ impl SettingsView {
         if let Some(error) = &model.save_error {
             panel = panel.child(error_note("destination-save-error", error.clone(), palette));
         }
-        panel = panel.child(self.form_buttons(adding, palette, cx));
+        panel = panel.child(self.form_buttons(adding, form_saving, palette, cx));
         // As wide as the form, so the header's action lines up with it.
         column().max_w(px(FORM_WIDTH)).child(header).child(panel)
     }
@@ -347,8 +348,14 @@ impl SettingsView {
         Some(notes)
     }
 
-    /// Cancel and Add or Save.
-    fn form_buttons(&mut self, adding: bool, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+    /// Cancel and Add or Save, which shows the save running.
+    fn form_buttons(
+        &mut self,
+        adding: bool,
+        saving: bool,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
         let cancel_focus = self.focus.get("cancel-destination-form", 0, cx);
         let save_focus = self.focus.get("save-destination-form", 0, cx);
         let cancel = self
@@ -369,13 +376,13 @@ impl SettingsView {
             .focusable(
                 button(
                     "save-destination-form",
-                    if adding {
-                        "Add destination"
-                    } else {
-                        "Save changes"
+                    match (saving, adding) {
+                        (true, _) => "Saving…",
+                        (false, true) => "Add destination",
+                        (false, false) => "Save changes",
                     },
                     ButtonKind::Primary,
-                    false,
+                    saving,
                     palette,
                 ),
                 &save_focus,

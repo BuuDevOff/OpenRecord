@@ -43,6 +43,7 @@ impl SettingsView {
         palette: &Palette,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
+        self.refresh_listing(cx);
         match self.destinations.flow {
             Flow::List => self.render_list(palette, cx).into_any_element(),
             Flow::Picker(_) => self.render_picker(palette, cx).into_any_element(),
@@ -71,15 +72,18 @@ impl SettingsView {
     fn render_list(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
         let category = SettingsCategory::Destinations;
         let header = page_header(category.label(), category.summary(), palette);
-        let listed = services(cx).map(|services| services.destinations.list());
         let mut page = column();
-        let destinations = match listed {
+        if services(cx).is_none() {
+            return page
+                .child(header)
+                .child(error_note("destinations-error", NO_STORAGE, palette));
+        }
+        let destinations = match &self.destinations.listing.read {
+            // The first read has not answered yet, for a frame or so.
             None => {
-                return page.child(header).child(error_note(
-                    "destinations-error",
-                    NO_STORAGE,
-                    palette,
-                ));
+                return page
+                    .child(header)
+                    .child(note(current_persistence_note(cx), palette));
             }
             Some(Err(error)) => {
                 return page.child(header).child(error_note(
@@ -88,7 +92,7 @@ impl SettingsView {
                     palette,
                 ));
             }
-            Some(Ok(destinations)) => destinations,
+            Some(Ok(destinations)) => destinations.clone(),
         };
         // One Add button: in the header, or in the empty list.
         page = if destinations.is_empty() {
