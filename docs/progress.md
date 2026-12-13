@@ -63,6 +63,13 @@ streaming or recovery yet.
   - `ddfb05f`: canvas slots left empty because the encoder was behind
     count as lost frames. `cd81545`: ADR-0027 and the design notes.
     `50b920a`: rustfmt.
+  - `f52ff6e`: every failure sentence fits the status line after the
+    recorder's "Could not start recording: " prefix, checked by a test
+    that drives `RecorderService` with fake launchers and folders.
+    `0f624c4`: the stop on window close moves into the recording module
+    and is unit-tested with a scripted recorder (waits out a start in
+    flight, returns at once when nothing records, gives up after the
+    wait).
 - Verification (Windows 11, NVIDIA GeForce RTX 3090 Ti):
   - Live check, `cargo test -p openrecord-desktop [--release] --
     --ignored --nocapture --test-threads=1 live`: `RecorderService` with
@@ -71,7 +78,9 @@ streaming or recovery yet.
     `scan_fragmented_mp4`, checks the journal's final record (durable,
     bytes, samples and fragments equal to the file's, no trailing bytes)
     and the name, and deletes the folder. No `openrecord-live` folder
-    was left in `%TEMP%` afterwards.
+    was left in `%TEMP%` afterwards. Run on the code of `ddfb05f`; the
+    later code commits change failure sentences and move the stop on
+    exit, not the pipeline.
 
     | Build | Encoder | Frames in file | Lost | Bytes | Fragments | In file | Stop drained in |
     | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -91,22 +100,27 @@ streaming or recovery yet.
     status read probed the encoder 0.70 s after start and logged the
     NVENC path; no recordings folder was created; the window was closed
     with `WM_CLOSE` and the app logged its exit.
-  - Gate at `50b920a`: `cargo fmt --all -- --check` clean; `cargo clippy
-    --workspace --all-targets -- -D warnings` clean; `cargo test
-    --workspace` 1421 passed, 0 failed, 22 ignored (28 tests added on
-    the branch, 2 of them the ignored live tests); architecture check
-    passed (24 crates); `cargo deny check` advisories, bans, licenses and
-    sources ok.
+  - Videos folder: a throwaway test (not committed) called
+    `recordings_dir()` on this machine: it named a folder ending in
+    `Open Record` whose parent exists; nothing was created there. No
+    recording was written into the real Videos folder.
+  - Gate at `0f624c4` (the commits after it change documentation only):
+    `cargo fmt --all -- --check` clean; `cargo clippy --workspace
+    --all-targets -- -D warnings` clean; `cargo test --workspace` 1425
+    passed, 0 failed, 22 ignored (32 tests added on the branch, 2 of
+    them the ignored live tests); architecture check passed (24 crates);
+    `cargo deny check` advisories, bans, licenses and sources ok.
 - Not done: the Record button itself was not pressed in this check
   (the live check drives the same recorder and launcher without the
-  UI); macOS and Linux were not run, and their build was not compiled
-  locally (CI builds them; no launcher there, the Videos folder and UTC
-  clock code is untested there); pause, resume,
-  splitting, canvas and track selection (8.1b), recording the program
-  (the scene) instead of the display, audio, a folder chosen in
-  Settings, and recovery at startup (8.6d). The live tests live in
-  `apps/desktop` rather than `tests/` because the launcher is in the
-  bin-only composition root.
+  UI), so the elapsed time, the disabled states and the status line
+  were checked by unit tests only, not on screen; macOS and Linux were
+  not run, and their build was not compiled locally (CI builds them;
+  there is no launcher there, and the Videos folder and UTC clock code
+  is untested there); pause, resume, splitting, canvas and track
+  selection (8.1b), recording the program (the scene) instead of the
+  display, audio, a folder chosen in Settings, and recovery at startup
+  (8.6d). The live tests live in `apps/desktop` rather than `tests/`
+  because the launcher is in the bin-only composition root.
 
 ### 2026-12-13 — Progress treemap of TASK.md
 
