@@ -13,6 +13,18 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Recordings folder in Settings (ADR-0027): the Recording page shows
+  the folder recordings go to and offers Choose…, Use default
+  (`Videos\Open Record`) and Open folder. The choice is saved in the
+  preferences (format version 3; versions 1 and 2 still open). The
+  folder is checked when chosen and at every start; if it cannot be
+  used, recording does not start, says why in one sentence, offers a
+  link to the Recording page and writes nothing elsewhere. Logs say
+  "custom folder" or "default folder", never the path.
+- Show in folder: after a recording is saved, the Production status
+  area offers Show in folder until the next recording starts. It opens
+  the file manager with the file selected, or says calmly that the file
+  was moved or deleted.
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift
