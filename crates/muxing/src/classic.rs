@@ -1353,6 +1353,51 @@ mod tests {
     }
 
     #[test]
+    fn late_audio_with_priming_presents_it_before_its_start_as_the_fragments_do() {
+        let mut packets: Vec<(usize, EncodedPacket)> =
+            (0..30).map(|i| (0, packet(i, i == 0))).collect();
+        // Its first input sample half a second after the first picture,
+        // 1024 samples of priming before it.
+        packets.extend((0..10).map(|k| (1, audio_packet(1, 24_000, 1024, k))));
+        packets.sort_by_key(|(track, packet)| (packet.dts.as_nanos().unwrap(), *track));
+        let (out, _, dropped) = write(
+            ClassicFlavor::Mp4,
+            vec![av1(), audio(1024, true, "Late")],
+            &packets,
+            Duration::from_secs(2),
+        );
+        assert_eq!(dropped, 0);
+        let sound = &read(&out).traks[1];
+        // The priming is presented from 479 ms, so the first input sample
+        // lands at 500 ms: the multitrack fragmented writer's timing.
+        assert_eq!(sound.edits, [(479, -1), (213, 0)]);
+        assert_eq!(sound.samples.len(), 10);
+    }
+
+    #[test]
+    fn primed_audio_whose_start_was_dropped_skips_what_is_left_of_its_priming() {
+        let mut packets: Vec<(usize, EncodedPacket)> =
+            (0..60).map(|i| (0, packet(i, i == 0))).collect();
+        // Started a second before the video with 2112 samples of priming:
+        // packet k sits at media time 1024 k - 48000, so packets 0 to 46
+        // come before media time 0 and the first one kept is at 128.
+        packets.extend((0..141).map(|k| (1, audio_packet(1, -48_000, 2112, k))));
+        packets.sort_by_key(|(track, packet)| (packet.dts.as_nanos().unwrap(), *track));
+        let (out, _, dropped) = write(
+            ClassicFlavor::Mp4,
+            vec![av1(), audio(2112, true, "Early")],
+            &packets,
+            Duration::from_secs(2),
+        );
+        assert_eq!(dropped, 47);
+        let sound = &read(&out).traks[1];
+        assert_eq!(sound.samples.len(), 141 - 47);
+        // Presentation starts at media time 2112 - 128 of the stored track
+        // and runs to its end.
+        assert_eq!(sound.edits, [(movie_ticks(94 * 1024 - 1984, 48_000), 1984)]);
+    }
+
+    #[test]
     fn edits_that_round_to_no_time_are_left_out() {
         // Audio 10 samples (0.2 ms) after the first picture: its empty edit
         // rounds to 0 ms, and what is left presents the media from its
@@ -1390,6 +1435,30 @@ mod tests {
             movie_edits(vec![(480, -1), (4800, 0)], 48_000),
             [(10, -1), (100, 0)]
         );
+    }
+
+    #[test]
+    fn an_audio_track_without_samples_reads_back_empty() {
+        // Every audio packet comes before the video: all dropped.
+        let mut packets: Vec<(usize, EncodedPacket)> = (0..3)
+            .map(|k| (1, audio_packet(1, -48_000, 0, k)))
+            .collect();
+        packets.extend((0..30).map(|i| (0, packet(i, i == 0))));
+        let (out, summary, dropped) = write(
+            ClassicFlavor::QuickTime,
+            vec![av1(), audio(0, true, "Gone")],
+            &packets,
+            Duration::from_secs(2),
+        );
+        assert_eq!(dropped, 3);
+        assert_eq!(summary.samples, 30);
+        let file = read(&out);
+        let sound = &file.traks[1];
+        assert_eq!(sound.samples, []);
+        assert_eq!(sound.chunks, []);
+        assert_eq!(sound.edits, []);
+        assert_eq!((sound.duration(), sound.media_duration()), (0, 0));
+        assert_eq!(file.traks[0].samples.len(), 30);
     }
 
     #[test]
