@@ -45,6 +45,22 @@ pub struct Insert {
     pub key: NodeKey,
     /// The chain, prepared on the control thread.
     pub chain: Box<EffectChain>,
+    /// Whether the running graph has the node. A chain whose node comes
+    /// back is reset first, so it does not play what it held when the
+    /// node left.
+    pub linked: bool,
+}
+
+impl Insert {
+    /// A chain for node `key`, not linked yet.
+    #[must_use]
+    pub fn new(key: NodeKey, chain: Box<EffectChain>) -> Self {
+        Self {
+            key,
+            chain,
+            linked: false,
+        }
+    }
 }
 
 /// What a node does after summing its connections.
@@ -184,14 +200,22 @@ impl CompiledGraph {
     }
 
     /// Point every node at the insert slot holding a chain for its key
-    /// (mixer thread, at a swap or when a chain is set or cleared).
-    /// Real time: no allocation.
-    pub fn link_inserts(&mut self, inserts: &[Option<Insert>]) {
+    /// (mixer thread, at a swap or when a chain is set or cleared), and
+    /// reset every chain whose node is back in the graph. Real time: no
+    /// allocation.
+    pub fn link_inserts(&mut self, inserts: &mut [Option<Insert>]) {
         for (node, link) in self.nodes.iter().zip(self.inserts.iter_mut()) {
             *link = inserts
                 .iter()
                 .position(|i| i.as_ref().is_some_and(|i| i.key == node.key))
                 .map_or(NO_INSERT, |slot| u32::try_from(slot).unwrap_or(NO_INSERT));
+        }
+        for insert in inserts.iter_mut().flatten() {
+            let linked = self.nodes.iter().any(|n| n.key == insert.key);
+            if linked && !insert.linked {
+                insert.chain.reset();
+            }
+            insert.linked = linked;
         }
     }
 

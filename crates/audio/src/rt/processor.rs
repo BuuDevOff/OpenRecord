@@ -268,7 +268,7 @@ impl Processor {
 
     fn relink_inserts(&mut self) {
         if let Some(graph) = &mut self.graph {
-            graph.link_inserts(&self.inserts);
+            graph.link_inserts(&mut self.inserts);
         }
     }
 
@@ -276,7 +276,7 @@ impl Processor {
     /// one and point the taps and chains at their nodes.
     fn swap(&mut self, mut graph: Box<CompiledGraph>) {
         graph.start_fresh(&mut self.current);
-        graph.link_inserts(&self.inserts);
+        graph.link_inserts(&mut self.inserts);
         let published = &self.links.graph;
         published
             .nodes
@@ -358,7 +358,7 @@ impl Processor {
                 }
                 Command::SetChain { slot, key, chain } => {
                     if let Some(entry) = self.inserts.get_mut(slot) {
-                        if let Some(old) = entry.replace(Insert { key, chain }) {
+                        if let Some(old) = entry.replace(Insert::new(key, chain)) {
                             self.garbage.retire(Garbage::Chain(old.chain), counters);
                         }
                         self.relink_inserts();

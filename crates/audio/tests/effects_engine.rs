@@ -341,3 +341,44 @@ fn a_chain_follows_its_node_to_a_new_layout() {
     assert!(rig.driver.effect_chain(track(7)).is_none());
     assert_eq!(rig.engine.effect_chain_latency(track(7)), None);
 }
+
+#[test]
+fn a_chain_whose_node_comes_back_starts_from_silence() {
+    // A 100 ms delay with long feedback, only the echoes: the first
+    // 100 ms after a reset are silent.
+    let echoes = ChainSpec::of(&[EffectConfig::Delay {
+        max_time_ms: 200.0,
+        params: DelayParams {
+            time_ms: 100.0,
+            feedback: 0.9,
+            mix: 1.0,
+        },
+    }]);
+    let mut rig = rig_with(&[(track(2), echoes)]);
+    let before = record(&mut rig, &[track(2)], 50);
+    let held = before[0][0][before[0][0].len() - 480..]
+        .iter()
+        .fold(0.0_f32, |a, &x| a.max(x.abs()));
+    assert!(held > 0.1);
+    // Track 2 leaves the graph, then comes back.
+    let mut without = graph();
+    without.nodes.retain(|n| n.key != track(2));
+    without.connections.retain(|c| c.to != track(2));
+    rig.apply(&sources(), &without);
+    rig.run(10);
+    rig.apply(&sources(), &graph());
+    let after = record(&mut rig, &[track(2)], 12);
+    let first_100ms = after[0][0][..4800]
+        .iter()
+        .chain(&after[0][1][..4800])
+        .fold(0.0_f32, |a, &x| a.max(x.abs()));
+    let later = after[0][0][4800..]
+        .iter()
+        .fold(0.0_f32, |a, &x| a.max(x.abs()));
+    println!(
+        "track 2 with 100 ms echoes: peak {held:.3} before it left; back in the graph, peak \
+         {first_100ms:.3} over the first 100 ms (reset), {later:.3} after"
+    );
+    assert_eq!(first_100ms.to_bits(), 0);
+    assert!(later > 0.1);
+}
