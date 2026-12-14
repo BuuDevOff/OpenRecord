@@ -504,6 +504,14 @@ impl StreamSession {
         if !self.ended {
             self.ended = true;
             let lanes = &self.sink.shared.lanes;
+            if abort_now {
+                // Before the lanes close: a worker that sees its lane
+                // closed must also see the abort, or it would start to
+                // unpublish.
+                for worker in &self.workers {
+                    worker.abort.abort();
+                }
+            }
             let mut live = vec![false; lanes.len()];
             for (index, lane) in lanes.iter().enumerate() {
                 live[index] = lane.close(abort_now);
@@ -511,7 +519,7 @@ impl StreamSession {
             for worker in &self.workers {
                 // Nothing to drain unless live: end the attempt or the
                 // backoff now.
-                if abort_now || !live[worker.lane] {
+                if !live[worker.lane] {
                     worker.abort.abort();
                 }
             }
