@@ -9,6 +9,7 @@
 mod draw;
 mod fader;
 mod meter;
+mod pan;
 mod panel;
 mod rows;
 #[cfg(test)]

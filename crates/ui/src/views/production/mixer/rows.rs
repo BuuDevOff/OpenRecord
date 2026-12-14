@@ -11,10 +11,13 @@ use std::rc::Rc;
 use gpui::{App, Bounds, FocusHandle, Hsla, Pixels, SharedString};
 use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey};
 use openrecord_application::services::audio_routing::EditGesture;
-use openrecord_domain::audio_routing::{BusKind, NodeRef, Rgb, RoutingDocument, Strip};
+use openrecord_domain::audio_routing::{
+    BusKind, ChannelLayout, NodeRef, Rgb, RoutingDocument, Strip,
+};
 
 use super::fader;
 use super::meter::{MeterView, StripMeter};
+use super::pan;
 
 /// The Tab stops of one strip, in Tab order.
 #[derive(Debug, Clone)]
@@ -27,6 +30,8 @@ pub(super) struct StripFocus {
     pub(super) solo: FocusHandle,
     /// The clipping indicator, which a press puts out.
     pub(super) clip: FocusHandle,
+    /// The pan control, drawn on stereo strips only.
+    pub(super) pan: FocusHandle,
 }
 
 impl StripFocus {
@@ -37,6 +42,7 @@ impl StripFocus {
             mute: stop(),
             solo: stop(),
             clip: stop(),
+            pan: stop(),
         }
     }
 }
@@ -54,6 +60,12 @@ pub(super) struct StripTexts {
     pub(super) solo: SharedString,
     /// Of the clipping indicator.
     pub(super) clip: SharedString,
+    /// The pan's readout, such as "L25".
+    pub(super) pan: SharedString,
+    /// What a screen reader says of the pan's value, such as "25% left".
+    pub(super) pan_value: SharedString,
+    /// What a screen reader says of the pan control.
+    pub(super) pan_name: SharedString,
 }
 
 impl StripTexts {
@@ -64,6 +76,9 @@ impl StripTexts {
             mute: format!("Mute {name}").into(),
             solo: format!("Solo {name} on the monitoring bus").into(),
             clip: format!("Clipping on {name}: press to clear").into(),
+            pan: pan::label(strip.pan),
+            pan_value: pan::spoken(strip.pan),
+            pan_name: format!("Pan of {name}").into(),
         }
     }
 }
@@ -98,6 +113,8 @@ pub(super) struct StripRow {
     pub(super) role: &'static str,
     /// Its colour; inputs have none.
     pub(super) color: Option<Hsla>,
+    /// Whether it is stereo, and so has a pan control.
+    pub(super) stereo: bool,
     /// Fader, mute and solo as shown: the routing's, or the user's last
     /// change while it is on its way.
     pub(super) strip: Strip,
@@ -113,6 +130,8 @@ pub(super) struct StripRow {
     /// Where the fader's travel was laid out in the last frame, for a
     /// press: a press event carries the pointer, not the bounds.
     pub(super) travel: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the pan control was laid out in the last frame, for a press.
+    pub(super) pan_travel: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl StripRow {
@@ -120,6 +139,10 @@ impl StripRow {
     pub(super) fn show(&mut self, strip: Strip) {
         if self.strip.gain.to_bits() != strip.gain.to_bits() {
             self.texts.gain = fader::label(strip.gain);
+        }
+        if self.strip.pan.to_bits() != strip.pan.to_bits() {
+            self.texts.pan = pan::label(strip.pan);
+            self.texts.pan_value = pan::spoken(strip.pan);
         }
         self.strip = strip;
     }
@@ -133,6 +156,7 @@ struct Spec {
     role: &'static str,
     color: Option<Rgb>,
     strip: Strip,
+    stereo: bool,
 }
 
 /// A routing colour as the views draw it.
@@ -158,6 +182,8 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         role: "Input",
         color: None,
         strip: input.strip,
+        // Inputs are mixed in stereo (ADR-0021).
+        stereo: true,
     });
     let buses = document.buses.iter().map(|bus| Spec {
         node: NodeRef::Bus(bus.id),
@@ -170,6 +196,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         role: bus_role(bus.kind),
         color: Some(bus.color),
         strip: bus.strip,
+        stereo: bus.layout == ChannelLayout::Stereo,
     });
     let tracks = document.tracks.iter().map(|track| Spec {
         node: NodeRef::Track(track.id),
@@ -178,6 +205,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         role: "Track",
         color: Some(track.color),
         strip: track.strip,
+        stereo: track.layout == ChannelLayout::Stereo,
     });
     inputs.chain(buses).chain(tracks).collect()
 }
@@ -211,6 +239,7 @@ pub(super) fn rebuild(
                     row.target = spec.target;
                     row.role = spec.role;
                     row.color = spec.color.map(swatch);
+                    row.stereo = spec.stereo;
                     row
                 }
                 None => StripRow {
@@ -220,6 +249,7 @@ pub(super) fn rebuild(
                     name,
                     role: spec.role,
                     color: spec.color.map(swatch),
+                    stereo: spec.stereo,
                     strip: spec.strip,
                     meter: StripMeter::default(),
                     shown: MeterView::default(),
@@ -227,6 +257,7 @@ pub(super) fn rebuild(
                     edits: EditQueue::default(),
                     gesture: None,
                     travel: Rc::new(Cell::new(None)),
+                    pan_travel: Rc::new(Cell::new(None)),
                 },
             }
         })

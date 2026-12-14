@@ -1,8 +1,9 @@
 //! How the mixer's strips are drawn (TASK.md 6.5, ADR-0074).
 //!
 //! Each strip is a column of glass: its name, the stereo meter with its
-//! hold marks beside the fader, the fader's readout, and the mute, solo
-//! and clipping buttons. Every control is a Tab stop with the shared
+//! hold marks beside the fader, the fader's readout, the mute, solo and
+//! clipping buttons, and under them the pan of a stereo strip. Every
+//! control is a Tab stop with the shared
 //! focus ring. Drawing formats nothing and builds the same elements
 //! whatever the meters read: the texts come from the strip
 //! ([`super::rows::StripTexts`]) and the element ids are numbered.
@@ -15,6 +16,7 @@ use gpui::{
 
 use super::fader;
 use super::meter::{MeterView, CHANNELS};
+use super::pan;
 use super::panel::MixerPanel;
 use super::rows::StripRow;
 use crate::components::{empty_state, focus_ring, ghost_button};
@@ -48,6 +50,12 @@ const SLOT: f32 = 4.0;
 const THUMB: f32 = 12.0;
 /// Width of the fader's travel.
 const TRAVEL: f32 = 26.0;
+/// Height of the pan control.
+const PAN_HEIGHT: f32 = 14.0;
+/// Size of the pan control's knob.
+const PAN_KNOB: f32 = 10.0;
+/// Width of the pan's readout, enough for "R100".
+const PAN_READOUT: f32 = 30.0;
 /// Steps of the meter from which it is drawn in the warning colour:
 /// -12 dBFS.
 const WARN_STEPS: u16 = 192;
@@ -76,6 +84,10 @@ pub fn bind_keys(cx: &mut gpui::App) {
 #[derive(Debug, Clone, Copy)]
 struct FaderDrag(usize);
 
+/// What a pan drag carries: the strip it started on.
+#[derive(Debug, Clone, Copy)]
+struct PanDrag(usize);
+
 /// What a fader drag shows under the pointer: nothing, the thumb moves.
 struct NoPreview;
 
@@ -94,6 +106,17 @@ fn travel_position(y: f32, top: f32, height: f32) -> f32 {
         return 0.0;
     }
     (1.0 - (y - top - THUMB / 2.0) / span).clamp(0.0, 1.0)
+}
+
+/// Where across the pan control `x` falls, from 0 at the left end to 1 at
+/// the right, for a control from `left` that is `width` wide: the knob's
+/// centre stops half a knob from each end.
+fn pan_position(x: f32, left: f32, width: f32) -> f32 {
+    let span = width - PAN_KNOB;
+    if span <= 0.0 {
+        return 0.5;
+    }
+    ((x - left - PAN_KNOB / 2.0) / span).clamp(0.0, 1.0)
 }
 
 /// The colour of a meter bar `steps` high.
@@ -318,6 +341,170 @@ fn fader(
     reachable(element, &row.focus.fader, keyboard, palette, window)
 }
 
+/// The slot, the centre mark, the part from the centre to the pan and the
+/// knob of a pan control at `position`, inside half a knob of each end.
+fn pan_parts(position: f32, palette: &Palette) -> Div {
+    let slot_top = (PAN_HEIGHT - SLOT) / 2.0;
+    let (from, to) = if position < 0.5 {
+        (position, 0.5)
+    } else {
+        (0.5, position)
+    };
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(PAN_KNOB / 2.0))
+        .right(px(PAN_KNOB / 2.0))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(slot_top))
+                .h(px(SLOT))
+                .rounded_full()
+                .bg(palette.well)
+                .border_1()
+                .border_color(palette.control_border),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(relative(from))
+                .w(relative(to - from))
+                .top(px(slot_top))
+                .h(px(SLOT))
+                .bg(palette.shared.accent),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(relative(0.5))
+                .top(px(2.0))
+                .bottom(px(2.0))
+                .w(px(1.0))
+                .bg(palette.text_faint),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(relative(position))
+                .ml(px(-PAN_KNOB / 2.0))
+                .top(px((PAN_HEIGHT - PAN_KNOB) / 2.0))
+                .size(px(PAN_KNOB))
+                .rounded_full()
+                .bg(palette.raised_hover)
+                .border_1()
+                .border_color(palette.shared.accent_edge),
+        )
+}
+
+/// The pan control of strip `index` and its readout. A strip that is not
+/// stereo has none; its row keeps the height so that strips line up.
+fn pan_row(
+    index: usize,
+    row: &StripRow,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let line = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::XS))
+        .h(px(PAN_HEIGHT));
+    if !row.stereo {
+        return line;
+    }
+    let travel = row.pan_travel.clone();
+    let measure = canvas(
+        move |laid_out, _, _| travel.set(Some(laid_out)),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full();
+    let pressed = row.pan_travel.clone();
+    let control = div()
+        .id(("mixer-pan", index))
+        .debug_selector(move || format!("mixer-pan-{index}"))
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .rounded(px(radius::SM))
+        .cursor_pointer()
+        .role(Role::Slider)
+        .aria_label(row.texts.pan_name.clone())
+        .aria_value(row.texts.pan_value.clone())
+        .aria_numeric_value(f64::from(row.strip.pan))
+        .aria_min_numeric_value(-1.0)
+        .aria_max_numeric_value(1.0)
+        .child(measure)
+        .child(pan_parts(pan::position(row.strip.pan), palette))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |panel, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if let Some(bounds) = pressed.get() {
+                    let at = pan_position(
+                        f32::from(event.position.x),
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.size.width),
+                    );
+                    panel.drag_pan(index, at, true, cx);
+                }
+                panel.focus_pan_later(index, window, cx);
+            }),
+        )
+        .on_drag(PanDrag(index), |_, _, _, cx| cx.new(|_| NoPreview))
+        .on_drag_move(
+            cx.listener(move |panel, event: &DragMoveEvent<PanDrag>, _, cx| {
+                if event.drag(cx).0 != index {
+                    return;
+                }
+                let at = pan_position(
+                    f32::from(event.event.position.x),
+                    f32::from(event.bounds.origin.x),
+                    f32::from(event.bounds.size.width),
+                );
+                panel.drag_pan(index, at, false, cx);
+            }),
+        )
+        .on_click(cx.listener(move |panel, event: &ClickEvent, _, cx| {
+            if event.click_count() >= 2 {
+                panel.reset_pan(index, cx);
+            }
+        }))
+        .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, _, cx| {
+            let modifiers = event.keystroke.modifiers;
+            if modifiers.control || modifiers.alt || modifiers.platform {
+                return;
+            }
+            if panel.pan_key(index, &event.keystroke.key, event.is_held, cx) {
+                cx.stop_propagation();
+            }
+        }));
+    line.child(reachable(
+        control,
+        &row.focus.pan,
+        keyboard,
+        palette,
+        window,
+    ))
+    .child(
+        div()
+            .flex_none()
+            .w(px(PAN_READOUT))
+            .text_right()
+            .text_size(px(font_size::CAPTION))
+            .line_height(px(line_height::CAPTION))
+            .text_color(palette.text_muted)
+            .child(row.texts.pan.clone()),
+    )
+}
+
 /// A small square button of a strip: the smallest hit target.
 fn small_button(id: (&'static str, usize), selected: bool, palette: &Palette) -> Stateful<Div> {
     ghost_button(id, selected, false, palette)
@@ -474,6 +661,7 @@ fn strip(
                 .child(fader(index, row, keyboard, palette, window, cx))
                 .child(controls(index, row, keyboard, palette, window, cx)),
         )
+        .child(pan_row(index, row, keyboard, palette, window, cx))
 }
 
 impl Render for MixerPanel {
@@ -547,6 +735,18 @@ mod tests {
         assert!((travel_position(400.0, 100.0, 112.0)).abs() < 1e-6);
         assert!((travel_position(0.0, 100.0, 112.0) - 1.0).abs() < 1e-6);
         assert!((travel_position(150.0, 100.0, 8.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_pan_runs_across_the_control_inside_half_a_knob() {
+        // A 70 px control at x = 100: the knob's centre runs from 105 to
+        // 165.
+        assert!((pan_position(105.0, 100.0, 70.0)).abs() < 1e-6);
+        assert!((pan_position(165.0, 100.0, 70.0) - 1.0).abs() < 1e-6);
+        assert!((pan_position(135.0, 100.0, 70.0) - 0.5).abs() < 1e-6);
+        assert!((pan_position(0.0, 100.0, 70.0)).abs() < 1e-6);
+        assert!((pan_position(400.0, 100.0, 70.0) - 1.0).abs() < 1e-6);
+        assert!((pan_position(101.0, 100.0, 6.0) - 0.5).abs() < 1e-6);
     }
 
     #[test]

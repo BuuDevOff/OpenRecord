@@ -26,6 +26,7 @@ use openrecord_application::services::audio_routing::{
 use openrecord_domain::audio_routing::{NodeRef, RoutingDocument, Strip};
 
 use super::fader;
+use super::pan;
 use super::rows::{self, StripRow};
 use crate::services::UiServices;
 
@@ -367,6 +368,76 @@ impl MixerPanel {
         self.change_strip(index, strip, None, cx);
     }
 
+    /// A key pressed on the pan control of strip `index`: returns whether
+    /// the control took it. Only a stereo strip has one. `held` is a key
+    /// repeat, which continues the gesture of the press before it.
+    pub(super) fn pan_key(
+        &mut self,
+        index: usize,
+        key: &str,
+        held: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some((shown, last)) = self
+            .strips
+            .get(index)
+            .filter(|row| row.stereo)
+            .map(|row| (row.strip, row.gesture))
+        else {
+            return false;
+        };
+        let Some(pan) = pan::step_for_key(shown.pan, key) else {
+            return false;
+        };
+        let gesture = match last {
+            Some(gesture) if held => gesture,
+            _ => self.next_gesture(),
+        };
+        if let Some(row) = self.strips.get_mut(index) {
+            row.gesture = Some(gesture);
+        }
+        self.change_strip(index, Strip { pan, ..shown }, Some(gesture), cx);
+        true
+    }
+
+    /// Set the pan of strip `index` from the pointer at `position` across
+    /// the control (0 at the left end), as part of the drag that started
+    /// with the press (`start`).
+    pub(super) fn drag_pan(
+        &mut self,
+        index: usize,
+        position: f32,
+        start: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let gesture = match self.strips.get(index).and_then(|row| row.gesture) {
+            Some(gesture) if !start => gesture,
+            _ => self.next_gesture(),
+        };
+        let Some(row) = self.strips.get_mut(index).filter(|row| row.stereo) else {
+            return;
+        };
+        row.gesture = Some(gesture);
+        let strip = Strip {
+            pan: pan::pan_at(position),
+            ..row.strip
+        };
+        self.change_strip(index, strip, Some(gesture), cx);
+    }
+
+    /// Put the pan of strip `index` back to the centre, as its own step.
+    pub(super) fn reset_pan(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(row) = self.strips.get_mut(index) else {
+            return;
+        };
+        row.gesture = None;
+        let strip = Strip {
+            pan: 0.0,
+            ..row.strip
+        };
+        self.change_strip(index, strip, None, cx);
+    }
+
     /// Mute or unmute strip `index`.
     pub(super) fn toggle_mute(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         let Some(row) = self.strips.get(index) else {
@@ -415,6 +486,20 @@ impl MixerPanel {
     ) {
         if let Some(row) = self.strips.get(index) {
             let focus = row.focus.fader.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+    }
+
+    /// Focus the pan control of strip `index` once the event being handled
+    /// is done, as a press on the fader does.
+    pub(super) fn focus_pan_later(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(row) = self.strips.get(index) {
+            let focus = row.focus.pan.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
     }

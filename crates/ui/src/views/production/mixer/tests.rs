@@ -205,6 +205,7 @@ fn focused(rig: &mut Rig, index: usize) -> Option<&'static str> {
                 ("mute", &focus.mute),
                 ("solo", &focus.solo),
                 ("clip", &focus.clip),
+                ("pan", &focus.pan),
             ]
             .into_iter()
             .find(|(_, handle)| handle.is_focused(window))
@@ -396,6 +397,99 @@ fn a_held_key_and_a_drag_are_one_undo_step_each() {
     double_click(&mut rig.cx, at(low));
     frames(&mut rig.cx, 2);
     assert_eq!(strip_of(&rig, input).gain.to_bits(), 1.0_f32.to_bits());
+}
+
+#[test]
+fn the_pan_of_a_stereo_strip_takes_the_keyboard_and_a_press_and_reaches_the_plan() {
+    let mut rig = open(default_document());
+    let master_id = rig.routing.document().master().expect("a master").id;
+    let master = NodeRef::Bus(master_id);
+    let index = index_of(&rig, master);
+    assert_eq!(index, 1);
+
+    // After the clipping indicator, Tab reaches the pan.
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.clip.clone());
+        window.focus(&focus, cx);
+    });
+    frames(&mut rig.cx, 1);
+    press(&mut rig.cx, "tab");
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, index), Some("pan"));
+
+    // Five hundredths per arrow, a quarter per Page key, on whole steps.
+    press(&mut rig.cx, "left");
+    assert!((strip_of(&rig, master).pan + 0.05).abs() < 1e-6);
+    press(&mut rig.cx, "pagedown");
+    assert!((strip_of(&rig, master).pan + 0.25).abs() < 1e-6);
+    press(&mut rig.cx, "right");
+    assert!((strip_of(&rig, master).pan + 0.2).abs() < 1e-6);
+    frames(&mut rig.cx, 1);
+    let (label, value) = rig.panel.read_with(&rig.cx, |panel, _| {
+        let texts = &panel.strips[index].texts;
+        (texts.pan.clone(), texts.pan_value.clone())
+    });
+    assert_eq!(label.as_ref(), "L20");
+    assert_eq!(value.as_ref(), "20% left");
+
+    // The engine's plan pans the Master.
+    let graph = rig.routing.plan().graph.expect("a graph");
+    let node = graph
+        .nodes
+        .iter()
+        .find(|node| node.key == NodeKey::Bus(master_id))
+        .expect("the master");
+    assert!((node.pan + 0.2).abs() < 1e-6);
+
+    // Home centres it; each press was a step of its own.
+    press(&mut rig.cx, "home");
+    assert_eq!(strip_of(&rig, master).pan.to_bits(), 0.0_f32.to_bits());
+    for _ in 0..4 {
+        rig.routing.undo().expect("a step");
+    }
+    assert_eq!(strip_of(&rig, master), Strip::default());
+    assert!(!rig.routing.can_undo());
+    rig.panel.update(&mut rig.cx, MixerPanel::reload);
+    frames(&mut rig.cx, 2);
+
+    // A press at the right end pans hard right and takes the focus.
+    let control = rig
+        .cx
+        .debug_bounds("mixer-pan-1")
+        .expect("the master's pan");
+    let right_end = Point::new(
+        control.origin.x + control.size.width - px(1.0),
+        control.center().y,
+    );
+    rig.cx
+        .simulate_mouse_down(right_end, MouseButton::Left, Modifiers::none());
+    rig.cx
+        .simulate_mouse_up(right_end, MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    assert!((strip_of(&rig, master).pan - 1.0).abs() < 1e-6);
+    assert_eq!(
+        focused(&mut rig, index),
+        Some("pan"),
+        "a press takes the focus"
+    );
+}
+
+#[test]
+fn a_strip_that_is_not_stereo_has_no_pan() {
+    let mut document = default_document();
+    document.tracks[1].layout = ChannelLayout::Mono;
+    let mut rig = open(document);
+    let track = NodeRef::Track(rig.routing.document().tracks[1].id);
+    let index = index_of(&rig, track);
+    assert_eq!(index, 3);
+    assert!(rig.cx.debug_bounds("mixer-pan-2").is_some());
+    assert!(rig.cx.debug_bounds("mixer-pan-3").is_none());
+    let took = rig.panel.update(&mut rig.cx, |panel, cx| {
+        panel.pan_key(index, "left", false, cx)
+    });
+    assert!(!took);
+    assert_eq!(strip_of(&rig, track), Strip::default());
 }
 
 #[test]
