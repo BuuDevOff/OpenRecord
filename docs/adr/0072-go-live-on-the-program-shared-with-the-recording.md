@@ -16,9 +16,10 @@
   `crates/application/src/services/live.rs` (`LiveService`),
   `crates/application/src/ports/live.rs` (`GoLive`),
   `crates/application/src/services/streaming.rs`
-  (`StreamingService::start_gated`), `apps/desktop/src/recording/`
-  (`WindowsProgram`, `WindowsLauncher`), `crates/ui/src/views/production/`
-  (`live.rs`, `controls.rs`, `transport.rs`).
+  (`StreamingService::start_gated`, `StreamSession::retry`),
+  `apps/desktop/src/recording/` (`WindowsProgram`, `WindowsLauncher`),
+  `crates/ui/src/views/production/` (`live.rs`, `controls.rs`,
+  `transport.rs`, `channels.rs`, `stream_status.rs`).
 - **Supersedes / superseded by:** none.
 
 ## Context
@@ -141,8 +142,65 @@ many were started; a failure is kept as the status's `problem` until the
 next start or stop. The Production view reads the status with each
 resource sample, beside the recorder's, and runs start and stop on the
 background executor. The button reads "End Live" while live and
-"Starting…" or "Ending…" while a call runs. Per-destination status in
-the Channels panel (`TASK.md` 9.5a) is not part of this change.
+"Starting…" or "Ending…" while a call runs. Ending the stream asks
+nothing.
+
+Go Live can start only with a channel switched on. With every channel
+off, its reason (tooltip, accessible description, status line) is "Turn
+on a channel first.", ahead of "Checking the stream…" and of the port's
+"not available" reason: it is the one the user can act on from the
+Production tab. With a channel on, those reasons show as before.
+
+### 9. Live status per channel, and retrying one channel
+
+The stream service already reports each destination's status
+(`StreamStatusPort`, ADR-0023). The views now read it
+(`UiServices::stream_status`; the composition root passes the stream
+service) with each resource sample, about once a second while the tab is
+shown, beside the Go Live status, and once more after a start, a stop or
+a retry returns.
+
+- **Per channel** (Channels panel): the second line of a row reads
+  "Connecting · platform · protocol", "Live 12:04 · 6.2 Mbps",
+  "Reconnecting (attempt n)", "Failed: <short reason>", "Stopping · …"
+  or "Stopped · …"; a channel the stream does not carry reads "Offline".
+  Each failure has a short label of at most 24 characters; its full
+  sentence (`StreamFailure::message`) is the row's accessible
+  description. The last stream's statuses stay on the rows after it
+  ends, as the service keeps them (ADR-0023).
+- **Time live**: `DestinationStatus::live_for`, how long the current
+  connection has been publishing, taken from when the lane went live and
+  read when the status is read. A reconnection counts again from zero.
+  It comes from the port, not from a clock in the view, so it is right
+  after the tab was hidden and tests can set it.
+- **Beside Go Live**, while the stream runs or ends: a chip with the
+  longest time live and the bitrate of all live channels; with none
+  live, "Reconnecting (attempt n)" (the highest), "Connecting…",
+  "Stopping…", or the failure. Its dot is red while a channel failed,
+  amber while one is not live, lit otherwise; its accessible name counts
+  the channels. Where the bar is short of room it shrinks with the
+  status line, down to an ellipsis.
+- **Retry**: a failed channel shows Retry while the stream runs (a Tab
+  stop with the focus ring). `GoLive::retry(destination)` resolves the
+  destination again (a key fixed in Settings is used), and
+  `StreamSession::retry` applies the transport's checks and the platform
+  gate again, then starts a new worker on the same lane, which connects
+  from the beginning, as at the start of the stream. A refusal reads as
+  the new reason without network I/O. The other destinations, the
+  encoder and a recording are not touched, and the lane's counters go
+  on. A second Retry before the first one's worker fails is refused, so
+  a double press starts one worker. From a 1280 px window the chip is
+  followed by a Retry for every failed channel; narrower, only the rows
+  have it (a 1200 px bar overflowed by 1 px with it, in the headless
+  test).
+- **Workers and stopping**: workers are numbered per session and send
+  their number when they end, on an unbounded channel, so a retried
+  lane's earlier worker never cuts the graceful drain short; ended
+  workers are joined on the next retry.
+- **Drawing**: the rows, the header's count and every text of the panel
+  and the chip are made when the list, a switch, a retry or a sample
+  changes them, never while drawing (the view renders with every preview
+  frame). The time live therefore moves once a second.
 
 ### 8. Stopping
 
@@ -182,6 +240,10 @@ encoder load, and NVENC session limits on consumer GPUs. Rejected.
   disposable (ADR-0061 section 10), so congestion drops whole GOPs.
 - A stream that joins a recording is not bitrate-bounded.
 - Without NVENC only custom servers receive the stream.
+- A failed channel can be retried alone, from its row or the bar; the
+  user never has to end the stream on every channel to try again.
+- The time live and the bitrate move once a second, with the samples,
+  and only while the Production tab is shown.
 
 ## Verification
 
@@ -198,5 +260,18 @@ encoder load, and NVENC session limits on consumer GPUs. Rejected.
   (healthy, throttled then reading again, refusing) while recording.
 - `crates/ui/src/views/production/`: the control's states, and a
   headless window where Go Live starts and ends the stream.
+- `crates/application/src/services/streaming/tests.rs`: a retried
+  destination goes live from a keyframe while the other never
+  reconnects, and the stop takes less than the drain time; refusals on
+  a retry; retries never pile up worker handles.
+  `crates/application/src/services/live/tests.rs`: a channel whose key
+  was added in Settings connects on Retry while the healthy channel and
+  a recording keep every frame.
+- `crates/ui/src/views/production/transport_tests.rs`: headless windows
+  over a fake `StreamStatusPort` driven through every state, reading the
+  drawn text from the accessibility tree; Retry on one channel and on
+  the bar; the Tab order; Go Live's reason with every channel off; the
+  bar's fit from 926 to 1440 px. `stream_status.rs`: the texts.
 - Not verified here: a real display and NVENC feeding a loopback
-  server, and any real platform.
+  server, any real platform, and the panel on screen (no window was
+  opened: tests run on GPUI's test platform).
