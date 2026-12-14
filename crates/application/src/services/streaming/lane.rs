@@ -34,6 +34,20 @@ pub(crate) struct LinkInfo {
     pub video_frames_sent: u64,
     pub audio_packets_sent: u64,
     pub reconnects: u64,
+    /// When the status last became [`LinkStatus::Live`].
+    pub live_since: Option<Instant>,
+}
+
+impl LinkInfo {
+    /// Show `status`, keeping when the destination went live.
+    pub(crate) fn set_status(&mut self, status: LinkStatus) {
+        if matches!(status, LinkStatus::Live { .. }) {
+            self.live_since.get_or_insert_with(Instant::now);
+        } else {
+            self.live_since = None;
+        }
+        self.status = status;
+    }
 }
 
 /// What the worker gets from [`Lane::next`].
@@ -76,6 +90,7 @@ impl Lane {
                 video_frames_sent: 0,
                 audio_packets_sent: 0,
                 reconnects: 0,
+                live_since: None,
             }),
         }
     }
@@ -205,18 +220,25 @@ impl Lane {
             ..OutputCounters::default()
         };
         queued.apply(&mut counters);
-        let status = match info.status {
-            LinkStatus::Live { bitrate_kbps, .. } => LinkStatus::Live {
-                bitrate_kbps,
-                dropped_frames: counters.dropped_frames(),
-                congested,
-            },
-            other => other,
+        let (status, live_for) = match info.status {
+            LinkStatus::Live { bitrate_kbps, .. } => (
+                LinkStatus::Live {
+                    bitrate_kbps,
+                    dropped_frames: counters.dropped_frames(),
+                    congested,
+                },
+                Some(
+                    info.live_since
+                        .map_or(Duration::ZERO, |since| since.elapsed()),
+                ),
+            ),
+            other => (other, None),
         };
         DestinationStatus {
             destination: self.destination,
             status,
             counters,
+            live_for,
         }
     }
 }
@@ -311,7 +333,7 @@ mod tests {
                 (first, second)
             })
         };
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(50));
         assert_eq!(lane.push(key(0)), Pushed::Queued);
         std::thread::sleep(Duration::from_millis(20));
         assert!(lane.close(false), "the lane was live");
@@ -368,11 +390,11 @@ mod tests {
     fn the_status_reads_the_queue_counters_now() {
         let lane = lane();
         lane.update(|info| {
-            info.status = LinkStatus::Live {
+            info.set_status(LinkStatus::Live {
                 bitrate_kbps: 1_200,
                 dropped_frames: 0,
                 congested: false,
-            };
+            });
             info.bytes_sent = 77;
             info.video_frames_sent = 3;
             info.reconnects = 1;
@@ -393,6 +415,35 @@ mod tests {
         assert_eq!(status.counters.video_frames_sent, 3);
         assert_eq!(status.counters.reconnects, 1);
         assert_eq!(status.counters.queued_bytes, 50);
+        assert!(status.live_for.is_some());
+    }
+
+    #[test]
+    fn the_time_live_counts_from_going_live_and_ends_with_it() {
+        let lane = lane();
+        assert_eq!(lane.status().live_for, None);
+        let live = |kbps| LinkStatus::Live {
+            bitrate_kbps: kbps,
+            dropped_frames: 0,
+            congested: false,
+        };
+        lane.update(|info| info.set_status(live(0)));
+        std::thread::sleep(Duration::from_millis(20));
+        // A bitrate update keeps the time the destination went live.
+        lane.update(|info| info.set_status(live(900)));
+        let first = lane.status().live_for.expect("live");
+        assert!(first >= Duration::from_millis(50), "{first:?}");
+        lane.update(|info| {
+            info.set_status(LinkStatus::Reconnecting {
+                attempt: 1,
+                next_delay: Duration::from_secs(1),
+                reason: StreamFailure::ConnectionLost,
+            });
+        });
+        assert_eq!(lane.status().live_for, None);
+        lane.update(|info| info.set_status(live(0)));
+        let again = lane.status().live_for.expect("live again");
+        assert!(again < first, "{again:?} counts from the reconnection");
     }
 
     #[test]

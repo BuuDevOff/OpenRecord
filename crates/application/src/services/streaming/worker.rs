@@ -230,7 +230,7 @@ impl Run {
             }
             _ => info!(destination, ?status, "stream destination"),
         }
-        self.worker.lane.update(|info| info.status = status);
+        self.worker.lane.update(|info| info.set_status(status));
         self.worker.hub.broadcast(self.worker.lane.status());
     }
 
