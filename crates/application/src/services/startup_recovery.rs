@@ -4,7 +4,10 @@
 //! [`RecoveryService`], keeps the recordings that need attention, repairs
 //! the one the user picks and keeps the passing validation of its copy,
 //! and removes an original only when the user confirmed it after that
-//! repair. A whole recording the user keeps as it is is checked in place,
+//! repair. A copy an earlier session made (the app restarted before the
+//! original was removed) is checked first, and used when it holds all of
+//! the complete part, so a second copy is not written. A whole recording
+//! the user keeps as it is is checked in place,
 //! then only its journal is removed. It never removes anything on its
 //! own.
 //!
@@ -273,12 +276,16 @@ impl StartupRecovery for StartupRecoveryService {
             state.busy = true;
             session
         };
-        let (_canceller, cancel) = cancellation_pair();
-        let result = self
-            .recovery
-            .repair(&[&session], RepairExtent::AllComplete, &cancel)
-            .pop();
-        let (step, validation) = repaired(&session, result);
+        let (step, validation) = if let Some((copy, validation)) = self.earlier_copy(&session) {
+            (RecoveryStep::Repaired(copy), Some(validation))
+        } else {
+            let (_canceller, cancel) = cancellation_pair();
+            let result = self
+                .recovery
+                .repair(&[&session], RepairExtent::AllComplete, &cancel)
+                .pop();
+            repaired(&session, result)
+        };
         let mut state = self.lock();
         state.busy = false;
         if let Ok(entry) = state.entry_mut(key) {
@@ -387,6 +394,45 @@ impl StartupRecovery for StartupRecoveryService {
 }
 
 impl StartupRecoveryService {
+    /// The first copy an earlier session made of `session` that passes its
+    /// check and holds all of the complete part, with that validation.
+    /// Newest first: a later copy was made after the earlier ones.
+    fn earlier_copy(&self, session: &SessionScan) -> Option<(RepairedCopy, Validation)> {
+        let (_canceller, cancel) = cancellation_pair();
+        for output in session.outputs.iter().rev() {
+            match self.recovery.validate(session, output, &cancel) {
+                Ok(validation) if validation.passed && validation.complete => {
+                    let Some(held) = validation.found.clone() else {
+                        continue;
+                    };
+                    let earlier = RepairOutput {
+                        media: session.media.clone(),
+                        output: output.clone(),
+                        content: held,
+                        extent: RepairExtent::AllComplete,
+                        removed_leftovers: Vec::new(),
+                    };
+                    let copy = copy_of(session, &earlier, &validation);
+                    info!(
+                        partial = copy.is_partial(),
+                        "an earlier copy passed its check; no new copy was written"
+                    );
+                    return Some((copy, validation));
+                }
+                Ok(validation) => info!(
+                    passed = validation.passed,
+                    "an earlier copy does not hold all of the complete part; writing a new one"
+                ),
+                Err(error) => warn!(
+                    error = error_kind(&error),
+                    io = ?io_kind(&error),
+                    "an earlier copy could not be checked; writing a new one"
+                ),
+            }
+        }
+        None
+    }
+
     /// Check the whole recording of `session` in place, then remove its
     /// journal only. The step it ends on.
     fn keep(&self, session: &SessionScan) -> RecoveryStep {

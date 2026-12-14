@@ -916,3 +916,55 @@ fn a_whole_recording_being_written_is_not_kept() {
     assert_eq!(port.calls(), ["scan []"]);
     assert_eq!(item(&service, "whole.mp4").step, RecoveryStep::Found);
 }
+
+/// The folder after a restart: `cut.mp4` with copies an earlier session
+/// made, oldest first.
+fn folder_with_copies() -> RecoveryScan {
+    let mut cut = session("cut.mp4", SessionStatus::Recoverable);
+    cut.outputs = vec![path("cut.recovered.mp4"), path("cut.recovered-2.mp4")];
+    scan_of(vec![cut])
+}
+
+#[test]
+fn an_earlier_copy_that_passes_its_check_is_used_instead_of_a_new_one() {
+    let (service, port) = service(Port::answering(folder_with_copies()));
+    service.scan().unwrap();
+    let cut = item(&service, "cut.mp4").key;
+    service.repair(cut).unwrap();
+    // The newest copy is checked, and no new copy is written.
+    assert_eq!(port.calls(), ["scan []", "validate cut.recovered-2.mp4"]);
+    let answer = confirmed(&item(&service, "cut.mp4"));
+    assert_eq!(answer.copy, "cut.recovered-2.mp4");
+    assert!(answer.partial, "an interrupted recording's copy is partial");
+    // Its check is what a removal needs.
+    service.remove_original(&answer).unwrap();
+    assert_eq!(
+        item(&service, "cut.mp4").step,
+        RecoveryStep::Removed {
+            copy: "cut.recovered-2.mp4".into()
+        }
+    );
+}
+
+#[test]
+fn earlier_copies_holding_less_or_failing_their_check_lead_to_a_new_one() {
+    for check in [Check::PassPartOnly, Check::Fail] {
+        let (service, port) = service(Port {
+            check,
+            ..Port::answering(folder_with_copies())
+        });
+        service.scan().unwrap();
+        service.repair(item(&service, "cut.mp4").key).unwrap();
+        assert_eq!(
+            port.calls(),
+            [
+                "scan []",
+                "validate cut.recovered-2.mp4",
+                "validate cut.recovered.mp4",
+                "repair cut.mp4",
+                "validate cut.recovered.mp4",
+            ],
+            "{check:?}"
+        );
+    }
+}
