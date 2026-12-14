@@ -395,6 +395,91 @@ fn one_video_and_two_audio_tracks_in_one_fragment() {
     assert_damaged(&off, 1, Defect::DataLayout, 0);
 }
 
+/// An `edts` box with one edit: version 0 with a 32-bit media time, or
+/// version 1 with a 64-bit one.
+fn edts(version: u8, media_time: i64) -> Vec<u8> {
+    let entry = if version == 0 {
+        [
+            words(&[0]),
+            i32::try_from(media_time).unwrap().to_be_bytes().to_vec(),
+            words(&[0x0001_0000]),
+        ]
+        .concat()
+    } else {
+        [
+            0_u64.to_be_bytes().to_vec(),
+            media_time.to_be_bytes().to_vec(),
+            words(&[0x0001_0000]),
+        ]
+        .concat()
+    };
+    let elst = full(*b"elst", version, 0, &[words(&[1]), entry].concat());
+    bx(*b"edts", &elst)
+}
+
+/// `trak` with `extra` boxes after `tkhd`, where writers put `edts`.
+fn trak_with_edit(spec: &Spec, extra: &[u8]) -> Vec<u8> {
+    let trak = trak(spec);
+    let tkhd_len = usize::try_from(u32::from_be_bytes(trak[8..12].try_into().unwrap())).unwrap();
+    let body = [&trak[8..8 + tkhd_len], extra, &trak[8 + tkhd_len..]].concat();
+    bx(*b"trak", &body)
+}
+
+#[test]
+fn audio_durations_start_where_the_edit_list_starts_presentation() {
+    // The AAC track primes 1 024 samples, hidden by its edit list, and
+    // holds 4 packets: 3 072 samples are presented, as the writer counts.
+    let video = [(1, 100), (1, 50), (1, 60)];
+    let aac = [(1_024, 30), (1_024, 31), (1_024, 32), (1_024, 33)];
+    let file_with = |video_edit: &[u8], edit: &[u8]| {
+        let traks = [
+            trak_with_edit(&VIDEO, video_edit),
+            trak_with_edit(&AAC, edit),
+        ];
+        let trexes = [trex(&VIDEO), trex(&AAC)];
+        let init = [ftyp(), moov(&traks, Some(&trexes))].concat();
+        let build = |offsets: [i32; 2]| {
+            moof(
+                1,
+                &[
+                    Traf::new(1, 0, vec![Trun::samples(&video, Some(offsets[0]))]),
+                    Traf::new(3, 0, vec![Trun::samples(&aac, Some(offsets[1]))]),
+                ],
+            )
+        };
+        let start = i32::try_from(build([0; 2]).len() + 8).unwrap();
+        [init, build([start, start + 210]), mdat(210 + 126)].concat()
+    };
+    let file = |edit: &[u8]| file_with(&[], edit);
+    let durations = |edit: &[u8]| {
+        let walk = walked(&file(edit));
+        assert_eq!(walk.stop, Stop::EndOfFile);
+        let content = walk.content(walk.last());
+        (content.tracks[1].duration, content.duration)
+    };
+    let tenth = Duration::from_millis(100);
+    let presented = Duration::from_millis(64);
+    let whole = Duration::from_nanos(85_333_333);
+    for version in [0, 1] {
+        assert_eq!(durations(&edts(version, 1_024)), (presented, tenth));
+        // An empty edit (a delay) or a negative time hides nothing.
+        assert_eq!(durations(&edts(version, -1)), (whole, tenth));
+    }
+    assert_eq!(durations(&[]), (whole, tenth));
+    // A damaged edit list is ignored, not a damaged header.
+    assert_eq!(durations(&bx(*b"edts", &[0; 3])), (whole, tenth));
+    // A video edit list does not change the video's duration.
+    let walk = walked(&file_with(&edts(0, 1), &edts(0, 1_024)));
+    let starts: Vec<u64> = walk
+        .init
+        .tracks
+        .iter()
+        .map(|track| track.presentation_start)
+        .collect();
+    assert_eq!(starts, [0, 1_024]);
+    assert_eq!(walk.content(walk.last()).tracks[0].duration, tenth);
+}
+
 #[test]
 fn legacy_base_offsets_chain_track_fragments() {
     // Neither base-data-offset-present nor default-base-is-moof: the first

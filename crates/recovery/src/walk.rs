@@ -83,6 +83,11 @@ pub(crate) struct Track {
     pub timescale: u32,
     pub default_duration: u32,
     pub default_size: u32,
+    /// Media time, in the track's timescale, where an audio track's
+    /// presentation starts: the encoder priming its edit list skips
+    /// (ADR-0022). The writer counts an audio track's duration from
+    /// there, and so does the walker; 0 for video and without an edit.
+    pub presentation_start: u64,
 }
 
 /// The init segment: `ftyp` and `moov`.
@@ -205,7 +210,10 @@ impl Walk {
                 kind: track.kind,
                 codec: fourcc_label(track.codec),
                 samples: totals.samples,
-                duration: ticks_to_duration(totals.end_ticks, track.timescale),
+                duration: ticks_to_duration(
+                    totals.end_ticks.saturating_sub(track.presentation_start),
+                    track.timescale,
+                ),
             })
             .collect();
         Content {
@@ -668,18 +676,63 @@ fn parse_trak(body: &[u8]) -> HeaderResult<Track> {
     };
     let stbl = child_body(child_body(mdia, *b"minf")?, *b"stbl")?;
     let codec = parse_stbl(stbl)?;
+    let kind = match &handler {
+        b"vide" => TrackKind::Video,
+        b"soun" => TrackKind::Audio,
+        _ => TrackKind::Other,
+    };
+    // Every child of `trak` is well formed: `child_body` checked them.
+    let presentation_start = if kind == TrackKind::Audio {
+        children(body)
+            .filter_map(Result::ok)
+            .find(|child| child.kind == *b"edts")
+            .map_or(0, |edts| edit_start(edts.body))
+    } else {
+        0
+    };
     Ok(Track {
         id,
-        kind: match &handler {
-            b"vide" => TrackKind::Video,
-            b"soun" => TrackKind::Audio,
-            _ => TrackKind::Other,
-        },
+        kind,
         codec,
         timescale,
         default_duration: 0,
         default_size: 0,
+        presentation_start,
     })
+}
+
+/// Where the first edit of an edit list (`edts` body) starts playing the
+/// media, in the track's timescale. 0 for an empty edit (a delay), a
+/// negative or unreadable one, or no `elst`: the duration is then counted
+/// from the start of the media.
+fn edit_start(edts: &[u8]) -> u64 {
+    let Some(elst) = children(edts)
+        .filter_map(Result::ok)
+        .find(|child| child.kind == *b"elst")
+    else {
+        return 0;
+    };
+    let mut fields = Fields::new(elst.body);
+    let media_time = (|| {
+        let (version, _) = fields.version_and_flags()?;
+        if fields.u32()? == 0 {
+            return None;
+        }
+        match version {
+            0 => {
+                fields.skip(4)?; // segment_duration
+                fields.i32().map(i64::from)
+            }
+            1 => {
+                fields.skip(8)?; // segment_duration
+                fields.u64().and_then(|time| i64::try_from(time).ok())
+            }
+            _ => None,
+        }
+    })();
+    media_time
+        .and_then(|time| u64::try_from(time).ok())
+        .unwrap_or(0)
 }
 
 fn parse_tkhd(body: &[u8]) -> Option<u32> {
