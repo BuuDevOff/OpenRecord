@@ -17,7 +17,9 @@
 //! refused before anything changes ([`AudioRoutingError::Effect`]).
 //!
 //! Undo and redo walk the draft's history (at most [`MAX_HISTORY`]
-//! steps). Removing a destination's mix (the destination was deleted)
+//! steps). The strip edits of one gesture, such as a fader drag or a held
+//! key ([`EditGesture`]), make one undo step together
+//! ([`AudioRoutingService::set_strip`]). Removing a destination's mix (the destination was deleted)
 //! applies to both documents at once and clears the history, so an undo
 //! cannot bring back the mix of a destination that no longer exists.
 //!
@@ -30,7 +32,7 @@ use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_EFFECT_CHAINS,
 use openrecord_domain::audio_routing::{
     default_document, validate, AudioRoutingState, CommandError, DestinationMix, Effect,
     EffectChain, EffectError, EffectSlot, NodeRef, PresetId, RoutingCommand, RoutingDocument,
-    RoutingIssue, RoutingPreset, ValidatedRouting,
+    RoutingIssue, RoutingPreset, Strip, ValidatedRouting,
 };
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
@@ -43,6 +45,13 @@ use crate::services::audio_plan::{build_plan, destination_tap};
 
 /// Undo steps kept.
 pub const MAX_HISTORY: usize = 100;
+
+/// One gesture of the user, such as a fader drag or a key held down: the
+/// strip edits made under it make one undo step
+/// ([`AudioRoutingService::set_strip`]). The caller numbers its gestures;
+/// a new number starts a new step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct EditGesture(pub u64);
 
 /// What an edit led to.
 #[derive(Debug, Clone, PartialEq)]
@@ -102,6 +111,9 @@ struct Inner {
     issues: Vec<RoutingIssue>,
     undo: Vec<RoutingCommand>,
     redo: Vec<RoutingCommand>,
+    /// The gesture whose step is on top of the undo history, and the node
+    /// it edits; any other change ends it.
+    gesture: Option<(EditGesture, NodeRef)>,
     engine: Option<Arc<dyn AudioEnginePort>>,
 }
 
@@ -144,6 +156,7 @@ impl AudioRoutingService {
                 issues: Vec::new(),
                 undo: Vec::new(),
                 redo: Vec::new(),
+                gesture: None,
                 engine: None,
             }),
         })
@@ -225,6 +238,34 @@ impl AudioRoutingService {
         inner.draft = draft;
         push_bounded(&mut inner.undo, inverse);
         inner.redo.clear();
+        inner.gesture = None;
+        self.commit(&mut inner)
+    }
+
+    /// Set the fader, mute and solo of `node`. Edits under the same
+    /// `gesture` on the same node, one after the other, make one undo step
+    /// that goes back to the strip before the gesture; `None`, another
+    /// gesture, another node or any other change in between starts a new
+    /// step.
+    pub fn set_strip(
+        &self,
+        node: NodeRef,
+        strip: Strip,
+        gesture: Option<EditGesture>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        let mut inner = self.lock();
+        let mut draft = inner.draft.clone();
+        let command = RoutingCommand::SetStrip { node, strip };
+        let inverse = command.apply(&mut draft)?;
+        inner.draft = draft;
+        let continues = gesture.is_some()
+            && inner.gesture == gesture.map(|g| (g, node))
+            && !inner.undo.is_empty();
+        if !continues {
+            push_bounded(&mut inner.undo, inverse);
+        }
+        inner.redo.clear();
+        inner.gesture = gesture.map(|g| (g, node));
         self.commit(&mut inner)
     }
 
@@ -232,6 +273,7 @@ impl AudioRoutingService {
     pub fn undo(&self) -> Result<EditOutcome, AudioRoutingError> {
         let mut inner = self.lock();
         let step = inner.undo.pop().ok_or(AudioRoutingError::NothingToUndo)?;
+        inner.gesture = None;
         let mut draft = inner.draft.clone();
         let redo = step.apply(&mut draft)?;
         inner.draft = draft;
@@ -243,6 +285,7 @@ impl AudioRoutingService {
     pub fn redo(&self) -> Result<EditOutcome, AudioRoutingError> {
         let mut inner = self.lock();
         let step = inner.redo.pop().ok_or(AudioRoutingError::NothingToRedo)?;
+        inner.gesture = None;
         let mut draft = inner.draft.clone();
         let undo = step.apply(&mut draft)?;
         inner.draft = draft;
@@ -258,6 +301,7 @@ impl AudioRoutingService {
         inner.issues.clear();
         inner.undo.clear();
         inner.redo.clear();
+        inner.gesture = None;
     }
 
     /// Validate the draft; if it is valid and differs from the applied
@@ -345,6 +389,7 @@ impl AudioRoutingService {
         inner.draft = draft;
         inner.undo.clear();
         inner.redo.clear();
+        inner.gesture = None;
         inner.issues = validate(&inner.draft).err().unwrap_or_default();
         info!(
             removed = removed.max(removed_from_draft),
@@ -1100,5 +1145,109 @@ pub(crate) mod tests {
             Err(AudioRoutingError::InvalidPreset(_))
         ));
         assert_eq!(service.presets().len(), 1);
+    }
+
+    fn gain_of(service: &AudioRoutingService, node: NodeRef) -> f32 {
+        service.document().strip(node).unwrap().gain
+    }
+
+    #[test]
+    fn the_strip_edits_of_one_gesture_are_one_undo_step() {
+        let rig = rig();
+        let service = &rig.service;
+        let document = service.document();
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let track = NodeRef::Track(document.tracks[0].id);
+        let drag = Some(EditGesture(1));
+        for gain in [0.9, 0.8, 0.7] {
+            let strip = Strip {
+                gain,
+                ..Strip::default()
+            };
+            assert_eq!(
+                service.set_strip(master, strip, drag).unwrap(),
+                EditOutcome::Applied
+            );
+        }
+        // Every edit was stored and sent as it came.
+        assert_eq!(rig.repository.saves(), 3);
+        assert_eq!(rig.engine.count(), 4);
+        assert!((gain_of(service, master) - 0.7).abs() < f32::EPSILON);
+        // One undo goes back to before the drag; one redo to its end.
+        service.undo().unwrap();
+        assert!((gain_of(service, master) - 1.0).abs() < f32::EPSILON);
+        assert!(!service.can_undo());
+        service.redo().unwrap();
+        assert!((gain_of(service, master) - 0.7).abs() < f32::EPSILON);
+        assert!(!service.can_redo());
+
+        // The same gesture after an undo, on another node, or with no
+        // gesture starts a new step.
+        service.undo().unwrap();
+        let half = Strip {
+            gain: 0.5,
+            ..Strip::default()
+        };
+        service.set_strip(master, half, drag).unwrap();
+        service.set_strip(track, half, drag).unwrap();
+        service.set_strip(track, Strip::default(), None).unwrap();
+        service
+            .set_strip(
+                track,
+                Strip {
+                    muted: true,
+                    ..Strip::default()
+                },
+                None,
+            )
+            .unwrap();
+        let mut steps = 0;
+        while service.can_undo() {
+            service.undo().unwrap();
+            steps += 1;
+        }
+        assert_eq!(steps, 4);
+        assert_eq!(service.document(), document);
+    }
+
+    #[test]
+    fn a_gesture_ends_at_any_other_edit() {
+        let rig = rig();
+        let service = &rig.service;
+        let master = NodeRef::Bus(service.document().master().unwrap().id);
+        let gesture = Some(EditGesture(7));
+        let quiet = |gain| Strip {
+            gain,
+            ..Strip::default()
+        };
+        service.set_strip(master, quiet(0.5), gesture).unwrap();
+        service
+            .edit_with(|draft| {
+                Some(draft.add_bus_command("Music", BusKind::Submix, ChannelLayout::Stereo))
+            })
+            .unwrap();
+        // Same gesture and node, but the bus was added in between.
+        service.set_strip(master, quiet(0.25), gesture).unwrap();
+        service.undo().unwrap();
+        assert!((gain_of(service, master) - 0.5).abs() < f32::EPSILON);
+        assert_eq!(service.document().buses.len(), 2);
+        service.undo().unwrap();
+        assert_eq!(service.document().buses.len(), 1);
+        service.undo().unwrap();
+        assert!((gain_of(service, master) - 1.0).abs() < f32::EPSILON);
+        assert!(!service.can_undo());
+    }
+
+    #[test]
+    fn a_strip_edit_of_a_node_that_does_not_exist_changes_nothing() {
+        let rig = rig();
+        let service = &rig.service;
+        let missing = NodeRef::Bus(BusId::from_raw(999));
+        assert!(matches!(
+            service.set_strip(missing, Strip::default(), Some(EditGesture(1))),
+            Err(AudioRoutingError::Command(CommandError::UnknownNode(_)))
+        ));
+        assert!(!service.can_undo());
+        assert_eq!(rig.repository.saves(), 0);
     }
 }
