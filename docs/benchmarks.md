@@ -30,6 +30,48 @@ honest.
 - OBS Studio version: TBD (pinned when benchmarks start).
 - Open Record version: pinned per release tag.
 
+### Comparing an encoder run with OBS
+
+The usual OBS encoder comparisons tabulate, per encoder, preset,
+rate control and bitrate: average CPU and GPU load, frames encoded,
+duplicated and skipped (with their share of the frames encoded), file
+size and a quality judgement. `gpu_recording_live` prints the same
+columns on its `OBS columns:` line, and every figure on its `BENCH`
+line:
+
+| OBS column | Open Record figure |
+|------------|--------------------|
+| Encoded | frames encoded (`fps_encoded` × seconds) |
+| Duplicated | canvas repeats (`repeats`): a slot with no new frame, filled with the last one |
+| Skipped | canvas slots with no frame encoded (`slots_skipped`) plus frames skipped while the encoder was busy (`busy`) |
+| CPU | this process (`process_cpu_pct`, % of one core) and the whole system (`system_cpu_pct`) |
+| GPU | `nvidia-smi dmon` for the whole GPU (`gpu_sm_mean`, `gpu_enc_mean`), not Open Record alone |
+| File size | `bytes` |
+
+A run is set by `OPENRECORD_BENCH_SIZE` (`1920x1080` by default),
+`OPENRECORD_BENCH_KBPS` (12000), `OPENRECORD_BENCH_RC` (`cbr` or `vbr`),
+`OPENRECORD_BENCH_SECONDS` and `OPENRECORD_BENCH_RUNS`. Two sources:
+
+- **Full-motion noise** (`gpu_nvenc_h264_motion`,
+  `gpu_nvenc_hevc_motion`): a new frame every slot from system memory,
+  the same load on every run. Any duplicate is a fault here. It is
+  Open Record's own regression measure: OBS cannot play this source,
+  and noise says nothing about quality.
+- **The screen** (`gpu_nvenc_h264_1080p60`, `gpu_nvenc_hevc_1080p60`):
+  for a comparison with OBS, the same clip plays full screen, looping,
+  on the same display for both applications, one at a time. OBS is set
+  to match: display capture, the same canvas and output size, 60 fps,
+  NVENC H.264 or HEVC, the same rate control and bitrate, a 2 s
+  keyframe interval, no B-frames, look-ahead and psycho-visual tuning
+  off, recording to fragmented MP4. Its duplicated and skipped frames
+  come from its log ("frames missed due to rendering lag", "skipped
+  frames due to encoding lag"), its CPU from the same process counters.
+  Quality is compared with VMAF and SSIM of each recording against the
+  clip, at the bitrate both used.
+
+None of these runs has been made yet; no figure from them appears
+in this document.
+
 ## Scenarios (all TBD until measured)
 
 | ID   | Scenario                                   | Resolution | FPS | Duration |

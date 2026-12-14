@@ -1,5 +1,7 @@
-//! Live 1080p60 recordings of the primary display through the whole
-//! pipeline, for `docs/benchmarks.md` (ADR-0017, ADR-0018).
+//! Live 60 fps recordings through the whole pipeline, for
+//! `docs/benchmarks.md` (ADR-0017, ADR-0018): of the primary display, or
+//! of a synthetic full-motion source (`common/motion_source.rs`) whose
+//! every frame differs, the same load on every machine and every run.
 //!
 //! - GPU path: Windows.Graphics.Capture textures, the Direct3D 11
 //!   compositor (NV12 on the GPU), NVENC H.264 or HEVC, fragmented MP4.
@@ -8,12 +10,23 @@
 //!   converter (I420), rav1e AV1, fragmented MP4.
 //!
 //! Each run records for 15 s (`OPENRECORD_BENCH_SECONDS`), as many times
-//! as `OPENRECORD_BENCH_RUNS` (1). It reports frames captured, presented,
+//! as `OPENRECORD_BENCH_RUNS` (1), a canvas of `OPENRECORD_BENCH_SIZE`
+//! (`1920x1080`; `2560x1440` and `3840x2160` for scenarios S-05 and S-06)
+//! at `OPENRECORD_BENCH_KBPS` (12000) under CBR, or VBR with
+//! `OPENRECORD_BENCH_RC=vbr` (the peak twice the average). It reports
+//! frames captured, presented,
 //! repeated and dropped, encode latency (from `feed` to the packet, see
 //! `common/timed_encoder.rs`), the CPU time of this test process, the
 //! system-wide CPU load and, from `nvidia-smi dmon`, the system-wide GPU
 //! and encoder load. It also reports the file size and achieved bitrate,
-//! and has Media Foundation decode the file.
+//! and has Media Foundation decode the file. One line gives the columns
+//! of the usual OBS encoder comparisons: frames encoded, duplicated (the
+//! canvas repeated a frame because none came) and skipped (canvas slots
+//! with no frame encoded, and frames skipped while the encoder was busy),
+//! each also as a share of the frames encoded. On a screen capture a
+//! duplicate is expected whenever the screen did not change; only the
+//! full-motion source, which sends a new frame every slot, makes a
+//! duplicate a fault.
 //!
 //! Needs an interactive Windows desktop session (and an NVIDIA GPU for the
 //! GPU runs). Run optimized, one test at a time, as the runs would
@@ -32,6 +45,8 @@
 #[allow(dead_code)]
 #[path = "common/media_foundation.rs"]
 mod media_foundation;
+#[path = "common/motion_source.rs"]
+mod motion_source;
 #[path = "common/timed_encoder.rs"]
 mod timed_encoder;
 
@@ -42,6 +57,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
+use motion_source::MotionSource;
 use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCapturePort};
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
 use openrecord_application::ports::encoding::{
@@ -69,9 +85,64 @@ use timed_encoder::TimedEncodingPort;
 use windows::Win32::Foundation::FILETIME;
 use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes, GetSystemTimes};
 
-const CANVAS: (u32, u32) = (1920, 1080);
 const RATE: FrameRate = FrameRate::FPS_60;
-const BITRATE_KBPS: u32 = 12_000;
+
+/// What a run records, from the environment (see the module docs).
+#[derive(Debug, Clone, Copy)]
+struct Settings {
+    size: (u32, u32),
+    bitrate_kbps: u32,
+    variable: bool,
+}
+
+impl Settings {
+    fn from_env() -> Self {
+        let size = std::env::var("OPENRECORD_BENCH_SIZE")
+            .ok()
+            .and_then(|text| {
+                let (width, height) = text.split_once('x')?;
+                Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+            })
+            .unwrap_or((1920, 1080));
+        assert!(
+            size.0 >= 2 && size.1 >= 2 && size.0 % 2 == 0 && size.1 % 2 == 0,
+            "OPENRECORD_BENCH_SIZE must be WIDTHxHEIGHT, both even: {size:?}"
+        );
+        Self {
+            size,
+            bitrate_kbps: u32::try_from(env_number("OPENRECORD_BENCH_KBPS", 12_000))
+                .expect("OPENRECORD_BENCH_KBPS fits 32 bits"),
+            variable: std::env::var("OPENRECORD_BENCH_RC")
+                .is_ok_and(|value| value.eq_ignore_ascii_case("vbr")),
+        }
+    }
+
+    fn rate_control(self) -> &'static str {
+        if self.variable {
+            "VBR"
+        } else {
+            "CBR"
+        }
+    }
+}
+
+/// What is recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Source {
+    /// The primary display, through Windows.Graphics.Capture.
+    Screen,
+    /// Noise that changes every frame, from system memory.
+    Motion,
+}
+
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Screen => "screen",
+            Self::Motion => "motion",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum VideoPath {
@@ -211,7 +282,8 @@ impl GpuSampler {
     }
 }
 
-fn encoder_config(path: VideoPath) -> (BackendId, VideoEncoderConfig) {
+fn encoder_config(path: VideoPath, settings: Settings) -> (BackendId, VideoEncoderConfig) {
+    let bitrate_kbps = settings.bitrate_kbps;
     let gop = GopConfig {
         keyframe_interval_frames: 120,
         max_b_frames: 0,
@@ -226,9 +298,16 @@ fn encoder_config(path: VideoPath) -> (BackendId, VideoEncoderConfig) {
                 VideoCodec::Hevc
             },
             PixelFormat::Nv12,
-            RateControlMode::ConstantBitrate {
-                bitrate_kbps: BITRATE_KBPS,
-                buffer_ms: 1_000,
+            if settings.variable {
+                RateControlMode::VariableBitrate {
+                    average_kbps: bitrate_kbps,
+                    max_kbps: bitrate_kbps * 2,
+                }
+            } else {
+                RateControlMode::ConstantBitrate {
+                    bitrate_kbps,
+                    buffer_ms: 1_000,
+                }
             },
             QualityPreset::Balanced,
         ),
@@ -238,8 +317,8 @@ fn encoder_config(path: VideoPath) -> (BackendId, VideoEncoderConfig) {
             VideoCodec::Av1,
             PixelFormat::I420,
             RateControlMode::VariableBitrate {
-                average_kbps: BITRATE_KBPS,
-                max_kbps: BITRATE_KBPS * 2,
+                average_kbps: bitrate_kbps,
+                max_kbps: bitrate_kbps * 2,
             },
             QualityPreset::UltraFast,
         ),
@@ -249,8 +328,8 @@ fn encoder_config(path: VideoPath) -> (BackendId, VideoEncoderConfig) {
         VideoEncoderConfig {
             codec,
             input_pixel_format: input,
-            width: CANVAS.0,
-            height: CANVAS.1,
+            width: settings.size.0,
+            height: settings.size.1,
             frame_rate: RATE,
             color_space: ColorSpace::BT709_SDR,
             rate_control,
@@ -261,10 +340,10 @@ fn encoder_config(path: VideoPath) -> (BackendId, VideoEncoderConfig) {
     )
 }
 
-fn canvas(path: VideoPath) -> CanvasFormat {
+fn canvas(path: VideoPath, settings: Settings) -> CanvasFormat {
     CanvasFormat {
-        width: CANVAS.0,
-        height: CANVAS.1,
+        width: settings.size.0,
+        height: settings.size.1,
         pixel_format: if path.gpu() {
             PixelFormat::Nv12
         } else {
@@ -276,32 +355,39 @@ fn canvas(path: VideoPath) -> CanvasFormat {
 
 // One measurement, read top to bottom: set up, record, check, report.
 #[allow(clippy::too_many_lines)]
-fn run(path: VideoPath, index: u64, seconds: u64) {
+fn run(path: VideoPath, from: Source, settings: Settings, index: u64, seconds: u64) {
     let clock = Arc::new(SystemMediaClock::new());
     let device = path.gpu().then(|| {
         D3d11Device::create(AdapterPreference::Vendor(NVIDIA_VENDOR_ID)).expect("an NVIDIA GPU")
     });
-    let capture = match &device {
-        Some(device) => WindowsCapturePort::with_gpu(clock.clone(), Arc::clone(device)),
-        None => WindowsCapturePort::new(clock.clone()),
+    let capture: Box<dyn VideoCapturePort> = match (from, &device) {
+        (Source::Motion, _) => Box::new(MotionSource::new(clock.clone(), settings.size, RATE)),
+        (Source::Screen, Some(device)) => Box::new(WindowsCapturePort::with_gpu(
+            clock.clone(),
+            Arc::clone(device),
+        )),
+        (Source::Screen, None) => Box::new(WindowsCapturePort::new(clock.clone())),
     };
+    let label = format!("{}-{}", path.name(), from.name());
     let encoding = TimedEncodingPort::new(match &device {
         Some(device) => Box::new(NvencBackend::new(Arc::clone(device))) as Box<dyn EncodingPort>,
         None => Box::new(Rav1eBackend),
     });
     let converter: Box<dyn FrameConverter> = match &device {
-        Some(device) => Box::new(D3d11Compositor::new(Arc::clone(device), canvas(path)).unwrap()),
-        None => Box::new(CpuConverter::new(canvas(path)).unwrap()),
+        Some(device) => {
+            Box::new(D3d11Compositor::new(Arc::clone(device), canvas(path, settings)).unwrap())
+        }
+        None => Box::new(CpuConverter::new(canvas(path, settings)).unwrap()),
     };
     let source = block_on(capture.enumerate())
         .expect("enumerate displays")
         .first()
         .expect("a display")
         .clone();
-    let (encoder_backend, encoder) = encoder_config(path);
+    let (encoder_backend, encoder) = encoder_config(path, settings);
     let plan = RecordingPlan {
         id: RecordingSessionId::from_raw(index + 1),
-        title: path.name().into(),
+        title: label.clone(),
         source: source.clone(),
         capture: VideoCaptureConfig {
             frame_rate: RATE,
@@ -317,7 +403,7 @@ fn run(path: VideoPath, index: u64, seconds: u64) {
         drain_timeout: Duration::from_secs(60),
     };
 
-    let file_name = format!("{}_{index}.mp4", path.name());
+    let file_name = format!("{label}_{index}.mp4");
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join(&file_name);
     let _ = std::fs::remove_file(&file);
     let _ = std::fs::remove_file(journal_path_for(&file));
@@ -343,7 +429,7 @@ fn run(path: VideoPath, index: u64, seconds: u64) {
     let recording = block_on(Recording::start(
         plan,
         clock,
-        &capture,
+        capture.as_ref(),
         &encoding,
         converter,
         &Muxer::default(),
@@ -371,7 +457,7 @@ fn run(path: VideoPath, index: u64, seconds: u64) {
     let decoded = media_foundation::decode(&file);
     let decode = match &decoded {
         Ok(decoded) => {
-            assert_eq!((decoded.width, decoded.height), CANVAS);
+            assert_eq!((decoded.width, decoded.height), settings.size);
             assert_eq!(decoded.pictures.len() as u64, summary.samples);
             format!(
                 "Media Foundation decoded all {} pictures",
@@ -397,16 +483,21 @@ fn run(path: VideoPath, index: u64, seconds: u64) {
         float(busy_after - busy_before) / float((total_after - total_before).max(1)) * 100.0;
     let file_seconds = summary.duration.as_secs_f64();
     let kbps = float(summary.bytes_written) * 8.0 / file_seconds / 1000.0;
+    let encoded = report.encode.frames_encoded;
+    let duplicated = pacing.repeats;
+    let skipped = pacing.slots_skipped + report.encode.frames_skipped_busy;
+    let share = |count: u64| float(count) / float(encoded.max(1)) * 100.0;
     println!(
-        "\n== {} run {} ==\nsource {} {:?}; canvas {}x{} at {} fps; {} s recorded \
-         ({:.2} s in the file), stop drained in {drain:?}",
-        path.name(),
+        "\n== {label} run {} ==\nsource {} {:?}; canvas {}x{} at {} fps, {} {} kb/s; {} s \
+         recorded ({:.2} s in the file), stop drained in {drain:?}",
         index + 1,
         source.id.as_str(),
         source.native_resolution,
-        CANVAS.0,
-        CANVAS.1,
+        settings.size.0,
+        settings.size.1,
         RATE.num,
+        settings.rate_control(),
+        settings.bitrate_kbps,
         seconds,
         file_seconds,
     );
@@ -452,19 +543,32 @@ fn run(path: VideoPath, index: u64, seconds: u64) {
         None => println!("nvidia-smi: no samples"),
     }
     println!(
-        "file: {} bytes, {} fragments, {} samples; {kbps:.0} kb/s against {BITRATE_KBPS} \
-         configured; {decode}",
-        summary.bytes_written, summary.fragments, summary.samples
+        "file: {} bytes, {} fragments, {} samples; {kbps:.0} kb/s against {} configured; \
+         {decode}",
+        summary.bytes_written, summary.fragments, summary.samples, settings.bitrate_kbps
     );
     println!(
-        "BENCH {} run={} fps_captured={:.1} fps_encoded={:.1} dropped={} superseded={} late={} \
-         busy={} latency_mean_ms={:.2} latency_p95_ms={:.2} process_cpu_pct={process_percent:.0} \
-         system_cpu_pct={system_percent:.1} gpu_sm_mean={} gpu_enc_mean={} kbps={kbps:.0}",
-        path.name(),
+        "OBS columns: {encoded} encoded, {duplicated} duplicated ({:.2} %), {skipped} skipped \
+         ({:.2} %), {:.1} MB",
+        share(duplicated),
+        share(skipped),
+        float(summary.bytes_written) / 1_000_000.0,
+    );
+    println!(
+        "BENCH {label} run={} size={}x{} rc={} kbps_target={} fps_captured={:.1} \
+         fps_encoded={:.1} dropped={} repeats={duplicated} slots_skipped={} superseded={} \
+         late={} busy={} latency_mean_ms={:.2} latency_p95_ms={:.2} \
+         process_cpu_pct={process_percent:.0} system_cpu_pct={system_percent:.1} gpu_sm_mean={} \
+         gpu_enc_mean={} kbps={kbps:.0} bytes={}",
         index + 1,
+        settings.size.0,
+        settings.size.1,
+        settings.rate_control(),
+        settings.bitrate_kbps,
         per_second(report.capture.frames_delivered),
         per_second(report.encode.frames_encoded),
         report.capture.frames_dropped,
+        pacing.slots_skipped,
         pacing.frames_superseded,
         pacing.frames_late,
         report.encode.frames_skipped_busy,
@@ -472,32 +576,48 @@ fn run(path: VideoPath, index: u64, seconds: u64) {
         latency.map_or(f64::NAN, |summary| summary.p95_ms),
         gpu.map_or("-".into(), |gpu| format!("{:.0}", gpu.0 .0)),
         gpu.map_or("-".into(), |gpu| format!("{:.0}", gpu.1 .0)),
+        summary.bytes_written,
     );
 }
 
-fn bench(path: VideoPath) {
-    assert!(WindowsCapturePort::is_supported(), "WGC not supported");
+fn bench(path: VideoPath, from: Source) {
+    if from == Source::Screen {
+        assert!(WindowsCapturePort::is_supported(), "WGC not supported");
+    }
+    let settings = Settings::from_env();
     let runs = env_number("OPENRECORD_BENCH_RUNS", 1);
     let seconds = env_number("OPENRECORD_BENCH_SECONDS", 15);
     for index in 0..runs {
-        run(path, index, seconds);
+        run(path, from, settings, index, seconds);
     }
 }
 
 #[test]
 #[ignore = "records the screen for 15 s; run by hand, see the module docs"]
 fn gpu_nvenc_h264_1080p60() {
-    bench(VideoPath::NvencH264);
+    bench(VideoPath::NvencH264, Source::Screen);
 }
 
 #[test]
 #[ignore = "records the screen for 15 s; run by hand, see the module docs"]
 fn gpu_nvenc_hevc_1080p60() {
-    bench(VideoPath::NvencHevc);
+    bench(VideoPath::NvencHevc, Source::Screen);
 }
 
 #[test]
 #[ignore = "records the screen for 15 s; run by hand, see the module docs"]
 fn cpu_rav1e_av1_1080p60() {
-    bench(VideoPath::Rav1e);
+    bench(VideoPath::Rav1e, Source::Screen);
+}
+
+#[test]
+#[ignore = "records full-motion noise for 15 s; run by hand, see the module docs"]
+fn gpu_nvenc_h264_motion() {
+    bench(VideoPath::NvencH264, Source::Motion);
+}
+
+#[test]
+#[ignore = "records full-motion noise for 15 s; run by hand, see the module docs"]
+fn gpu_nvenc_hevc_motion() {
+    bench(VideoPath::NvencHevc, Source::Motion);
 }
