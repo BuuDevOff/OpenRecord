@@ -61,7 +61,7 @@ did not write with its own message, deep in its constructor, and nothing
 above the muxer could ask the question before opening an encoder. Forces:
 
 - **Refuse before anything is written**, with a reason a user can act on
-  (which format to use instead).
+  (which format to use instead, when one takes the codec).
 - **Tell apart what a format forbids** (H.264 in WebM) **from what Open
   Record does not write yet** (Opus in MP4), and both from what this
   repository cannot encode yet (Opus, FLAC, PCM, VP8, VP9).
@@ -248,7 +248,8 @@ already names the containers and codecs:
   `const fn` table over every `Container` and every `VideoCodec` and
   `AudioCodec`. `Fit::Written`: the muxer writes it. `Fit::NotWritten`:
   Open Record does not write it there (whatever the format allows), with
-  the reason and what to use instead. `Fit::Incompatible`: the format
+  the reason and, when another container takes the codec, which one to
+  use instead (none takes FLAC or PCM yet). `Fit::Incompatible`: the format
   does not hold it; only WebM's codec list is marked so.
 - `check_codecs(container, codecs)`, `check_combination(container,
   video, audio)` and `check_tracks(container, &[TrackConfig])` return the
@@ -528,7 +529,7 @@ file below:
 
 Compatibility matrix (third part):
 
-- `cargo test -p openrecord-application --lib`: 342 passed. The matrix
+- `cargo test -p openrecord-application --lib`: 343 passed. The matrix
   tests check every cell against an expected row per codec, that only
   WebM cells are `Incompatible`, that every reason names its codec (22
   refused cells of 45), that fragmented and classic MP4 take the same
@@ -539,16 +540,23 @@ Compatibility matrix (third part):
   that `docs/formats.md` and this ADR hold the table the code renders.
   The recording service refuses H.264 in WebM with "H.264 in WebM: WebM
   holds AV1, VP8 or VP9 video, not H.264: write Matroska (.mkv) instead"
-  with neither the capture nor the muxer opened, records H.264 in MKV,
-  and checks every audio track (FLAC next to AAC in MKV refused, Opus in
-  MP4 refused, Opus with AV1 in WebM taken).
-- `cargo test -p openrecord-muxing --lib`: 86 passed. Through
+  with neither the encoder, the capture nor the muxer opened (asked with
+  converter and encoder storages that do not match either, so the
+  container check is the one that answers), records H.264 in MKV, and
+  checks every audio track (FLAC next to AAC in MKV refused, Opus in MP4
+  refused, Opus with AV1 in WebM taken). Through `start_with_audio`, FLAC
+  next to AAC in MKV is refused with the matrix's sentence before the
+  encoder, the capture or the muxer opens, and AAC next to Opus passes
+  the check.
+- `cargo test -p openrecord-muxing --lib`: 87 passed. Through
   `Muxer::open`, each of the 145 track sets (5 containers x 29 non-empty
   sets of one optional video and one optional audio track, with valid
   records) on a sink that can rewrite: 43 opened, 100 refused with
   `MuxError::Unsupported` holding exactly the matrix's sentence, 2 (audio
   alone in MP4 and MOV) refused by the writer's layout rule; the sink
-  held 0 bytes after every one.
+  held 0 bytes after every one. H.264 with AAC, Opus and FLAC tracks in
+  MKV is refused on the FLAC track with the matrix's sentence and 0
+  bytes; without FLAC it opens.
 - `tests/tests/matroska.rs` (8 passed) now prints the matrix's refusals:
   "unsupported: H.264 in WebM: WebM holds AV1, VP8 or VP9 video, not
   H.264: write Matroska (.mkv) instead", the same for HEVC, and "AAC in

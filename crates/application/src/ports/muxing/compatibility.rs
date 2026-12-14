@@ -134,7 +134,8 @@ pub enum Fit {
     /// The muxer writes the codec into the container.
     Written,
     /// Open Record does not write the codec into the container (yet); the
-    /// reason says why and what to use instead.
+    /// reason says why, and which container to use instead when another
+    /// one takes the codec (none takes FLAC or PCM yet).
     NotWritten(&'static str),
     /// The container format does not hold the codec; the reason says
     /// which codecs it holds.

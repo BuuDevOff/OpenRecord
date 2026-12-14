@@ -21,7 +21,9 @@ the reason, before a single byte is written (ADR-0070, proposed).
 
 - **yes**: Open Record writes this codec into this format.
 - **not written**: Open Record does not write it there, whether or not
-  the format could hold it. The message says what to use instead.
+  the format could hold it. The message says why, and which format to
+  use instead when another one takes the codec (none takes FLAC or PCM
+  yet).
 - **no (format)**: the format itself does not hold the codec. WebM holds
   AV1, VP8 and VP9 video and Opus or Vorbis audio only; use Matroska
   (`.mkv`) for H.264, HEVC or AAC.
