@@ -14,12 +14,16 @@
 //! platform. `cbr_spends_the_configured_bitrate_on_noise` checks that the
 //! rate control reaches the driver: on noise, CBR spends what it is given.
 //! `nvenc_video_and_aac_share_one_file` writes the clips next to an AAC
-//! track from Media Foundation's encoder in one fragmented MP4.
+//! track from Media Foundation's encoder in one fragmented MP4, and
+//! `nvenc_video_and_aac_in_classic_mp4_and_mov` in classic MP4 and MOV
+//! (ADR-0070), whose audio Media Foundation decodes too.
 
 #![cfg(windows)]
 
 #[path = "common/media_foundation.rs"]
 mod media_foundation;
+#[path = "common/media_foundation_audio.rs"]
+mod media_foundation_audio;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -796,6 +800,127 @@ fn nvenc_video_and_aac_share_one_file() {
                 bytes.len(),
                 summary.duration
             );
+        }
+    }
+}
+
+/// NVENC H.264 and HEVC, with and without B-frames, next to an AAC track
+/// in classic MP4 and MOV (ADR-0070): the sample tables read back, the
+/// edit lists start both tracks at the first picture, and Media
+/// Foundation decodes every picture where it was drawn and the tone of
+/// the audio track. The time of Media Foundation's first picture is
+/// printed, not checked: with B-frames it is the B-frame delay, as Media
+/// Foundation did not apply the video edit of these files (ADR-0070), so
+/// it shows the video that much later than the audio.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn nvenc_video_and_aac_in_classic_mp4_and_mov() {
+    let Some((device, backend)) = nvenc() else {
+        return;
+    };
+    let size = (640, 360);
+    let seconds = u32::try_from(FRAMES / i64::from(RATE.num)).unwrap();
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        for b_frames in [0, 2] {
+            let alone = output_dir().join(format!("{codec:?}-b{b_frames}-classic-alone.mp4"));
+            let (video, video_record) =
+                record(&device, &backend, codec, size, b_frames, FRAMES, &alone);
+            let (audio_track, audio) = aac_track(video[0].pts, seconds);
+            let priming = i64::from(audio_track.priming_samples);
+            let audio_count = audio.len();
+            let tracks = vec![
+                TrackConfig::Video(VideoTrackConfig {
+                    codec,
+                    width: size.0,
+                    height: size.1,
+                    frame_rate: RATE,
+                    timescale: RATE.num,
+                    codec_config: Some(video_record),
+                    color_space: ColorSpace::BT709_SDR,
+                }),
+                TrackConfig::Audio(audio_track),
+            ];
+            let mut packets: Vec<(usize, EncodedPacket)> = video
+                .iter()
+                .cloned()
+                .map(|packet| (0, packet))
+                .chain(audio.into_iter().map(|packet| (1, packet)))
+                .collect();
+            packets.sort_by_key(|(_, packet)| packet.dts.as_nanos().unwrap());
+            let delay = video[0].pts.ticks - video[0].dts.ticks;
+            for (container, extension, brand) in [
+                (Container::Mp4, "mp4", *b"isom"),
+                (Container::Mov, "mov", *b"qt  "),
+            ] {
+                let path =
+                    output_dir().join(format!("{codec:?}-b{b_frames}-aac-classic.{extension}"));
+                let file = std::fs::File::create(&path).unwrap();
+                let mut writer = Muxer::new(Duration::from_secs(2))
+                    .open(container, tracks.clone(), Box::new(file))
+                    .expect("classic writer");
+                for (track, packet) in &packets {
+                    writer.write_packet(*track, packet).expect("write packet");
+                }
+                let summary = writer.finish().expect("finish");
+                drop(writer);
+
+                let bytes = std::fs::read(&path).unwrap();
+                assert_eq!(summary.bytes_written, bytes.len() as u64);
+                let movie = fmp4::read(&bytes).expect("read back");
+                assert_eq!(movie.layout, [*b"ftyp", *b"mdat", *b"moov"]);
+                assert_eq!(movie.major_brand, brand);
+                let (picture, sound) = (&movie.tracks[0], &movie.tracks[1]);
+                assert_eq!(picture.samples.len(), usize::try_from(FRAMES).unwrap());
+                assert_eq!(sound.samples.len(), audio_count, "no audio packet dropped");
+                assert_eq!(picture.edit_media_time, (delay > 0).then_some(delay));
+                // The tone starts with the first picture, so the audio is
+                // stored from there: only its priming is left to hide (the
+                // fragmented file keeps the B-frame delay in its edit
+                // instead, as its audio starts at that media time).
+                assert_eq!(sound.edit_media_time, (priming > 0).then_some(priming));
+                let keyframes = picture.samples.iter().filter(|sample| sample.sync).count();
+                assert_eq!(
+                    keyframes,
+                    video.iter().filter(|packet| packet.is_keyframe).count()
+                );
+                let starts: Vec<i128> = [picture, sound]
+                    .iter()
+                    .map(|track| {
+                        let first = track
+                            .samples
+                            .iter()
+                            .map(|sample| {
+                                i64::try_from(sample.decode_time).unwrap()
+                                    + sample.composition_offset
+                            })
+                            .min()
+                            .unwrap();
+                        let at = first - track.edit_media_time.unwrap_or(0);
+                        i128::from(at) * 1_000_000_000 / i128::from(track.timescale)
+                    })
+                    .collect();
+                assert_eq!(starts, vec![0, 0], "both tracks start at 0 ns");
+
+                check_decoded(&path, codec, size, FRAMES);
+                let first = media_foundation::decode(&path).unwrap().pictures[0].time_100ns;
+                let sound_decoded = media_foundation_audio::decode_audio(&path)
+                    .unwrap_or_else(|error| panic!("{path:?}: audio: {error}"));
+                let frames = sound_decoded.frames();
+                let level = sound_decoded.tone_level(440.0, 12_000, 48_000);
+                assert_eq!(sound_decoded.sample_rate, AUDIO_RATE);
+                assert!(level > 0.2 && level < 0.3, "440 Hz level {level}");
+                println!(
+                    "{codec:?} B{b_frames} + AAC in {extension}: {} pictures, first at {first} \
+                     x 100 ns; {frames} audio frames decoded from {} x 100 ns, 440 Hz at \
+                     {level:.3}; video edit {:?}, audio edit {:?}; {} bytes, {:?}",
+                    picture.samples.len(),
+                    sound_decoded.first_time_100ns,
+                    picture.edits,
+                    sound.edits,
+                    bytes.len(),
+                    summary.duration
+                );
+            }
         }
     }
 }

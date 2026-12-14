@@ -1,10 +1,12 @@
-//! A small fragmented-MP4 reader for tests: the tracks of `moov` and the
-//! samples of every `moof`/`mdat` pair, so a test can check a file the
-//! muxer wrote without ffprobe.
+//! A small MP4 reader for tests: the tracks of `moov` and their samples,
+//! from the sample tables of a classic MP4 or MOV file (`stts`, `ctts`,
+//! `stss`, `stsc`, `stsz`, `stco` or `co64`) and from every `moof`/`mdat`
+//! pair of a fragmented one, so a test can check a file the muxer wrote
+//! without ffprobe.
 //!
 //! It reads what `openrecord-muxing` writes (ISO/IEC 14496-12 boxes,
-//! `tfhd` default-base-is-moof or explicit base offsets) and is not a
-//! general demuxer.
+//! `tfhd` default-base-is-moof or explicit base offsets, the QuickTime
+//! sound description of ADR-0070) and is not a general demuxer.
 
 use std::fmt::Write as _;
 
@@ -27,6 +29,21 @@ pub struct Track {
     pub language: String,
     /// `media_time` of the first `elst` entry, when there is an edit list.
     pub edit_media_time: Option<i64>,
+    /// Every `elst` entry: duration in the movie timescale, media time
+    /// (-1 for an empty edit).
+    pub edits: Vec<(u64, i64)>,
+    /// `tkhd` duration, in the movie timescale.
+    pub duration: u64,
+    /// `mdhd` duration, in the track timescale.
+    pub media_duration: u64,
+    /// `hdlr` component type: `mhlr` in QuickTime files, zero in MP4.
+    pub handler_component: [u8; 4],
+    /// Sound description version of an audio entry (1 in QuickTime files).
+    pub sound_version: u16,
+    /// The chunk offset box of a classic file: `stco` or `co64`.
+    pub chunk_offset_box: Option<[u8; 4]>,
+    /// Chunk offsets of a classic file.
+    pub chunk_offsets: Vec<u64>,
     /// Sample entry type: `av01`, `mp4a`.
     pub entry: [u8; 4],
     /// Audio channel count of the sample entry.
@@ -63,6 +80,14 @@ pub struct Movie {
     pub tracks: Vec<Track>,
     /// Number of `moof` boxes.
     pub fragments: usize,
+    /// `ftyp` major brand.
+    pub major_brand: [u8; 4],
+    /// `ftyp` compatible brands.
+    pub compatible_brands: Vec<[u8; 4]>,
+    /// Top-level box types, in file order.
+    pub layout: Vec<[u8; 4]>,
+    /// `mvhd` duration, in the movie timescale.
+    pub duration: u64,
 }
 
 impl Movie {
@@ -182,27 +207,46 @@ fn esds_config(esds: &[u8]) -> Result<Vec<u8>> {
         .ok_or_else(|| "truncated DecoderSpecificInfo".into())
 }
 
-fn read_trak(body: &[u8]) -> Result<Track> {
+fn read_trak(file: &[u8], body: &[u8]) -> Result<Track> {
     let mut found = Track::default();
     let tkhd = need(body, *b"tkhd")?;
     found.flags = be_u32(tkhd, 0)? & 0x00FF_FFFF;
     let (id_at, group_at) = if tkhd[0] == 1 { (20, 46) } else { (12, 34) };
     found.id = be_u32(tkhd, id_at)?;
     found.alternate_group = be_u16(tkhd, group_at)?;
+    found.duration = if tkhd[0] == 1 {
+        be_u64(tkhd, 28)?
+    } else {
+        u64::from(be_u32(tkhd, 20)?)
+    };
     if let Some(edts) = child(body, *b"edts")? {
         let elst = need(edts, *b"elst")?;
-        if be_u32(elst, 4)? > 0 {
-            found.edit_media_time = Some(if elst[0] == 1 {
-                i64::from_be_bytes(be_u64(elst, 16)?.to_be_bytes())
+        for index in 0..be_u32(elst, 4)? as usize {
+            found.edits.push(if elst[0] == 1 {
+                let at = 8 + index * 20;
+                (
+                    be_u64(elst, at)?,
+                    i64::from_be_bytes(be_u64(elst, at + 8)?.to_be_bytes()),
+                )
             } else {
-                i64::from(i32::from_be_bytes(be_u32(elst, 12)?.to_be_bytes()))
+                let at = 8 + index * 12;
+                (
+                    u64::from(be_u32(elst, at)?),
+                    i64::from(i32::from_be_bytes(be_u32(elst, at + 4)?.to_be_bytes())),
+                )
             });
         }
+        found.edit_media_time = found.edits.first().map(|(_, media_time)| *media_time);
     }
     let mdia = need(body, *b"mdia")?;
     let mdhd = need(mdia, *b"mdhd")?;
     let (scale_at, language_at) = if mdhd[0] == 1 { (20, 32) } else { (12, 20) };
     found.timescale = be_u32(mdhd, scale_at)?;
+    found.media_duration = if mdhd[0] == 1 {
+        be_u64(mdhd, 24)?
+    } else {
+        u64::from(be_u32(mdhd, 16)?)
+    };
     let packed = be_u16(mdhd, language_at)?;
     for shift in [10, 5, 0] {
         let letter = u8::try_from((packed >> shift) & 0x1F).unwrap_or(0) + 0x60;
@@ -213,26 +257,174 @@ fn read_trak(body: &[u8]) -> Result<Track> {
         .get(8..12)
         .and_then(|b| b.try_into().ok())
         .ok_or("truncated hdlr")?;
+    found.handler_component = hdlr
+        .get(4..8)
+        .and_then(|b| b.try_into().ok())
+        .ok_or("truncated hdlr")?;
     let name = hdlr.get(24..).unwrap_or_default();
-    let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
-    found.name = String::from_utf8_lossy(&name[..end]).into_owned();
-    let stsd = need(need(need(mdia, *b"minf")?, *b"stbl")?, *b"stsd")?;
+    let name = if &found.handler_component == b"mhlr" {
+        // QuickTime: a Pascal string.
+        let len = usize::from(*name.first().unwrap_or(&0));
+        name.get(1..=len).ok_or("truncated hdlr name")?
+    } else {
+        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        &name[..end]
+    };
+    found.name = String::from_utf8_lossy(name).into_owned();
+    let stbl = need(need(mdia, *b"minf")?, *b"stbl")?;
+    let stsd = need(stbl, *b"stsd")?;
     let (entry, _, entry_body) = *boxes(stsd.get(8..).ok_or("truncated stsd")?)?
         .first()
         .ok_or("empty stsd")?;
     found.entry = entry;
     match &entry {
         b"mp4a" => {
+            found.sound_version = be_u16(entry_body, 8)?;
             found.channels = be_u16(entry_body, 16)?;
             found.sample_rate = be_u32(entry_body, 24)? >> 16;
-            found.codec_config = esds_config(need(&entry_body[28..], *b"esds")?)?;
+            // Version 1 (QuickTime) adds four fields and keeps the esds
+            // in a wave box.
+            let esds = if found.sound_version == 1 {
+                need(need(&entry_body[44..], *b"wave")?, *b"esds")?
+            } else {
+                need(&entry_body[28..], *b"esds")?
+            };
+            found.codec_config = esds_config(esds)?;
         }
         b"av01" => {
             found.codec_config = need(&entry_body[78..], *b"av1C")?.to_vec();
         }
         _ => {}
     }
+    read_sample_tables(file, stbl, &mut found)?;
     Ok(found)
+}
+
+/// The entries of the table box `kind` of `stbl` (after version, flags
+/// and entry count), and their count.
+fn table(stbl: &[u8], kind: [u8; 4]) -> Result<Option<(&[u8], usize)>> {
+    child(stbl, kind)?
+        .map(|body| {
+            Ok((
+                body.get(8..).ok_or("truncated table")?,
+                be_u32(body, 4)? as usize,
+            ))
+        })
+        .transpose()
+}
+
+/// The samples of a classic file's sample tables. A fragmented file's
+/// tables are empty.
+#[allow(clippy::too_many_lines)]
+fn read_sample_tables(file: &[u8], stbl: &[u8], track: &mut Track) -> Result<()> {
+    let stsz = need(stbl, *b"stsz")?;
+    let constant = be_u32(stsz, 4)?;
+    let count = be_u32(stsz, 8)? as usize;
+    let sizes = (0..count)
+        .map(|index| {
+            if constant == 0 {
+                be_u32(stsz, 12 + index * 4)
+            } else {
+                Ok(constant)
+            }
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut durations = Vec::with_capacity(count);
+    let (stts, runs) = table(stbl, *b"stts")?.ok_or("no stts")?;
+    for run in 0..runs {
+        for _ in 0..be_u32(stts, run * 8)? {
+            durations.push(be_u32(stts, run * 8 + 4)?);
+        }
+    }
+    let mut offsets = Vec::new();
+    if let Some((ctts, runs)) = table(stbl, *b"ctts")? {
+        for run in 0..runs {
+            for _ in 0..be_u32(ctts, run * 8)? {
+                offsets.push(i64::from(i32::from_be_bytes(
+                    be_u32(ctts, run * 8 + 4)?.to_be_bytes(),
+                )));
+            }
+        }
+    }
+    let sync = table(stbl, *b"stss")?
+        .map(|(stss, count)| {
+            (0..count)
+                .map(|i| be_u32(stss, i * 4))
+                .collect::<Result<Vec<_>>>()
+        })
+        .transpose()?;
+    let (kind, chunks) = if let Some((co64, count)) = table(stbl, *b"co64")? {
+        (
+            *b"co64",
+            (0..count)
+                .map(|i| be_u64(co64, i * 8))
+                .collect::<Result<Vec<_>>>()?,
+        )
+    } else {
+        let (stco, count) = table(stbl, *b"stco")?.ok_or("no stco")?;
+        let offsets = (0..count)
+            .map(|i| be_u32(stco, i * 4).map(u64::from))
+            .collect::<Result<Vec<_>>>()?;
+        (*b"stco", offsets)
+    };
+    let (per_chunk_table, runs) = table(stbl, *b"stsc")?.ok_or("no stsc")?;
+    let runs = (0..runs)
+        .map(|i| {
+            Ok((
+                be_u32(per_chunk_table, i * 12)?,
+                be_u32(per_chunk_table, i * 12 + 4)?,
+            ))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    if count == 0 {
+        return Ok(());
+    }
+    if durations.len() != count {
+        return Err(format!(
+            "stts covers {} of {count} samples",
+            durations.len()
+        ));
+    }
+    let mut time = 0_u64;
+    for (chunk, &offset) in chunks.iter().enumerate() {
+        let number = u32::try_from(chunk + 1).map_err(|_| "chunk number")?;
+        let per_chunk = runs
+            .iter()
+            .rev()
+            .find(|(first, _)| *first <= number)
+            .ok_or("chunk without an stsc entry")?
+            .1;
+        let mut at = usize::try_from(offset).map_err(|_| "chunk offset")?;
+        for _ in 0..per_chunk {
+            let index = track.samples.len();
+            let size = *sizes
+                .get(index)
+                .ok_or("stsc names more samples than stsz")? as usize;
+            let data = file
+                .get(at..at + size)
+                .ok_or_else(|| format!("sample {index} runs past the file"))?
+                .to_vec();
+            let number = u32::try_from(index + 1).map_err(|_| "sample number")?;
+            track.samples.push(Sample {
+                decode_time: time,
+                duration: durations[index],
+                composition_offset: offsets.get(index).copied().unwrap_or(0),
+                sync: sync.as_ref().is_none_or(|sync| sync.contains(&number)),
+                data,
+            });
+            at += size;
+            time += u64::from(durations[index]);
+        }
+    }
+    if track.samples.len() != count {
+        return Err(format!(
+            "stsc covers {} of {count} samples",
+            track.samples.len()
+        ));
+    }
+    track.chunk_offset_box = Some(kind);
+    track.chunk_offsets = chunks;
+    Ok(())
 }
 
 #[allow(clippy::too_many_lines)]
@@ -352,17 +544,37 @@ fn read_traf(file: &[u8], moof_at: usize, traf: &[u8], movie: &mut Movie) -> Res
     Ok(())
 }
 
-/// Read every track and sample of a fragmented MP4 file.
+/// Read every track and sample of a fragmented or classic MP4 or MOV
+/// file.
 pub fn read(file: &[u8]) -> Result<Movie> {
     let mut movie = Movie::default();
     for (kind, at, body) in boxes(file)? {
+        movie.layout.push(kind);
         match &kind {
+            b"ftyp" => {
+                movie.major_brand = body
+                    .get(..4)
+                    .and_then(|b| b.try_into().ok())
+                    .ok_or("ftyp")?;
+                movie.compatible_brands = body
+                    .get(8..)
+                    .unwrap_or_default()
+                    .as_chunks::<4>()
+                    .0
+                    .to_vec();
+            }
             b"moov" => {
                 let mvhd = need(body, *b"mvhd")?;
-                movie.timescale = be_u32(mvhd, if mvhd[0] == 1 { 20 } else { 12 })?;
+                let long = mvhd[0] == 1;
+                movie.timescale = be_u32(mvhd, if long { 20 } else { 12 })?;
+                movie.duration = if long {
+                    be_u64(mvhd, 24)?
+                } else {
+                    u64::from(be_u32(mvhd, 16)?)
+                };
                 for (kind, _, trak) in boxes(body)? {
                     if &kind == b"trak" {
-                        movie.tracks.push(read_trak(trak)?);
+                        movie.tracks.push(read_trak(file, trak)?);
                     }
                 }
             }
