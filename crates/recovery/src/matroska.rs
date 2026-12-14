@@ -531,9 +531,10 @@ fn block_time(timestamp: u64, offset: i16, scale: u64) -> Option<i128> {
     (i128::from(timestamp) + i128::from(offset)).checked_mul(i128::from(scale))
 }
 
-/// Most cue points and unknown cluster sizes a walk collects: as many as
-/// the largest index holds at 16 bytes each, about a million, one a second
-/// for over 11 days. Each takes up to 24 bytes in memory.
+/// Most cue points and unknown cluster sizes a walk collects, together:
+/// as many as the largest index holds at 16 bytes each, about a million.
+/// A cluster adds at most one of each, so a recording that closes one a
+/// second fits for about 6 days. Each takes up to 24 bytes in memory.
 fn collect_limit(limits: &WalkLimits) -> usize {
     usize::try_from(limits.index / 16).unwrap_or(usize::MAX)
 }
@@ -814,11 +815,12 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
         let Some(timestamp) = pending.timestamp else {
             return Ok(ClusterEnd::Stop(self.damaged(Defect::MalformedHeader)));
         };
+        let cue = pending.first == Some((self.layout.lead_track, true));
+        let open = cluster.size.is_none() && cluster.size_len == 8;
         // What is collected grows with the clusters: past the limit, the
         // file is not one a recording writes, and this cluster is not kept.
-        if self.collect
-            && self.layout.cues.len() + self.layout.open_clusters.len() >= self.collect_limit
-        {
+        let collected = self.layout.cues.len() + self.layout.open_clusters.len();
+        if self.collect && collected + usize::from(cue) + usize::from(open) > self.collect_limit {
             return Ok(ClusterEnd::Stop(self.damaged(Defect::TooLarge)));
         }
         self.fragments += 1;
@@ -830,14 +832,14 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
             self.boundaries.push(boundary);
         }
         if self.collect {
-            if pending.first == Some((self.layout.lead_track, true)) {
+            if cue {
                 self.layout.cues.push(CuePoint {
                     time: timestamp,
                     cluster_at: cluster.start,
                     cluster_end: end,
                 });
             }
-            if cluster.size.is_none() && cluster.size_len == 8 {
+            if open {
                 self.layout.open_clusters.push(OpenCluster {
                     size_at: cluster.data_start() - 8,
                     end,

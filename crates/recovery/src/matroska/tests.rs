@@ -618,12 +618,11 @@ fn what_a_walk_collects_stops_at_its_limit() {
     let layout = whole.matroska().unwrap();
     let collected = (layout.cues.len() + layout.open_clusters.len()) as u64;
     assert!(collected >= 2, "{collected}");
-    // A limit one short of what the file needs.
-    let limits = WalkLimits {
-        index: 16 * (collected - 1),
-        ..WalkLimits::default()
-    };
-    let walk_at = |collect| {
+    let walk_at = |collect, entries: u64| {
+        let limits = WalkLimits {
+            index: 16 * entries,
+            ..WalkLimits::default()
+        };
         let options = WalkOptions {
             collect,
             ..WalkOptions::keep(Keep::At(&[]))
@@ -633,7 +632,10 @@ fn what_a_walk_collects_stops_at_its_limit() {
             WalkOutcome::Header(failure) => panic!("header: {failure:?}"),
         }
     };
-    let limited = walk_at(true);
+    // Exactly what the file needs: the same walk as without a limit.
+    assert_eq!(walk_at(true, collected).recovered(), whole.recovered());
+    // One short: the cluster that would pass it is not kept.
+    let limited = walk_at(true, collected - 1);
     assert!(
         matches!(
             limited.stop,
@@ -647,5 +649,5 @@ fn what_a_walk_collects_stops_at_its_limit() {
     );
     assert!(limited.recovered().fragments < whole.recovered().fragments);
     // Collecting nothing, the same limit reads the file to its end.
-    assert_eq!(walk_at(false).recovered(), whole.recovered());
+    assert_eq!(walk_at(false, collected - 1).recovered(), whole.recovered());
 }
