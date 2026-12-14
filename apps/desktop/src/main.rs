@@ -7,8 +7,12 @@
 //!   credential store (ADR-0014), the preferences file and the workspace
 //!   layout file (ADR-0041).
 //! - Wire the persistent audio routing and keep its destination mixes in
-//!   step with the destination list (ADR-0021). The audio engine itself
-//!   is not started yet.
+//!   step with the destination list (ADR-0021).
+//! - Start the real-time audio engine once, on a thread of its own, with
+//!   the saved routing, or the default one when it did not load: Desktop
+//!   Audio, loopback of the default render endpoint through WASAPI on
+//!   Windows; no microphone unless the routing has one. It is stopped
+//!   after the window closed and the last recording stopped (ADR-0074).
 //! - Wire the persistent scene collection and the import and export of
 //!   scene files (ADR-0026), and save the collection once more when the
 //!   window closes.
@@ -16,10 +20,10 @@
 //!   Windows, still images, and the Direct3D 11 preview renderer on
 //!   Windows or the CPU one (ADR-0028, ADR-0030).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
-//!   NVENC H.264 or the software AV1 encoder, into the folder chosen in
-//!   Settings or the user's Videos folder; elsewhere the control says
-//!   recording is not available yet. A recording still running when the
-//!   window closes is stopped.
+//!   NVENC H.264 or the software AV1 encoder, with the routed audio tracks
+//!   in AAC (ADR-0074), into the folder chosen in Settings or the user's
+//!   Videos folder; elsewhere the control says recording is not available
+//!   yet. A recording still running when the window closes is stopped.
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
@@ -34,8 +38,8 @@
 //!   (ADR-0023). It stays idle: no UI control starts a stream yet.
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
-//! The remaining adapter wiring (audio, the stream controls and status,
-//! plugins) lands in later ADRs.
+//! The remaining adapter wiring (the mixer views, the stream controls and
+//! status, plugins) lands in later ADRs.
 //! See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
@@ -47,6 +51,7 @@
 mod preview;
 mod recording;
 mod recovery;
+mod sound;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -96,16 +101,21 @@ fn main() {
     );
     // Adapters replace the remaining in-memory services as they are wired.
     let (services, persistent) = with_persistent_destinations(UiServices::in_memory());
-    let services = if persistent {
+    let (services, routing) = if persistent {
         with_audio_routing(services)
     } else {
-        services
-    }
-    .with_destination_service();
+        (services, None)
+    };
+    let services = services.with_destination_service();
     let services = with_persistent_preferences(services);
     let services = with_persistent_workspace(services);
     let services = with_persistent_scenes(services);
     let mut services = with_program_preview(services);
+    // One clock for the audio engine and the recordings: the engine's
+    // blocks and the captured frames share one timeline (ADR-0007,
+    // ADR-0022).
+    let media_clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let audio = Arc::new(start_audio(&media_clock, routing));
     // The one recordings folder: the Record control writes to it, the
     // Recording page of Settings shows and changes it, and the startup
     // recovery scan reads the folder its `current()` names at startup.
@@ -114,7 +124,10 @@ fn main() {
     // status, on a background thread.
     let outputs = Arc::new(recovery::OutputsInUse::default());
     let recorder = Arc::new(RecorderService::new(
-        recovery::track(recording::launcher(), &outputs),
+        recovery::track(
+            recording::launcher(Arc::clone(&media_clock), Arc::clone(&audio)),
+            &outputs,
+        ),
         Arc::clone(&recordings) as _,
     ));
     services.recorder = Arc::clone(&recorder) as _;
@@ -137,11 +150,85 @@ fn main() {
         .then(|| Arc::clone(&services.scenes.service));
     openrecord_ui::run(services);
     // Skipped when the operating system ends the process instead.
-    recording::stop_on_exit(recorder.as_ref(), EXIT_WAIT);
+    stop_media_on_exit(recorder.as_ref(), &audio, EXIT_WAIT);
     if let Some(scenes) = saved_scenes {
         flush_scenes_on_exit(&scenes);
     }
     info!("openrecord desktop exiting");
+}
+
+/// The audio routing kept in `path` (`audio-routing.json`, ADR-0021). An
+/// unreadable file is moved aside and the default routing used; a file
+/// this build cannot use (a newer version, a claim on it) leaves the
+/// routing unloaded, with a warning, and `None` is returned.
+fn open_audio_routing(path: &Path) -> Option<Arc<AudioRoutingService>> {
+    let opened = match JsonAudioRoutingRepository::open(path) {
+        Ok(opened) => opened,
+        Err(error) => {
+            warn!(%error, "the audio routing is not loaded for this session");
+            return None;
+        }
+    };
+    if let Some(aside) = &opened.set_aside {
+        warn!(
+            moved_to = %file_name(aside),
+            "the audio routing was unreadable and was moved aside; starting with the default routing"
+        );
+    }
+    info!("audio routing opened");
+    match AudioRoutingService::open(Arc::new(opened.repository), Arc::new(JsonAudioPresetCodec)) {
+        Ok(routing) => Some(Arc::new(routing)),
+        Err(error) => {
+            warn!(%error, "the audio routing is not loaded for this session");
+            None
+        }
+    }
+}
+
+/// Stop what records and plays after the window closed, in order: the
+/// recording still running, which reads the engine's taps until it
+/// stops, waiting up to `wait` for a start or stop in flight; then the
+/// audio engine and every device stream (ADR-0074). Returns whether a
+/// recording was stopped and whether an engine was running.
+fn stop_media_on_exit(
+    recorder: &dyn openrecord_application::ports::recorder::Recorder,
+    audio: &sound::AppAudio,
+    wait: Duration,
+) -> (bool, bool) {
+    let recording = recording::stop_on_exit(recorder, wait);
+    let engine = audio.stop();
+    (recording, engine)
+}
+
+/// Start the audio engine with `routing`, or the default routing when it
+/// did not load, stamped on `clock` (ADR-0074): WASAPI on Windows, with
+/// its mixer thread in MMCSS "Pro Audio".
+#[cfg(windows)]
+fn start_audio(
+    clock: &Arc<dyn MediaClock>,
+    routing: Option<Arc<AudioRoutingService>>,
+) -> sound::AppAudio {
+    use openrecord_audio_devices::wasapi::{MmcssThreads, WasapiBackend};
+    let realtime = Arc::new(MmcssThreads);
+    sound::AppAudio::start(
+        sound::EngineParts {
+            config: openrecord_audio::AudioEngineConfig::default(),
+            devices: Arc::new(WasapiBackend::new(Arc::clone(clock), realtime.clone())),
+            realtime,
+            clock: Arc::clone(clock),
+        },
+        routing,
+        sound::AudioEncoders::platform(),
+    )
+}
+
+/// No audio device backend outside Windows yet.
+#[cfg(not(windows))]
+fn start_audio(
+    _clock: &Arc<dyn MediaClock>,
+    _routing: Option<Arc<AudioRoutingService>>,
+) -> sound::AppAudio {
+    sound::AppAudio::unavailable(sound::NoSound::NoDevices, sound::AudioEncoders::platform())
 }
 
 /// The update check and installer (ADR-0036). A development build and
@@ -476,45 +563,28 @@ fn flush_scenes_on_exit(service: &SceneService) {
 /// the saved one: checked against a list kept in memory, every saved mix
 /// would look orphaned.
 ///
-/// The routing is not sent to an audio engine yet: no engine runs in the
-/// desktop application so far. When the file cannot be used, a warning is
-/// logged and the destination port is left as it was.
-fn with_audio_routing(services: UiServices) -> UiServices {
+/// Returns the routing too, which [`start_audio`] gives the engine. When
+/// the file cannot be used, a warning is logged, the destination port is
+/// left as it was and no routing is returned.
+fn with_audio_routing(services: UiServices) -> (UiServices, Option<Arc<AudioRoutingService>>) {
     let Some(dir) = openrecord_storage::config_dir() else {
-        return services;
+        return (services, None);
     };
-    let opened = match JsonAudioRoutingRepository::open(dir.join(AUDIO_ROUTING_FILE)) {
-        Ok(opened) => opened,
-        Err(error) => {
-            warn!(%error, "the audio routing is not loaded for this session");
-            return services;
-        }
+    let Some(routing) = open_audio_routing(&dir.join(AUDIO_ROUTING_FILE)) else {
+        return (services, None);
     };
-    if let Some(aside) = &opened.set_aside {
-        warn!(
-            moved_to = %file_name(aside),
-            "the audio routing was unreadable and was moved aside; starting with the default routing"
-        );
-    }
-    info!("audio routing opened");
-    let routing = match AudioRoutingService::open(
-        Arc::new(opened.repository),
-        Arc::new(JsonAudioPresetCodec),
-    ) {
-        Ok(routing) => Arc::new(routing),
-        Err(error) => {
-            warn!(%error, "the audio routing is not loaded for this session");
-            return services;
-        }
-    };
-    let destinations = RoutingAwareDestinations::new(Arc::clone(&services.destinations), routing);
+    let destinations =
+        RoutingAwareDestinations::new(Arc::clone(&services.destinations), Arc::clone(&routing));
     match destinations.reconcile() {
         Ok(0) => {}
         Ok(removed) => info!(removed, "dropped the audio mixes of deleted destinations"),
         Err(error) => warn!(%error, "could not drop the audio mixes of deleted destinations"),
     }
-    UiServices {
-        destinations: Arc::new(destinations),
-        ..services
-    }
+    (
+        UiServices {
+            destinations: Arc::new(destinations),
+            ..services
+        },
+        Some(routing),
+    )
 }

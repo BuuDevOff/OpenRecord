@@ -1,10 +1,11 @@
 //! What the Record control records with, and where the files go
-//! (ADR-0027).
+//! (ADR-0027, ADR-0074).
 //!
 //! - On Windows, [`launcher`] records the primary display: NVENC H.264 at
 //!   1920×1080 when an NVIDIA GPU offers it, rav1e AV1 at 640×360
-//!   otherwise, 30 fps, into a fragmented MP4 with its recovery journal
-//!   next to it.
+//!   otherwise, 30 fps, with the tracks the audio routing records in AAC
+//!   next to it, into a fragmented MP4 with its recovery journal next to
+//!   it. Without sound, the recording still starts and says why.
 //! - Elsewhere it reports that recording is not available on this system
 //!   yet.
 //!
@@ -13,6 +14,8 @@
 //! (the rule is the application's `RecordingsFolderService`). Nothing here
 //! logs a path: the folder holds the account name.
 
+#[cfg(windows)]
+mod launch;
 #[cfg(all(test, windows))]
 mod live;
 #[cfg(windows)]
@@ -30,6 +33,7 @@ use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
 use openrecord_application::ports::recorder::{Recorder, RecorderError, RecordingLauncher};
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_media_core::MediaClock;
 use openrecord_storage::FsFolderCheck;
 
 /// How often a stop at exit asks again while a start or stop is in flight.
@@ -92,17 +96,28 @@ fn folder_service(
     Arc::new(service)
 }
 
-/// The launcher of this system.
+/// The launcher of this system: the picture stamped on `clock`, with the
+/// audio of `sound`, whose engine runs on the same clock.
 #[cfg(windows)]
 #[must_use]
-pub fn launcher() -> Arc<dyn RecordingLauncher> {
-    Arc::new(windows::WindowsLauncher::new(windows::EncoderChoice::Auto))
+pub fn launcher(
+    clock: Arc<dyn MediaClock>,
+    sound: Arc<crate::sound::AppAudio>,
+) -> Arc<dyn RecordingLauncher> {
+    Arc::new(launch::AvLauncher::new(
+        windows::WgcVideo::new(windows::EncoderChoice::Auto),
+        Some(sound),
+        clock,
+    ))
 }
 
 /// The launcher of this system.
 #[cfg(not(windows))]
 #[must_use]
-pub fn launcher() -> Arc<dyn RecordingLauncher> {
+pub fn launcher(
+    _clock: Arc<dyn MediaClock>,
+    _sound: Arc<crate::sound::AppAudio>,
+) -> Arc<dyn RecordingLauncher> {
     Arc::new(Unavailable)
 }
 
@@ -336,7 +351,14 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn elsewhere_the_launcher_says_recording_is_not_available() {
-        let launcher = launcher();
+        use crate::sound::{AppAudio, AudioEncoders, NoSound};
+        let launcher = launcher(
+            Arc::new(openrecord_media_core::SystemMediaClock::new()),
+            Arc::new(AppAudio::unavailable(
+                NoSound::NoDevices,
+                AudioEncoders::platform(),
+            )),
+        );
         assert_eq!(launcher.setup(), Err(NOT_ON_THIS_SYSTEM.to_owned()));
         assert!(matches!(
             launcher.launch(std::path::Path::new("clip.mp4")),

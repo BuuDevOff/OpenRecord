@@ -1,0 +1,595 @@
+//! The application's audio engine and what recordings take from it
+//! (ADR-0074).
+//!
+//! - [`AppAudio::start`] starts the real-time engine (ADR-0019) once, on
+//!   a thread of its own, and gives it the saved routing: the
+//!   [`AudioRoutingService`] over `audio-routing.json` when it loaded,
+//!   the default routing otherwise. Both start with Desktop Audio only,
+//!   loopback of the default render endpoint; a microphone is opened only
+//!   when the user's routing has one (ADR-0019, ADR-0021).
+//! - [`AppAudio::recording_audio`] gives a recording the tracks the
+//!   routing records, read from the running engine's taps and encoded by
+//!   the shared encoder hub (ADR-0022), or why the recording has no
+//!   sound ([`NoSound`]): the recording then starts without audio.
+//! - [`AppAudio::stop`] stops the engine and every device stream, once,
+//!   at exit, after the last recording stopped.
+//!
+//! The engine stamps its blocks on the media clock it is given, which
+//! must be the clock of the recordings that read it.
+
+// Only the Windows launcher records sound so far; elsewhere every
+// recording is refused and the engine is not started.
+#![cfg_attr(not(windows), allow(dead_code))]
+
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use openrecord_application::ports::audio::{AudioDeviceBackend, RealtimeThreads};
+use openrecord_application::ports::audio_engine::AudioEnginePort;
+use openrecord_application::ports::encoding::{BackendId, EncodingPort};
+use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
+use openrecord_application::services::audio_plan::build_plan;
+use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
+use openrecord_audio::{AudioEngine, AudioEngineConfig};
+use openrecord_domain::audio_routing::{default_document, validate, ValidatedRouting};
+use openrecord_media_core::MediaClock;
+use tracing::{info, warn};
+
+/// Why a recording has no sound. Each sentence is shown on the status
+/// line while the recording runs, in place of the file name, so it stays
+/// within the line's 58 characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoSound {
+    /// This system has no audio device backend yet.
+    #[cfg_attr(windows, allow(dead_code))]
+    NoDevices,
+    /// The engine did not start.
+    EngineFailed,
+    /// The engine was still starting when the recording started.
+    Starting,
+    /// The engine has been stopped.
+    Stopped,
+    /// No audio encoder for the routing's codec on this computer.
+    NoEncoder,
+    /// The routing could not be turned into recorded tracks (a valid
+    /// routing records at least one), or the engine refused it.
+    Routing,
+    /// The tracks did not start with the recording; it was started again
+    /// without them.
+    TracksFailed,
+}
+
+impl NoSound {
+    /// Every reason, for tests.
+    #[cfg(test)]
+    pub const ALL: [Self; 7] = [
+        Self::NoDevices,
+        Self::EngineFailed,
+        Self::Starting,
+        Self::Stopped,
+        Self::NoEncoder,
+        Self::Routing,
+        Self::TracksFailed,
+    ];
+
+    /// The sentence for the user.
+    #[must_use]
+    pub const fn sentence(self) -> &'static str {
+        match self {
+            Self::NoDevices => "Recording without sound: no audio on this system.",
+            Self::EngineFailed => "Recording without sound: audio did not start.",
+            Self::Starting => "Recording without sound: audio is still starting.",
+            Self::Stopped => "Recording without sound: audio has stopped.",
+            Self::NoEncoder => "Recording without sound: no AAC encoder here.",
+            Self::Routing => "Recording without sound: the routing is not valid.",
+            Self::TracksFailed => "Recording without sound: the tracks failed.",
+        }
+    }
+
+    /// Short name, for logs.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::NoDevices => "no-devices",
+            Self::EngineFailed => "engine-failed",
+            Self::Starting => "engine-starting",
+            Self::Stopped => "engine-stopped",
+            Self::NoEncoder => "no-encoder",
+            Self::Routing => "routing",
+            Self::TracksFailed => "tracks-failed",
+        }
+    }
+}
+
+/// The audio encoders recordings use.
+#[derive(Clone)]
+pub struct AudioEncoders {
+    /// Opens the encoders.
+    pub port: Arc<dyn EncodingPort>,
+    /// The backend that encodes the routing's AAC tracks, `None` when
+    /// this computer has none.
+    pub aac: Option<BackendId>,
+}
+
+impl std::fmt::Debug for AudioEncoders {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioEncoders")
+            .field("aac", &self.aac)
+            .finish_non_exhaustive()
+    }
+}
+
+impl AudioEncoders {
+    /// Media Foundation AAC when Windows has it (ADR-0022).
+    #[must_use]
+    pub fn platform() -> Self {
+        use openrecord_audio_codecs::{AudioCodecRegistry, MF_AAC_BACKEND};
+        let aac = AudioCodecRegistry::mf_aac_descriptor().map(|_| BackendId::new(MF_AAC_BACKEND));
+        if aac.is_none() {
+            warn!("no AAC encoder: recordings have no sound");
+        }
+        Self {
+            port: Arc::new(AudioCodecRegistry::new()),
+            aac,
+        }
+    }
+}
+
+/// Where the engine is.
+enum Slot {
+    Starting,
+    Running(Arc<AudioEngine>),
+    Unavailable(NoSound),
+    Stopped,
+}
+
+struct Shared {
+    slot: Mutex<Slot>,
+    changed: Condvar,
+}
+
+impl Shared {
+    fn lock(&self) -> MutexGuard<'_, Slot> {
+        self.slot.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, slot: Slot) {
+        *self.lock() = slot;
+        self.changed.notify_all();
+    }
+}
+
+/// What the engine starts with.
+pub struct EngineParts {
+    /// Latency, taps and resampling (ADR-0019).
+    pub config: AudioEngineConfig,
+    /// The device backend: WASAPI on Windows, a fake one in tests.
+    pub devices: Arc<dyn AudioDeviceBackend>,
+    /// How the engine's mixer thread is raised to real-time priority.
+    pub realtime: Arc<dyn RealtimeThreads>,
+    /// The clock the engine stamps its blocks on: the recordings' clock.
+    pub clock: Arc<dyn MediaClock>,
+}
+
+/// The application's audio engine (ADR-0074).
+pub struct AppAudio {
+    shared: Arc<Shared>,
+    starter: Mutex<Option<JoinHandle<()>>>,
+    routing: Option<Arc<AudioRoutingService>>,
+    encoders: AudioEncoders,
+    hub: Arc<AudioEncodeHub>,
+    /// Engine blocks a recording's gate may hold per track; `None` keeps
+    /// the plan's default.
+    hold_blocks: Option<usize>,
+}
+
+impl std::fmt::Debug for AppAudio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AppAudio")
+            .field("encoders", &self.encoders)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The default routing, validated.
+fn default_routing() -> Option<ValidatedRouting> {
+    validate(&default_document()).ok()
+}
+
+impl AppAudio {
+    /// Start the engine of `parts` on a thread of its own and give it
+    /// `routing`, or the default routing when the saved one did not load.
+    /// Returns at once; [`Self::recording_audio`] waits for the start.
+    #[must_use]
+    pub fn start(
+        parts: EngineParts,
+        routing: Option<Arc<AudioRoutingService>>,
+        encoders: AudioEncoders,
+    ) -> Self {
+        let shared = Arc::new(Shared {
+            slot: Mutex::new(Slot::Starting),
+            changed: Condvar::new(),
+        });
+        let starter = {
+            let shared = Arc::clone(&shared);
+            let routing = routing.clone();
+            std::thread::Builder::new()
+                .name("openrecord-audio-start".into())
+                .spawn(move || {
+                    let slot = start_engine(parts, routing.as_deref());
+                    shared.set(slot);
+                })
+        };
+        let starter = match starter {
+            Ok(handle) => Some(handle),
+            Err(error) => {
+                warn!(%error, "the audio engine's start thread could not start");
+                shared.set(Slot::Unavailable(NoSound::EngineFailed));
+                None
+            }
+        };
+        Self {
+            shared,
+            starter: Mutex::new(starter),
+            routing,
+            hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
+            encoders,
+            hold_blocks: None,
+        }
+    }
+
+    /// No engine: every recording is made without sound, for `reason`.
+    #[cfg_attr(windows, allow(dead_code))]
+    #[must_use]
+    pub fn unavailable(reason: NoSound, encoders: AudioEncoders) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                slot: Mutex::new(Slot::Unavailable(reason)),
+                changed: Condvar::new(),
+            }),
+            starter: Mutex::new(None),
+            routing: None,
+            hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
+            encoders,
+            hold_blocks: None,
+        }
+    }
+
+    /// Let a recording's gate hold up to `blocks` engine blocks per track
+    /// while the video catches up, instead of the plan's default.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub fn with_hold_blocks(mut self, blocks: usize) -> Self {
+        self.hold_blocks = Some(blocks);
+        self
+    }
+
+    /// The running engine, waiting up to `wait` while it starts.
+    ///
+    /// # Errors
+    ///
+    /// Why there is none.
+    pub fn engine(&self, wait: Duration) -> Result<Arc<AudioEngine>, NoSound> {
+        let deadline = Instant::now() + wait;
+        let mut slot = self.shared.lock();
+        loop {
+            match &*slot {
+                Slot::Running(engine) => return Ok(Arc::clone(engine)),
+                Slot::Unavailable(reason) => return Err(*reason),
+                Slot::Stopped => return Err(NoSound::Stopped),
+                Slot::Starting => {}
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(NoSound::Starting);
+            }
+            slot = self
+                .shared
+                .changed
+                .wait_timeout(slot, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// The audio of a recording starting now: the tracks the applied
+    /// routing records, read from the running engine (waiting up to
+    /// `wait` while it starts) and encoded by the shared hub.
+    ///
+    /// # Errors
+    ///
+    /// Why the recording has no sound.
+    pub fn recording_audio(&self, wait: Duration) -> Result<RecordingAudio, NoSound> {
+        let engine = self.engine(wait)?;
+        let backend = self.encoders.aac.clone().ok_or(NoSound::NoEncoder)?;
+        let routing = match &self.routing {
+            Some(routing) => validate(&routing.document()).ok(),
+            None => default_routing(),
+        }
+        .ok_or(NoSound::Routing)?;
+        let mut plan =
+            AudioRecordingPlan::from_routing(&routing, backend).map_err(|_| NoSound::Routing)?;
+        if let Some(blocks) = self.hold_blocks {
+            plan.hold_blocks = blocks;
+        }
+        plan.validate().map_err(|_| NoSound::Routing)?;
+        Ok(RecordingAudio {
+            plan,
+            engine: engine as Arc<dyn AudioEnginePort>,
+            hub: Arc::clone(&self.hub),
+        })
+    }
+
+    /// Stop the engine and every device stream, after waiting for a start
+    /// in flight. Later recordings have no sound. Returns whether an
+    /// engine was running.
+    pub fn stop(&self) -> bool {
+        let starter = self
+            .starter
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(starter) = starter {
+            if starter.join().is_err() {
+                warn!("the audio engine's start thread panicked");
+            }
+        }
+        let previous = std::mem::replace(&mut *self.shared.lock(), Slot::Stopped);
+        self.shared.changed.notify_all();
+        match previous {
+            Slot::Running(engine) => {
+                engine.shutdown();
+                true
+            }
+            Slot::Starting | Slot::Unavailable(_) | Slot::Stopped => false,
+        }
+    }
+}
+
+/// Start the engine and give it the routing. Runs on the start thread.
+fn start_engine(parts: EngineParts, routing: Option<&AudioRoutingService>) -> Slot {
+    let EngineParts {
+        config,
+        devices,
+        realtime,
+        clock,
+    } = parts;
+    let engine = match AudioEngine::start(&config, devices, clock, realtime) {
+        Ok(engine) => Arc::new(engine),
+        Err(error) => {
+            warn!(%error, "the audio engine did not start: recordings have no sound");
+            return Slot::Unavailable(NoSound::EngineFailed);
+        }
+    };
+    let applied = match routing {
+        Some(routing) => routing
+            .attach_engine(Arc::clone(&engine) as Arc<dyn AudioEnginePort>)
+            .map_err(|error| error.to_string()),
+        None => match default_routing() {
+            Some(default) => engine
+                .apply(build_plan(&default))
+                .map_err(|error| error.to_string()),
+            None => Err("the default routing does not validate".to_owned()),
+        },
+    };
+    if let Err(error) = applied {
+        warn!(%error, "the audio engine refused the routing: recordings have no sound");
+        engine.shutdown();
+        return Slot::Unavailable(NoSound::Routing);
+    }
+    info!(
+        routing = if routing.is_some() {
+            "saved"
+        } else {
+            "default"
+        },
+        "the audio engine runs the routing"
+    );
+    Slot::Running(engine)
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::in_memory::InMemoryAudioRoutingRepository;
+    use openrecord_application::ports::audio::{AudioFlow, NoRealtimeThreads, StreamMode};
+    use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
+    use openrecord_audio_codecs::AudioCodecRegistry;
+    use openrecord_domain::audio_routing::{AudioRoutingState, InputKind, NodeRef, TapPoint};
+    use openrecord_media_core::SystemMediaClock;
+    use openrecord_storage::JsonAudioPresetCodec;
+
+    use super::*;
+
+    /// The status line's width (the production view's budget).
+    const STATUS_LINE: usize = 58;
+
+    /// Speakers (the default render endpoint) and a microphone (the
+    /// default capture endpoint), both fake: nothing real is opened.
+    fn devices() -> FakeDeviceBackend {
+        let backend = FakeDeviceBackend::new();
+        backend.add_endpoint(
+            "speakers",
+            "Speakers",
+            AudioFlow::Render,
+            default_format(48_000, 2),
+        );
+        backend.add_endpoint(
+            "microphone",
+            "Microphone",
+            AudioFlow::Capture,
+            default_format(48_000, 1),
+        );
+        backend
+    }
+
+    fn parts(backend: &FakeDeviceBackend, config: AudioEngineConfig) -> EngineParts {
+        EngineParts {
+            config,
+            devices: Arc::new(backend.clone()),
+            realtime: Arc::new(NoRealtimeThreads),
+            clock: Arc::new(SystemMediaClock::new()),
+        }
+    }
+
+    fn encoders(aac: Option<&str>) -> AudioEncoders {
+        AudioEncoders {
+            port: Arc::new(AudioCodecRegistry::new()),
+            aac: aac.map(BackendId::new),
+        }
+    }
+
+    fn routing(state: AudioRoutingState) -> Arc<AudioRoutingService> {
+        Arc::new(
+            AudioRoutingService::open(
+                Arc::new(InMemoryAudioRoutingRepository::with(state)),
+                Arc::new(JsonAudioPresetCodec),
+            )
+            .unwrap(),
+        )
+    }
+
+    /// Wait (up to 10 s) until `count` streams run.
+    fn wait_for_streams(backend: &FakeDeviceBackend, count: usize) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while backend.running_streams().len() < count {
+            assert!(Instant::now() < deadline, "{:?}", backend.streams());
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The endpoints and modes of every stream the backend opened.
+    fn opened(backend: &FakeDeviceBackend) -> Vec<(String, StreamMode)> {
+        backend
+            .streams()
+            .iter()
+            .map(|stream| (stream.endpoint().as_str().to_owned(), stream.mode()))
+            .collect()
+    }
+
+    #[test]
+    fn every_reason_for_no_sound_fits_the_status_line() {
+        for reason in NoSound::ALL {
+            let sentence = reason.sentence();
+            assert!(sentence.chars().count() <= STATUS_LINE, "{sentence}");
+            assert!(sentence.starts_with("Recording without sound: "));
+            assert!(sentence.ends_with('.'), "{sentence}");
+        }
+        let names: std::collections::BTreeSet<&str> =
+            NoSound::ALL.iter().map(|reason| reason.name()).collect();
+        assert_eq!(names.len(), NoSound::ALL.len(), "each log name is its own");
+    }
+
+    #[test]
+    fn the_default_routing_opens_desktop_audio_only_and_stops_at_exit() {
+        let backend = devices();
+        let audio = AppAudio::start(
+            parts(&backend, AudioEngineConfig::default()),
+            None,
+            encoders(None),
+        );
+        let engine = audio.engine(Duration::from_secs(10)).unwrap();
+        wait_for_streams(&backend, 1);
+        // Give the control thread time to open anything else it would.
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(
+            opened(&backend),
+            [("speakers".to_owned(), StreamMode::Loopback)],
+            "loopback of the default render endpoint, and no microphone"
+        );
+        assert_eq!(engine.metrics().sources.len(), 1);
+        drop(engine);
+        // No encoder for the routing's AAC: no sound, and says so.
+        assert_eq!(
+            audio.recording_audio(Duration::ZERO).err(),
+            Some(NoSound::NoEncoder)
+        );
+
+        assert!(audio.stop());
+        assert!(backend.running_streams().is_empty());
+        assert!(backend.streams().iter().all(FakeStream::is_stopped));
+        assert_eq!(
+            audio.recording_audio(Duration::ZERO).err(),
+            Some(NoSound::Stopped)
+        );
+        assert!(!audio.stop(), "stopped once");
+    }
+
+    #[test]
+    fn the_saved_routing_is_what_the_engine_runs_and_recordings_record() {
+        // The user added a microphone to Track 2 and records only
+        // Tracks 1 and 2.
+        let mut document = default_document();
+        let add = document.add_input_command("Microphone", InputKind::DefaultCapture);
+        add.apply(&mut document).unwrap();
+        let microphone = document.inputs.last().unwrap().id;
+        let connect = document.connect_command(
+            NodeRef::Input(microphone),
+            NodeRef::Track(document.tracks[1].id),
+            TapPoint::PostFader,
+        );
+        connect.apply(&mut document).unwrap();
+        document.routes.recording.truncate(2);
+        let backend = devices();
+        let audio = AppAudio::start(
+            parts(&backend, AudioEngineConfig::default()),
+            Some(routing(AudioRoutingState {
+                document,
+                presets: Vec::new(),
+            })),
+            encoders(Some("test.aac")),
+        )
+        .with_hold_blocks(123);
+        wait_for_streams(&backend, 2);
+        let mut streams = opened(&backend);
+        streams.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            streams,
+            [
+                ("microphone".to_owned(), StreamMode::Capture),
+                ("speakers".to_owned(), StreamMode::Loopback),
+            ]
+        );
+
+        let recording = audio.recording_audio(Duration::from_secs(10)).unwrap();
+        let plan = &recording.plan;
+        assert_eq!(plan.backend, BackendId::new("test.aac"));
+        assert_eq!(plan.hold_blocks, 123);
+        let names: Vec<&str> = plan
+            .tracks
+            .iter()
+            .map(|track| track.name.as_str())
+            .collect();
+        assert_eq!(names, ["Track 1", "Track 2"]);
+        assert!(plan.tracks[0].default);
+        assert!(!plan.tracks[1].default);
+        drop(recording);
+        assert!(audio.stop());
+        assert!(backend.running_streams().is_empty());
+    }
+
+    #[test]
+    fn an_engine_that_cannot_start_leaves_recordings_without_sound() {
+        let backend = devices();
+        // 5 ms is below the engine's lowest latency: it refuses to start.
+        let config = AudioEngineConfig {
+            latency: Duration::from_millis(5),
+            ..AudioEngineConfig::default()
+        };
+        let audio = AppAudio::start(parts(&backend, config), None, encoders(Some("test.aac")));
+        assert_eq!(
+            audio.recording_audio(Duration::from_secs(10)).err(),
+            Some(NoSound::EngineFailed)
+        );
+        assert!(backend.streams().is_empty());
+        assert!(!audio.stop());
+
+        let none = AppAudio::unavailable(NoSound::NoDevices, encoders(Some("test.aac")));
+        assert_eq!(
+            none.recording_audio(Duration::ZERO).err(),
+            Some(NoSound::NoDevices)
+        );
+        assert!(!none.stop());
+    }
+}

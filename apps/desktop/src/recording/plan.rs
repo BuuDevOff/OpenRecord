@@ -246,6 +246,10 @@ pub fn lost_frames(report: &RecordingReport) -> u64 {
 
 /// What the stopped recording `report` left in `path`, `on_disk` bytes
 /// long when the muxer could not say.
+///
+/// The muxer counts the samples of every track, audio packets included
+/// (ADR-0074); the video frames are at most what the encoder forwarded,
+/// all of them when the muxer finished.
 #[must_use]
 pub fn recorded_file(
     path: PathBuf,
@@ -257,11 +261,12 @@ pub fn recorded_file(
         MuxLoopExit::Cancelled(summary) => *summary,
         MuxLoopExit::Failed(_) => None,
     };
+    let written = summary.map_or(report.mux.packets_written, |summary| summary.samples);
     RecordedFile {
         path,
         recorded: report.recorded,
         bytes: summary.map_or(on_disk.unwrap_or(0), |summary| summary.bytes_written),
-        frames: summary.map_or(report.mux.packets_written, |summary| summary.samples),
+        frames: written.min(report.encode.packets_forwarded),
         dropped: lost_frames(report),
         complete: report.state == RecordingState::Stopped,
     }
@@ -587,6 +592,20 @@ mod tests {
         // encoder; the 17 superseded frames are not lost.
         assert_eq!(file.dropped, 10);
         assert!(file.complete);
+    }
+
+    #[test]
+    fn audio_packets_are_not_counted_as_frames() {
+        // 150 frames and 2 tracks of 235 AAC packets in the file.
+        let with_audio = MuxSummary {
+            samples: 150 + 2 * 235,
+            ..SUMMARY
+        };
+        let mut finished = report(RecordingState::Stopped, MuxLoopExit::Finished(with_audio));
+        finished.mux.packets_written = with_audio.samples;
+        let file = recorded_file(PathBuf::from("clip.mp4"), &finished, None);
+        assert_eq!(file.frames, 150);
+        assert_eq!(file.bytes, 123_456);
     }
 
     #[test]

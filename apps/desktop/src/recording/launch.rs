@@ -1,0 +1,336 @@
+//! What every launch does, whatever records the picture (ADR-0027,
+//! ADR-0074): create the file and its journal, take the recording's
+//! audio from the application's engine, open the video side and start
+//! the pipeline; without the audio when it cannot have any, saying why.
+//!
+//! The video side is a [`VideoSide`]: the Windows display capture with
+//! NVENC or rav1e in the app, a paced synthetic source in tests.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use futures::executor::block_on;
+use openrecord_application::ports::capture::VideoCapturePort;
+use openrecord_application::ports::compositor::FrameConverter;
+use openrecord_application::ports::encoding::EncodingPort;
+use openrecord_application::ports::recorder::{
+    LaunchError, LaunchedRecording, RecordedFile, RecordingLauncher,
+};
+use openrecord_application::services::recording::{
+    Recording, RecordingError, RecordingOutput, RecordingPlan, RecordingReport,
+};
+use openrecord_application::services::recording_audio::RecordingAudio;
+use openrecord_media_core::MediaClock;
+use openrecord_muxing::Muxer;
+use openrecord_recovery::{
+    create_journal_file, create_recording_file, journal_path_for, JournalHeader,
+};
+use tracing::{info, warn};
+
+use super::plan::{
+    create_failure, failed_stage, lost_frames, recorded_file, start_failure, STOP_FAILED,
+};
+use crate::sound::{AppAudio, NoSound};
+
+/// How long a launch waits for the audio engine still starting.
+const AUDIO_WAIT: Duration = Duration::from_secs(5);
+
+/// What one launch records the picture with.
+pub struct VideoParts {
+    /// The recording plan: source, capture, encoder and container.
+    pub plan: RecordingPlan,
+    /// Captures the plan's source.
+    pub capture: Box<dyn VideoCapturePort>,
+    /// Opens the plan's video encoder.
+    pub encoding: Box<dyn EncodingPort>,
+    /// Draws captured frames on the encoder's canvas.
+    pub converter: Box<dyn FrameConverter>,
+}
+
+/// The picture half of a launcher.
+pub trait VideoSide: Send + Sync {
+    /// What a recording will capture, or why nothing can be recorded.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing can be recorded, in one sentence for the user.
+    fn setup(&self) -> Result<String, String>;
+
+    /// Short name of the video path, for logs.
+    fn name(&self) -> &'static str;
+
+    /// Open the capture, the encoder and the canvas of recording
+    /// `session`, stamped on `clock`.
+    ///
+    /// # Errors
+    ///
+    /// A sentence for the user.
+    fn open(&self, clock: &Arc<dyn MediaClock>, session: u64) -> Result<VideoParts, LaunchError>;
+}
+
+/// Files a launch created, removed again unless the launch succeeds.
+#[derive(Debug, Default)]
+struct Created(Vec<PathBuf>);
+
+impl Created {
+    /// Keep the files: the recording owns them now.
+    fn keep(mut self) {
+        self.0.clear();
+    }
+}
+
+impl Drop for Created {
+    fn drop(&mut self) {
+        for path in &self.0 {
+            if let Err(error) = fs::remove_file(path) {
+                warn!(%error, "a file of a failed launch could not be removed");
+            }
+        }
+    }
+}
+
+/// Create the recording and its journal next to it. The recording file
+/// has a second handle, so its syncs run beside the writes (ADR-0051).
+fn create_output(
+    path: &Path,
+    session: u64,
+    created: &mut Created,
+) -> Result<RecordingOutput, LaunchError> {
+    let file = create_recording_file(path).map_err(|error| create_failure(&error))?;
+    created.0.push(path.to_owned());
+    let media = path
+        .file_name()
+        .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let header = JournalHeader {
+        session,
+        media,
+        container: "fmp4".into(),
+    };
+    // A journal left under this name makes the name taken, as the file.
+    let journal = create_journal_file(path, &header).map_err(|error| create_failure(&error))?;
+    created.0.push(journal_path_for(path));
+    Ok(RecordingOutput {
+        sink: Box::new(file),
+        journal: Some(Box::new(journal)),
+    })
+}
+
+/// Why one attempt did not start.
+enum Attempt {
+    /// Before the pipeline: the file, the canvas or the source.
+    Launch(LaunchError),
+    /// The pipeline refused to start.
+    Pipeline(RecordingError),
+}
+
+/// A launcher of the video side `V`, with sound from the application's
+/// audio engine.
+pub struct AvLauncher<V> {
+    video: V,
+    /// `None`: recordings never have sound and say nothing about it.
+    sound: Option<Arc<AppAudio>>,
+    clock: Arc<dyn MediaClock>,
+    /// Identifier of the last recording, for its plan and journal.
+    sessions: AtomicU64,
+}
+
+impl<V> std::fmt::Debug for AvLauncher<V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AvLauncher")
+            .field("sound", &self.sound.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<V: VideoSide> AvLauncher<V> {
+    /// Record with `video`, stamped on `clock`, and with the audio of
+    /// `sound`, whose engine must run on the same clock.
+    #[must_use]
+    pub fn new(video: V, sound: Option<Arc<AppAudio>>, clock: Arc<dyn MediaClock>) -> Self {
+        Self {
+            video,
+            sound,
+            clock,
+            sessions: AtomicU64::new(0),
+        }
+    }
+
+    /// Start recording `session` into `path` with `audio`.
+    fn attempt(
+        &self,
+        path: &Path,
+        session: u64,
+        audio: Option<RecordingAudio>,
+    ) -> Result<Recording, Attempt> {
+        let mut created = Created::default();
+        let output = create_output(path, session, &mut created).map_err(Attempt::Launch)?;
+        let parts = self
+            .video
+            .open(&self.clock, session)
+            .map_err(Attempt::Launch)?;
+        let recording = block_on(Recording::start_with_audio(
+            parts.plan,
+            audio,
+            Arc::clone(&self.clock),
+            parts.capture.as_ref(),
+            parts.encoding.as_ref(),
+            parts.converter,
+            &Muxer::default(),
+            output,
+        ))
+        .map_err(Attempt::Pipeline)?;
+        created.keep();
+        Ok(recording)
+    }
+}
+
+/// Log why a pipeline did not start. Encoder errors name the driver's
+/// status, which helps; the others may name a display or a device, so
+/// only the stage is logged.
+fn log_start_failure(error: &RecordingError, sound: bool) {
+    let stage = failed_stage(error);
+    if let RecordingError::Encoder(encoder) = error {
+        warn!(stage, sound, error = %encoder, "the recording could not start");
+    } else {
+        warn!(stage, sound, "the recording could not start");
+    }
+}
+
+impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
+    fn setup(&self) -> Result<String, String> {
+        self.video.setup()
+    }
+
+    fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        let session = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
+        let (audio, mut note) = match self
+            .sound
+            .as_ref()
+            .map(|sound| sound.recording_audio(AUDIO_WAIT))
+        {
+            None => (None, None),
+            Some(Ok(audio)) => (Some(audio), None),
+            Some(Err(reason)) => {
+                warn!(reason = reason.name(), "recording without sound");
+                (None, Some(reason))
+            }
+        };
+        let tracks = audio.as_ref().map_or(0, |audio| audio.plan.tracks.len());
+        let recording = match self.attempt(path, session, audio) {
+            Ok(recording) => recording,
+            Err(Attempt::Launch(error)) => return Err(error),
+            Err(Attempt::Pipeline(error)) if tracks == 0 => {
+                log_start_failure(&error, false);
+                return Err(LaunchError::Failed(start_failure(&error).into()));
+            }
+            // The picture matters more than the sound: once more without
+            // the tracks. A failure of the video fails again and is
+            // reported as such.
+            Err(Attempt::Pipeline(error)) => {
+                log_start_failure(&error, true);
+                note = Some(NoSound::TracksFailed);
+                match self.attempt(path, session, None) {
+                    Ok(recording) => recording,
+                    Err(Attempt::Launch(error)) => return Err(error),
+                    Err(Attempt::Pipeline(error)) => {
+                        log_start_failure(&error, false);
+                        return Err(LaunchError::Failed(start_failure(&error).into()));
+                    }
+                }
+            }
+        };
+        let tracks = if note.is_some() { 0 } else { tracks };
+        info!(
+            video = self.video.name(),
+            audio_tracks = tracks,
+            "recording started"
+        );
+        Ok(Box::new(LiveRecording {
+            path: path.to_owned(),
+            video: self.video.name(),
+            note,
+            recording,
+        }))
+    }
+}
+
+/// A recording an [`AvLauncher`] started.
+#[derive(Debug)]
+struct LiveRecording {
+    path: PathBuf,
+    video: &'static str,
+    /// Why it has no sound.
+    note: Option<NoSound>,
+    recording: Recording,
+}
+
+impl LaunchedRecording for LiveRecording {
+    fn recorded(&self) -> Duration {
+        self.recording.recorded().unwrap_or_default()
+    }
+
+    fn note(&self) -> Option<String> {
+        self.note.map(|reason| reason.sentence().to_owned())
+    }
+
+    fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+        let Self {
+            path,
+            video,
+            recording,
+            ..
+        } = *self;
+        let report = recording.stop().map_err(|error| {
+            warn!(%error, "the recording pipeline did not stop");
+            STOP_FAILED.to_owned()
+        })?;
+        log_counts(video, &report);
+        let on_disk = fs::metadata(&path).ok().map(|metadata| metadata.len());
+        Ok(recorded_file(path, &report, on_disk))
+    }
+}
+
+/// The pipeline's counters, for diagnosing a recording that lost frames
+/// or audio.
+fn log_counts(video: &'static str, report: &RecordingReport) {
+    let pacing = report.canvas.pacing;
+    let latency = report.encode.feed_to_packet;
+    let micros = |at: Option<Duration>| at.map_or(0, |at| at.as_micros());
+    info!(
+        path = video,
+        state = ?report.state,
+        recorded_ms = report.recorded.as_millis(),
+        captured = report.capture.frames_delivered,
+        dropped_at_capture = report.capture.frames_dropped,
+        presented = pacing.frames_presented,
+        repeated = pacing.repeats,
+        superseded = pacing.frames_superseded,
+        late = pacing.frames_late,
+        late_same_slot = pacing.frames_late_same_slot,
+        slots_skipped = pacing.slots_skipped,
+        encoded = report.encode.frames_encoded,
+        skipped_busy = report.encode.frames_skipped_busy,
+        over_budget = report.encode.frames_over_budget,
+        encode_p50_us = micros(latency.quantile(500)),
+        encode_p99_us = micros(latency.quantile(990)),
+        encode_max_us = micros(latency.max()),
+        lost = lost_frames(report),
+        "recording pipeline counts"
+    );
+    if let Some(audio) = &report.audio {
+        for (index, track) in audio.tracks.iter().enumerate() {
+            info!(
+                track = index + 1,
+                forwarded = track.gate.samples_forwarded,
+                packets = track.packets,
+                reached_end = track.gate.reached_end,
+                dropped_waiting = track.gate.blocks_dropped_waiting,
+                forwarded_early = track.gate.blocks_forwarded_early,
+                "recording audio track counts"
+            );
+        }
+    }
+}

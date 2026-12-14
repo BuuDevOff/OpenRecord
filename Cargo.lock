@@ -4060,6 +4060,8 @@ dependencies = [
  "futures",
  "openrecord-application",
  "openrecord-audio",
+ "openrecord-audio-codecs",
+ "openrecord-audio-devices",
  "openrecord-capture",
  "openrecord-compositor",
  "openrecord-domain",

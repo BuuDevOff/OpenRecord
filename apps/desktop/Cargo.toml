@@ -20,6 +20,10 @@ path = "src/main.rs"
 # declared so that adding wiring in later ADRs needs no manifest edit.
 openrecord-application.workspace = true
 openrecord-audio.workspace = true
+# The audio engine's devices (WASAPI loopback and capture) and the AAC
+# encoder of the recorded tracks (ADR-0074).
+openrecord-audio-codecs.workspace = true
+openrecord-audio-devices.workspace = true
 openrecord-capture.workspace = true
 openrecord-compositor.workspace = true
 openrecord-domain.workspace = true

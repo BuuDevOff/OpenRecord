@@ -172,6 +172,10 @@ impl LaunchedRecording for TrackedRun {
         self.run.recorded()
     }
 
+    fn note(&self) -> Option<String> {
+        self.run.note()
+    }
+
     fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
         let Self { run, in_use } = *self;
         // Closed (or given up) once `stop` returns.
@@ -263,9 +267,16 @@ mod tests {
 
     struct Run;
 
+    /// What a [`Run`] says about itself.
+    const NOTE: &str = "Recording without sound: audio did not start.";
+
     impl LaunchedRecording for Run {
         fn recorded(&self) -> Duration {
             Duration::from_secs(1)
+        }
+
+        fn note(&self) -> Option<String> {
+            Some(NOTE.into())
         }
 
         fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
@@ -350,6 +361,8 @@ mod tests {
             }
         );
         assert_eq!(run.recorded(), Duration::from_secs(1));
+        // Why it has no sound goes through to the status line.
+        assert_eq!(run.note().as_deref(), Some(NOTE));
         run.stop().unwrap();
         assert_eq!(
             outputs.in_progress(),
