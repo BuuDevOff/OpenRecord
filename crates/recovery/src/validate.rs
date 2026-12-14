@@ -566,11 +566,19 @@ fn validate_matroska_copy(
     let expected = original.content(boundary);
     validation.mismatches.extend(compare(&expected, &found));
     let plan = Plan::for_target(original, &expected);
-    if plan.is_none() {
+    match &plan {
         // No copy of that boundary can be made: nothing to compare with.
-        validation
+        None => validation
             .mismatches
-            .push(ValidationMismatch::NotABoundary { len: copy.len });
+            .push(ValidationMismatch::NotABoundary { len: copy.len }),
+        // Nothing may follow the Cues the plan writes.
+        Some(plan) if plan.len() != copy.len => {
+            validation.mismatches.push(ValidationMismatch::Length {
+                expected: plan.len(),
+                found: copy.len,
+            });
+        }
+        Some(_) => {}
     }
     validation.expected = Some(expected);
     validation.found = Some(found);
@@ -624,6 +632,8 @@ pub(crate) fn discard(
     let (_, _, outcome) = open_and_walk(&record.output, limits, (&[], &[], false), None)?;
     let whole = match &outcome {
         WalkOutcome::Walked(walk) if record.in_place => walk.stop == Stop::EndOfFile,
+        // A Matroska copy ends with its Cues.
+        WalkOutcome::Walked(walk) if walk.matroska().is_some() => walk.stop == Stop::EndOfFile,
         WalkOutcome::Walked(walk) => ends_with_a_fragment(walk),
         WalkOutcome::Header(_) => false,
     };

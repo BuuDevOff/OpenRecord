@@ -35,6 +35,9 @@ const DURATION_LEN: [usize; 2] = [11, 7];
 /// cluster. `None` when the walk holds no such content, or `layout` lacks
 /// the cue points of its clusters (the walk did not collect them).
 pub(crate) fn plan(walk: &Walk, layout: &Layout, target: &Content) -> Option<Plan> {
+    if !layout.collected {
+        return None;
+    }
     let boundary = walk
         .boundary_at(target.bytes)
         .filter(|boundary| boundary.fragments > 0)?;

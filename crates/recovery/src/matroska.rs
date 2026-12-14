@@ -115,6 +115,8 @@ pub(crate) struct Layout {
     pub cues: Vec<CuePoint>,
     /// Complete clusters of unknown 8-byte size, when collected.
     pub open_clusters: Vec<OpenCluster>,
+    /// The walk collected the cue points and unknown sizes.
+    pub collected: bool,
 }
 
 /// What the walker needs of a track entry besides [`Track`].
@@ -183,6 +185,7 @@ pub(crate) fn walk<R: Read + Seek>(
         segment_end,
         keep,
         collect,
+        collect_limit: collect_limit(limits),
         progress,
         timings: &timings,
         layout: &mut layout,
@@ -195,6 +198,7 @@ pub(crate) fn walk<R: Read + Seek>(
         has_index: false,
     };
     let stop = clusters.run(init_end)?;
+    clusters.layout.collected = collect;
     if clusters.boundaries.last().map(|boundary| boundary.end) != Some(clusters.end) {
         let last = clusters.boundary();
         clusters.boundaries.push(last);
@@ -239,7 +243,7 @@ fn read_ebml_header<R: Read + Seek>(
     let ebml = match read_element(source, 0, len)? {
         ElementRead::Element(element) if element.id == id::EBML => element,
         ElementRead::Element(_) | ElementRead::Invalid => {
-            return Ok(Err(HeaderFailure::NotIsoBmff))
+            return Ok(Err(HeaderFailure::NotIsoBmff));
         }
         ElementRead::Cut | ElementRead::Unwritten => return Ok(Err(HeaderFailure::Incomplete)),
     };
@@ -298,6 +302,7 @@ fn read_header_part<R: Read + Seek>(
         lead_track: 0,
         cues: Vec::new(),
         open_clusters: Vec::new(),
+        collected: false,
     };
     let limit = segment_end.map_or(len, |end| end.min(len));
     let mut found = HeaderFound {
@@ -518,6 +523,13 @@ fn codec_label(codec_id: &[u8]) -> [u8; 4] {
     }
 }
 
+/// Most cue points and unknown cluster sizes a walk collects: as many as
+/// the largest index holds at 16 bytes each, about a million, one a second
+/// for over 11 days. Each takes up to 24 bytes in memory.
+fn collect_limit(limits: &WalkLimits) -> usize {
+    usize::try_from(limits.index / 16).unwrap_or(usize::MAX)
+}
+
 /// What the walk of the clusters stands at.
 struct Clusters<'a, 'k, 'p, R> {
     source: &'a mut R,
@@ -525,6 +537,8 @@ struct Clusters<'a, 'k, 'p, R> {
     segment_end: Option<u64>,
     keep: Keep<'k>,
     collect: bool,
+    /// Most cue points and unknown cluster sizes the walk collects.
+    collect_limit: usize,
     progress: Option<&'p mut dyn FnMut(u64) -> bool>,
     timings: &'a [Timing],
     layout: &'a mut Layout,
@@ -749,13 +763,20 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
         };
         let offset = i16::from_be_bytes([high, low]);
         let scale = i128::from(self.layout.timestamp_scale);
-        let time = (i128::from(timestamp) + i128::from(offset)) * scale;
+        // Both the scale and the cluster's time are 8-byte values from
+        // the file: their product can pass even an i128.
+        let Some(time) = (i128::from(timestamp) + i128::from(offset)).checked_mul(scale) else {
+            return Ok(Err(Defect::MalformedHeader));
+        };
         let timing = self.timings[track];
         let duration = timing.default_duration.map_or_else(
             || pending.previous[track].map_or(0, |previous| time.saturating_sub(previous).max(0)),
             i128::from,
         );
-        let end = (time - i128::from(timing.codec_delay) + duration).max(0);
+        let end = time
+            .saturating_sub(i128::from(timing.codec_delay))
+            .saturating_add(duration)
+            .max(0);
         let totals = &mut pending.totals[track];
         totals.samples = totals.samples.saturating_add(1);
         totals.end_ticks = totals.end_ticks.max(u64::try_from(end).unwrap_or(u64::MAX));
@@ -797,6 +818,11 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
             self.boundaries.push(boundary);
         }
         if self.collect {
+            // What is collected grows with the clusters: past the limit,
+            // the file is not one a recording writes.
+            if self.layout.cues.len() + self.layout.open_clusters.len() >= self.collect_limit {
+                return Ok(ClusterEnd::Stop(self.damaged(Defect::TooLarge)));
+            }
             if pending.first == Some((self.layout.lead_track, true)) {
                 self.layout.cues.push(CuePoint {
                     time: timestamp,
