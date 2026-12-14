@@ -203,13 +203,16 @@ impl<R: Read + Seek> Walker<'_, '_, '_, R> {
         }
         let expected = self.state.next_sequence;
         self.state.next_sequence = sequence;
-        self.state.resuming = true;
+        // Every track resumes after the gap, in this fragment or, for a
+        // track it does not hold, in a later one.
+        let resuming =
+            std::mem::replace(&mut self.state.resuming, vec![true; self.init.tracks.len()]);
         let taken = self.fragment(&moof)?;
-        self.state.resuming = false;
         if let Ok(fragment) = taken {
             Ok(Some((start, fragment, sequence)))
         } else {
             self.state.next_sequence = expected;
+            self.state.resuming = resuming;
             Ok(None)
         }
     }

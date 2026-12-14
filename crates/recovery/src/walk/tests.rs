@@ -1332,3 +1332,104 @@ fn a_fragment_with_a_sequence_number_too_far_ahead_is_not_taken() {
     assert_eq!(walk.salvage, None);
     assert_eq!(walk.recovered().fragments, 1);
 }
+
+/// A writer-like fragment of a video track and, with `audio`, an Opus
+/// track: 3 video samples of 1 tick at 30 Hz from `index` times 100 ms,
+/// and 5 Opus samples of 960 ticks at 48 kHz from `audio` times 100 ms;
+/// 100 ms each. Numbered `sequence`.
+fn av_fragment(sequence: u32, index: u64, audio: Option<u64>) -> Vec<u8> {
+    const OPUS_SAMPLES: [(u32, u32); 5] = [(960, 4); 5];
+    let build = |offsets: [i32; 2]| {
+        let mut trafs = vec![Traf::new(
+            1,
+            index * 3,
+            vec![Trun::samples(&SAMPLES, Some(offsets[0]))],
+        )];
+        if let Some(audio) = audio {
+            trafs.push(Traf::new(
+                2,
+                audio * 4_800,
+                vec![Trun::samples(&OPUS_SAMPLES, Some(offsets[1]))],
+            ));
+        }
+        moof(sequence, &trafs)
+    };
+    let start = i32::try_from(build([0; 2]).len() + 8).unwrap();
+    let audio_bytes = if audio.is_some() { 20 } else { 0 };
+    [build([start, start + 22]), mdat(22 + audio_bytes)].concat()
+}
+
+#[test]
+fn fragments_of_several_tracks_after_a_damaged_one_are_kept() {
+    let head = init(&[VIDEO, OPUS]);
+    let fragments: Vec<Vec<u8>> = (0..4)
+        .map(|index| av_fragment(index + 1, u64::from(index), Some(u64::from(index))))
+        .collect();
+    let mut data = [head.clone(), fragments.concat()].concat();
+    // Fragment 2's box type broken.
+    let two = head.len() + fragments[0].len();
+    data[two + 4] ^= 0x20;
+    let walk = salvaged(&data);
+    assert_eq!(walk.stop, damaged(2, Defect::UnexpectedBox));
+    let salvage = walk.salvage.clone().unwrap();
+    assert_eq!(salvage.stop, Stop::EndOfFile);
+    let gap = &salvage.gaps[0];
+    assert_eq!((gap.first_fragment, gap.fragments), (2, 1));
+    assert_eq!(gap.duration, Duration::from_millis(100));
+    // Both tracks jump at the gap, and only there: no timeline note.
+    assert!(walk.notes.is_empty(), "{:?}", walk.notes);
+    let recovered = walk.recovered();
+    assert_eq!(recovered.fragments, 3);
+    assert_eq!(recovered.samples, 3 * 8);
+    let per_track: Vec<_> = recovered
+        .tracks
+        .iter()
+        .map(|track| (track.samples, track.duration))
+        .collect();
+    assert_eq!(
+        per_track,
+        [
+            (9, Duration::from_millis(400)),
+            (15, Duration::from_millis(400))
+        ]
+    );
+    assert_eq!(recovered.left_out, Duration::from_millis(100));
+    assert_eq!(recovered.held(), Duration::from_millis(300));
+
+    // The copy walks whole, renumbered, with both tracks.
+    let copy = spliced(&data, &walk);
+    assert_eq!(copy.len() as u64, recovered.bytes);
+    let copied = walked(&copy);
+    assert_eq!(copied.stop, Stop::EndOfFile);
+    let held = copied.content(copied.last());
+    assert_eq!((held.fragments, held.samples), (3, 24));
+    assert_eq!(held.tracks, recovered.tracks);
+}
+
+#[test]
+fn a_track_missing_from_the_fragment_after_a_gap_resumes_without_a_note() {
+    // The audio of fragment 3's time came late and went into fragment 4,
+    // as the writer does when a track has nothing ready: fragment 3 holds
+    // video only. Whole, the file's audio is continuous.
+    let head = init(&[VIDEO, OPUS]);
+    let fragments = [
+        av_fragment(1, 0, Some(0)),
+        av_fragment(2, 1, Some(1)),
+        av_fragment(3, 2, None),
+        av_fragment(4, 3, Some(2)),
+    ];
+    let whole = walked(&[head.clone(), fragments.concat()].concat());
+    assert_eq!(whole.stop, Stop::EndOfFile);
+    assert!(whole.notes.is_empty(), "{:?}", whole.notes);
+
+    // Fragment 2 damaged: the audio resumes in fragment 4, where the jump
+    // over fragment 2 is the gap's, not a timeline change of its own.
+    let mut data = [head.clone(), fragments.concat()].concat();
+    let two = head.len() + fragments[0].len();
+    data[two + 4] ^= 0x20;
+    let walk = salvaged(&data);
+    let salvage = walk.salvage.clone().unwrap();
+    assert_eq!(salvage.stop, Stop::EndOfFile);
+    assert_eq!(walk.recovered().fragments, 3);
+    assert!(walk.notes.is_empty(), "{:?}", walk.notes);
+}

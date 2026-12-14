@@ -554,9 +554,10 @@ struct State<'k> {
     next_sequence: u64,
     /// The timescale of each track.
     timescales: Vec<u32>,
-    /// The next fragment resumes after a gap: its jump is the gap's, not a
-    /// timeline note.
-    resuming: bool,
+    /// Per track: its next fragment resumes after a gap, so its jump is
+    /// the gap's, not a timeline note. A track the first fragment after a
+    /// gap does not hold resumes in a later one.
+    resuming: Vec<bool>,
     /// End of the last validated fragment, or of the init segment.
     end: u64,
     totals: Vec<TrackTotals>,
@@ -575,7 +576,7 @@ impl<'k> State<'k> {
             fragments: 0,
             next_sequence: 1,
             timescales: init.tracks.iter().map(|track| track.timescale).collect(),
-            resuming: false,
+            resuming: vec![false; init.tracks.len()],
             end: init.end,
             totals: vec![TrackTotals::default(); init.tracks.len()],
             seen: vec![false; init.tracks.len()],
@@ -621,7 +622,7 @@ impl<'k> State<'k> {
                         let ticks = time - track.end_ticks;
                         jump = jump.max(ticks_to_duration(ticks, self.timescales[traf.track]));
                     }
-                    if seen[traf.track] && time != track.end_ticks && !self.resuming {
+                    if seen[traf.track] && time != track.end_ticks && !self.resuming[traf.track] {
                         notes.push(TimelineNote {
                             track: traf.track,
                             fragment,
@@ -644,7 +645,9 @@ impl<'k> State<'k> {
         }
         self.fragments += 1;
         self.next_sequence = fragment + 1;
-        self.resuming = false;
+        for traf in trafs {
+            self.resuming[traf.track] = false;
+        }
         self.end = end;
         self.totals = totals;
         self.seen = seen;
