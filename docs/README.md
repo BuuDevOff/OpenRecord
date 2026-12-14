@@ -7,6 +7,8 @@ This directory contains all non-code project documentation.
 - [`benchmarks.md`](benchmarks.md) — benchmark methodology, scenarios
   and the rules for publishing numbers.
 - [`adr/`](adr/) — Architecture Decision Records.
+- [`formats.md`](formats.md) — which codecs Open Record writes into
+  which file format (MP4, MOV, MKV, WebM), and which format to choose.
 - [`architecture/threading.md`](architecture/threading.md) — pipeline
   threads, channels, backpressure, real-time rules and shutdown order.
 - [`research/`](research/) — the upstream audit with pinned reviewed
