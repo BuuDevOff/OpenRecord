@@ -22,6 +22,7 @@ mod drawers;
 pub(super) mod hotkeys;
 mod layout;
 mod light;
+mod live;
 mod mixer;
 mod readout;
 mod record;
@@ -54,6 +55,7 @@ use self::camera_setup::CameraSetup;
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
 use self::light::PointerLight;
+use self::live::LiveState;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
@@ -156,6 +158,8 @@ pub struct ProductionView {
     closed_setup_field: Option<FocusHandle>,
     /// The Record control's recorder (ADR-0027).
     record: RecordState,
+    /// The Go Live control's stream (ADR-0072).
+    live: LiveState,
     /// The transport control under the pointer.
     hint: Option<Hint>,
     /// The transport bar's Tab stops.
@@ -231,6 +235,7 @@ impl ProductionView {
             camera_setup_opening: false,
             closed_setup_field: None,
             record: RecordState::default(),
+            live: LiveState::default(),
             hint: None,
             transport: TransportFocus::new(cx),
             light: PointerLight::default(),
@@ -360,12 +365,13 @@ impl ProductionView {
     }
 
     /// The sampling loop: each tick samples the resources and reads the
-    /// recorder's status (the time recorded, ADR-0027) on the background
-    /// executor.
+    /// recorder's status (the time recorded, ADR-0027) and the stream's
+    /// (ADR-0072) on the background executor.
     fn spawn_sampler(window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
         let services = cx.global::<UiServices>();
         let monitor = Arc::clone(&services.resources);
         let recorder = Arc::clone(&services.recorder);
+        let live = Arc::clone(&services.live);
         cx.spawn_in(window, async move |this, cx| {
             // The first sample after a (re)start only primes the monitor.
             let mut priming = true;
@@ -373,21 +379,28 @@ impl ProductionView {
                 let tick = cx.update(|window, cx| {
                     this.update(cx, |view, cx| {
                         let visible = view.exposed.read(cx).shows(window);
-                        (view.tick(visible, cx), view.record.actions)
+                        (
+                            view.tick(visible, cx),
+                            view.record.actions,
+                            view.live.actions,
+                        )
                     })
                 });
-                let Ok(Ok((Tick::Sample, actions))) = tick else {
+                let Ok(Ok((Tick::Sample, actions, live_actions))) = tick else {
                     break;
                 };
                 let monitor = Arc::clone(&monitor);
                 let recorder = Arc::clone(&recorder);
-                let (snapshot, record) = cx
+                let live = Arc::clone(&live);
+                let (snapshot, record, stream) = cx
                     .background_executor()
-                    .spawn(async move { (monitor.sample(), recorder.status()) })
+                    .spawn(async move { (monitor.sample(), recorder.status(), live.status()) })
                     .await;
                 let applied = this.update(cx, |view, cx| {
                     view.apply_snapshot(&snapshot, priming, cx);
-                    if view.record.apply_refresh(actions, record) {
+                    let record = view.record.apply_refresh(actions, record);
+                    let stream = view.live.apply_refresh(live_actions, stream);
+                    if record || stream {
                         view.request_redraw(cx);
                     }
                 });

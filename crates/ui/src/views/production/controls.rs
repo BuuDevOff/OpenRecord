@@ -8,25 +8,28 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::SharedString;
+use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 
 use crate::components::ButtonKind;
 
-/// Whether the stream pipeline is wired to the app. It is not on this
-/// branch; it flips when the streaming service lands (TASK.md section 9),
-/// and the Go Live rules below already cover both cases. Record follows
-/// the recorder's own status (ADR-0027).
-pub const PIPELINE_WIRED: bool = false;
-
 /// What the status line shows when nothing is hovered and the recorder
 /// has nothing to say.
-pub const IDLE_STATUS: &str = "Live, recording, replay, screenshots: not available yet.";
+pub const IDLE_STATUS: &str = "Replay and screenshots are not available yet.";
 
-/// Why Go Live is unavailable before the pipeline is wired.
-pub const GO_LIVE_UNWIRED: &str = "Streaming is not available yet.";
+/// Why Go Live waits, before the first status of the stream.
+pub const GO_LIVE_CHECKING: &str = "Checking the stream…";
 /// Why Go Live is unavailable with every channel switched off.
 pub const GO_LIVE_NO_CHANNEL: &str = "Turn on a channel first.";
+/// What Go Live does when pressed.
+const GO_LIVE_START: &str = "Go live on the channels that are on.";
+/// What Go Live does while live.
+const GO_LIVE_STOP: &str = "End the stream on every channel.";
+/// While the stream starts.
+const GO_LIVE_STARTING: &str = "Going live…";
+/// While the stream ends.
+const GO_LIVE_STOPPING: &str = "Ending the stream…";
 /// Why Record waits, before the recorder's first status.
 pub const RECORD_CHECKING: &str = "Checking the recorder…";
 /// What Record does when pressed, and its shortcut.
@@ -85,21 +88,85 @@ impl Availability {
             reason: Some(reason.into()),
         }
     }
-
-    /// Whether the control is disabled.
-    pub fn is_blocked(&self) -> bool {
-        self.reason.is_some()
-    }
 }
 
-/// Go Live, with `channels_on` channels switched on.
-pub fn go_live(wired: bool, channels_on: usize) -> Availability {
-    if !wired {
-        Availability::blocked(GO_LIVE_UNWIRED)
-    } else if channels_on == 0 {
-        Availability::blocked(GO_LIVE_NO_CHANNEL)
-    } else {
-        Availability::ready()
+/// What pressing Go Live does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveAction {
+    /// Go live on the channels that are on.
+    Start,
+    /// End the stream.
+    Stop,
+}
+
+/// The Go Live control, derived from the stream's status (ADR-0072).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoLiveControl {
+    /// Button label: "Go Live", "End Live" while live, or what is in
+    /// progress.
+    pub label: &'static str,
+    /// What a press does; `None` when the control is disabled.
+    pub action: Option<LiveAction>,
+    /// Why it is disabled, or what it is doing.
+    pub availability: Availability,
+    /// Why the last start or stop failed, until the next one: the status
+    /// line shows it while nothing is hovered.
+    pub problem: Option<SharedString>,
+}
+
+impl GoLiveControl {
+    /// The control for `status` (`None` before the first read), with
+    /// `pending` in flight and `channels_on` channels switched on.
+    pub fn from_status(
+        status: Option<&LiveStatus>,
+        pending: Option<LiveAction>,
+        channels_on: usize,
+    ) -> Self {
+        let control = |label, action: Option<LiveAction>, availability| Self {
+            label,
+            action,
+            availability,
+            problem: None,
+        };
+        match (status, pending) {
+            (_, Some(LiveAction::Start)) | (Some(LiveStatus::Starting), _) => {
+                control("Starting…", None, Availability::blocked(GO_LIVE_STARTING))
+            }
+            (_, Some(LiveAction::Stop)) | (Some(LiveStatus::Stopping), _) => {
+                control("Ending…", None, Availability::blocked(GO_LIVE_STOPPING))
+            }
+            (None, None) => control("Go Live", None, Availability::blocked(GO_LIVE_CHECKING)),
+            (Some(LiveStatus::Unavailable { reason }), None) => {
+                control("Go Live", None, Availability::blocked(reason.clone()))
+            }
+            (Some(LiveStatus::Live { .. }), None) => {
+                control("End Live", Some(LiveAction::Stop), Availability::ready())
+            }
+            (Some(LiveStatus::Ready { problem }), None) => {
+                let mut ready = if channels_on == 0 {
+                    control("Go Live", None, Availability::blocked(GO_LIVE_NO_CHANNEL))
+                } else {
+                    control("Go Live", Some(LiveAction::Start), Availability::ready())
+                };
+                ready.problem = problem.clone().map(SharedString::from);
+                ready
+            }
+        }
+    }
+
+    /// Whether the control is disabled.
+    #[cfg(test)]
+    pub fn is_blocked(&self) -> bool {
+        self.action.is_none()
+    }
+
+    /// What the status line says while the pointer is over the control.
+    pub fn hint(&self) -> SharedString {
+        match (&self.availability.reason, self.action) {
+            (Some(reason), _) => reason.clone(),
+            (None, Some(LiveAction::Stop)) => GO_LIVE_STOP.into(),
+            (None, _) => GO_LIVE_START.into(),
+        }
     }
 }
 
@@ -402,7 +469,7 @@ pub struct StatusLine<'a> {
     /// The last virtual camera error, shown until the next camera action.
     pub camera_error: Option<&'a SharedString>,
     /// Go Live as it stands.
-    pub go_live: &'a Availability,
+    pub go_live: &'a GoLiveControl,
     /// Record as it stands.
     pub record: &'a RecordControl,
     /// What the view found about the last recording (it was moved or
@@ -416,19 +483,21 @@ pub struct StatusLine<'a> {
 
 impl StatusLine<'_> {
     /// The text of the status line. With nothing hovered: the last camera
-    /// error, else what the view found about the last recording, else
-    /// what the recorder has to say, else [`IDLE_STATUS`].
+    /// error, else what the view found about the last recording, else why
+    /// the last Go Live failed, else what the recorder has to say, else
+    /// [`IDLE_STATUS`].
     pub fn text(&self) -> SharedString {
         let Some(hovered) = self.hovered else {
             return self
                 .camera_error
                 .or(self.record_note)
+                .or(self.go_live.problem.as_ref())
                 .or(self.record.idle.as_ref())
                 .cloned()
                 .unwrap_or_else(|| IDLE_STATUS.into());
         };
         match hovered {
-            Hint::GoLive => reason_or(self.go_live, "Go live on the channels that are on."),
+            Hint::GoLive => self.go_live.hint(),
             Hint::Record => self.record.hint(),
             Hint::VirtualCamera => self.camera.hint(),
             Hint::Replay => REPLAY_UNWIRED.into(),
@@ -447,13 +516,6 @@ impl StatusLine<'_> {
         }
         self.follow_up
     }
-}
-
-fn reason_or(availability: &Availability, ready: &'static str) -> SharedString {
-    availability
-        .reason
-        .clone()
-        .unwrap_or_else(|| SharedString::new_static(ready))
 }
 
 #[cfg(test)]
@@ -485,17 +547,89 @@ mod tests {
         assert_eq!(CHAT_HINT, format!("Show or hide chat ({}).", CHAT.label));
     }
 
-    #[test]
-    fn go_live_waits_for_the_pipeline_then_for_a_channel() {
-        assert_eq!(go_live(false, 0).reason.as_deref(), Some(GO_LIVE_UNWIRED));
-        assert_eq!(go_live(false, 3).reason.as_deref(), Some(GO_LIVE_UNWIRED));
-        assert_eq!(go_live(true, 0).reason.as_deref(), Some(GO_LIVE_NO_CHANNEL));
-        assert!(!go_live(true, 2).is_blocked());
+    fn live_ready(problem: Option<&str>) -> LiveStatus {
+        LiveStatus::Ready {
+            problem: problem.map(str::to_owned),
+        }
     }
 
     #[test]
-    fn this_branch_has_no_stream_pipeline() {
-        assert!(go_live(PIPELINE_WIRED, 4).is_blocked());
+    fn go_live_waits_for_the_stream_then_for_a_channel() {
+        let control = GoLiveControl::from_status;
+        let reason = |control: GoLiveControl| control.availability.reason;
+        assert_eq!(
+            reason(control(None, None, 3)).as_deref(),
+            Some(GO_LIVE_CHECKING)
+        );
+        let unavailable = LiveStatus::Unavailable {
+            reason: "Streaming is not available in this build.".into(),
+        };
+        assert_eq!(
+            reason(control(Some(&unavailable), None, 3)).as_deref(),
+            Some("Streaming is not available in this build.")
+        );
+        let ready = live_ready(None);
+        assert_eq!(
+            reason(control(Some(&ready), None, 0)).as_deref(),
+            Some(GO_LIVE_NO_CHANNEL)
+        );
+        let start = control(Some(&ready), None, 2);
+        assert_eq!(start.action, Some(LiveAction::Start));
+        assert_eq!(start.label, "Go Live");
+        assert_eq!(start.hint(), GO_LIVE_START);
+        assert!(!start.is_blocked());
+    }
+
+    #[test]
+    fn go_live_ends_the_stream_while_live_and_waits_meanwhile() {
+        let control = GoLiveControl::from_status;
+        let live = LiveStatus::Live { destinations: 2 };
+        let end = control(Some(&live), None, 2);
+        assert_eq!(
+            (end.label, end.action),
+            ("End Live", Some(LiveAction::Stop))
+        );
+        assert_eq!(end.hint(), GO_LIVE_STOP);
+        // Channels switched off while live do not block ending it.
+        assert_eq!(control(Some(&live), None, 0).action, Some(LiveAction::Stop));
+        let ready = live_ready(None);
+        for (status, pending, label) in [
+            (Some(&ready), Some(LiveAction::Start), "Starting…"),
+            (Some(&LiveStatus::Starting), None, "Starting…"),
+            (Some(&live), Some(LiveAction::Stop), "Ending…"),
+            (Some(&LiveStatus::Stopping), None, "Ending…"),
+        ] {
+            let waiting = control(status, pending, 2);
+            assert_eq!(waiting.label, label);
+            assert!(waiting.is_blocked());
+        }
+    }
+
+    #[test]
+    fn a_failed_start_is_said_until_the_next_one() {
+        let failed = live_ready(Some("Could not go live: The stream could not start."));
+        let control = GoLiveControl::from_status(Some(&failed), None, 2);
+        assert_eq!(
+            control.problem.as_deref(),
+            Some("Could not go live: The stream could not start.")
+        );
+        assert_eq!(control.action, Some(LiveAction::Start));
+        let record = RecordControl::from_status(Some(&ready(None, None)), None);
+        let camera =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
+        let line = StatusLine {
+            hovered: None,
+            camera_error: None,
+            go_live: &control,
+            record: &record,
+            record_note: None,
+            follow_up: None,
+            camera: &camera,
+        };
+        assert_eq!(
+            line.text(),
+            "Could not go live: The stream could not start."
+        );
     }
 
     const SETUP: &str = "Primary display, 1920×1080 at 30 fps, H.264 (NVENC).";
@@ -721,7 +855,7 @@ mod tests {
 
     #[test]
     fn the_status_line_names_the_hovered_controls_reason() {
-        let go_live = go_live(false, 0);
+        let go_live = GoLiveControl::from_status(None, None, 0);
         let record = RecordControl::from_status(None, None);
         let camera = VirtualCameraControl::from_status(
             Some(&VirtualCameraStatus::Unsupported {
@@ -740,7 +874,7 @@ mod tests {
             camera: &camera,
         };
         assert_eq!(line(None, None).text(), IDLE_STATUS);
-        assert_eq!(line(Some(Hint::GoLive), None).text(), GO_LIVE_UNWIRED);
+        assert_eq!(line(Some(Hint::GoLive), None).text(), GO_LIVE_CHECKING);
         assert_eq!(line(Some(Hint::Record), None).text(), RECORD_CHECKING);
         assert_eq!(line(Some(Hint::Replay), None).text(), REPLAY_UNWIRED);
         assert_eq!(
@@ -765,7 +899,7 @@ mod tests {
 
     #[test]
     fn the_idle_line_tells_what_the_recorder_does() {
-        let go_live = go_live(false, 0);
+        let go_live = GoLiveControl::from_status(None, None, 0);
         let camera =
             VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
         let text = |record: &RecordControl, camera_error| {
@@ -861,7 +995,7 @@ mod tests {
 
     #[test]
     fn the_follow_up_goes_with_the_recorders_sentence() {
-        let go_live = go_live(false, 0);
+        let go_live = GoLiveControl::from_status(None, None, 0);
         let camera =
             VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
         let record = RecordControl::from_status(Some(&ready(Some("Clip.mp4"), None)), None);
@@ -950,9 +1084,16 @@ mod tests {
                 None,
             ),
         ];
-        for wired in [false, true] {
+        let lives = [
+            None,
+            Some(live_ready(None)),
+            Some(LiveStatus::Starting),
+            Some(LiveStatus::Live { destinations: 3 }),
+            Some(LiveStatus::Stopping),
+        ];
+        for live in &lives {
             for channels_on in [0, 2] {
-                let go_live = go_live(wired, channels_on);
+                let go_live = GoLiveControl::from_status(live.as_ref(), None, channels_on);
                 for (record_status, record_pending) in &records {
                     let record =
                         RecordControl::from_status(record_status.as_ref(), *record_pending);

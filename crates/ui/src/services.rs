@@ -9,12 +9,13 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    InMemoryWorkspaceStore, UnavailableCameraSetup, UnavailableProgramPreview, UnavailableRecorder,
-    UnavailableRecordingsFolder, UnavailableResourceMonitor, UnavailableSceneFiles,
-    UnavailableStartupRecovery, UnavailableVirtualCamera,
+    InMemoryWorkspaceStore, UnavailableCameraSetup, UnavailableLive, UnavailableProgramPreview,
+    UnavailableRecorder, UnavailableRecordingsFolder, UnavailableResourceMonitor,
+    UnavailableSceneFiles, UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
+use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
@@ -160,6 +161,9 @@ pub struct UiServices {
     /// The Record control (ADR-0027). Its start and stop block, so the
     /// views call them on the background executor.
     pub recorder: Arc<dyn Recorder>,
+    /// The Go Live control (ADR-0072). Its start and stop block, so the
+    /// views call them on the background executor.
+    pub live: Arc<dyn GoLive>,
     /// The recovery report of interrupted recordings (ADR-0025). Its scan,
     /// repair and removal block, so the views call them on the background
     /// executor.
@@ -215,6 +219,9 @@ impl UiServices {
             capture_targets: preview,
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
+            )),
+            live: Arc::new(UnavailableLive::new(
+                "Streaming is not available in this build.",
             )),
             recovery: Arc::new(UnavailableStartupRecovery::new(
                 "Recovery is not available in this build.",

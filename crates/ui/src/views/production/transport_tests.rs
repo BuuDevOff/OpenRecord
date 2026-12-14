@@ -11,12 +11,16 @@ use gpui::{
     px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
     VisualTestContext, Window,
 };
+use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
 };
 use openrecord_application::ports::virtual_camera::{
     SetupAvailability, SetupError, VirtualCameraSetup, VirtualCameraStatus,
 };
+use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_domain::platform::PlatformId;
+use openrecord_domain::stream::Protocol;
 
 use super::controls::RecordAction;
 use super::ProductionView;
@@ -425,4 +429,120 @@ fn enter_on_the_camera_control_opens_the_setup_dialog_and_escape_gives_the_keys_
     cx.simulate_keystrokes(RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+}
+
+/// A Go Live control that answers at once and streams nothing.
+struct FakeLive {
+    status: Mutex<LiveStatus>,
+    starts: AtomicUsize,
+    stops: AtomicUsize,
+}
+
+impl FakeLive {
+    fn ready() -> Arc<Self> {
+        Arc::new(Self {
+            status: Mutex::new(LiveStatus::Ready { problem: None }),
+            starts: AtomicUsize::new(0),
+            stops: AtomicUsize::new(0),
+        })
+    }
+
+    fn set(&self, status: LiveStatus) {
+        *self.status.lock().expect("the status lock") = status;
+    }
+}
+
+impl GoLive for FakeLive {
+    fn status(&self) -> LiveStatus {
+        self.status.lock().expect("the status lock").clone()
+    }
+
+    fn start(&self) -> Result<usize, LiveError> {
+        self.starts.fetch_add(1, Ordering::SeqCst);
+        self.set(LiveStatus::Live { destinations: 1 });
+        Ok(1)
+    }
+
+    fn stop(&self) -> Result<(), LiveError> {
+        self.stops.fetch_add(1, Ordering::SeqCst);
+        self.set(LiveStatus::Ready { problem: None });
+        Ok(())
+    }
+}
+
+/// The view over `live`, with one channel, switched on when `enabled`.
+fn open_live(live: &Arc<FakeLive>, enabled: bool) -> Opened {
+    let services = UiServices {
+        live: Arc::clone(live) as Arc<dyn GoLive>,
+        ..UiServices::in_memory()
+    };
+    services
+        .destination_service
+        .add(
+            &DestinationDraft {
+                platform: PlatformId::custom(),
+                channel: "Sample".to_owned(),
+                protocol: Protocol::Rtmp,
+                ingest_url: Some("rtmp://127.0.0.1/live".to_owned()),
+                enabled,
+            },
+            None,
+        )
+        .expect("the channel is added");
+    let mut app = TestAppContext::single();
+    app.set_global(services);
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 30);
+    Opened { cx, view }
+}
+
+fn go_live_label(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> &'static str {
+    view.read_with(cx, |view, _| {
+        view.live.shown(view.channels.enabled_count()).label
+    })
+}
+
+#[test]
+fn go_live_starts_the_stream_then_ends_it() {
+    let live = FakeLive::ready();
+    let Opened { mut cx, view } = open_live(&live, true);
+    assert_eq!(go_live_label(&view, &mut cx), "Go Live");
+    let button = cx.debug_bounds("go-live").expect("Go Live is drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(live.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(go_live_label(&view, &mut cx), "End Live");
+
+    let button = cx.debug_bounds("go-live").expect("End Live is drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(live.stops.load(Ordering::SeqCst), 1);
+    assert_eq!(go_live_label(&view, &mut cx), "Go Live");
+    assert_eq!(live.starts.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn go_live_does_nothing_with_every_channel_off() {
+    let live = FakeLive::ready();
+    let Opened { mut cx, view } = open_live(&live, false);
+    let button = cx.debug_bounds("go-live").expect("Go Live is drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(live.starts.load(Ordering::SeqCst), 0);
+    let reason = view.read_with(&cx, |view, _| {
+        view.live
+            .shown(view.channels.enabled_count())
+            .availability
+            .reason
+            .clone()
+    });
+    assert_eq!(reason.as_deref(), Some("Turn on a channel first."));
 }
