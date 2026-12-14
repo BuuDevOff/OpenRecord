@@ -207,8 +207,11 @@ Each slot has:
   effect is **not processed** and the slot passes its input **bit for
   bit**, delayed by the effect's latency through the same dry line.
   Switched back on, the effect is **reset** first (it has not heard the
-  signal in between, so its delay lines and envelopes are stale), then
-  faded in;
+  signal in between, so its delay lines and envelopes are stale), and
+  faded in **once its latency has passed**: before that a reset limiter
+  only gives the silence of its cleared lookahead, and fading that in
+  stepped a 0.9 sine by 0.12660 when the signal arrived (0.05183
+  around it); holding the fade gives 0.05183;
 - a **latency that does not move**: a bypassed slot keeps its effect's
   latency, so the chain's latency, **the sum of its slots' latencies,
   bypassed or not**, never changes while the chain runs, and a
@@ -236,7 +239,10 @@ prepared-size pieces through a scratch buffer, with the same output.
   only maps each node to a slot (`CompiledGraph::link_inserts`, a linear
   scan, at a swap and when a chain is set or cleared). So **a graph swap
   keeps every chain's state**: a reverb tail or a delay line goes on
-  through a routing change elsewhere, bit for bit.
+  through a routing change elsewhere, bit for bit. A chain whose node
+  leaves the graph stops and keeps its slot; when the node comes back
+  the chain is **reset** at that swap, so it does not play what it held
+  when the node left.
 - **Transport**: `AudioEngine::set_effect_chain(node, Some(spec))`
   builds and prepares the chain on the control thread, for the node's
   input layout (stereo while the node is not in the graph), and sends it
@@ -247,7 +253,9 @@ prepared-size pieces through a scratch buffer, with the same output.
   an edit naming no slot or the wrong kind of effect is refused on the
   control side. When a new graph changes a chained node's channel count,
   the chain is rebuilt for it (its state is lost) and sent just before
-  the graph, so both apply in the same block.
+  the graph, so it applies in the same block or, when the commands of a
+  block run out, one block earlier; either way the chain processes at
+  most the channels it was prepared for and passes the others.
 - **Latency**: `AudioEngine::effect_chain_latency(node)` reports the
   chain's latency in samples at 48 kHz. It is not compensated between
   parallel paths (see Known limits).
@@ -361,7 +369,10 @@ and the size of the delay lines, which the mixer cannot allocate.
     latency (a limiter, the suppressor) arrives late where it is summed
     with a path without one; the latency is reported, not compensated;
   - when a chained node changes channel count the chain is rebuilt and
-    its state (tails, envelopes, noise floor) starts over;
+    its state (tails, envelopes, noise floor) starts over; a chain whose
+    node leaves and comes back starts over too (reset), and a reset at
+    a swap clears every line of the chain on the mixer thread (bounded
+    by the lines' size, up to 5 s per channel for a delay);
   - bypass is bit-exact for the slot; the chain's output is bit-exact
     once the slots after a switched one have flushed what the fade put
     in their dry lines (the sum of their latencies);
@@ -441,7 +452,9 @@ and the size of the delay lines, which the mixer cannot allocate.
   measured at 44.1, 48 and 96 kHz; chain order (EQ then compressor
   −16.99 dBFS, compressor then EQ −8.00 dBFS); bypassed slots bit-exact
   (zero-latency ones in place, a limiter and the suppressor 752 samples
-  late); a run-time bypass fading without a click then bit-exact; a
+  late); a run-time bypass fading without a click then bit-exact, and
+  switched back off without a click (largest step 0.05183, equal to the
+  signal's around it); a
   50/50 and 70/30 wet/dry over latent effects keeping an impulse a
   single impulse; blocks of 4000 frames giving the output of blocks of
   480.
@@ -452,7 +465,10 @@ and the size of the delay lines, which the mixer cannot allocate.
   Master bus gives the same 110,400 samples per channel with and
   without a graph swap after block 30; bypass through the engine is
   bit-exact one chain latency (752 samples) late; a chain follows its
-  node from stereo to 5.1 and a waiting chain to its mono node.
+  node from stereo to 5.1 and a waiting chain to its mono node; a
+  100 ms echo chain on a track that leaves and comes back is silent for
+  its first 100 ms back (it played a peak of 1.565 before the reset was
+  added).
 - `crates/audio/tests/no_alloc.rs`: the engine's 10,000-block run with
   chains on the Master bus, an input strip and a track that comes and
   goes, 1,000 chain edits and 10 Master chain replacements while armed:
