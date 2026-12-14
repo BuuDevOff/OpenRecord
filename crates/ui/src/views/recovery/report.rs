@@ -149,7 +149,7 @@ impl RecoveryView {
             ))
             .child(caption(
                 "A repair writes a new copy next to the recording and checks it. The original \
-                 stays until you remove it."
+                 stays until you remove it. A complete recording can also be kept as it is."
                     .to_owned(),
                 palette.text_muted,
             ));
@@ -171,11 +171,13 @@ impl RecoveryView {
             .gap(px(2.0))
             .max_h(px(LIST_MAX_HEIGHT))
             .overflow_y_scroll()
-            .children(
-                rows.iter()
-                    .enumerate()
-                    .map(|(place, row)| Self::row(row, self.stops.rows.get(place), ring, cx)),
-            );
+            .children(rows.iter().enumerate().map(|(place, row)| {
+                let stops = (
+                    self.stops.rows.get(place),
+                    self.stops.alternatives.get(place),
+                );
+                Self::row(row, stops, ring, cx)
+            }));
         let panel = panel.child(list);
         // Under the list rather than in it, so the whole question shows
         // however far the list is scrolled.
@@ -195,10 +197,11 @@ impl RecoveryView {
     }
 
     /// One recording: its name, where it stands, what the scan found and
-    /// its button. It takes the selected fill while its removal is asked.
+    /// its buttons, Tab stops on `stops`. It takes the selected fill while
+    /// its removal is asked.
     fn row(
         row: &Row,
-        stop: Option<&FocusHandle>,
+        stops: (Option<&FocusHandle>, Option<&FocusHandle>),
         ring: &Ring<'_>,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
@@ -241,7 +244,14 @@ impl RecoveryView {
             .p(px(spacing::S))
             .child(div().pt(px(DOT_TOP)).child(status_dot(row.tone, palette)))
             .child(text)
-            .children(Self::row_button(row, stop, ring, cx));
+            .children(
+                row.action
+                    .map(|action| Self::row_button(row, action, stops.0, ring, cx)),
+            )
+            .children(
+                row.alternative
+                    .map(|action| Self::row_button(row, action, stops.1, ring, cx)),
+            );
         let item = div()
             .id(("recovery-row", id))
             .role(Role::ListItem)
@@ -258,20 +268,20 @@ impl RecoveryView {
         }
     }
 
-    /// The button of a row, if it has one, a Tab stop on `stop`. A
-    /// disabled button gets no click handler; the report says why it
-    /// waits.
+    /// A button of a row doing `action`, a Tab stop on `stop`. A disabled
+    /// button gets no click handler; the report says why it waits.
     fn row_button(
         row: &Row,
+        action: RowAction,
         stop: Option<&FocusHandle>,
         ring: &Ring<'_>,
         cx: &mut Context<'_, Self>,
-    ) -> Option<AnyElement> {
+    ) -> AnyElement {
         let palette = ring.palette;
         let id = u64::from(row.key.index);
         let key = row.key;
         let disabled = !row.enabled;
-        let element = match row.action? {
+        let element = match action {
             RowAction::Repair(label) => {
                 let button = button(
                     ("recovery-repair", id),
@@ -304,6 +314,21 @@ impl RecoveryView {
                     )
                 }
             }
+            RowAction::Keep => {
+                let button = button(
+                    ("recovery-keep-as-is", id),
+                    "Keep as is",
+                    ButtonKind::Secondary,
+                    disabled,
+                    palette,
+                )
+                .aria_label(format!("Keep {} as it is", row.name));
+                if disabled {
+                    button
+                } else {
+                    button.on_click(cx.listener(move |view, _, _, cx| view.keep_as_is(key, cx)))
+                }
+            }
             RowAction::Working(label) => button(
                 ("recovery-working", id),
                 label,
@@ -316,7 +341,7 @@ impl RecoveryView {
             Some(stop) => ring.on(element, stop, radius::MD),
             None => element,
         };
-        Some(element.into_any_element())
+        element.into_any_element()
     }
 
     /// The question asked before an original is removed, at the foot of

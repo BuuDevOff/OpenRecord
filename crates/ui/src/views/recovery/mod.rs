@@ -10,7 +10,8 @@
 //! while recording too: the files being recorded are left alone.
 //!
 //! Every control is a Tab stop with the focus ring: Review, Check again
-//! and Hide, each row's button, then Keep and Remove original. The
+//! and Hide, each row's buttons (Keep as is after the repair of a whole
+//! recording), then Keep and Remove original. The
 //! question takes the focus to Keep; when it goes, the focus goes back to
 //! its row's button.
 //!
@@ -47,6 +48,7 @@ enum Step {
     Scan,
     Repair(RecordingKey),
     Remove(ConfirmedRemoval),
+    Keep(RecordingKey),
 }
 
 /// The Tab stops of the notice and the report.
@@ -56,6 +58,8 @@ struct Stops {
     hide: FocusHandle,
     /// One per row's button, by the row's place in the list.
     rows: Vec<FocusHandle>,
+    /// One per row's second button, Keep as is, likewise.
+    alternatives: Vec<FocusHandle>,
     keep: FocusHandle,
     remove: FocusHandle,
 }
@@ -68,6 +72,7 @@ impl Stops {
             rescan: stop(),
             hide: stop(),
             rows: Vec::new(),
+            alternatives: Vec::new(),
             keep: stop(),
             remove: stop(),
         }
@@ -176,6 +181,15 @@ impl RecoveryView {
         }
     }
 
+    fn keep_as_is(&mut self, key: RecordingKey, cx: &mut Context<'_, Self>) {
+        let Some(recovery) = port(cx) else {
+            return;
+        };
+        if self.ui.begin_keep(key) {
+            Self::run(recovery, Step::Keep(key), cx);
+        }
+    }
+
     fn rescan(&mut self, cx: &mut Context<'_, Self>) {
         let Some(recovery) = port(cx) else {
             return;
@@ -203,11 +217,13 @@ impl RecoveryView {
         }
     }
 
-    /// Give every row of the list a Tab stop.
+    /// Give every row of the list its Tab stops.
     fn grow_row_stops(&mut self, cx: &App) {
         let count = self.ui.list().map_or(0, |list| list.recordings.len());
-        while self.stops.rows.len() < count {
-            self.stops.rows.push(cx.focus_handle().tab_stop(true));
+        for stops in [&mut self.stops.rows, &mut self.stops.alternatives] {
+            while stops.len() < count {
+                stops.push(cx.focus_handle().tab_stop(true));
+            }
         }
     }
 
@@ -251,6 +267,7 @@ impl RecoveryView {
                         Step::Scan => recovery.scan(),
                         Step::Repair(key) => recovery.repair(*key),
                         Step::Remove(removal) => recovery.remove_original(removal),
+                        Step::Keep(key) => recovery.keep_as_is(*key),
                     };
                     (result, recovery.status())
                 })

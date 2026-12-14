@@ -1,6 +1,7 @@
 //! The recovery report from the keyboard alone, in a headless window
-//! (ADR-0040): a fake port lists an interrupted recording and an empty
-//! one, and counts what it is asked to do. Nothing touches the disk.
+//! (ADR-0040): a fake port lists an interrupted recording, an empty one
+//! and a whole one, and counts what it is asked to do. Nothing touches
+//! the disk.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,6 +17,7 @@ use openrecord_application::ports::startup_recovery::{
     RecoveryStatus, RecoveryStep, RepairedCopy, StartupRecovery,
 };
 
+use super::model::RowAction;
 use super::RecoveryView;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -28,6 +30,7 @@ struct FakeRecovery {
     scans: AtomicUsize,
     repairs: AtomicUsize,
     removals: AtomicUsize,
+    keeps: AtomicUsize,
 }
 
 impl FakeRecovery {
@@ -49,12 +52,14 @@ impl FakeRecovery {
                         "empty.mp4",
                         SessionStatus::Unrecoverable(UnrecoverableReason::Empty),
                     ),
+                    item(2, "whole.mp4", SessionStatus::Whole),
                 ],
                 leftovers: 0,
             })),
             scans: AtomicUsize::new(0),
             repairs: AtomicUsize::new(0),
             removals: AtomicUsize::new(0),
+            keeps: AtomicUsize::new(0),
         }
     }
 
@@ -91,6 +96,12 @@ impl StartupRecovery for FakeRecovery {
                 missing: None,
             }),
         );
+        Ok(())
+    }
+
+    fn keep_as_is(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        self.keeps.fetch_add(1, Ordering::SeqCst);
+        self.set_step(key, RecoveryStep::Kept);
         Ok(())
     }
 
@@ -245,4 +256,37 @@ fn the_report_is_used_from_the_keyboard_alone() {
     press(&mut rig.cx, "enter");
     assert_eq!(rig.port.scans.load(Ordering::SeqCst), 1);
     assert!(!rig.view.read_with(&rig.cx, |view, _| view.ui.rescanning));
+}
+
+#[test]
+fn a_whole_recording_is_kept_as_it_is_from_the_keyboard() {
+    let mut rig = open();
+    rig.view.update(&mut rig.cx, |view, cx| view.toggle(cx));
+    frame(&mut rig.cx);
+    let row = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(2));
+    assert_eq!(row.action, Some(RowAction::Repair("Repair to a copy")));
+    assert_eq!(row.alternative, Some(RowAction::Keep));
+    let (repair, keep) = rig.view.read_with(&rig.cx, |view, _| {
+        (
+            view.stops.rows[2].clone(),
+            view.stops.alternatives[2].clone(),
+        )
+    });
+    // Tab goes from its Repair to its Keep as is.
+    rig.cx.update(|window, cx| window.focus(&repair, cx));
+    frame(&mut rig.cx);
+    press(&mut rig.cx, "tab");
+    let on_keep = rig.cx.update(|window, _| keep.is_focused(window));
+    assert!(on_keep, "Tab reaches Keep as is");
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.port.keeps.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.port.repairs.load(Ordering::SeqCst), 0);
+    let row = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(2));
+    assert_eq!(row.state, "Kept as it is. It is a finished recording now.");
+    assert_eq!((row.action, row.alternative), (None, None));
+    assert!(row.details.is_empty());
 }

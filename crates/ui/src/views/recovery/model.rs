@@ -53,6 +53,8 @@ pub(super) enum RowAction {
     Repair(&'static str),
     /// Ask before removing the original.
     Remove,
+    /// Keep a whole recording as it is: check it, then remove its journal.
+    Keep,
     /// A step of this row runs; the button says which and does nothing.
     Working(&'static str),
 }
@@ -68,7 +70,10 @@ pub(super) struct Row {
     /// What the scan found, one sentence each; none once it is removed.
     pub details: Vec<String>,
     pub action: Option<RowAction>,
-    /// Whether the button can be used now: not while another step runs.
+    /// A second button: keeping a whole recording as it is instead of
+    /// copying it.
+    pub alternative: Option<RowAction>,
+    /// Whether the buttons can be used now: not while another step runs.
     pub enabled: bool,
     /// The removal question, while it is asked.
     pub question: Option<String>,
@@ -153,15 +158,30 @@ impl RecoveryUi {
         let Some(item) = self.item_mut(key) else {
             return false;
         };
-        if !item.repairable
-            || !matches!(
-                item.step,
-                RecoveryStep::Found | RecoveryStep::RepairFailed { .. }
-            )
-        {
+        if !item.repairable || !open_to_choice(&item.step) {
             return false;
         }
         item.step = RecoveryStep::Repairing;
+        self.pending = Some(key);
+        self.confirming = None;
+        self.refusal = None;
+        self.actions += 1;
+        true
+    }
+
+    /// Begin keeping the whole recording `key` as it is. Returns `false`
+    /// when it cannot be kept now.
+    pub fn begin_keep(&mut self, key: RecordingKey) -> bool {
+        if self.busy() {
+            return false;
+        }
+        let Some(item) = self.item_mut(key) else {
+            return false;
+        };
+        if !keeps_as_is(item) {
+            return false;
+        }
+        item.step = RecoveryStep::Keeping;
         self.pending = Some(key);
         self.confirming = None;
         self.refusal = None;
@@ -263,12 +283,20 @@ impl RecoveryUi {
                 let open = list
                     .recordings
                     .iter()
-                    .filter(|item| !matches!(item.step, RecoveryStep::Removed { .. }))
+                    .filter(|item| !settled_step(&item.step))
                     .count();
+                let copied = list
+                    .recordings
+                    .iter()
+                    .any(|item| matches!(item.step, RecoveryStep::Removed { .. }));
                 let (tone, text) = match open {
-                    0 => (
+                    0 if copied => (
                         StatusTone::Neutral,
                         "Recovery is done. The repaired copies are kept.".to_owned(),
+                    ),
+                    0 => (
+                        StatusTone::Neutral,
+                        "Recovery is done. The recordings are kept as they are.".to_owned(),
                     ),
                     1 => (
                         StatusTone::Warning,
@@ -305,24 +333,44 @@ impl RecoveryUi {
                     .filter(|asked| asked.key == item.key)
                     .and_then(|_| checked_copy(&item.step))
                     .map(|copy| question(&item.name, copy));
-                let removed = matches!(item.step, RecoveryStep::Removed { .. });
                 Row {
                     key: item.key,
                     name: item.name.clone(),
                     tone,
                     state,
-                    details: if removed {
+                    details: if settled_step(&item.step) {
                         Vec::new()
                     } else {
                         item.details.clone()
                     },
                     action,
+                    alternative: keeps_as_is(item).then_some(RowAction::Keep),
                     enabled,
                     question,
                 }
             })
             .collect()
     }
+}
+
+/// Whether the user can still choose what to do with a recording: nothing
+/// was done, or the last step failed and left it as it was.
+fn open_to_choice(step: &RecoveryStep) -> bool {
+    matches!(
+        step,
+        RecoveryStep::Found | RecoveryStep::RepairFailed { .. } | RecoveryStep::KeepFailed { .. }
+    )
+}
+
+/// Whether `item` is a whole recording that can be kept as it is now.
+fn keeps_as_is(item: &RecoveryItem) -> bool {
+    item.status == SessionStatus::Whole && open_to_choice(&item.step)
+}
+
+/// Whether nothing is left to do for a recording: its original was
+/// removed, or it was kept as it is.
+fn settled_step(step: &RecoveryStep) -> bool {
+    matches!(step, RecoveryStep::Removed { .. } | RecoveryStep::Kept)
 }
 
 /// The checked copy of a recording whose original may be removed.
@@ -375,6 +423,22 @@ fn describe(item: &RecoveryItem) -> (StatusTone, String, Option<RowAction>) {
         RecoveryStep::Removed { copy } => (
             StatusTone::Neutral,
             format!("The original was removed. Its copy \"{copy}\" is kept."),
+            None,
+        ),
+        RecoveryStep::Keeping => (
+            StatusTone::Accent,
+            "Checking that it is complete, then keeping it as it is…".to_owned(),
+            Some(RowAction::Working("Keeping…")),
+        ),
+        RecoveryStep::KeepFailed { reason } => (
+            StatusTone::Danger,
+            format!("Could not keep it as it is: {reason}. Nothing was changed."),
+            item.repairable
+                .then_some(RowAction::Repair("Repair to a copy")),
+        ),
+        RecoveryStep::Kept => (
+            StatusTone::Neutral,
+            "Kept as it is. It is a finished recording now.".to_owned(),
             None,
         ),
     }
@@ -866,6 +930,56 @@ mod tests {
                 text: "Recovery is done. The repaired copies are kept.".into(),
                 review: true,
             })
+        );
+    }
+
+    #[test]
+    fn a_whole_recording_offers_keep_as_is_until_one_choice_is_made() {
+        let whole = RecoveryStatus::Scanned(RecoveryList {
+            recordings: vec![item(0, "whole.mp4", SessionStatus::Whole)],
+            leftovers: 0,
+        });
+        let mut ui = shown(whole.clone());
+        let offered = row(&ui, 0);
+        assert_eq!(offered.action, Some(RowAction::Repair("Repair to a copy")));
+        assert_eq!(offered.alternative, Some(RowAction::Keep));
+        // Not for a recording that is not whole.
+        assert!(!shown(scanned()).begin_keep(key(0)));
+        assert!(ui.begin_keep(key(0)));
+        let keeping = row(&ui, 0);
+        assert_eq!(keeping.action, Some(RowAction::Working("Keeping…")));
+        assert_eq!(keeping.alternative, None);
+        assert!(!keeping.enabled);
+        assert!(!ui.begin_repair(key(0)));
+        // Refused, then failed: the choice is open again.
+        ui.finish(
+            Err(RecoveryActionError::Busy),
+            with_step(&whole, 0, RecoveryStep::Found),
+        );
+        assert_eq!(
+            ui.refusal.as_deref(),
+            Some("Nothing was done: another recovery step is still running.")
+        );
+        let failed = RecoveryStep::KeepFailed {
+            reason: "it does not read as complete any more".into(),
+        };
+        ui.finish(Ok(()), with_step(&whole, 0, failed));
+        let row_failed = row(&ui, 0);
+        assert_eq!(row_failed.tone, StatusTone::Danger);
+        assert_eq!(
+            row_failed.state,
+            "Could not keep it as it is: it does not read as complete any more. Nothing was \
+             changed."
+        );
+        assert_eq!(row_failed.alternative, Some(RowAction::Keep));
+        // Kept: nothing left to do, and the notice says so.
+        ui.finish(Ok(()), with_step(&whole, 0, RecoveryStep::Kept));
+        let kept = row(&ui, 0);
+        assert_eq!((kept.action, kept.alternative), (None, None));
+        assert!(kept.details.is_empty());
+        assert_eq!(
+            ui.notice().map(|notice| notice.text),
+            Some("Recovery is done. The recordings are kept as they are.".into())
         );
     }
 }
