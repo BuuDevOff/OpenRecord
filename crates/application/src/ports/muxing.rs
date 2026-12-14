@@ -26,19 +26,21 @@ pub use compatibility::{
 pub enum Container {
     /// MP4 (ISO BMFF) with moov at the end. Not crash-safe: a file whose
     /// writing stops before [`ContainerWriter::finish`] has no `moov` and
-    /// cannot be read, so recordings use [`Container::FMp4`] (ADR-0070).
+    /// cannot be read, so `Recording::start` refuses it and recordings
+    /// use [`Container::FMp4`] (ADR-0070).
     Mp4,
     /// Fragmented MP4: what was written before a crash stays readable,
     /// fragment by fragment (ADR-0010, ADR-0013).
     FMp4,
     /// Matroska. Written in clusters: what was written before a crash
-    /// stays readable up to the last complete cluster (ADR-0070).
+    /// stays readable up to the last complete cluster, which recovery
+    /// copies to a new file (ADR-0070, ADR-0073).
     Mkv,
     /// WebM: Matroska restricted to AV1, VP8 and VP9 video and Opus and
     /// Vorbis audio (ADR-0070).
     WebM,
-    /// QuickTime, with moov at the end. Not crash-safe, as
-    /// [`Container::Mp4`] (ADR-0070).
+    /// QuickTime, with moov at the end. Not crash-safe, and refused for
+    /// recordings, as [`Container::Mp4`] (ADR-0070).
     Mov,
 }
 

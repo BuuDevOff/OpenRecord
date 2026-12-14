@@ -129,6 +129,20 @@ impl RecordingPlan {
     }
 }
 
+/// Refuse a container whose file a crash leaves unreadable: a recording
+/// must keep what it wrote before a crash (ADR-0013, ADR-0070).
+fn check_crash_safe(plan: &RecordingPlan) -> Result<(), RecordingError> {
+    if plan.container.survives_a_crash() {
+        return Ok(());
+    }
+    Err(RecordingError::InvalidPlan(format!(
+        "a recording cannot be written as {}: such a file is unreadable until it is \
+         finished, so a crash would lose all of it; record to fragmented MP4 or \
+         Matroska (MKV) instead",
+        plan.container
+    )))
+}
+
 /// Check that the plan's container takes its video codec and the codec
 /// of every audio track (ADR-0070), before anything is opened.
 fn check_container(
@@ -250,7 +264,10 @@ impl Recording {
     /// the capture is opened, when the converter's output storage is not
     /// the encoder's input storage (a GPU converter with a CPU encoder, or
     /// the reverse), and before the encoder is opened when the plan's
-    /// container does not take its video or audio codecs (ADR-0070).
+    /// container is classic MP4 or MOV, which a crash leaves unreadable,
+    /// or does not take its video or audio codecs (ADR-0070). Fragmented
+    /// MP4, Matroska and WebM are recovered after a crash up to their
+    /// last complete fragment or cluster.
     #[allow(clippy::too_many_arguments)]
     pub async fn start(
         plan: RecordingPlan,
@@ -294,6 +311,7 @@ impl Recording {
         if let Some(audio) = &audio {
             audio.plan.validate().map_err(RecordingError::InvalidPlan)?;
         }
+        check_crash_safe(&plan)?;
         check_container(&plan, audio.as_ref().map(|audio| &audio.plan))?;
 
         let mut session = RecordingSession::new(plan.id, plan.title.clone());
@@ -1064,6 +1082,42 @@ mod tests {
         let outcome = start_plan(mkv, GPU, Some(GPU));
         assert_eq!(outcome.muxer_opened, 1, "H.264 goes into Matroska");
         outcome.result.expect("H.264 in MKV").stop().unwrap();
+    }
+
+    #[test]
+    fn classic_mp4_and_mov_are_refused_and_matroska_starts() {
+        for container in [Container::Mp4, Container::Mov] {
+            let mut classic = plan();
+            classic.container = container;
+            let outcome = start_plan(classic, GPU, Some(GPU));
+            assert_eq!(outcome.encoder_opened, 0, "encoder opened for {container}");
+            let message = invalid_plan_message(outcome);
+            println!("{container}: refused: {message}");
+            assert_eq!(
+                message,
+                format!(
+                    "a recording cannot be written as {}: such a file is unreadable until it \
+                     is finished, so a crash would lose all of it; record to fragmented MP4 \
+                     or Matroska (MKV) instead",
+                    container.name()
+                )
+            );
+        }
+        for container in [Container::FMp4, Container::Mkv] {
+            let mut recoverable = plan();
+            recoverable.container = container;
+            let outcome = start_plan(recoverable, GPU, Some(GPU));
+            assert_eq!(outcome.muxer_opened, 1, "{container} opened");
+            let report = outcome.result.expect("starts").stop().unwrap();
+            println!("{container}: started and stopped {:?}", report.state);
+            assert_eq!(report.state, RecordingState::Stopped);
+        }
+        assert!(Container::WebM.survives_a_crash());
+        let refused: Vec<Container> = Container::ALL
+            .into_iter()
+            .filter(|container| !container.survives_a_crash())
+            .collect();
+        assert_eq!(refused, [Container::Mp4, Container::Mov]);
     }
 
     #[test]
