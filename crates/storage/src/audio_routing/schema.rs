@@ -1,24 +1,27 @@
-//! On-disk format of the audio routing, version 2 (ADR-0021, ADR-0071).
+//! On-disk format of the audio routing, version 3 (ADR-0021, ADR-0071,
+//! ADR-0074).
 //!
 //! The routing file holds the current document and the user's presets:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 2,
+//!   "version": 3,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
 //!       { "id": 7, "name": "Desktop Audio", "kind": { "type": "default_loopback" },
-//!         "strip": { "gain": 1.0, "muted": false, "solo": false } }
+//!         "strip": { "gain": 1.0, "muted": false, "solo": false, "pan": 0.0 } }
 //!     ],
 //!     "tracks": [
 //!       { "id": 1, "name": "Track 1", "color": "#4f8cff", "layout": "stereo",
-//!         "language": "und", "metadata": [], "strip": { "gain": 1.0, "muted": false, "solo": false } }
+//!         "language": "und", "metadata": [],
+//!         "strip": { "gain": 1.0, "muted": false, "solo": false, "pan": 0.0 } }
 //!     ],
 //!     "buses": [
 //!       { "id": 8, "name": "Master", "kind": "master", "layout": "stereo",
-//!         "color": "#8a8f98", "strip": { "gain": 1.0, "muted": false, "solo": false } }
+//!         "color": "#8a8f98",
+//!         "strip": { "gain": 1.0, "muted": false, "solo": false, "pan": 0.0 } }
 //!     ],
 //!     "processors": [],
 //!     "connections": [
@@ -40,7 +43,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 2, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 3, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -49,10 +52,13 @@
 //! - **2** adds `effects` to every document, the effect chains of its
 //!   nodes ([`effects`] shows their form). Both formats moved to 2
 //!   together, since a preset holds a document. A version 1 file or
-//!   preset is still read, as a routing without effects; writing always
-//!   produces version 2.
+//!   preset is still read, as a routing without effects.
+//! - **3** adds `pan` to every strip, in `-1.0..=1.0`. A version 1 or 2
+//!   file or preset is still read, with every strip centred; writing
+//!   always produces version 3.
 //!
-//! The types named `...V1` are unchanged since version 1.
+//! The types named `...V1` are unchanged since version 1, but for the
+//! fields their comments date.
 //!
 //! Channel layouts are `"mono"`, `"stereo"`, `"5.1"` and `"7.1"`; colours
 //! are `"#rrggbb"`; gains are linear. Inputs keep the endpoint identifier
@@ -85,13 +91,16 @@ pub(super) const FORMAT: &str = "openrecord.audio-routing";
 pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 
 /// The version this build writes, for both formats.
-pub(super) const VERSION: u64 = 2;
+pub(super) const VERSION: u64 = 3;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
 
 /// The first version with effect chains.
 const EFFECTS_VERSION: u64 = 2;
+
+/// The first version with a pan on every strip.
+const PAN_VERSION: u64 = 3;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +177,9 @@ struct StripV1 {
     gain: f32,
     muted: bool,
     solo: bool,
+    /// Since version 3; absent before, which is centre.
+    #[serde(default)]
+    pan: f32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -394,10 +406,22 @@ fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
 }
 
 /// A document of a file in `version`: before version 2 there are no
-/// effects, whatever the file holds.
+/// effects and before version 3 every strip is centred, whatever the file
+/// holds.
 fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
     if version < EFFECTS_VERSION {
         document.effects.clear();
+    }
+    if version < PAN_VERSION {
+        let strips = document
+            .inputs
+            .iter_mut()
+            .map(|input| &mut input.strip)
+            .chain(document.tracks.iter_mut().map(|track| &mut track.strip))
+            .chain(document.buses.iter_mut().map(|bus| &mut bus.strip));
+        for strip in strips {
+            strip.pan = 0.0;
+        }
     }
     document_from(document)
 }
@@ -617,6 +641,7 @@ fn strip_to(strip: Strip) -> StripV1 {
         gain: strip.gain,
         muted: strip.muted,
         solo: strip.solo,
+        pan: strip.pan,
     }
 }
 
@@ -876,7 +901,7 @@ fn strip_from(strip: StripV1) -> Strip {
         gain: strip.gain,
         muted: strip.muted,
         solo: strip.solo,
-        pan: 0.0,
+        pan: strip.pan,
     }
 }
 
@@ -1114,8 +1139,9 @@ mod tests {
             gain: 0.708,
             muted: true,
             solo: true,
-            pan: 0.0,
+            pan: -0.25,
         };
+        document.inputs[0].strip.pan = 0.6;
         document.routes.monitoring = Monitoring {
             bus: Some(monitor),
             device: Some(DeviceRef {
@@ -1331,7 +1357,8 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 2",
+            "\"version\": 3",
+            "\"pan\": -0.25",
             "\"type\": \"denoise\"",
             "\"expander\": {",
             "\"kind\": \"high_shelf\"",
@@ -1448,10 +1475,10 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 3.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(3)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":3}}");
-        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(3)));
+        let newer = edit(&state(), |v| v["version"] = 4.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(4)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":4}}");
+        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(4)));
     }
 
     /// A routing file in version 1, written by hand from the version 1
@@ -1509,10 +1536,11 @@ mod tests {
         assert_eq!(old.presets.len(), 1);
         assert!(old.presets[0].document.effects.is_empty());
 
-        // Written back, the file is version 2 and reads the same.
+        // Written back, the file is version 3 and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"version\": 3"), "{text}");
+        assert!(text.contains("\"pan\": 0.0"), "{text}");
         assert!(text.contains("\"effects\": []"), "{text}");
         assert_eq!(decode(&bytes).unwrap(), old);
 
@@ -1528,7 +1556,7 @@ mod tests {
 
     #[test]
     fn a_rich_state_written_as_version_1_reads_the_same_without_effects() {
-        let mut expected = state();
+        let mut expected = centred(state());
         expected.document.effects.clear();
         for preset in &mut expected.presets {
             preset.document.effects.clear();
@@ -1559,8 +1587,98 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 2"));
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 3"));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
+    }
+
+    /// `state` with every strip of every document centred.
+    fn centred(mut state: AudioRoutingState) -> AudioRoutingState {
+        let documents = std::iter::once(&mut state.document)
+            .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
+        for document in documents {
+            for input in &mut document.inputs {
+                input.strip.pan = 0.0;
+            }
+            for track in &mut document.tracks {
+                track.strip.pan = 0.0;
+            }
+            for bus in &mut document.buses {
+                bus.strip.pan = 0.0;
+            }
+        }
+        state
+    }
+
+    #[test]
+    fn pans_round_trip_bit_for_bit() {
+        let state = state();
+        let back = decode(&encode(&state).unwrap()).unwrap();
+        assert_eq!(back, state);
+        assert_eq!(
+            back.document.inputs[0].strip.pan.to_bits(),
+            0.6_f32.to_bits()
+        );
+        assert_eq!(
+            back.document.tracks[0].strip.pan.to_bits(),
+            (-0.25_f32).to_bits()
+        );
+        // A preset keeps its pans too.
+        let preset = decode_preset(&encode_preset(&state.presets[0]).unwrap()).unwrap();
+        assert_eq!(
+            preset.document.tracks[0].strip.pan.to_bits(),
+            (-0.25_f32).to_bits()
+        );
+    }
+
+    #[test]
+    fn version_2_files_and_presets_read_with_every_strip_centred() {
+        // Written as version 2, with the pans a version 2 build could not
+        // have written: they are ignored, as any unknown field, and the
+        // effects are kept.
+        let bytes = edit(&state(), |v| v["version"] = 2.into());
+        let read = decode(&bytes).unwrap();
+        assert_eq!(read, centred(state()));
+        assert!(!read.document.effects.is_empty());
+        // Without the field at all, as version 2 wrote it.
+        let bytes = edit(&state(), |v| {
+            v["version"] = 2.into();
+            remove_pans(v);
+        });
+        assert!(!String::from_utf8_lossy(&bytes).contains("\"pan\""));
+        assert_eq!(decode(&bytes).unwrap().document, centred(state()).document);
+
+        let preset = &state().presets[0];
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode_preset(preset).unwrap()).unwrap();
+        value["version"] = 2.into();
+        let read = decode_preset(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let expected = centred(AudioRoutingState {
+            document: preset.document.clone(),
+            presets: Vec::new(),
+        });
+        assert_eq!(read.document, expected.document);
+    }
+
+    /// Remove every `pan` field of `value`, as version 2 wrote it.
+    fn remove_pans(value: &mut serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                map.remove("pan");
+                map.values_mut().for_each(remove_pans);
+            }
+            serde_json::Value::Array(items) => items.iter_mut().for_each(remove_pans),
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn a_pan_out_of_range_is_corrupt() {
+        for pan in [1.5_f64, -2.0] {
+            let bytes = edit(&state(), |v| {
+                v["document"]["tracks"][0]["strip"]["pan"] = pan.into();
+            });
+            assert_eq!(decode(&bytes), Err(DecodeError::Corrupt));
+        }
     }
 
     #[test]

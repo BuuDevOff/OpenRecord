@@ -343,14 +343,14 @@ mod tests {
     fn a_newer_file_is_neither_read_nor_written() {
         let dir = TempDir::new("routing-newer");
         let path = dir.path().join(AUDIO_ROUTING_FILE);
-        let newer = b"{\"format\":\"openrecord.audio-routing\",\"version\":3,\"document\":{}}";
+        let newer = b"{\"format\":\"openrecord.audio-routing\",\"version\":4,\"document\":{}}";
         fs::write(&path, newer).unwrap();
         let error = JsonAudioRoutingRepository::open(&path).unwrap_err();
         assert!(matches!(
             error,
             AudioRoutingFileError::NewerSchema {
-                found: 3,
-                supported: 2,
+                found: 4,
+                supported: 3,
                 ..
             }
         ));
@@ -393,7 +393,7 @@ mod tests {
         drop(service);
 
         let bytes = fs::read_to_string(&path).unwrap();
-        assert!(bytes.contains("\"version\": 2"));
+        assert!(bytes.contains("\"version\": 3"));
         assert!(bytes.contains("\"type\": \"reverb\""));
         let state = open(&path).load().unwrap();
         assert_eq!(state.document, expected);
