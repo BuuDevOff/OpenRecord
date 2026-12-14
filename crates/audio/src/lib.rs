@@ -26,6 +26,8 @@
 //! - [`graph`]: the mix graph, compiled off the real-time thread;
 //! - [`rt`]: the real-time path;
 //! - [`dsp`]: channel mapping and sample-rate conversion;
+//! - [`effects`]: EQ, compressor, limiter, gate and expander, real-time
+//!   safe and click-free (ADR-0071);
 //! - [`meters`], [`taps`]: outputs read by other threads;
 //! - [`testing`]: test doubles that need no hardware.
 
@@ -35,6 +37,7 @@
 pub mod config;
 pub mod control;
 pub mod dsp;
+pub mod effects;
 pub mod engine;
 pub mod graph;
 pub mod meters;
