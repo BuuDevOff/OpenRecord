@@ -859,6 +859,75 @@ fn eq_frequency_and_q_changes_leave_no_click() {
     assert!(during <= settled * 1.02);
 }
 
+#[test]
+fn compressor_ratio_knee_and_gate_range_changes_leave_no_click() {
+    let rate = 48_000.0;
+    let at = 24_012;
+    let signal = sine(1000.0, 0.2, rate, 72_000);
+    let window = |out: &[f32]| {
+        (
+            max_step(&out[at - 4800..at]),
+            max_step(&out[at..at + 9600]),
+            max_step(&out[at + 24_000..]),
+        )
+    };
+
+    // Compressor, on a sine whose peak is 6 dB over its threshold (inside
+    // the widest knee): ratio 2 -> 10, then knee 0 -> 24 dB.
+    let gentle = CompressorParams {
+        threshold_db: -20.0,
+        ratio: 2.0,
+        knee_db: 0.0,
+        ..CompressorParams::default()
+    };
+    for (name, to) in [
+        (
+            "ratio 2 -> 10",
+            CompressorParams {
+                ratio: 10.0,
+                ..gentle
+            },
+        ),
+        (
+            "knee 0 -> 24 dB",
+            CompressorParams {
+                knee_db: 24.0,
+                ..gentle
+            },
+        ),
+    ] {
+        let mut compressor = Compressor::new(gentle);
+        compressor.prepare(mono());
+        let output = with_change(&mut compressor, &signal, at, |c| c.set_params(to));
+        let (steady, during, settled) = window(&output);
+        println!(
+            "compressor {name}: largest step {during:.5} during, {steady:.5} before, \
+             {settled:.5} after"
+        );
+        assert!(during <= steady.max(settled) * 1.02, "{name}");
+    }
+
+    // A closed gate whose range goes from 80 to 20 dB.
+    let closed = GateParams {
+        threshold_db: -6.0,
+        ..GateParams::default()
+    };
+    let mut gate = Gate::new(closed);
+    gate.prepare(mono());
+    let output = with_change(&mut gate, &signal, at, |g| {
+        g.set_params(GateParams {
+            range_db: 20.0,
+            ..closed
+        });
+    });
+    let (steady, during, settled) = window(&output);
+    println!(
+        "gate range 80 -> 20 dB: largest step {during:.7} during, {steady:.7} before, \
+         {settled:.7} after"
+    );
+    assert!(during <= steady.max(settled) * 1.02);
+}
+
 /// `signal` through a settled single-band equalizer.
 fn run_settled(band: BandParams, signal: &[f32]) -> Vec<f32> {
     let mut eq = ParametricEq::with_bands(&[band]);
