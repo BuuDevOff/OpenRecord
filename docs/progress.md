@@ -41,6 +41,68 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-14 — The seven older feature branches merged into main
+
+- Task / milestone: no new `TASK.md` item. The branches' own items came
+  in with them (4.7a, 7.9h, 8.1d, 8.1e and the exposure items); notes
+  added to 4.7a, 7.9d, 7.9h, 8.1d, 11.7f, 11.8d and 13.2c.
+- Branch `v1/int`, from `main` at `3aee21f`. Merge commits:
+  `f4d83f8` (`feat/recordings-folder`), `1a6a090` (`fix/canvas-outline`),
+  `af7e136` (`feat/gpu-preview`), `1339ef4` (`feat/preview-exposure`),
+  `98a88fe` (`feat/vcam-self-install`). `feat/progress-treemap` and
+  `feat/ui-short-copy` were not merged: `git cherry` finds every one of
+  their commits already on `main` (same patch ids). Each merge was made
+  and then reviewed by a separate pass that read `git show
+  --remerge-diff` and compared every file with both parents; nothing
+  either side changed was dropped.
+- Conflicts and how they were resolved:
+  - `preferences.json`: `main` was at format 4. The recordings folder
+    makes it 5 and the virtual camera's name 6. Versions 1 to 5 still
+    read; new tests read a version 4 and a version 5 file, and the
+    version 3 files written by the recordings-folder and camera branches
+    (each kept its own field in its version 3), and rewrite them as 6.
+  - Recording: one `RecordingsFolderService` feeds the recorder, the
+    Recording page and the startup scan; `main`'s recovery wiring stays.
+    The transport bar keeps `main`'s cached controls, icons and Tab
+    stops; Show in folder is a Tab stop with the focus ring.
+  - `TASK.md`: the exposure branch's 13.2a to 13.2c became 13.2c to 13.2e
+    (`main` already used 13.2a and 13.2b). No other id changed.
+  - `production/mod.rs`, `services.rs`, ports, `Cargo.toml` and
+    `Cargo.lock`, ADR index, CHANGELOG, progress log: both sides kept;
+    `cargo metadata --locked` passes. The window backdrop code is
+    `main`'s, untouched.
+- Found and fixed on the merged tree:
+  - The preview stage now reads `drawn()` only; the render cost test's
+    fake answered `latest()` only (`a956fca`, `fdfb83d`).
+  - Closing the virtual camera setup dialog left the keyboard focus on
+    its name field, which is no longer drawn, so the Production shortcuts
+    did nothing. A headless test failed (Record start count 0, expected
+    1) before `051e6f4` and passes after it.
+  - Tests added by the review passes: Show in folder as a Tab stop
+    (`5dacd91`), a version 3 preferences file with a recordings folder
+    (`c56f490`), and a preview parity scene whose layers lie partly off
+    every canvas edge, which `main` now allows (`c46933b`): on the RTX
+    3090 Ti and WARP, CPU and GPU sources, outside the edge band max 0
+    over 2760438 samples, in the band max 0 over 4362; 7 passed.
+- Render cost: `ui_render_cost` gives the same figures at `3aee21f` and
+  after the first two merges (ProductionView 169 allocations, 47201
+  bytes per render; whole window 707). After the exposure merge,
+  ProductionView makes 170 and the window 708. The table in
+  `docs/benchmarks.md` (139) is older than `3aee21f`.
+- Gate on `fa837fd` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo test
+  --workspace` 1941 passed, 0 failed, 36 ignored, architecture check
+  passed (25 crates), cargo deny advisories, bans, licenses and sources
+  ok. The 5 new ignored tests are the branches' measurement and live
+  tests and one doc block; none was run.
+- Not verified: no app window was opened, so the recordings folder, the
+  GPU preview, exposure and the camera dialog were not looked at on the
+  merged tree; the camera install has never run for real (no
+  registration, no elevation); Linux and macOS only in CI.
+- Left open: the startup recovery scan reads the folder chosen at
+  startup, not one picked later in the session; the release installer
+  does not ship the camera DLL (an owner decision, ADR-0035); the camera
+  dialog's Install and Cancel are not Tab stops; Production shortcuts
+  such as Ctrl+Shift+R still act while the camera name field has focus.
 ### 2026-12-13 — The research, encoding and UI branches merged on one integration branch
 
 - Task / milestone: no new `TASK.md` item; the branches' own items are
