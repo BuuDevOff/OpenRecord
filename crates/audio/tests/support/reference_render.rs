@@ -7,7 +7,8 @@
 //!
 //! - a node's pre-fader signal is the sum of its connections (an input
 //!   node takes its source's block); its post-fader signal is the
-//!   pre-fader signal times the fader, then balance or channel matrix;
+//!   pre-fader signal times the fader, then balance, pan (a stereo input,
+//!   bus or track, with the balance law) or channel matrix;
 //! - a change takes effect at the next block: a gain that stays ramps
 //!   linearly over that block, `g(n) = g0 + (g1 - g0)(n + 1)/480`; a new
 //!   connection ramps up from 0; a removed connection between two
@@ -186,6 +187,7 @@ impl Reference {
             .map(|n| {
                 let balance = match n.kind {
                     NodeKind::Balance(b) => f64::from(b),
+                    _ if n.pannable() => f64::from(n.pan),
                     _ => 0.0,
                 };
                 (node_id(n), target(n.gain, n.muted), balance)
@@ -353,16 +355,31 @@ impl Frame<'_> {
                 }
                 out
             }
-            _ => pre
-                .iter()
-                .map(|channel| {
-                    channel
-                        .iter()
-                        .enumerate()
-                        .map(|(n, s)| s * ramp(f0, f1, n))
-                        .collect()
-                })
-                .collect(),
+            _ => {
+                let mut out: Block = pre
+                    .iter()
+                    .map(|channel| {
+                        channel
+                            .iter()
+                            .enumerate()
+                            .map(|(n, s)| s * ramp(f0, f1, n))
+                            .collect()
+                    })
+                    .collect();
+                // A stereo input, bus or track pans after its fader, with
+                // the balance law.
+                if node.pannable() {
+                    let p1 = f64::from(node.pan);
+                    let p0 = previous.map_or(p1, |(_, _, p)| *p);
+                    balance_end = p1;
+                    for n in 0..N {
+                        let p = ramp(p0, p1, n);
+                        out[0][n] *= 1.0 - p.max(0.0);
+                        out[1][n] *= 1.0 + p.min(0.0);
+                    }
+                }
+                out
+            }
         };
         self.node_gains.push((id, f1, balance_end));
         self.pre.insert(key, pre);

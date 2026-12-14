@@ -106,6 +106,16 @@ fn post(from: NodeKey, to: NodeKey) -> ConnectionPlan {
     }
 }
 
+/// The pan of a node of `layout`: only a stereo node is panned; any other
+/// keeps its stored pan without effect.
+fn stereo_pan(layout: ChannelLayout, pan: f32) -> f32 {
+    if layout == ChannelLayout::Stereo {
+        pan
+    } else {
+        0.0
+    }
+}
+
 fn connection_plan(connection: &Connection) -> ConnectionPlan {
     ConnectionPlan {
         from: node_key(connection.from),
@@ -131,6 +141,7 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
             layout: ChannelLayout::Stereo,
             gain: input.strip.gain,
             muted: input.strip.muted,
+            pan: input.strip.pan,
         });
     }
     for bus in &document.buses {
@@ -140,6 +151,7 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
             layout: bus.layout,
             gain: bus.strip.gain,
             muted: bus.strip.muted,
+            pan: stereo_pan(bus.layout, bus.strip.pan),
         });
     }
     for track in &document.tracks {
@@ -149,6 +161,7 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
             layout: track.layout,
             gain: track.strip.gain,
             muted: track.strip.muted,
+            pan: stereo_pan(track.layout, track.strip.pan),
         });
     }
     for processor in &document.processors {
@@ -169,6 +182,7 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
             layout: processor.layout,
             gain,
             muted: false,
+            pan: 0.0,
         });
     }
     let mut connections: Vec<ConnectionPlan> =
@@ -182,6 +196,7 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
             layout: ChannelLayout::Stereo,
             gain: 1.0,
             muted: false,
+            pan: 0.0,
         });
         match mix {
             DestinationMix::Follow(MixRef::Bus(bus)) => {

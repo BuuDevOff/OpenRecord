@@ -253,6 +253,7 @@ fn node(key: NodeKey, kind: NodeKind, layout: ChannelLayout, gain: f32) -> NodeP
         layout,
         gain,
         muted: false,
+        pan: 0.0,
     }
 }
 

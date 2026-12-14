@@ -28,6 +28,7 @@ fn node(key: NodeKey, kind: NodeKind) -> NodePlan {
         layout: ChannelLayout::Stereo,
         gain: 1.0,
         muted: false,
+        pan: 0.0,
     }
 }
 

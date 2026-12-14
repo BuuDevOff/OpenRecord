@@ -136,6 +136,7 @@ fn node(key: NodeKey, kind: NodeKind) -> NodePlan {
         layout: ChannelLayout::Stereo,
         gain: 0.8,
         muted: false,
+        pan: 0.0,
     }
 }
 

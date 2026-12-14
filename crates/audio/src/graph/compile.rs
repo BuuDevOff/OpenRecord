@@ -5,7 +5,7 @@
 //! and connection, whether it is *the same* one:
 //!
 //! - a node is the same if its key, its operation kind and its channel
-//!   counts are; it keeps its fader (and balance) slot;
+//!   counts are; it keeps its fader slot, and its balance or pan slot;
 //! - a connection is the same if its two nodes, its tap point, its
 //!   channel counts and its channel routes are; it keeps its gain slot.
 //!
@@ -14,9 +14,9 @@
 //! remain with the same channel counts stays one more graph as a ghost
 //! ramping to 0.
 //!
-//! When nothing but gains, mutes and balances changed, no graph is built:
-//! the targets are written to the [`ParamBank`] and the running graph
-//! ramps to them at the next block.
+//! When nothing but gains, mutes, balances and pans changed, no graph is
+//! built: the targets are written to the [`ParamBank`] and the running
+//! graph ramps to them at the next block.
 //!
 //! Slots (parameter and meter) are reused only once the mixer runs a
 //! graph that no longer refers to them: a slot released by generation
@@ -348,17 +348,33 @@ impl GraphCompiler {
             } else {
                 let fader = self.alloc(build)?;
                 build.fresh.push((fader, fader_target));
+                // A balance node's balance, or a stereo strip's pan.
                 let aux = if let NodeKind::Balance(balance) = node.kind {
-                    let aux = self.alloc(build)?;
-                    build.fresh.push((aux, balance));
-                    Some(aux)
+                    Some(balance)
+                } else if node.pannable() {
+                    Some(node.pan)
                 } else {
                     None
+                };
+                let aux = match aux {
+                    Some(value) => {
+                        let aux = self.alloc(build)?;
+                        build.fresh.push((aux, value));
+                        Some(aux)
+                    }
+                    None => None,
                 };
                 NodeSlots { fader, aux }
             };
             build.nodes.insert(own, slots);
             build.targets.push((slots.fader, fader_target));
+            let pan = match slots.aux {
+                Some(aux) if node.pannable() => {
+                    build.targets.push((aux, node.pan));
+                    Some(aux)
+                }
+                _ => None,
+            };
 
             let meter = match meter_target(node) {
                 Some(target) => {
@@ -486,6 +502,7 @@ impl GraphCompiler {
                 pre: offset_u32(pre)?,
                 post: offset_u32(post)?,
                 fader: slots.fader,
+                pan,
                 meter,
                 connections: (offset_u32(first)?, offset_u32(last)?),
                 master: node.kind == NodeKind::Bus(BusKind::Master),

@@ -38,6 +38,7 @@ fn node(key: NodeKey, kind: NodeKind, layout: ChannelLayout, gain: f32) -> NodeP
         layout,
         gain,
         muted: false,
+        pan: 0.0,
     }
 }
 
@@ -337,6 +338,39 @@ fn moving_a_tone_between_tracks_does_not_click() {
     #[allow(clippy::cast_possible_truncation)]
     let expected = amplitude as f32;
     assert!((peak(&second[4 * 480..]) - expected).abs() < 0.01);
+}
+
+#[test]
+fn pan_changes_while_running_match_the_offline_render() {
+    let mut session = Session::start(first_graph());
+    let swaps = session.rig.engine.metrics().graph.swaps;
+    session.run(3);
+
+    // A pan alone builds no graph: the running one ramps over one block.
+    let mut graph = session.graph.clone();
+    find_node(&mut graph, input(A)).pan = -0.6;
+    find_node(&mut graph, bus(10)).pan = 0.4;
+    find_node(&mut graph, track(2)).pan = 1.0;
+    let updates = session.rig.engine.metrics().graph.parameter_updates;
+    session.apply(graph);
+    let metrics = session.rig.engine.metrics().graph;
+    assert_eq!(metrics.swaps, swaps, "a pan change builds no graph");
+    assert_eq!(metrics.parameter_updates, updates + 1);
+    session.run(4);
+
+    // Hard right leaves nothing on the left side of track 2.
+    let right = session.rig.output(track(2));
+    assert!(right[0].iter().all(|s| *s == 0.0));
+    assert!(right[1].iter().any(|s| *s != 0.0));
+
+    // Across to the other side, then back to the centre.
+    let mut graph = session.graph.clone();
+    find_node(&mut graph, input(A)).pan = 0.5;
+    find_node(&mut graph, track(2)).pan = -1.0;
+    session.apply(graph);
+    session.run(4);
+    session.apply(first_graph());
+    session.run(4);
 }
 
 #[test]

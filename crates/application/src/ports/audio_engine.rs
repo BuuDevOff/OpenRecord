@@ -301,9 +301,22 @@ pub struct NodePlan {
     pub gain: f32,
     /// Silences the post-fader signal; pre-fader sends are unaffected.
     pub muted: bool,
+    /// Stereo pan after the fader, in `-1.0..=1.0`, with the law of
+    /// [`NodeKind::Balance`]. Only stereo inputs, buses and tracks are
+    /// panned; every other node has 0.
+    pub pan: f32,
 }
 
 impl NodePlan {
+    /// Whether the node can be panned: a stereo input, bus or track.
+    #[must_use]
+    pub fn pannable(&self) -> bool {
+        matches!(
+            self.kind,
+            NodeKind::Input | NodeKind::Bus(_) | NodeKind::Track
+        ) && self.layout == ChannelLayout::Stereo
+    }
+
     /// Layout of the post-fader signal.
     #[must_use]
     pub fn output_layout(&self) -> ChannelLayout {
@@ -391,6 +404,7 @@ impl GraphPlan {
             layout: ChannelLayout::Stereo,
             gain: 1.0,
             muted: false,
+            pan: 0.0,
         };
         let connection = |from, to| ConnectionPlan {
             from,
@@ -555,6 +569,11 @@ impl GraphPlan {
         if !is_gain(node.gain) {
             return Err(invalid(format!(
                 "node {key} gain is outside 0..={MAX_GAIN}"
+            )));
+        }
+        if !(-1.0..=1.0).contains(&node.pan) || (node.pan != 0.0 && !node.pannable()) {
+            return Err(invalid(format!(
+                "node {key} pan is outside -1..=1 or on a node that is not a stereo input, bus or track"
             )));
         }
         match &node.kind {
@@ -1087,9 +1106,40 @@ mod tests {
                 layout: ChannelLayout::Stereo,
                 gain: 1.0,
                 muted: false,
+                pan: 0.0,
             });
         });
         assert!(graph_error(&balance).contains("balance"));
+        let wide_pan = with(&|g| {
+            if let Some(node) = g.nodes.iter_mut().find(|n| n.key == track) {
+                node.pan = 1.5;
+            }
+        });
+        assert!(graph_error(&wide_pan).contains("pan"));
+        let no_pan = with(&|g| {
+            if let Some(node) = g.nodes.iter_mut().find(|n| n.key == track) {
+                node.pan = f32::NAN;
+            }
+        });
+        assert!(graph_error(&no_pan).contains("pan"));
+        let mono_pan = with(&|g| {
+            if let Some(node) = g.nodes.iter_mut().find(|n| n.key == track) {
+                node.layout = ChannelLayout::Mono;
+                node.pan = 0.5;
+            }
+        });
+        assert!(graph_error(&mono_pan).contains("pan"));
+        let processor_pan = with(&|g| {
+            g.nodes.push(NodePlan {
+                key: NodeKey::Processor(ProcessorId::from_raw(71)),
+                kind: NodeKind::Balance(0.0),
+                layout: ChannelLayout::Stereo,
+                gain: 1.0,
+                muted: false,
+                pan: 0.5,
+            });
+        });
+        assert!(graph_error(&processor_pan).contains("pan"));
         let wrong_kind = with(&|g| g.nodes[2].kind = NodeKind::Destination);
         assert!(graph_error(&wrong_kind).contains("kind"));
     }

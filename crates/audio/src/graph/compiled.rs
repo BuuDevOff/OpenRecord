@@ -105,6 +105,9 @@ pub struct NodeRt {
     pub post: u32,
     /// Parameter slot of the fader.
     pub fader: u32,
+    /// Parameter slot of the pan of a stereo input, bus or track, applied
+    /// after the fader with the balance law; centred, it changes nothing.
+    pub pan: Option<u32>,
     /// Meter slot, if the node is metered.
     pub meter: Option<u32>,
     /// Range of [`CompiledGraph::connections`] feeding this node.
@@ -386,6 +389,24 @@ impl CompiledGraph {
                         .zip(pre.as_chunks::<B>().0)
                     {
                         scale_ramp(out, input, f0, f1);
+                    }
+                    if let Some(pan) = node.pan {
+                        let p0 = current.get(pan as usize).copied().unwrap_or(0.0);
+                        let p1 = params.get(pan);
+                        if let Some(c) = current.get_mut(pan as usize) {
+                            *c = p1;
+                        }
+                        // Centred is unity on both sides: the signal is
+                        // left exactly as the fader made it.
+                        #[allow(clippy::float_cmp)]
+                        if (p0 != 0.0 || p1 != 0.0) && post.len() >= 2 * B {
+                            let (left, right) = post.split_at_mut(B);
+                            for n in 0..B {
+                                let pan = ramp_at(p0, p1, n, B);
+                                left[n] *= 1.0 - pan.max(0.0);
+                                right[n] *= 1.0 + pan.min(0.0);
+                            }
+                        }
                     }
                 }
                 NodeOp::Balance { aux } => {
