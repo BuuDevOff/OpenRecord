@@ -427,7 +427,7 @@ impl MixerPanel {
 
     /// Put the pan of strip `index` back to the centre, as its own step.
     pub(super) fn reset_pan(&mut self, index: usize, cx: &mut Context<'_, Self>) {
-        let Some(row) = self.strips.get_mut(index) else {
+        let Some(row) = self.strips.get_mut(index).filter(|row| row.stereo) else {
             return;
         };
         row.gesture = None;

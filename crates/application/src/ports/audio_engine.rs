@@ -452,7 +452,8 @@ impl GraphPlan {
     /// every node follows the nodes that feed it (Kahn's algorithm,
     /// ties in list order). Checked: limits, unique keys, kinds that
     /// match their keys, stereo input nodes, one input node per source,
-    /// gains, balance, channel routes within the layouts, connections
+    /// gains, balance, pan only on stereo inputs, buses and tracks and
+    /// within `-1..=1`, channel routes within the layouts, connections
     /// between existing nodes (never into an input or a node itself, at
     /// most one per pair), at most one Master bus, no cycle.
     pub fn validate(&self, sources: &[SourcePlan]) -> Result<Vec<usize>, AudioEngineError> {
