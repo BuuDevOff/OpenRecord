@@ -24,7 +24,12 @@
   [ADR-0025](0025-startup-recovery-scanner-and-repair.md) (Smart
   Recovery) and
   [ADR-0053](0053-h264-and-hevc-next-to-audio-in-fragmented-mp4.md)
-  (H.264 and HEVC next to audio in fragmented MP4).
+  (H.264 and HEVC next to audio in fragmented MP4). The mixer strips
+  (`TASK.md` 6.5 and the solo and meters of 6.1q) are in
+  `crates/ui/src/views/production/mixer/`, with the gestures of
+  `AudioRoutingService::set_strip` and `AppAudio::meters`; they build on
+  [ADR-0040](0040-headless-ui-test-harness.md) (headless tests) and
+  [ADR-0041](0041-workspace-layout-and-its-persistence.md) (the mixer's dock).
 - **Supersedes / superseded by:** none
 
 ## Context
@@ -153,6 +158,70 @@ media time of its first edit. An empty edit, a negative time, a
 missing or unreadable edit list count from 0 as before; video tracks
 are unchanged.
 
+### The mixer strips
+
+The Production mixer panel shows one strip per node of the routing: the
+inputs first, then the buses (the Master first), then the tracks. A
+strip has the node's name and colour, a stereo meter, a fader, the gain
+in decibels, mute, solo and a clipping indicator. A mono node shows its
+one channel in both bars.
+
+- **Fader law.** The travel is linear in decibels from -60 to +24 dB
+  (the routing's `MAX_GAIN`); its bottom is silence. 0 dB is exactly
+  unity, so a fader put back to 0 dB is bit-exact. The pointer snaps to
+  half decibels. Up and Right move one decibel to the next whole one,
+  Down and Left one down, Page Up and Page Down ten to the nearest whole
+  decibel, Home is 0 dB, End is silence; from silence a step up lands on
+  -60 dB. A double click is 0 dB too.
+- **Edits.** Every change goes through `AudioRoutingService::set_strip`
+  on the background executor, since each one writes the file. A strip
+  has one edit in flight; changes made meanwhile keep only the latest,
+  which is sent when the first returns, so a fast drag never queues
+  saves. The strip shows the change at once. A failed edit reloads the
+  routing and says why in the panel.
+- **Gestures and undo.** `set_strip` takes an optional `EditGesture`.
+  Edits of one gesture on one node, with nothing in between, share one
+  undo step: a drag, from press to release, and a held key, from the
+  first press to the last repeat. Any other edit, an undo, a redo or a
+  discarded draft ends the gesture. The program's undo and redo keys
+  (Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; Cmd+Z and Cmd+Shift+Z on macOS)
+  undo and redo while the focus is in the mixer.
+- **Solo.** The plan already solos after the fader on monitoring buses
+  only (ADR-0021): a soloed node is the only thing a Monitor bus hears,
+  and nothing that feeds a track, the Master or another bus changes. The
+  strip's solo button is that solo; its name says so.
+- **Meters.** Each strip reads the engine's meter of its node (an input
+  by its source key, the Master as `MeterTarget::Master`, buses and
+  tracks by id). Bars rise at once and fall 24 dB a second, from -60
+  dBFS; the hold mark stays 1.5 s on the highest peak, then falls the
+  same way. A reading with no new block is no news. Any clipped sample
+  lights the indicator, which stays lit until it is clicked, or pressed
+  with Enter or Space. Levels are kept in quarter decibels, so the panel
+  redraws only when a bar, a mark or the indicator moves by one.
+- **Reading at display rate.** The panel reads the meters 30 times a
+  second on the UI thread, into one buffer it reuses, and only while the
+  mixer is open, placed and the Production view is shown (the view's
+  sampler gate): a folded or hidden mixer, Settings or a minimised
+  window reads nothing and redraws nothing. The panel is its own cached
+  view, so a meter that moves redraws the strips and not the
+  Production view. No text is formatted for a level: the gain readout
+  and the names for assistive technology are built when the strip
+  changes. A read locks only the reader's own baseline in the engine's
+  meters (the audio thread never waits for it) and never waits for the
+  engine: before the engine runs, or while its start
+  thread holds the slot, it reads nothing.
+- **Keyboard and focus.** The fader, mute, solo and the clipping
+  indicator are Tab stops, in that order per strip, with the focus ring
+  from the keyboard. Pressing the fader with the pointer focuses it, so
+  the arrow keys continue a drag.
+- **No routing.** Without a routing service (no saved routing could be
+  opened, or a build without audio), the panel says so and reads no
+  meters.
+- **Pan.** Not in this version: neither the routing's `Strip` nor the
+  engine's plan has a pan, so a pan control would change nothing. It
+  needs a pan on `Strip` (the routing file's version 3, reading 1 and 2),
+  on `NodePlan`, and a parameter slot and law in the engine.
+
 ## Options considered
 
 ### Starting the engine on the UI thread
@@ -194,6 +263,27 @@ the duration from the edit is what a player presents and what the
 journal has recorded since ADR-0022; the walker was the one out of
 step.
 
+### A meter thread that pushes to the window
+
+A thread could read the meters and wake the window. Rejected: the
+reading is cheap, the window has to redraw on its own thread anyway,
+and the UI's timer stops with the view, so nothing runs while the mixer
+is not shown.
+
+### One undo step per edit
+
+Simplest, but a drag would fill the undo history (bounded) with one
+step per pointer move and push older edits out. Merging per gesture in
+the service keeps every save and every engine update, and undo matches
+what the user did.
+
+### A Monitor bus in the default routing
+
+Solo would then always do something. Rejected here: the default routing
+is what recordings record, and which device the user monitors on is a
+separate choice; solo with no monitoring bus changes nothing, as the
+plan has always done.
+
 ## Consequences
 
 - Every recording on Windows has the picture and the routed tracks by
@@ -209,6 +299,12 @@ step.
   not restart an engine that stopped, and does not follow a change of
   the default render endpoint while running; these are separate tasks.
 - Non-Windows builds have no sound until a device backend exists there.
+- The mixer edits the running routing: every fader move is saved and
+  reaches the engine as a parameter change, and is undone per gesture.
+- Moving meters redraw only the mixer's strips, with the same
+  allocations every frame; still meters and a hidden mixer redraw
+  nothing.
+- There is no pan yet, and solo needs a monitoring bus to be heard.
 
 ## Verification
 
@@ -232,5 +328,23 @@ step.
   tracks scan whole; one cut at 1199 offsets keeps every track of each
   complete fragment; a cut one is repaired to a byte-exact copy that
   validates.
+- `crates/ui/src/views/production/mixer/tests.rs` (headless, 1440 x
+  900): a strip for each input, bus and track; every control from the
+  keyboard, with Tab order, the routing's stored values and undo and
+  redo from the mixer; a held key and a drag are one undo step each and
+  a double click is 0 dB; a fake meter source drives the bars, the hold
+  marks and the clipping latch, cleared by a click and by Enter; the
+  meters stop when the mixer folds; solo changes only what the Monitor
+  bus hears; without a routing the panel says why. Unit tests of the
+  fader law, the ballistics and the strip list sit next to the code.
+- `crates/application/src/services/audio_routing.rs`: the edits of one
+  gesture are one undo step and are all saved and planned; any other
+  edit ends a gesture; an edit of a missing node changes nothing.
+- `tests/tests/ui_mixer_meters.rs` (a counting allocator): over 120
+  ticks of moving meters each render of the strips allocates the same,
+  and still meters render nothing.
+- `apps/desktop/src/sound.rs`: the mixer's meters are empty before the
+  engine runs and the engine's afterwards, and a strip edit reaches the
+  running engine as one parameter update.
 - Not verified here: the real WASAPI devices and the real program
   window (no live test is run), and builds for other platforms.
