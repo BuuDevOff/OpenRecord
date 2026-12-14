@@ -29,6 +29,11 @@
 //! state (filter memories, envelopes, gain smoothers) is flushed to zero
 //! in software once it falls below [`DENORMAL_FLOOR`], far above the
 //! subnormal range of `f32` and `f64`.
+//!
+//! # Effects
+//!
+//! - [`eq::ParametricEq`]: RBJ biquads (low and high pass, low and high
+//!   shelf, peaking).
 
 // Signal values move between `f32` samples and `f64` internal state, and
 // sample counts between `usize` and `f64`: the casts are intended.
@@ -39,6 +44,7 @@
 )]
 
 pub mod biquad;
+pub mod eq;
 pub mod smooth;
 
 /// Time over which a continuous parameter reaches a new value.
