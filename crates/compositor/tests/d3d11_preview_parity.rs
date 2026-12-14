@@ -341,7 +341,8 @@ fn both_ways(
     }
 }
 
-/// The scenes of the recording compositor's parity test, on 1280 × 720.
+/// The scenes of the recording compositor's parity test, and one with
+/// layers partly off the canvas, on 1280 × 720.
 fn compositor_scenes() -> (Vec<VideoFrame>, Vec<(&'static str, Scene)>) {
     let sources = vec![
         image(1920, 1080, hash),
@@ -358,7 +359,7 @@ fn compositor_scenes() -> (Vec<VideoFrame>, Vec<(&'static str, Scene)>) {
         ),
     ];
     let layer = |source, rect| Layer::new(source, rect);
-    let scenes = vec![
+    let mut scenes = vec![
         (
             "opaque 1:1 with crop",
             Scene {
@@ -420,7 +421,40 @@ fn compositor_scenes() -> (Vec<VideoFrame>, Vec<(&'static str, Scene)>) {
             },
         ),
     ];
+    scenes.push(partly_off_every_edge());
     (sources, scenes)
+}
+
+/// Items arranged on the canvas may be dragged partly off it (ADR-0029):
+/// every edge of the 1280 × 720 canvas clips a layer here.
+fn partly_off_every_edge() -> (&'static str, Scene) {
+    let layer = |source, rect| Layer::new(source, rect);
+    (
+        "partly off every edge",
+        Scene {
+            background: [40, 40, 40],
+            layers: vec![
+                layer(3, Rect::new(-100.0, -60.0, 640.0, 360.0)),
+                Layer {
+                    opacity: 0.7,
+                    ..layer(4, Rect::new(1000.0, 500.0, 400.0, 300.0))
+                },
+                Layer {
+                    rotation_degrees: 20.0,
+                    ..layer(2, Rect::new(-200.0, 400.0, 640.0, 360.0))
+                },
+                Layer {
+                    crop: Some(Crop {
+                        x: 200,
+                        y: 100,
+                        width: 600,
+                        height: 400,
+                    }),
+                    ..layer(0, Rect::new(1100.5, -40.25, 300.0, 200.0))
+                },
+            ],
+        },
+    )
 }
 
 #[test]
@@ -431,6 +465,12 @@ fn scenes_match_the_reference_within_the_adr_0017_tolerance() {
         .iter()
         .map(|(_, scene)| reference(scene, &sources, width, height))
         .collect();
+    for ((label, _), cpu) in scenes.iter().zip(&expected) {
+        assert!(
+            cpu.iter().any(|pixel| pixel != &cpu[0]),
+            "{label}: the reference draws one colour only"
+        );
+    }
     for device in devices() {
         let renderer = D3d11PreviewRenderer::new(Arc::clone(&device)).expect("renderer");
         for ((label, scene), cpu) in scenes.iter().zip(&expected) {
