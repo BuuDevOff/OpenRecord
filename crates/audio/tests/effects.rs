@@ -453,9 +453,33 @@ fn a_ceiling_lowered_mid_burst_is_never_exceeded() {
     };
     let out_peak = limit_stereo(&mut limiter, &left, &right, &ceiling, &changes);
     println!(
-        "limiter ceiling change: output peak {:.4} dB, clamped samples {}",
+        "limiter ceiling change: output peak {:.4} dB, clamped samples {}, largest clamp {:.3e}",
         db(out_peak),
-        limiter.backstop_samples()
+        limiter.backstop_samples(),
+        limiter.backstop_excess()
+    );
+    assert!(out_peak <= high);
+    // Under a sustained burst the frames entering at the lower ceiling
+    // pull the averaged gain down for the frames already in the delay
+    // line: the clamp only absorbs rounding.
+    assert!(limiter.backstop_excess() < 1e-9);
+
+    // A known limit: a loud frame already in the delay line when the
+    // ceiling is lowered, followed by quiet, is held to the ceiling in
+    // force only by the final clamp, which clips it.
+    let mut limiter = Limiter::new(5.0, LimiterParams::default());
+    limiter.prepare(ProcessSpec::engine());
+    let mut left = sine(440.0, 0.01, 48_000.0, 48_000);
+    left[23_990] = 4.0;
+    let right = left.clone();
+    let out_peak = limit_stereo(&mut limiter, &left, &right, &ceiling, &changes);
+    println!(
+        "limiter ceiling change with a loud frame in flight: output peak {:.4} dB, clamped \
+         samples {}, largest clamp {:.3e} ({:.2} dB)",
+        db(out_peak),
+        limiter.backstop_samples(),
+        limiter.backstop_excess(),
+        db(1.0 + limiter.backstop_excess())
     );
     assert!(out_peak <= high);
 }
@@ -762,10 +786,12 @@ fn parameter_changes_leave_no_click() {
     let (steady, during, settled) = window(&output);
     println!(
         "limiter ceiling -1 -> -20 dB: largest step {during:.5} during, {steady:.5} before, \
-         {settled:.5} after, clamped samples {}",
-        limiter.backstop_samples()
+         {settled:.5} after, clamped samples {}, largest clamp {:.3e}",
+        limiter.backstop_samples(),
+        limiter.backstop_excess()
     );
     assert!(during <= steady * 1.02);
+    assert!(limiter.backstop_excess() < 1e-9);
 
     // Gate: threshold raised above the signal, which closes it.
     let open = GateParams {
