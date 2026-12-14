@@ -211,8 +211,8 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 [ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
 [`docs/architecture/threading.md`](docs/architecture/threading.md) and the
 [ADR index](docs/adr/README.md). Most ADRs are accepted; ADR-0016, ADR-0023,
-ADR-0026 to ADR-0036, ADR-0040, ADR-0041, ADR-0050 to ADR-0053 and ADR-0060
-to ADR-0065 are still proposed.
+ADR-0026 to ADR-0036, ADR-0040, ADR-0041, ADR-0050 to ADR-0053, ADR-0060 to
+ADR-0065 and ADR-0070 are still proposed.
 
 ```text
 /
@@ -226,7 +226,7 @@ to ADR-0065 are still proposed.
 │   ├── compositor/                # CPU and Direct3D 11 compositors
 │   ├── encoding/                  # Encoder port and rav1e (software AV1)
 │   ├── nvenc/                     # NVENC H.264 and HEVC
-│   ├── muxing/                    # Fragmented MP4 writer
+│   ├── muxing/                    # MP4, fragmented MP4, MOV, Matroska and WebM writers
 │   ├── audio/                     # Real-time audio engine and routing graph
 │   ├── audio-devices/             # WASAPI devices
 │   ├── audio-codecs/              # Media Foundation AAC

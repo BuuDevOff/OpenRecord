@@ -13,6 +13,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- More file formats (ADR-0070, proposed): classic MP4 and QuickTime MOV
+  with the index at the end, and Matroska (.mkv) and WebM (.webm) written
+  cluster by cluster, so a Matroska file cut short keeps its complete
+  clusters. Each takes one video track and up to 32 audio tracks. A codec
+  and container matrix refuses a codec a format does not take before
+  anything is written, with the reason; `docs/formats.md` lists what goes
+  where. Classic MP4 and MOV are not crash-safe, and recovery reads
+  fragmented MP4 only, so recordings still use fragmented MP4.
+
 - Production workspace layout (ADR-0041, proposed): splitters beside the
   rails and above the mixer, by pointer or keyboard; buttons that show or
   hide each rail and fold the mixer; the mixer docked under the preview

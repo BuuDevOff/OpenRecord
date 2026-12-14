@@ -41,6 +41,76 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-14 — Classic MP4, MOV, Matroska and WebM, and the codec and container matrix
+
+- Task / milestone: 7.5b, with 7.5g, 7.5h and 7.5i; 7.5j opened for what
+  recordings still need; 7.4b noted. ADR-0070 (proposed).
+- Branch `v1/mux`, from `main` at `3aee21f`, three packages, each built
+  and then reviewed by a separate pass that re-ran its tests:
+  - `7c19fec` to `e3aa23c`: classic MP4 and MOV. `SyncWrite` gains
+    `can_rewrite` and `rewrite_behind`, so the writer fills in the
+    `mdat` size at the end without seeking. The review found that a file
+    opened for appending wrote that size after the samples and still
+    returned `Ok` (a probe: `0123456789`, seek to 2, write `ab` gave
+    `0123456789abZ`); `ddf5db0` now refuses such a file. It also left out
+    edit-list entries that round to 0 ms (`82e06ba`) and added three
+    edit-list tests (`85fc400`).
+  - `09a7cfd` to `ff6cfef`: Matroska and WebM. Clusters at video
+    keyframes (2 s at most), unknown sizes filled in when the next
+    cluster starts, Cues, SeekHead, Duration and the Segment size at the
+    end. Presentation times start at the first picture, so B-frames need
+    no edit list; AAC priming goes in `CodecDelay`. The review found no
+    defect.
+  - `a805e01` to `d024581`: the matrix in `ports::muxing`
+    (`fit`, `check_tracks`), used by `Muxer::open` and
+    `Recording::start`. The review added tests that count encoder opens
+    (a refused plan opens none) and that refuse a FLAC track placed after
+    AAC and Opus, and corrected the docs where they said every refusal
+    names another format (none takes FLAC or PCM yet).
+- Tests run on this machine (Windows 11, RTX 3090 Ti), all in the gate:
+  - `openrecord-muxing` 87 passed; `openrecord-application` 343 passed.
+  - `classic_mp4` 2 passed: rav1e AV1 next to audio in MP4 and MOV holds
+    the same samples and edits as fragmented MP4; Media Foundation
+    decoded 60 AV1 pictures from each, identical in time and luma to the
+    fMP4 copy, and 96,256 AAC frames with the 440 Hz tone at 0.250 of
+    full scale.
+  - `nvenc_video_and_aac_in_classic_mp4_and_mov`: NVENC H.264 and HEVC at
+    640×360, 0 and 2 B-frames, next to Media Foundation AAC: 60 pictures
+    each, the moving bar within 0 px. With 2 B-frames Media Foundation
+    showed the first picture at 66.7 ms while the audio started at 0: it
+    applied the video edit only when its duration was 0 (a probe, not
+    committed). Negative composition offsets would put the picture at 0;
+    ADR-0070 lists them as the alternative. The standard edit list is
+    kept.
+  - `matroska` 8 passed: the EBML reader in `tests/src/mkv.rs`, written
+    apart from the writer, checks the element tree, SeekHead positions,
+    tracks and every block time; clusters at 0, 500, 1000 and 1500 ms
+    with cue points at 0 and 1000; cuts at each checkpoint and 63 cuts
+    every 97 bytes keep all complete clusters. Media Foundation decoded
+    60 AV1 pictures from the MKV and the WebM, first at 0, the AAC tone
+    from the MKV, 30 pictures from a file cut where its second cluster
+    closed and 40 from one cut inside a block.
+  - `nvenc_video_and_aac_in_matroska`: H.264 and HEVC, 0 and 2 B-frames,
+    60 pictures each within 0 px, the first at 0.
+  - `open_refuses_every_codec_the_matrix_refuses_before_writing`: 145
+    track sets, 43 opened, 100 refused with the matrix's sentence, 2 by
+    the layout rule (audio alone in MP4 or MOV), 0 bytes written in every
+    refusal. A test renders the table from the code and requires it in
+    ADR-0070 and `docs/formats.md`.
+- Gate on the track's last commit `d024581`: fmt 0, clippy pedantic 0,
+  `cargo test --workspace` 1819 passed, 0 failed, 31 ignored,
+  architecture check passed (25 crates), cargo deny ok. The merged tree
+  is gated before the push (below this entry's commit).
+- Not verified: QuickTime Player, VLC, FFmpeg, browsers and editors (none
+  installed); a file past 4 GiB; VP8, VP9 and Opus through a decoder (no
+  encoder in the repo); seeking with the Cues; the Matroska element IDs
+  and the WebM codec list against their specifications (not read here,
+  nothing downloaded; Media Foundation's decode checks the main
+  elements); Linux and macOS.
+- Left open (7.5j): recovery reads fragmented MP4 only, so no recording
+  may write the other formats yet; PCM needs a bit depth in the muxing
+  port. A stray relative-path write by one package landed in another
+  worktree and was reverted there before anything was committed.
 ### 2026-12-14 — The seven older feature branches merged into main
 
 - Task / milestone: no new `TASK.md` item. The branches' own items came
