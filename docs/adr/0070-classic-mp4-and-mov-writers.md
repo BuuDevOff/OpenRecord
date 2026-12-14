@@ -4,14 +4,19 @@
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 7.5b (first part: classic MP4 and MOV; second
-  part: Matroska and WebM). Writers in `crates/muxing/src/classic.rs` and
+  part: Matroska and WebM; third part: the codec and container
+  compatibility matrix, also the container side of 7.4b). Writers in `crates/muxing/src/classic.rs` and
   `sample_table.rs`, and in `crates/muxing/src/matroska.rs` and
   `ebml.rs`; port in
   `crates/application/src/ports/muxing.rs` (`SyncWrite::can_rewrite`,
   `SyncWrite::rewrite_behind`). Builds on ADR-0010 (fragmented MP4),
   ADR-0018 (H.264 and HEVC sample entries), ADR-0022 (AAC tracks, priming
   edit lists, track selection) and ADR-0053 (edit lists for the B-frame
-  delay next to audio).
+  delay next to audio). The matrix is in
+  `crates/application/src/ports/muxing/compatibility.rs`, checked by
+  `Muxer::open` (`crates/muxing/src/lib.rs`) and by `Recording::start`
+  (`crates/application/src/services/recording.rs`); the user-facing
+  table is `docs/formats.md`.
 - **Supersedes / superseded by:** none.
 
 ## Context
@@ -49,6 +54,19 @@ short stays readable; WebM is the subset browsers play. Its own forces:
 - **WebM's codec list.** WebM allows AV1, VP8 and VP9 video and Opus and
   Vorbis audio only. The encoders of this repository produce AV1, H.264,
   HEVC and AAC; no encoder here produces VP8, VP9, Opus or PCM packets yet.
+
+The third part answers, in one place, whether a video codec, an audio
+codec and a container go together. Until then each writer refused what it
+did not write with its own message, deep in its constructor, and nothing
+above the muxer could ask the question before opening an encoder. Forces:
+
+- **Refuse before anything is written**, with a reason a user can act on
+  (which format to use instead).
+- **Tell apart what a format forbids** (H.264 in WebM) **from what Open
+  Record does not write yet** (Opus in MP4), and both from what this
+  repository cannot encode yet (Opus, FLAC, PCM, VP8, VP9).
+- **One table for code and documentation**, so the documented matrix
+  cannot drift from what the program does.
 
 ## Decision
 
@@ -219,6 +237,71 @@ fragment duration as the cluster duration. The EBML writing is in
   space and `Range` 1 limited or 2 full); `Audio` with
   `SamplingFrequency` and `Channels`.
 
+### Codec and container compatibility matrix (third part)
+
+The application layer owns the matrix, next to the muxing port
+(`ports::muxing`, file `ports/muxing/compatibility.rs`), because the
+recording service needs it before it opens an encoder and the port
+already names the containers and codecs:
+
+- `fit(container, codec) -> Fit`, with `video_fit` and `audio_fit`, a
+  `const fn` table over every `Container` and every `VideoCodec` and
+  `AudioCodec`. `Fit::Written`: the muxer writes it. `Fit::NotWritten`:
+  Open Record does not write it there (whatever the format allows), with
+  the reason and what to use instead. `Fit::Incompatible`: the format
+  does not hold it; only WebM's codec list is marked so.
+- `check_codecs(container, codecs)`, `check_combination(container,
+  video, audio)` and `check_tracks(container, &[TrackConfig])` return the
+  first codec the container does not take as an `Incompatibility`
+  (container, codec, fit), shown as "H.264 in WebM: WebM holds AV1, VP8 or
+  VP9 video, not H.264: write Matroska (.mkv) instead". It converts into
+  `MuxError::Unsupported` with that sentence, so callers that match on
+  `Unsupported` keep working. The matrix checks codecs only; the track
+  layout (a video track first, at most 33 tracks, audio alone refused in
+  MP4 and MOV) stays with each writer.
+- `Codec::encoded_by()` names the encoder of this repository that makes a
+  codec today, or `None`: kept by hand next to the table, separate from
+  the verdict, because the muxer writes packets encoded elsewhere too
+  (VP8, VP9 and Opus in Matroska). What a machine offers at run time
+  stays in each backend's `BackendDescriptor`.
+- `Container::ALL`, `Container::name()`, `Container::extension()`,
+  `Codec::ALL` and `Codec::name()` give the table its order and words.
+- `Muxer::open` calls `check_tracks` first and refuses any codec that is
+  not `Written` before it makes a writer. The writers keep their own
+  checks (records, sizes, layouts) as before, so a writer made directly
+  (`MatroskaWriter::new`) still refuses with its own message ("WebM holds
+  AV1, VP8 or VP9 video, not H264: ..."); through `Muxer::open` the
+  matrix's sentence comes first.
+- `Recording::start` (and `start_with_audio`) checks the plan's container
+  against the encoder's codec and every audio track's codec right after
+  the plan's own checks, and fails with `RecordingError::InvalidPlan`
+  before the session, the encoder, the muxer or the capture is opened.
+  No other code chooses a container: the desktop plan always asks for
+  fragmented MP4, and streaming outputs do not use `Container`.
+
+The matrix (a unit test renders it from the code and requires this exact
+table in this ADR and in `docs/formats.md`):
+
+| Codec | Encoder in Open Record | MP4 | fragmented MP4 | QuickTime (MOV) | Matroska (MKV) | WebM |
+| --- | --- | :---: | :---: | :---: | :---: | :---: |
+| AV1 | rav1e (software, every platform) | yes | yes | yes | yes | yes |
+| H.264 | NVENC (Windows, NVIDIA) | yes | yes | yes | yes | no (format) |
+| HEVC | NVENC (Windows, NVIDIA) | yes | yes | yes | yes | no (format) |
+| VP8 | none yet | not written | not written | not written | yes | yes |
+| VP9 | none yet | not written | not written | not written | yes | yes |
+| AAC | Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
+| Opus | none yet | not written | not written | not written | yes | yes |
+| FLAC | none yet | not written | not written | not written | not written | no (format) |
+| PCM | none yet | not written | not written | not written | not written | no (format) |
+
+"yes" is `Fit::Written`, "not written" `Fit::NotWritten`, "no (format)"
+`Fit::Incompatible`. The reasons for "not written": the MP4 and QuickTime
+writers write AV1, H.264 and HEVC video and AAC audio only; the Matroska
+writer does not write FLAC yet; PCM needs a sample format and bit depth
+that `AudioTrackConfig` does not carry. AV1 in MOV is written with the
+MP4 `av01` sample entry (decoded by Media Foundation, first part); whether
+Apple's players take it was not checked.
+
 ## Options considered
 
 ### One `mdat` per chunk, no port change
@@ -275,6 +358,28 @@ could last 32 ms. 1 ms is what FFmpeg and OBS write; the rounding is per
 block, so it never drifts (picture times within 0.5 ms of the exact
 time, as measured below). Not adopted.
 
+### Matrix: in the muxing adapter
+
+`Muxer` could have exposed the table. The recording service cannot call
+an adapter's own functions (ADR-0002), only the port, and it must refuse a
+plan before it opens an encoder; a `MuxingPort::check` method would make
+every test double implement it. A table in the port module answers both.
+
+### Matrix: format rules only
+
+Marking only what the formats forbid would leave Opus in MP4 "allowed"
+while `Muxer::open` refuses it. The table says what Open Record writes, and
+keeps the format's own rules apart (`Fit::Incompatible`), so the
+documented matrix is the behaviour.
+
+### Matrix: a new `MuxError` variant
+
+A typed `MuxError::Incompatible` would let callers tell a codec refusal
+from a layout refusal. The integration tests and callers match
+`MuxError::Unsupported` for refusals today, and the `Incompatibility` value
+is available to any caller through `check_tracks` before it opens; the
+conversion keeps one variant. The owner may prefer the typed variant.
+
 ## Consequences
 
 - `Muxer::open` writes classic MP4 and MOV for one video track and 0 to
@@ -329,6 +434,14 @@ time, as measured below). Not adopted.
   `fra`/`fre`). `LanguageBCP47` is not written.
 - Memory: the cue points grow with the file (one per keyframe cluster,
   16 bytes each); nothing else does.
+- Every combination of codec and container is refused or written by
+  `Muxer::open` exactly as the matrix says, with the matrix's sentence,
+  and a recording plan whose container does not take its codecs fails
+  before anything opens. A new writer or codec mapping must update the
+  table (`fit`), its expected rows in the unit test, this ADR and
+  `docs/formats.md`; the tests fail until all four agree.
+- `Codec::encoded_by` is kept by hand: a new encoder adapter must update
+  it, and nothing checks it against the adapters.
 
 ## Verification
 
@@ -413,6 +526,35 @@ file below:
   0 px, the first at 0 × 100 ns in all four cases, and the tone (96,256
   frames from 0, 0.250).
 
+Compatibility matrix (third part):
+
+- `cargo test -p openrecord-application --lib`: 342 passed. The matrix
+  tests check every cell against an expected row per codec, that only
+  WebM cells are `Incompatible`, that every reason names its codec (22
+  refused cells of 45), that fragmented and classic MP4 take the same
+  codecs, every combination of {no video, 5 video codecs} x {no audio, 4
+  audio codecs} x 5 containers against the per-codec verdicts (50
+  written, the video checked first), the AV1/H.264/HEVC x AAC/Opus/FLAC/PCM
+  x 5 containers cases by name, track order, the encoders marked, and
+  that `docs/formats.md` and this ADR hold the table the code renders.
+  The recording service refuses H.264 in WebM with "H.264 in WebM: WebM
+  holds AV1, VP8 or VP9 video, not H.264: write Matroska (.mkv) instead"
+  with neither the capture nor the muxer opened, records H.264 in MKV,
+  and checks every audio track (FLAC next to AAC in MKV refused, Opus in
+  MP4 refused, Opus with AV1 in WebM taken).
+- `cargo test -p openrecord-muxing --lib`: 86 passed. Through
+  `Muxer::open`, each of the 145 track sets (5 containers x 29 non-empty
+  sets of one optional video and one optional audio track, with valid
+  records) on a sink that can rewrite: 43 opened, 100 refused with
+  `MuxError::Unsupported` holding exactly the matrix's sentence, 2 (audio
+  alone in MP4 and MOV) refused by the writer's layout rule; the sink
+  held 0 bytes after every one.
+- `tests/tests/matroska.rs` (8 passed) now prints the matrix's refusals:
+  "unsupported: H.264 in WebM: WebM holds AV1, VP8 or VP9 video, not
+  H.264: write Matroska (.mkv) instead", the same for HEVC, and "AAC in
+  WebM: WebM holds Opus or Vorbis audio, not AAC: write Matroska (.mkv)
+  instead"; `tests/tests/classic_mp4.rs` (2 passed) is unchanged.
+
 ### Not verified
 
 - QuickTime Player, Apple platforms, VLC, FFmpeg/ffprobe/mkvalidator
@@ -421,7 +563,11 @@ file below:
 - A file past 4 GiB: the `co64` switch is unit-tested on the table, not
   on a written file.
 - Linux and macOS: the portable tests were run on Windows only.
-- A recording through `Recording::start` into MP4, MOV or MKV.
+- A recording through `Recording::start` into MP4, MOV or MKV (the
+  container check runs there, tested with stand-in ports only).
+- Whether the formats marked "not written" could hold those codecs
+  (Opus, FLAC or PCM in MP4 and MOV, VP8 and VP9 in MP4 and MOV, FLAC and
+  PCM in Matroska): the table does not claim it either way.
 - Other GPUs and NVENC generations.
 - Real VP8, VP9 and Opus streams (no encoder here), and an Opus or VP9
   WebM through any decoder; Matroska `CodecDelay` through Media Foundation
