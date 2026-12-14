@@ -560,6 +560,35 @@ mod tests {
     }
 
     #[test]
+    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_5() {
+        // Builds of the recordings folder branch wrote the folder into
+        // their version 3, before main's version 4 existed.
+        let dir = TempDir::new("prefs-v3-folder");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let folder = dir.path().join("Chosen");
+        let quoted = serde_json::to_string(folder.to_str().unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!(
+                r#"{{"format":"openrecord.preferences","version":3,"check_for_updates":false,"appearance":null,"recordings_folder":{quoted}}}"#
+            ),
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder.clone()));
+        assert_eq!(store.appearance().unwrap(), None);
+        assert!(!store.checks_for_updates().unwrap());
+        store.save_appearance(sample()).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder));
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"check_for_updates\": false"), "{text}");
+    }
+
+    #[test]
     fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_5() {
         let dir = TempDir::new("prefs-v4");
         let path = dir.path().join(PREFERENCES_FILE);
