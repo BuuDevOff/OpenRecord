@@ -1,6 +1,7 @@
 //! In-memory stand-ins for the destination, credential, preferences,
-//! audio routing, resource, virtual camera, program preview, recorder,
-//! recovery report, recordings folder and scene collection ports.
+//! audio routing, resource, virtual camera and its setup, program
+//! preview, recorder, recovery report, recordings folder and scene
+//! collection ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
@@ -33,7 +34,10 @@ use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, Scen
 use crate::ports::startup_recovery::{
     ConfirmedRemoval, RecordingKey, RecoveryActionError, RecoveryStatus, StartupRecovery,
 };
-use crate::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
+use crate::ports::virtual_camera::{
+    CameraName, SetupAvailability, SetupError, VirtualCameraPort, VirtualCameraSetup,
+    VirtualCameraStatus,
+};
 
 fn poisoned() -> ApplicationError {
     ApplicationError::Adapter("in-memory store lock poisoned".into())
@@ -118,6 +122,7 @@ pub struct InMemoryPreferencesStore {
     /// `None` until the user changes it: on.
     checks_for_updates: Mutex<Option<bool>>,
     recordings_folder: Mutex<Option<PathBuf>>,
+    camera_name: Mutex<Option<CameraName>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
@@ -163,6 +168,15 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.recordings_folder.lock().map_err(|_| poisoned())? = folder.map(Path::to_path_buf);
+        Ok(())
+    }
+
+    fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+        Ok(self.camera_name.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_camera_name(&self, name: &CameraName) -> Result<(), ApplicationError> {
+        *self.camera_name.lock().map_err(|_| poisoned())? = Some(name.clone());
         Ok(())
     }
 }
@@ -300,7 +314,7 @@ impl VirtualCameraPort for UnavailableVirtualCamera {
         }
     }
 
-    fn start(&self) -> Result<(), ApplicationError> {
+    fn start(&self, _name: &CameraName) -> Result<(), ApplicationError> {
         Err(ApplicationError::NotImplemented("virtual camera"))
     }
 
@@ -310,6 +324,39 @@ impl VirtualCameraPort for UnavailableVirtualCamera {
 
     fn push_frame(&self, _frame: &VideoFrame) -> Result<(), ApplicationError> {
         Ok(())
+    }
+}
+
+/// A virtual camera setup with nothing the app can install: macOS, Linux
+/// (the user loads v4l2loopback), and builds without a camera.
+#[derive(Debug, Clone)]
+pub struct UnavailableCameraSetup {
+    reason: String,
+}
+
+impl UnavailableCameraSetup {
+    /// A setup reporting `reason` as why nothing can be installed.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl VirtualCameraSetup for UnavailableCameraSetup {
+    fn availability(&self) -> SetupAvailability {
+        SetupAvailability::NotApplicable {
+            reason: self.reason.clone(),
+        }
+    }
+
+    fn install(&self) -> Result<(), SetupError> {
+        Err(SetupError::Failed(self.reason.clone()))
+    }
+
+    fn uninstall(&self) -> Result<(), SetupError> {
+        Err(SetupError::Failed(self.reason.clone()))
     }
 }
 

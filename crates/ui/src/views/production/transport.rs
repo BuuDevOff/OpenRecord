@@ -26,7 +26,7 @@ use super::controls::{
 };
 use super::surfaces::Drawer;
 use super::workspace::LayoutBar;
-use super::ProductionView;
+use super::{camera_setup, ProductionView};
 use crate::components::{
     button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button, stat,
     tooltip, ButtonKind, IconName,
@@ -98,8 +98,11 @@ pub(super) fn render(
 ) -> Div {
     let go_live = controls::go_live(PIPELINE_WIRED, view.channels.enabled_count());
     let record = &view.record.shown;
-    let camera =
-        VirtualCameraControl::from_status(view.camera.status.as_ref(), view.camera.pending);
+    let camera = VirtualCameraControl::from_status(
+        view.camera.status.as_ref(),
+        view.camera.pending,
+        view.camera.setup_offered,
+    );
     let line = StatusLine {
         hovered: view.hint,
         camera_error: view.camera.error.as_ref(),
@@ -142,7 +145,14 @@ pub(super) fn render(
                 .map(|elapsed| timer(elapsed, palette)),
         )
         .child(hairline(palette))
-        .child(camera_button(&camera, &focus.camera, palette, window, cx))
+        .child(
+            // The setup dialog floats above the control it belongs to.
+            div()
+                .relative()
+                .flex_none()
+                .child(camera_button(&camera, &focus.camera, palette, window, cx))
+                .children(camera_setup::render(view, palette, cx)),
+        )
         .child(replay_button)
         .child(screenshot_button)
         .child(hairline(palette))
@@ -445,9 +455,8 @@ fn camera_button(
     }));
     let element = reachable(element, focus, radius::MD, palette, window);
     match camera.action {
-        Some(action) => {
-            element.on_click(cx.listener(move |view, _, _, cx| view.run_camera(action, cx)))
-        }
+        Some(action) => element
+            .on_click(cx.listener(move |view, _, window, cx| view.run_camera(action, window, cx))),
         None => element,
     }
 }

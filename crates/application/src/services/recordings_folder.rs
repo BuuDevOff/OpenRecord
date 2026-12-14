@@ -228,6 +228,7 @@ mod tests {
     use crate::errors::ApplicationError;
     use crate::in_memory::InMemoryPreferencesStore;
     use crate::ports::preferences::AppearancePreferences;
+    use crate::ports::virtual_camera::CameraName;
 
     const TIME: LocalTime = LocalTime {
         year: 2026,
@@ -306,6 +307,14 @@ mod tests {
             Err(ApplicationError::Adapter(
                 "cannot access C:\\Users\\someone\\preferences.json".into(),
             ))
+        }
+
+        fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+            Ok(None)
+        }
+
+        fn save_camera_name(&self, _: &CameraName) -> Result<(), ApplicationError> {
+            Ok(())
         }
     }
 

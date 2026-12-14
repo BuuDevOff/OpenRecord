@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 5:
+//! Format, version 6:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 5,
+//!   "version": 6,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -35,22 +35,30 @@
 //!     "opaque_canvases": true,
 //!     "pointer_sheen": false
 //!   },
-//!   "recordings_folder": "D:\\Recordings"
+//!   "recordings_folder": "D:\\Recordings",
+//!   "virtual_camera": {
+//!     "name": "Open Record"
+//!   }
 //! }
 //! ```
 //!
-//! Version 4 is the same without `recordings_folder`, which then reads as
-//! `null`. Version 3 also lacks `pointer_sheen`, which then reads as
-//! `false`, its default. Version 2 also lacks `check_for_updates` and
+//! Version 5 is the same without `virtual_camera` (ADR-0033), which then
+//! reads as `null`. Version 4 also lacks `recordings_folder`, which then
+//! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
+//! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 5.
+//! versions are read and rewritten as version 6. Every field is read
+//! whenever it is present, so the version 3 files of builds that wrote
+//! `recordings_folder` or `virtual_camera` early keep them too.
 //!
-//! `appearance` is `null` until the user changes it, and
-//! `recordings_folder` while recordings go to the default folder; a folder
-//! is an absolute path, stored as text. Unknown fields are ignored when
-//! reading and lost when the file is written again: a change that adds a
-//! field must therefore raise `version`. Every write holds every field, so
-//! saving one preference keeps the others.
+//! `appearance` and `virtual_camera` are `null` until the user changes
+//! them, and `recordings_folder` while recordings go to the default
+//! folder; a folder is an absolute path, stored as text. A camera name
+//! that is not valid (`CameraName::parse`) makes the file corrupt, like a
+//! percentage above 100 or a relative folder. Unknown fields are ignored
+//! when reading and lost when the file is written again: a change that
+//! adds a field must therefore raise `version`. Every write holds every
+//! field, so saving one preference keeps the others.
 
 use std::fmt;
 use std::fs;
@@ -63,6 +71,7 @@ use openrecord_application::ports::preferences::{
     is_valid_recordings_folder, AppearancePreferences, AppearanceTheme, BackdropMaterial,
     PreferencesStore,
 };
+use openrecord_application::ports::virtual_camera::CameraName;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -72,7 +81,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 5;
+const VERSION: u64 = 6;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -135,6 +144,7 @@ struct Saved {
     appearance: Option<AppearancePreferences>,
     checks_for_updates: bool,
     recordings_folder: Option<PathBuf>,
+    camera_name: Option<CameraName>,
 }
 
 impl Default for Saved {
@@ -143,6 +153,7 @@ impl Default for Saved {
             appearance: None,
             checks_for_updates: true,
             recordings_folder: None,
+            camera_name: None,
         }
     }
 }
@@ -274,6 +285,19 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn camera_name(&self) -> Result<Option<CameraName>, ApplicationError> {
+        Ok(self.lock().camera_name.clone())
+    }
+
+    fn save_camera_name(&self, name: &CameraName) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            camera_name: Some(name.clone()),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -292,9 +316,9 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 to 5: version 1 has no `opaque_canvases`, versions 1 and 2
-/// no `check_for_updates`, versions 1 to 3 no `pointer_sheen` and
-/// versions 1 to 4 no `recordings_folder`.
+/// Versions 1 to 6: version 1 has no `opaque_canvases`, versions 1 and 2
+/// no `check_for_updates`, versions 1 to 3 no `pointer_sheen`, versions 1
+/// to 4 no `recordings_folder` and versions 1 to 5 no `virtual_camera`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -307,6 +331,14 @@ struct File {
     /// Missing before version 5.
     #[serde(default)]
     recordings_folder: Option<String>,
+    /// Missing before version 6.
+    #[serde(default)]
+    virtual_camera: Option<StoredCamera>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredCamera {
+    name: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -350,6 +382,15 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         Some(_) => return Err(DecodeError::Corrupt),
         None => None,
     };
+    let camera_name = match file.virtual_camera {
+        // The same rule as a name typed in the app, trimming included: a
+        // name that reads back different from what is stored is corrupt.
+        Some(camera) => match CameraName::parse(&camera.name) {
+            Ok(name) if name.as_str() == camera.name => Some(name),
+            _ => return Err(DecodeError::Corrupt),
+        },
+        None => None,
+    };
     Ok(Saved {
         appearance: file
             .appearance
@@ -358,6 +399,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
             .transpose()?,
         checks_for_updates: file.check_for_updates,
         recordings_folder,
+        camera_name,
     })
 }
 
@@ -406,6 +448,9 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         version: VERSION,
         check_for_updates: saved.checks_for_updates,
         recordings_folder,
+        virtual_camera: saved.camera_name.as_ref().map(|name| StoredCamera {
+            name: name.as_str().to_owned(),
+        }),
         appearance: saved.appearance.map(|appearance| StoredAppearance {
             theme: match appearance.theme {
                 AppearanceTheme::Dark => "dark",
@@ -486,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_5() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_6() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -503,11 +548,12 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), None);
         store.save_appearance(read).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"version\": 6"), "{text}");
         assert!(text.contains("\"opaque_canvases\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": true"), "{text}");
         assert!(text.contains("\"pointer_sheen\": false"), "{text}");
         assert!(text.contains("\"recordings_folder\": null"), "{text}");
+        assert!(text.contains("\"virtual_camera\": null"), "{text}");
     }
 
     #[test]
@@ -532,7 +578,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_5() {
+    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_6() {
         let dir = TempDir::new("prefs-v3");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -552,7 +598,7 @@ mod tests {
             })
             .unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"version\": 6"), "{text}");
         assert!(text.contains("\"pointer_sheen\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
         drop(store);
@@ -560,7 +606,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_5() {
+    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_6() {
         // Builds of the recordings folder branch wrote the folder into
         // their version 3, before main's version 4 existed.
         let dir = TempDir::new("prefs-v3-folder");
@@ -584,12 +630,12 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         assert_eq!(store.appearance().unwrap(), Some(sample()));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"version\": 6"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
     }
 
     #[test]
-    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_5() {
+    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_6() {
         let dir = TempDir::new("prefs-v4");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -609,7 +655,7 @@ mod tests {
         assert!(!store.checks_for_updates().unwrap());
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"version\": 6"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
     }
 
@@ -637,7 +683,7 @@ mod tests {
         assert_eq!(store.appearance().unwrap(), Some(stored));
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"version\": 6"), "{text}");
     }
 
     #[test]
@@ -697,6 +743,116 @@ mod tests {
         }
     }
 
+    fn camera(name: &str) -> CameraName {
+        CameraName::parse(name).unwrap()
+    }
+
+    #[test]
+    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_6() {
+        let dir = TempDir::new("prefs-v5");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let folder = dir.path().join("Recordings");
+        let quoted = serde_json::to_string(folder.to_str().unwrap()).unwrap();
+        fs::write(
+            &path,
+            format!(
+                r#"{{"format":"openrecord.preferences","version":5,"check_for_updates":false,"appearance":{{"theme":"light","window_opacity":85,"blur":0,"material":"mica","glow":35,"light":100,"opaque":true,"opaque_canvases":false,"pointer_sheen":true}},"recordings_folder":{quoted}}}"#
+            ),
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder.clone()));
+        assert_eq!(store.camera_name().unwrap(), None);
+        store.save_camera_name(&camera("Studio cam")).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.camera_name().unwrap(), Some(camera("Studio cam")));
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 6"), "{text}");
+        assert!(text.contains("\"name\": \"Studio cam\""), "{text}");
+    }
+
+    #[test]
+    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_6() {
+        // Builds of the virtual camera self-install branch wrote the name
+        // into their version 3, before main's versions 4 and 5 existed.
+        let dir = TempDir::new("prefs-v3-camera");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":3,"appearance":{"theme":"light","window_opacity":85,"blur":0,"material":"mica","glow":35,"light":100,"opaque":true,"opaque_canvases":false},"virtual_camera":{"name":"Desk"}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
+        let stored = AppearancePreferences {
+            pointer_sheen: false,
+            ..sample()
+        };
+        assert_eq!(store.appearance().unwrap(), Some(stored));
+        assert!(store.checks_for_updates().unwrap());
+        assert_eq!(store.recordings_folder().unwrap(), None);
+        store.save_checks_for_updates(false).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
+        assert_eq!(store.appearance().unwrap(), Some(stored));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 6"), "{text}");
+    }
+
+    #[test]
+    fn the_camera_name_and_the_other_preferences_are_saved_together() {
+        let dir = TempDir::new("prefs-camera");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let folder = dir.path().join("Recordings");
+        let store = open(&path);
+        store.save_camera_name(&camera("Studio cam")).unwrap();
+        // Saving one keeps the others, in memory and on disk.
+        store.save_appearance(sample()).unwrap();
+        store.save_recordings_folder(Some(&folder)).unwrap();
+        store.save_checks_for_updates(false).unwrap();
+        store.save_camera_name(&camera("Desk")).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder));
+        assert!(!store.checks_for_updates().unwrap());
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"name\": \"Desk\""), "{text}");
+    }
+
+    #[test]
+    fn an_invalid_camera_name_makes_the_file_corrupt() {
+        let long = "a".repeat(CameraName::MAX_CHARS + 1);
+        for (n, name) in [
+            "",
+            " padded ",
+            "bell\\u0007",
+            "evil\\u202egpj",
+            long.as_str(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let dir = TempDir::new(&format!("prefs-bad-camera-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(
+                r#"{{"format":"openrecord.preferences","version":6,"appearance":null,"virtual_camera":{{"name":"{name}"}}}}"#
+            );
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            assert!(opened.set_aside.is_some(), "case {n}");
+            assert_eq!(opened.store.camera_name().unwrap(), None, "case {n}");
+        }
+    }
+
     #[test]
     fn a_null_appearance_means_nothing_is_saved() {
         let dir = TempDir::new("prefs-null");
@@ -735,12 +891,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":6,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":7,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (6, VERSION)),
+            }) => assert_eq!((found, supported), (7, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);

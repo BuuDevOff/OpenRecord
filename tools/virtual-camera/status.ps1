@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Reports the state of the Open Record virtual camera component (ADR-0016).
+Reports the state of the Open Record virtual camera component (ADR-0016,
+ADR-0033).
 
 .DESCRIPTION
 Read-only: no administrator rights needed, nothing is changed. Prints the
@@ -9,6 +10,10 @@ Windows build, the COM registration, the installed DLL, the allow-list,
 the Frame Server services and whether a camera source currently holds the
 frame ring. Exits with 0 when the installation is complete and this
 account may use the camera, 1 otherwise.
+
+Open Record installs the component itself the first time Virtual camera
+is clicked, and removes it from Settings > Virtual camera. This script
+only reads.
 #>
 [CmdletBinding()]
 param()
@@ -23,6 +28,7 @@ $ClassKey = "SOFTWARE\Classes\CLSID\$Clsid"
 $SettingsKey = 'SOFTWARE\OpenRecord\VirtualCamera'
 $ProtocolVersion = 1
 $RingName = 'Global\OpenRecord.VirtualCamera.v1'
+$DllName = 'openrecord_virtual_camera_source.dll'
 $MinBuild = 22000
 
 $problems = New-Object System.Collections.Generic.List[string]
@@ -46,6 +52,7 @@ if ($server) {
     $server.Dispose()
     Report 'Registered DLL' $path
     Report 'ThreadingModel' $threading
+    if ($path -and (Split-Path -Leaf $path) -ne $DllName) { $problems.Add("The registered DLL is not $DllName.") }
     if ($threading -ne 'Both') { $problems.Add("ThreadingModel is '$threading', expected 'Both'.") }
     if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) {
         $file = Get-Item -LiteralPath $path
@@ -64,7 +71,7 @@ if ($server) {
 }
 else {
     Report 'Registered DLL' '(not registered)'
-    $problems.Add('The camera source is not registered: run install.ps1 as administrator.')
+    $problems.Add('The camera source is not registered: click Virtual camera in Open Record to install it.')
 }
 
 # Allow-list.
@@ -92,12 +99,12 @@ if ($settings) {
         Report 'Allowed user' "$sid $account"
     }
     if (@($allowed) -notcontains $me) {
-        $problems.Add("This account ($me) is not in AllowedUsers: run install.ps1 -User with this account.")
+        $problems.Add("This account ($me) is not in AllowedUsers: click Virtual camera in Open Record while signed in with this account.")
     }
 }
 else {
     Report 'Settings' '(missing)'
-    if ($machineKey.OpenSubKey($ClassKey)) { $problems.Add("HKLM\$SettingsKey is missing: run install.ps1 again.") }
+    if ($machineKey.OpenSubKey($ClassKey)) { $problems.Add("HKLM\$SettingsKey is missing: install the camera again from Open Record.") }
 }
 $machineKey.Dispose()
 

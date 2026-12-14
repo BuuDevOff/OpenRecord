@@ -26,7 +26,8 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
         | SettingsCategory::Destinations
         | SettingsCategory::Appearance
         | SettingsCategory::Updates
-        | SettingsCategory::Recording => return None,
+        | SettingsCategory::Recording
+        | SettingsCategory::VirtualCamera => return None,
         SettingsCategory::General => InfoPage {
             now: &[
                 "English only for now.",
@@ -120,6 +121,7 @@ mod tests {
                     | SettingsCategory::Appearance
                     | SettingsCategory::Updates
                     | SettingsCategory::Recording
+                    | SettingsCategory::VirtualCamera
             );
             match info(category) {
                 None => assert!(has_own_view, "{category:?} has no page"),

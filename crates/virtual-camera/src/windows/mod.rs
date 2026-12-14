@@ -2,10 +2,11 @@
 //!
 //! Windows 11 (build 22000+) lets an app create a camera backed by a COM
 //! media source that the Windows Camera Frame Server loads. Open Record
-//! creates a per-user camera that lasts only while it runs; the media
-//! source (`openrecord-virtual-camera-source`, installed by the owner with
-//! `tools/virtual-camera/install.ps1`) reads frames from the shared frame
-//! ring this backend writes.
+//! creates a per-user camera, under the name the user chose, that lasts
+//! only while it runs; the media source (`openrecord-virtual-camera-source`,
+//! installed by the app itself through one permission prompt, ADR-0033,
+//! see [`setup`]) reads frames from the shared frame ring this backend
+//! writes.
 //!
 //! Status, computed on demand: `Unsupported` before build 22000 or
 //! without the Media Foundation virtual camera API (the OS check is cached
@@ -14,6 +15,7 @@
 //! reads cached for 1 s); `Running` once started; otherwise `Ready`.
 //! `start` refuses to go further unless the status is `Ready`, so it never
 //! reaches `MFCreateVirtualCamera` on a machine without the component.
+//! The reasons never name a path or an account.
 //!
 //! This is the only module of the crate besides `linux` that may use
 //! `unsafe`: Win32 and COM calls require it. Every `unsafe` block states
@@ -24,6 +26,7 @@
 
 mod registry;
 mod session;
+pub mod setup;
 mod shared_memory;
 mod system;
 mod token;
@@ -33,12 +36,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::{Duration, Instant};
 
-use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
+use openrecord_application::ports::virtual_camera::{
+    CameraName, VirtualCameraPort, VirtualCameraStatus,
+};
 use openrecord_application::ApplicationError;
 use openrecord_media_core::VideoFrame;
 use tracing::{debug, info, warn};
 
 pub use session::{CameraRequest, CameraSession, MfApi, SystemMf};
+pub use setup::WindowsCameraSetup;
 pub use shared_memory::RingMapping;
 
 use crate::convert::{check_frame, Converter, Source};
@@ -54,7 +60,12 @@ const INSTALL_CACHE: Duration = Duration::from_secs(1);
 const RING_RETRY: Duration = Duration::from_millis(500);
 
 const WINDOWS_11: &str = "The virtual camera needs Windows 11, build 22000 or later.";
-const INSTALL: &str = "run tools\\virtual-camera\\install.ps1 as administrator";
+/// Why the camera is not ready, when its component is not installed. The
+/// Virtual camera control offers to install it.
+const NOT_INSTALLED: &str = "The camera is not installed yet.";
+const COMPONENT_MISSING: &str = "The camera component is missing. Install it again.";
+const ACCOUNT_NOT_ALLOWED: &str = "This Windows account is not set up for the camera yet.";
+const ACCOUNT_UNKNOWN: &str = "This Windows account cannot be identified.";
 
 /// The facts the status depends on, read from the system.
 pub trait Environment: Send + Sync + 'static {
@@ -311,29 +322,21 @@ impl<E: Environment, M: MfApi> WindowsVirtualCamera<E, M> {
     fn check_installation(&self) -> Result<(), String> {
         let env = &self.environment;
         let Some(path) = env.registered_server() else {
-            return Err(format!(
-                "The Open Record camera component is not installed: {INSTALL}."
-            ));
+            return Err(NOT_INSTALLED.into());
         };
         if !env.file_exists(&path) {
-            return Err(format!(
-                "The camera component registered at {} is missing: {INSTALL} again.",
-                path.display()
-            ));
+            return Err(COMPONENT_MISSING.into());
         }
         let allowed = env.allowed_users().unwrap_or_default();
         let Some(user) = env.current_user().as_deref().and_then(Sid::parse) else {
-            return Err("The SID of this Windows account cannot be read.".into());
+            return Err(ACCOUNT_UNKNOWN.into());
         };
         if !allowed
             .iter()
             .filter_map(|sid| Sid::parse(sid))
             .any(|sid| sid == user)
         {
-            return Err(format!(
-                "This Windows account may not use the virtual camera: {INSTALL} with -User \
-                 set to this account."
-            ));
+            return Err(ACCOUNT_NOT_ALLOWED.into());
         }
         Ok(())
     }
@@ -390,7 +393,7 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
         }
     }
 
-    fn start(&self) -> Result<(), ApplicationError> {
+    fn start(&self, name: &CameraName) -> Result<(), ApplicationError> {
         let mut running = self.running()?;
         if running.is_some() {
             return Ok(());
@@ -406,7 +409,7 @@ impl<E: Environment, M: MfApi> VirtualCameraPort for WindowsVirtualCamera<E, M> 
             VirtualCameraStatus::Running => return Ok(()),
         }
         let request = CameraRequest {
-            friendly_name: ids::FRIENDLY_NAME.into(),
+            friendly_name: name.as_str().to_owned(),
             source_clsid: ids::SOURCE_CLSID.into(),
             writer_mutex: self.names.writer_mutex.clone(),
         };

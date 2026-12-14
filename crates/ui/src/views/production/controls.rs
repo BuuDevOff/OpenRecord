@@ -63,6 +63,8 @@ pub const REPLAY_UNWIRED: &str = "Replay is not available yet.";
 pub const SCREENSHOT_UNWIRED: &str = "Screenshots are not available yet.";
 /// What starting the virtual camera does.
 const CAMERA_START: &str = "Start a webcam other apps can use.";
+/// While the camera component installs (ADR-0033).
+const CAMERA_INSTALLING: &str = "Installing the virtual camera…";
 
 /// Whether a control can be used, and if not, why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -287,6 +289,9 @@ pub enum CameraAction {
     Start,
     /// Stop it.
     Stop,
+    /// Open the setup dialog, which installs the camera component and
+    /// starts the camera (ADR-0033). In flight, the install.
+    Setup,
 }
 
 /// The virtual camera control, derived from the port's status.
@@ -298,16 +303,21 @@ pub struct VirtualCameraControl {
     pub kind: ButtonKind,
     /// What a press does; `None` when the control is disabled.
     pub action: Option<CameraAction>,
-    /// Why it is disabled, or what it is doing.
+    /// Why it is disabled, what it is doing, or why it must be set up
+    /// first.
     pub reason: Option<SharedString>,
 }
 
 impl VirtualCameraControl {
     /// The control for `status` (`None` until the first status arrives)
-    /// while `pending` is in flight.
+    /// while `pending` is in flight. `setup_offered` says whether the app
+    /// can install what a `NotInstalled` camera lacks (ADR-0033); when it
+    /// cannot (v4l2loopback on Linux), the control stays disabled with
+    /// the port's reason.
     pub fn from_status(
         status: Option<&VirtualCameraStatus>,
         pending: Option<CameraAction>,
+        setup_offered: bool,
     ) -> Self {
         let disabled = |label, reason: SharedString| Self {
             label,
@@ -322,14 +332,22 @@ impl VirtualCameraControl {
             (Some(CameraAction::Stop), _) => {
                 disabled("Stopping…", "Stopping the virtual camera…".into())
             }
+            (Some(CameraAction::Setup), _) => disabled("Installing…", CAMERA_INSTALLING.into()),
             (None, None) => disabled("Virtual camera", "Checking the virtual camera…".into()),
-            (
-                None,
-                Some(
-                    VirtualCameraStatus::Unsupported { reason }
-                    | VirtualCameraStatus::NotInstalled { reason },
-                ),
-            ) => disabled("Virtual camera", reason.clone().into()),
+            (None, Some(VirtualCameraStatus::Unsupported { reason })) => {
+                disabled("Virtual camera", reason.clone().into())
+            }
+            (None, Some(VirtualCameraStatus::NotInstalled { reason })) if !setup_offered => {
+                disabled("Virtual camera", reason.clone().into())
+            }
+            // The component is missing or this account is not allowed:
+            // a press opens the setup dialog.
+            (None, Some(VirtualCameraStatus::NotInstalled { reason })) => Self {
+                label: "Virtual camera",
+                kind: ButtonKind::Secondary,
+                action: Some(CameraAction::Setup),
+                reason: Some(reason.clone().into()),
+            },
             (None, Some(VirtualCameraStatus::Ready)) => Self {
                 label: "Virtual camera",
                 kind: ButtonKind::Secondary,
@@ -624,7 +642,7 @@ mod tests {
 
     #[test]
     fn the_camera_is_checked_before_its_status_arrives() {
-        let control = VirtualCameraControl::from_status(None, None);
+        let control = VirtualCameraControl::from_status(None, None, true);
         assert_eq!(control.action, None);
         assert_eq!(
             control.reason.as_deref(),
@@ -633,33 +651,51 @@ mod tests {
     }
 
     #[test]
-    fn an_unavailable_camera_shows_the_ports_reason() {
+    fn an_unsupported_camera_is_disabled_with_the_ports_reason() {
         let unsupported = VirtualCameraStatus::Unsupported {
             reason: "Needs Windows 11.".into(),
         };
-        let control = VirtualCameraControl::from_status(Some(&unsupported), None);
+        let control = VirtualCameraControl::from_status(Some(&unsupported), None, true);
         assert_eq!(control.action, None);
         assert_eq!(control.reason.as_deref(), Some("Needs Windows 11."));
+    }
 
+    #[test]
+    fn a_camera_not_installed_offers_the_setup_and_says_why() {
         let missing = VirtualCameraStatus::NotInstalled {
-            reason: "Install the camera component from Settings.".into(),
+            reason: "The camera is not installed yet.".into(),
         };
-        let control = VirtualCameraControl::from_status(Some(&missing), None);
+        let control = VirtualCameraControl::from_status(Some(&missing), None, true);
+        assert_eq!(control.action, Some(CameraAction::Setup));
+        assert_eq!(control.label, "Virtual camera");
+        assert_eq!(control.hint(), "The camera is not installed yet.");
+
+        let installing =
+            VirtualCameraControl::from_status(Some(&missing), Some(CameraAction::Setup), true);
+        assert_eq!(installing.action, None);
+        assert_eq!(installing.label, "Installing…");
+        assert_eq!(installing.hint(), CAMERA_INSTALLING);
+
+        // Nothing the app can install (v4l2loopback on Linux): disabled,
+        // with the port's reason.
+        let loopback = VirtualCameraStatus::NotInstalled {
+            reason: "Load v4l2loopback.".into(),
+        };
+        let control = VirtualCameraControl::from_status(Some(&loopback), None, false);
         assert_eq!(control.action, None);
-        assert_eq!(
-            control.hint(),
-            "Install the camera component from Settings."
-        );
+        assert_eq!(control.hint(), "Load v4l2loopback.");
     }
 
     #[test]
     fn a_ready_camera_starts_and_a_running_one_stops() {
-        let ready = VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None);
+        let ready =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
         assert_eq!(ready.action, Some(CameraAction::Start));
         assert_eq!(ready.kind, ButtonKind::Secondary);
         assert_eq!(ready.reason, None);
 
-        let running = VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Running), None);
+        let running =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Running), None, true);
         assert_eq!(running.action, Some(CameraAction::Stop));
         assert_eq!(running.kind, ButtonKind::Primary);
         assert_eq!(running.label, "Virtual camera on");
@@ -670,12 +706,14 @@ mod tests {
         let starting = VirtualCameraControl::from_status(
             Some(&VirtualCameraStatus::Ready),
             Some(CameraAction::Start),
+            true,
         );
         assert_eq!(starting.label, "Starting…");
         assert_eq!(starting.action, None);
         let stopping = VirtualCameraControl::from_status(
             Some(&VirtualCameraStatus::Running),
             Some(CameraAction::Stop),
+            true,
         );
         assert_eq!(stopping.label, "Stopping…");
         assert_eq!(stopping.action, None);
@@ -690,6 +728,7 @@ mod tests {
                 reason: "Not in this build.".into(),
             }),
             None,
+            true,
         );
         let line = |hovered, camera_error| StatusLine {
             hovered,
@@ -727,7 +766,8 @@ mod tests {
     #[test]
     fn the_idle_line_tells_what_the_recorder_does() {
         let go_live = go_live(false, 0);
-        let camera = VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None);
+        let camera =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
         let text = |record: &RecordControl, camera_error| {
             StatusLine {
                 hovered: None,
@@ -822,7 +862,8 @@ mod tests {
     #[test]
     fn the_follow_up_goes_with_the_recorders_sentence() {
         let go_live = go_live(false, 0);
-        let camera = VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None);
+        let camera =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
         let record = RecordControl::from_status(Some(&ready(Some("Clip.mp4"), None)), None);
         let show = RecordFollowUp::ShowInFolder(clip());
         let missing: SharedString = RECORDING_MISSING.into();
@@ -883,6 +924,7 @@ mod tests {
             (Some(VirtualCameraStatus::Running), None),
             (Some(VirtualCameraStatus::Ready), Some(CameraAction::Start)),
             (Some(VirtualCameraStatus::Running), Some(CameraAction::Stop)),
+            (Some(VirtualCameraStatus::Ready), Some(CameraAction::Setup)),
         ];
         // The recorder's own sentences (setup, reasons, problems) come from
         // a port; these use the launcher's longest setup and the longest
@@ -915,7 +957,8 @@ mod tests {
                     let record =
                         RecordControl::from_status(record_status.as_ref(), *record_pending);
                     for (status, pending) in &cameras {
-                        let camera = VirtualCameraControl::from_status(status.as_ref(), *pending);
+                        let camera =
+                            VirtualCameraControl::from_status(status.as_ref(), *pending, true);
                         for hovered in hints {
                             let text = StatusLine {
                                 hovered,

@@ -27,6 +27,7 @@ mod recording;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 mod updates;
+mod virtual_camera;
 
 use std::rc::Rc;
 
@@ -59,6 +60,8 @@ pub struct SettingsView {
     updates: updates::UpdatesPage,
     /// The Recording page: the recordings folder.
     recording: RecordingPage,
+    /// The Virtual camera page (ADR-0033).
+    camera: virtual_camera::CameraPage,
     /// Focus handles of the page controls.
     focus: FocusPool,
     /// Where to move keyboard focus once the frame is drawn: state changes
@@ -86,6 +89,7 @@ impl SettingsView {
             destinations: DestinationsPage::default(),
             updates: updates::UpdatesPage::default(),
             recording: RecordingPage::default(),
+            camera: virtual_camera::CameraPage::default(),
             focus: FocusPool::default(),
             pending_focus: None,
             visible_focus: None,
@@ -105,7 +109,7 @@ impl SettingsView {
     /// Show the page of `category`. Leaving the Destinations page closes
     /// its form, wiping the key typed into it; selecting Destinations
     /// again keeps the form open. Selecting Recording reads the folder
-    /// again.
+    /// again, and leaving Virtual camera resets that page.
     pub fn select(&mut self, category: SettingsCategory, cx: &mut Context<'_, Self>) {
         if self.category == category {
             return;
@@ -116,6 +120,10 @@ impl SettingsView {
         if category == SettingsCategory::Recording {
             self.read_recording_folder(cx);
         }
+        // The camera page reads its state again each time it is shown.
+        if self.category == SettingsCategory::VirtualCamera {
+            self.camera.leave();
+        }
         self.category = category;
         cx.notify();
     }
@@ -124,6 +132,7 @@ impl SettingsView {
     /// typed into it. The category stays selected.
     pub fn leave(&mut self, cx: &mut Context<'_, Self>) {
         self.destinations.close(cx);
+        self.camera.leave();
         cx.notify();
     }
 }
@@ -153,6 +162,7 @@ impl Render for SettingsView {
             SettingsCategory::Appearance => self.render_appearance(&palette, cx),
             SettingsCategory::Updates => self.render_updates(&palette, cx),
             SettingsCategory::Recording => self.render_recording(&palette, cx),
+            SettingsCategory::VirtualCamera => self.render_virtual_camera(&palette, cx),
             category => info_pages::render(
                 category,
                 info_pages::StorageNotes {

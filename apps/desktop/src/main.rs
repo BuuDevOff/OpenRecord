@@ -26,7 +26,10 @@
 //! - Wire the operating system's resource counters (ADR-0015).
 //! - Wire the platform's exposure tracker, which tells the views whether a
 //!   part of the window can be seen (ADR-0034).
-//! - Wire the platform's virtual camera backend (ADR-0016).
+//! - Wire the platform's virtual camera backend (ADR-0016) and the
+//!   install and removal of its component (ADR-0033). Started as that
+//!   elevated step (`--vcam-install`, `--vcam-uninstall`), the process
+//!   does only the step and exits, before anything else runs.
 //! - Build the stream fan-out service over the RTMP and RTMPS adapter
 //!   (ADR-0023). It stays idle: no UI control starts a stream yet.
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
@@ -81,6 +84,11 @@ use tracing_subscriber::EnvFilter;
 const EXIT_WAIT: Duration = Duration::from_secs(60);
 
 fn main() {
+    // First, before logging or any window: the elevated install step of
+    // the virtual camera relaunches this executable (ADR-0033).
+    if let Some(code) = openrecord_virtual_camera::run_setup_step() {
+        std::process::exit(code);
+    }
     init_tracing();
     info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -118,6 +126,7 @@ fn main() {
     services.exposure = Arc::new(SystemExposureTracker::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     services.updates = update_services();
+    services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // Kept for the whole session. Nothing starts a stream yet: no UI
     // control is wired to it (ADR-0023).
     let _streaming = Arc::new(StreamingService::new(

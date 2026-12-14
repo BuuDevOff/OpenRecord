@@ -20,6 +20,10 @@ tracing.workspace = true
 # capture adapter. Media Foundation functions are resolved at run time
 # (see src/windows/system.rs), so these features add no load-time import
 # of mfplat.dll or mfsensorgroup.dll to the binaries that link this crate.
+# The installation from the app (ADR-0033) adds Win32_UI_Shell (the
+# permission prompt and the Program Files folder),
+# Win32_UI_WindowsAndMessaging (the prompt's owner window) and
+# Win32_System_SystemInformation (the processor and the system folder).
 windows = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Media_MediaFoundation",
@@ -30,7 +34,10 @@ windows = { version = "0.101", features = [
     "Win32_System_Memory",
     "Win32_System_Performance",
     "Win32_System_Registry",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

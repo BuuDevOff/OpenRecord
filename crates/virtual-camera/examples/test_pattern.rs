@@ -1,7 +1,7 @@
 //! Publish a moving test pattern through the virtual camera.
 //!
 //! For the owner's manual test, after installing the camera component
-//! (Windows: `tools\virtual-camera\install.ps1` as administrator; Linux:
+//! (Windows: click Virtual camera in Open Record once, ADR-0033; Linux:
 //! `sudo modprobe v4l2loopback exclusive_caps=1 card_label="Open Record"`).
 //! It exits without doing anything unless the status is Ready. Then it
 //! starts the camera (on Windows a per-user camera that disappears when
@@ -15,7 +15,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
+use openrecord_application::ports::virtual_camera::{CameraName, VirtualCameraStatus};
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 
 const WIDTH: u32 = 1280;
@@ -71,7 +71,7 @@ fn main() {
             std::process::exit(1);
         }
     }
-    if let Err(error) = camera.start() {
+    if let Err(error) = camera.start(&CameraName::default()) {
         eprintln!("{error}");
         std::process::exit(1);
     }
