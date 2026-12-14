@@ -85,6 +85,7 @@ impl Rig {
             .apply(MixPlan {
                 sources: sources.to_vec(),
                 graph: Some(graph.clone()),
+                effects: None,
             })
             .unwrap();
     }

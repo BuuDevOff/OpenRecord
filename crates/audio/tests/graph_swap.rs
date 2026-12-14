@@ -346,6 +346,7 @@ fn the_default_graph_mixes_bit_exactly() {
         .apply(MixPlan {
             sources: sources(),
             graph: None,
+            effects: None,
         })
         .unwrap();
     rig.warm_up();
@@ -381,6 +382,7 @@ fn an_invalid_plan_is_refused_before_it_reaches_the_mixer() {
         .apply(MixPlan {
             sources: sources(),
             graph: Some(looped),
+            effects: None,
         })
         .unwrap_err();
     assert!(error.to_string().contains("feedback loop"), "{error}");

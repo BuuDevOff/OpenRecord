@@ -12,7 +12,9 @@
 //! track, destination and processing nodes joined by pre- or post-fader
 //! connections (ADR-0021). Application services build it from a
 //! validated routing document; a plan without a graph mixes every source
-//! into a master bus that feeds track 1, as the first engine did.
+//! into a master bus that feeds track 1, as the first engine did. A plan
+//! may also name the effect chains of its nodes ([`ChainPlan`],
+//! ADR-0071).
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -20,8 +22,10 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
-use openrecord_domain::audio_routing::limits::MAX_GAIN;
-use openrecord_domain::audio_routing::{BusId, BusKind, ChannelRoute, ProcessorId, TapPoint};
+use openrecord_domain::audio_routing::limits::{MAX_EFFECT_CHAINS, MAX_GAIN};
+use openrecord_domain::audio_routing::{
+    BusId, BusKind, ChannelRoute, EffectChain, ProcessorId, TapPoint,
+};
 use openrecord_domain::ids::{AudioTrackId, DestinationId};
 use openrecord_media_core::ChannelLayout;
 use thiserror::Error;
@@ -66,6 +70,16 @@ pub struct SourcePlan {
     pub muted: bool,
 }
 
+/// The effect chain of one node of a plan (ADR-0071). It runs on the
+/// node's pre-fader signal.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChainPlan {
+    /// The node.
+    pub key: NodeKey,
+    /// Its effects; an empty chain is the same as none.
+    pub chain: EffectChain,
+}
+
 /// What the engine should mix.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MixPlan {
@@ -74,6 +88,17 @@ pub struct MixPlan {
     /// The mix graph. `None`: every source into a stereo master bus that
     /// feeds track 1 ([`GraphPlan::default_for`]).
     pub graph: Option<GraphPlan>,
+    /// The effect chains of the graph's nodes. `Some`: exactly these
+    /// chains run and every other one is removed. `None`: the engine
+    /// keeps the chains it runs (set through its own interface, if it has
+    /// one).
+    ///
+    /// An engine applies a change of a chain's bypasses, mixes and
+    /// parameters to the running chain, smoothly and with its state kept;
+    /// any other change (effects added, removed or moved, a limiter's
+    /// lookahead, a delay's longest time) replaces the chain between two
+    /// blocks, and the new chain starts from silence.
+    pub effects: Option<Vec<ChainPlan>>,
 }
 
 impl MixPlan {
@@ -97,6 +122,7 @@ impl MixPlan {
                 muted: false,
             }],
             graph: None,
+            effects: None,
         }
     }
 
@@ -111,11 +137,44 @@ impl MixPlan {
 
     /// Check the plan before it reaches the engine: unique keys, at most
     /// [`Self::MAX_SOURCES`], finite gains in `0..=MAX_GAIN`, an endpoint
-    /// flow that matches the mode, and a valid graph
-    /// ([`GraphPlan::validate`]).
+    /// flow that matches the mode, a valid graph
+    /// ([`GraphPlan::validate`]), and effect chains on nodes of that
+    /// graph, at most one per node and [`MAX_EFFECT_CHAINS`] in all, with
+    /// every value in range.
     pub fn validate(&self) -> Result<(), AudioEngineError> {
         self.validate_sources()?;
-        self.effective_graph().validate(&self.sources).map(|_| ())
+        let graph = self.effective_graph();
+        graph.validate(&self.sources)?;
+        self.validate_effects(&graph)
+    }
+
+    fn validate_effects(&self, graph: &GraphPlan) -> Result<(), AudioEngineError> {
+        let Some(effects) = &self.effects else {
+            return Ok(());
+        };
+        if effects.len() > MAX_EFFECT_CHAINS {
+            return Err(invalid(format!(
+                "{} effect chains, at most {MAX_EFFECT_CHAINS} are allowed",
+                effects.len()
+            )));
+        }
+        let mut keys = HashSet::with_capacity(effects.len());
+        for plan in effects {
+            let key = plan.key;
+            if !keys.insert(key) {
+                return Err(invalid(format!("node {key} has two effect chains")));
+            }
+            if graph.node(key).is_none() {
+                return Err(invalid(format!(
+                    "an effect chain is on node {key}, which is not in the graph"
+                )));
+            }
+            if let Err((index, error)) = plan.chain.check() {
+                let at = index.map_or_else(String::new, |i| format!(", effect {}", i + 1));
+                return Err(invalid(format!("effects of node {key}{at}: {error}")));
+            }
+        }
+        Ok(())
     }
 
     fn validate_sources(&self) -> Result<(), AudioEngineError> {
@@ -872,6 +931,47 @@ mod tests {
         assert!(plan.validate().is_err());
         plan.sources.pop();
         plan.validate().unwrap();
+    }
+
+    #[test]
+    fn effect_chains_must_sit_on_graph_nodes_with_values_in_range() {
+        use openrecord_domain::audio_routing::{Effect, EffectKind, LimiterSettings};
+
+        let limiter = Effect::default_of(EffectKind::Limiter);
+        let master = NodeKey::Bus(DEFAULT_MASTER_BUS);
+        let chain = |key| ChainPlan {
+            key,
+            chain: EffectChain::of(&[limiter]),
+        };
+        let mut plan = MixPlan::desktop_audio();
+        plan.effects = Some(vec![chain(master), chain(NodeKey::Input(SourceKey(1)))]);
+        plan.validate().unwrap();
+
+        let error = |plan: &MixPlan| match plan.validate() {
+            Err(AudioEngineError::InvalidPlan(message)) => message,
+            other => panic!("{other:?}"),
+        };
+        let mut twice = plan.clone();
+        twice.effects = Some(vec![chain(master), chain(master)]);
+        assert_eq!(error(&twice), "node bus-0 has two effect chains");
+        let mut missing = plan.clone();
+        missing.effects = Some(vec![chain(NodeKey::Bus(BusId::from_raw(9)))]);
+        assert_eq!(
+            error(&missing),
+            "an effect chain is on node bus-9, which is not in the graph"
+        );
+        let mut loud = plan.clone();
+        loud.effects = Some(vec![ChainPlan {
+            key: master,
+            chain: EffectChain::of(&[Effect::Limiter(LimiterSettings {
+                ceiling_db: 3.0,
+                ..LimiterSettings::default()
+            })]),
+        }]);
+        assert_eq!(
+            error(&loud),
+            "effects of node bus-0, effect 1: limiter ceiling (dB) 3 is outside -60..=0"
+        );
     }
 
     #[test]

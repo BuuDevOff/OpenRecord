@@ -14,6 +14,9 @@
 //!   soloed, every Monitor bus hears only the soloed nodes, post-fader,
 //!   at unity (a soloed node downstream of that Monitor bus is left out:
 //!   it would loop). Tracks, recording and streaming do not change.
+//! - The effect chain of each node (ADR-0071) becomes a [`ChainPlan`]
+//!   on the node's key; the plan lists them all, so a chain removed
+//!   from the document is removed from the engine.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -26,7 +29,8 @@ use openrecord_media_core::ChannelLayout;
 
 use crate::ports::audio::{AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector, StreamMode};
 use crate::ports::audio_engine::{
-    ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind, NodePlan, SourceKey, SourcePlan, TapId,
+    ChainPlan, ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind, NodePlan, SourceKey,
+    SourcePlan, TapId,
 };
 
 /// The engine key of a document node.
@@ -198,9 +202,19 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
             }
         }
     }
+    let effects = document
+        .effects
+        .iter()
+        .filter(|(_, chain)| !chain.is_empty())
+        .map(|(node, chain)| ChainPlan {
+            key: node_key(*node),
+            chain: chain.clone(),
+        })
+        .collect();
     MixPlan {
         sources,
         graph: Some(GraphPlan { nodes, connections }),
+        effects: Some(effects),
     }
 }
 
@@ -280,6 +294,37 @@ mod tests {
         assert_eq!(
             graph.tap_node(TapId::Master).map(|n| n.key),
             Some(NodeKey::Bus(master))
+        );
+    }
+
+    #[test]
+    fn effect_chains_are_planned_on_their_node_keys() {
+        use openrecord_domain::audio_routing::{Effect, EffectChain, EffectKind};
+
+        let mut document = default_document();
+        let desktop = document.inputs[0].id;
+        let master = document.master().unwrap().id;
+        let gate = EffectChain::of(&[Effect::default_of(EffectKind::Gate)]);
+        let reverb = EffectChain::of(&[Effect::default_of(EffectKind::Reverb)]);
+        document
+            .effects
+            .insert(NodeRef::Input(desktop), gate.clone());
+        document
+            .effects
+            .insert(NodeRef::Bus(master), reverb.clone());
+        let effects = plan_of(&document).effects.unwrap();
+        assert_eq!(
+            effects,
+            vec![
+                ChainPlan {
+                    key: NodeKey::Input(SourceKey(desktop.get())),
+                    chain: gate,
+                },
+                ChainPlan {
+                    key: NodeKey::Bus(master),
+                    chain: reverb,
+                },
+            ]
         );
     }
 

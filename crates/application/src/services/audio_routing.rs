@@ -11,6 +11,11 @@
 //!   issues are returned and the engine keeps the applied routing. An
 //!   invalid routing therefore never reaches the engine or the disk.
 //!
+//! Effect chains (ADR-0071) are edited through the same path: adding,
+//! removing, moving and bypassing an effect, and changing its mix or
+//! settings, are undoable edits of the draft. Values out of range are
+//! refused before anything changes ([`AudioRoutingError::Effect`]).
+//!
 //! Undo and redo walk the draft's history (at most [`MAX_HISTORY`]
 //! steps). Removing a destination's mix (the destination was deleted)
 //! applies to both documents at once and clears the history, so an undo
@@ -21,10 +26,11 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_PRESETS};
+use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_EFFECT_CHAINS, MAX_PRESETS};
 use openrecord_domain::audio_routing::{
-    default_document, validate, AudioRoutingState, CommandError, DestinationMix, PresetId,
-    RoutingCommand, RoutingDocument, RoutingIssue, RoutingPreset, ValidatedRouting,
+    default_document, validate, AudioRoutingState, CommandError, DestinationMix, Effect,
+    EffectChain, EffectError, EffectSlot, NodeRef, PresetId, RoutingCommand, RoutingDocument,
+    RoutingIssue, RoutingPreset, ValidatedRouting,
 };
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
@@ -55,6 +61,10 @@ pub enum AudioRoutingError {
     /// The command does not apply to the draft; nothing changed.
     #[error(transparent)]
     Command(#[from] CommandError),
+    /// An effect edit was refused (a value out of range, no such effect,
+    /// a full chain); nothing changed.
+    #[error(transparent)]
+    Effect(#[from] EffectError),
     /// The routing could not be stored. The draft keeps the edit; the
     /// applied routing, the file and the engine are unchanged.
     #[error("cannot store the audio routing: {0}")]
@@ -356,6 +366,108 @@ impl AudioRoutingService {
         self.edit(&RoutingCommand::SetDestinationMix { destination, mix })
     }
 
+    // -- effect chains ----------------------------------------------------
+
+    /// Change the draft's chain on `node` with `change`, as one undoable
+    /// edit. Refused, with nothing changed, when the node does not exist,
+    /// `change` fails, or a new chain would exceed [`MAX_EFFECT_CHAINS`].
+    fn edit_effects(
+        &self,
+        node: NodeRef,
+        change: impl FnOnce(&mut EffectChain) -> Result<(), EffectError>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        let mut refused = None;
+        let outcome = self.edit_with(|draft| {
+            if !draft.contains(node) {
+                refused = Some(CommandError::UnknownNode(node).into());
+                return None;
+            }
+            let current = draft.effect_chain(node);
+            let mut chain = current.cloned().unwrap_or_default();
+            if let Err(error) = change(&mut chain) {
+                refused = Some(error.into());
+                return None;
+            }
+            if current.is_none() && !chain.is_empty() && draft.effects.len() >= MAX_EFFECT_CHAINS {
+                refused = Some(
+                    EffectError::TooManyChains {
+                        max: MAX_EFFECT_CHAINS,
+                    }
+                    .into(),
+                );
+                return None;
+            }
+            if current.map_or(chain.is_empty(), |c| *c == chain) {
+                return None;
+            }
+            Some(RoutingCommand::SetEffectChain { node, chain })
+        })?;
+        refused.map_or(Ok(outcome), Err)
+    }
+
+    /// Insert `slot` into the chain of `node` at `index` (the end when
+    /// `None`).
+    pub fn add_effect(
+        &self,
+        node: NodeRef,
+        index: Option<usize>,
+        slot: EffectSlot,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects(node, |chain| chain.insert(index, slot))
+    }
+
+    /// Remove effect `index` from the chain of `node`.
+    pub fn remove_effect(
+        &self,
+        node: NodeRef,
+        index: usize,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects(node, |chain| chain.remove(index).map(|_| ()))
+    }
+
+    /// Move effect `from` of the chain of `node` to position `to`.
+    pub fn move_effect(
+        &self,
+        node: NodeRef,
+        from: usize,
+        to: usize,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects(node, |chain| chain.move_effect(from, to))
+    }
+
+    /// Bypass effect `index` of the chain of `node`, or bring it back.
+    pub fn set_effect_bypass(
+        &self,
+        node: NodeRef,
+        index: usize,
+        bypass: bool,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects(node, |chain| chain.set_bypass(index, bypass))
+    }
+
+    /// Set the wet share (`0..=1`) of effect `index` of the chain of
+    /// `node`.
+    pub fn set_effect_mix(
+        &self,
+        node: NodeRef,
+        index: usize,
+        mix: f32,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects(node, |chain| chain.set_mix(index, mix))
+    }
+
+    /// Replace the settings of effect `index` of the chain of `node` with
+    /// `effect`, of the same kind: how a parameter is set. Every value is
+    /// checked against its range first.
+    pub fn set_effect(
+        &self,
+        node: NodeRef,
+        index: usize,
+        effect: Effect,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects(node, |chain| chain.set_effect(index, effect))
+    }
+
     // -- presets ----------------------------------------------------------
 
     fn store_presets(
@@ -500,7 +612,8 @@ pub(crate) mod tests {
     use std::sync::Mutex;
 
     use openrecord_domain::audio_routing::{
-        BusKind, CustomMixEntry, InputKind, MixRef, NodeRef, TapPoint,
+        BusId, BusKind, CompressorSettings, CustomMixEntry, DelaySettings, EffectKind,
+        GateSettings, InputKind, MixRef, TapPoint,
     };
     use openrecord_media_core::ChannelLayout;
 
@@ -770,6 +883,176 @@ pub(crate) mod tests {
         );
         assert_eq!(rig.repository.saves(), saves + 1);
         assert_eq!(service.document().routes.destination_mixes.len(), 1);
+    }
+
+    fn compressor(ratio: f32) -> Effect {
+        Effect::Compressor(CompressorSettings {
+            ratio,
+            ..CompressorSettings::default()
+        })
+    }
+
+    fn master_chain(engine: &RecordingEngine) -> Option<EffectChain> {
+        let plan = engine.last();
+        let master = plan.graph.unwrap().tap_node(TapId::Master).unwrap().key;
+        plan.effects
+            .unwrap()
+            .into_iter()
+            .find(|c| c.key == master)
+            .map(|c| c.chain)
+    }
+
+    #[test]
+    fn effect_edits_are_stored_sent_and_undone() {
+        let rig = rig();
+        let service = &rig.service;
+        let master = NodeRef::Bus(service.document().master().unwrap().id);
+        assert_eq!(rig.engine.last().effects, Some(Vec::new()));
+
+        let eq = Effect::default_of(EffectKind::Eq);
+        let gate = Effect::Gate(GateSettings::default());
+        for (index, effect) in [(None, compressor(3.0)), (Some(0), eq), (None, gate)] {
+            let outcome = service
+                .add_effect(master, index, EffectSlot::new(effect))
+                .unwrap();
+            assert_eq!(outcome, EditOutcome::Applied);
+        }
+        let added = EffectChain::of(&[eq, compressor(3.0), gate]);
+        assert_eq!(service.document().effect_chain(master), Some(&added));
+        assert_eq!(master_chain(&rig.engine), Some(added.clone()));
+        assert_eq!(rig.repository.saves(), 3);
+        assert_eq!(
+            rig.repository
+                .stored()
+                .unwrap()
+                .document
+                .effect_chain(master),
+            Some(&added)
+        );
+
+        service.set_effect(master, 1, compressor(8.0)).unwrap();
+        service.set_effect_bypass(master, 2, true).unwrap();
+        service.set_effect_mix(master, 0, 0.25).unwrap();
+        service.move_effect(master, 2, 0).unwrap();
+        let mut edited = EffectChain::of(&[gate, eq, compressor(8.0)]);
+        edited.slots[0].bypass = true;
+        edited.slots[1].mix = 0.25;
+        assert_eq!(master_chain(&rig.engine), Some(edited.clone()));
+        // Setting what is already there changes nothing and adds no step.
+        let plans = rig.engine.count();
+        assert_eq!(
+            service.set_effect_bypass(master, 0, true).unwrap(),
+            EditOutcome::Unchanged
+        );
+        assert_eq!(rig.engine.count(), plans);
+
+        // Each edit is one undo step, down to no chain at all.
+        for _ in 0..4 {
+            service.undo().unwrap();
+        }
+        assert_eq!(master_chain(&rig.engine), Some(added.clone()));
+        for _ in 0..3 {
+            service.undo().unwrap();
+        }
+        assert_eq!(service.document().effect_chain(master), None);
+        assert_eq!(rig.engine.last().effects, Some(Vec::new()));
+        for _ in 0..7 {
+            service.redo().unwrap();
+        }
+        assert_eq!(master_chain(&rig.engine), Some(edited));
+
+        for _ in 0..3 {
+            service.remove_effect(master, 0).unwrap();
+        }
+        assert_eq!(service.document().effect_chain(master), None);
+        assert_eq!(rig.engine.last().effects, Some(Vec::new()));
+    }
+
+    #[test]
+    fn out_of_range_effect_values_are_refused_with_nothing_changed() {
+        let rig = rig();
+        let service = &rig.service;
+        let master = NodeRef::Bus(service.document().master().unwrap().id);
+        service
+            .add_effect(master, None, EffectSlot::new(compressor(4.0)))
+            .unwrap();
+        let (saves, plans) = (rig.repository.saves(), rig.engine.count());
+        let document = service.document();
+
+        let error = service
+            .set_effect(master, 0, compressor(150.0))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "compressor ratio 150 is outside 1..=100");
+        let error = service.set_effect_mix(master, 0, -0.5).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "compressor wet/dry mix -0.5 is outside 0..=1"
+        );
+        let delay = Effect::Delay(DelaySettings {
+            max_time_ms: 200.0,
+            time_ms: 300.0,
+            ..DelaySettings::default()
+        });
+        let error = service
+            .add_effect(master, None, EffectSlot::new(delay))
+            .unwrap_err();
+        assert_eq!(error.to_string(), "delay time (ms) 300 is outside 0..=200");
+        assert!(matches!(
+            service.set_effect(master, 0, Effect::default_of(EffectKind::Gate)),
+            Err(AudioRoutingError::Effect(EffectError::WrongKind { .. }))
+        ));
+        assert!(matches!(
+            service.set_effect_bypass(master, 3, true),
+            Err(AudioRoutingError::Effect(EffectError::NoSuchEffect {
+                index: 3,
+                len: 1
+            }))
+        ));
+        let missing = NodeRef::Bus(BusId::from_raw(999));
+        assert!(matches!(
+            service.add_effect(missing, None, EffectSlot::new(compressor(2.0))),
+            Err(AudioRoutingError::Command(CommandError::UnknownNode(_)))
+        ));
+
+        assert_eq!(service.document(), document);
+        assert_eq!(service.draft(), document);
+        assert_eq!(rig.repository.saves(), saves);
+        assert_eq!(rig.engine.count(), plans);
+        // The only undo step is still the addition.
+        service.undo().unwrap();
+        assert!(!service.can_undo());
+    }
+
+    #[test]
+    fn no_more_chains_than_the_engine_runs() {
+        let rig = rig();
+        let service = &rig.service;
+        let slot = EffectSlot::new(compressor(2.0));
+        let tracks: Vec<NodeRef> = service
+            .document()
+            .tracks
+            .iter()
+            .map(|t| NodeRef::Track(t.id))
+            .collect();
+        let mut nodes = tracks.clone();
+        while nodes.len() < MAX_EFFECT_CHAINS + 1 {
+            service
+                .edit_with(|draft| {
+                    Some(draft.add_bus_command("Aux", BusKind::Aux, ChannelLayout::Stereo))
+                })
+                .unwrap();
+            nodes.push(NodeRef::Bus(service.document().buses.last().unwrap().id));
+        }
+        for node in &nodes[..MAX_EFFECT_CHAINS] {
+            service.add_effect(*node, None, slot).unwrap();
+        }
+        assert!(matches!(
+            service.add_effect(nodes[MAX_EFFECT_CHAINS], None, slot),
+            Err(AudioRoutingError::Effect(EffectError::TooManyChains { .. }))
+        ));
+        // A node that has a chain can still take more effects.
+        service.add_effect(nodes[0], None, slot).unwrap();
+        assert_eq!(rig.engine.last().effects.unwrap().len(), MAX_EFFECT_CHAINS);
     }
 
     #[test]

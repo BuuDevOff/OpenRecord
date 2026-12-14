@@ -196,6 +196,7 @@ fn run(tracks: u64) -> Run {
         .apply(MixPlan {
             graph: Some(graph(&sources, tracks)),
             sources,
+            effects: None,
         })
         .unwrap();
 
