@@ -20,6 +20,8 @@ mod launch;
 mod live;
 #[cfg(windows)]
 mod plan;
+#[cfg(all(test, windows))]
+mod sound_tests;
 #[cfg(windows)]
 mod windows;
 

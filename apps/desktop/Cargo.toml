@@ -50,6 +50,13 @@ openrecord-gpu.workspace = true
 openrecord-nvenc.workspace = true
 futures.workspace = true
 
+[dev-dependencies]
+# The application-level recording tests (ADR-0074): a synthetic capture
+# source, and the fragmented MP4 reader that checks their files.
+openrecord-tests = { path = "../../tests" }
+async-trait.workspace = true
+crossbeam-channel.workspace = true
+
 # The program's icon and version information on Windows (build.rs,
 # ADR-0035).
 [build-dependencies]

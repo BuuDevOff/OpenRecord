@@ -4057,6 +4057,8 @@ dependencies = [
 name = "openrecord-desktop"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
+ "crossbeam-channel",
  "futures",
  "openrecord-application",
  "openrecord-audio",
@@ -4076,6 +4078,7 @@ dependencies = [
  "openrecord-storage",
  "openrecord-streaming",
  "openrecord-telemetry",
+ "openrecord-tests",
  "openrecord-ui",
  "openrecord-updates",
  "openrecord-virtual-camera",

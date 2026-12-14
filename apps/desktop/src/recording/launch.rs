@@ -22,6 +22,8 @@ use openrecord_application::ports::recorder::{
 use openrecord_application::services::recording::{
     Recording, RecordingError, RecordingOutput, RecordingPlan, RecordingReport,
 };
+#[cfg(test)]
+use openrecord_application::services::recording_audio::AudioRecordingReport;
 use openrecord_application::services::recording_audio::RecordingAudio;
 use openrecord_media_core::MediaClock;
 use openrecord_muxing::Muxer;
@@ -135,6 +137,9 @@ pub struct AvLauncher<V> {
     clock: Arc<dyn MediaClock>,
     /// Identifier of the last recording, for its plan and journal.
     sessions: AtomicU64,
+    /// Tests: where the audio report of each stopped recording goes.
+    #[cfg(test)]
+    audio_reports: Option<std::sync::mpsc::Sender<AudioRecordingReport>>,
 }
 
 impl<V> std::fmt::Debug for AvLauncher<V> {
@@ -155,7 +160,21 @@ impl<V: VideoSide> AvLauncher<V> {
             sound,
             clock,
             sessions: AtomicU64::new(0),
+            #[cfg(test)]
+            audio_reports: None,
         }
+    }
+
+    /// Tests: send the audio report of each stopped recording to
+    /// `reports`.
+    #[cfg(test)]
+    #[must_use]
+    pub fn with_audio_reports(
+        mut self,
+        reports: std::sync::mpsc::Sender<AudioRecordingReport>,
+    ) -> Self {
+        self.audio_reports = Some(reports);
+        self
     }
 
     /// Start recording `session` into `path` with `audio`.
@@ -253,6 +272,8 @@ impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
             video: self.video.name(),
             note,
             recording,
+            #[cfg(test)]
+            audio_reports: self.audio_reports.clone(),
         }))
     }
 }
@@ -265,6 +286,8 @@ struct LiveRecording {
     /// Why it has no sound.
     note: Option<NoSound>,
     recording: Recording,
+    #[cfg(test)]
+    audio_reports: Option<std::sync::mpsc::Sender<AudioRecordingReport>>,
 }
 
 impl LaunchedRecording for LiveRecording {
@@ -281,6 +304,8 @@ impl LaunchedRecording for LiveRecording {
             path,
             video,
             recording,
+            #[cfg(test)]
+            audio_reports,
             ..
         } = *self;
         let report = recording.stop().map_err(|error| {
@@ -288,6 +313,10 @@ impl LaunchedRecording for LiveRecording {
             STOP_FAILED.to_owned()
         })?;
         log_counts(video, &report);
+        #[cfg(test)]
+        if let (Some(reports), Some(audio)) = (audio_reports, &report.audio) {
+            let _ = reports.send(audio.clone());
+        }
         let on_disk = fs::metadata(&path).ok().map(|metadata| metadata.len());
         Ok(recorded_file(path, &report, on_disk))
     }
