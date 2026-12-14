@@ -912,3 +912,46 @@ fn edits_the_running_chain_cannot_apply_are_refused() {
     assert!(long.apply(band(MAX_BANDS - 1)));
     assert!(running.edit(band(MAX_BANDS - 1)));
 }
+
+#[test]
+fn noise_suppression_keeps_a_tone_that_comes_first() {
+    // Tone bursts over noise from the first sample, and after 2 s of
+    // digital silence: the floor is learnt from the first frame, so the
+    // first burst is partly taken for noise; later bursts are kept.
+    let r = RATE as usize;
+    let period = 28_800;
+    for (label, lead, first_limit) in [
+        ("from sample 0", 0, 0.5),
+        ("after 2 s of silence", 2 * r, 6.0),
+    ] {
+        let (bursts, _) = bursts_over_noise(6 * r, 0.01);
+        let mut input = vec![0.0_f32; lead];
+        input.extend_from_slice(&bursts);
+        let mut denoise = Denoise::new(DenoiseParams {
+            reduction_db: 20.0,
+            sensitivity_db: 6.0,
+        });
+        denoise.prepare(spec(RATE, 1));
+        let latency = denoise.latency();
+        let mut output = input.clone();
+        run(&mut denoise, &mut output, 1, 480);
+        let change = |from: usize, to: usize| {
+            let tone_in = tone_amplitude(&input[lead + from..lead + to], 1000.0);
+            let tone_out =
+                tone_amplitude(&output[lead + from + latency..lead + to + latency], 1000.0);
+            db(tone_out / tone_in)
+        };
+        let first = [change(0, 2400), change(2400, 7200), change(4800, 12_000)];
+        let fourth = change(3 * period + 4800, 3 * period + 12_000);
+        println!(
+            "denoise reduction 20 dB, 1 kHz bursts over noise {label}: first burst {:+.2} dB over \
+             0-50 ms, {:+.2} dB over 50-150 ms, {:+.2} dB over 100-250 ms; fourth burst {fourth:+.2} dB",
+            first[0], first[1], first[2]
+        );
+        assert!(
+            first.iter().all(|c| c.abs() < first_limit),
+            "{label}: {first:?}"
+        );
+        assert!(fourth.abs() < 0.5, "{label}: {fourth}");
+    }
+}

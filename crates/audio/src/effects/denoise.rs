@@ -14,10 +14,7 @@
 //! 2. the noise floor follows that power down at once and rises at most
 //!    [`FLOOR_RISE_DB_PER_SECOND`], so it settles on the quiet moments
 //!    between words and follows a noise that grows slowly (a minimum
-//!    tracker); a sound held for many seconds is taken for noise too.
-//!    After a `prepare` or a `reset`, the first [`SETTLE_FRAMES`]
-//!    frames that are not silent set the power and the floor directly,
-//!    so a noise that starts after silence is learnt at once;
+//!    tracker); a sound held for many seconds is taken for noise too;
 //! 3. the gain is the Wiener-like `1 − β·floor/power`, at least the
 //!    floor gain `−reduction_db`, where `β` is the sensitivity as a
 //!    power ratio;
@@ -25,11 +22,16 @@
 //!    which tames the "musical noise" of isolated bins switching on and
 //!    off.
 //!
-//! A frame of digital silence (below [`SILENCE_MEAN_SQUARE`]: a muted
-//! source, one whose stream has not started, a closed gate before the
-//! suppressor) is passed as it is and leaves the power, floor and gain
-//! of every bin alone; otherwise the floor would follow the silence down
-//! to zero and, rising by a ratio, never leave it.
+//! A frame either half of which is digital silence (below
+//! [`SILENCE_MEAN_SQUARE`]: a muted source, one whose stream has not
+//! started yet; the zeros a `prepare` or `reset` leaves in the first
+//! frame are not counted) is passed as it is and leaves the power, floor and gain
+//! of every bin alone. Otherwise the floor would follow the silence down
+//! to zero and, rising by a ratio, never leave it, or, from a frame
+//! where a sound starts after silence, sit far below that sound and take
+//! many seconds to rise. A signal attenuated rather than silenced (a
+//! closed gate before the suppressor) is not silence: it pulls the floor
+//! down by the attenuation.
 //!
 //! The reduction is smoothed over [`SMOOTHING_SECONDS`]. Nothing is
 //! learnt offline and there is no voice model: this removes steady
@@ -53,16 +55,9 @@ pub const GAIN_RELEASE_SECONDS: f64 = 0.05;
 /// Frame length, in seconds, before rounding to a power of two.
 pub const FRAME_SECONDS: f64 = 0.01;
 
-/// Frames, not silent, whose power sets the floor directly after a
-/// `prepare` or a `reset`: the first ones may hold silence before the
-/// signal started (the frame is two hops long and a hop may start
-/// anywhere in a block); a minimum tracker would keep their low power
-/// and take many seconds to rise from it.
-pub const SETTLE_FRAMES: usize = 3;
-
-/// Mean square of a windowed frame below which it is digital silence
-/// (−160 dBFS, under the noise of 24-bit audio): it passes unchanged and
-/// teaches the noise estimates nothing.
+/// Mean square, windowed, below which half a frame is digital silence
+/// (−160 dBFS, under the noise of 24-bit audio). A frame with a silent
+/// half passes unchanged and teaches the noise estimates nothing.
 pub const SILENCE_MEAN_SQUARE: f64 = 1e-16;
 
 /// Parameters of a [`Denoise`].
@@ -109,9 +104,6 @@ struct ChannelState {
     power: Vec<f64>,
     /// Noise floor per bin; negative until the first frame.
     floor: Vec<f64>,
-    /// Frames, not silent, still to come before the floor tracks the
-    /// minimum: until then it takes the frame's power.
-    settle: usize,
     /// Gain per bin.
     gain: Vec<f64>,
 }
@@ -133,6 +125,9 @@ pub struct Denoise {
     channels: Vec<ChannelState>,
     /// Samples taken since the last frame.
     fill: usize,
+    /// Whether the older half of the frame holds input, not the zeros
+    /// of a `prepare` or `reset` (which are not the input's silence).
+    primed: bool,
     power_coeff: f64,
     rise: f64,
     release: f64,
@@ -157,6 +152,7 @@ impl Denoise {
             spectrum: Vec::new(),
             channels: Vec::new(),
             fill: 0,
+            primed: false,
             power_coeff: 0.0,
             rise: 1.0,
             release: 0.0,
@@ -201,10 +197,10 @@ impl Denoise {
             state.output.fill(0.0);
             state.power.fill(0.0);
             state.floor.fill(-1.0);
-            state.settle = SETTLE_FRAMES;
             state.gain.fill(1.0);
         }
         self.fill = 0;
+        self.primed = false;
         self.floor_gain.snap();
     }
 
@@ -219,22 +215,24 @@ impl Denoise {
         let bins = frame / 2 + 1;
         let floor_gain = self.floor_gain.advance(hop as u32);
         for state in self.channels.iter_mut().take(channels) {
-            let mut energy = 0.0;
+            // Energy of the older and the newer half of the frame.
+            let mut energy = [0.0; 2];
             for i in 0..frame {
                 let x = state.input[i] * self.window[i];
                 self.re[i] = x;
                 self.im[i] = 0.0;
-                energy += x * x;
+                energy[i / hop] += x * x;
             }
             fft.forward(&mut self.re, &mut self.im);
             // Digital silence (a muted or not yet started source) says
             // nothing about the noise: learning from it would pull the
-            // floor to zero, where it stays. Such a frame passes as it
-            // is and leaves the estimates alone.
-            let silent = energy < SILENCE_MEAN_SQUARE * frame as f64;
+            // floor to zero, where it stays, and learning from a frame
+            // half made of it (where a sound starts or stops) would pull
+            // the floor far below the sound, to rise back at 5 dB/s.
+            // Such a frame passes as it is and leaves the estimates alone.
+            let quiet = |e: f64| e < SILENCE_MEAN_SQUARE * hop as f64;
+            let silent = quiet(energy[1]) || (self.primed && quiet(energy[0]));
             if !silent {
-                let settling = state.settle > 0;
-                state.settle = state.settle.saturating_sub(1);
                 for k in 0..bins {
                     self.spectrum[k] = self.re[k] * self.re[k] + self.im[k] * self.im[k];
                 }
@@ -244,15 +242,12 @@ impl Denoise {
                     let below = self.spectrum[k.saturating_sub(1)];
                     let above = self.spectrum[(k + 1).min(bins - 1)];
                     let power = 0.25 * below + 0.5 * self.spectrum[k] + 0.25 * above;
-                    let smoothed = if settling {
-                        flush(power)
-                    } else {
-                        flush(self.power_coeff * state.power[k] + (1.0 - self.power_coeff) * power)
-                    };
+                    let smoothed =
+                        flush(self.power_coeff * state.power[k] + (1.0 - self.power_coeff) * power);
                     state.power[k] = smoothed;
                     // A floor of zero is unset too: `0 · rise` would never
                     // leave it.
-                    let floor = if settling || state.floor[k] <= 0.0 || smoothed < state.floor[k] {
+                    let floor = if state.floor[k] <= 0.0 || smoothed < state.floor[k] {
                         smoothed
                     } else {
                         state.floor[k] * self.rise
@@ -285,6 +280,7 @@ impl Denoise {
             }
             state.input.copy_within(hop.., 0);
         }
+        self.primed = true;
     }
 }
 
@@ -308,7 +304,6 @@ impl Effect for Denoise {
                 output: vec![0.0; frame],
                 power: vec![0.0; bins],
                 floor: vec![-1.0; bins],
-                settle: SETTLE_FRAMES,
                 gain: vec![1.0; bins],
             })
             .collect();
