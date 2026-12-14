@@ -1007,3 +1007,75 @@ fn an_effect_that_overflows_is_silenced_before_the_next_one() {
     println!("after an overflow in the first of two EQs: {out:.3} dBFS, {expected:.3} without it");
     assert!((out - expected).abs() < 0.01, "{out} against {expected}");
 }
+
+fn limiter_5ms() -> EffectConfig {
+    EffectConfig::Limiter {
+        lookahead_ms: 5.0,
+        params: LimiterParams::default(),
+    }
+}
+
+#[test]
+fn a_replacing_chain_fades_in_over_the_one_it_replaces() {
+    // A boosting EQ (no latency) replaced by a limiter that a 0.5 tone
+    // does not engage (240 samples of lookahead), at block 10.
+    let old_spec = ChainSpec::of(&[eq_boost()]);
+    let new_spec = ChainSpec::of(&[limiter_5ms()]);
+    let signal = sine(440.0, 0.5, 48_000);
+    let switch = 4800;
+    let (hold, length) = (240, 960);
+
+    let mut old_alone = signal.clone();
+    run(&mut chain(&old_spec, 1), &mut old_alone, 1, 480);
+    let mut new_alone = signal[switch..].to_vec();
+    run(&mut chain(&new_spec, 1), &mut new_alone, 1, 480);
+
+    let mut output = signal.clone();
+    let mut old = chain(&old_spec, 1);
+    run(&mut old, &mut output[..switch], 1, 480);
+    let mut new = chain(&new_spec, 1);
+    assert!(new.fade_in(Some(Box::new(old))).is_none());
+    let mut collected = Vec::new();
+    for (k, piece) in output[switch..].chunks_mut(480).enumerate() {
+        new.process(&mut AudioBlockMut::new(piece, 1).unwrap());
+        if new.take_replaced().is_some() {
+            collected.push(k);
+        }
+    }
+    // The fade ends in block 2 (samples 960 to 1439 hold its end at
+    // 1200); the replaced chain is handed back after it, once.
+    assert_eq!(collected, [2]);
+    assert!(!new.is_fading_in());
+
+    let after = &output[switch..];
+    // The replaced chain alone, bit for bit, for the new one's latency.
+    assert!(after[..hold]
+        .iter()
+        .zip(&old_alone[switch..switch + hold])
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    // The new chain alone, bit for bit, from the block after the fade.
+    assert!(after[1440..]
+        .iter()
+        .zip(&new_alone[1440..])
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+    // No click: the fade steps no further than the louder tone does.
+    let tone = largest_step(&old_alone);
+    let fade = largest_step(&output[switch - 1..switch + hold + length + 1]);
+    println!(
+        "EQ replaced by a limiter: {hold} samples of the EQ, then a {length}-sample fade; largest \
+         step {fade:.5} (the EQ's tone {tone:.5}); bit-exact on both sides"
+    );
+    assert!(fade <= 1.5 * tone, "{fade} against {tone}");
+
+    // A chain for another channel count, or not prepared, does not fade.
+    let mut stereo = chain(&new_spec, 2);
+    assert!(stereo
+        .fade_in(Some(Box::new(chain(&old_spec, 1))))
+        .is_some());
+    assert!(!stereo.is_fading_in());
+    let mut unprepared = EffectChain::new(&new_spec);
+    assert!(unprepared
+        .fade_in(Some(Box::new(chain(&old_spec, 1))))
+        .is_some());
+    assert!(!unprepared.is_fading_in());
+}

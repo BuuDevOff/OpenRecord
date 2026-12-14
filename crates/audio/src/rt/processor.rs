@@ -5,7 +5,9 @@
 //! compiled graph mixes them ([`CompiledGraph::render`], ADR-0021) and
 //! runs the effect chains of its nodes (ADR-0071), and each tap copies
 //! the post-fader signal of its node. The chains live here, not in the
-//! graph, so a graph swap keeps their state. One call renders
+//! graph, so a graph swap keeps their state; a chain replacing another
+//! on the same node fades in over it, and the old one is retired once
+//! the fade is over. One call renders
 //! one block, at the next pts of the 48 kHz grid, allocating nothing.
 
 use std::ops::Index;
@@ -204,6 +206,7 @@ impl Processor {
     pub fn process_block(&mut self) -> i64 {
         self.garbage.flush();
         self.apply_commands();
+        self.collect_replaced();
         let pts = self.next_pts;
 
         for source in self.sources.iter_mut().flatten() {
@@ -269,6 +272,38 @@ impl Processor {
     fn relink_inserts(&mut self) {
         if let Some(graph) = &mut self.graph {
             graph.link_inserts(&mut self.inserts);
+        }
+    }
+
+    /// `old` left `slot` for the chain just set there. When both run on
+    /// the same node and the node is in the graph, the new chain fades in
+    /// over `old` (ADR-0071), which is retired once the fade is over
+    /// ([`Self::collect_replaced`]); otherwise `old` is retired now.
+    fn replace_chain(&mut self, slot: usize, old: Insert) {
+        let Insert { key, chain, linked } = old;
+        let mut retired = Some(chain);
+        if let Some(Some(new)) = self.inserts.get_mut(slot) {
+            if linked && new.linked && new.key == key {
+                retired = new.chain.fade_in(retired.take());
+            }
+        }
+        if let Some(chain) = retired {
+            self.garbage
+                .retire(Garbage::Chain(chain), &self.links.counters);
+        }
+    }
+
+    /// Retire the chains that running chains have faded in over. A chain
+    /// whose node left the graph ends its fade first: nothing plays it.
+    fn collect_replaced(&mut self) {
+        for insert in self.inserts.iter_mut().flatten() {
+            if !insert.linked {
+                insert.chain.end_fade();
+            }
+            if let Some(old) = insert.chain.take_replaced() {
+                self.garbage
+                    .retire(Garbage::Chain(old), &self.links.counters);
+            }
         }
     }
 
@@ -357,13 +392,14 @@ impl Processor {
                     swapped = true;
                 }
                 Command::SetChain { slot, key, chain } => {
-                    if let Some(entry) = self.inserts.get_mut(slot) {
-                        if let Some(old) = entry.replace(Insert::new(key, chain)) {
-                            self.garbage.retire(Garbage::Chain(old.chain), counters);
-                        }
-                        self.relink_inserts();
-                    } else {
+                    let Some(entry) = self.inserts.get_mut(slot) else {
                         self.garbage.retire(Garbage::Chain(chain), counters);
+                        continue;
+                    };
+                    let old = entry.replace(Insert::new(key, chain));
+                    self.relink_inserts();
+                    if let Some(old) = old {
+                        self.replace_chain(slot, old);
                     }
                 }
                 Command::ClearChain { slot } => {

@@ -24,6 +24,12 @@
 //! its output NaN. The chain turns such a sample into silence first, and
 //! resets an effect that still gives one, silencing that too.
 //!
+//! A chain that **replaces** another on the same node fades in over it
+//! ([`EffectChain::fade_in`]): the old chain keeps playing alone until
+//! the new one's latency has passed, then the output crossfades to the
+//! new chain over [`SMOOTHING_SECONDS`], so an edit that rebuilds a
+//! chain does not click. Both chains run during the fade.
+//!
 //! A chain is built on the control thread from plain data
 //! ([`ChainSpec`]) and prepared there; its run-time changes
 //! ([`ChainEdit`]) are small `Copy` values applied by the mixer thread
@@ -548,6 +554,15 @@ pub struct EffectChain {
     /// Scratch for blocks longer than `max_frames`.
     work: Vec<f32>,
     spec: Option<ProcessSpec>,
+    /// The chain this one replaced on its node: played while this one
+    /// fades in, then kept until the mixer retires it.
+    replaced: Option<Box<EffectChain>>,
+    /// Samples processed since this chain began to fade in, while it
+    /// does.
+    fading: Option<usize>,
+    /// What the chain fades in over, `channels × max_frames`: a copy of
+    /// the input, which the replaced chain processes.
+    fade_input: Vec<f32>,
 }
 
 impl EffectChain {
@@ -565,6 +580,9 @@ impl EffectChain {
             dry: Vec::new(),
             work: Vec::new(),
             spec: None,
+            replaced: None,
+            fading: None,
+            fade_input: Vec::new(),
         }
     }
 
@@ -599,7 +617,74 @@ impl EffectChain {
         }
     }
 
+    /// Fade in over `replaced`, the chain this one replaces on its node,
+    /// or over the dry signal when `None`. Real time: allocates nothing.
+    ///
+    /// `replaced` keeps playing alone until this chain's latency has
+    /// passed (before that, this chain gives the silence its delay lines
+    /// start from), then the output crossfades from it to this chain over
+    /// [`SMOOTHING_SECONDS`]. Once faded in, [`take_replaced`] hands
+    /// `replaced` back for the mixer to retire.
+    ///
+    /// Returns a chain to retire now. That is `replaced` itself when this
+    /// chain cannot fade (it is not prepared, already fades, or is
+    /// prepared for another channel count than `replaced`). Otherwise it
+    /// is the chain `replaced` was still fading in over, if any: only the
+    /// latest replacement fades, so a chain replaced again before it has
+    /// faded in steps from its mix to its own output.
+    ///
+    /// [`take_replaced`]: Self::take_replaced
+    pub fn fade_in(&mut self, replaced: Option<Box<EffectChain>>) -> Option<Box<EffectChain>> {
+        let channels = self.spec.map(|spec| spec.channels);
+        let fits = channels.is_some()
+            && self.replaced.is_none()
+            && self.fading.is_none()
+            && replaced
+                .as_ref()
+                .is_none_or(|r| r.spec.map(|spec| spec.channels) == channels);
+        if !fits {
+            return replaced;
+        }
+        let mut replaced = replaced;
+        let earlier = replaced.as_mut().and_then(|r| {
+            r.fading = None;
+            r.replaced.take()
+        });
+        self.replaced = replaced;
+        self.fading = Some(0);
+        earlier
+    }
+
+    /// Whether the chain is still fading in over what it replaced.
+    #[must_use]
+    pub fn is_fading_in(&self) -> bool {
+        self.fading.is_some()
+    }
+
+    /// End a fade at once: the chain plays alone from its next block.
+    /// Real time.
+    pub fn end_fade(&mut self) {
+        self.fading = None;
+    }
+
+    /// The chain this one replaced, once faded in, for the mixer to
+    /// retire. Real time.
+    pub fn take_replaced(&mut self) -> Option<Box<EffectChain>> {
+        if self.fading.is_some() {
+            None
+        } else {
+            self.replaced.take()
+        }
+    }
+
     fn process_fitting(&mut self, block: &mut AudioBlockMut<'_>) {
+        match (self.fading, self.spec) {
+            (Some(done), Some(spec)) => self.process_fading(block, done, spec),
+            _ => self.run_slots(block),
+        }
+    }
+
+    fn run_slots(&mut self, block: &mut AudioBlockMut<'_>) {
         silence_non_finite(block);
         for slot in &mut self.slots {
             slot.process(block, &mut self.dry);
@@ -608,6 +693,54 @@ impl EffectChain {
             }
         }
     }
+
+    /// Run the replaced chain (or nothing, for the dry signal) on a copy
+    /// of `block` and this chain on `block`, and crossfade: the replaced
+    /// output alone for this chain's latency, then a linear ramp to this
+    /// chain's over [`SMOOTHING_SECONDS`]. `done` samples have gone by
+    /// since the fade began.
+    fn process_fading(&mut self, block: &mut AudioBlockMut<'_>, done: usize, spec: ProcessSpec) {
+        let channels = spec.channels.min(block.channels());
+        let frames = block.frames();
+        let hold = self.latency();
+        let length = fade_length(spec);
+        let mut input = std::mem::take(&mut self.fade_input);
+        let from = &mut input[..channels * frames];
+        for c in 0..channels {
+            from[c * frames..(c + 1) * frames].copy_from_slice(block.channel(c));
+        }
+        if let Some(mut sub) = AudioBlockMut::new(&mut *from, channels) {
+            match self.replaced.as_mut() {
+                Some(replaced) => replaced.process(&mut sub),
+                // The dry signal, without what the chain would silence.
+                None => {
+                    silence_non_finite(&mut sub);
+                }
+            }
+        }
+        self.run_slots(block);
+        for n in 0..frames {
+            let position = done + n;
+            let share = if position < hold {
+                0.0
+            } else {
+                ((position - hold) as f64 / length as f64).min(1.0)
+            };
+            for c in 0..channels {
+                let old = f64::from(from[c * frames + n]);
+                let new = f64::from(block.get(c, n));
+                block.set(c, n, (old + (new - old) * share) as f32);
+            }
+        }
+        self.fade_input = input;
+        let done = done + frames;
+        self.fading = (done < hold + length).then_some(done);
+    }
+}
+
+/// Samples over which a chain fades in over the one it replaces.
+fn fade_length(spec: ProcessSpec) -> usize {
+    ((SMOOTHING_SECONDS * f64::from(spec.sample_rate)).round() as usize).max(1)
 }
 
 /// Replace every NaN or infinite sample of `block` with silence. Whether
@@ -634,13 +767,18 @@ impl Effect for EffectChain {
         }
         self.dry = vec![0.0; spec.channels * spec.max_frames];
         self.work = vec![0.0; spec.channels * spec.max_frames];
+        self.fade_input = vec![0.0; spec.channels * spec.max_frames];
+        self.replaced = None;
+        self.fading = None;
         self.spec = Some(spec);
     }
 
+    /// Also ends a fade: what the chain replaced stops playing.
     fn reset(&mut self) {
         for slot in &mut self.slots {
             slot.reset();
         }
+        self.end_fade();
     }
 
     /// The sum of every slot's latency, bypassed or not.

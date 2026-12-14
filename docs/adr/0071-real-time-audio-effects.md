@@ -261,9 +261,19 @@ prepared-size pieces through a scratch buffer, with the same output.
 - **Transport**: `AudioEngine::set_effect_chain(node, Some(spec))`
   builds and prepares the chain on the control thread, for the node's
   input layout (stereo while the node is not in the graph), and sends it
-  on the command ring (`SetChain`); the chain it replaces goes back on
-  the garbage ring and is dropped on the control thread.
-  `set_effect_chain(node, None)` sends `ClearChain`.
+  on the command ring (`SetChain`). When it replaces a chain on the same
+  node, and that node is in the graph and the channel counts match, the
+  new chain **fades in over the old one** (`EffectChain::fade_in`): the
+  old chain keeps playing alone until the new one's latency has passed
+  (a new chain starts with that much silence in its delay lines), then
+  the output crossfades linearly to the new chain over 20 ms. Both run
+  meanwhile, the old one on a copy of the input kept in a buffer the
+  new chain allocates when it is prepared. Once faded in, the mixer
+  sends the old chain back on the garbage ring, and it is dropped on the
+  control thread; a chain that cannot fade goes back at once. A chain
+  replaced again before it has faded in drops the one it was fading
+  from, and steps from its mix to its own output: only the latest
+  replacement fades. `set_effect_chain(node, None)` sends `ClearChain`.
   `AudioEngine::edit_effect_chain` sends `EditChain` with a `ChainEdit`;
   an edit naming no slot the chain runs (none, or one past the 16 a
   chain runs), the wrong kind of effect or no EQ band is refused on the
@@ -474,14 +484,14 @@ interface.
 two calls cannot order a restored node's chain before the graph that
 brings the node back, so the node could play a block without it.
 
-### Crossfading a rebuilt chain
+### Swapping a rebuilt chain without a crossfade
 
-Keep the replaced chain running after a `SetChain`, hold the new one
-for its latency, then crossfade over 20 ms before retiring the old one,
-as a slot does when it comes out of bypass. It would remove the click
-measured below for edits that rebuild a chain. Not done in this
-decision: it needs a second block buffer per chain slot and changes the
-mixer's `SetChain` handling; it is the natural next step.
+The first version swapped a rebuilt chain in between two blocks and
+dropped the old one at once: simple, but it clicked (steps of 0.34 to
+0.47 on a 0.5 tone, see Known limits). The replaced chain now keeps
+running, held for the new chain's latency, then crossfaded over 20 ms,
+as a slot does when it comes out of bypass (see Transport). It costs a
+block buffer per chain and both chains' processing during the fade.
 
 ## Consequences
 
@@ -502,15 +512,19 @@ mixer's `SetChain` handling; it is the natural next step.
   - chains have **no UI** yet: the routing service and the file carry
     them, but no view edits them;
   - an edit that **rebuilds a chain** (adding, removing or moving an
-    effect, changing a lookahead or a longest delay time) is swapped in
-    between two blocks without a crossfade, so it can click: on a
-    0.5-amplitude 440 Hz tone (largest step 0.02879), adding a 5 ms
-    limiter gave a step of 0.47418, moving it 0.34000 and removing it
-    0.34662 (the new chain starts with its latency of silence, and the
-    chain's latency, hence the signal's timing, changes). Every effect of
-    the chain restarts from its reset state: a suppressor relearns its
-    floor, a reverb tail or a delay line is cut. Bypasses, mixes and
-    parameters are not affected: they are edited in place;
+    effect, changing a lookahead or a longest delay time) was first
+    swapped in between two blocks and clicked: on a 0.5-amplitude
+    440 Hz tone (largest step 0.02879), adding a 5 ms limiter gave a
+    step of 0.47418, moving it 0.34000 and removing it 0.34662. The new
+    chain now fades in over the old one (see Transport). Still cut
+    between two blocks: the **first** effect added to a node (no chain
+    to fade from) and the **last** one removed (`ClearChain`). Every
+    effect of a rebuilt chain restarts from its reset state: a
+    suppressor relearns its floor, and a reverb tail or a delay line
+    fades out with the old chain rather than going on. During the fade
+    the two chains' outputs can partly cancel (their latencies differ),
+    so the level dips for up to 20 ms. Bypasses, mixes and parameters
+    are not affected: they are edited in place;
   - every edit through the service is one undo step: a parameter
     dragged through many values leaves many steps (nothing coalesces
     them);

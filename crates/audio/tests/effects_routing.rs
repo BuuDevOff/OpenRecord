@@ -6,8 +6,9 @@
 //! between blocks: bypasses, mixes and parameters must reach the running
 //! chain as edits (the same chain object keeps running, its changes
 //! smoothed), effects added, moved or removed must swap a new chain in
-//! between two blocks, and the mixer must keep producing every block,
-//! finite, without a gap in its timestamps.
+//! between two blocks, crossfaded with the one it replaces, and the
+//! mixer must keep producing every block, finite, without a gap in its
+//! timestamps.
 
 mod support;
 
@@ -200,13 +201,14 @@ fn a_live_engine_keeps_running_while_its_chain_is_edited() {
         &|| service.set_effect_bypass(master, 0, false),
     ));
 
-    edit(&mut rig, &mut probe, "add a limiter", true, &|| {
+    // Chains replaced on the node fade in over the running one.
+    let mut replaced = vec![edit(&mut rig, &mut probe, "add a limiter", true, &|| {
         service.add_effect(
             master,
             None,
             EffectSlot::new(Effect::Limiter(LimiterSettings::default())),
         )
-    });
+    })];
     // 5 ms of lookahead at 48 kHz.
     assert_eq!(rig.engine.effect_chain_latency(key), Some(240));
     probe.run(&mut rig, 20);
@@ -240,12 +242,16 @@ fn a_live_engine_keeps_running_while_its_chain_is_edited() {
     probe.run(&mut rig, 5);
     assert_eq!(running_chain(&rig, key), running);
 
-    edit(&mut rig, &mut probe, "limiter moved first", true, &|| {
-        service.move_effect(master, 1, 0)
-    });
-    edit(&mut rig, &mut probe, "limiter removed", true, &|| {
+    replaced.push(edit(
+        &mut rig,
+        &mut probe,
+        "limiter moved first",
+        true,
+        &|| service.move_effect(master, 1, 0),
+    ));
+    replaced.push(edit(&mut rig, &mut probe, "limiter removed", true, &|| {
         service.remove_effect(master, 0)
-    });
+    }));
     assert_eq!(rig.engine.effect_chain_latency(key), Some(0));
     let running = running_chain(&rig, key);
     let chain = rig.driver.effect_chain(key).unwrap();
@@ -275,6 +281,15 @@ fn a_live_engine_keeps_running_while_its_chain_is_edited() {
             "{stats:?} against {baseline:?}"
         );
         assert!(stats.min_peak > 0.1, "{stats:?}");
+    }
+    // A replaced chain is crossfaded: no click (without the fade, steps
+    // of 0.34 to 0.47). The two chains' outputs differ by at most about
+    // 1.0, spread over the 960 samples of the fade.
+    for stats in &replaced {
+        assert!(
+            stats.max_step <= 1.5 * baseline.max_step,
+            "{stats:?} against {baseline:?}"
+        );
     }
 
     let mixer = rig.engine.metrics().mixer;
