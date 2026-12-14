@@ -25,8 +25,8 @@ use openrecord_application::services::recorder::RecorderService;
 use openrecord_muxing::scan_fragmented_mp4;
 use openrecord_recovery::{journal_path_for, read_journal};
 
-use super::folder_service;
-use super::windows::{EncoderChoice, WindowsLauncher};
+use super::windows::EncoderChoice;
+use super::{folder_service, program_with};
 
 const RECORD_FOR: Duration = Duration::from_secs(5);
 
@@ -52,7 +52,7 @@ fn record(choice: EncoderChoice, name: &str) {
     // The folder does not exist yet: the first start creates it.
     let folder = scratch.0.join("Open Record");
     let recorder = RecorderService::new(
-        Arc::new(WindowsLauncher::new(choice)),
+        program_with(choice).recording,
         folder_service(
             Arc::new(InMemoryPreferencesStore::default()),
             Some(folder.clone()),

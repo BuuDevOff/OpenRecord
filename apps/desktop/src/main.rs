@@ -20,6 +20,11 @@
 //!   Settings or the user's Videos folder; elsewhere the control says
 //!   recording is not available yet. A recording still running when the
 //!   window closes is stopped.
+//! - Wire the Go Live control (ADR-0072): the same capture and encoder,
+//!   shared with a recording that runs at the same time, fanned out by the
+//!   stream service over the RTMP and RTMPS adapter (ADR-0023) to every
+//!   enabled destination. Video only. A stream still running when the
+//!   window closes is ended.
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
@@ -30,11 +35,9 @@
 //!   install and removal of its component (ADR-0033). Started as that
 //!   elevated step (`--vcam-install`, `--vcam-uninstall`), the process
 //!   does only the step and exits, before anything else runs.
-//! - Build the stream fan-out service over the RTMP and RTMPS adapter
-//!   (ADR-0023). It stays idle: no UI control starts a stream yet.
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
-//! The remaining adapter wiring (audio, the stream controls and status,
+//! The remaining adapter wiring (audio, the per-destination stream status,
 //! plugins) lands in later ADRs.
 //! See `docs/adr/0002-hexagonal-architecture.md`.
 
@@ -56,6 +59,7 @@ use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
+use openrecord_application::services::live::LiveService;
 use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
 };
@@ -113,8 +117,10 @@ fn main() {
     // Nothing is probed until the Production tab first asks for the
     // status, on a background thread.
     let outputs = Arc::new(recovery::OutputsInUse::default());
+    // One capture and one encoder for the Record and Go Live controls.
+    let program = recording::program();
     let recorder = Arc::new(RecorderService::new(
-        recovery::track(recording::launcher(), &outputs),
+        recovery::track(program.recording, &outputs),
         Arc::clone(&recordings) as _,
     ));
     services.recorder = Arc::clone(&recorder) as _;
@@ -127,16 +133,24 @@ fn main() {
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     services.updates = update_services();
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
-    // Kept for the whole session. Nothing starts a stream yet: no UI
-    // control is wired to it (ADR-0023).
-    let _streaming = Arc::new(StreamingService::new(
+    // The Go Live control (ADR-0072): the enabled destinations of the
+    // destination service, over the program the recorder shares.
+    let streaming = Arc::new(StreamingService::new(
         Arc::new(RtmpTransport::new(RtmpConfig::default())),
         StreamingConfig::default(),
     ));
+    let live = Arc::new(LiveService::new(
+        program.outputs,
+        streaming,
+        Arc::clone(&services.destination_service),
+    ));
+    services.live = Arc::clone(&live) as _;
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     openrecord_ui::run(services);
-    // Skipped when the operating system ends the process instead.
+    // Skipped when the operating system ends the process instead. The
+    // stream ends first: it takes at most its drain time.
+    recording::stop_live_on_exit(live.as_ref(), EXIT_WAIT);
     recording::stop_on_exit(recorder.as_ref(), EXIT_WAIT);
     if let Some(scenes) = saved_scenes {
         flush_scenes_on_exit(&scenes);
