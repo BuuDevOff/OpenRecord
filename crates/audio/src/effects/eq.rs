@@ -3,9 +3,12 @@
 //!
 //! Frequency (on a log scale), Q and gain of a band ramp over
 //! [`SMOOTHING_SECONDS`](super::SMOOTHING_SECONDS); while they move, the
-//! coefficients are recomputed every [`UPDATE_INTERVAL`] frames from the
-//! smoothed parameters, never interpolated, so every intermediate filter
-//! is a stable cookbook design. A band that is added, removed or changes
+//! coefficients are recomputed every frame from the smoothed parameters,
+//! never interpolated, so every intermediate filter is a stable cookbook
+//! design. Recomputing them only every few frames steps the filter, and
+//! a fast sweep near Nyquist then rings: a low pass swept from 200 Hz to
+//! 0.49 fs in 16-frame steps tripled the largest sample step of a 1 kHz
+//! sine. A band that is added, removed or changes
 //! its filter type crossfades with its input instead: a low pass cannot
 //! glide into a peaking band.
 
@@ -17,8 +20,10 @@ use crate::graph::compiled::MAX_CHANNELS;
 /// Most bands of one equalizer.
 pub const MAX_BANDS: usize = 8;
 
-/// Frames between two coefficient updates of a moving band.
-pub const UPDATE_INTERVAL: usize = 16;
+/// Frames per sub-block: how often a band that faded out is checked for
+/// a pending filter type. A moving band recomputes its coefficients for
+/// every frame of the sub-block.
+pub const SUB_BLOCK_FRAMES: usize = 16;
 
 #[derive(Debug, Clone, Copy)]
 struct Band {
@@ -213,36 +218,40 @@ impl ParametricEq {
         let frames = block.frames();
         let mut start = 0;
         while start < frames {
-            let len = UPDATE_INTERVAL.min(frames - start);
+            let len = SUB_BLOCK_FRAMES.min(frames - start);
             if band.is_silent() {
                 match band.pending.take() {
                     Some(pending) => band.install(pending, sample_rate),
                     None => return,
                 }
             }
+            // One set of coefficients per frame of the sub-block, on the
+            // stack: the same for every frame of a settled band.
+            let mut coefficients = [band.coefficients; SUB_BLOCK_FRAMES];
             if band.is_moving() {
-                let step = len as u32;
-                band.log_frequency.advance(step);
-                band.q.advance(step);
-                band.gain_db.advance(step);
-                band.update_coefficients(sample_rate);
+                for frame in coefficients.iter_mut().take(len) {
+                    band.log_frequency.next_value();
+                    band.q.next_value();
+                    band.gain_db.next_value();
+                    band.update_coefficients(sample_rate);
+                    *frame = band.coefficients;
+                }
             }
-            let coefficients = band.coefficients;
             #[allow(clippy::float_cmp)]
             let full = band.mix.is_settled() && band.mix.value() == 1.0;
             let mut mix_end = band.mix;
             for (c, state) in band.states.iter_mut().enumerate().take(channels) {
                 let samples = &mut block.channel_mut(c)[start..start + len];
                 if full {
-                    for sample in samples {
-                        *sample = state.tick(f64::from(*sample), &coefficients) as f32;
+                    for (sample, coefficients) in samples.iter_mut().zip(&coefficients) {
+                        *sample = state.tick(f64::from(*sample), coefficients) as f32;
                     }
                 } else {
                     let mut mix = band.mix;
-                    for sample in samples {
+                    for (sample, coefficients) in samples.iter_mut().zip(&coefficients) {
                         let m = mix.next_value();
                         let x = f64::from(*sample);
-                        let y = state.tick(x, &coefficients);
+                        let y = state.tick(x, coefficients);
                         *sample = (x + m * (y - x)) as f32;
                     }
                     mix_end = mix;

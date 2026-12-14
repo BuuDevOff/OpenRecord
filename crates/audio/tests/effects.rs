@@ -789,6 +789,50 @@ fn parameter_changes_leave_no_click() {
     assert!(settled < steady * 1e-3);
 }
 
+#[test]
+fn eq_frequency_and_q_changes_leave_no_click() {
+    let rate = 48_000.0;
+    let at = 24_012;
+    let signal = sine(1000.0, 0.2, rate, 72_000);
+    // The step of the input sine at its crest: a low pass of Q 0.7 has
+    // no resonance, so no settled cutoff can make the output step larger.
+    let input_step = max_step(&signal);
+    for (from, to) in [
+        (200.0, 23_520.0),
+        (23_520.0, 200.0),
+        (200.0, 3000.0),
+        // Out of range: the design clamps it to 0.49 fs.
+        (200.0, 1.0e9),
+        (1.0e9, 200.0),
+    ] {
+        let mut eq =
+            ParametricEq::with_bands(&[BandParams::new(FilterKind::LowPass, from, 0.7, 0.0)]);
+        eq.prepare(mono());
+        let output = with_change(&mut eq, &signal, at, |eq| {
+            eq.set_band(0, Some(BandParams::new(FilterKind::LowPass, to, 0.7, 0.0)));
+        });
+        let during = max_step(&output[at..at + 9600]);
+        println!(
+            "eq low pass {from} -> {to} Hz: largest step {during:.5} during, input step \
+             {input_step:.5} ({:.3}x)",
+            during / input_step
+        );
+        assert!(during <= input_step * 1.10, "{from} -> {to} Hz");
+    }
+
+    // Q of a +12 dB peaking band on the sine: the gain at the center does
+    // not depend on Q, so the step stays where it is.
+    let wide = BandParams::new(FilterKind::Peaking, 1000.0, 0.5, 12.0);
+    let narrow = BandParams::new(FilterKind::Peaking, 1000.0, 8.0, 12.0);
+    let mut eq = ParametricEq::with_bands(&[wide]);
+    eq.prepare(mono());
+    let output = with_change(&mut eq, &signal, at, |eq| eq.set_band(0, Some(narrow)));
+    let settled = max_step(&run_settled(narrow, &signal)[at..]);
+    let during = max_step(&output[at..at + 9600]);
+    println!("eq peaking Q 0.5 -> 8: largest step {during:.5} during, {settled:.5} settled");
+    assert!(during <= settled * 1.02);
+}
+
 /// `signal` through a settled single-band equalizer.
 fn run_settled(band: BandParams, signal: &[f32]) -> Vec<f32> {
     let mut eq = ParametricEq::with_bands(&[band]);
