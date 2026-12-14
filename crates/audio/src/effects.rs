@@ -33,7 +33,9 @@
 //! # Effects
 //!
 //! - [`eq::ParametricEq`]: RBJ biquads (low and high pass, low and high
-//!   shelf, peaking).
+//!   shelf, peaking);
+//! - [`compressor::Compressor`]: peak or RMS detector, threshold, ratio,
+//!   soft knee, attack, release, makeup gain.
 
 // Signal values move between `f32` samples and `f64` internal state, and
 // sample counts between `usize` and `f64`: the casts are intended.
@@ -44,6 +46,7 @@
 )]
 
 pub mod biquad;
+pub mod compressor;
 pub mod eq;
 pub mod smooth;
 
