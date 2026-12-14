@@ -983,3 +983,27 @@ fn a_non_finite_sample_is_silenced_before_it_reaches_an_effect() {
         );
     }
 }
+
+#[test]
+fn an_effect_that_overflows_is_silenced_before_the_next_one() {
+    // A 1 kHz burst near the largest f32 through two +12 dB EQs: the first
+    // EQ's output overflows to infinity. Without silencing between slots,
+    // the second EQ would keep a NaN in its state for good.
+    let frames = 2 * RATE as usize;
+    let clean = sine(1000.0, 0.1, frames);
+    let loud = sine(1000.0, 3.0e38, frames);
+    let mut signal = clean.clone();
+    signal[4800..4900].copy_from_slice(&loud[4800..4900]);
+    let spec_of = ChainSpec::of(&[eq_boost(), eq_boost()]);
+    run(&mut chain(&spec_of, 1), &mut signal, 1, 480);
+    let mut reference = clean.clone();
+    run(&mut chain(&spec_of, 1), &mut reference, 1, 480);
+    assert!(signal.iter().all(|x| x.is_finite()));
+    let tail = RATE as usize..;
+    let (out, expected) = (
+        db(tone_amplitude(&signal[tail.clone()], 1000.0)),
+        db(tone_amplitude(&reference[tail], 1000.0)),
+    );
+    println!("after an overflow in the first of two EQs: {out:.3} dBFS, {expected:.3} without it");
+    assert!((out - expected).abs() < 0.01, "{out} against {expected}");
+}
