@@ -1,0 +1,748 @@
+//! Delay, reverb, noise suppression and effect chains measured with
+//! generated signals (ADR-0071).
+//!
+//! - delay: impulse responses exact to the sample and to the bit, echoes
+//!   that decay for every feedback (clamped below 1), a time change that
+//!   leaves no click;
+//! - reverb: impulse tails that decay at every room size, a decay time
+//!   that grows with the room, a tail that ends in exact zeros;
+//! - noise suppression: steady noise attenuated between tone bursts, the
+//!   bursts kept; reported latency equals the measured delay;
+//! - chains: order matters, a bypassed slot passes its input bit for
+//!   bit (one latency late), the dry side of a wet/dry mix is aligned
+//!   with a latent effect, the chain's latency is the sum of its
+//!   slots', and blocks longer than prepared give the same output.
+
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+
+use std::f64::consts::TAU;
+
+use openrecord_audio::effects::biquad::{BandParams, FilterKind};
+use openrecord_audio::effects::chain::{
+    ChainEdit, ChainSpec, EffectChain, EffectConfig, EffectParams, SlotSpec,
+};
+use openrecord_audio::effects::compressor::CompressorParams;
+use openrecord_audio::effects::delay::{Delay, DelayParams, MAX_FEEDBACK};
+use openrecord_audio::effects::denoise::{Denoise, DenoiseParams};
+use openrecord_audio::effects::limiter::LimiterParams;
+use openrecord_audio::effects::reverb::{Reverb, ReverbParams};
+use openrecord_audio::effects::{AudioBlockMut, Effect, ProcessSpec};
+
+const RATE: u32 = 48_000;
+
+fn spec(sample_rate: u32, channels: usize) -> ProcessSpec {
+    ProcessSpec {
+        sample_rate,
+        channels,
+        max_frames: 480,
+    }
+}
+
+/// Process a planar signal of `channels` channels in blocks of `block`
+/// frames.
+fn run(effect: &mut dyn Effect, signal: &mut [f32], channels: usize, block: usize) {
+    let frames = signal.len() / channels;
+    let mut scratch = vec![0.0_f32; block * channels];
+    let mut start = 0;
+    while start < frames {
+        let n = block.min(frames - start);
+        let piece = &mut scratch[..n * channels];
+        for c in 0..channels {
+            piece[c * n..(c + 1) * n]
+                .copy_from_slice(&signal[c * frames + start..c * frames + start + n]);
+        }
+        effect.process(&mut AudioBlockMut::new(piece, channels).unwrap());
+        for c in 0..channels {
+            signal[c * frames + start..c * frames + start + n]
+                .copy_from_slice(&piece[c * n..(c + 1) * n]);
+        }
+        start += n;
+    }
+}
+
+fn sine(frequency: f64, amplitude: f64, frames: usize) -> Vec<f32> {
+    (0..frames)
+        .map(|n| (amplitude * (TAU * frequency * n as f64 / f64::from(RATE)).sin()) as f32)
+        .collect()
+}
+
+/// Deterministic white noise in `-amplitude..amplitude`.
+fn noise(amplitude: f64, frames: usize, seed: u64) -> Vec<f32> {
+    let mut state = seed | 1;
+    (0..frames)
+        .map(|_| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let unit = (state >> 11) as f64 / (1_u64 << 53) as f64;
+            (amplitude * (2.0 * unit - 1.0)) as f32
+        })
+        .collect()
+}
+
+fn rms(signal: &[f32]) -> f64 {
+    (signal
+        .iter()
+        .map(|&x| f64::from(x) * f64::from(x))
+        .sum::<f64>()
+        / signal.len() as f64)
+        .sqrt()
+}
+
+fn db(x: f64) -> f64 {
+    20.0 * x.max(1e-300).log10()
+}
+
+/// Amplitude of the `frequency` component, by a single DFT bin.
+fn tone_amplitude(signal: &[f32], frequency: f64) -> f64 {
+    let (mut re, mut im) = (0.0, 0.0);
+    for (n, &x) in signal.iter().enumerate() {
+        let phase = TAU * frequency * n as f64 / f64::from(RATE);
+        re += f64::from(x) * phase.cos();
+        im += f64::from(x) * phase.sin();
+    }
+    2.0 * (re * re + im * im).sqrt() / signal.len() as f64
+}
+
+fn largest_step(signal: &[f32]) -> f64 {
+    signal
+        .windows(2)
+        .map(|w| f64::from(w[1] - w[0]).abs())
+        .fold(0.0, f64::max)
+}
+
+#[test]
+fn delay_echoes_land_exactly_on_the_sample() {
+    for (rate, time_ms, expected_tap) in [
+        (48_000, 10.0, 480),
+        (48_000, 1.0, 48),
+        (48_000, 333.3, 15_998),
+        (44_100, 10.0, 441),
+        (96_000, 125.0, 12_000),
+    ] {
+        let mut delay = Delay::new(
+            500.0,
+            DelayParams {
+                time_ms,
+                feedback: 0.5,
+                mix: 1.0,
+            },
+        );
+        delay.prepare(spec(rate, 2));
+        assert_eq!(delay.time_samples(), expected_tap);
+        let frames = expected_tap * 5 + 100;
+        let mut signal = vec![0.0_f32; 2 * frames];
+        signal[0] = 1.0;
+        signal[frames + 3] = -0.5;
+        run(&mut delay, &mut signal, 2, 480);
+        let (left, right) = signal.split_at(frames);
+        for n in 0..frames {
+            let echo = Some(n).filter(|&m| m > 0 && m % expected_tap == 0);
+            let expected_left = echo.map_or(0.0, |m| {
+                0.5_f32.powi(i32::try_from(m / expected_tap).unwrap() - 1)
+            });
+            assert_eq!(
+                left[n].to_bits(),
+                expected_left.to_bits(),
+                "left {n} at {rate}"
+            );
+            let echo_r = n.checked_sub(3).filter(|&m| m > 0 && m % expected_tap == 0);
+            let expected_right = echo_r.map_or(0.0, |m| {
+                -0.5 * 0.5_f32.powi(i32::try_from(m / expected_tap).unwrap() - 1)
+            });
+            assert_eq!(
+                right[n].to_bits(),
+                expected_right.to_bits(),
+                "right {n} at {rate}"
+            );
+        }
+        println!(
+            "delay {time_ms} ms at {rate} Hz: echoes at multiples of {expected_tap} samples, \
+             bit-exact over {frames} frames"
+        );
+    }
+}
+
+#[test]
+fn delay_echoes_decay_for_every_feedback_below_one() {
+    for feedback in [0.0_f32, 0.5, 0.9, MAX_FEEDBACK, 1.0, 4.0] {
+        let mut delay = Delay::new(
+            100.0,
+            DelayParams {
+                time_ms: 50.0,
+                feedback,
+                mix: 1.0,
+            },
+        );
+        delay.prepare(spec(RATE, 1));
+        let used = delay.params().feedback;
+        assert!(used < 1.0, "feedback {feedback} used as {used}");
+        // 60 s: 1,200 echoes.
+        let frames = 60 * RATE as usize;
+        let mut signal = vec![0.0_f32; frames];
+        signal[0] = 1.0;
+        run(&mut delay, &mut signal, 1, 480);
+        let tap = 2400;
+        let mut previous = f32::INFINITY;
+        for k in 1..frames / tap {
+            let echo = signal[k * tap].abs();
+            assert!(echo <= previous, "feedback {feedback}: echo {k} grew");
+            previous = echo;
+        }
+        let last = signal[frames - 1200 * 4..]
+            .iter()
+            .fold(0.0_f32, |a, &x| a.max(x.abs()));
+        println!(
+            "delay feedback {feedback} (used {used}): echo 1 {:.4}, echo 100 {:.3e}, \
+             peak of the last 0.1 s {last:.3e}",
+            signal[tap],
+            signal[100 * tap]
+        );
+        assert!(f64::from(last) <= f64::from(used).powi(1100) + 1e-30);
+    }
+}
+
+#[test]
+fn delay_time_change_crossfades_without_click() {
+    let mut delay = Delay::new(
+        1000.0,
+        DelayParams {
+            time_ms: 100.0,
+            feedback: 0.3,
+            mix: 0.5,
+        },
+    );
+    delay.prepare(spec(RATE, 1));
+    let mut signal = sine(1000.0, 0.2, 2 * RATE as usize);
+    let input_step = largest_step(&signal);
+    let change = RATE as usize;
+    run(&mut delay, &mut signal[..change], 1, 480);
+    delay.set_params(DelayParams {
+        time_ms: 250.3,
+        feedback: 0.3,
+        mix: 0.5,
+    });
+    run(&mut delay, &mut signal[change..], 1, 480);
+    let before = largest_step(&signal[change - 4800..change]);
+    let during = largest_step(&signal[change..=change + 960]);
+    let after = largest_step(&signal[change + 24_000..]);
+    println!(
+        "delay 100 -> 250.3 ms: largest step {during:.5} during, {before:.5} before, \
+         {after:.5} after, input step {input_step:.5}"
+    );
+    assert!(during <= before.max(after) * 1.02);
+    assert_eq!(delay.time_samples(), 12_014);
+}
+
+/// Energy of `signal` in windows of `window` frames, in dB.
+fn window_db(signal: &[f32], window: usize) -> Vec<f64> {
+    signal
+        .chunks(window)
+        .map(|w| 10.0 * (w.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() + 1e-300).log10())
+        .collect()
+}
+
+/// Seconds for the energy of an impulse response to fall 60 dB below its
+/// loudest 50 ms window.
+fn decay_60(signal: &[f32]) -> f64 {
+    let windows = window_db(signal, 2400);
+    let peak = windows.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let last = windows.iter().rposition(|&e| e > peak - 60.0).unwrap_or(0);
+    (last + 1) as f64 * 0.05
+}
+
+#[test]
+fn reverb_tails_decay_and_end_in_exact_zeros() {
+    let mut previous_t60 = 0.0;
+    for room in [0.0_f32, 0.5, 0.8, 1.0] {
+        let mut reverb = Reverb::new(ReverbParams {
+            room_size: room,
+            damping: 0.5,
+            mix: 1.0,
+        });
+        reverb.prepare(spec(RATE, 2));
+        let frames = 60 * RATE as usize;
+        let mut signal = vec![0.0_f32; 2 * frames];
+        signal[0] = 1.0;
+        signal[frames] = 1.0;
+        run(&mut reverb, &mut signal, 2, 480);
+        let left = &signal[..frames];
+        let t60 = decay_60(left);
+        // After the build-up (the longest comb, 1,757 samples), every
+        // second holds less energy than the one before.
+        let seconds = window_db(left, RATE as usize);
+        for k in 1..seconds.len() {
+            assert!(
+                seconds[k] <= seconds[k - 1] || seconds[k] < -600.0,
+                "room {room}: second {k} louder than {}",
+                k - 1
+            );
+        }
+        let silent_from = left.iter().rposition(|&x| x != 0.0).map_or(0, |p| p + 1);
+        println!(
+            "reverb room {room}: feedback {:.3}, 60 dB decay {t60:.2} s, first second {:.1} dB, \
+             second 10 {:.1} dB, exact zeros from {:.2} s, state normal {}",
+            ReverbParams {
+                room_size: room,
+                ..ReverbParams::default()
+            }
+            .feedback(),
+            seconds[0],
+            seconds[10],
+            silent_from as f64 / f64::from(RATE),
+            reverb.state_is_normal()
+        );
+        assert!(t60 > previous_t60, "room {room}: {t60} s");
+        previous_t60 = t60;
+        assert!(reverb.state_is_normal());
+        if room < 1.0 {
+            assert!(silent_from < frames, "room {room}: the tail never ended");
+            assert!(reverb.is_silent());
+        } else {
+            // Feedback 0.98: exact zeros take longer than the run, but
+            // the last second is far below the first.
+            assert!(seconds[59] < seconds[0] - 200.0, "{}", seconds[59]);
+        }
+    }
+}
+
+#[test]
+fn reverb_stays_bounded_under_loud_noise_at_the_largest_room() {
+    let mut reverb = Reverb::new(ReverbParams {
+        room_size: 1.0,
+        damping: 0.0,
+        mix: 1.0,
+    });
+    reverb.prepare(spec(RATE, 2));
+    let frames = 30 * RATE as usize;
+    let mut signal = noise(1.0, 2 * frames, 7);
+    // Ten seconds of full-scale noise, then silence.
+    for c in 0..2 {
+        signal[c * frames + 10 * RATE as usize..(c + 1) * frames].fill(0.0);
+    }
+    run(&mut reverb, &mut signal, 2, 480);
+    let r = RATE as usize;
+    let peak = signal.iter().fold(0.0_f32, |a, &x| a.max(x.abs()));
+    // A loop gain below 1 makes the reverb a stable linear system: under
+    // steady noise its level settles instead of growing.
+    let early = db(rms(&signal[3 * r..5 * r]));
+    let late = db(rms(&signal[8 * r..10 * r]));
+    let tail = db(rms(&signal[frames - r..frames]));
+    println!(
+        "reverb room 1, damping 0, 10 s of full-scale noise: output {early:.2} dBFS RMS over \
+         3-5 s, {late:.2} dBFS over 8-10 s, peak {peak:.3}; last second (20 s after) {tail:.1} \
+         dBFS"
+    );
+    assert!(late < early + 0.5);
+    assert!(peak.is_finite());
+    assert!(tail < late - 60.0);
+}
+
+/// Tone bursts (1 kHz, 0.25, 300 ms on with 10 ms raised-cosine fades,
+/// 300 ms off) over steady noise. The fades keep the bursts' edges from
+/// being broadband clicks, which the suppressor would rightly pass.
+fn bursts_over_noise(frames: usize, noise_amplitude: f64) -> (Vec<f32>, Vec<f32>) {
+    let tone = sine(1000.0, 0.25, frames);
+    let period = 28_800;
+    let fade = 480.0;
+    let gated: Vec<f32> = tone
+        .iter()
+        .enumerate()
+        .map(|(n, &x)| {
+            let t = (n % period) as f64;
+            let on = (period / 2) as f64;
+            let envelope = if t >= on {
+                0.0
+            } else {
+                let edge = t.min(on - t);
+                if edge < fade {
+                    0.5 - 0.5 * (std::f64::consts::PI * edge / fade).cos()
+                } else {
+                    1.0
+                }
+            };
+            (f64::from(x) * envelope) as f32
+        })
+        .collect();
+    let hiss = noise(noise_amplitude, frames, 11);
+    let mixed = gated.iter().zip(&hiss).map(|(a, b)| a + b).collect();
+    (mixed, hiss)
+}
+
+#[test]
+fn noise_suppression_reaches_its_reduction_on_steady_noise() {
+    let frames = 12 * RATE as usize;
+    // Uniform noise of amplitude 0.01: about -45 dBFS RMS.
+    let hiss = noise(0.01, frames, 11);
+    for reduction in [12.0_f32, 20.0, 30.0] {
+        let mut denoise = Denoise::new(DenoiseParams {
+            reduction_db: reduction,
+            sensitivity_db: 6.0,
+        });
+        denoise.prepare(spec(RATE, 1));
+        let mut output = hiss.clone();
+        run(&mut denoise, &mut output, 1, 480);
+        let seconds: Vec<f64> = (0..12)
+            .map(|s| {
+                let w = s * RATE as usize..(s + 1) * RATE as usize;
+                db(rms(&output[w.clone()]) / rms(&hiss[w]))
+            })
+            .collect();
+        let settled = db(rms(&output[3 * RATE as usize..]) / rms(&hiss[3 * RATE as usize..]));
+        println!(
+            "denoise reduction {reduction} dB on noise only: first second {:.1} dB, second \
+             second {:.1} dB, from 3 s on {settled:.1} dB",
+            seconds[0], seconds[1]
+        );
+        assert!(settled < -f64::from(reduction) + 2.0, "{settled}");
+        assert!(settled > -f64::from(reduction) - 0.5, "{settled}");
+        assert!(denoise.state_is_normal());
+    }
+}
+
+#[test]
+fn noise_suppression_removes_noise_between_bursts_and_keeps_the_bursts() {
+    let frames = 12 * RATE as usize;
+    let (input, hiss) = bursts_over_noise(frames, 0.01);
+    let period = 28_800;
+    for reduction in [12.0_f32, 20.0, 30.0] {
+        let mut denoise = Denoise::new(DenoiseParams {
+            reduction_db: reduction,
+            sensitivity_db: 6.0,
+        });
+        denoise.prepare(spec(RATE, 1));
+        let latency = denoise.latency();
+        let mut output = input.clone();
+        run(&mut denoise, &mut output, 1, 480);
+        // The last 6 s: 10 periods. Bursts from 100 ms in to 50 ms
+        // before they end; gaps from `after` past a burst's end (the
+        // gains of the bins a burst opened fall with a 50 ms time
+        // constant) to 20 ms before the next one (a frame that holds a
+        // burst's onset spreads a little of it over the whole frame);
+        // all shifted by the latency.
+        let first = frames - 10 * period;
+        let gap_drop = |after: usize| {
+            let (mut gap_in, mut gap_out) = (0.0, 0.0);
+            for p in 0..10 {
+                let start = first + p * period + period / 2 + after;
+                let end = first + (p + 1) * period - 960;
+                gap_in += rms(&hiss[start..end]).powi(2);
+                gap_out += rms(&output[start + latency..(end + latency).min(frames)]).powi(2);
+            }
+            10.0 * (gap_in / gap_out).log10()
+        };
+        let (mut tone_in, mut tone_out) = (0.0, 0.0);
+        for p in 0..10 {
+            let burst = first + p * period + 4800..first + p * period + period / 2 - 2400;
+            tone_in += tone_amplitude(&input[burst.clone()], 1000.0);
+            tone_out += tone_amplitude(&output[burst.start + latency..burst.end + latency], 1000.0);
+        }
+        let near = gap_drop(4800);
+        let far = gap_drop(9600);
+        let tone_change = db(tone_out / tone_in);
+        println!(
+            "denoise reduction {reduction} dB, 1 kHz bursts over noise: noise between bursts \
+             {near:.1} dB less from 100 ms after a burst, {far:.1} dB less from 200 ms; bursts \
+             {tone_change:+.3} dB"
+        );
+        assert!(far > f64::from(reduction) * 0.85, "{far}");
+        assert!(near > f64::from(reduction) * 0.5, "{near}");
+        assert!(tone_change.abs() < 0.5, "{tone_change}");
+        assert!(denoise.state_is_normal());
+    }
+}
+
+#[test]
+fn noise_suppression_latency_equals_the_measured_delay() {
+    for rate in [44_100, 48_000, 96_000] {
+        let mut denoise = Denoise::new(DenoiseParams {
+            reduction_db: 0.0,
+            sensitivity_db: 6.0,
+        });
+        denoise.prepare(spec(rate, 1));
+        let frames = 8192;
+        let mut signal = vec![0.0_f32; frames];
+        signal[1000] = 0.5;
+        run(&mut denoise, &mut signal, 1, 480);
+        let peak = signal
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            .map(|(n, _)| n)
+            .unwrap();
+        println!(
+            "denoise at {rate} Hz: latency {} samples, measured {}, peak {:.7}",
+            denoise.latency(),
+            peak - 1000,
+            signal[peak]
+        );
+        assert_eq!(peak - 1000, denoise.latency());
+        assert!((signal[peak] - 0.5).abs() < 1e-6);
+    }
+}
+
+fn eq_boost() -> EffectConfig {
+    EffectConfig::eq(&[BandParams::new(FilterKind::Peaking, 1000.0, 1.0, 12.0)])
+}
+
+fn compressor() -> EffectConfig {
+    EffectConfig::Compressor(CompressorParams {
+        threshold_db: -20.0,
+        ratio: 4.0,
+        knee_db: 0.0,
+        ..CompressorParams::default()
+    })
+}
+
+fn chain(spec_of: &ChainSpec, channels: usize) -> EffectChain {
+    let mut chain = EffectChain::new(spec_of);
+    chain.prepare(spec(RATE, channels));
+    chain
+}
+
+#[test]
+fn chain_order_matters() {
+    let input = sine(1000.0, 0.1, RATE as usize);
+    let mut eq_first = input.clone();
+    run(
+        &mut chain(&ChainSpec::of(&[eq_boost(), compressor()]), 1),
+        &mut eq_first,
+        1,
+        480,
+    );
+    let mut compressor_first = input.clone();
+    run(
+        &mut chain(&ChainSpec::of(&[compressor(), eq_boost()]), 1),
+        &mut compressor_first,
+        1,
+        480,
+    );
+    let tail = RATE as usize / 2..;
+    let a = db(tone_amplitude(&eq_first[tail.clone()], 1000.0));
+    let b = db(tone_amplitude(&compressor_first[tail], 1000.0));
+    println!(
+        "-20 dBFS 1 kHz: EQ (+12 dB) then compressor (-20 dB, 4:1) {a:.2} dBFS, compressor then \
+         EQ {b:.2} dBFS"
+    );
+    // EQ first: -8 dBFS peak goes in, 12 dB over the threshold, 3 dB out
+    // over it. Compressor first: -20 dBFS stays, then +12 dB.
+    assert!((a - -17.0).abs() < 0.5, "{a}");
+    assert!((b - -8.0).abs() < 0.5, "{b}");
+}
+
+fn bypassed(effects: &[EffectConfig]) -> ChainSpec {
+    ChainSpec {
+        slots: effects
+            .iter()
+            .map(|&effect| SlotSpec {
+                effect,
+                bypass: true,
+                mix: 1.0,
+            })
+            .collect(),
+    }
+}
+
+#[test]
+fn a_bypassed_slot_passes_its_input_bit_for_bit() {
+    let frames = 2 * RATE as usize;
+    let input = noise(0.9, 2 * frames, 3);
+    // Zero-latency effects: the input itself.
+    let mut signal = input.clone();
+    let mut zero = chain(
+        &bypassed(&[
+            eq_boost(),
+            compressor(),
+            EffectConfig::Reverb(ReverbParams::default()),
+            EffectConfig::Delay {
+                max_time_ms: 500.0,
+                params: DelayParams::default(),
+            },
+        ]),
+        2,
+    );
+    run(&mut zero, &mut signal, 2, 480);
+    assert_eq!(zero.latency(), 0);
+    assert!(signal
+        .iter()
+        .zip(&input)
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+
+    // A limiter (5 ms) and the suppressor: the input, 240 + 512 samples
+    // late.
+    let mut signal = input.clone();
+    let mut latent = chain(
+        &bypassed(&[
+            EffectConfig::Limiter {
+                lookahead_ms: 5.0,
+                params: LimiterParams::default(),
+            },
+            EffectConfig::Denoise(DenoiseParams::default()),
+        ]),
+        2,
+    );
+    run(&mut latent, &mut signal, 2, 480);
+    let latency = latent.latency();
+    assert_eq!(latency, 752);
+    for c in 0..2 {
+        let (out, inp) = (
+            &signal[c * frames..(c + 1) * frames],
+            &input[c * frames..(c + 1) * frames],
+        );
+        assert!(out[..latency].iter().all(|&x| x.to_bits() == 0));
+        assert!(out[latency..]
+            .iter()
+            .zip(inp)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+    println!(
+        "bypass: 4 zero-latency effects bit-exact over {frames} stereo frames; limiter and \
+         suppressor bit-exact {latency} samples late"
+    );
+}
+
+#[test]
+fn bypass_switched_at_run_time_fades_then_passes_bit_for_bit() {
+    let frames = RATE as usize;
+    let input = sine(440.0, 0.9, frames);
+    let mut chain = chain(
+        &ChainSpec::of(&[
+            EffectConfig::Limiter {
+                lookahead_ms: 5.0,
+                params: LimiterParams {
+                    ceiling_db: -6.0,
+                    ..LimiterParams::default()
+                },
+            },
+            EffectConfig::Reverb(ReverbParams::default()),
+        ]),
+        1,
+    );
+    let latency = chain.latency();
+    let mut signal = input.clone();
+    let switch = frames / 2;
+    run(&mut chain, &mut signal[..switch], 1, 480);
+    for slot in 0..2 {
+        assert!(chain.edit(ChainEdit::Bypass { slot, bypass: true }));
+    }
+    run(&mut chain, &mut signal[switch..], 1, 480);
+    let before = largest_step(&signal[switch - 4800..switch]);
+    let during = largest_step(&signal[switch..=switch + 960]);
+    let settled = switch + 960;
+    let exact = signal[settled..]
+        .iter()
+        .zip(&input[settled - latency..])
+        .all(|(a, b)| a.to_bits() == b.to_bits());
+    let after = largest_step(&signal[settled..]);
+    println!(
+        "bypass on at run time: largest step {during:.5} during the fade, {before:.5} before, \
+         {after:.5} after; bit-exact {latency} samples late after 20 ms: {exact}"
+    );
+    assert!(exact);
+    assert!(during <= before.max(after) * 1.02);
+    // Back on: the effects were reset, then fade in.
+    assert!(chain.edit(ChainEdit::Bypass {
+        slot: 0,
+        bypass: false
+    }));
+    assert!(!chain.edit(ChainEdit::Bypass {
+        slot: 7,
+        bypass: false
+    }));
+    assert!(!chain.edit(ChainEdit::Params {
+        slot: 0,
+        params: EffectParams::Reverb(ReverbParams::default()),
+    }));
+}
+
+#[test]
+fn wet_dry_mix_lines_the_dry_signal_up_with_a_latent_effect() {
+    // A limiter far below its ceiling is a pure delay; mixed 50/50 with
+    // a dry signal aligned to it, an impulse stays one impulse.
+    let mut spec_of = ChainSpec::of(&[
+        EffectConfig::Limiter {
+            lookahead_ms: 5.0,
+            params: LimiterParams {
+                ceiling_db: 0.0,
+                ..LimiterParams::default()
+            },
+        },
+        EffectConfig::Denoise(DenoiseParams {
+            reduction_db: 0.0,
+            sensitivity_db: 6.0,
+        }),
+    ]);
+    spec_of.slots[0].mix = 0.5;
+    spec_of.slots[1].mix = 0.3;
+    let mut chain = chain(&spec_of, 1);
+    let mut signal = vec![0.0_f32; 4800];
+    signal[100] = 0.5;
+    run(&mut chain, &mut signal, 1, 480);
+    let latency = chain.latency();
+    let others = signal
+        .iter()
+        .enumerate()
+        .filter(|&(n, _)| n != 100 + latency)
+        .fold(0.0_f32, |a, (_, &x)| a.max(x.abs()));
+    println!(
+        "wet/dry 0.5 and 0.3 over a limiter and a suppressor: impulse at {} (latency {latency}), \
+         {:.7}; largest other sample {others:.2e}",
+        100 + latency,
+        signal[100 + latency]
+    );
+    assert_eq!(latency, 240 + 512);
+    assert!((signal[100 + latency] - 0.5).abs() < 1e-6);
+    assert!(others < 1e-6);
+}
+
+#[test]
+fn a_slot_mix_blends_the_effect_with_the_dry_signal() {
+    let mut spec_of = ChainSpec::of(&[EffectConfig::Delay {
+        max_time_ms: 100.0,
+        params: DelayParams {
+            time_ms: 10.0,
+            feedback: 0.0,
+            mix: 1.0,
+        },
+    }]);
+    spec_of.slots[0].mix = 0.25;
+    let mut chain = chain(&spec_of, 1);
+    let mut signal = vec![0.0_f32; 1000];
+    signal[0] = 1.0;
+    run(&mut chain, &mut signal, 1, 480);
+    assert_eq!(signal[0].to_bits(), 0.75_f32.to_bits());
+    assert_eq!(signal[480].to_bits(), 0.25_f32.to_bits());
+    assert_eq!(signal.iter().filter(|&&x| x != 0.0).count(), 2);
+}
+
+#[test]
+fn blocks_longer_than_prepared_give_the_same_output() {
+    let frames = 48_000;
+    let input = noise(0.5, 2 * frames, 5);
+    let spec_of = ChainSpec::of(&[
+        eq_boost(),
+        compressor(),
+        EffectConfig::Delay {
+            max_time_ms: 300.0,
+            params: DelayParams::default(),
+        },
+        EffectConfig::Reverb(ReverbParams::default()),
+        EffectConfig::Denoise(DenoiseParams::default()),
+        EffectConfig::Limiter {
+            lookahead_ms: 5.0,
+            params: LimiterParams::default(),
+        },
+    ]);
+    let mut small = input.clone();
+    run(&mut chain(&spec_of, 2), &mut small, 2, 480);
+    let mut large = input.clone();
+    run(&mut chain(&spec_of, 2), &mut large, 2, 4000);
+    assert!(small
+        .iter()
+        .zip(&large)
+        .all(|(a, b)| a.to_bits() == b.to_bits()));
+}
