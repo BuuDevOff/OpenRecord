@@ -76,7 +76,8 @@ use openrecord_media_core::{
 };
 use openrecord_muxing::{scan_fragmented_mp4, Muxer};
 use openrecord_recovery::{
-    create_journal_file, create_recording_file, journal_path_for, read_journal, JournalHeader,
+    crc32, create_journal_file, create_recording_file, journal_path_for, read_journal,
+    JournalHeader,
 };
 use openrecord_tests::fmp4;
 
@@ -699,6 +700,21 @@ fn check_recording(recorded: &Recorded) -> usize {
     let finalized = journal.finalized.expect("a final journal record");
     assert!(finalized.durable);
     assert_eq!(finalized.committed, summary);
+    // Version 2 (ADR-0073): one checksum per fragment, read back from the
+    // file on the durability thread, each matching the bytes it covers.
+    assert_eq!(journal.version, 2);
+    assert_eq!(journal.checksums.len() as u64, summary.fragments);
+    let mut fragment_end = None;
+    for (index, checksum) in journal.checksums.iter().enumerate() {
+        assert_eq!(checksum.fragment, index as u64 + 1);
+        assert!(fragment_end.is_none_or(|end| checksum.start == end));
+        fragment_end = Some(checksum.end);
+        let bytes = &recorded.data
+            [usize::try_from(checksum.start).unwrap()..usize::try_from(checksum.end).unwrap()];
+        assert_eq!(&bytes[4..8], b"moof");
+        assert_eq!(crc32(bytes), checksum.crc32, "fragment {}", index + 1);
+    }
+    assert_eq!(fragment_end, Some(summary.bytes_written));
     let scan = scan_fragmented_mp4(&recorded.data).unwrap();
     assert_eq!(scan.readable_len, summary.bytes_written);
     assert_eq!(scan.samples, summary.samples);
