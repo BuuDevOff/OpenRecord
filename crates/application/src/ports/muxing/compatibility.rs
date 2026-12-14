@@ -308,6 +308,8 @@ pub fn check_tracks(container: Container, tracks: &[TrackConfig]) -> Result<(), 
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use bytes::Bytes;
     use openrecord_media_core::{ColorSpace, FrameRate};
 
@@ -604,5 +606,47 @@ mod tests {
         );
         assert_eq!(Container::Mkv.to_string(), "Matroska (MKV)");
         assert_eq!(Codec::from(VideoCodec::Hevc).to_string(), "HEVC");
+    }
+
+    /// The matrix as the Markdown table of `docs/formats.md` and ADR-0070.
+    fn markdown_table() -> String {
+        let mut table = String::from("| Codec | Encoder in Open Record |");
+        for container in Container::ALL {
+            write!(table, " {container} |").unwrap();
+        }
+        table.push_str("\n| --- | --- |");
+        table.push_str(&" :---: |".repeat(Container::ALL.len()));
+        table.push('\n');
+        for codec in Codec::ALL {
+            write!(
+                table,
+                "| {codec} | {} |",
+                codec.encoded_by().unwrap_or("none yet")
+            )
+            .unwrap();
+            for container in Container::ALL {
+                let word = match fit(container, codec) {
+                    Fit::Written => "yes",
+                    Fit::NotWritten(_) => "not written",
+                    Fit::Incompatible(_) => "no (format)",
+                };
+                write!(table, " {word} |").unwrap();
+            }
+            table.push('\n');
+        }
+        table
+    }
+
+    #[test]
+    fn the_documented_tables_match_the_code() {
+        let table = markdown_table();
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/");
+        for doc in ["formats.md", "adr/0070-classic-mp4-and-mov-writers.md"] {
+            let text = std::fs::read_to_string(format!("{root}{doc}")).unwrap();
+            assert!(
+                text.contains(&table),
+                "{doc} must hold the matrix as the code has it:\n{table}"
+            );
+        }
     }
 }
