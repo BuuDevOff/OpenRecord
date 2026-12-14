@@ -131,6 +131,10 @@ impl Default for StreamingConfig {
     }
 }
 
+/// Refuses a resolved destination for a layout, with the reason its
+/// status shows; see [`StreamingService::start_gated`].
+pub type TargetGate<'a> = dyn Fn(&PublishTarget, &StreamLayout) -> Result<(), StreamFailure> + 'a;
+
 /// Why a stream could not start. No variant carries a URL or a key.
 #[derive(Debug, Error)]
 pub enum StreamingError {
@@ -218,6 +222,20 @@ impl StreamingService {
         resolved: Vec<ResolvedTarget>,
         layout: StreamLayout,
     ) -> Result<StreamSession, StreamingError> {
+        self.start_gated(resolved, layout, &|_, _| Ok(()))
+    }
+
+    /// [`Self::start`], where `gate` may also refuse a resolved
+    /// destination for this layout, such as a platform that does not take
+    /// the video codec (ADR-0072). A refused destination starts as
+    /// [`LinkStatus::Failed`] with the gate's reason, without any network
+    /// I/O, after the transport's own checks.
+    pub fn start_gated(
+        &self,
+        resolved: Vec<ResolvedTarget>,
+        layout: StreamLayout,
+        gate: &TargetGate<'_>,
+    ) -> Result<StreamSession, StreamingError> {
         layout.validate().map_err(StreamingError::InvalidLayout)?;
         let mut seen = HashSet::new();
         if let Some((duplicate, _)) = resolved.iter().find(|(id, _)| !seen.insert(*id)) {
@@ -234,7 +252,7 @@ impl StreamingService {
         let mut lanes = Vec::with_capacity(resolved.len());
         let mut pending = Vec::new();
         for (destination, result) in resolved {
-            let (lane, target) = self.lane(destination, result, &layout);
+            let (lane, target) = self.lane(destination, result, &layout, gate);
             if let Some(target) = target {
                 pending.push((lanes.len(), target));
             }
@@ -316,6 +334,7 @@ impl StreamingService {
         destination: DestinationId,
         resolved: Result<PublishTarget, DestinationError>,
         layout: &StreamLayout,
+        gate: &TargetGate<'_>,
     ) -> (Arc<Lane>, Option<PublishTarget>) {
         let plan = resolved
             .map_err(|_| StreamFailure::NotConfigured)
@@ -325,6 +344,7 @@ impl StreamingService {
                     .capabilities(target.protocol)
                     .ok_or(StreamFailure::UnsupportedProtocol)?;
                 caps.check(layout)?;
+                gate(&target, layout)?;
                 Ok((target, caps.carried_audio_tracks(layout)))
             });
         let (status, carried, target) = match plan {
