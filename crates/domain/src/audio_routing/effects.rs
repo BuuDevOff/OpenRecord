@@ -387,18 +387,20 @@ pub enum EffectError {
         /// The limit.
         max: usize,
     },
-    /// No effect at this position.
-    #[error("there is no effect {index} (the chain holds {len})")]
+    /// No effect at this position. The message counts effects from 1,
+    /// as the other effect messages do.
+    #[error("there is no effect {} (the chain holds {len})", .index + 1)]
     NoSuchEffect {
-        /// The position.
+        /// The position, from 0.
         index: usize,
         /// Effects in the chain.
         len: usize,
     },
-    /// The new settings are for another kind of effect.
-    #[error("effect {index} is a {found}, not a {expected}")]
+    /// The new settings are for another kind of effect. The message
+    /// counts effects from 1.
+    #[error("effect {} is of kind {found}, not {expected}", .index + 1)]
     WrongKind {
-        /// The position.
+        /// The position, from 0.
         index: usize,
         /// Kind of the effect in the chain.
         found: EffectKind,
@@ -802,6 +804,15 @@ mod tests {
             chain.set_bypass(5, true),
             Err(EffectError::NoSuchEffect { index: 5, len: 2 })
         ));
+        // Messages count effects from 1, as validation does.
+        assert_eq!(
+            chain.set_bypass(2, true).unwrap_err().to_string(),
+            "there is no effect 3 (the chain holds 2)"
+        );
+        assert_eq!(
+            chain.set_effect(0, compressor()).unwrap_err().to_string(),
+            "effect 1 is of kind EQ, not compressor"
+        );
         assert!(chain.move_effect(0, 2).is_err());
         assert_eq!(chain, before);
 
