@@ -405,3 +405,34 @@ fn a_validated_copy_lets_the_original_go() {
     assert!(!dir.join("clip.mkv.orjournal").exists());
     assert!(output.output.exists());
 }
+
+#[test]
+fn a_copy_made_before_a_restart_is_checked_and_lets_the_original_go() {
+    let recording = record("clip.mkv", true);
+    let dir = fresh_dir("mkv_restart_copy");
+    let cut = usize::try_from(recording.checkpoints[2].bytes_written).unwrap() + 40;
+    fs::write(dir.join("clip.mkv"), &recording.media[..cut]).unwrap();
+    fs::write(
+        dir.join("clip.mkv.orjournal"),
+        recording.journal_at(cut as u64),
+    )
+    .unwrap();
+    let (_canceller, cancel) = cancellation_pair();
+    {
+        // The instance that repairs is gone, as after a restart.
+        let earlier = recovery();
+        let found = session(&scan(&earlier, &dir), "clip.mkv");
+        earlier
+            .repair(&found, RepairExtent::AllComplete, &cancel)
+            .unwrap();
+    }
+    let later = recovery();
+    let found = session(&scan(&later, &dir), "clip.mkv");
+    assert_eq!(found.outputs, vec![dir.join("clip.recovered.mkv")]);
+    let validation = later.validate(&found, &found.outputs[0], &cancel).unwrap();
+    assert!(validation.passed && validation.complete, "{validation}");
+    let discarded = later.discard(&found, &validation).unwrap();
+    assert_eq!(discarded.kept, found.outputs);
+    assert!(!dir.join("clip.mkv").exists());
+    assert!(!dir.join("clip.mkv.orjournal").exists());
+}

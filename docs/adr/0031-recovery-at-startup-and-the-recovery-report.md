@@ -41,7 +41,8 @@ port returns is plain data, and files are named by file name only.
 `FileRecovery` for the whole process and gives it to the service, so the
 validation made by a repair is the one a later removal is checked
 against (ADR-0025). A restart forgets every validation: the next session
-must repair again before it can remove anything.
+must check a copy again, an earlier one or a new one, before it can
+remove anything.
 
 **Keys per scan.** Each listed recording has a `RecordingKey { scan,
 index }`. A new scan gives new keys, so an action meant for an earlier
@@ -108,7 +109,8 @@ or a file name, since the folder holds the account name and file names
 are user content. `RecoveryError`'s text names files, so it is never
 logged.
 
-**Added since (8.6f).** Every control of the notice and the report is a
+**Added since (8.6f).** Check again scans the folder anew. Every control
+of the notice and the report is a
 Tab stop with a focus ring, and the notice turns Tab and Shift+Tab into
 the next and previous stop, since no view above it does; the removal
 question takes the focus on Keep and gives it back to the row's button.
@@ -125,7 +127,9 @@ above is unchanged.
 **Left out for now.** "Dismiss" for an unrecoverable recording, so it
 comes back at every start: keeping the choice across restarts needs a
 file of its own, a new on-disk format for the owner to approve; a
-confirmed-only repair (every repair copies every complete fragment).
+confirmed-only repair (every repair copies every complete fragment);
+progress for long repairs, which now also covers reading each earlier
+copy in full before a new one is written.
 
 ## Options considered
 

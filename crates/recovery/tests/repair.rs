@@ -927,3 +927,30 @@ fn sessions_without_anything_to_keep_cannot_be_validated_or_discarded() {
     }
     assert_same(&before, &snapshot(&dir));
 }
+
+#[test]
+fn a_copy_made_before_a_restart_is_checked_and_lets_the_original_go() {
+    // The repair was made by an instance that is gone, as after a restart.
+    let dir = repair_cut("restart_copy", &recovery()).dir;
+    let later = recovery();
+    let found = scan_with(&later, &dir);
+    let session = session(&found, "clip.mp4").clone();
+    assert_eq!(session.outputs, vec![dir.join("clip.recovered.mp4")]);
+    let (_canceller, cancel) = token();
+    let before = snapshot(&dir);
+    let validation = later
+        .validate(&session, &session.outputs[0], &cancel)
+        .unwrap();
+    assert_same(&before, &snapshot(&dir));
+    // The recording has not changed since: the copy holds all of its
+    // complete part, so the report needs no second copy.
+    assert!(validation.passed && validation.complete, "{validation}");
+    let discarded = later.discard(&session, &validation).unwrap();
+    assert_eq!(
+        discarded,
+        Discarded {
+            removed: vec![dir.join("clip.mp4.orjournal"), dir.join("clip.mp4")],
+            kept: vec![dir.join("clip.recovered.mp4")],
+        }
+    );
+}
