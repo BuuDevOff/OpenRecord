@@ -1989,6 +1989,149 @@ original only after a confirmation that says when the copy is partial.
     inside the shell itself.
   - Linux and macOS were not built locally (only the Windows target is
     installed); CI builds and tests them.
+### 2026-12-13 — Canvas outline hugs the picture and moves with it (ADR-0028, ADR-0029)
+
+- Task / milestone: two bugs the owner found in the canvas arrangement
+  on `edbe5ee` (`TASK.md` 5.4b); ADR-0028 and ADR-0029 amended, both
+  still proposed. Branch `fix/canvas-outline`, from `edbe5ee`.
+- Diagnosis:
+  - "The size box must fit the image": the outline was the item's
+    bounds, and the preview fits the picture inside them. The owner's
+    image item had 1204.07 × 677.29 Contain bounds, centred, and its
+    file is 1374 × 1278 pixels, so Contain draws it 728.2 × 677.29 in
+    the middle of the bounds. At the 0.967 screen pixels per canvas
+    pixel of the owner's screenshot that is 704 × 655 inside 1164 × 655,
+    the 703 × 654 picture in a 1165 × 655 outline it shows: the black
+    bands lie inside the bounds but outside the drawn picture, which has
+    the whole file's aspect ratio. The file's pixels were not
+    inspected.
+  - "The size box moves faster than the item": the outline was laid out
+    from the scenes as they are now, and the picture is a frame drawn
+    earlier: the preview drew on a 30 fps tick and the stage read it on
+    its own 33 ms poll, so a drag step waited for both.
+- Implementation:
+  - `dd4a4c8`: `ProgramPreview::drawn` publishes each frame with the
+    scenes, the revision and the source sizes it was drawn from; the
+    stage times every drag (each pointer move until the first render
+    that shows it, for the picture and for the outline) and logs the
+    median, p95 and max at debug level, durations only.
+  - `6bc4715`: the box of an item is the rectangle its content is drawn
+    into, as `Transform::matrix` places it, for the outline, the
+    handles, hit-testing, snapping and Center. Resizing a bounded item
+    makes the new box its bounds, and the fit becomes Stretch when the
+    box no longer has the content's aspect ratio.
+  - `819eaf3`: the outlines are laid out from the scenes the frame on
+    screen was drawn from; presses, drags and keys still use the scenes
+    as they are now.
+  - `fc821e2`: the preview thread also wakes when the scenes change and
+    draws the edit as soon as the frame it is drawing is done (one
+    frame at a time, edits made meanwhile drawn together);
+    `ProgramPreview::subscribe` wakes the stage with each frame, and
+    the stage waits for that wake or its poll period.
+  - `3a8d808`: the first move of a drag after a frame is applied at
+    once instead of at the next frame; later moves still wait for the
+    next frame.
+  - `27a5993`: a test that the outlines come from the scenes a frame
+    was drawn from; `aa1ba22`: the preview's scene-change stream stays
+    ended once it ends.
+- Verification:
+  - Gate at `aa1ba22` (Windows 11): fmt and clippy `-D warnings`
+    clean; `cargo test --workspace` 1464 passed, 0 failed, 22 ignored;
+    architecture check passed (24 crates); `cargo deny check` ok. The
+    UI crate has 296 tests.
+  - New and changed tests:
+    - `arrange`: four tests rewritten for the drawn box (every content
+      variant at the root and inside a group turned 30° and scaled 1.5;
+      a contained and a covering picture's box and hit test; a bounded
+      resize that keeps the aspect and one that does not; filling the
+      canvas). On the old geometry they fail (24 passed, 4 failed); on
+      the new one all 28 pass.
+    - Program preview: each frame tells the scenes, revision and sizes
+      it was drawn from; with a 1 fps tick an edit is drawn in under
+      500 ms; subscribers wake once per frame published and see the
+      end of the preview. The 18 preview tests passed five runs in a
+      row.
+    - Stage: a frame keeps the layout of the scenes it was drawn from
+      after the scenes move on (it fails, 700 instead of 100, when the
+      layout is taken from the scenes as they are now); the drag timer
+      counts a move until the first frame that holds it and gives up
+      after 2 s.
+  - Not checked in the app: the box of an image in wide Contain bounds,
+    the click in the empty band beside it, and window captures during a
+    drag showing the box and the picture together. The owner asked to
+    stop launching app windows before these ran; they are covered by
+    the unit tests above only.
+  - Drag timings taken before that, in debug and release builds started
+    from scratch config folders (a 400 × 300 colour patch dragged
+    200 × 100 screen pixels), with mouse moves posted to the app's own
+    window: 20 moves 40 ms apart ("slow") or 100 moves 8 ms apart
+    ("fast"), on the 99 Hz display (10.1 ms a refresh). Each figure is
+    the time from a move to the stage's first render that shows it, as
+    the median of the per-drag medians, then the worst p95 and the
+    largest delay. The machine was shared with other sessions' builds
+    and app windows that could not be controlled, and some drags were
+    disturbed by input from outside and dropped (a move count other
+    than the one posted).
+    - First runs, one after the other, not checked per drag for
+      builds (another session's build was seen running from 08:52:05
+      UTC, during the last run):
+
+      | Build, time (UTC) | Slow: drags, median, p95, max (ms) | Fast: drags, median, p95, max (ms) |
+      |---|---|---|
+      | `dd4a4c8` debug (before), 08:41 | 6, 48.5, 103.0, 108.1 | 4, 62.6, 233.8, 273.5 |
+      | `dd4a4c8` release (before), 08:42 | 6, 46.0, 72.6, 82.8 | 6, 51.5, 77.7, 82.6 |
+      | `fc821e2` debug, 08:47 | 6, 31.8, 138.0, 181.1 | 6, 14.4, 18.1, 28.0 |
+      | `fc821e2` debug, 08:48 | 6, 14.9, 19.3, 28.1 | 6, 14.6, 36.8, 59.8 |
+      | `3a8d808` debug, 08:52 | 6, 18.6, 85.9, 117.7 | 6, 52.7, 108.6, 110.3 |
+
+      The per-drag medians of the slow drags at 08:47 were 47.3, 33.3,
+      30.3, 77.5, 29.5 and 17.3 ms; at 08:52 they were 6.8, 6.5 and
+      10.8 ms for the first three, then 26.4, 40.2 and 38.3 ms.
+
+    - One later round, 09:09 to 09:11 UTC, the builds run back to back,
+      with 2 to 4 build processes of other sessions running during
+      every drag:
+
+      | Build | Slow: drags, median, p95, max (ms) | Fast: drags, median, p95, max (ms) |
+      |---|---|---|
+      | `dd4a4c8` debug (before) | 2, 100.3, 422.9, 422.9 | 3, 154.3, 358.2, 358.4 |
+      | `fc821e2` debug | 2, 35.0, 69.4, 74.8 | 3, 51.7, 69.9, 83.7 |
+      | `3a8d808` debug | 2, 19.0, 40.7, 45.1 | 3, 16.3, 65.0, 77.2 |
+
+    - Before the fix the outline was timed apart from the picture: the
+      median of its per-drag medians was 3.0 to 6.3 ms (7.2 and 16.8 ms
+      under load) while the picture's was 46.0 to 62.6 ms, so the box
+      ran about 40 to 60 ms of motion ahead of the picture, as the owner
+      saw. After it, both are timed from the same frame and are equal by
+      construction.
+    - Reached: after the fix, the fast drags' median was about 15 ms
+      (1.5 refreshes) in three runs and about 52 ms in two (`3a8d808`
+      at 08:52 and `fc821e2` in the later round), which is no better
+      than the 46 to 63 ms before the fix in the first runs. Why some
+      runs stay near 52 ms is not established. It is not one refresh.
+      `3a8d808` has no run that shows it helps, and the release build
+      after the fix was not timed at all; the drags should be timed
+      again when the app may be launched.
+- Not done / limits:
+  - The timings end when the stage renders the frame that shows a move,
+    not when it reaches the screen: presenting it adds up to one more
+    refresh (10.1 ms at 99 Hz) and the desktop compositor's delay, the
+    same before and after the change. The delay cannot be zero: the
+    picture is a frame rendered after the edit.
+  - Two behaviours of a bounded resize are new and need the owner's
+    review with ADR-0029: the new box becomes the bounds, so on the
+    first resize of an item contained in wider bounds the saved bounds
+    shrink to the picture's box and the saved position moves to its
+    corner (the picture itself stays where it was); and a free-aspect
+    resize turns Contain or Cover into Stretch.
+  - Timed on Windows 11 only, with the CPU renderer: before the fix in
+    debug and release, after it in debug only. The Direct3D 11 renderer
+    (in progress on another branch) will change the draw time, so the
+    drag timings should be taken again with it. Linux and macOS were
+    not run locally.
+  - Shift, Alt and Ctrl were not pressed in the app (posted messages do
+    not change `GetKeyState`); free-aspect resizes and crops are
+    unit-tested only.
 
 ### 2026-12-13 — Arranging items on the PC canvas (ADR-0029, proposed)
 

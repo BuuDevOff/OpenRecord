@@ -4267,6 +4267,7 @@ dependencies = [
  "openrecord-domain",
  "openrecord-ui",
  "raw-window-handle",
+ "tracing",
  "unicode-segmentation",
 ]
 

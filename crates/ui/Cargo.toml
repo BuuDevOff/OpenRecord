@@ -28,6 +28,9 @@ image.workspace = true
 # Apache-2.0 OR Zlib); same requirement as GPUI's.
 raw-window-handle = "0.6"
 
+# Debug timings of the preview stage (ADR-0029); durations only.
+tracing.workspace = true
+
 # GPUI 0.3.0 crates.io pin (see ADR-0004).
 # Default features disabled so platform-specific features are selected
 # below per target. Keep in step with ADR-0004 whenever bumping.
