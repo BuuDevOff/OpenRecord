@@ -334,7 +334,9 @@ prepared-size pieces through a scratch buffer, with the same output.
   **version 1 file or preset is still read, as a routing without
   effects** (an `effects` key in it is ignored), and is written back as
   version 2. A file with two chains on one node, more than 8 EQ bands or
-  a value out of range is corrupt and set aside like any other.
+  a value out of range is corrupt and set aside like any other. An entry
+  with an empty chain is never written; a hand-made one is dropped on
+  reading, so the document still holds no empty chain.
 - **Plan**: `MixPlan::effects` carries the chains as `ChainPlan { key,
   chain }` on the nodes' engine keys. `Some` lists every chain the
   engine runs; `None` leaves the engine's chains alone (the

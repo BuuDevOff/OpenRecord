@@ -1582,6 +1582,23 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_chain_in_a_file_is_dropped() {
+        let bytes = edit(&state(), |v| {
+            let effects = v["document"]["effects"].as_array_mut().unwrap();
+            let master = effects
+                .iter_mut()
+                .find(|e| e["node"].get("bus").is_some())
+                .unwrap();
+            master["chain"] = serde_json::json!([]);
+        });
+        let read = decode(&bytes).unwrap();
+        assert_eq!(read.document.effects.len(), 3);
+        assert!(read.document.effects.values().all(|c| !c.is_empty()));
+        // Read back, written again: the same document.
+        assert_eq!(decode(&encode(&read).unwrap()).unwrap(), read);
+    }
+
+    #[test]
     fn effects_out_of_range_or_malformed_are_corrupt() {
         // The Master bus's chain: EQ, compressor, limiter.
         fn master(v: &mut serde_json::Value) -> &mut serde_json::Value {

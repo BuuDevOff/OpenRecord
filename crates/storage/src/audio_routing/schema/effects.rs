@@ -226,7 +226,9 @@ fn effect_to(effect: &Effect) -> EffectV2 {
 // ---- file to domain ------------------------------------------------------
 
 /// The chains of a file. `None` when a node has two entries or an EQ
-/// more than [`EQ_BANDS`] bands; ranges are left to validation.
+/// more than [`EQ_BANDS`] bands; ranges are left to validation. An entry
+/// with an empty chain (never written, only hand-made) is dropped: the
+/// document keeps no empty chain.
 pub(super) fn effects_from(entries: Vec<ChainEntryV2>) -> Option<BTreeMap<NodeRef, EffectChain>> {
     let mut effects = BTreeMap::new();
     for entry in entries {
@@ -247,6 +249,7 @@ pub(super) fn effects_from(entries: Vec<ChainEntryV2>) -> Option<BTreeMap<NodeRe
             return None;
         }
     }
+    effects.retain(|_, chain: &mut EffectChain| !chain.is_empty());
     Some(effects)
 }
 
