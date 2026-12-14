@@ -374,8 +374,9 @@ pub(crate) fn journal_boundaries(journal: &JournalRead) -> Vec<u64> {
 /// the walk recovered.
 fn cross_check(walk: &Walk, recovered: &Content, state: &JournalState, scan: &mut SessionScan) {
     let Some(durable) = durable_record(state) else {
+        // Time left out after damage is not held, so not unconfirmed.
         scan.problems.push(RecoveryProblem::NotConfirmed {
-            duration: recovered.duration,
+            duration: recovered.held(),
         });
         return;
     };

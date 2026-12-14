@@ -346,3 +346,33 @@ fn time_left_out_is_not_counted_as_unconfirmed() {
         clip.problems
     );
 }
+
+#[test]
+fn time_left_out_is_not_counted_as_unconfirmed_without_a_durable_record() {
+    // The journal holds its header only: nothing is confirmed. Fragment 6
+    // is damaged, and fragments 7 to 15 are kept after it.
+    let dir = fresh_dir("salvage_unconfirmed_header_only");
+    let recording = clip("clip.mp4");
+    let mut media = recording.media.clone();
+    flip_sample_size(&recording, &mut media, 6);
+    fs::write(dir.join("clip.mp4"), &media).unwrap();
+    fs::write(
+        dir.join("clip.mp4.orjournal"),
+        &recording.journal[..recording.record_ends[0]],
+    )
+    .unwrap();
+    let found = scan(&recovery(), &dir);
+    let clip = session(&found, "clip.mp4");
+    assert_eq!(clip.confirmed, None);
+    let recovered = clip.recoverable.as_ref().unwrap();
+    assert_eq!(recovered.held(), Duration::from_millis(1_400));
+    // All of the 1.4 s held is unconfirmed; the 0.1 s left out is not
+    // held at all.
+    assert!(
+        clip.problems.contains(&RecoveryProblem::NotConfirmed {
+            duration: Duration::from_millis(1_400)
+        }),
+        "{:?}",
+        clip.problems
+    );
+}
