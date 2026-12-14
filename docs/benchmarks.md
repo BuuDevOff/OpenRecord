@@ -41,7 +41,7 @@ line:
 
 | OBS column | Open Record figure |
 |------------|--------------------|
-| Encoded | frames encoded (`fps_encoded` × seconds) |
+| Encoded | frames encoded (`encoded`) |
 | Duplicated | canvas repeats (`repeats`): a slot with no new frame, filled with the last one |
 | Skipped | canvas slots with no frame encoded (`slots_skipped`) plus frames skipped while the encoder was busy (`busy`) |
 | CPU | this process (`process_cpu_pct`, % of one core) and the whole system (`system_cpu_pct`) |
@@ -54,16 +54,25 @@ A run is set by `OPENRECORD_BENCH_SIZE` (`1920x1080` by default),
 
 - **Full-motion noise** (`gpu_nvenc_h264_motion`,
   `gpu_nvenc_hevc_motion`): a new frame every slot from system memory,
-  the same load on every run. Any duplicate is a fault here. It is
-  Open Record's own regression measure: OBS cannot play this source,
-  and noise says nothing about quality.
+  the same load on every run. A duplicate is a fault here only when the
+  source kept up (`fps_captured` 60.0): the source paces itself on its
+  own thread and the compositor uploads every frame from system memory
+  (33 MB a frame at 2160p). The noise repeats every 8 frames; a run
+  whose achieved bitrate falls well below the target means the encoder
+  found the repeat. It is Open Record's own regression measure: OBS
+  cannot play this source, and noise says nothing about quality.
 - **The screen** (`gpu_nvenc_h264_1080p60`, `gpu_nvenc_hevc_1080p60`):
-  for a comparison with OBS, the same clip plays full screen, looping,
-  on the same display for both applications, one at a time. OBS is set
-  to match: display capture, the same canvas and output size, 60 fps,
-  NVENC H.264 or HEVC, the same rate control and bitrate, a 2 s
-  keyframe interval, no B-frames, look-ahead and psycho-visual tuning
-  off, recording to fragmented MP4. Its duplicated and skipped frames
+  for a comparison with OBS, a 60 fps clip plays full screen, looping,
+  on a 60 Hz display, for both applications, one at a time. Open Record
+  counts a canvas slot with no new screen frame as a duplicate, which
+  OBS does not, so duplicates are compared only for runs that captured
+  60.0 frames a second. OBS is set to match the bench (`QualityPreset::
+  Balanced` with `LowLatency` maps to NVENC preset P4, low-latency
+  tuning, spatial adaptive quantization on): display capture, the same
+  canvas and output size, 60 fps, NVENC H.264 or HEVC, preset P4,
+  tuning "Low Latency", the same rate control and bitrate, a 2 s
+  keyframe interval, no B-frames, look-ahead off, spatial AQ on,
+  recording to fragmented MP4. Its duplicated and skipped frames
   come from its log ("frames missed due to rendering lag", "skipped
   frames due to encoding lag"), its CPU from the same process counters.
   Quality is compared with VMAF and SSIM of each recording against the

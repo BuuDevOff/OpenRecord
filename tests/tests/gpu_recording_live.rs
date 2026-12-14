@@ -24,9 +24,9 @@
 //! canvas repeated a frame because none came) and skipped (canvas slots
 //! with no frame encoded, and frames skipped while the encoder was busy),
 //! each also as a share of the frames encoded. On a screen capture a
-//! duplicate is expected whenever the screen did not change; only the
-//! full-motion source, which sends a new frame every slot, makes a
-//! duplicate a fault.
+//! duplicate is expected whenever the screen did not change; with the
+//! full-motion source a duplicate is a fault only when the source kept
+//! up (60.0 frames captured a second).
 //!
 //! Needs an interactive Windows desktop session (and an NVIDIA GPU for the
 //! GPU runs). Run optimized, one test at a time, as the runs would
@@ -105,7 +105,7 @@ impl Settings {
             })
             .unwrap_or((1920, 1080));
         assert!(
-            size.0 >= 2 && size.1 >= 2 && size.0 % 2 == 0 && size.1 % 2 == 0,
+            size.0 >= 2 && size.1 >= 2 && size.0.is_multiple_of(2) && size.1.is_multiple_of(2),
             "OPENRECORD_BENCH_SIZE must be WIDTHxHEIGHT, both even: {size:?}"
         );
         Self {
@@ -556,7 +556,7 @@ fn run(path: VideoPath, from: Source, settings: Settings, index: u64, seconds: u
     );
     println!(
         "BENCH {label} run={} size={}x{} rc={} kbps_target={} fps_captured={:.1} \
-         fps_encoded={:.1} dropped={} repeats={duplicated} slots_skipped={} superseded={} \
+         fps_encoded={:.1} encoded={encoded} dropped={} repeats={duplicated} slots_skipped={} superseded={} \
          late={} busy={} latency_mean_ms={:.2} latency_p95_ms={:.2} \
          process_cpu_pct={process_percent:.0} system_cpu_pct={system_percent:.1} gpu_sm_mean={} \
          gpu_enc_mean={} kbps={kbps:.0} bytes={}",
