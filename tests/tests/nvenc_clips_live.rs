@@ -16,7 +16,8 @@
 //! `nvenc_video_and_aac_share_one_file` writes the clips next to an AAC
 //! track from Media Foundation's encoder in one fragmented MP4, and
 //! `nvenc_video_and_aac_in_classic_mp4_and_mov` in classic MP4 and MOV
-//! (ADR-0070), whose audio Media Foundation decodes too.
+//! (ADR-0070), whose audio Media Foundation decodes too;
+//! `nvenc_video_and_aac_in_matroska` does the same in Matroska.
 
 #![cfg(windows)]
 
@@ -50,7 +51,7 @@ use openrecord_media_core::{
 use openrecord_muxing::{scan_fragmented_mp4, Fmp4Writer, Muxer};
 use openrecord_nvenc::config::{Aq, Settings};
 use openrecord_nvenc::{bitstream, NvencBackend, NvencEncoder, NVENC_BACKEND_ID};
-use openrecord_tests::fmp4;
+use openrecord_tests::{fmp4, mkv};
 
 const FRAMES: i64 = 60;
 const RATE: FrameRate = FrameRate::FPS_30;
@@ -276,7 +277,19 @@ fn bright_span(row: &[u8]) -> Option<(u32, u32)> {
     Some((u32::try_from(first).unwrap(), u32::try_from(last).unwrap()))
 }
 
-fn check_decoded(path: &Path, codec: VideoCodec, (width, height): (u32, u32), count: i64) {
+fn check_decoded(path: &Path, codec: VideoCodec, size: (u32, u32), count: i64) {
+    check_decoded_within(path, codec, size, count, 10);
+}
+
+/// [`check_decoded`] with picture times within `time_tolerance` (100 ns
+/// units) of one frame apart: Matroska keeps milliseconds.
+fn check_decoded_within(
+    path: &Path,
+    codec: VideoCodec,
+    (width, height): (u32, u32),
+    count: i64,
+    time_tolerance: i64,
+) {
     let decoded = media_foundation::decode(path)
         .unwrap_or_else(|error| panic!("Media Foundation could not decode {codec:?}: {error}"));
     assert_eq!((decoded.width, decoded.height), (width, height));
@@ -290,7 +303,7 @@ fn check_decoded(path: &Path, codec: VideoCodec, (width, height): (u32, u32), co
         let frame = i64::try_from(index).unwrap();
         let expected_time = start + frame * 10_000_000 / i64::from(RATE.num);
         assert!(
-            (picture.time_100ns - expected_time).abs() <= 10,
+            (picture.time_100ns - expected_time).abs() <= time_tolerance,
             "picture {index} at {} (100 ns), expected {expected_time}",
             picture.time_100ns
         );
@@ -921,6 +934,127 @@ fn nvenc_video_and_aac_in_classic_mp4_and_mov() {
                     summary.duration
                 );
             }
+        }
+    }
+}
+
+/// `ns` nanoseconds in milliseconds, to the nearest.
+fn to_ms(ns: i64) -> i64 {
+    (ns + 500_000).div_euclid(1_000_000)
+}
+
+/// NVENC H.264 and HEVC, with and without B-frames, next to an AAC track
+/// in Matroska (ADR-0070): the blocks read back at their presentation
+/// times (the first picture at 0, B-frames or not), and Media Foundation
+/// decodes every picture where it was drawn, from 0, and the tone of the
+/// audio track.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn nvenc_video_and_aac_in_matroska() {
+    let Some((device, backend)) = nvenc() else {
+        return;
+    };
+    let size = (640, 360);
+    let seconds = u32::try_from(FRAMES / i64::from(RATE.num)).unwrap();
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        for b_frames in [0, 2] {
+            let alone = output_dir().join(format!("{codec:?}-b{b_frames}-mkv-alone.mp4"));
+            let (video, video_record) =
+                record(&device, &backend, codec, size, b_frames, FRAMES, &alone);
+            let (audio_track, audio) = aac_track(video[0].pts, seconds);
+            let audio_count = audio.len();
+            let tracks = vec![
+                TrackConfig::Video(VideoTrackConfig {
+                    codec,
+                    width: size.0,
+                    height: size.1,
+                    frame_rate: RATE,
+                    timescale: RATE.num,
+                    codec_config: Some(video_record.clone()),
+                    color_space: ColorSpace::BT709_SDR,
+                }),
+                TrackConfig::Audio(audio_track),
+            ];
+            let mut packets: Vec<(usize, EncodedPacket)> = video
+                .iter()
+                .cloned()
+                .map(|packet| (0, packet))
+                .chain(audio.into_iter().map(|packet| (1, packet)))
+                .collect();
+            packets.sort_by_key(|(_, packet)| packet.dts.as_nanos().unwrap());
+            let path = output_dir().join(format!("{codec:?}-b{b_frames}-aac.mkv"));
+            let file = std::fs::File::create(&path).unwrap();
+            let mut writer = Muxer::new(Duration::from_secs(2))
+                .open(Container::Mkv, tracks, Box::new(file))
+                .expect("Matroska writer");
+            for (track, packet) in &packets {
+                writer.write_packet(*track, packet).expect("write packet");
+            }
+            let summary = writer.finish().expect("finish");
+            drop(writer);
+
+            let bytes = std::fs::read(&path).unwrap();
+            assert_eq!(summary.bytes_written, bytes.len() as u64);
+            let movie = mkv::read(&bytes).expect("read back");
+            assert!(!movie.truncated);
+            assert_eq!(movie.doc_type, "matroska");
+            let picture = &movie.tracks[0];
+            let codec_id = if codec == VideoCodec::H264 {
+                "V_MPEG4/ISO/AVC"
+            } else {
+                "V_MPEGH/ISO/HEVC"
+            };
+            assert_eq!(picture.codec_id, codec_id);
+            assert_eq!(picture.codec_private, video_record);
+            assert_eq!(movie.tracks[1].codec_id, "A_AAC");
+            let video_blocks = movie.blocks(1);
+            assert_eq!(video_blocks.len(), usize::try_from(FRAMES).unwrap());
+            assert_eq!(
+                movie.blocks(2).len(),
+                audio_count,
+                "no audio packet dropped"
+            );
+            // Presentation times, in decoding order: sorted, they are the
+            // frames' times from 0.
+            let mut times: Vec<i64> = video_blocks.iter().map(|block| block.time).collect();
+            times.sort_unstable();
+            let expected: Vec<i64> = (0..FRAMES)
+                .map(|i| to_ms(i * 1_000_000_000 / i64::from(RATE.num)))
+                .collect();
+            assert_eq!(times, expected);
+            let keyframe_times: Vec<u64> = video_blocks
+                .iter()
+                .filter(|block| block.keyframe)
+                .map(|block| u64::try_from(block.time).unwrap())
+                .collect();
+            assert_eq!(
+                keyframe_times.len(),
+                video.iter().filter(|packet| packet.is_keyframe).count()
+            );
+            let cue_times: Vec<u64> = movie.cues.iter().map(|cue| cue.time).collect();
+            assert_eq!(cue_times, keyframe_times, "a cue point per keyframe");
+            let first_audio = movie.blocks(2)[0].time;
+
+            check_decoded_within(&path, codec, size, FRAMES, 5_000);
+            let first = media_foundation::decode(&path).unwrap().pictures[0].time_100ns;
+            assert_eq!(first, 0, "the first picture at 0, B-frames or not");
+            let sound = media_foundation_audio::decode_audio(&path)
+                .unwrap_or_else(|error| panic!("{path:?}: audio: {error}"));
+            let frames = sound.frames();
+            let level = sound.tone_level(440.0, 12_000, 48_000);
+            assert_eq!(sound.sample_rate, AUDIO_RATE);
+            assert!(level > 0.2 && level < 0.3, "440 Hz level {level}");
+            println!(
+                "{codec:?} B{b_frames} + AAC in mkv: {} pictures, first at {first} x 100 ns; \
+                 {frames} audio frames decoded from {} x 100 ns, 440 Hz at {level:.3}; first \
+                 audio block at {first_audio} ms; {} clusters, cues at {cue_times:?} ms; {} \
+                 bytes, {:?}",
+                video_blocks.len(),
+                sound.first_time_100ns,
+                movie.clusters.len(),
+                bytes.len(),
+                summary.duration
+            );
         }
     }
 }
