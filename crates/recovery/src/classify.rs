@@ -275,8 +275,6 @@ fn journal_problem(journal: &JournalRead) -> Option<RecoveryProblem> {
     }
 }
 
-/// A final record matches a whole file when it counts the same bytes,
-/// fragments and samples.
 /// The walk of a recording, or the status of a file whose walk says it
 /// is not one or cannot be read: `has_journal` when a journal says it is
 /// a recording, `finished_as_recorded` when its final record has the
@@ -315,6 +313,8 @@ fn walked(
     }
 }
 
+/// A final record matches a whole file when it counts the same bytes,
+/// fragments and samples.
 pub(crate) fn matches_file(finalized: &JournalCheckpoint, len: u64, recovered: &Content) -> bool {
     let committed = finalized.committed;
     committed.bytes_written == len
