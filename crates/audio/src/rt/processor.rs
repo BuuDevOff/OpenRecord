@@ -2,8 +2,10 @@
 //!
 //! Each block: retired objects go back, commands are applied (at most one
 //! graph swap, which ends the batch), every source renders its block, the
-//! compiled graph mixes them ([`CompiledGraph::render`], ADR-0021), and
-//! each tap copies the post-fader signal of its node. One call renders
+//! compiled graph mixes them ([`CompiledGraph::render`], ADR-0021) and
+//! runs the effect chains of its nodes (ADR-0071), and each tap copies
+//! the post-fader signal of its node. The chains live here, not in the
+//! graph, so a graph swap keeps their state. One call renders
 //! one block, at the next pts of the 48 kHz grid, allocating nothing.
 
 use std::ops::Index;
@@ -13,7 +15,7 @@ use std::sync::Arc;
 use rtrb::Consumer;
 
 use crate::config::{BLOCK_FRAMES, BLOCK_PTS};
-use crate::graph::compiled::{CompiledGraph, MAX_CHANNELS};
+use crate::graph::compiled::{CompiledGraph, Insert, MAX_CHANNELS};
 use crate::meters::MeterBank;
 use crate::metrics::{bump, GraphCounters, MixerCounters};
 use crate::rt::command::{Command, Garbage, GarbageOut, COMMANDS_PER_BLOCK};
@@ -88,6 +90,7 @@ pub struct Processor {
     sources: Vec<Option<Box<SourceRuntime>>>,
     taps: Vec<Option<TapSlot>>,
     graph: Option<Box<CompiledGraph>>,
+    inserts: Vec<Option<Insert>>,
     current: Box<[f32]>,
     interleaved: Vec<f32>,
     commands: Consumer<Command>,
@@ -126,6 +129,9 @@ impl Processor {
             sources: (0..source_slots).map(|_| None).collect(),
             taps: (0..tap_slots).map(|_| None).collect(),
             graph: None,
+            inserts: (0..crate::config::EFFECT_CHAIN_SLOTS)
+                .map(|_| None)
+                .collect(),
             current: vec![0.0; links.params.capacity()].into_boxed_slice(),
             interleaved: vec![0.0; BLOCK_FRAMES * MAX_CHANNELS],
             commands,
@@ -147,6 +153,7 @@ impl Processor {
             + self.interleaved.capacity() * std::mem::size_of::<f32>()
             + self.sources.capacity() * std::mem::size_of::<Option<Box<SourceRuntime>>>()
             + self.taps.capacity() * std::mem::size_of::<Option<TapSlot>>()
+            + self.inserts.capacity() * std::mem::size_of::<Option<Insert>>()
     }
 
     /// Pts of the next block.
@@ -209,6 +216,7 @@ impl Processor {
                 &self.links.params,
                 &mut self.current,
                 &self.links.meters,
+                &mut self.inserts,
             );
         }
         for tap in self.taps.iter_mut().flatten() {
@@ -245,10 +253,30 @@ impl Processor {
         }
     }
 
+    /// The effect chain running on node `key`, if any.
+    #[must_use]
+    pub fn chain(
+        &self,
+        key: openrecord_application::ports::audio_engine::NodeKey,
+    ) -> Option<&crate::effects::chain::EffectChain> {
+        self.inserts
+            .iter()
+            .flatten()
+            .find(|i| i.key == key)
+            .map(|i| &*i.chain)
+    }
+
+    fn relink_inserts(&mut self) {
+        if let Some(graph) = &mut self.graph {
+            graph.link_inserts(&self.inserts);
+        }
+    }
+
     /// Install `graph`: start its new gains, publish it, retire the old
-    /// one and point the taps at their nodes.
-    fn swap(&mut self, graph: Box<CompiledGraph>) {
+    /// one and point the taps and chains at their nodes.
+    fn swap(&mut self, mut graph: Box<CompiledGraph>) {
         graph.start_fresh(&mut self.current);
+        graph.link_inserts(&self.inserts);
         let published = &self.links.graph;
         published
             .nodes
@@ -327,6 +355,27 @@ impl Processor {
                 Command::SwapGraph(graph) => {
                     self.swap(graph);
                     swapped = true;
+                }
+                Command::SetChain { slot, key, chain } => {
+                    if let Some(entry) = self.inserts.get_mut(slot) {
+                        if let Some(old) = entry.replace(Insert { key, chain }) {
+                            self.garbage.retire(Garbage::Chain(old.chain), counters);
+                        }
+                        self.relink_inserts();
+                    } else {
+                        self.garbage.retire(Garbage::Chain(chain), counters);
+                    }
+                }
+                Command::ClearChain { slot } => {
+                    if let Some(old) = self.inserts.get_mut(slot).and_then(Option::take) {
+                        self.garbage.retire(Garbage::Chain(old.chain), counters);
+                        self.relink_inserts();
+                    }
+                }
+                Command::EditChain { slot, edit } => {
+                    if let Some(Some(insert)) = self.inserts.get_mut(slot) {
+                        insert.chain.edit(edit);
+                    }
                 }
             }
         }

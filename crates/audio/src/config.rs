@@ -27,6 +27,9 @@ pub const PARAM_SLOTS: usize = 3 * (2 * GraphPlan::MAX_NODES + GraphPlan::MAX_CO
 /// size.
 pub const METER_SLOTS: usize = 3 * GraphPlan::MAX_NODES;
 
+/// Effect chains the engine can run at once, one per node (ADR-0071).
+pub const EFFECT_CHAIN_SLOTS: usize = 32;
+
 /// Nanoseconds per second.
 pub(crate) const NANOS_PER_SECOND: i64 = 1_000_000_000;
 

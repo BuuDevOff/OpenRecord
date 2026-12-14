@@ -26,8 +26,9 @@
 //! - [`graph`]: the mix graph, compiled off the real-time thread;
 //! - [`rt`]: the real-time path;
 //! - [`dsp`]: channel mapping and sample-rate conversion;
-//! - [`effects`]: EQ, compressor, limiter, gate and expander, real-time
-//!   safe and click-free (ADR-0071);
+//! - [`effects`]: EQ, compressor, limiter, gate and expander, delay,
+//!   reverb and noise suppression, and the effect chains run on graph
+//!   nodes; real-time safe and click-free (ADR-0071);
 //! - [`meters`], [`taps`]: outputs read by other threads;
 //! - [`testing`]: test doubles that need no hardware.
 

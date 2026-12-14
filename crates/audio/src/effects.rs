@@ -47,7 +47,9 @@
 //!   noise floor.
 //!
 //! [`chain::EffectChain`] runs effects in order with a bypass and a
-//! wet/dry mix per slot, and reports the latency of the whole chain.
+//! wet/dry mix per slot, and reports the latency of the whole chain; the
+//! engine runs one on the pre-fader signal of any node of the routing
+//! graph ([`AudioEngine::set_effect_chain`](crate::AudioEngine::set_effect_chain)).
 
 // Signal values move between `f32` samples and `f64` internal state, and
 // sample counts between `usize` and `f64`: the casts are intended.

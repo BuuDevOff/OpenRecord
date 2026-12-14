@@ -7,8 +7,10 @@
 //! replaces is sent back on the garbage ring and dropped on the control
 //! thread, so the mixer thread never frees memory.
 
+use openrecord_application::ports::audio_engine::NodeKey;
 use rtrb::Producer;
 
+use crate::effects::chain::{ChainEdit, EffectChain};
 use crate::graph::compiled::CompiledGraph;
 use crate::metrics::{bump, MixerCounters};
 use crate::rt::source::SourceRuntime;
@@ -63,6 +65,28 @@ pub enum Command {
     /// Replace the mix graph. At most one swap is applied per block, and
     /// it ends that block's batch of commands.
     SwapGraph(Box<CompiledGraph>),
+    /// Install an effect chain for node `key` in a slot, retiring
+    /// whatever was there (ADR-0071).
+    SetChain {
+        /// Chain slot.
+        slot: usize,
+        /// The node it runs on.
+        key: NodeKey,
+        /// The chain, prepared.
+        chain: Box<EffectChain>,
+    },
+    /// Empty a chain slot.
+    ClearChain {
+        /// Chain slot.
+        slot: usize,
+    },
+    /// Change the chain in a slot (bypass, mix, effect parameters).
+    EditChain {
+        /// Chain slot.
+        slot: usize,
+        /// The change.
+        edit: ChainEdit,
+    },
 }
 
 /// An object the mixer no longer uses.
@@ -74,6 +98,8 @@ pub enum Garbage {
     Tap(TapWriter),
     /// A mix graph.
     Graph(Box<CompiledGraph>),
+    /// An effect chain.
+    Chain(Box<EffectChain>),
 }
 
 /// Sends retired objects to the control thread.

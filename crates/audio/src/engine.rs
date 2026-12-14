@@ -37,6 +37,7 @@ use crate::config::{
     ns_to_samples_floor, samples_to_ns, AudioEngineConfig, BLOCK_PTS, METER_SLOTS, PARAM_SLOTS,
 };
 use crate::control::{now_ns, ControlCore, ControlLinks};
+use crate::effects::chain::{ChainEdit, ChainSpec, EffectChain};
 use crate::graph::compiled::CompiledGraph;
 use crate::meters::{MeterBank, MeterReader};
 use crate::metrics::{GraphCounters, MixerCounters};
@@ -310,6 +311,46 @@ impl AudioEngine {
     }
 }
 
+impl AudioEngine {
+    /// Run the effect chain `spec` on node `key` (an input strip, a bus,
+    /// a track, a destination mix), on its pre-fader signal, or remove it
+    /// with `None` (ADR-0071). A new chain replaces the old one and
+    /// starts from silence; to change a running chain, use
+    /// [`edit_effect_chain`](Self::edit_effect_chain). Returns the
+    /// chain's latency in samples at 48 kHz.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioEngineError::InvalidPlan`] when every chain slot is taken,
+    /// [`AudioEngineError::Stopped`] after shutdown.
+    pub fn set_effect_chain(
+        &self,
+        key: NodeKey,
+        spec: Option<ChainSpec>,
+    ) -> Result<usize, AudioEngineError> {
+        self.inner.core().set_chain(key, spec)
+    }
+
+    /// Change the running chain of node `key` (bypass, wet/dry, effect
+    /// parameters) without rebuilding it: its state carries on.
+    ///
+    /// # Errors
+    ///
+    /// [`AudioEngineError::InvalidPlan`] when the node has no chain or
+    /// the edit names no slot of it or the wrong kind of effect,
+    /// [`AudioEngineError::Stopped`] after shutdown.
+    pub fn edit_effect_chain(&self, key: NodeKey, edit: ChainEdit) -> Result<(), AudioEngineError> {
+        self.inner.core().edit_chain(key, edit)
+    }
+
+    /// The latency of node `key`'s effect chain in samples at 48 kHz:
+    /// the sum over its effects, bypassed or not.
+    #[must_use]
+    pub fn effect_chain_latency(&self, key: NodeKey) -> Option<usize> {
+        self.inner.core().chain_latency(key)
+    }
+}
+
 impl Drop for AudioEngine {
     fn drop(&mut self) {
         self.shutdown();
@@ -406,6 +447,12 @@ impl ManualDriver {
     pub fn node_output(&self, key: NodeKey) -> Option<Planar<'_>> {
         let graph = self.processor.graph()?;
         graph.find(key).map(|i| Planar::new(graph.post(i)))
+    }
+
+    /// The effect chain the mixer runs on node `key`.
+    #[must_use]
+    pub fn effect_chain(&self, key: NodeKey) -> Option<&EffectChain> {
+        self.processor.chain(key)
     }
 
     /// Output of source `key` in the last block (after its trim), planar

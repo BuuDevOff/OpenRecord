@@ -10,10 +10,20 @@
 //! laid out in topological order, so every node a node reads from lies
 //! entirely before it, and one `split_at_mut` separates what a node
 //! reads from what it writes.
+//!
+//! A node may carry an effect chain (ADR-0071), run in place on its
+//! pre-fader signal once its connections are summed: the fader, the
+//! node's own processing, pre-fader sends and meters all see the
+//! processed signal. Chains belong to the processor, not to the graph,
+//! so they keep their state (reverb tails, delay lines) across graph
+//! swaps; the graph only records which chain each node runs
+//! ([`CompiledGraph::link_inserts`]).
 
 use openrecord_application::ports::audio_engine::{NodeKey, SourceKey, TapId};
 
 use crate::config::BLOCK_FRAMES;
+use crate::effects::chain::EffectChain;
+use crate::effects::{AudioBlockMut, Effect};
 use crate::meters::MeterBank;
 use crate::rt::params::ParamBank;
 use crate::rt::ramp::{mix_ramp, ramp_at, scale_ramp};
@@ -24,6 +34,18 @@ pub const MAX_CHANNELS: usize = 8;
 
 /// Source slot of an input node whose input has no device stream.
 pub const NO_SOURCE: usize = usize::MAX;
+
+/// Insert slot of a node without an effect chain.
+pub const NO_INSERT: u32 = u32::MAX;
+
+/// An effect chain on the node `key`, owned by the processor.
+#[derive(Debug)]
+pub struct Insert {
+    /// The node it runs on.
+    pub key: NodeKey,
+    /// The chain, prepared on the control thread.
+    pub chain: Box<EffectChain>,
+}
 
 /// What a node does after summing its connections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,12 +134,27 @@ pub struct CompiledGraph {
     fresh: Box<[(u32, f32)]>,
     arena: Box<[f32]>,
     master: Option<usize>,
+    /// Insert slot run by each node, or [`NO_INSERT`].
+    inserts: Box<[u32]>,
 }
 
 const B: usize = BLOCK_FRAMES;
 
 fn range(r: (u32, u32)) -> std::ops::Range<usize> {
     r.0 as usize..r.1 as usize
+}
+
+/// Run the chain in insert slot `link`, if any, on a node's pre-fader
+/// signal.
+fn run_insert(inserts: &mut [Option<Insert>], link: u32, pre: &mut [f32], channels: u8) {
+    if link == NO_INSERT {
+        return;
+    }
+    if let Some(Some(insert)) = inserts.get_mut(link as usize) {
+        if let Some(mut block) = AudioBlockMut::new(pre, usize::from(channels)) {
+            insert.chain.process(&mut block);
+        }
+    }
 }
 
 impl CompiledGraph {
@@ -133,6 +170,7 @@ impl CompiledGraph {
         arena_len: usize,
     ) -> Self {
         let master = nodes.iter().position(|n| n.master);
+        let inserts = vec![NO_INSERT; nodes.len()].into_boxed_slice();
         Self {
             generation,
             nodes: nodes.into_boxed_slice(),
@@ -141,7 +179,29 @@ impl CompiledGraph {
             fresh: fresh.into_boxed_slice(),
             arena: vec![0.0; arena_len].into_boxed_slice(),
             master,
+            inserts,
         }
+    }
+
+    /// Point every node at the insert slot holding a chain for its key
+    /// (mixer thread, at a swap or when a chain is set or cleared).
+    /// Real time: no allocation.
+    pub fn link_inserts(&mut self, inserts: &[Option<Insert>]) {
+        for (node, link) in self.nodes.iter().zip(self.inserts.iter_mut()) {
+            *link = inserts
+                .iter()
+                .position(|i| i.as_ref().is_some_and(|i| i.key == node.key))
+                .map_or(NO_INSERT, |slot| u32::try_from(slot).unwrap_or(NO_INSERT));
+        }
+    }
+
+    /// The insert slot node `index` runs, if any.
+    #[must_use]
+    pub fn insert_of(&self, index: usize) -> Option<usize> {
+        self.inserts
+            .get(index)
+            .filter(|&&slot| slot != NO_INSERT)
+            .map(|&slot| slot as usize)
     }
 
     /// Generation (1 for the first graph of an engine).
@@ -170,6 +230,7 @@ impl CompiledGraph {
             + std::mem::size_of_val(&*self.routes)
             + std::mem::size_of_val(&*self.fresh)
             + std::mem::size_of_val(&*self.arena)
+            + std::mem::size_of_val(&*self.inserts)
     }
 
     /// Index of the node `key`. Linear; real-time safe.
@@ -226,14 +287,17 @@ impl CompiledGraph {
     /// Render one block. Real time: no allocation, lock or blocking call.
     /// `current` holds, per parameter slot, the value reached at the end
     /// of the previous block; it is updated to this block's targets.
+    /// `inserts` are the effect chains [`link_inserts`](Self::link_inserts)
+    /// last linked.
     pub fn render(
         &mut self,
         sources: &[Option<Box<SourceRuntime>>],
         params: &ParamBank,
         current: &mut [f32],
         meters: &MeterBank,
+        inserts: &mut [Option<Insert>],
     ) {
-        for node in &self.nodes {
+        for (node, &link) in self.nodes.iter().zip(self.inserts.iter()) {
             let (before, rest) = self.arena.split_at_mut(node.pre as usize);
             let in_len = usize::from(node.in_channels) * B;
             let out_len = usize::from(node.out_channels) * B;
@@ -280,6 +344,8 @@ impl CompiledGraph {
                     );
                 }
             }
+
+            run_insert(inserts, link, pre, node.in_channels);
 
             let fader = node.fader as usize;
             let f0 = current.get(fader).copied().unwrap_or(0.0);

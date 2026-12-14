@@ -25,14 +25,18 @@ use openrecord_application::ports::audio::{
 };
 use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioTapStream, GraphMetrics, GraphPlan, MixPlan,
-    NodePlan, SourceKey, SourceMetrics, SourcePlan, SourceStatus, TapConfig, TapId, TapMetrics,
-    ENGINE_SAMPLE_RATE,
+    NodeKey, NodePlan, SourceKey, SourceMetrics, SourcePlan, SourceStatus, TapConfig, TapId,
+    TapMetrics, ENGINE_SAMPLE_RATE,
 };
 use openrecord_media_core::MediaClock;
 use rtrb::{Consumer, Producer};
 use tracing::{debug, info, warn};
 
-use crate::config::{AudioEngineConfig, BLOCK_FRAMES};
+use crate::config::{
+    AudioEngineConfig, BLOCK_FRAMES, EFFECT_CHAIN_SLOTS, MIX_CHANNELS, SAMPLE_RATE,
+};
+use crate::effects::chain::{ChainEdit, ChainSpec, EffectChain};
+use crate::effects::{Effect, ProcessSpec};
 use crate::graph::compile::{Compiled, GraphCompiler};
 use crate::graph::compiled::CompiledGraph;
 use crate::meters::MeterBank;
@@ -72,6 +76,15 @@ struct TapEntry {
     counters: Arc<TapCounters>,
 }
 
+/// The effect chain of one node, as the control side knows it.
+struct ChainEntry {
+    slot: usize,
+    spec: ChainSpec,
+    /// Channels it was prepared for: the node's input layout.
+    channels: usize,
+    latency: usize,
+}
+
 /// Everything the control thread owns.
 pub struct ControlCore {
     config: AudioEngineConfig,
@@ -85,6 +98,8 @@ pub struct ControlCore {
     sources: BTreeMap<SourceKey, SourceEntry>,
     free_slots: Vec<usize>,
     taps: Vec<Option<TapEntry>>,
+    chains: BTreeMap<NodeKey, ChainEntry>,
+    free_chain_slots: Vec<usize>,
     pump: Sender<TapReader>,
     events: Receiver<AudioDeviceEvent>,
     subscription: Option<Box<dyn AudioDeviceSubscription>>,
@@ -143,6 +158,8 @@ impl ControlCore {
             backlog: VecDeque::new(),
             garbage: links.garbage,
             sources: BTreeMap::new(),
+            chains: BTreeMap::new(),
+            free_chain_slots: (0..EFFECT_CHAIN_SLOTS).rev().collect(),
             pump: links.pump,
             events: links.events,
             subscription: links.subscription,
@@ -201,11 +218,129 @@ impl ControlCore {
                     bytes = compiled.bytes(),
                     "audio graph compiled"
                 );
+                // A chain whose node changes layout is rebuilt for it and
+                // installed just before the graph, in the same block.
+                self.rebuild_chains(&graph);
                 self.send(Command::SwapGraph(compiled));
             }
         }
         self.graph = graph;
         Ok(())
+    }
+
+    /// Rebuild, for `graph`, every chain whose node's channel count
+    /// changes.
+    fn rebuild_chains(&mut self, graph: &GraphPlan) {
+        let changed: Vec<NodeKey> = self
+            .chains
+            .iter()
+            .filter(|(key, entry)| chain_channels(graph, **key) != entry.channels)
+            .map(|(key, _)| *key)
+            .collect();
+        for key in changed {
+            if let Some(entry) = self.chains.get(&key) {
+                let spec = entry.spec.clone();
+                // The node already has a slot: this cannot run out.
+                if let Err(error) = self.install_chain(key, spec, graph) {
+                    warn!(node = %key, %error, "effect chain not rebuilt");
+                }
+            }
+        }
+    }
+
+    /// Build and prepare a chain for node `key` of `graph` and send it to
+    /// the mixer. Its latency, or an error when every chain slot is
+    /// taken.
+    fn install_chain(
+        &mut self,
+        key: NodeKey,
+        spec: ChainSpec,
+        graph: &GraphPlan,
+    ) -> Result<usize, AudioEngineError> {
+        let slot = match self.chains.get(&key) {
+            Some(entry) => entry.slot,
+            None => self.free_chain_slots.pop().ok_or_else(|| {
+                AudioEngineError::InvalidPlan(format!(
+                    "too many effect chains (at most {EFFECT_CHAIN_SLOTS})"
+                ))
+            })?,
+        };
+        let channels = chain_channels(graph, key);
+        let mut chain = Box::new(EffectChain::new(&spec));
+        chain.prepare(ProcessSpec {
+            sample_rate: SAMPLE_RATE,
+            channels,
+            max_frames: BLOCK_FRAMES,
+        });
+        let latency = chain.latency();
+        debug!(node = %key, effects = spec.slots.len(), channels, latency, "effect chain built");
+        self.chains.insert(
+            key,
+            ChainEntry {
+                slot,
+                spec,
+                channels,
+                latency,
+            },
+        );
+        self.send(Command::SetChain { slot, key, chain });
+        Ok(latency)
+    }
+
+    /// Run `spec` on node `key`, replacing its chain (whose state is
+    /// lost), or remove the chain with `None`. Returns the new chain's
+    /// latency in samples (0 when removed). A node not in the graph keeps
+    /// its chain until it appears.
+    pub(crate) fn set_chain(
+        &mut self,
+        key: NodeKey,
+        spec: Option<ChainSpec>,
+    ) -> Result<usize, AudioEngineError> {
+        if self.shut_down {
+            return Err(AudioEngineError::Stopped);
+        }
+        let installed = if let Some(spec) = spec {
+            let graph = self.graph.clone();
+            self.install_chain(key, spec, &graph)
+        } else {
+            if let Some(entry) = self.chains.remove(&key) {
+                self.send(Command::ClearChain { slot: entry.slot });
+                self.free_chain_slots.push(entry.slot);
+                info!(node = %key, "effect chain removed");
+            }
+            Ok(0)
+        };
+        self.flush_commands();
+        installed
+    }
+
+    /// Change the running chain of node `key` without rebuilding it.
+    pub(crate) fn edit_chain(
+        &mut self,
+        key: NodeKey,
+        edit: ChainEdit,
+    ) -> Result<(), AudioEngineError> {
+        if self.shut_down {
+            return Err(AudioEngineError::Stopped);
+        }
+        let Some(entry) = self.chains.get_mut(&key) else {
+            return Err(AudioEngineError::InvalidPlan(format!(
+                "no effect chain on {key}"
+            )));
+        };
+        if !entry.spec.apply(edit) {
+            return Err(AudioEngineError::InvalidPlan(format!(
+                "effect chain edit does not fit the chain on {key}: {edit:?}"
+            )));
+        }
+        let slot = entry.slot;
+        self.send(Command::EditChain { slot, edit });
+        Ok(())
+    }
+
+    /// The latency of node `key`'s chain, in samples.
+    pub(crate) fn chain_latency(&self, key: NodeKey) -> Option<usize> {
+        self.chains.get(&key).map(|e| e.latency)
     }
 
     /// A receiver of device events, for the control thread to wait on.
@@ -680,6 +815,14 @@ impl ControlCore {
         self.subscription = None;
         self.drain_garbage();
     }
+}
+
+/// Channels a chain on node `key` processes: the node's input layout,
+/// or stereo while the node is not in the graph.
+fn chain_channels(graph: &GraphPlan, key: NodeKey) -> usize {
+    graph.node(key).map_or(MIX_CHANNELS, |node| {
+        usize::from(node.layout.channel_count())
+    })
 }
 
 fn effective_gain(plan: &SourcePlan) -> f32 {
