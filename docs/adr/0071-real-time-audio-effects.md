@@ -79,9 +79,11 @@ stereo image does not move.
   costs nothing (no coefficient recomputation, no dB conversion).
 - **EQ**: frequency (on a log2 scale), Q and gain are smoothed; while
   any of them moves, the coefficients of the band are **recomputed from
-  the smoothed parameters every 16 frames** (`UPDATE_INTERVAL`), never
-  interpolated, so every intermediate filter is a stable cookbook
-  design. A band switched on or off, or whose filter type changes,
+  the smoothed parameters every frame**, never interpolated, so every
+  intermediate filter is a stable cookbook design. Recomputing every 16
+  frames stepped the filter, and a low pass swept from 200 Hz to
+  0.49 fs then tripled the largest sample step of a 1 kHz sine; per
+  frame, the step stays within 6.3 % of the input's. A band switched on or off, or whose filter type changes,
   **crossfades** with its input over the same 20 ms: the band fades
   out, takes its new type with a cleared memory, and fades back in.
 - **Compressor**: threshold, slope (`1 − 1/ratio`), knee width and
@@ -126,8 +128,11 @@ MXCSR stays untouched.
   (the attack). A final clamp to the ceiling absorbs floating-point
   rounding of the product and frames already in the delay line when the
   ceiling is lowered; while the ceiling moves, frames entering the line
-  are held to the lower of its current and target values. The clamp
-  counts what it touches (`backstop_samples`, `backstop_excess`).
+  are held to the lower of its current and target values. Under a
+  sustained signal those entering frames pull the averaged gain down in
+  time and the clamp only removes rounding; a loud frame in the line
+  followed by quiet is **clipped** by the clamp (see Known limits). The
+  clamp counts what it touches (`backstop_samples`, `backstop_excess`).
   **The lookahead is configuration** (`Limiter::new`, 0 to 50 ms): it
   sets the latency and the size of the delay lines, so it changes only
   through a new `prepare`. The ceiling bounds **sample** peaks;
@@ -190,7 +195,7 @@ and the size of the delay lines, which the mixer cannot allocate.
   below; they are real-time safe and click-free by test; their latency
   is reported exactly, which latency compensation will need.
 - Negative: the EQ recomputes coefficients (a `sin_cos`, a `powf`)
-  every 16 frames per moving band; the compressor and gate convert dB
+  every frame per moving band; the compressor and gate convert dB
   to gain (`powf`) every frame. No CPU benchmark was run.
 - Known limits (not done in this decision):
   - the effects are **not wired into the routing graph**: no
@@ -202,7 +207,18 @@ and the size of the delay lines, which the mixer cannot allocate.
   - no bypass, presets, noise suppression, delay or reverb; no
     sidechain input; no true-peak limiting;
   - only sample rates and blocks generated in tests were exercised; no
-    effect has processed a real device stream.
+    effect has processed a real device stream;
+  - lowering the limiter ceiling clips a loud frame that is already in
+    the delay line when quiet follows it: 2.65 dB for a 5 ms lookahead
+    and a ceiling lowered from −1 to −12 dB 10 frames after the frame,
+    more for a longer lookahead. Delaying the ceiling the clamp checks by
+    the lookahead, so that each frame is held to the ceiling in force
+    when it entered, would remove the clip at the price of a ceiling
+    change taking effect one latency later; not decided here;
+  - non-finite input is not handled: a NaN sample stays in the EQ's
+    biquad memories until `reset`, and an infinite sample leaves the
+    compressor's detector at infinity, so it outputs silence until
+    `reset`.
 
 ## Verification
 
@@ -229,7 +245,11 @@ and the size of the delay lines, which the mixer cannot allocate.
   - parameter changes on a 1 kHz sine at its crest: the largest
     sample-to-sample step during the change stays within 2 % of the
     settled one (5 % for an EQ type change), while the same EQ change
-    spliced without smoothing is 5.75 times larger;
+    spliced without smoothing is 5.75 times larger; covered: EQ gain,
+    type, Q and cutoff (low pass swept up to 0.49 fs, down from it and
+    to an out-of-range target, within 10 % of the input sine's step),
+    compressor makeup, threshold, ratio and knee, limiter ceiling, gate
+    threshold and range;
   - 30 s runs of noise then silence: no subnormal output, exact zeros.
 - `crates/audio/tests/effects_no_alloc.rs`: 10,000 stereo blocks
   through EQ, compressor, limiter, gate and expander with 1,000
@@ -240,7 +260,10 @@ and the size of the delay lines, which the mixer cannot allocate.
   5.48e-7 dB; RMS compressor on sines 2.28e-2 dB; expander curve
   1.04e-6 dB; limiter output peak −1.0000 dB for a −1 dB ceiling over
   129,600 frames, the clamp touching 16 samples by at most 1.02e-14 of
-  the ceiling (rounding), and 41 samples while the ceiling moved; gate
+  the ceiling (rounding), and 41 samples while the ceiling moved, by at
+  most 4.2e-15 of it; a loud frame in flight when the ceiling was
+  lowered clipped by 2.65 dB; EQ cutoff sweeps at most 1.063 times the
+  input sine's step; gate
   opened at −39.995 dBFS (threshold −40) and closed at −45.998 dBFS
   (−46) after its hold; latency 0, 0, 240 and 0 samples reported and
   measured for EQ, compressor, limiter (5 ms) and gate; the EQ gain

@@ -13,10 +13,14 @@
 //! Every `r[k]` with `k` in `n−L..=n` is at most `g_req[n−L]`, because
 //! each of those windows contains frame `n−L`. Their average is too, so
 //! the delayed frame `x[n−L]` leaves at or below the ceiling: the
-//! guarantee is structural, not tuned. A final clamp to the ceiling only
-//! absorbs floating-point rounding of the product and a ceiling lowered
-//! while a frame is in the delay line; [`Limiter::backstop_samples`]
-//! counts the samples it touches.
+//! guarantee is structural, not tuned. A final clamp to the ceiling
+//! absorbs floating-point rounding of the product. It also holds a frame
+//! that was already in the delay line when the ceiling was lowered: under
+//! a sustained signal the frames entering at the lower ceiling pull the
+//! averaged gain down in time, but a loud frame followed by quiet is
+//! clipped by the clamp (2.65 dB for a 5 ms lookahead and a ceiling
+//! lowered from −1 to −12 dB just after it). [`Limiter::backstop_samples`]
+//! and [`Limiter::backstop_excess`] count what the clamp touches.
 //!
 //! The lookahead is configuration, fixed at [`Limiter::new`]: it sets the
 //! latency and the size of the delay lines that [`Effect::prepare`]
