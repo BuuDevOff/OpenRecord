@@ -77,7 +77,10 @@ It checksums each `moof` and the `mdat` after it with `crc32fast`
 (MIT OR Apache-2.0, already in `Cargo.lock`). The muxer sink is not
 wrapped, so the `sync_handle`, `can_rewrite` and `rewrite_behind`
 contract of the sink is untouched, and the reads happen on the thread
-that writes the journal, after the recording bytes were synced. If what
+that writes the journal, after the recording bytes were written (and
+synced, for a durable record). The bytes of a record that is not
+durable may never reach the disk; a crash scan then finds them
+missing or not matching, as it would without a checksum. If what
 it reads does not add up (another box type, fewer fragments than the
 record counts, an I/O error), that record carries no checksums and a
 warning is logged once; the recording itself is never affected. The
@@ -112,7 +115,13 @@ in place passes: structure, the layout of its samples in its `mdat`,
 and its journal checksum when there is one. A `moof` that sample data
 happens to contain fails these checks and is skipped. From an accepted
 fragment the walk goes on as usual, expecting the next sequence numbers.
-At most 64 gaps are skipped; after that, what remains counts as lost.
+Each track's first fragment after the gap jumps by the gap; a track the
+accepted fragment does not hold (the multitrack writer leaves out a
+track with nothing ready) makes that jump in a later fragment, which is
+not reported again as a timeline gap. Bytes that are not a fragment
+between two fragments numbered one after the other are a gap of no
+fragment. At most 64 gaps are skipped; after that, what remains counts
+as lost.
 
 What is kept is described by ranges, not per fragment: the gaps (start,
 end, first fragment, count, what was found there, the time jump, and
@@ -190,8 +199,9 @@ files of the folder itself. Symbolic links and junctions are never
 followed: entries whose type is a link are skipped, and each subfolder
 is checked again with `symlink_metadata` before it is read. Subfolders
 that cannot be read are listed in `RecoveryScan::unreadable_folders`
-instead of failing the scan. Recordings in progress are matched in the
-folder that holds them.
+instead of failing the scan. Recordings in progress given with their
+folder are matched in that folder only; a bare file name matches that
+name in every folder scanned, which errs towards not reading a file.
 
 ### What changes in ADR-0025
 
@@ -249,8 +259,10 @@ would fix one way of consuming it.
   depending on the offsets; a recording of one hour in fragments of
   100 ms adds 2 to 3 MB, below the 64 MiB cap of the reader.
 - The journal writer reads the recording back once; on the same disk
-  this is extra read bandwidth on the journal thread, not on the
-  encoder or muxer threads.
+  this is extra read bandwidth on the durability thread (ADR-0051), not
+  on the encoder or muxer threads. A sink without a sync handle has no
+  durability thread: its journal, and these reads, run on the mux
+  thread. The recording file of the desktop app has one.
 - Discarding a recording after a salvaged copy passed its validation
   also discards the damaged bytes that were left out.
 - Scans of a folder with many subfolders take longer; the depth and
