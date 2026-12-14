@@ -1,0 +1,255 @@
+//! The mixer's strips, one per input, bus and track of the routing
+//! (TASK.md 6.5, ADR-0074), and what each one keeps between frames.
+//!
+//! A strip's texts are built when the routing is read or the strip
+//! changes, never while drawing: the meters redraw the mixer many times a
+//! second, and a frame must not format.
+
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{App, Bounds, FocusHandle, Hsla, Pixels, SharedString};
+use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey};
+use openrecord_application::services::audio_routing::EditGesture;
+use openrecord_domain::audio_routing::{BusKind, NodeRef, Rgb, RoutingDocument, Strip};
+
+use super::fader;
+use super::meter::{MeterView, StripMeter};
+
+/// The Tab stops of one strip, in Tab order.
+#[derive(Debug, Clone)]
+pub(super) struct StripFocus {
+    /// The fader.
+    pub(super) fader: FocusHandle,
+    /// The mute button.
+    pub(super) mute: FocusHandle,
+    /// The solo button.
+    pub(super) solo: FocusHandle,
+    /// The clipping indicator, which a press puts out.
+    pub(super) clip: FocusHandle,
+}
+
+impl StripFocus {
+    fn new(cx: &mut App) -> Self {
+        let stop = || cx.focus_handle().tab_stop(true);
+        Self {
+            fader: stop(),
+            mute: stop(),
+            solo: stop(),
+            clip: stop(),
+        }
+    }
+}
+
+/// The texts of a strip, built once per change.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct StripTexts {
+    /// The fader's readout, such as "-6.0 dB".
+    pub(super) gain: SharedString,
+    /// What a screen reader says of the fader.
+    pub(super) fader: SharedString,
+    /// Of the mute button.
+    pub(super) mute: SharedString,
+    /// Of the solo button.
+    pub(super) solo: SharedString,
+    /// Of the clipping indicator.
+    pub(super) clip: SharedString,
+}
+
+impl StripTexts {
+    fn new(name: &str, strip: Strip) -> Self {
+        Self {
+            gain: fader::label(strip.gain),
+            fader: format!("Fader of {name}").into(),
+            mute: format!("Mute {name}").into(),
+            solo: format!("Solo {name} on the monitoring bus").into(),
+            clip: format!("Clipping on {name}: press to clear").into(),
+        }
+    }
+}
+
+/// An edit of the strip on its way to the routing service: one at a
+/// time, and the latest value wins.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct EditQueue {
+    /// An edit is with the service.
+    pub(super) in_flight: bool,
+    /// The value to send once it answers.
+    pub(super) pending: Option<(Strip, Option<EditGesture>)>,
+}
+
+impl EditQueue {
+    /// Whether an edit is in flight or waiting.
+    pub(super) fn busy(&self) -> bool {
+        self.in_flight || self.pending.is_some()
+    }
+}
+
+/// One strip of the mixer.
+#[derive(Debug, Clone)]
+pub(super) struct StripRow {
+    /// The routing node.
+    pub(super) node: NodeRef,
+    /// The engine meter that reads its post-fader signal.
+    pub(super) target: MeterTarget,
+    /// Its name.
+    pub(super) name: SharedString,
+    /// What it is: "Input", "Master", "Monitor", "Track"...
+    pub(super) role: &'static str,
+    /// Its colour; inputs have none.
+    pub(super) color: Option<Hsla>,
+    /// Fader, mute and solo as shown: the routing's, or the user's last
+    /// change while it is on its way.
+    pub(super) strip: Strip,
+    pub(super) texts: StripTexts,
+    pub(super) meter: StripMeter,
+    /// What the meter showed when last drawn.
+    pub(super) shown: MeterView,
+    pub(super) focus: StripFocus,
+    pub(super) edits: EditQueue,
+    /// The gesture the fader's last edits belong to: a drag, or a key
+    /// held down.
+    pub(super) gesture: Option<EditGesture>,
+    /// Where the fader's travel was laid out in the last frame, for a
+    /// press: a press event carries the pointer, not the bounds.
+    pub(super) travel: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl StripRow {
+    /// Show `strip`, and rebuild the texts that depend on it.
+    pub(super) fn show(&mut self, strip: Strip) {
+        if self.strip.gain.to_bits() != strip.gain.to_bits() {
+            self.texts.gain = fader::label(strip.gain);
+        }
+        self.strip = strip;
+    }
+}
+
+/// What a strip is made from, read from the routing document.
+struct Spec {
+    node: NodeRef,
+    target: MeterTarget,
+    name: String,
+    role: &'static str,
+    color: Option<Rgb>,
+    strip: Strip,
+}
+
+/// A routing colour as the views draw it.
+fn swatch(color: Rgb) -> Hsla {
+    gpui::rgb(u32::from(color.r) << 16 | u32::from(color.g) << 8 | u32::from(color.b)).into()
+}
+
+fn bus_role(kind: BusKind) -> &'static str {
+    match kind {
+        BusKind::Master => "Master",
+        BusKind::Submix => "Submix",
+        BusKind::Group => "Group",
+        BusKind::Aux => "Aux",
+        BusKind::Monitor => "Monitor",
+    }
+}
+
+fn specs(document: &RoutingDocument) -> Vec<Spec> {
+    let inputs = document.inputs.iter().map(|input| Spec {
+        node: NodeRef::Input(input.id),
+        target: MeterTarget::Source(SourceKey(input.id.get())),
+        name: input.name.clone(),
+        role: "Input",
+        color: None,
+        strip: input.strip,
+    });
+    let buses = document.buses.iter().map(|bus| Spec {
+        node: NodeRef::Bus(bus.id),
+        target: if bus.kind == BusKind::Master {
+            MeterTarget::Master
+        } else {
+            MeterTarget::Bus(bus.id)
+        },
+        name: bus.name.clone(),
+        role: bus_role(bus.kind),
+        color: Some(bus.color),
+        strip: bus.strip,
+    });
+    let tracks = document.tracks.iter().map(|track| Spec {
+        node: NodeRef::Track(track.id),
+        target: MeterTarget::Track(track.id),
+        name: track.name.clone(),
+        role: "Track",
+        color: Some(track.color),
+        strip: track.strip,
+    });
+    inputs.chain(buses).chain(tracks).collect()
+}
+
+/// The strips of `document`, keeping from `previous` what belongs to the
+/// same nodes: the meter, the focus, an edit on its way (whose value is
+/// shown rather than the routing's) and the gesture.
+pub(super) fn rebuild(
+    document: &RoutingDocument,
+    previous: Vec<StripRow>,
+    cx: &mut App,
+) -> Vec<StripRow> {
+    let mut previous = previous;
+    specs(document)
+        .into_iter()
+        .map(|spec| {
+            let kept = previous
+                .iter()
+                .position(|row| row.node == spec.node)
+                .map(|index| previous.swap_remove(index));
+            let name: SharedString = spec.name.into();
+            match kept {
+                Some(mut row) => {
+                    if row.name != name {
+                        row.texts = StripTexts::new(&name, row.strip);
+                        row.name = name;
+                    }
+                    if !row.edits.busy() {
+                        row.show(spec.strip);
+                    }
+                    row.target = spec.target;
+                    row.role = spec.role;
+                    row.color = spec.color.map(swatch);
+                    row
+                }
+                None => StripRow {
+                    node: spec.node,
+                    target: spec.target,
+                    texts: StripTexts::new(&name, spec.strip),
+                    name,
+                    role: spec.role,
+                    color: spec.color.map(swatch),
+                    strip: spec.strip,
+                    meter: StripMeter::default(),
+                    shown: MeterView::default(),
+                    focus: StripFocus::new(cx),
+                    edits: EditQueue::default(),
+                    gesture: None,
+                    travel: Rc::new(Cell::new(None)),
+                },
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_domain::audio_routing::default_document;
+
+    use super::*;
+
+    #[test]
+    fn the_default_routing_has_desktop_audio_the_master_and_six_tracks() {
+        let document = default_document();
+        let specs = specs(&document);
+        let roles: Vec<&str> = specs.iter().map(|spec| spec.role).collect();
+        assert_eq!(
+            roles,
+            ["Input", "Master", "Track", "Track", "Track", "Track", "Track", "Track"]
+        );
+        assert_eq!(specs[0].name, "Desktop Audio");
+        assert!(matches!(specs[0].target, MeterTarget::Source(_)));
+        assert_eq!(specs[1].target, MeterTarget::Master);
+    }
+}

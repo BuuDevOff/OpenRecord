@@ -1,14 +1,28 @@
 //! Mixer dock under the preview or at the foot of the right rail
-//! (TASK.md 11.4, ADR-0041). It folds to its header bar. The audio engine
-//! is not wired, so it lists no sources.
+//! (TASK.md 11.4, ADR-0041) and its strips (TASK.md 6.5, ADR-0074). It
+//! folds to its header bar.
+//!
+//! The dock is drawn by Production, with the pointer light of its other
+//! panels; the strips are their own view ([`MixerPanel`]), drawn from its
+//! cache unless it changed, so the meters redraw it alone.
 
-use gpui::{prelude::*, Context, Div, Role};
+mod draw;
+mod fader;
+mod meter;
+mod panel;
+mod rows;
+#[cfg(test)]
+mod tests;
+
+use gpui::{prelude::*, px, Context, Div, Role, StyleRefinement};
 use openrecord_application::ports::workspace::MixerDock;
 
+pub(super) use self::draw::bind_keys;
+pub(super) use self::panel::MixerPanel;
 use super::actions::MIXER;
 use super::layout::panel_header;
 use super::ProductionView;
-use crate::components::{empty_state, ghost_button, glass_panel};
+use crate::components::{ghost_button, glass_panel};
 use crate::theme::Palette;
 
 /// Render the mixer dock.
@@ -51,15 +65,12 @@ pub(super) fn render(
     if collapsed {
         panel
     } else {
-        // Sized by the workspace; at its lowest the empty state is cut
-        // rather than pushing out of the panel.
-        panel
-            .min_h(gpui::px(0.0))
-            .overflow_hidden()
-            .child(empty_state(
-                "No audio sources",
-                "Audio is not available yet.",
-                palette,
-            ))
+        // Sized by the workspace; at its lowest the strips are cut rather
+        // than pushing out of the panel.
+        panel.min_h(px(0.0)).overflow_hidden().child(
+            view.mixer
+                .clone()
+                .cached(StyleRefinement::default().w_full().flex_1().min_h(px(0.0))),
+        )
     }
 }

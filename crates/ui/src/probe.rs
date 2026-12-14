@@ -28,17 +28,20 @@ pub enum View {
     SettingsView,
     /// The recovery notice above every tab.
     RecoveryView,
+    /// The strips of Production's audio mixer.
+    MixerPanel,
 }
 
 impl View {
     /// Every counted view.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Shell,
         Self::ProductionView,
         Self::ScenesRail,
         Self::PreviewStage,
         Self::SettingsView,
         Self::RecoveryView,
+        Self::MixerPanel,
     ];
 
     /// The view's type name.
@@ -50,6 +53,7 @@ impl View {
             Self::PreviewStage => "PreviewStage",
             Self::SettingsView => "SettingsView",
             Self::RecoveryView => "RecoveryView",
+            Self::MixerPanel => "MixerPanel",
         }
     }
 

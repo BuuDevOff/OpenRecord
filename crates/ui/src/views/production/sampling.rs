@@ -75,8 +75,8 @@ impl SamplerGate {
         Tick::Sample
     }
 
-    /// Whether the sampling loop is running.
-    #[cfg(test)]
+    /// Whether the sampling loop is running: the view is on screen as far
+    /// as it can tell.
     pub fn is_running(self) -> bool {
         self.running
     }

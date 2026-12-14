@@ -54,6 +54,7 @@ use self::camera_setup::CameraSetup;
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
 use self::light::PointerLight;
+use self::mixer::MixerPanel;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
 use self::sampling::{SamplerGate, Tick, SAMPLE_PERIOD};
@@ -135,6 +136,8 @@ pub struct ProductionView {
     scenes: Entity<ScenesRail>,
     /// The preview stage in the centre.
     stage: Entity<PreviewStage>,
+    /// The strips of the audio mixer (ADR-0074).
+    mixer: Entity<MixerPanel>,
     /// The layout of the tab: splits, folded panels, the mixer's dock,
     /// preview only and saved layouts (ADR-0041).
     workspace: Workspace,
@@ -192,6 +195,7 @@ impl ProductionView {
     /// observers are installed by the first render.
     pub fn new(cx: &mut Context<'_, Self>) -> Self {
         actions::bind_keys(cx);
+        mixer::bind_keys(cx);
         // The scenes rail and the layout buttons read the appearance
         // without observing it, and are drawn from their cache unless they
         // are notified.
@@ -201,6 +205,7 @@ impl ProductionView {
         });
         let scenes = cx.new(ScenesRail::new);
         let stage = cx.new(|cx| PreviewStage::new(scenes.clone(), cx));
+        let mixer = cx.new(MixerPanel::new);
         let stage_host = cx.new(|_| StageHost::new(stage.clone()));
         let workspace = Workspace::new(stage_host, cx);
         // A change that has not been saved yet is saved as the view goes
@@ -220,6 +225,7 @@ impl ProductionView {
             surfaces: Surfaces::default(),
             scenes,
             stage,
+            mixer,
             workspace,
             channels: ChannelList::default(),
             readout: ResourceReadout::default(),
@@ -316,6 +322,22 @@ impl ProductionView {
         self.sampler = Some(Self::spawn_sampler(window, cx));
         self.reload_channels(cx);
         self.refresh_camera(cx);
+        self.mixer.update(cx, MixerPanel::reload);
+    }
+
+    /// Run the mixer's meters while the tab is seen and the mixer is open
+    /// in it, and stop them otherwise.
+    fn sync_metering(&self, cx: &mut Context<'_, Self>) {
+        let layout = self.workspace.layout();
+        let placed = self
+            .workspace
+            .arranged
+            .get()
+            .is_none_or(|arranged| arranged.mixer != workspace::model::MixerPlace::Hidden);
+        let open =
+            self.gate.is_running() && !layout.preview_only && !layout.collapsed.mixer && placed;
+        self.mixer
+            .update(cx, |mixer, cx| mixer.set_metering(open, cx));
     }
 
     /// Leave the focus on `stop`, a Tab stop outside the view, when Tab
@@ -403,6 +425,7 @@ impl ProductionView {
     fn tick(&mut self, window_visible: bool, cx: &mut Context<'_, Self>) -> Tick {
         let tick = self.gate.tick(window_visible);
         if tick == Tick::Stop {
+            self.sync_metering(cx);
             self.readout = self.readout.without_rates();
             // Redraws only if the view is still shown, which restarts
             // sampling; a hidden view ignores it.
@@ -602,6 +625,7 @@ impl Render for ProductionView {
             self.activate(window, cx);
         }
         self.claim_focus(window, cx);
+        self.sync_metering(cx);
 
         let settings = cx.global::<Appearance>().settings;
         let palette = settings.palette();

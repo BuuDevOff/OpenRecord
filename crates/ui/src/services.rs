@@ -9,10 +9,11 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    InMemoryWorkspaceStore, UnavailableCameraSetup, UnavailableProgramPreview, UnavailableRecorder,
-    UnavailableRecordingsFolder, UnavailableResourceMonitor, UnavailableSceneFiles,
-    UnavailableStartupRecovery, UnavailableVirtualCamera,
+    InMemoryWorkspaceStore, NoAudioMeters, UnavailableCameraSetup, UnavailableProgramPreview,
+    UnavailableRecorder, UnavailableRecordingsFolder, UnavailableResourceMonitor,
+    UnavailableSceneFiles, UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
+use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::preferences::PreferencesStore;
@@ -26,6 +27,7 @@ use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
 use openrecord_application::ports::workspace::WorkspaceStore;
+use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destinations::DestinationService;
 use openrecord_application::services::scene::SceneService;
 use openrecord_application::services::updates::UpdateCheck;
@@ -85,6 +87,43 @@ impl std::fmt::Debug for SceneServices {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SceneServices")
             .field("persistence", &self.persistence)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The audio routing the mixer edits and the meters it shows (ADR-0074).
+#[derive(Clone)]
+pub struct AudioServices {
+    /// The routing, or `None` when it did not load: the mixer then shows
+    /// [`AudioServices::unavailable`]. Every call may write the disk, so
+    /// the views make them on the background executor.
+    pub routing: Option<Arc<AudioRoutingService>>,
+    /// The running engine's meters, empty until it runs. The mixer reads
+    /// them on the UI thread at display rate: a read never waits for the
+    /// engine's mixer thread (ADR-0019) and allocates nothing when given
+    /// the same buffer.
+    pub meters: Arc<dyn AudioMeterSource>,
+    /// What the mixer says when there is no routing.
+    pub unavailable: String,
+}
+
+impl AudioServices {
+    /// No routing and no meters, for `reason`.
+    #[must_use]
+    pub fn unavailable(reason: impl Into<String>) -> Self {
+        Self {
+            routing: None,
+            meters: Arc::new(NoAudioMeters),
+            unavailable: reason.into(),
+        }
+    }
+}
+
+impl std::fmt::Debug for AudioServices {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AudioServices")
+            .field("routing", &self.routing.is_some())
+            .field("unavailable", &self.unavailable)
             .finish_non_exhaustive()
     }
 }
@@ -180,6 +219,8 @@ pub struct UiServices {
     /// Whether parts of the window can be seen (ADR-0034), through
     /// `crate::exposure::Exposed`.
     pub exposure: Arc<dyn ExposureTracker>,
+    /// The audio routing and meters of the mixer (ADR-0074).
+    pub audio: AudioServices,
 }
 
 impl UiServices {
@@ -224,6 +265,7 @@ impl UiServices {
             workspace: Arc::new(InMemoryWorkspaceStore::default()),
             recordings_folder: Arc::new(UnavailableRecordingsFolder),
             exposure: Arc::new(UnknownExposure),
+            audio: AudioServices::unavailable("Audio is not available in this build."),
         }
     }
 

@@ -1,0 +1,589 @@
+//! The mixer's strips in a headless window (ADR-0040, ADR-0074): the
+//! Production view at 1440 x 900 over in-memory services, an in-memory
+//! audio routing and a meter source the test writes, drawn into memory,
+//! nothing on screen.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use gpui::{
+    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent,
+    MouseUpEvent, Point, TestAppContext, VisualTestContext, Window,
+};
+use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, UnavailablePresetCodec};
+use openrecord_application::ports::audio_engine::{
+    AudioMeterSource, MeterReading, MeterTarget, NodeKey, SourceKey, MAX_METER_CHANNELS,
+};
+use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_domain::audio_routing::{
+    default_document, AudioRoutingState, BusKind, ChannelLayout, NodeRef, RoutingDocument, Strip,
+    TapPoint,
+};
+
+use super::fader;
+use super::panel::{MixerPanel, METER_PERIOD};
+use crate::services::{AudioServices, UiServices};
+use crate::theme::{Appearance, ThemeSettings};
+use crate::views::production::ProductionView;
+
+/// One display frame at 60 Hz.
+const FRAME: Duration = Duration::from_micros(16_667);
+
+/// Meter readings the test sets; every read hands out a copy.
+#[derive(Debug, Default)]
+struct FakeMeters {
+    readings: Mutex<Vec<MeterReading>>,
+}
+
+impl FakeMeters {
+    fn set(&self, readings: Vec<MeterReading>) {
+        *self.readings.lock().unwrap_or_else(PoisonError::into_inner) = readings;
+    }
+}
+
+impl AudioMeterSource for FakeMeters {
+    fn read(&self, out: &mut Vec<MeterReading>) {
+        out.clear();
+        out.extend_from_slice(&self.readings.lock().unwrap_or_else(PoisonError::into_inner));
+    }
+}
+
+/// A stereo reading of `target` at `left` and `right` dBFS.
+fn reading(target: MeterTarget, left: f32, right: f32, clipped: u64) -> MeterReading {
+    let mut peak = [f32::NEG_INFINITY; MAX_METER_CHANNELS];
+    peak[0] = left;
+    peak[1] = right;
+    MeterReading {
+        target,
+        channels: 2,
+        peak_dbfs: peak,
+        rms_dbfs: peak,
+        clipped_samples: clipped,
+        blocks: 3,
+    }
+}
+
+struct Rig {
+    cx: VisualTestContext,
+    view: Entity<ProductionView>,
+    panel: Entity<MixerPanel>,
+    routing: Arc<AudioRoutingService>,
+    meters: Arc<FakeMeters>,
+}
+
+/// The default routing with a Monitor bus fed by Desktop Audio and
+/// Track 1.
+fn with_monitor() -> RoutingDocument {
+    let mut document = default_document();
+    let monitor = document.add_bus_command("Monitor", BusKind::Monitor, ChannelLayout::Stereo);
+    monitor.apply(&mut document).expect("a bus");
+    let monitor = NodeRef::Bus(document.buses.last().expect("the monitor").id);
+    let input = NodeRef::Input(document.inputs[0].id);
+    let track = NodeRef::Track(document.tracks[0].id);
+    for from in [input, track] {
+        let connect = document.connect_command(from, monitor, TapPoint::PostFader);
+        connect.apply(&mut document).expect("a connection");
+    }
+    document
+}
+
+fn open(document: RoutingDocument) -> Rig {
+    let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
+        document,
+        presets: Vec::new(),
+    }));
+    let routing = Arc::new(
+        AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))
+            .expect("the routing opens"),
+    );
+    let meters = Arc::new(FakeMeters::default());
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        audio: AudioServices {
+            routing: Some(Arc::clone(&routing)),
+            meters: Arc::clone(&meters) as Arc<dyn AudioMeterSource>,
+            unavailable: String::new(),
+        },
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 30);
+    let panel = view.read_with(&cx, |view, _| view.mixer.clone());
+    Rig {
+        cx,
+        view,
+        panel,
+        routing,
+        meters,
+    }
+}
+
+fn frames(cx: &mut VisualTestContext, count: u32) {
+    for _ in 0..count {
+        cx.executor().advance_clock(FRAME);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        cx.run_until_parked();
+    }
+}
+
+/// Let `count` meter ticks go by.
+fn ticks(cx: &mut VisualTestContext, count: u32) {
+    for _ in 0..count {
+        cx.executor().advance_clock(METER_PERIOD);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        cx.run_until_parked();
+    }
+}
+
+fn key_down(cx: &mut VisualTestContext, key: &'static str, held: bool) {
+    cx.simulate_event(KeyDownEvent {
+        keystroke: Keystroke::parse(key).expect("a keystroke"),
+        is_held: held,
+        prefer_character_input: false,
+    });
+}
+
+/// Press and release `key`.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    key_down(cx, key, false);
+    cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse(key).expect("a keystroke"),
+    });
+    cx.run_until_parked();
+}
+
+/// Two clicks at `at`, the second counted as a double click, as the
+/// platform reports it.
+fn double_click(cx: &mut VisualTestContext, at: Point<gpui::Pixels>) {
+    for count in 1..=2 {
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: at,
+            modifiers: Modifiers::none(),
+            button: MouseButton::Left,
+            click_count: count,
+        });
+        cx.run_until_parked();
+    }
+}
+
+/// The strip of `node`, by index.
+fn index_of(rig: &Rig, node: NodeRef) -> usize {
+    rig.panel.read_with(&rig.cx, |panel, _| {
+        panel
+            .strips
+            .iter()
+            .position(|row| row.node == node)
+            .expect("a strip for the node")
+    })
+}
+
+/// Which control of strip `index` has the focus, by name.
+fn focused(rig: &mut Rig, index: usize) -> Option<&'static str> {
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        panel.read_with(cx, |panel, _| {
+            let focus = &panel.strips[index].focus;
+            [
+                ("fader", &focus.fader),
+                ("mute", &focus.mute),
+                ("solo", &focus.solo),
+                ("clip", &focus.clip),
+            ]
+            .into_iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(name, _)| name)
+        })
+    })
+}
+
+fn focus_fader(rig: &mut Rig, index: usize) {
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.fader.clone());
+        window.focus(&focus, cx);
+    });
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(rig, index), Some("fader"));
+}
+
+fn strip_of(rig: &Rig, node: NodeRef) -> Strip {
+    rig.routing
+        .document()
+        .strip(node)
+        .expect("the node has a strip")
+}
+
+fn db(gain: f32) -> f32 {
+    fader::gain_to_db(gain).unwrap_or(f32::NEG_INFINITY)
+}
+
+#[test]
+fn a_strip_shows_for_every_input_bus_and_track() {
+    let mut rig = open(default_document());
+    let names: Vec<String> = rig.panel.read_with(&rig.cx, |panel, _| {
+        panel
+            .strips
+            .iter()
+            .map(|row| row.name.to_string())
+            .collect()
+    });
+    assert_eq!(names.len(), 8, "{names:?}");
+    assert_eq!(names[0], "Desktop Audio");
+    assert!(rig.cx.debug_bounds("mixer-fader-7").is_some());
+    let metering = rig.panel.read_with(&rig.cx, |panel, _| panel.is_metering());
+    assert!(metering, "the meters run while the mixer is open");
+}
+
+#[test]
+fn every_control_takes_the_keyboard_and_edits_go_through_the_routing_with_undo() {
+    let mut rig = open(default_document());
+    let master = NodeRef::Bus(rig.routing.document().master().expect("a master").id);
+    let index = index_of(&rig, master);
+    focus_fader(&mut rig, index);
+
+    // The fader: whole decibels, Page by ten, Home to 0 dB, End to
+    // silence; each press is stored by the routing service.
+    press(&mut rig.cx, "up");
+    assert!((db(strip_of(&rig, master).gain) - 1.0).abs() < 1e-3);
+    press(&mut rig.cx, "pagedown");
+    assert!((db(strip_of(&rig, master).gain) + 9.0).abs() < 1e-3);
+    press(&mut rig.cx, "home");
+    assert_eq!(strip_of(&rig, master).gain.to_bits(), 1.0_f32.to_bits());
+    press(&mut rig.cx, "end");
+    assert_eq!(strip_of(&rig, master).gain.to_bits(), 0.0_f32.to_bits());
+    frames(&mut rig.cx, 1);
+    let label = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.strips[index].texts.gain.clone());
+    assert_eq!(label.as_ref(), "-inf dB");
+
+    // Tab goes to mute, solo, then the clipping indicator.
+    press(&mut rig.cx, "tab");
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, index), Some("mute"));
+    press(&mut rig.cx, "enter");
+    assert!(strip_of(&rig, master).muted);
+    press(&mut rig.cx, "tab");
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, index), Some("solo"));
+    press(&mut rig.cx, "space");
+    assert!(strip_of(&rig, master).solo);
+    press(&mut rig.cx, "tab");
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, index), Some("clip"));
+    // Shift+Tab goes back.
+    press(&mut rig.cx, "shift-tab");
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, index), Some("solo"));
+
+    // Undo from the mixer walks the edits back, one per press.
+    let undo = if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    };
+    press(&mut rig.cx, undo);
+    frames(&mut rig.cx, 1);
+    assert!(!strip_of(&rig, master).solo);
+    let shown = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.strips[index].strip);
+    assert!(!shown.solo, "the mixer shows the undone state");
+    press(&mut rig.cx, undo);
+    assert!(!strip_of(&rig, master).muted);
+    for _ in 0..4 {
+        press(&mut rig.cx, undo);
+    }
+    assert_eq!(strip_of(&rig, master), Strip::default());
+    assert!(!rig.routing.can_undo());
+    let redo = if cfg!(target_os = "macos") {
+        "cmd-shift-z"
+    } else {
+        "ctrl-shift-z"
+    };
+    press(&mut rig.cx, redo);
+    assert!((db(strip_of(&rig, master).gain) - 1.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_held_key_and_a_drag_are_one_undo_step_each() {
+    let mut rig = open(default_document());
+    let input = NodeRef::Input(rig.routing.document().inputs[0].id);
+    let index = index_of(&rig, input);
+    focus_fader(&mut rig, index);
+
+    // Down, held for five repeats: six decibels down, one step.
+    key_down(&mut rig.cx, "down", false);
+    for _ in 0..5 {
+        key_down(&mut rig.cx, "down", true);
+    }
+    rig.cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("down").expect("a keystroke"),
+    });
+    rig.cx.run_until_parked();
+    assert!((db(strip_of(&rig, input).gain) + 6.0).abs() < 1e-3);
+    rig.routing.undo().expect("one step");
+    assert_eq!(strip_of(&rig, input), Strip::default());
+    assert!(!rig.routing.can_undo(), "the held key was one step");
+    rig.panel.update(&mut rig.cx, MixerPanel::reload);
+    frames(&mut rig.cx, 2);
+
+    // A drag from the 0 dB mark to the top: one step, at the top.
+    let travel = rig.cx.debug_bounds("mixer-fader-0").expect("the fader");
+    let top = f32::from(travel.origin.y);
+    let height = f32::from(travel.size.height);
+    let at = |position: f32| {
+        Point::new(
+            travel.center().x,
+            px(top + 6.0 + (1.0 - position) * (height - 12.0)),
+        )
+    };
+    let unity = fader::position(1.0);
+    rig.cx
+        .simulate_mouse_down(at(unity), MouseButton::Left, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert_eq!(strip_of(&rig, input).gain.to_bits(), 1.0_f32.to_bits());
+    for step in 1..=10_u8 {
+        let position = unity + (1.0 - unity) * f32::from(step) / 10.0;
+        rig.cx
+            .simulate_mouse_move(at(position), MouseButton::Left, Modifiers::none());
+        rig.cx.run_until_parked();
+    }
+    rig.cx
+        .simulate_mouse_up(at(1.0), MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    assert!((db(strip_of(&rig, input).gain) - fader::TOP_DB).abs() < 1e-3);
+    assert_eq!(
+        focused(&mut rig, index),
+        Some("fader"),
+        "a press takes the focus"
+    );
+    rig.routing.undo().expect("one step");
+    assert_eq!(strip_of(&rig, input), Strip::default());
+    assert!(!rig.routing.can_undo(), "the drag was one step");
+
+    // A double click puts the fader back to 0 dB.
+    rig.routing
+        .set_strip(
+            input,
+            Strip {
+                gain: 0.5,
+                ..Strip::default()
+            },
+            None,
+        )
+        .expect("an edit");
+    rig.panel.update(&mut rig.cx, MixerPanel::reload);
+    frames(&mut rig.cx, 2);
+    let low = fader::position(0.5);
+    double_click(&mut rig.cx, at(low));
+    frames(&mut rig.cx, 2);
+    assert_eq!(strip_of(&rig, input).gain.to_bits(), 1.0_f32.to_bits());
+}
+
+#[test]
+fn a_fake_meter_source_drives_the_peak_hold_and_the_clipping_latch() {
+    let mut rig = open(default_document());
+    let master = NodeRef::Bus(rig.routing.document().master().expect("a master").id);
+    let index = index_of(&rig, master);
+    let shown = |rig: &Rig| {
+        rig.panel
+            .read_with(&rig.cx, |panel, _| panel.strips[index].shown)
+    };
+
+    rig.meters
+        .set(vec![reading(MeterTarget::Master, -6.0, -12.0, 0)]);
+    ticks(&mut rig.cx, 1);
+    let first = shown(&rig);
+    assert_eq!(first.channels, 2);
+    assert_eq!(first.level, [216, 192]);
+    assert_eq!(first.hold, [216, 192]);
+
+    // Quiet for one second: the bars fall, the hold marks stay.
+    rig.meters
+        .set(vec![reading(MeterTarget::Master, -50.0, -50.0, 0)]);
+    ticks(&mut rig.cx, 30);
+    let quiet = shown(&rig);
+    assert_eq!(quiet.hold, [216, 192]);
+    assert_eq!(quiet.level, [120, 96]);
+    // After the hold time the marks come down to the bars.
+    ticks(&mut rig.cx, 120);
+    let settled = shown(&rig);
+    assert_eq!(settled.level, [40, 40]);
+    assert_eq!(settled.hold, settled.level);
+
+    // A clipped block lights the indicator, which stays lit.
+    rig.meters
+        .set(vec![reading(MeterTarget::Master, 0.0, -3.0, 7)]);
+    ticks(&mut rig.cx, 1);
+    rig.meters
+        .set(vec![reading(MeterTarget::Master, -40.0, -40.0, 0)]);
+    ticks(&mut rig.cx, 90);
+    assert!(shown(&rig).clipped, "the clipping indicator latches");
+    // Other strips saw nothing.
+    let others_clipped = rig.panel.read_with(&rig.cx, |panel, _| {
+        panel
+            .strips
+            .iter()
+            .enumerate()
+            .any(|(at, row)| at != index && (row.shown.clipped || row.shown.level[0] > 0))
+    });
+    assert!(!others_clipped);
+    // A click puts it out.
+    let clip = rig
+        .cx
+        .debug_bounds("mixer-clip-1")
+        .expect("the master's clipping indicator");
+    rig.cx.simulate_click(clip.center(), Modifiers::none());
+    frames(&mut rig.cx, 1);
+    assert!(!shown(&rig).clipped);
+    // So does Enter on it, from the keyboard.
+    rig.meters
+        .set(vec![reading(MeterTarget::Master, 0.0, 0.0, 2)]);
+    ticks(&mut rig.cx, 1);
+    assert!(shown(&rig).clipped);
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.clip.clone());
+        window.focus(&focus, cx);
+    });
+    rig.meters.set(Vec::new());
+    press(&mut rig.cx, "enter");
+    frames(&mut rig.cx, 1);
+    assert!(!shown(&rig).clipped);
+}
+
+#[test]
+fn the_meters_stop_when_the_mixer_folds_and_run_again_when_it_opens() {
+    let mut rig = open(default_document());
+    let metering = |rig: &Rig| rig.panel.read_with(&rig.cx, |panel, _| panel.is_metering());
+    assert!(metering(&rig));
+    rig.view.update(&mut rig.cx, ProductionView::toggle_mixer);
+    frames(&mut rig.cx, 2);
+    assert!(!metering(&rig), "a folded mixer reads no meters");
+    // Readings now change nothing that is drawn.
+    rig.meters
+        .set(vec![reading(MeterTarget::Master, -6.0, -6.0, 0)]);
+    ticks(&mut rig.cx, 5);
+    let level = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.strips[1].shown.level[0]);
+    assert_eq!(level, 0);
+    rig.view.update(&mut rig.cx, ProductionView::toggle_mixer);
+    frames(&mut rig.cx, 2);
+    assert!(metering(&rig));
+    ticks(&mut rig.cx, 1);
+    let level = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.strips[1].shown.level[0]);
+    assert_eq!(level, 216);
+}
+
+#[test]
+fn solo_changes_what_the_monitoring_bus_hears_and_never_the_recording_mix() {
+    let mut rig = open(with_monitor());
+    let document = rig.routing.document();
+    let input = NodeRef::Input(document.inputs[0].id);
+    let monitor = document
+        .buses
+        .iter()
+        .find(|bus| bus.kind == BusKind::Monitor)
+        .expect("a monitor")
+        .id;
+    let before = rig.routing.plan();
+
+    // Solo Desktop Audio from the keyboard.
+    let index = index_of(&rig, input);
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.solo.clone());
+        window.focus(&focus, cx);
+    });
+    press(&mut rig.cx, "space");
+    frames(&mut rig.cx, 1);
+    assert!(strip_of(&rig, input).solo);
+    let after = rig.routing.plan();
+
+    let graph = |plan: &openrecord_application::ports::audio_engine::MixPlan| {
+        plan.graph.clone().expect("a graph")
+    };
+    let (before, after) = (graph(&before), graph(&after));
+    // Every node keeps its fader and mute.
+    assert_eq!(before.nodes, after.nodes);
+    // What feeds the tracks, the Master and every bus but the monitor is
+    // the same.
+    let monitor_key = NodeKey::Bus(monitor);
+    let others = |graph: &openrecord_application::ports::audio_engine::GraphPlan| {
+        graph
+            .connections
+            .iter()
+            .filter(|connection| connection.to != monitor_key)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(others(&before), others(&after));
+    // The monitor hears Desktop Audio alone instead of its two inputs.
+    let into_monitor = |graph: &openrecord_application::ports::audio_engine::GraphPlan| {
+        let mut from: Vec<NodeKey> = graph
+            .connections
+            .iter()
+            .filter(|connection| connection.to == monitor_key)
+            .map(|connection| connection.from)
+            .collect();
+        from.sort();
+        from
+    };
+    assert_eq!(into_monitor(&before).len(), 2);
+    assert_eq!(
+        into_monitor(&after),
+        [NodeKey::Input(SourceKey(document.inputs[0].id.get()))]
+    );
+}
+
+#[test]
+fn without_a_routing_the_mixer_says_why_and_reads_no_meters() {
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        audio: AudioServices::unavailable("The audio routing could not be loaded."),
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 10);
+    let panel = view.read_with(&cx, |view, _| view.mixer.clone());
+    let (strips, metering, reason) = panel.read_with(&cx, |panel, _| {
+        (
+            panel.strips.len(),
+            panel.is_metering(),
+            panel.unavailable.clone(),
+        )
+    });
+    assert_eq!(strips, 0);
+    assert!(!metering);
+    assert_eq!(reason.as_ref(), "The audio routing could not be loaded.");
+    assert!(cx.debug_bounds("mixer-fader-0").is_none());
+}

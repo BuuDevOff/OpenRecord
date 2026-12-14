@@ -1,0 +1,421 @@
+//! The mixer's strips as their own view (TASK.md 6.5, ADR-0074).
+//!
+//! [`MixerPanel`] reads the routing from [`AudioRoutingService`], shows
+//! one strip per input, bus and track, and sends every change back
+//! through the service, which stores it, gives it to the engine and keeps
+//! it for undo. Service calls may write the disk, so they run on the
+//! background executor; the panel shows a change at once and sends one
+//! edit per strip at a time, the latest value winning. The edits of one
+//! fader drag or one held key make one undo step ([`EditGesture`]).
+//!
+//! While Production shows it open, the panel reads the engine's meters
+//! every [`METER_PERIOD`] on the UI thread, into a buffer it keeps, and
+//! redraws only when a meter's drawn height, hold mark or clipping
+//! indicator changed. Production starts and stops the loop
+//! ([`MixerPanel::set_metering`]): it runs only while the tab is seen and
+//! the mixer is open.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui::{Context, SharedString, Task, Window};
+use openrecord_application::ports::audio_engine::{AudioMeterSource, MeterReading};
+use openrecord_application::services::audio_routing::{
+    AudioRoutingError, AudioRoutingService, EditGesture,
+};
+use openrecord_domain::audio_routing::{NodeRef, RoutingDocument, Strip};
+
+use super::fader;
+use super::rows::{self, StripRow};
+use crate::services::UiServices;
+
+/// Time between two meter reads: 30 per second.
+pub const METER_PERIOD: Duration = Duration::from_micros(33_333);
+
+/// [`METER_PERIOD`] in seconds, as the meters advance by it.
+const METER_SECONDS: f32 = 1.0 / 30.0;
+
+/// The mixer's strips.
+pub struct MixerPanel {
+    routing: Option<Arc<AudioRoutingService>>,
+    meters: Arc<dyn AudioMeterSource>,
+    /// Shown instead of strips when there is no routing.
+    pub(super) unavailable: SharedString,
+    pub(super) strips: Vec<StripRow>,
+    /// The meter readings of the last tick, kept so that reading does not
+    /// allocate.
+    readings: Vec<MeterReading>,
+    /// Whether the routing was read once.
+    pub(super) loaded: bool,
+    /// Bumped by each read of the routing; an older answer is dropped.
+    reads: u64,
+    /// The last edit, undo or redo that failed, until the next one.
+    pub(super) error: Option<SharedString>,
+    /// The meter loop; dropping it stops the loop.
+    metering: Option<Task<()>>,
+    /// Gestures numbered so far.
+    gestures: u64,
+    /// An undo or a redo is with the service.
+    history_busy: bool,
+}
+
+impl std::fmt::Debug for MixerPanel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MixerPanel")
+            .field("strips", &self.strips.len())
+            .field("loaded", &self.loaded)
+            .field("metering", &self.metering.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl MixerPanel {
+    /// A panel over the routing and meters of the [`UiServices`] global;
+    /// it reads the routing at once.
+    pub fn new(cx: &mut Context<'_, Self>) -> Self {
+        let audio = cx.global::<UiServices>().audio.clone();
+        let mut panel = Self {
+            routing: audio.routing,
+            meters: audio.meters,
+            unavailable: audio.unavailable.into(),
+            strips: Vec::new(),
+            readings: Vec::new(),
+            loaded: false,
+            reads: 0,
+            error: None,
+            metering: None,
+            gestures: 0,
+            history_busy: false,
+        };
+        panel.reload(cx);
+        panel
+    }
+
+    /// Whether there is a routing to show.
+    pub(super) fn available(&self) -> bool {
+        self.routing.is_some()
+    }
+
+    /// Whether the meter loop runs.
+    #[cfg(test)]
+    pub(super) fn is_metering(&self) -> bool {
+        self.metering.is_some()
+    }
+
+    /// Read the routing again, on the background executor.
+    pub fn reload(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(routing) = self.routing.clone() else {
+            return;
+        };
+        self.reads += 1;
+        let read = self.reads;
+        cx.spawn(async move |this, cx| {
+            let document = cx
+                .background_executor()
+                .spawn(async move { routing.draft() })
+                .await;
+            this.update(cx, |panel, cx| panel.apply_document(read, &document, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn apply_document(
+        &mut self,
+        read: u64,
+        document: &RoutingDocument,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if read != self.reads {
+            return;
+        }
+        self.loaded = true;
+        let previous = std::mem::take(&mut self.strips);
+        self.strips = rows::rebuild(document, previous, cx);
+        cx.notify();
+    }
+
+    /// Run the meter loop (`on`) or stop it. It runs only with a routing
+    /// to show.
+    pub fn set_metering(&mut self, on: bool, cx: &mut Context<'_, Self>) {
+        let on = on && self.routing.is_some();
+        if on == self.metering.is_some() {
+            return;
+        }
+        if !on {
+            self.metering = None;
+            return;
+        }
+        self.metering = Some(cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(METER_PERIOD).await;
+            if this.update(cx, MixerPanel::meter_tick).is_err() {
+                break;
+            }
+        }));
+    }
+
+    /// One tick of the meter loop: read every meter, advance each strip's
+    /// and redraw if what is drawn changed. Allocates nothing once the
+    /// buffer has grown to the number of meters.
+    pub(super) fn meter_tick(&mut self, cx: &mut Context<'_, Self>) {
+        self.meters.read(&mut self.readings);
+        let mut changed = false;
+        for row in &mut self.strips {
+            let reading = self
+                .readings
+                .iter()
+                .find(|reading| reading.target == row.target);
+            row.meter.advance(reading, METER_SECONDS);
+            let shown = row.meter.view();
+            if shown != row.shown {
+                row.shown = shown;
+                changed = true;
+            }
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    /// A new gesture's number.
+    pub(super) fn next_gesture(&mut self) -> EditGesture {
+        self.gestures += 1;
+        EditGesture(self.gestures)
+    }
+
+    /// The strip of `node`, if it is still shown.
+    fn index_of(&self, node: NodeRef) -> Option<usize> {
+        self.strips.iter().position(|row| row.node == node)
+    }
+
+    /// Show `strip` on strip `index` at once and send it to the routing,
+    /// under `gesture`.
+    pub(super) fn change_strip(
+        &mut self,
+        index: usize,
+        strip: Strip,
+        gesture: Option<EditGesture>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(row) = self.strips.get_mut(index) else {
+            return;
+        };
+        if row.strip == strip {
+            return;
+        }
+        row.show(strip);
+        row.edits.pending = Some((strip, gesture));
+        self.error = None;
+        if !row.edits.in_flight {
+            self.send_edit(index, cx);
+        }
+        cx.notify();
+    }
+
+    /// Send the waiting edit of strip `index`.
+    fn send_edit(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(routing) = self.routing.clone() else {
+            return;
+        };
+        let Some(row) = self.strips.get_mut(index) else {
+            return;
+        };
+        let Some((strip, gesture)) = row.edits.pending.take() else {
+            row.edits.in_flight = false;
+            return;
+        };
+        row.edits.in_flight = true;
+        let node = row.node;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    routing
+                        .set_strip(node, strip, gesture)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            this.update(cx, |panel, cx| panel.edit_done(node, result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn edit_done(&mut self, node: NodeRef, result: Result<(), String>, cx: &mut Context<'_, Self>) {
+        let index = self.index_of(node);
+        if let Err(error) = result {
+            self.error = Some(format!("The mixer change was not applied: {error}").into());
+            if let Some(row) = index.and_then(|index| self.strips.get_mut(index)) {
+                row.edits = rows::EditQueue::default();
+            }
+            // Show what the routing holds.
+            self.reload(cx);
+            cx.notify();
+            return;
+        }
+        if let Some(index) = index {
+            self.send_edit(index, cx);
+        }
+    }
+
+    /// Whether any strip has an edit on its way.
+    fn editing(&self) -> bool {
+        self.strips.iter().any(|row| row.edits.busy())
+    }
+
+    /// Undo (`redo` false) or redo the last change of the routing. Ignored
+    /// while a change is on its way: it would be undone out of order.
+    pub(super) fn history(&mut self, redo: bool, cx: &mut Context<'_, Self>) {
+        let Some(routing) = self.routing.clone() else {
+            return;
+        };
+        if self.history_busy || self.editing() {
+            return;
+        }
+        self.history_busy = true;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let result = if redo { routing.redo() } else { routing.undo() };
+                    match result {
+                        // Nothing to undo is no failure worth a line.
+                        Ok(_)
+                        | Err(
+                            AudioRoutingError::NothingToUndo | AudioRoutingError::NothingToRedo,
+                        ) => Ok(()),
+                        Err(error) => Err(error.to_string()),
+                    }
+                })
+                .await;
+            this.update(cx, |panel, cx| {
+                panel.history_busy = false;
+                panel.error = result
+                    .err()
+                    .map(|error| format!("The mixer could not undo or redo: {error}").into());
+                panel.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// A key pressed on the fader of strip `index`: returns whether the
+    /// fader took it. `held` is a key repeat, which continues the
+    /// gesture of the press before it.
+    pub(super) fn fader_key(
+        &mut self,
+        index: usize,
+        key: &str,
+        held: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some((shown, last)) = self.strips.get(index).map(|row| (row.strip, row.gesture)) else {
+            return false;
+        };
+        let Some(gain) = fader::step_for_key(shown.gain, key) else {
+            return false;
+        };
+        let gesture = match last {
+            Some(gesture) if held => gesture,
+            _ => self.next_gesture(),
+        };
+        if let Some(row) = self.strips.get_mut(index) {
+            row.gesture = Some(gesture);
+        }
+        self.change_strip(index, Strip { gain, ..shown }, Some(gesture), cx);
+        true
+    }
+
+    /// Set the fader of strip `index` from the pointer at `position` of
+    /// its travel (0 at the bottom), as part of the drag that started with
+    /// the press (`start`).
+    pub(super) fn drag_fader(
+        &mut self,
+        index: usize,
+        position: f32,
+        start: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let gesture = match self.strips.get(index).and_then(|row| row.gesture) {
+            Some(gesture) if !start => gesture,
+            _ => self.next_gesture(),
+        };
+        let Some(row) = self.strips.get_mut(index) else {
+            return;
+        };
+        row.gesture = Some(gesture);
+        let strip = Strip {
+            gain: fader::gain_at(position),
+            ..row.strip
+        };
+        self.change_strip(index, strip, Some(gesture), cx);
+    }
+
+    /// Put the fader of strip `index` back to 0 dB, as its own step.
+    pub(super) fn reset_fader(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(row) = self.strips.get_mut(index) else {
+            return;
+        };
+        row.gesture = None;
+        let strip = Strip {
+            gain: 1.0,
+            ..row.strip
+        };
+        self.change_strip(index, strip, None, cx);
+    }
+
+    /// Mute or unmute strip `index`.
+    pub(super) fn toggle_mute(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(row) = self.strips.get(index) else {
+            return;
+        };
+        let strip = Strip {
+            muted: !row.strip.muted,
+            ..row.strip
+        };
+        self.change_strip(index, strip, None, cx);
+    }
+
+    /// Solo strip `index` on the monitoring buses, or stop.
+    pub(super) fn toggle_solo(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(row) = self.strips.get(index) else {
+            return;
+        };
+        let strip = Strip {
+            solo: !row.strip.solo,
+            ..row.strip
+        };
+        self.change_strip(index, strip, None, cx);
+    }
+
+    /// Put out the clipping indicator of strip `index`.
+    pub(super) fn clear_clip(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(row) = self.strips.get_mut(index) else {
+            return;
+        };
+        row.meter.clear_clip();
+        let shown = row.meter.view();
+        if shown != row.shown {
+            row.shown = shown;
+            cx.notify();
+        }
+    }
+
+    /// Focus the fader of strip `index` once the event being handled is
+    /// done: a press on a fader takes the focus, so that its keys work
+    /// next.
+    pub(super) fn focus_fader_later(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(row) = self.strips.get(index) {
+            let focus = row.focus.fader.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+    }
+}

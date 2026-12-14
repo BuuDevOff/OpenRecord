@@ -1,0 +1,560 @@
+//! How the mixer's strips are drawn (TASK.md 6.5, ADR-0074).
+//!
+//! Each strip is a column of glass: its name, the stereo meter with its
+//! hold marks beside the fader, the fader's readout, and the mute, solo
+//! and clipping buttons. Every control is a Tab stop with the shared
+//! focus ring. Drawing formats nothing and builds the same elements
+//! whatever the meters read: the texts come from the strip
+//! ([`super::rows::StripTexts`]) and the element ids are numbered.
+
+use gpui::{
+    actions, canvas, div, prelude::*, relative, ClickEvent, Context, Div, DragMoveEvent,
+    FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, Render, Role,
+    SharedString, Stateful, Toggled, Window,
+};
+
+use super::fader;
+use super::meter::{MeterView, CHANNELS};
+use super::panel::MixerPanel;
+use super::rows::StripRow;
+use crate::components::{empty_state, focus_ring, ghost_button};
+use crate::probe;
+use crate::theme::{Appearance, Palette};
+use crate::tokens::{control, font_size, line_height, px, radius, spacing};
+
+actions!(
+    mixer,
+    [
+        /// Undo the last change of the audio routing.
+        Undo,
+        /// Redo the last undone change of the audio routing.
+        Redo,
+    ]
+);
+
+/// Key context of the mixer's strips.
+pub const KEY_CONTEXT: &str = "Mixer";
+
+/// Width of a strip: its meter, fader and controls side by side.
+const STRIP_WIDTH: f32 = 108.0;
+/// Width of the column of a strip's readout and buttons: two buttons and
+/// a gap.
+const COLUMN: f32 = 52.0;
+/// Width of one meter bar.
+const BAR: f32 = 5.0;
+/// Thickness of the fader's slot.
+const SLOT: f32 = 4.0;
+/// Height of the fader's thumb.
+const THUMB: f32 = 12.0;
+/// Width of the fader's travel.
+const TRAVEL: f32 = 26.0;
+/// Steps of the meter from which it is drawn in the warning colour:
+/// -12 dBFS.
+const WARN_STEPS: u16 = 192;
+/// Steps of the meter drawn in the clipping colour: full scale.
+const CLIP_STEPS: u16 = super::meter::STEPS;
+
+/// The mixer's key bindings: undo and redo, as in the scenes rail.
+pub fn bind_keys(cx: &mut gpui::App) {
+    use super::super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
+    let context = Some(KEY_CONTEXT);
+    let mut bindings = Vec::with_capacity(UNDO_KEYS.len() + REDO_KEYS.len());
+    bindings.extend(
+        UNDO_KEYS
+            .iter()
+            .map(|keys| KeyBinding::new(keys, Undo, context)),
+    );
+    bindings.extend(
+        REDO_KEYS
+            .iter()
+            .map(|keys| KeyBinding::new(keys, Redo, context)),
+    );
+    cx.bind_keys(bindings);
+}
+
+/// What a fader drag carries: the strip it started on.
+#[derive(Debug, Clone, Copy)]
+struct FaderDrag(usize);
+
+/// What a fader drag shows under the pointer: nothing, the thumb moves.
+struct NoPreview;
+
+impl Render for NoPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
+        gpui::Empty
+    }
+}
+
+/// Where on the travel `y` falls, from 0 at the bottom to 1 at the top,
+/// for a travel from `top` that is `height` high: the thumb's centre
+/// stops half a thumb from each end.
+fn travel_position(y: f32, top: f32, height: f32) -> f32 {
+    let span = height - THUMB;
+    if span <= 0.0 {
+        return 0.0;
+    }
+    (1.0 - (y - top - THUMB / 2.0) / span).clamp(0.0, 1.0)
+}
+
+/// The colour of a meter bar `steps` high.
+fn bar_color(steps: u16, palette: &Palette) -> Hsla {
+    if steps >= CLIP_STEPS {
+        palette.shared.meter_clip
+    } else if steps >= WARN_STEPS {
+        palette.shared.meter_warn
+    } else {
+        palette.shared.meter_ok
+    }
+}
+
+/// One bar of a meter, with its hold mark.
+fn bar(level: u16, hold: u16, palette: &Palette) -> Div {
+    div()
+        .relative()
+        .w(px(BAR))
+        .h_full()
+        .rounded(px(1.0))
+        .bg(palette.well)
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(relative(MeterView::fraction(level)))
+                .bg(bar_color(level, palette)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(relative(MeterView::fraction(hold)))
+                .h(px(1.0))
+                .bg(if hold == 0 {
+                    palette.well
+                } else {
+                    palette.text_muted
+                }),
+        )
+}
+
+/// The stereo meter: one bar per channel drawn, always two elements so
+/// that the tree has the same shape whatever is measured.
+fn meter(shown: &MeterView, palette: &Palette) -> Div {
+    let mut meter = div().flex().flex_none().gap(px(2.0)).h_full();
+    for index in 0..CHANNELS {
+        let drawn = usize::from(shown.channels.max(1));
+        // A mono meter draws its one channel on both bars.
+        let channel = if index < drawn { index } else { 0 };
+        meter = meter.child(bar(shown.level[channel], shown.hold[channel], palette));
+    }
+    meter
+}
+
+/// `element` as a Tab stop: it tracks `focus` and draws the focus ring
+/// while the keyboard moved the focus to it.
+fn reachable(
+    element: Stateful<Div>,
+    focus: &gpui::FocusHandle,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+) -> Stateful<Div> {
+    let element = element.relative().track_focus(focus);
+    if keyboard && focus.is_focused(window) {
+        element.child(focus_ring(radius::SM, 1.0, palette))
+    } else {
+        element
+    }
+}
+
+/// A press on a strip button keeps the focus where it is, as the
+/// transport bar's buttons do; the keyboard reaches it with Tab.
+fn keep_focus(element: Stateful<Div>) -> Stateful<Div> {
+    element.on_mouse_down(MouseButton::Left, |_, window, cx| {
+        window.prevent_default();
+        cx.stop_propagation();
+    })
+}
+
+/// The slot, the 0 dB mark and the thumb of a fader at `position`.
+fn fader_parts(position: f32, unity: f32, palette: &Palette) -> [Div; 3] {
+    let inset = || {
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(THUMB / 2.0))
+            .bottom(px(THUMB / 2.0))
+    };
+    let slot = inset().child(
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px((TRAVEL - SLOT) / 2.0))
+            .w(px(SLOT))
+            .rounded_full()
+            .bg(palette.well)
+            .border_1()
+            .border_color(palette.control_border),
+    );
+    let mark = inset().child(
+        div()
+            .absolute()
+            .left(px(4.0))
+            .right(px(4.0))
+            .bottom(relative(unity))
+            .h(px(1.0))
+            .bg(palette.text_faint),
+    );
+    let thumb = inset().child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(relative(position))
+            .mb(px(-THUMB / 2.0))
+            .h(px(THUMB))
+            .rounded(px(3.0))
+            .bg(palette.raised_hover)
+            .border_1()
+            .border_color(palette.shared.accent_edge)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(3.0))
+                    .right(px(3.0))
+                    .top(px(THUMB / 2.0 - 1.5))
+                    .h(px(1.0))
+                    .bg(palette.shared.accent),
+            ),
+    );
+    [slot, mark, thumb]
+}
+
+/// The fader of strip `index`: its slot, the 0 dB mark and the thumb.
+fn fader(
+    index: usize,
+    row: &StripRow,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Stateful<Div> {
+    let position = fader::position(row.strip.gain);
+    let unity = fader::position(1.0);
+    let travel = row.travel.clone();
+    let measure = canvas(
+        move |laid_out, _, _| travel.set(Some(laid_out)),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full();
+    let pressed = row.travel.clone();
+    let element = div()
+        .id(("mixer-fader", index))
+        .debug_selector(move || format!("mixer-fader-{index}"))
+        .flex_none()
+        .w(px(TRAVEL))
+        .h_full()
+        .rounded(px(radius::SM))
+        .cursor_pointer()
+        .role(Role::Slider)
+        .aria_label(row.texts.fader.clone())
+        .aria_value(row.texts.gain.clone())
+        .aria_numeric_value(f64::from(
+            fader::gain_to_db(row.strip.gain).unwrap_or(f32::NEG_INFINITY),
+        ))
+        .aria_min_numeric_value(f64::from(fader::FLOOR_DB))
+        .aria_max_numeric_value(f64::from(fader::TOP_DB))
+        .child(measure)
+        .children(fader_parts(position, unity, palette))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |panel, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if let Some(bounds) = pressed.get() {
+                    let at = travel_position(
+                        f32::from(event.position.y),
+                        f32::from(bounds.origin.y),
+                        f32::from(bounds.size.height),
+                    );
+                    panel.drag_fader(index, at, true, cx);
+                }
+                panel.focus_fader_later(index, window, cx);
+            }),
+        )
+        .on_drag(FaderDrag(index), |_, _, _, cx| cx.new(|_| NoPreview))
+        .on_drag_move(
+            cx.listener(move |panel, event: &DragMoveEvent<FaderDrag>, _, cx| {
+                if event.drag(cx).0 != index {
+                    return;
+                }
+                let at = travel_position(
+                    f32::from(event.event.position.y),
+                    f32::from(event.bounds.origin.y),
+                    f32::from(event.bounds.size.height),
+                );
+                panel.drag_fader(index, at, false, cx);
+            }),
+        )
+        .on_click(cx.listener(move |panel, event: &ClickEvent, _, cx| {
+            if event.click_count() >= 2 {
+                panel.reset_fader(index, cx);
+            }
+        }))
+        .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, _, cx| {
+            let modifiers = event.keystroke.modifiers;
+            if modifiers.control || modifiers.alt || modifiers.platform {
+                return;
+            }
+            if panel.fader_key(index, &event.keystroke.key, event.is_held, cx) {
+                cx.stop_propagation();
+            }
+        }));
+    reachable(element, &row.focus.fader, keyboard, palette, window)
+}
+
+/// A small square button of a strip: the smallest hit target.
+fn small_button(id: (&'static str, usize), selected: bool, palette: &Palette) -> Stateful<Div> {
+    ghost_button(id, selected, false, palette)
+        .w(px(control::SM))
+        .h(px(control::SM))
+        .px(px(0.0))
+        .text_size(px(font_size::CAPTION))
+        .line_height(px(line_height::CAPTION))
+}
+
+/// The readout and the mute, solo and clipping buttons of strip `index`,
+/// in a column beside its fader.
+fn controls(
+    index: usize,
+    row: &StripRow,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let toggled = |on: bool| {
+        if on {
+            Toggled::True
+        } else {
+            Toggled::False
+        }
+    };
+    let mute = small_button(("mixer-mute", index), row.strip.muted, palette)
+        .debug_selector(move || format!("mixer-mute-{index}"))
+        .role(Role::Button)
+        .aria_label(row.texts.mute.clone())
+        .aria_toggled(toggled(row.strip.muted))
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.toggle_mute(index, cx);
+        }))
+        .child("M");
+    let solo = small_button(("mixer-solo", index), row.strip.solo, palette)
+        .debug_selector(move || format!("mixer-solo-{index}"))
+        .role(Role::Button)
+        .aria_label(row.texts.solo.clone())
+        .aria_toggled(toggled(row.strip.solo))
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.toggle_solo(index, cx);
+        }))
+        .child("S");
+    let clipped = row.shown.clipped;
+    let clip = small_button(("mixer-clip", index), false, palette)
+        .debug_selector(move || format!("mixer-clip-{index}"))
+        .role(Role::Button)
+        .aria_label(row.texts.clip.clone())
+        .aria_toggled(toggled(clipped))
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.clear_clip(index, cx);
+        }))
+        .child(
+            div()
+                .size(px(8.0))
+                .rounded_full()
+                .bg(if clipped {
+                    palette.shared.meter_clip
+                } else {
+                    palette.well
+                })
+                .border_1()
+                .border_color(palette.control_border),
+        );
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .w(px(COLUMN))
+        .gap(px(2.0))
+        .child(
+            div()
+                .flex_none()
+                .text_center()
+                .text_size(px(font_size::CAPTION))
+                .line_height(px(line_height::CAPTION))
+                .text_color(palette.text_muted)
+                .child(row.texts.gain.clone()),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(COLUMN - 2.0 * control::SM))
+                .child(reachable(
+                    keep_focus(mute),
+                    &row.focus.mute,
+                    keyboard,
+                    palette,
+                    window,
+                ))
+                .child(reachable(
+                    keep_focus(solo),
+                    &row.focus.solo,
+                    keyboard,
+                    palette,
+                    window,
+                )),
+        )
+        .child(reachable(keep_focus(clip), &row.focus.clip, keyboard, palette, window).w_full())
+}
+
+/// Strip `index`: its name over its meter, its fader and its controls.
+fn strip(
+    index: usize,
+    row: &StripRow,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let swatch = row.color.unwrap_or(palette.shared.accent);
+    div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(2.0))
+        .w(px(STRIP_WIDTH))
+        .h_full()
+        .min_h(px(0.0))
+        .p(px(spacing::XS))
+        .rounded(px(radius::MD))
+        .bg(palette.raised)
+        .border_1()
+        .border_color(palette.border)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(spacing::XS))
+                .child(div().flex_none().size(px(6.0)).rounded_full().bg(swatch))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .truncate()
+                        .text_size(px(font_size::CAPTION))
+                        .line_height(px(line_height::CAPTION))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(palette.text)
+                        .child(row.name.clone()),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .gap(px(spacing::XS))
+                .child(meter(&row.shown, palette))
+                .child(fader(index, row, keyboard, palette, window, cx))
+                .child(controls(index, row, keyboard, palette, window, cx)),
+        )
+}
+
+impl Render for MixerPanel {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        let _probe = probe::enter(probe::View::MixerPanel);
+        let palette = cx.global::<Appearance>().settings.palette();
+        let keyboard = window.last_input_was_keyboard();
+        let root = div()
+            .key_context(KEY_CONTEXT)
+            .on_action(cx.listener(|panel, _: &Undo, _, cx| panel.history(false, cx)))
+            .on_action(cx.listener(|panel, _: &Redo, _, cx| panel.history(true, cx)))
+            .size_full()
+            .min_h(px(0.0))
+            .flex()
+            .flex_col()
+            .gap(px(spacing::XS));
+        if !self.available() {
+            return root.child(empty_state(
+                "No audio mixer",
+                self.unavailable.clone(),
+                &palette,
+            ));
+        }
+        if self.loaded && self.strips.is_empty() {
+            return root.child(empty_state(
+                "No audio sources",
+                "The audio routing has no inputs, buses or tracks.",
+                &palette,
+            ));
+        }
+        let error: Option<SharedString> = self.error.clone();
+        let strips = self
+            .strips
+            .iter()
+            .enumerate()
+            .map(|(index, row)| strip(index, row, keyboard, &palette, window, cx));
+        root.children(error.map(|error| {
+            div()
+                .id("mixer-error")
+                .flex_none()
+                .truncate()
+                .text_size(px(font_size::CAPTION))
+                .text_color(palette.error_text)
+                .role(Role::Alert)
+                .child(error)
+        }))
+        .child(
+            div()
+                .id("mixer-strips")
+                .flex()
+                .flex_1()
+                .min_h(px(0.0))
+                .gap(px(spacing::S))
+                .overflow_x_scroll()
+                .children(strips),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_travel_runs_from_the_bottom_to_the_top_inside_half_a_thumb() {
+        // A 112 px travel at y = 100: the thumb's centre runs from 106 to
+        // 206.
+        assert!((travel_position(206.0, 100.0, 112.0) - 0.0).abs() < 1e-6);
+        assert!((travel_position(106.0, 100.0, 112.0) - 1.0).abs() < 1e-6);
+        assert!((travel_position(156.0, 100.0, 112.0) - 0.5).abs() < 1e-6);
+        assert!((travel_position(400.0, 100.0, 112.0)).abs() < 1e-6);
+        assert!((travel_position(0.0, 100.0, 112.0) - 1.0).abs() < 1e-6);
+        assert!((travel_position(150.0, 100.0, 8.0)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_bar_warns_from_twelve_below_full_scale_and_clips_at_it() {
+        let palette = crate::theme::ThemeSettings::default().palette();
+        assert_eq!(bar_color(0, &palette), palette.shared.meter_ok);
+        assert_eq!(bar_color(WARN_STEPS - 1, &palette), palette.shared.meter_ok);
+        assert_eq!(bar_color(WARN_STEPS, &palette), palette.shared.meter_warn);
+        assert_eq!(bar_color(CLIP_STEPS, &palette), palette.shared.meter_clip);
+    }
+}
