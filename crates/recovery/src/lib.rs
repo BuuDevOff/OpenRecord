@@ -15,6 +15,15 @@
 //! - Validation of a repaired copy against its recording, and a discard of
 //!   the recording that only a passing validation made by the same
 //!   [`FileRecovery`] allows.
+//! - Salvage past damage (ADR-0073): the whole fragments after a damaged
+//!   or missing one are kept, renumbered in the copy, and the validation
+//!   checks the copy against the bytes the recording gives for it.
+//! - Per-fragment CRC-32 checksums in journal version 2 (ADR-0073), read
+//!   back from the recording by [`JournalWriter`] and checked by the scan,
+//!   the repair and the validation. Version 1 journals still read.
+//! - Progress of repairs and validations, cancellable from inside a
+//!   report (ADR-0073), and scans of subfolders down to a depth limit
+//!   that never follow links or junctions.
 //!
 //! The desktop app scans its recordings folder with one [`FileRecovery`]
 //! at startup and shows the report, with a confirmation before any
@@ -22,8 +31,6 @@
 //!
 //! Planned capabilities:
 //!
-//! - Salvage past a damaged middle fragment, progress reporting for repair
-//!   and validation, and per-fragment content checksums (`TASK.md` 8.6e).
 //! - Configurable 15-second encoded packet buffer with an explicit memory
 //!   cap.
 //! - Disk-space monitoring and preallocated emergency reserve.
