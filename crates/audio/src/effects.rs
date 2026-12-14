@@ -35,7 +35,9 @@
 //! - [`eq::ParametricEq`]: RBJ biquads (low and high pass, low and high
 //!   shelf, peaking);
 //! - [`compressor::Compressor`]: peak or RMS detector, threshold, ratio,
-//!   soft knee, attack, release, makeup gain.
+//!   soft knee, attack, release, makeup gain;
+//! - [`limiter::Limiter`]: lookahead limiter whose sample peaks never
+//!   exceed the ceiling.
 
 // Signal values move between `f32` samples and `f64` internal state, and
 // sample counts between `usize` and `f64`: the casts are intended.
@@ -48,6 +50,7 @@
 pub mod biquad;
 pub mod compressor;
 pub mod eq;
+pub mod limiter;
 pub mod smooth;
 
 /// Time over which a continuous parameter reaches a new value.
