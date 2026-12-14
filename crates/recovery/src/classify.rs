@@ -396,8 +396,9 @@ fn cross_check(walk: &Walk, recovered: &Content, state: &JournalState, scan: &mu
         return;
     };
     if confirmed.bytes < recovered.bytes {
+        // Time left out after damage is not held, so not unconfirmed.
         scan.problems.push(RecoveryProblem::NotConfirmed {
-            duration: recovered.duration.saturating_sub(confirmed.duration),
+            duration: recovered.held().saturating_sub(confirmed.duration),
         });
     }
     scan.confirmed = Some(confirmed);

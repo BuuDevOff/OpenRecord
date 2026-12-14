@@ -243,7 +243,8 @@ would fix one way of consuming it.
   fragments it touches, at the price of a timeline jump in the copy.
 - Recordings not stopped cleanly are read whole at scan time when their
   journal has checksums: a scan of a long crashed recording reads all of
-  it. A clean recording is not.
+  it. A clean recording is not. A recording that ends in blank space or
+  a cut fragment is also searched to its end for a fragment to keep.
 - The journal grows by one checksum entry per fragment, 60 to 80 bytes
   depending on the offsets; a recording of one hour in fragments of
   100 ms adds 2 to 3 MB, below the 64 MiB cap of the reader.

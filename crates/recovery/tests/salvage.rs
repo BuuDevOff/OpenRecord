@@ -316,3 +316,33 @@ fn a_copy_changed_after_the_repair_fails_validation_and_cannot_lead_to_a_discard
     assert!(!dir.join("clip.mp4").exists());
     assert!(fs::read(&output.output).unwrap() == good);
 }
+
+#[test]
+fn time_left_out_is_not_counted_as_unconfirmed() {
+    // The journal confirms fragments 1 to 3; fragment 6 is damaged, and
+    // fragments 7 to 15 are kept after it.
+    let dir = fresh_dir("salvage_unconfirmed");
+    let recording = clip("clip.mp4");
+    let mut media = recording.media.clone();
+    flip_sample_size(&recording, &mut media, 6);
+    fs::write(dir.join("clip.mp4"), &media).unwrap();
+    // The header, the init segment's checkpoint, then fragments 1 to 3.
+    fs::write(
+        dir.join("clip.mp4.orjournal"),
+        &recording.journal[..recording.record_ends[4]],
+    )
+    .unwrap();
+    let found = scan(&recovery(), &dir);
+    let clip = session(&found, "clip.mp4");
+    assert_eq!(clip.confirmed.as_ref().unwrap().fragments, 3);
+    let recovered = clip.recoverable.as_ref().unwrap();
+    assert_eq!(recovered.held(), Duration::from_millis(1_400));
+    // 1.4 s held, 0.3 s of it confirmed.
+    assert!(
+        clip.problems.contains(&RecoveryProblem::NotConfirmed {
+            duration: Duration::from_millis(1_100)
+        }),
+        "{:?}",
+        clip.problems
+    );
+}
