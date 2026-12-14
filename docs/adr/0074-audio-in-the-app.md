@@ -102,8 +102,10 @@ converter), and the sound side from the engine:
 
 When the engine is still starting, the launcher waits for it up to 5 s
 (Record runs on the background executor, so the window does not
-freeze). The video frame count of a stopped recording counts video
-packets only, not the audio packets the muxer also wrote.
+freeze). A name already taken is reported before that wait, so the
+recorder moves to its next name at once. The video frame count of a
+stopped recording counts video packets only, not the audio packets the
+muxer also wrote.
 
 ### Failure modes
 
@@ -114,11 +116,11 @@ status line shows one sentence in place of the file name, saying why:
 | Reason | Sentence |
 | --- | --- |
 | No device backend on this platform | Recording without sound: no audio on this system. |
-| The engine failed to start or refused the plan | Recording without sound: audio did not start. |
+| The engine failed to start | Recording without sound: audio did not start. |
 | The engine was still starting after 5 s | Recording without sound: audio is still starting. |
 | The engine was stopped (exit) | Recording without sound: audio has stopped. |
 | No AAC encoder on this system | Recording without sound: no AAC encoder here. |
-| The routing did not give a valid plan | Recording without sound: the routing is not valid. |
+| The routing did not give a valid plan, or the engine refused it | Recording without sound: the routing is not valid. |
 | The tracks failed to open or encode at start | Recording without sound: the tracks failed. |
 
 Each sentence fits the 58 characters of the status line. The reason is
@@ -222,7 +224,10 @@ step.
   decodable, starting at 0 and cut to the picture to the sample, with
   only loopback streams opened and all stopped at exit; without an
   engine, and when the tracks fail, the recording has the picture and
-  says why.
+  says why; a recording still running at exit keeps every track to
+  the picture's last frame; with an engine still starting, a taken
+  name is refused at once and a free one records the picture after
+  5 s and says why.
 - `crates/recovery/tests/multitrack.rs`: recordings with 6 and 32 audio
   tracks scan whole; one cut at 1199 offsets keeps every track of each
   complete fragment; a cut one is repaired to a byte-exact copy that
