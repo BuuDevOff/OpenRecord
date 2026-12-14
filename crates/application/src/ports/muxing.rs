@@ -155,7 +155,8 @@ pub trait SyncWrite: Write + Send {
 
     /// Whether [`SyncWrite::rewrite_behind`] works on this sink. Files and
     /// memory buffers can; pipes and network streams cannot. `false` by
-    /// default.
+    /// default. A file opened for appending says it can, but its
+    /// [`SyncWrite::rewrite_behind`] fails: the platform cannot tell.
     fn can_rewrite(&self) -> bool {
         false
     }
@@ -201,7 +202,18 @@ fn rewrite_seekable<T: Write + Seek>(
         )
     })?;
     target.seek(SeekFrom::Start(at))?;
-    let written = target.write_all(bytes);
+    let written = target.write_all(bytes).and_then(|()| {
+        // A file opened for appending writes at its end whatever the
+        // position: the bytes were added, not rewritten.
+        if target.stream_position()? == at + bytes.len() as u64 {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the bytes went to the end: is the file opened for appending?",
+            ))
+        }
+    });
     // Back to the end also when the write failed, so the sink is where
     // its writer expects it.
     target.seek(SeekFrom::Start(end))?;
@@ -408,6 +420,28 @@ mod tests {
         assert!(!pipe.can_rewrite());
         let error = pipe.rewrite_behind(0, b"").unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn files_opened_for_appending_refuse_to_rewrite() {
+        let path = std::env::temp_dir().join(format!(
+            "openrecord-rewrite-append-{}-{:?}.bin",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut file = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(b"0123456789").unwrap();
+        // The write lands at the end in append mode: an error, not a
+        // silent append.
+        let error = file.rewrite_behind(8, b"ab").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]
