@@ -331,9 +331,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - A release build of the Windows program opens no console window.
-- `preferences.json` moves to format version 4: version 3 adds
-  `check_for_updates` and version 4 the pointer light's `pointer_sheen`.
-  Older files are read with the check on and the pointer light off. The
+- `preferences.json` moves to format version 6: version 3 adds
+  `check_for_updates`, version 4 the pointer light's `pointer_sheen`,
+  version 5 the recordings folder and version 6 the virtual camera's
+  name. Older files are read with the check on, the pointer light off,
+  the default folder and the default camera name. The
   Privacy page names the one connection Open Record opens on its own,
   the update check (ADR-0036).
 - The program preview draws on the GPU on Windows (ADR-0030, proposed):
