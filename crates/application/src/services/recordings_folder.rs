@@ -290,6 +290,14 @@ mod tests {
             Ok(())
         }
 
+        fn checks_for_updates(&self) -> Result<bool, ApplicationError> {
+            Ok(true)
+        }
+
+        fn save_checks_for_updates(&self, _: bool) -> Result<(), ApplicationError> {
+            Ok(())
+        }
+
         fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
             Err(ApplicationError::Adapter("unreadable".into()))
         }
