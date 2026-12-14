@@ -1,0 +1,231 @@
+# ADR-0074: Audio in the app
+
+- **Status:** proposed
+- **Date:** 2026-12-14
+- **Authors:** BuuDevOff
+- **Related:** `TASK.md` 6.1k (recording with sound from the app) and
+  6.1r (Smart Recovery of every audio track). Code in
+  `apps/desktop/src/sound.rs` (the engine's lifetime, the reasons for
+  no sound), `apps/desktop/src/recording/launch.rs` (the launcher that
+  records the picture and the routed tracks),
+  `apps/desktop/src/recording/windows.rs` (the Windows picture),
+  `apps/desktop/src/main.rs` (start and exit order),
+  `crates/application/src/ports/recorder.rs` (`RecorderStatus::Recording`
+  `note`, `LaunchedRecording::note`) and `crates/recovery/src/walk.rs`
+  (audio durations from the edit list). Tests in `apps/desktop/src/sound.rs`,
+  `apps/desktop/src/recording/sound_tests.rs`,
+  `crates/recovery/tests/multitrack.rs` and `crates/recovery/src/walk/tests.rs`.
+  Builds on [ADR-0019](0019-real-time-audio-engine-and-threading.md)
+  (the engine and its threads),
+  [ADR-0021](0021-audio-routing-model-and-graph-engine.md) (the routing
+  document and its plan),
+  [ADR-0022](0022-multitrack-audio-encoding-and-output.md) (AAC tracks
+  next to the video, priming and edit lists),
+  [ADR-0025](0025-startup-recovery-scanner-and-repair.md) (Smart
+  Recovery) and
+  [ADR-0053](0053-h264-and-hevc-next-to-audio-in-fragmented-mp4.md)
+  (H.264 and HEVC next to audio in fragmented MP4).
+- **Supersedes / superseded by:** none
+
+## Context
+
+The audio engine, the routing document, the AAC encoder and the
+multitrack writer all existed and were tested on their own, and
+`Recording::start_with_audio` already joined them in the pipeline
+tests. The program itself did not use any of it: Record wrote the
+picture only, and the routing panel edited a document no engine ran.
+
+Bringing audio into the program raises questions none of those
+decisions answer:
+
+- when the engine starts and stops, on which thread, and what Record
+  does while it is still starting;
+- which devices are opened when the user has never touched the
+  routing, given that opening a microphone without being asked is a
+  privacy problem, and system audio is what a recording of the screen
+  is expected to hold;
+- what happens when there is no engine, no AAC encoder, or the tracks
+  fail to open: whether the recording starts at all, and how the user
+  learns that it has no sound;
+- the order in which the recording and the engine stop at exit, since
+  the recording reads from the engine;
+- whether Smart Recovery keeps the audio tracks of a recording with
+  sound, which so far it had only been tested on with video.
+
+## Decision
+
+### The engine's lifetime
+
+The composition root (`main`) starts the engine once, at start-up,
+after the routing service opened `audio-routing.json`, and stops it
+once, at exit. It is never restarted while the program runs.
+
+- Starting opens devices and can block for a while, so it runs on a
+  thread of its own (`openrecord-audio-start`), never on the UI thread.
+  The program does not wait for it: the window opens at once.
+- The engine and every recording share one `MediaClock` instance. The
+  system clock's epoch is per instance, so two instances would put the
+  audio and the picture on different time lines.
+- Windows uses the WASAPI backend with MMCSS threads and the default
+  engine configuration (30 ms latency). Other platforms have no device
+  backend yet: the program runs with no sound, for the reason
+  "no audio on this system".
+- The engine runs the routing the routing service applied: the saved
+  document when it loaded and validated, otherwise the default
+  document. Once attached, the routing service keeps the engine in step
+  with every later edit (ADR-0021). If the engine refuses the plan, it
+  is shut down and recordings have no sound.
+
+### Default sources
+
+The default routing records six stereo tracks. Its only source is
+Desktop Audio: WASAPI loopback of the default render endpoint, through
+Master to Track 1. It has no microphone. A microphone, or another
+endpoint, is opened only when the user's own routing adds it. A capture
+endpoint is never opened by the default document, by the tests, or by
+anything else the program does on its own.
+
+### What a recording holds
+
+Record asks the launcher for a recording. The launcher builds the
+picture side as before (display capture, NVENC or rav1e, the GPU or CPU
+converter), and the sound side from the engine:
+
+- the tracks the routing records (`routes.recording`, 1 to 32 tracks),
+  in their order and with their names, read from the engine's taps;
+- AAC-LC encoded by Media Foundation, the only AAC encoder registered
+  today (`windows.mf.aac`);
+- written next to the video in the fragmented MP4 by the multitrack
+  writer (ADR-0022, ADR-0053): video track first, then one track per
+  recorded track, every track starting at media time 0 with the
+  picture and cut to the picture's first and last frame to the sample.
+
+When the engine is still starting, the launcher waits for it up to 5 s
+(Record runs on the background executor, so the window does not
+freeze). The video frame count of a stopped recording counts video
+packets only, not the audio packets the muxer also wrote.
+
+### Failure modes
+
+A recording never fails to start because of sound. When the sound side
+cannot be built, the recording starts with the picture only, and the
+status line shows one sentence in place of the file name, saying why:
+
+| Reason | Sentence |
+| --- | --- |
+| No device backend on this platform | Recording without sound: no audio on this system. |
+| The engine failed to start or refused the plan | Recording without sound: audio did not start. |
+| The engine was still starting after 5 s | Recording without sound: audio is still starting. |
+| The engine was stopped (exit) | Recording without sound: audio has stopped. |
+| No AAC encoder on this system | Recording without sound: no AAC encoder here. |
+| The routing did not give a valid plan | Recording without sound: the routing is not valid. |
+| The tracks failed to open or encode at start | Recording without sound: the tracks failed. |
+
+Each sentence fits the 58 characters of the status line. The reason is
+also logged with a stable name. When the recording with tracks fails to
+start, the half-made file and its journal are removed and the recording
+is started again with the picture only, once.
+
+The note travels through the application port: `LaunchedRecording`
+has a `note()` (none by default) and `RecorderStatus::Recording` a
+`note`, which the record control shows instead of "Recording to …".
+
+### Exit order
+
+After the window closed, `main` stops, in this order: the recording
+still running (it reads from the engine's taps, so it must end while
+the engine still runs), then the engine and with it every device
+stream, then the scene store is flushed. Stopping the engine is
+idempotent; a second stop does nothing.
+
+### Smart Recovery of every audio track
+
+The recovery scanner already walked every track of a fragmented MP4
+(ADR-0025). Recordings with sound showed one defect: an AAC track
+stores its encoder priming in its media and hides it with an edit
+list, and the writer counts the track's duration from the edit, while
+the walker counted it from media time 0. A finished recording with
+sound was therefore reported as differing from its journal, by the
+priming. The walker now counts an audio track's duration from the
+media time of its first edit. An empty edit, a negative time, a
+missing or unreadable edit list count from 0 as before; video tracks
+are unchanged.
+
+## Options considered
+
+### Starting the engine on the UI thread
+
+Simple, and the engine would be running before the first Record.
+Rejected: opening devices blocks on the audio service for a time the
+program does not control, and the window would not appear meanwhile.
+
+### Starting the engine on the first Record
+
+Only pays for audio when recording. Rejected: meters and the routing
+panel need the engine before any recording, and the first recording
+would start late or without sound.
+
+### A microphone in the default routing
+
+Most recording programs record the default microphone. Rejected for
+the default: opening a microphone without the user asking is a privacy
+problem, and on some systems it shows a recording indicator the user
+did not expect. The routing panel adds one in a click.
+
+### Refusing to record without sound
+
+The user would never get a silent recording by surprise. Rejected: a
+recording of the picture is more useful than none, and the status line
+says at once that it has no sound and why.
+
+### Keeping the note in `setup()`
+
+The recorder's setup description could carry the reason. Rejected: it
+is computed before a recording exists, while the reason depends on what
+happened when this recording started (the engine may have finished
+starting, or the tracks may have failed).
+
+### Fixing the duration in the writer instead
+
+The writer could count audio durations from media time 0. Rejected:
+the duration from the edit is what a player presents and what the
+journal has recorded since ADR-0022; the walker was the one out of
+step.
+
+## Consequences
+
+- Every recording on Windows has the picture and the routed tracks by
+  default, with Desktop Audio on Track 1.
+- A recording can have no sound, but the user is told why, and the log
+  says the same with a stable name.
+- The engine runs for the whole session; its streams and threads are
+  stopped at exit after the recording.
+- Smart Recovery reports a recording with sound like one without: the
+  same statuses, the same durations as the journal, every track kept up
+  to the last complete fragment.
+- The program does not yet show audio meters in the status line, does
+  not restart an engine that stopped, and does not follow a change of
+  the default render endpoint while running; these are separate tasks.
+- Non-Windows builds have no sound until a device backend exists there.
+
+## Verification
+
+- `apps/desktop/src/sound.rs`: the default routing opens loopback of
+  the default render endpoint only and stops at exit; a saved routing
+  is what the engine runs and recordings record; an engine that cannot
+  start leaves recordings without sound; every reason fits the status
+  line.
+- `apps/desktop/src/recording/sound_tests.rs` (fake capture, fake
+  audio devices, the real Media Foundation AAC encoder and decoder): a
+  3 s recording through the recorder service, the launcher and the exit
+  sequence of `main` holds the picture and the six routed tracks, each
+  decodable, starting at 0 and cut to the picture to the sample, with
+  only loopback streams opened and all stopped at exit; without an
+  engine, and when the tracks fail, the recording has the picture and
+  says why.
+- `crates/recovery/tests/multitrack.rs`: recordings with 6 and 32 audio
+  tracks scan whole; one cut at 1199 offsets keeps every track of each
+  complete fragment; a cut one is repaired to a byte-exact copy that
+  validates.
+- Not verified here: the real WASAPI devices and the real program
+  window (no live test is run), and builds for other platforms.
