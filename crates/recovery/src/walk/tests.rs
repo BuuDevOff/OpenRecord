@@ -1401,9 +1401,9 @@ fn fragments_of_several_tracks_after_a_damaged_one_are_kept() {
     assert_eq!(copy.len() as u64, recovered.bytes);
     let copied = walked(&copy);
     assert_eq!(copied.stop, Stop::EndOfFile);
-    let held = copied.content(copied.last());
-    assert_eq!((held.fragments, held.samples), (3, 24));
-    assert_eq!(held.tracks, recovered.tracks);
+    let in_copy = copied.content(copied.last());
+    assert_eq!((in_copy.fragments, in_copy.samples), (3, 24));
+    assert_eq!(in_copy.tracks, recovered.tracks);
 }
 
 #[test]
