@@ -556,6 +556,51 @@ mod tests {
         );
     }
 
+    /// The software path's stream settings are the ones Go Live opens
+    /// rav1e with when no NVIDIA GPU is found: it must take them, encode
+    /// with them, and give the stream its `av1C` record.
+    #[test]
+    fn rav1e_takes_and_encodes_with_the_stream_settings() {
+        use openrecord_application::ports::encoding::VideoEncoder;
+        use openrecord_encoding::Rav1eVideoEncoder;
+        use openrecord_media_core::VideoFrame;
+
+        let (backend, config) = VideoPath::SoftwareAv1.encoder(ProgramRate::Stream {
+            max_kbps: Some(800),
+        });
+        assert_eq!(backend.as_str(), RAV1E_BACKEND_ID);
+        let mut encoder =
+            Rav1eVideoEncoder::new(config.clone()).expect("rav1e takes the stream's settings");
+        assert!(encoder
+            .codec_config()
+            .is_some_and(|record| !record.is_empty()));
+        let (width, height) = VideoPath::SoftwareAv1.size();
+        let (w, h) = (width as usize, height as usize);
+        let mut packets = Vec::new();
+        for index in 0..3_i64 {
+            let shift = usize::try_from(index).unwrap() * 5;
+            let mut data: Vec<u8> = (0..w * h)
+                .map(|at| u8::try_from((at % w + at / w + shift) % 200 + 16).unwrap())
+                .collect();
+            data.resize(w * h * 3 / 2, 128);
+            let frame = VideoFrame::Cpu {
+                format: PixelFormat::I420,
+                width,
+                height,
+                stride: width,
+                data: Arc::from(data.into_boxed_slice()),
+                color_space: config.color_space,
+                pts: FRAME_RATE.pts(index),
+            };
+            encoder.feed(&frame).expect("a frame is encoded");
+            encoder.drain(&mut packets).expect("packets are drained");
+        }
+        encoder.flush(&mut packets).expect("the encoder flushes");
+        assert_eq!(packets.len(), 3, "one packet per frame");
+        assert!(packets[0].is_keyframe, "the stream starts on a keyframe");
+        assert!(packets.iter().all(|packet| !packet.data.is_empty()));
+    }
+
     #[test]
     fn setup_sentences_name_the_encoder_and_fit_the_status_line() {
         assert!(VideoPath::NvencH264.setup().contains("H.264 (NVENC)"));
