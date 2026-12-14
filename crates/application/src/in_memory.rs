@@ -1,7 +1,7 @@
 //! In-memory stand-ins for the destination, credential, preferences,
 //! audio routing, resource, virtual camera and its setup, program
-//! preview, recorder, recovery report, recordings folder and scene
-//! collection ports.
+//! preview, recorder, Go Live, recovery report, recordings folder and
+//! scene collection ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
@@ -21,6 +21,7 @@ use openrecord_media_core::VideoFrame;
 use crate::errors::ApplicationError;
 use crate::ports::audio_routing::AudioRoutingRepository;
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
+use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_recordings_folder, AppearancePreferences, PreferencesStore,
 };
@@ -427,6 +428,38 @@ impl Recorder for UnavailableRecorder {
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
         Err(RecorderError::NotRecording)
+    }
+}
+
+/// A Go Live control that this build does not have.
+#[derive(Debug, Clone)]
+pub struct UnavailableLive {
+    reason: String,
+}
+
+impl UnavailableLive {
+    /// A control reporting `reason` as why nothing can be streamed.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl GoLive for UnavailableLive {
+    fn status(&self) -> LiveStatus {
+        LiveStatus::Unavailable {
+            reason: self.reason.clone(),
+        }
+    }
+
+    fn start(&self) -> Result<usize, LiveError> {
+        Err(LiveError::Unavailable(self.reason.clone()))
+    }
+
+    fn stop(&self) -> Result<(), LiveError> {
+        Err(LiveError::NotLive)
     }
 }
 
