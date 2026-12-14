@@ -27,7 +27,9 @@ mod tests;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, App, Context, FocusHandle, Render, Subscription, Task, Window};
+use gpui::{
+    div, prelude::*, App, Context, FocusHandle, KeyDownEvent, Render, Subscription, Task, Window,
+};
 use openrecord_application::ports::startup_recovery::{
     ConfirmedRemoval, RecordingKey, StartupRecovery,
 };
@@ -280,6 +282,25 @@ impl Render for RecoveryView {
         let root = root
             .gap(px(spacing::S))
             .pb(px(spacing::S))
+            // Tab and Shift+Tab move through the window's tab stops from
+            // here too: the notice sits above the tab, outside the views
+            // that handle them.
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key != "tab"
+                    || modifiers.control
+                    || modifiers.alt
+                    || modifiers.platform
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                if modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            })
             .child(self.notice_strip(&notice, &ring, cx));
         if self.ui.open && notice.review {
             root.child(self.report(&ring, cx))
