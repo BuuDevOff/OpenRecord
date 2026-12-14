@@ -45,6 +45,9 @@
 //!   and mix;
 //! - [`denoise::Denoise`]: spectral noise suppression over a tracked
 //!   noise floor.
+//!
+//! [`chain::EffectChain`] runs effects in order with a bypass and a
+//! wet/dry mix per slot, and reports the latency of the whole chain.
 
 // Signal values move between `f32` samples and `f64` internal state, and
 // sample counts between `usize` and `f64`: the casts are intended.
@@ -55,6 +58,7 @@
 )]
 
 pub mod biquad;
+pub mod chain;
 pub mod compressor;
 pub mod delay;
 pub mod denoise;
