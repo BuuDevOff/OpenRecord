@@ -88,19 +88,34 @@ pub struct TrackContent {
     pub duration: Duration,
 }
 
-/// What a recording holds up to a fragment boundary.
+/// What a recording holds up to a fragment boundary, or what a copy of
+/// it holds when damaged fragments in the middle are left out
+/// (ADR-0073).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Content {
     /// Bytes from the start of the file: the header and the fragments.
+    /// With fragments left out, the bytes of the copy that holds the rest.
     pub bytes: u64,
     /// Complete fragments.
     pub fragments: u64,
     /// Samples of all tracks together.
     pub samples: u64,
-    /// Duration of the longest track.
+    /// Duration of the longest track: where its timeline ends, gaps
+    /// included.
     pub duration: Duration,
+    /// The part of `duration` left out: the time the timeline jumps over
+    /// where damaged fragments were left out. Zero when nothing is.
+    pub left_out: Duration,
     /// Each track, in the order the file declares them.
     pub tracks: Vec<TrackContent>,
+}
+
+impl Content {
+    /// The media time it holds: its duration without what is left out.
+    #[must_use]
+    pub fn held(&self) -> Duration {
+        self.duration.saturating_sub(self.left_out)
+    }
 }
 
 /// What the journal next to a recording says, if anything.
@@ -301,7 +316,7 @@ pub enum LostBasis {
 /// reached the file at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LostTail {
-    /// Bytes after the recoverable prefix.
+    /// Bytes after the last fragment that can be kept.
     pub bytes_after_prefix: u64,
     /// At least this much media time is lost, when something tells.
     pub at_least: Option<Duration>,
@@ -317,6 +332,24 @@ pub enum RecoveryProblem {
     Truncated {
         /// Bytes after the last complete fragment.
         bytes: u64,
+    },
+    /// Damaged or missing fragments in the middle of the file are left
+    /// out; the complete fragments after them are kept (ADR-0073).
+    LeftOut {
+        /// The first fragment left out, counted from 1 as the recording
+        /// numbered them.
+        fragment: u64,
+        /// How many fragments are left out, by their numbers.
+        fragments: u64,
+        /// What was found where fragment `fragment` should start.
+        found: StopReason,
+        /// Bytes left out.
+        bytes: u64,
+        /// How far the timeline jumps over them.
+        duration: Duration,
+        /// Whether the picture after them starts on a keyframe, when the
+        /// file says.
+        resumes_on_keyframe: Option<bool>,
     },
     /// A fragment is damaged; it and everything after it are not used.
     Damaged {
@@ -434,6 +467,20 @@ impl fmt::Display for RecoveryProblem {
                  cannot be used.",
                 plain_bytes(*bytes)
             ),
+            Self::LeftOut {
+                fragment,
+                fragments,
+                found,
+                bytes,
+                duration,
+                resumes_on_keyframe,
+            } => left_out(
+                f,
+                (*fragment, *fragments, *found),
+                *bytes,
+                *duration,
+                *resumes_on_keyframe,
+            ),
             Self::TimelineGap {
                 track_id,
                 fragment,
@@ -484,6 +531,72 @@ impl fmt::Display for RecoveryProblem {
             ),
             Self::MediaUnreadable { kind } => write!(f, "The file could not be read ({kind})."),
         }
+    }
+}
+
+/// The sentences of [`RecoveryProblem::LeftOut`].
+fn left_out(
+    f: &mut fmt::Formatter<'_>,
+    which: (u64, u64, StopReason),
+    bytes: u64,
+    duration: Duration,
+    resumes_on_keyframe: Option<bool>,
+) -> fmt::Result {
+    let (_, fragments, _) = which;
+    left_out_which(f, which)?;
+    let one = fragments == 1;
+    write!(
+        f,
+        " {} {} out ({}), and the complete fragments after {} are kept",
+        if one { "It is" } else { "They are" },
+        if one { "left" } else { "all left" },
+        plain_bytes(bytes),
+        if one { "it" } else { "them" },
+    )?;
+    if duration.is_zero() {
+        f.write_str(".")?;
+    } else {
+        write!(
+            f,
+            "; the recording jumps {} there.",
+            plain_duration(duration)
+        )?;
+    }
+    if resumes_on_keyframe == Some(false) {
+        f.write_str(
+            " The picture after the jump does not start on a keyframe and may show damage \
+             until the next one.",
+        )?;
+    }
+    Ok(())
+}
+
+/// The first sentence of [`RecoveryProblem::LeftOut`]: which fragments,
+/// and what was found instead.
+fn left_out_which(
+    f: &mut fmt::Formatter<'_>,
+    (fragment, fragments, found): (u64, u64, StopReason),
+) -> fmt::Result {
+    if fragments == 1 {
+        write!(f, "Fragment {fragment}")?;
+    } else {
+        write!(f, "Fragments {fragment} to {}", fragment + fragments - 1)?;
+    }
+    let one = fragments == 1;
+    match found {
+        StopReason::Damaged { defect, .. } => {
+            write!(f, " {} damaged ({defect}).", if one { "is" } else { "are" })
+        }
+        StopReason::Unwritten => write!(
+            f,
+            " {} blank: never written to the disk.",
+            if one { "is" } else { "are" }
+        ),
+        StopReason::Cut | StopReason::EndOfFile => write!(
+            f,
+            " {} damaged: a box size runs past the end of the file.",
+            if one { "is" } else { "are" }
+        ),
     }
 }
 
@@ -543,7 +656,9 @@ pub struct SessionScan {
     pub recoverable: Option<Content>,
     /// The part of `recoverable` the journal confirms as synced to disk.
     pub confirmed: Option<Content>,
-    /// Why the check stopped where it did.
+    /// Why the check stopped where it did: after the last fragment it
+    /// kept. Damage it went past to keep fragments after it is in
+    /// `problems`, as [`RecoveryProblem::LeftOut`] (ADR-0073).
     pub stop: Option<StopReason>,
     /// What is known to be lost at the end.
     pub lost: Option<LostTail>,
@@ -1059,6 +1174,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fragments_left_out_read_plainly() {
+        let one = RecoveryProblem::LeftOut {
+            fragment: 6,
+            fragments: 1,
+            found: StopReason::Damaged {
+                fragment: 6,
+                defect: Defect::Checksum,
+            },
+            bytes: 2_000,
+            duration: Duration::from_millis(100),
+            resumes_on_keyframe: Some(false),
+        };
+        assert_eq!(
+            one.to_string(),
+            "Fragment 6 is damaged (its content does not match the checksum its journal \
+             recorded). It is left out (2.0 KB), and the complete fragments after it are kept; \
+             the recording jumps 0.1 s there. The picture after the jump does not start on a \
+             keyframe and may show damage until the next one."
+        );
+        let several = RecoveryProblem::LeftOut {
+            fragment: 1,
+            fragments: 3,
+            found: StopReason::Unwritten,
+            bytes: 999,
+            duration: Duration::ZERO,
+            resumes_on_keyframe: Some(true),
+        };
+        assert_eq!(
+            several.to_string(),
+            "Fragments 1 to 3 are blank: never written to the disk. They are all left out \
+             (999 bytes), and the complete fragments after them are kept."
+        );
+        let content = Content {
+            duration: Duration::from_millis(1_500),
+            left_out: Duration::from_millis(200),
+            ..Content::default()
+        };
+        assert_eq!(content.held(), Duration::from_millis(1_300));
+    }
+
+    #[test]
     fn byte_counts_read_plainly() {
         assert_eq!(plain_bytes(0), "0 bytes");
         assert_eq!(plain_bytes(1), "1 byte");
@@ -1209,6 +1365,7 @@ mod tests {
 
     fn content(fragments: u64, seconds: u64) -> Content {
         Content {
+            left_out: Duration::ZERO,
             bytes: 1_000 * fragments,
             fragments,
             samples: 30 * fragments,

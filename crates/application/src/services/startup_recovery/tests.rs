@@ -24,6 +24,7 @@ fn path(name: &str) -> PathBuf {
 /// `fragments` fragments of 2 s.
 fn content(fragments: u64) -> Content {
     Content {
+        left_out: Duration::ZERO,
         bytes: 1_000 + 100_000 * fragments,
         fragments,
         samples: 60 * fragments,
@@ -509,6 +510,42 @@ fn an_interrupted_recording_is_repaired_to_a_partial_copy() {
         })
     );
     assert!(!port.calls().iter().any(|call| call.starts_with("discard")));
+}
+
+#[test]
+fn fragments_left_out_in_the_middle_are_not_counted_as_kept() {
+    // Fragment 2 of 3 was damaged: the copy holds fragments 1 and 3, and
+    // its timeline jumps 2 s where fragment 2 was (ADR-0073).
+    let mut gap = session("gap.mp4", SessionStatus::Recoverable);
+    let full = content(3);
+    gap.recoverable = Some(Content {
+        bytes: full.bytes - 100_000,
+        fragments: 2,
+        samples: 120,
+        left_out: Duration::from_secs(2),
+        ..full.clone()
+    });
+    gap.confirmed = None;
+    gap.stop = Some(StopReason::EndOfFile);
+    gap.lost = None;
+    gap.fingerprints.media = Some(FileFingerprint {
+        len: full.bytes,
+        modified: None,
+    });
+    let (service, _) = service(Port::answering(scan_of(vec![gap])));
+    service.scan().unwrap();
+    service.repair(item(&service, "gap.mp4").key).unwrap();
+    let RecoveryStep::Repaired(copy) = item(&service, "gap.mp4").step else {
+        panic!("not repaired");
+    };
+    assert_eq!(copy.kept, Duration::from_secs(4));
+    assert_eq!(
+        copy.missing,
+        Some(MissingEnd {
+            at_least: Some(Duration::from_secs(2)),
+            bytes: 100_000,
+        })
+    );
 }
 
 #[test]

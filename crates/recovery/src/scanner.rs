@@ -363,6 +363,7 @@ fn read_media(
     };
     let options = WalkOptions {
         checksums,
+        salvage: true,
         ..WalkOptions::keep(Keep::At(keep))
     };
     match walk_with(&mut file, fingerprint.len, limits, options) {

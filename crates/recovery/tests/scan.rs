@@ -264,7 +264,7 @@ fn a_recording_cut_anywhere_keeps_every_complete_fragment() {
 }
 
 #[test]
-fn blank_space_and_a_flipped_sample_size_stop_the_walk() {
+fn blank_space_stops_the_walk_and_a_flipped_sample_size_leaves_out_its_fragment() {
     let dir = fresh_dir("blank_and_flipped");
     let recording = clip("blank.mp4", End::Finalized);
     let mut blank = recording.media.clone();
@@ -323,36 +323,51 @@ fn blank_space_and_a_flipped_sample_size_stop_the_walk() {
     );
     assert_eq!(lone.fingerprints.journal, None);
 
+    // Fragment 3 is left out and fragments 4 to 15 are kept (ADR-0073).
     let flipped = session(&found, "flipped.mp4");
-    let prefix = flipped_recording.checkpoints[2];
     assert_eq!(flipped.status, SessionStatus::Recoverable);
-    assert_content(flipped.recoverable.as_ref().unwrap(), &prefix);
-    let after = flipped_recording.media.len() as u64 - prefix.bytes_written;
+    let recovered = flipped.recoverable.as_ref().unwrap();
+    let fragment_three = flipped_recording.checkpoints[3].bytes_written
+        - flipped_recording.checkpoints[2].bytes_written;
     assert_eq!(
-        flipped.stop,
-        Some(StopReason::Damaged {
-            fragment: 3,
-            defect: Defect::DataLayout
-        })
+        (
+            recovered.bytes,
+            recovered.fragments,
+            recovered.samples,
+            recovered.duration,
+            recovered.left_out
+        ),
+        (
+            flipped_recording.media.len() as u64 - fragment_three,
+            14,
+            42,
+            last.duration,
+            Duration::from_millis(100)
+        )
     );
+    assert_eq!(flipped.stop, Some(StopReason::EndOfFile));
     // The final record says the whole file was synced: the disk lost or
     // changed data after the recording was finished.
     assert_eq!(
         flipped.problems,
         vec![
-            RecoveryProblem::Damaged {
+            RecoveryProblem::LeftOut {
                 fragment: 3,
-                defect: Defect::DataLayout,
-                bytes: after
+                fragments: 1,
+                found: StopReason::Damaged {
+                    fragment: 3,
+                    defect: Defect::DataLayout
+                },
+                bytes: fragment_three,
+                duration: Duration::from_millis(100),
+                resumes_on_keyframe: Some(false),
             },
             RecoveryProblem::JournalAheadOfFile
         ]
     );
     assert_eq!(flipped.confirmed, None);
-    assert_eq!(
-        flipped.lost.unwrap().at_least,
-        Some(between(last.duration, prefix.duration))
-    );
+    // Nothing is lost at the end.
+    assert_eq!(flipped.lost, None);
 }
 
 #[test]

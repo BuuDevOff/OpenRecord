@@ -462,18 +462,26 @@ fn repaired(
 
 /// What the checked copy `output` of `session` holds, and what it lacks.
 /// A copy is partial when it holds less than the recording: always for an
-/// interrupted (`Recoverable`) recording, whose cut end is never copied,
-/// and when it holds only part of the complete fragments.
+/// interrupted (`Recoverable`) recording, whose cut end or damaged
+/// fragments are never copied, and when it holds only part of the
+/// complete fragments. Damaged fragments left out in the middle are not
+/// counted as kept (ADR-0073).
 fn copy_of(session: &SessionScan, output: &RepairOutput, validation: &Validation) -> RepairedCopy {
     let held = validation.found.as_ref().unwrap_or(&output.content);
-    let kept = held.duration;
+    let left_out = validation
+        .expected
+        .as_ref()
+        .map_or(output.content.left_out, |expected| expected.left_out);
+    let kept = held.duration.saturating_sub(left_out);
     let partial = !validation.complete || session.status == SessionStatus::Recoverable;
     let missing = partial.then(|| {
         let recoverable = session
             .recoverable
             .as_ref()
-            .map_or(kept, |content| content.duration);
-        let unkept = recoverable.saturating_sub(kept);
+            .map_or(held.duration, |content| content.duration);
+        let unkept = recoverable
+            .saturating_sub(held.duration)
+            .saturating_add(left_out);
         let tail = session.lost.as_ref().and_then(|lost| lost.at_least);
         let at_least = if unkept.is_zero() {
             tail

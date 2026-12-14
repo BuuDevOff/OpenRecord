@@ -223,7 +223,7 @@ fn status(
         WalkOutcome::Walked(walk) => walk,
     };
     describe_walk(walk, len, scan);
-    let recovered = walk.content(walk.last());
+    let recovered = walk.recovered();
     let status = if recovered.fragments == 0 {
         Unrecoverable(Reason::NoCompleteFragment)
     } else if walk.stop != Stop::EndOfFile {
@@ -286,10 +286,23 @@ pub(crate) fn matches_file(finalized: &JournalCheckpoint, len: u64, recovered: &
         && committed.samples == recovered.samples
 }
 
-/// The stop reason and its problem, and the timeline notes.
+/// The stop reason and its problem, what was left out on the way, and the
+/// timeline notes.
 fn describe_walk(walk: &Walk, len: u64, scan: &mut SessionScan) {
-    let after = len.saturating_sub(walk.last().end);
-    let (stop, problem) = match &walk.stop {
+    let after = len.saturating_sub(walk.kept_end());
+    if let Some(salvage) = &walk.salvage {
+        for gap in &salvage.gaps {
+            scan.problems.push(RecoveryProblem::LeftOut {
+                fragment: gap.first_fragment,
+                fragments: gap.fragments,
+                found: gap.found.reason(),
+                bytes: gap.end - gap.start,
+                duration: gap.duration,
+                resumes_on_keyframe: gap.resumes_on_sync,
+            });
+        }
+    }
+    let (stop, problem) = match walk.final_stop() {
         Stop::EndOfFile => (StopReason::EndOfFile, None),
         Stop::Cut { .. } => (
             StopReason::Cut,
@@ -367,7 +380,8 @@ fn cross_check(walk: &Walk, recovered: &Content, state: &JournalState, scan: &mu
         return;
     };
     let committed = durable.committed;
-    if committed.bytes_written > recovered.bytes {
+    // Past the first damage the file is not what the journal saw synced.
+    if committed.bytes_written > walk.last().end {
         scan.problems.push(RecoveryProblem::JournalAheadOfFile);
         return;
     }
@@ -397,12 +411,12 @@ fn lost_tail(
     recovered: &Content,
     state: Option<&JournalState>,
 ) -> Option<LostTail> {
-    let bytes_after_prefix = if walk.stop == Stop::EndOfFile {
+    let bytes_after_prefix = if *walk.final_stop() == Stop::EndOfFile {
         0
     } else {
-        len.saturating_sub(recovered.bytes)
+        len.saturating_sub(walk.kept_end())
     };
-    let from_header = match &walk.stop {
+    let from_header = match walk.final_stop() {
         Stop::Cut {
             cut_fragment: Some(ticks),
         } => ticks

@@ -2,9 +2,11 @@
 //!
 //! A repaired copy is a byte-identical prefix of the recording: `ftyp` and
 //! `moov` as they are, then the complete fragments up to the chosen
-//! boundary. Nothing is rewritten and no `mfra` is added, so the copy stays
+//! boundary. When damaged fragments in the middle are left out, the whole
+//! fragments after them follow with their sequence numbers renumbered
+//! ([`crate::splice`], ADR-0073). No `mfra` is added, so the copy stays
 //! valid for any codec and any number of tracks, and its validation is an
-//! exact comparison.
+//! exact comparison with the bytes the recording gives.
 //!
 //! The recording and its journal are only ever opened for reading. The
 //! copy is published without replacing anything:
@@ -27,8 +29,9 @@
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::recovery::{
@@ -42,6 +45,7 @@ use crate::naming::{
 };
 use crate::scanner::{session_checksums, Limits};
 use crate::space::SpaceProbe;
+use crate::splice::{emit, EmitError, Plan};
 use crate::walk::{walk, walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
 
 /// Bytes copied or compared per read.
@@ -178,11 +182,11 @@ pub(crate) fn repair(
     //    copy.
     let media = &session.media;
     let mut original = File::open(media).map_err(|error| RecoveryError::io(media, &error))?;
-    if !holds(&mut original, target, &settings.limits.walk, &checksums)
+    let Some(plan) = plan(&mut original, target, &settings.limits.walk, &checksums)
         .map_err(|error| RecoveryError::io(media, &error))?
-    {
+    else {
         return Err(RecoveryError::ChangedSinceScan { name });
-    }
+    };
 
     // 2. Unfinished files of an earlier repair.
     let removed_leftovers = remove_leftovers(&directory, &media_name)?;
@@ -205,12 +209,12 @@ pub(crate) fn repair(
     // checks for cancellation before its first chunk.
     let mut cleanup = Cleanup::default();
     let (output, partial, mut copy) = reserve(&directory, &media_name, &mut cleanup)?;
-    copy_prefix(
+    copy_planned(
         &mut original,
         media,
-        &mut copy,
-        &partial,
-        target.bytes,
+        &plan,
+        &settings.limits.walk,
+        (&mut copy, &partial),
         cancel,
     )?;
     drop(original);
@@ -243,25 +247,25 @@ pub(crate) fn repair(
     })
 }
 
-/// Whether the file has a fragment boundary at `target.bytes` holding
-/// exactly `target`.
-fn holds(
+/// How to copy `target` from the file: `None` unless it still has a
+/// fragment boundary at `target.bytes` holding exactly `target`, or, past
+/// damage, still holds the fragments the scan kept after it.
+fn plan(
     file: &mut File,
     target: &Content,
     limits: &WalkLimits,
     checksums: &[FragmentChecksum],
-) -> io::Result<bool> {
+) -> io::Result<Option<Plan>> {
     let len = file.metadata()?.len();
     let keep = [target.bytes];
     let options = WalkOptions {
         checksums,
+        salvage: true,
         ..WalkOptions::keep(Keep::At(&keep))
     };
     Ok(match walk_with(file, len, limits, options)? {
-        WalkOutcome::Walked(found) => found
-            .boundary_at(target.bytes)
-            .is_some_and(|boundary| found.content(boundary) == *target),
-        WalkOutcome::Header(_) => false,
+        WalkOutcome::Walked(found) => Plan::for_target(&found, target),
+        WalkOutcome::Header(_) => None,
     })
 }
 
@@ -276,12 +280,18 @@ pub(crate) fn holds_exactly(
     if len != target.bytes {
         return Ok(false);
     }
+    // The copy holds no gap of its own: what the recording left out is
+    // not part of what the copy holds.
+    let expected = Content {
+        left_out: Duration::ZERO,
+        ..target.clone()
+    };
     Ok(match walk(file, len, limits, Keep::At(&[]))? {
         WalkOutcome::Walked(found) => {
             found.stop == Stop::EndOfFile
                 && !found.has_index
                 && found.last().end == len
-                && found.content(found.last()) == *target
+                && found.content(found.last()) == expected
         }
         WalkOutcome::Header(_) => false,
     })
@@ -371,39 +381,41 @@ fn reserve(
     })
 }
 
-/// Copy the first `len` bytes of `source` to `target`.
-fn copy_prefix(
+/// Write the bytes of the copy `plan` describes, read from `source`, to
+/// `target`.
+fn copy_planned(
     source: &mut File,
     source_path: &Path,
-    target: &mut File,
-    target_path: &Path,
-    len: u64,
+    plan: &Plan,
+    limits: &WalkLimits,
+    target: (&mut File, &Path),
     cancel: &CancellationToken,
 ) -> Result<(), RecoveryError> {
-    source
-        .seek(SeekFrom::Start(0))
-        .map_err(|error| RecoveryError::io(source_path, &error))?;
-    let mut buffer = vec![0_u8; CHUNK];
-    let mut left = len;
-    while left > 0 {
+    let (target, target_path) = target;
+    let mut write = |bytes: &[u8]| -> Result<bool, RecoveryError> {
         cancelled(cancel)?;
-        let chunk = usize::try_from(left).map_or(CHUNK, |left| left.min(CHUNK));
-        match source.read_exact(&mut buffer[..chunk]) {
-            Ok(()) => {}
-            // The recording is shorter than when it was checked.
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-                return Err(RecoveryError::ChangedSinceScan {
-                    name: display_name(source_path),
-                });
-            }
-            Err(error) => return Err(RecoveryError::io(source_path, &error)),
-        }
         target
-            .write_all(&buffer[..chunk])
+            .write_all(bytes)
             .map_err(|error| RecoveryError::io(target_path, &error))?;
-        left -= chunk as u64;
+        Ok(true)
+    };
+    match emit(source, plan, limits, &mut write) {
+        Ok(()) => Ok(()),
+        Err(EmitError::Sink(error)) => Err(error),
+        // The recording is shorter, or holds other fragments, than when
+        // it was checked.
+        Err(EmitError::Source(error))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData
+            ) =>
+        {
+            Err(RecoveryError::ChangedSinceScan {
+                name: display_name(source_path),
+            })
+        }
+        Err(EmitError::Source(error)) => Err(RecoveryError::io(source_path, &error)),
     }
-    Ok(())
 }
 
 #[cfg(test)]

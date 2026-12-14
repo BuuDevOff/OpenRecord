@@ -360,11 +360,12 @@ fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
     }
 }
 
-/// `1 min 05 s in 33 fragments, 12.3 MB`.
+/// `1 min 05 s in 33 fragments, 12.3 MB`: the media time held, without
+/// what damaged fragments left out.
 fn amount(content: &Content) -> String {
     format!(
         "{} in {} {}, {}",
-        plain_duration(content.duration),
+        plain_duration(content.held()),
         content.fragments,
         if content.fragments == 1 {
             "fragment"
@@ -434,6 +435,7 @@ mod tests {
 
     fn content(fragments: u64) -> Content {
         Content {
+            left_out: Duration::ZERO,
             bytes: 10_000 * fragments,
             fragments,
             samples: 30 * fragments,

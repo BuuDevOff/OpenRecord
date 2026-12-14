@@ -194,12 +194,28 @@ fn only_a_recording_that_no_longer_matches_its_final_record_is_read_whole() {
     let found = scan(&dir);
     let clip = &found.sessions[0];
     assert_eq!(clip.status, SessionStatus::Recoverable);
-    assert_eq!(
-        clip.stop,
-        Some(StopReason::Damaged {
-            fragment: 9,
-            defect: Defect::Checksum
-        })
+    // Fragment 9 is left out; the fragments after it are kept, up to the
+    // blank tail (ADR-0073).
+    let left_out = clip
+        .problems
+        .iter()
+        .find(|problem| matches!(problem, RecoveryProblem::LeftOut { .. }));
+    assert!(
+        matches!(
+            left_out,
+            Some(RecoveryProblem::LeftOut {
+                fragment: 9,
+                fragments: 1,
+                found: StopReason::Damaged {
+                    fragment: 9,
+                    defect: Defect::Checksum
+                },
+                ..
+            })
+        ),
+        "{:?}",
+        clip.problems
     );
-    assert_eq!(clip.recoverable.as_ref().unwrap().fragments, 8);
+    assert_eq!(clip.stop, Some(StopReason::Unwritten));
+    assert_eq!(clip.recoverable.as_ref().unwrap().fragments, 14);
 }

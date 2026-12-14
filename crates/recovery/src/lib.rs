@@ -42,6 +42,7 @@ mod naming;
 mod repair;
 mod scanner;
 mod space;
+mod splice;
 #[cfg(test)]
 mod testing;
 mod validate;

@@ -167,8 +167,9 @@ fn every_kind_of_damage_is_repaired_to_its_last_complete_fragment() {
     blank.extend([0_u8; 2048]);
     fs::write(dir.join("blank.mp4"), &blank).unwrap();
     fs::write(dir.join("blank.mp4.orjournal"), &recording.journal).unwrap();
+    // The last fragment: nothing whole follows it to be salvaged.
     let mut flipped = recording.media.clone();
-    let (start, _) = recording.moof(6);
+    let (start, _) = recording.moof(15);
     flipped[start + 95] ^= 0x01;
     fs::write(dir.join("flipped.mp4"), &flipped).unwrap();
 
@@ -177,7 +178,7 @@ fn every_kind_of_damage_is_repaired_to_its_last_complete_fragment() {
     let (_canceller, cancel) = token();
     let expected = [
         ("blank.mp4", len, &blank),
-        ("flipped.mp4", boundary(5), &flipped),
+        ("flipped.mp4", boundary(14), &flipped),
         ("mdat-header.mp4", boundary(11), &recording.media),
         ("moof-header.mp4", boundary(2), &recording.media),
         ("payload.mp4", boundary(4), &recording.media),

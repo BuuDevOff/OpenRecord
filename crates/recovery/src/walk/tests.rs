@@ -1141,3 +1141,194 @@ fn no_flipped_byte_anywhere_makes_the_walker_panic_or_find_more() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Salvage past damage (ADR-0073)
+// ---------------------------------------------------------------------------
+
+fn salvaged(data: &[u8]) -> Walk {
+    let options = WalkOptions {
+        salvage: true,
+        ..WalkOptions::keep(Keep::At(&[]))
+    };
+    match walk_with(
+        &mut Cursor::new(data),
+        data.len() as u64,
+        &WalkLimits::default(),
+        options,
+    )
+    .unwrap()
+    {
+        WalkOutcome::Walked(walk) => walk,
+        WalkOutcome::Header(failure) => panic!("header failure {failure:?}"),
+    }
+}
+
+/// A fragment with an explicit, absolute base data offset, placed at
+/// `at` in its file.
+fn explicit_fragment(sequence: u32, tfdt: u64, at: usize) -> Vec<u8> {
+    let build = |base: u64| {
+        let mut traf = Traf::new(1, tfdt, vec![Trun::samples(&SAMPLES, None)]);
+        traf.flags = 0;
+        traf.base_data_offset = Some(base);
+        moof(sequence, &[traf])
+    };
+    let payload_start = (at + build(0).len() + 8) as u64;
+    [build(payload_start), mdat(22)].concat()
+}
+
+/// The bytes of the copy the plan for everything `walk` kept describes.
+fn spliced(data: &[u8], walk: &Walk) -> Vec<u8> {
+    let plan = crate::splice::Plan::for_target(walk, &walk.recovered()).unwrap();
+    let mut copy = Vec::new();
+    let mut sink = |bytes: &[u8]| -> Result<bool, ()> {
+        copy.extend_from_slice(bytes);
+        Ok(true)
+    };
+    crate::splice::emit(
+        &mut Cursor::new(data),
+        &plan,
+        &WalkLimits::default(),
+        &mut sink,
+    )
+    .unwrap();
+    copy
+}
+
+#[test]
+fn fragments_after_a_damaged_one_are_kept_and_renumbered_in_the_copy() {
+    // Fragments 1 to 4 with explicit base offsets; fragment 2 has a
+    // flipped sample size, so its data does not fill its mdat.
+    let head = init(&[VIDEO]);
+    let mut data = head.clone();
+    for (sequence, tfdt) in [(1, 0), (2, 3), (3, 6), (4, 9)] {
+        let fragment = explicit_fragment(sequence, tfdt, data.len());
+        data.extend(fragment);
+    }
+    let one_end = head.len() + explicit_fragment(1, 0, 0).len();
+    let two_len = explicit_fragment(2, 3, 0).len();
+    // The trun's last sample size: 4 bytes before the end of the moof.
+    let moof_len = two_len - 8 - 22;
+    data[one_end + moof_len - 1] ^= 0x01;
+    assert_eq!(walked(&data).stop, damaged(2, Defect::DataLayout));
+
+    let walk = salvaged(&data);
+    assert_eq!(walk.stop, damaged(2, Defect::DataLayout));
+    assert_eq!(walk.last().fragments, 1);
+    let salvage = walk.salvage.clone().unwrap();
+    assert_eq!(salvage.stop, Stop::EndOfFile);
+    assert_eq!(salvage.gaps.len(), 1);
+    let gap = &salvage.gaps[0];
+    assert_eq!(
+        (gap.start, gap.end, gap.first_fragment, gap.fragments),
+        (one_end as u64, (one_end + two_len) as u64, 2, 1)
+    );
+    assert_eq!(gap.duration, Duration::from_millis(100));
+    let recovered = walk.recovered();
+    assert_eq!(recovered.fragments, 3);
+    assert_eq!(recovered.samples, 9);
+    assert_eq!(recovered.duration, Duration::from_millis(400));
+    assert_eq!(recovered.left_out, Duration::from_millis(100));
+    assert_eq!(recovered.bytes, (data.len() - two_len) as u64);
+    assert!(walk.notes.is_empty(), "{:?}", walk.notes);
+
+    // The copy: fragments 3 and 4 become 2 and 3, their base offsets move
+    // back by fragment 2's length, and it walks whole.
+    let copy = spliced(&data, &walk);
+    let expected = [
+        data[..one_end].to_vec(),
+        explicit_fragment(2, 6, one_end),
+        explicit_fragment(3, 9, one_end + two_len),
+    ]
+    .concat();
+    assert_eq!(copy, expected);
+    let copied = walked(&copy);
+    assert_eq!(copied.stop, Stop::EndOfFile);
+    assert_eq!(copied.content(copied.last()).samples, 9);
+    assert_eq!(
+        copied.content(copied.last()).duration,
+        Duration::from_millis(400)
+    );
+}
+
+#[test]
+fn a_stray_moof_in_sample_data_is_not_taken_for_a_fragment() {
+    // Fragment 2's payload holds what looks like a moof with an mfhd of
+    // sequence 3, and its own header is damaged.
+    const BIG: [(u32, u32); 3] = [(1, 30), (1, 5), (1, 7)];
+    let mut data = [
+        init(&[VIDEO]),
+        fragment(1, 0, &BIG),
+        fragment(2, 3, &BIG),
+        fragment(3, 6, &BIG),
+    ]
+    .concat();
+    let two = init(&[VIDEO]).len() + fragment(1, 0, &BIG).len();
+    let two_len = fragment(2, 3, &BIG).len();
+    let payload = two + two_len - 42;
+    let stray = [bx(*b"moof", &full(*b"mfhd", 0, 0, &words(&[3])))].concat();
+    data[payload..payload + stray.len()].copy_from_slice(&stray);
+    data[two + 4..two + 8].copy_from_slice(b"mxxf");
+    let walk = salvaged(&data);
+    assert_eq!(walk.stop, damaged(2, Defect::UnexpectedBox));
+    let salvage = walk.salvage.clone().unwrap();
+    assert_eq!(salvage.runs.len(), 1);
+    assert_eq!(salvage.runs[0].start, (two + two_len) as u64);
+    assert_eq!(salvage.runs[0].first_fragment, 3);
+    assert_eq!(walk.recovered().fragments, 2);
+}
+
+#[test]
+fn damage_in_the_first_fragment_and_several_gaps_are_salvaged() {
+    let fragments: Vec<Vec<u8>> = (0..6)
+        .map(|index| fragment(index + 1, u64::from(index) * 3, &SAMPLES))
+        .collect();
+    let head = init(&[VIDEO]);
+    let start_of = |n: usize| head.len() + fragments[..n - 1].iter().map(Vec::len).sum::<usize>();
+    let mut data = [head.clone(), fragments.concat()].concat();
+    // Fragment 1 blanked, fragment 4 with a broken box type.
+    data[start_of(1)..start_of(1) + 8].fill(0);
+    data[start_of(4) + 4] ^= 0x20;
+    let walk = salvaged(&data);
+    assert_eq!(walk.stop, Stop::Unwritten);
+    assert_eq!(walk.last().fragments, 0);
+    let salvage = walk.salvage.clone().unwrap();
+    let gaps: Vec<_> = salvage
+        .gaps
+        .iter()
+        .map(|gap| (gap.first_fragment, gap.fragments, gap.found.clone()))
+        .collect();
+    assert_eq!(
+        gaps,
+        [
+            (1, 1, Stop::Unwritten),
+            (4, 1, damaged(4, Defect::UnexpectedBox))
+        ]
+    );
+    let recovered = walk.recovered();
+    assert_eq!(recovered.fragments, 4);
+    assert_eq!(recovered.left_out, Duration::from_millis(200));
+    let copy = spliced(&data, &walk);
+    let copied = walked(&copy);
+    assert_eq!(copied.stop, Stop::EndOfFile);
+    assert_eq!(copied.last().fragments, 4);
+    assert_eq!(copy.len() as u64, recovered.bytes);
+}
+
+#[test]
+fn a_fragment_with_a_sequence_number_too_far_ahead_is_not_taken() {
+    // After damage to fragment 2, a whole fragment numbered 900 cannot be
+    // the next one: the bytes skipped could not hold 898 fragments.
+    let mut data = [
+        init(&[VIDEO]),
+        fragment(1, 0, &SAMPLES),
+        fragment(2, 3, &SAMPLES),
+        fragment(900, 6, &SAMPLES),
+    ]
+    .concat();
+    let two = init(&[VIDEO]).len() + fragment(1, 0, &SAMPLES).len();
+    data[two + 4] ^= 0x20;
+    let walk = salvaged(&data);
+    assert_eq!(walk.salvage, None);
+    assert_eq!(walk.recovered().fragments, 1);
+}
