@@ -18,6 +18,7 @@
 //!   safe to run (unique ids, existing references, an acyclic graph,
 //!   channel bounds, limits);
 //! - [`effects`]: the effect chains of nodes (ADR-0071);
+//! - [`effect_preset`]: named effect chains, applied to any node;
 //! - [`commands`]: edits that return their inverse, for undo and redo;
 //! - [`matrix`]: the inputs × tracks view of Simple mode;
 //! - [`preset`]: named snapshots;
@@ -36,6 +37,7 @@
 
 pub mod commands;
 pub mod defaults;
+pub mod effect_preset;
 pub mod effects;
 pub mod ids;
 pub mod limits;
@@ -47,12 +49,13 @@ pub mod validate;
 
 pub use commands::{CommandError, RoutingCommand};
 pub use defaults::default_document;
+pub use effect_preset::EffectPreset;
 pub use effects::{
     CompressorSettings, DelaySettings, DenoiseSettings, Detector, Effect, EffectChain, EffectError,
     EffectKind, EffectSlot, EqBand, EqSettings, FilterKind, GateMode, GateSettings,
     LimiterSettings, OutOfRange, ReverbSettings, EQ_BANDS,
 };
-pub use ids::{BusId, ConnectionId, GroupId, InputId, PresetId, ProcessorId};
+pub use ids::{BusId, ConnectionId, EffectPresetId, GroupId, InputId, PresetId, ProcessorId};
 pub use matrix::{MatrixCell, RoutingMatrix};
 pub use model::{
     Bus, BusKind, ChannelMap, ChannelRoute, Connection, DeviceRef, EditorLayout, Input, InputKind,

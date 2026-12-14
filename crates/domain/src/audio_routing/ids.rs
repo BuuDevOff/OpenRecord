@@ -1,13 +1,14 @@
 //! Identifiers of the routing model.
 //!
 //! Every identifier of a [`RoutingDocument`](super::RoutingDocument) —
-//! inputs, buses, processors, connections, groups, presets and the
+//! inputs, buses, processors, connections, groups and the
 //! document's tracks, which reuse the global
 //! [`AudioTrackId`](crate::ids::AudioTrackId) — comes from one
 //! monotonic counter in the document, so an identifier is never reused,
 //! even after the thing it named was deleted. The engine, the editor and
 //! the undo history can therefore keep an identifier without it ever
-//! naming something else.
+//! naming something else. Presets and effect presets live next to the
+//! document, not in it: each list numbers its own, one past its highest.
 
 use std::fmt;
 
@@ -70,6 +71,11 @@ routing_id!(
     PresetId,
     "preset"
 );
+routing_id!(
+    /// An effect preset: a named effect chain (ADR-0071).
+    EffectPresetId,
+    "effect preset"
+);
 
 #[cfg(test)]
 mod tests {
@@ -81,5 +87,6 @@ mod tests {
         assert_eq!(BusId::from_raw(3).to_string(), "bus 3");
         assert_eq!(ConnectionId::from_raw(12).to_string(), "connection 12");
         assert!(ProcessorId::from_raw(1) < ProcessorId::from_raw(2));
+        assert_eq!(EffectPresetId::from_raw(4).to_string(), "effect preset 4");
     }
 }
