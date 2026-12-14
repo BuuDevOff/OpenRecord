@@ -1,10 +1,12 @@
-# ADR-0070: Classic MP4 and MOV writers
+# ADR-0070: Classic MP4, MOV, Matroska and WebM writers
 
 - **Status:** Proposed
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
-- **Related:** `TASK.md` 7.5b (first part: classic MP4 and MOV). Writer in
-  `crates/muxing/src/classic.rs` and `sample_table.rs`; port in
+- **Related:** `TASK.md` 7.5b (first part: classic MP4 and MOV; second
+  part: Matroska and WebM). Writers in `crates/muxing/src/classic.rs` and
+  `sample_table.rs`, and in `crates/muxing/src/matroska.rs` and
+  `ebml.rs`; port in
   `crates/application/src/ports/muxing.rs` (`SyncWrite::can_rewrite`,
   `SyncWrite::rewrite_behind`). Builds on ADR-0010 (fragmented MP4),
   ADR-0018 (H.264 and HEVC sample entries), ADR-0022 (AAC tracks, priming
@@ -34,6 +36,20 @@ Forces:
   written. Recordings rely on ADR-0013's journal and on fragments that
   survive a crash.
 
+The second part adds Matroska (`Container::Mkv`) and WebM
+(`Container::WebM`), which the port also named and `Muxer::open` also
+refused. Matroska is a common recording container because a file cut
+short stays readable; WebM is the subset browsers play. Its own forces:
+
+- **Cut files.** A file cut after any complete cluster must stay
+  readable, so nothing a reader needs may wait for the end.
+- **Presentation times only.** Matroska blocks carry presentation times
+  in a segment timescale and no decoding times, with block times as
+  signed 16-bit offsets from their cluster's time.
+- **WebM's codec list.** WebM allows AV1, VP8 and VP9 video and Opus and
+  Vorbis audio only. The encoders of this repository produce AV1, H.264,
+  HEVC and AAC; no encoder here produces VP8, VP9, Opus or PCM packets yet.
+
 ## Decision
 
 ### Sinks that can rewrite
@@ -57,8 +73,8 @@ and 0 to 32 AAC tracks (at most `MAX_TRACKS` = 33 in all, at most one
 default audio track). It refuses a sink that cannot rewrite.
 `Muxer::open` maps `Container::Mp4` and `Container::Mov` to it, with the
 muxer's maximum fragment duration (2 s by default) as the chunk
-duration, and `supported_containers()` lists `FMp4`, `Mp4` and `Mov`.
-Matroska and WebM are still refused.
+duration. (With the second part, `supported_containers()` lists `FMp4`,
+`Mp4`, `Mov`, `Mkv` and `WebM`.)
 
 - **Layout.** `ftyp`, one `mdat`, `moov`. The `mdat` header goes out with
   the first video packet in its 64-bit form (size 1, then a 64-bit size)
@@ -119,6 +135,90 @@ bytes a recovery cannot read), and `MuxSummary::fragments` is 0.
 `Recording::start` has no check that refuses a classic container; the
 recording plan of the desktop application always asks for `FMp4`.
 
+### `MatroskaWriter` (second part)
+
+`MatroskaWriter::new(sink, MatroskaFlavor::{Matroska, WebM}, tracks,
+max_cluster_duration)` takes at most one video track, first, and up to
+32 audio tracks (`MAX_TRACKS` = 33 in all, at most one default audio
+track); a file of audio tracks only is allowed. `Muxer::open` maps
+`Container::Mkv` and `Container::WebM` to it with the muxer's maximum
+fragment duration as the cluster duration. The EBML writing is in
+`ebml.rs` (IDs, sizes, elements); the reader the tests use is separate
+(below).
+
+- **Codecs.** Matroska: `V_MPEG4/ISO/AVC` with the `avcC` record,
+  `V_MPEGH/ISO/HEVC` with `hvcC`, `V_AV1` with `av1C` and the sequence
+  header of the first keyframe (all three through the MP4 writers'
+  `CodecTrack`, so blocks hold the same bytes as MP4 samples:
+  length-prefixed NAL units, AV1 OBUs without temporal delimiters),
+  `V_VP8` and `V_VP9` (frames as they are, no `CodecPrivate`), `A_AAC`
+  with the `AudioSpecificConfig`, `A_OPUS` with the `OpusHead` from the
+  encoder and `SeekPreRoll` 80 ms. WebM: AV1, VP8, VP9 and Opus only;
+  anything else is refused with "WebM holds AV1, VP8 or VP9 video, not
+  H264: write Matroska (.mkv) instead" (or "Opus or Vorbis audio" for
+  audio). `AudioCodec` has no Vorbis. **PCM is refused**
+  (`A_PCM/INT/LIT` needs a bit depth and sample format that
+  `AudioTrackConfig` does not carry, and no encoder here produces PCM
+  packets); FLAC is refused too. VP8, VP9 and Opus are written from
+  their mappings but no encoder in this repository produces them, so
+  only the in-repo reader has seen those tracks.
+- **Layout.** EBML header (`DocType` `matroska` or `webm`,
+  `DocTypeVersion` 4 for `CodecDelay` and `SeekPreRoll`,
+  `DocTypeReadVersion` 2 for `SimpleBlock`), then a `Segment` holding a
+  `SeekHead`, the `Info` (`TimestampScale` 1,000,000 ns, `MuxingApp` and
+  `WritingApp` "Open Record"), the `Tracks`, the clusters, and at the end
+  the `Cues`. The header goes out with the first packet of the first
+  track, because the AV1 `CodecPrivate` needs the sequence header of the
+  first keyframe; packets of other tracks wait for it, as in the MP4
+  writers. Positions in the `SeekHead` and the `Cues` count from the
+  first byte of the segment's data, so the sink need not be empty.
+- **Cut files: unknown sizes, patched when possible.** The `Segment` and
+  every cluster are written with the 8-byte "unknown" size, so the bytes
+  on the sink always form a live Matroska file up to the last complete
+  block. When the sink can rewrite, the size of a cluster is filled in
+  (`rewrite_behind`) when the next cluster starts, and `finish` writes the
+  `Cues`, then rewrites the `SeekHead` (room kept for its `Cues` entry by
+  a `Void`; entries have 8-byte positions so its length depends on the
+  entry count only), the `Duration` (an 11-byte `Void` inside `Info`
+  until then, so a cut file claims no duration rather than 0) and the
+  segment size. A sink that cannot rewrite (a pipe) keeps every size
+  unknown and gets neither `Cues` nor `Duration`. `checkpoint()` moves
+  forward at every complete cluster: bytes, clusters (as `fragments`),
+  samples and duration up to there, and whether the next cluster starts
+  with a keyframe.
+- **Blocks written as packets arrive.** Each packet becomes one
+  `SimpleBlock` (no lacing) written at once, in the order the packets
+  come; blocks of different tracks are not reordered. A block header and
+  a small payload go out in one write, a large payload from its own
+  buffer; the header buffer is reused.
+- **Clusters** start at every video keyframe (with a cue point). A
+  cluster that has lasted the maximum cluster duration (2 s by default,
+  at most 30 s) is also cut at the next video packet, without a cue
+  point, so a long GOP does not hold back the checkpoint; and a block
+  whose time is more than ±32.767 s from its cluster's time (the 16-bit
+  offset at 1 ms) starts a new cluster. Without video, the first audio
+  track cuts clusters by duration, each with a cue point.
+- **Timing.** Matroska stores presentation times only. Segment time 0 is
+  the first video picture's presentation time, so with B-frames the first
+  picture is at 0 and no edit list is needed. Times are in milliseconds,
+  each rounded from the packet's exact time (no drift); video tracks
+  carry `DefaultDuration` (the frame duration in ns). An audio track's
+  priming goes into `CodecDelay` (ns) and its block times are the packet
+  time plus that delay, as Matroska's `CodecDelay` is subtracted from
+  block times by players; so a primed packet whose first audible sample
+  is at the first picture is at 0. Audio that starts earlier than that is
+  dropped and counted, as the MP4 writers drop audio stamped before the
+  video; a video picture presented before the first one is an error.
+  `Duration` is the latest block end (presentation time plus one frame or
+  one audio packet, less the priming).
+- **Track entries**: `TrackNumber` and `TrackUID` are the track's
+  position plus one; `FlagDefault` 1 for video and for the default audio
+  track only; `FlagLacing` 0; `Language` the track's three letters
+  (`und` for video); `Name` the audio track's name; `Video` with
+  `PixelWidth`, `PixelHeight` and `Colour` (the H.273 codes of the colour
+  space and `Range` 1 limited or 2 full); `Audio` with
+  `SamplingFrequency` and `Channels`.
+
 ## Options considered
 
 ### One `mdat` per chunk, no port change
@@ -147,6 +247,33 @@ the first picture at 0 with no edit; Media Foundation placed it at 0
 ignoring edit lists, but `ctts` version 1 is newer than version 0 and
 was not checked against QuickTime-class readers or editors. Left to the
 owner (see Consequences).
+
+### Matroska: buffer each cluster and write it with its size
+
+Every cluster would have a known size on any sink, with no rewrite. But
+blocks would wait in memory for their cluster (up to the cluster
+duration), what was received but not yet written would be lost in a
+crash, and the task asked for blocks written as packets arrive. Not
+adopted; unknown sizes keep the written bytes readable at every block.
+
+### Matroska: unknown sizes only, never patched
+
+Valid live Matroska, and simpler. But some readers seek better with known
+cluster sizes, and the `Cues`, `Duration` and segment size can only be
+filled in afterwards anyway. Kept as what a sink that cannot rewrite gets.
+
+### Matroska: a second `SeekHead` at the end
+
+Writers such as mkvmerge can point the first `SeekHead` at a second one
+written at the end. Rewriting the first one in its reserved room needs
+one rewrite and keeps a single `SeekHead`. Not adopted.
+
+### Matroska: a timestamp scale finer than 1 ms
+
+Block times are 16-bit offsets from their cluster: at 1 µs a cluster
+could last 32 ms. 1 ms is what FFmpeg and OBS write; the rounding is per
+block, so it never drifts (picture times within 0.5 ms of the exact
+time, as measured below). Not adopted.
 
 ## Consequences
 
@@ -180,6 +307,26 @@ owner (see Consequences).
 - Every implementer of `SyncWrite` outside this repository keeps
   compiling (both methods have defaults) and cannot write classic files
   until it implements them.
+- `Muxer::open` writes Matroska and WebM. Matroska survives a crash up
+  to its last complete cluster, like fragmented MP4 up to its last
+  fragment, and Media Foundation placed the first picture of NVENC H.264
+  and HEVC with 2 B-frames at 0 there (the presentation times carry the
+  delay), unlike the classic MP4 and MOV files above.
+- **Recovery and recordings.** `crates/recovery` classifies files by
+  walking MP4 fragments: it cannot classify or repair a Matroska file
+  yet. `Recording::start` does not refuse `Mkv`; the desktop recording
+  plan always asks for `FMp4`. Before recordings offer Matroska, recovery
+  must learn it (a cut file needs no repair beyond dropping a partial last
+  block, but the journal's checkpoints count clusters as fragments).
+- A file opened for appending says it can rewrite but cannot (first
+  part): the Matroska writer then fails when it closes the first cluster,
+  and the 8 bytes of that failed rewrite were appended to the file.
+- `Language` holds the track's three letters as given (ISO 639-2/T by
+  the port's contract); Matroska's `Language` uses the bibliographic
+  codes, which differ for about twenty languages (`deu`/`ger`,
+  `fra`/`fre`). `LanguageBCP47` is not written.
+- Memory: the cue points grow with the file (one per keyframe cluster,
+  16 bytes each); nothing else does.
 
 ## Verification
 
@@ -216,15 +363,65 @@ work notes of this change; the main results:
   0 px of where it was drawn, 96,256 audio frames, the tone at 0.250; the
   first picture times are those given under Consequences.
 
+Matroska and WebM (second part). Windows 11 Media Foundation has a
+Matroska and WebM byte stream handler on this machine (registered for
+`.mkv`, `.webm`, `video/x-matroska` and `video/webm`) and it opened every
+file below:
+
+- `cargo test -p openrecord-muxing`: the EBML sizes around the reserved
+  all-ones values (126 in 1 byte, 127 in 2, 16,382 in 2, 16,383 in 3),
+  IDs, shortest integers, `Void` elements of exact lengths, the refused
+  layouts and codecs, nothing written before the first keyframe, times
+  that must go forward, and the `SeekHead` and `Duration` keeping their
+  room.
+- `tests/src/mkv.rs`, a reader written apart from the writer (its own
+  IDs and number decoding): element tree, track entries, every block with
+  its time, cue points, unknown sizes and cut files.
+- `tests/tests/matroska.rs`: rav1e AV1 (60 frames, 160×90, keyframes at
+  0 and 30) next to AAC-shaped packets with 1024 samples of priming, at
+  500 ms clusters: `SeekHead`, `Info`, `Tracks`, four clusters at 0, 500,
+  1000 and 1500 ms (cue points at 0 and 1000 only), `Cues`; the `SeekHead`
+  entries point at the elements; `V_AV1` with the same `av1C` as the MP4
+  writers, `A_AAC` with `CodecDelay` 21,333,333 ns; every block at its
+  rounded time with the fragmented MP4's sample bytes; duration
+  2005.333 ms. Cut at each of the three checkpoints before `finish`, the
+  file reads back with exactly that many clusters and blocks and no
+  segment size; cut every 97 bytes (63 cuts), the complete clusters equal
+  the full file's and the last one is a prefix. A sink that cannot rewrite
+  gives four clusters of unknown size and the same blocks. WebM with AV1
+  and Opus-shaped packets (`CodecDelay` 6,500,000 ns, `SeekPreRoll`
+  80 ms), VP9 blocks, and the WebM refusals of H.264, HEVC and AAC.
+  Audio alone: clusters at 0, 1003 and 2005 ms with a cue each. An audio
+  block 33 s ahead starts a cluster of its own; the video keeps its times
+  through offsets below -30,000 ms.
+- On Windows, Media Foundation decoded the AV1 MKV and an AV1 WebM: 60
+  pictures equal in luma to the fragmented control, first at 0, within
+  3334 × 100 ns of the control's times (the 1 ms rounding), and the AAC
+  tone from the MKV (96,256 frames from 0, 0.250 of full scale). It also
+  decoded the bytes on the sink when the second of the 500 ms clusters
+  closed (unknown segment size, 2336 bytes): 30 pictures, equal to the
+  control's first 30.
+- `nvenc_video_and_aac_in_matroska`: NVENC H.264 and HEVC at 640×360, 0
+  and 2 B-frames, next to Media Foundation AAC in MKV: the blocks read
+  back at the frames' times from 0, a cue point per keyframe (0 and
+  1000 ms), and Media Foundation decoded 60 pictures with the bar within
+  0 px, the first at 0 × 100 ns in all four cases, and the tone (96,256
+  frames from 0, 0.250).
+
 ### Not verified
 
-- QuickTime Player, Apple platforms, VLC, FFmpeg/ffprobe (not installed
-  here), DaVinci Resolve, Adobe Premiere Pro.
+- QuickTime Player, Apple platforms, VLC, FFmpeg/ffprobe/mkvalidator
+  (not installed here), DaVinci Resolve, Adobe Premiere Pro, browsers
+  playing the WebM files.
 - A file past 4 GiB: the `co64` switch is unit-tested on the table, not
   on a written file.
-- Linux and macOS: the portable test was run on Windows only.
-- A recording through `Recording::start` into MP4 or MOV.
+- Linux and macOS: the portable tests were run on Windows only.
+- A recording through `Recording::start` into MP4, MOV or MKV.
 - Other GPUs and NVENC generations.
+- Real VP8, VP9 and Opus streams (no encoder here), and an Opus or VP9
+  WebM through any decoder; Matroska `CodecDelay` through Media Foundation
+  (its AAC encoder primes 0).
+- Seeking with the `Cues` in a player.
 
 ## References
 
@@ -233,3 +430,11 @@ work notes of this change; the main results:
   layouts follow their widely published structure.
 - Apple, QuickTime File Format (`hdlr`, sound sample description version
   1, `wave`, `nclc`): not read during this work, as said above.
+- RFC 8794 (EBML) and RFC 9559 (Matroska), the Matroska codec mappings
+  (`V_AV1`, `A_OPUS`, `V_MPEG4/ISO/AVC`, `V_MPEGH/ISO/HEVC`) and the WebM
+  container guidelines: not read during this work, and no copy of the
+  Matroska element table was found on this machine. The element IDs,
+  the size rules and the `CodecDelay` semantics are written from
+  recollection; the checks are Media Foundation's decode (which needs the
+  IDs of the header, tracks, clusters and blocks to be right) and the
+  reader, which was written separately but by the same hand.
