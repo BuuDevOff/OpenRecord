@@ -18,7 +18,11 @@
 //! # Reconnects
 //!
 //! A failed connection is retried with the [`ReconnectPolicy`]'s capped
-//! exponential backoff and equal jitter, unless the failure says retrying
+//! exponential backoff and equal jitter. The attempt count starts again
+//! only after a connection stayed live for
+//! [`StreamingConfig::stable_after`]; a connection lost sooner counts as
+//! one more attempt, so a server that accepts and then drops is not
+//! retried forever. A failure is not retried when it says retrying
 //! cannot help: certificate errors, unsupported protocols or codecs,
 //! invalid URLs, missing keys, internal errors, and a rejection on a
 //! destination that was never live in the session (a wrong key or app).
@@ -88,6 +92,12 @@ use crate::ports::streaming::PublishConnection;
 pub struct StreamingConfig {
     /// Backoff between reconnection attempts and how many are made.
     pub reconnect: ReconnectPolicy,
+    /// How long a connection must stay live before its loss starts the
+    /// attempt count again. A connection lost sooner counts as one more
+    /// failed attempt, so a server that accepts and then drops ends in
+    /// [`LinkStatus::Failed`] once the attempts run out. Zero restores
+    /// the count after every live connection.
+    pub stable_after: Duration,
     /// When a destination's queue starts dropping.
     pub congestion: CongestionPolicy,
     /// How long [`StreamSession::stop`] lets live destinations send what
@@ -101,11 +111,13 @@ pub struct StreamingConfig {
 }
 
 impl StreamingConfig {
-    /// Reconnect 1 s doubling to 30 s, 10 attempts; drop thresholds 700
-    /// and 900 ms and 32 MiB; 2 s to drain; status every second; server
-    /// messages handled every 100 ms when idle.
+    /// Reconnect 1 s doubling to 30 s, 10 attempts, counted again once
+    /// a connection stayed live for 60 s; drop thresholds 700 and 900 ms
+    /// and 32 MiB; 2 s to drain; status every second; server messages
+    /// handled every 100 ms when idle.
     pub const DEFAULT: Self = Self {
         reconnect: ReconnectPolicy::DEFAULT,
+        stable_after: Duration::from_secs(60),
         congestion: CongestionPolicy::DEFAULT,
         stop_drain: Duration::from_secs(2),
         status_interval: Duration::from_secs(1),
@@ -254,6 +266,7 @@ impl StreamingService {
         };
         let settings = WorkerSettings {
             reconnect: self.config.reconnect,
+            stable_after: self.config.stable_after,
             idle_interval: self.config.idle_interval,
             status_interval: self.config.status_interval,
         };

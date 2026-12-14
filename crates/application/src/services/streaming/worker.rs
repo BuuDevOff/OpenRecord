@@ -24,6 +24,7 @@ use crate::services::destinations::PublishTarget;
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct WorkerSettings {
     pub reconnect: ReconnectPolicy,
+    pub stable_after: Duration,
     pub idle_interval: Duration,
     pub status_interval: Duration,
 }
@@ -116,6 +117,7 @@ impl Worker {
         let mut run = Run {
             state: DestinationState::Connecting,
             ever_live: false,
+            live: None,
             bytes_before: 0,
             worker: self,
         };
@@ -129,6 +131,9 @@ struct Run {
     state: DestinationState,
     /// Whether a connection reached Live in this session.
     ever_live: bool,
+    /// The current or last live connection: when it went live and the
+    /// attempt that made it (0 for the first connection).
+    live: Option<(Instant, u32)>,
     /// Bytes sent by the connections that ended.
     bytes_before: u64,
 }
@@ -140,12 +145,12 @@ impl Run {
                 return self.stopped();
             }
             let w = &self.worker;
-            let error = match w.transport.connect(&w.target, &w.layout, &w.abort) {
+            let (error, lost) = match w.transport.connect(&w.target, &w.layout, &w.abort) {
                 Ok(connection) => match self.publish(connection) {
                     Ended::Stop => return self.stopped(),
-                    Ended::Lost(error) => error,
+                    Ended::Lost(error) => (error, self.live_connection_lost()),
                 },
-                Err(error) => error,
+                Err(error) => (error, DestinationCommand::ConnectionLost),
             };
             // An abort surfaces as a failure of whatever was running.
             if self.stop_requested() {
@@ -155,7 +160,7 @@ impl Run {
             if !is_retryable(error, self.ever_live) {
                 return self.fail(error.failure);
             }
-            if !self.apply(DestinationCommand::ConnectionLost) {
+            if !self.apply(lost) {
                 return self.fail(StreamFailure::Internal);
             }
             let DestinationState::Reconnecting { attempt } = self.state else {
@@ -180,6 +185,17 @@ impl Run {
             if self.worker.lane.wait_closed(next_delay) || self.worker.abort.is_aborted() {
                 return self.stopped();
             }
+        }
+    }
+
+    /// The command for the loss of the live connection: the count starts
+    /// again only when it stayed live for the configured time.
+    fn live_connection_lost(&self) -> DestinationCommand {
+        match self.live {
+            Some((since, after_attempt)) if since.elapsed() < self.worker.settings.stable_after => {
+                DestinationCommand::ConnectionLostEarly { after_attempt }
+            }
+            _ => DestinationCommand::ConnectionLost,
         }
     }
 
@@ -249,12 +265,16 @@ impl Run {
             self.close(connection);
             return Ended::Stop;
         }
-        let reconnected = matches!(self.state, DestinationState::Reconnecting { .. });
+        let attempt = match self.state {
+            DestinationState::Reconnecting { attempt } => attempt,
+            _ => 0,
+        };
         if !self.apply(DestinationCommand::Connected) {
             self.close(connection);
             return Ended::Lost(PublishError::fatal(StreamFailure::Internal));
         }
-        if reconnected {
+        self.live = Some((Instant::now(), attempt));
+        if attempt > 0 {
             self.worker.lane.update(|info| info.reconnects += 1);
         }
         self.ever_live = true;

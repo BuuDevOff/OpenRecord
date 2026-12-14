@@ -539,6 +539,128 @@ fn rejections_are_fatal_until_the_destination_was_live() {
 }
 
 #[test]
+fn a_server_that_accepts_then_drops_is_not_retried_forever() {
+    let mock = Arc::new(Mock::default());
+    let drops = Step::Connect(Script {
+        fail_at: Some((1, PublishError::retryable(StreamFailure::ConnectionLost))),
+        ..Script::default()
+    });
+    // More accepting connections than the budget allows.
+    mock.script(1, vec![drops; 6]);
+    let service = service(
+        &mock,
+        StreamingConfig {
+            stable_after: Duration::from_secs(60),
+            ..config()
+        },
+        0,
+    );
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    push_until(&session, 33, Duration::from_millis(2), |_| {
+        is_failed(&session.statuses()[0].status)
+    });
+    let report = session.stop();
+    let lost = |attempt, ms| LinkStatus::Reconnecting {
+        attempt,
+        next_delay: Duration::from_millis(ms),
+        reason: StreamFailure::ConnectionLost,
+    };
+    let seen = phases(&statuses_until(&updates, 1, is_failed));
+    assert_eq!(
+        seen,
+        [
+            LinkStatus::Connecting,
+            LIVE,
+            lost(1, 5),
+            LIVE,
+            lost(2, 10),
+            LIVE,
+            lost(3, 20),
+            LIVE,
+            LinkStatus::Failed {
+                reason: StreamFailure::ConnectionLost
+            },
+        ]
+    );
+    assert_eq!(mock.connects(1), 4, "the first connection and 3 retries");
+    let status = status_of(&report, 1);
+    assert_eq!(
+        status.status,
+        LinkStatus::Failed {
+            reason: StreamFailure::ConnectionLost
+        }
+    );
+    assert_eq!(status.counters.reconnects, 3);
+}
+
+#[test]
+fn a_connection_that_stayed_live_starts_the_count_again() {
+    let mock = Arc::new(Mock::default());
+    // Each live connection sends 30 packets, 15 frames 2 ms or more
+    // apart, so it stays live for at least 28 ms before it drops.
+    let drops_late = Step::Connect(Script {
+        fail_at: Some((30, PublishError::retryable(StreamFailure::ConnectionLost))),
+        ..Script::default()
+    });
+    let refused = Step::Fail(PublishError::retryable(StreamFailure::ConnectionRefused));
+    mock.script(
+        1,
+        vec![
+            drops_late.clone(),
+            refused.clone(),
+            drops_late,
+            refused,
+            Step::Connect(Script::default()),
+        ],
+    );
+    let service = service(
+        &mock,
+        StreamingConfig {
+            stable_after: Duration::from_millis(20),
+            ..config()
+        },
+        0,
+    );
+    let updates = service.subscribe();
+    let session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    push_until(&session, 33, Duration::from_millis(2), |_| {
+        mock.connects(1) == 5 && is_live(&session.statuses()[0].status)
+    });
+    let report = session.stop();
+    let reconnecting = |attempt, ms, reason| LinkStatus::Reconnecting {
+        attempt,
+        next_delay: Duration::from_millis(ms),
+        reason,
+    };
+    let seen = phases(&statuses_until(&updates, 1, |s| *s == LinkStatus::Stopped));
+    // Counted on from attempt 2, the second loss would have been attempt
+    // 3, and the refusal after it would have used up the budget.
+    assert_eq!(
+        seen,
+        [
+            LinkStatus::Connecting,
+            LIVE,
+            reconnecting(1, 5, StreamFailure::ConnectionLost),
+            reconnecting(2, 10, StreamFailure::ConnectionRefused),
+            LIVE,
+            reconnecting(1, 5, StreamFailure::ConnectionLost),
+            reconnecting(2, 10, StreamFailure::ConnectionRefused),
+            LIVE,
+            LinkStatus::Stopping,
+            LinkStatus::Stopped,
+        ]
+    );
+    let status = status_of(&report, 1);
+    assert_eq!(status.status, LinkStatus::Stopped);
+    assert_eq!(status.counters.reconnects, 2);
+}
+
+#[test]
 fn certificate_failures_are_never_retried() {
     let mock = Arc::new(Mock::default());
     mock.script(
