@@ -37,7 +37,9 @@
 //! - [`compressor::Compressor`]: peak or RMS detector, threshold, ratio,
 //!   soft knee, attack, release, makeup gain;
 //! - [`limiter::Limiter`]: lookahead limiter whose sample peaks never
-//!   exceed the ceiling.
+//!   exceed the ceiling;
+//! - [`gate::Gate`]: noise gate and downward expander with threshold,
+//!   range, attack, hold and release.
 
 // Signal values move between `f32` samples and `f64` internal state, and
 // sample counts between `usize` and `f64`: the casts are intended.
@@ -50,6 +52,7 @@
 pub mod biquad;
 pub mod compressor;
 pub mod eq;
+pub mod gate;
 pub mod limiter;
 pub mod smooth;
 
