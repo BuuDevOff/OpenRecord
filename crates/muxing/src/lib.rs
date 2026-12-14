@@ -425,6 +425,42 @@ mod tests {
     }
 
     #[test]
+    fn open_refuses_a_later_audio_track_the_container_does_not_take() {
+        let muxer = Muxer::default();
+        let tracks = |audios: &[AudioCodec]| {
+            std::iter::once(TrackConfig::Video(video_of(VideoCodec::H264)))
+                .chain(audios.iter().enumerate().map(|(index, &codec)| {
+                    TrackConfig::Audio(AudioTrackConfig {
+                        default: index == 0,
+                        ..audio_of(codec)
+                    })
+                }))
+                .collect::<Vec<_>>()
+        };
+        let sink = Rewritable::default();
+        let refused = muxer.open(
+            Container::Mkv,
+            tracks(&[AudioCodec::Aac, AudioCodec::Opus, AudioCodec::Flac]),
+            Box::new(sink.clone()),
+        );
+        let Err(MuxError::Unsupported(message)) = refused else {
+            panic!("FLAC as the third audio track opened: {refused:?}");
+        };
+        assert_eq!(
+            message,
+            "FLAC in Matroska (MKV): the Matroska writer does not write FLAC yet"
+        );
+        assert!(sink.0.lock().unwrap().is_empty(), "bytes written");
+
+        let taken = muxer.open(
+            Container::Mkv,
+            tracks(&[AudioCodec::Aac, AudioCodec::Opus]),
+            Box::new(sink.clone()),
+        );
+        assert!(taken.is_ok(), "{taken:?}");
+    }
+
+    #[test]
     fn mkv_and_webm_open_the_matroska_writer_on_any_sink() {
         let muxer = Muxer::default();
         for container in [Container::Mkv, Container::WebM] {
