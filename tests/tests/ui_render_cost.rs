@@ -127,8 +127,11 @@ struct FakeState {
     frame: Option<Arc<PreviewFrame>>,
     /// What every frame is drawn from, made once so that reading a frame
     /// allocates nothing, as with the real preview.
-    drawn_from: Option<(Arc<SceneCollection>, Arc<HashMap<SourceId, CanvasSize>>)>,
+    drawn_from: Option<DrawnFrom>,
 }
+
+/// The scenes a frame was drawn from and the size of each source drawn.
+type DrawnFrom = (Arc<SceneCollection>, Arc<HashMap<SourceId, CanvasSize>>);
 
 impl FakePreview {
     fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
