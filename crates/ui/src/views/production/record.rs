@@ -135,12 +135,15 @@ impl RecordState {
         self.shown = RecordControl::from_status(self.status.as_ref(), self.pending);
         self.shown_follow_up =
             RecordFollowUp::from_status(self.status.as_ref(), self.pending, self.folder_problem);
-        self.shown_note = self.missing.as_ref().and_then(|missing| match &self.status {
-            Some(RecorderStatus::Ready {
-                last: Some(last), ..
-            }) if &last.path == missing => Some(SharedString::new_static(RECORDING_MISSING)),
-            _ => None,
-        });
+        self.shown_note = self
+            .missing
+            .as_ref()
+            .and_then(|missing| match &self.status {
+                Some(RecorderStatus::Ready {
+                    last: Some(last), ..
+                }) if &last.path == missing => Some(SharedString::new_static(RECORDING_MISSING)),
+                _ => None,
+            });
     }
 
     /// What the Record shortcut does now: start, stop, or nothing while
@@ -289,7 +292,7 @@ mod tests {
         assert_eq!(record.shortcut_action(), Some(RecordAction::Start));
         record.begin(RecordAction::Start);
         assert_eq!(record.shortcut_action(), None, "busy while starting");
-        record.finish(recording(0));
+        record.finish(recording(0), None);
         assert_eq!(record.shortcut_action(), Some(RecordAction::Stop));
         let after = record.actions;
         record.apply_refresh(after, recording(61));
@@ -361,7 +364,10 @@ mod tests {
         record.finish(saved("Clip.mp4", None), None);
         assert_eq!(record.note(), None);
         assert!(record.looked_for(PathBuf::from("Clip.mp4"), false));
-        assert_eq!(record.note().map(SharedString::as_ref), Some(RECORDING_MISSING));
+        assert_eq!(
+            record.note().map(SharedString::as_ref),
+            Some(RECORDING_MISSING)
+        );
         assert!(!record.looked_for(PathBuf::from("Clip.mp4"), false));
         // Put back, and found.
         assert!(record.looked_for(PathBuf::from("Clip.mp4"), true));

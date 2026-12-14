@@ -110,9 +110,9 @@ pub(super) fn render(
         camera: &camera,
     };
     let status: SharedString = line.text();
-    let follow_up = line
-        .shown_follow_up()
-        .map(|follow_up| follow_up_button(follow_up, &view.transport.follow_up, palette, window, cx));
+    let follow_up = line.shown_follow_up().map(|follow_up| {
+        follow_up_button(follow_up, &view.transport.follow_up, palette, window, cx)
+    });
     let focus = &view.transport;
 
     let go_live_button = output_button(&GO_LIVE, &go_live, &focus.go_live, palette, window, cx);
@@ -413,11 +413,13 @@ fn follow_up_button(
         .aria_label(follow_up.label())
         .aria_description(follow_up.description())
         .child(follow_up.label());
-    reachable(element, focus, radius::SM, palette, window).on_click(cx.listener(|view, _, _, cx| {
+    reachable(element, focus, radius::SM, palette, window).on_click(cx.listener(
+        |view, _, _, cx| {
             if let Some(follow_up) = view.record.follow_up().cloned() {
                 ProductionView::run_follow_up(follow_up, cx);
             }
-        }))
+        },
+    ))
 }
 
 fn camera_button(

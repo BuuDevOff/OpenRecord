@@ -32,7 +32,6 @@ use openrecord_application::services::startup_recovery::StartupRecoveryService;
 use openrecord_recovery::FileRecovery;
 use tracing::{info, warn};
 
-
 /// The name of the startup scan's thread.
 const SCAN_THREAD: &str = "recovery-scan";
 
