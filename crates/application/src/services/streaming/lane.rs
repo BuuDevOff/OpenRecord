@@ -344,7 +344,7 @@ mod tests {
                 (first, second)
             })
         };
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(20));
         assert_eq!(lane.push(key(0)), Pushed::Queued);
         std::thread::sleep(Duration::from_millis(20));
         assert!(lane.close(false), "the lane was live");
@@ -439,7 +439,7 @@ mod tests {
             congested: false,
         };
         lane.update(|info| info.set_status(live(0)));
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(50));
         // A bitrate update keeps the time the destination went live.
         lane.update(|info| info.set_status(live(900)));
         let first = lane.status().live_for.expect("live");
