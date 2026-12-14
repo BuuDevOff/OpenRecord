@@ -273,7 +273,14 @@ prepared-size pieces through a scratch buffer, with the same output.
   control thread; a chain that cannot fade goes back at once. A chain
   replaced again before it has faded in drops the one it was fading
   from, and steps from its mix to its own output: only the latest
-  replacement fades. `set_effect_chain(node, None)` sends `ClearChain`.
+  replacement fades. A node's **first** chain fades in the same way over
+  the dry signal. `set_effect_chain(node, None)` sends `ClearChain`: a
+  chain whose node is in the graph **fades out** to the dry signal over
+  20 ms in its slot (without waiting for its latency: the dry signal
+  plays at once) and is retired once faded; the driver stops reporting
+  it at once, and the control side reuses its slot last, so a new chain
+  rarely cuts that fade. A chain set on a node whose removed chain is
+  still fading out fades in over it.
   `AudioEngine::edit_effect_chain` sends `EditChain` with a `ChainEdit`;
   an edit naming no slot the chain runs (none, or one past the 16 a
   chain runs), the wrong kind of effect or no EQ band is refused on the
@@ -516,10 +523,11 @@ block buffer per chain and both chains' processing during the fade.
     swapped in between two blocks and clicked: on a 0.5-amplitude
     440 Hz tone (largest step 0.02879), adding a 5 ms limiter gave a
     step of 0.47418, moving it 0.34000 and removing it 0.34662. The new
-    chain now fades in over the old one (see Transport). Still cut
-    between two blocks: the **first** effect added to a node (no chain
-    to fade from) and the **last** one removed (`ClearChain`). Every
-    effect of a rebuilt chain restarts from its reset state: a
+    chain now fades in over the old one, a node's first chain over the
+    dry signal, and a removed chain fades out (see Transport). A chain
+    for another channel count (its node changed layout) is still
+    switched between two blocks. Every effect of a rebuilt chain
+    restarts from its reset state: a
     suppressor relearns its floor, and a reverb tail or a delay line
     fades out with the old chain rather than going on. During the fade
     the two chains' outputs can partly cancel (their latencies differ),

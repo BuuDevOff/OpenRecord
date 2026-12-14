@@ -383,3 +383,91 @@ fn a_chain_whose_node_comes_back_starts_from_silence() {
     assert_eq!(first_100ms.to_bits(), 0);
     assert!(later > 0.1);
 }
+
+fn largest_step(signal: &[f32]) -> f32 {
+    signal
+        .windows(2)
+        .map(|w| (w[1] - w[0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_first_chain_fades_in_and_a_removed_one_fades_out() {
+    let keys = [bus(10)];
+    let mut plain = rig_with(&[]);
+    let mut chained = rig_with(&[]);
+    let mut reference = record(&mut plain, &keys, 10);
+    let mut output = record(&mut chained, &keys, 10);
+    let start = output[0][0].len();
+
+    // A 10 ms delay set on the Master bus, which had no chain: it fades
+    // in over the dry signal during two blocks, then the bus is the plain
+    // one 480 samples late, bit for bit.
+    chained
+        .engine
+        .set_effect_chain(bus(10), Some(delay_10ms()))
+        .unwrap();
+    for (all, more) in [
+        (&mut reference, record(&mut plain, &keys, 10)),
+        (&mut output, record(&mut chained, &keys, 10)),
+    ] {
+        for c in 0..2 {
+            all[0][c].extend(&more[0][c]);
+        }
+    }
+    let removed = output[0][0].len();
+    for c in 0..2 {
+        assert!(output[0][c][start + 960..]
+            .iter()
+            .zip(&reference[0][c][start + 480..])
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    // Removed: it fades out to the dry signal during two blocks, then the
+    // bus is the plain one again, bit for bit. The driver no longer
+    // reports the chain once it is removed, while it fades out.
+    assert_eq!(chained.engine.set_effect_chain(bus(10), None).unwrap(), 0);
+    for (all, more) in [
+        (&mut reference, record(&mut plain, &keys, 1)),
+        (&mut output, record(&mut chained, &keys, 1)),
+    ] {
+        for c in 0..2 {
+            all[0][c].extend(&more[0][c]);
+        }
+    }
+    assert!(chained.driver.effect_chain(bus(10)).is_none());
+    for (all, more) in [
+        (&mut reference, record(&mut plain, &keys, 9)),
+        (&mut output, record(&mut chained, &keys, 9)),
+    ] {
+        for c in 0..2 {
+            all[0][c].extend(&more[0][c]);
+        }
+    }
+    for c in 0..2 {
+        assert_eq!(
+            output[0][c][removed + 960..]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>(),
+            reference[0][c][removed + 960..]
+                .iter()
+                .map(|x| x.to_bits())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    // No click either way: a cut between the dry signal and its delayed
+    // copy would step by up to twice the tone's amplitude.
+    let tone = largest_step(&reference[0][0]);
+    let fade_in = largest_step(&output[0][0][start - 1..start + 960]);
+    let fade_out = largest_step(&output[0][0][removed - 1..removed + 960]);
+    println!(
+        "Master bus, 10 ms delay set then removed: largest step {fade_in:.5} fading in, \
+         {fade_out:.5} fading out (the tone {tone:.5}); bit-exact before and after"
+    );
+    assert!(fade_in <= 1.5 * tone, "{fade_in} against {tone}");
+    assert!(fade_out <= 1.5 * tone, "{fade_out} against {tone}");
+    let mixer = chained.engine.metrics().mixer;
+    assert_eq!(mixer.garbage_leaked, 0);
+}

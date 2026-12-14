@@ -305,7 +305,9 @@ impl ControlCore {
         } else {
             if let Some(entry) = self.chains.remove(&key) {
                 self.send(Command::ClearChain { slot: entry.slot });
-                self.free_chain_slots.push(entry.slot);
+                // Reused last: the removed chain fades out in its slot,
+                // and a new chain set there would cut that fade.
+                self.free_chain_slots.insert(0, entry.slot);
                 info!(node = %key, "effect chain removed");
             }
             Ok(0)

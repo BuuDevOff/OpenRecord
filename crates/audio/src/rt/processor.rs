@@ -5,9 +5,10 @@
 //! compiled graph mixes them ([`CompiledGraph::render`], ADR-0021) and
 //! runs the effect chains of its nodes (ADR-0071), and each tap copies
 //! the post-fader signal of its node. The chains live here, not in the
-//! graph, so a graph swap keeps their state; a chain replacing another
-//! on the same node fades in over it, and the old one is retired once
-//! the fade is over. One call renders
+//! graph, so a graph swap keeps their state. A chain set on a node fades
+//! in over the chain it replaces, or over the dry signal, and a removed
+//! chain fades out; what a fade is done with is retired at the start of
+//! the next block. One call renders
 //! one block, at the next pts of the 48 kHz grid, allocating nothing.
 
 use std::ops::Index;
@@ -206,7 +207,7 @@ impl Processor {
     pub fn process_block(&mut self) -> i64 {
         self.garbage.flush();
         self.apply_commands();
-        self.collect_replaced();
+        self.collect_chains();
         let pts = self.next_pts;
 
         for source in self.sources.iter_mut().flatten() {
@@ -256,7 +257,8 @@ impl Processor {
         }
     }
 
-    /// The effect chain running on node `key`, if any.
+    /// The effect chain of node `key`, if any: not a removed one still
+    /// fading out.
     #[must_use]
     pub fn chain(
         &self,
@@ -265,7 +267,7 @@ impl Processor {
         self.inserts
             .iter()
             .flatten()
-            .find(|i| i.key == key)
+            .find(|i| i.key == key && !i.chain.is_leaving())
             .map(|i| &*i.chain)
     }
 
@@ -275,35 +277,79 @@ impl Processor {
         }
     }
 
-    /// `old` left `slot` for the chain just set there. When both run on
-    /// the same node and the node is in the graph, the new chain fades in
-    /// over `old` (ADR-0071), which is retired once the fade is over
-    /// ([`Self::collect_replaced`]); otherwise `old` is retired now.
-    fn replace_chain(&mut self, slot: usize, old: Insert) {
-        let Insert { key, chain, linked } = old;
-        let mut retired = Some(chain);
-        if let Some(Some(new)) = self.inserts.get_mut(slot) {
-            if linked && new.linked && new.key == key {
-                retired = new.chain.fade_in(retired.take());
+    /// Take out of its slot a removed chain of node `key` still fading
+    /// out, in a slot other than `except`.
+    fn take_leaving(
+        &mut self,
+        key: openrecord_application::ports::audio_engine::NodeKey,
+        except: usize,
+    ) -> Option<Insert> {
+        self.inserts
+            .iter_mut()
+            .enumerate()
+            .find(|(slot, entry)| {
+                *slot != except && matches!(entry, Some(i) if i.key == key && i.chain.is_leaving())
+            })
+            .and_then(|(_, entry)| entry.take())
+    }
+
+    /// Start the chain just set in `slot` fading in over what its node
+    /// played (ADR-0071): `old`, the chain it replaced in the slot, when
+    /// that ran on the same node; otherwise `leaving`, a removed chain of
+    /// the node still fading out; otherwise the dry signal. Nothing fades
+    /// when the node is not in the graph. A chain faded from is retired
+    /// once the fade is over ([`Self::collect_chains`]), any other now.
+    fn start_chain(&mut self, slot: usize, old: Option<Insert>, leaving: Option<Insert>) {
+        let counters = &self.links.counters;
+        let (new_key, new_linked) = match self.inserts.get(slot) {
+            Some(Some(new)) => (Some(new.key), new.linked),
+            _ => (None, false),
+        };
+        let mut from = None;
+        for insert in [old, leaving].into_iter().flatten() {
+            let Insert { key, chain, linked } = insert;
+            if from.is_none() && new_linked && linked && new_key == Some(key) {
+                from = Some(chain);
+            } else {
+                self.garbage.retire(Garbage::Chain(chain), counters);
             }
         }
-        if let Some(chain) = retired {
-            self.garbage
-                .retire(Garbage::Chain(chain), &self.links.counters);
+        if new_linked {
+            if let Some(Some(new)) = self.inserts.get_mut(slot) {
+                from = new.chain.fade_in(from);
+            }
+        }
+        if let Some(chain) = from {
+            self.garbage.retire(Garbage::Chain(chain), counters);
         }
     }
 
-    /// Retire the chains that running chains have faded in over. A chain
-    /// whose node left the graph ends its fade first: nothing plays it.
-    fn collect_replaced(&mut self) {
-        for insert in self.inserts.iter_mut().flatten() {
+    /// Retire what the chains are done with: the chains running chains
+    /// have faded in over, and removed chains that have faded out. A
+    /// chain whose node left the graph ends its fades first: nothing
+    /// plays it.
+    fn collect_chains(&mut self) {
+        let counters = &self.links.counters;
+        let mut left = false;
+        for entry in &mut self.inserts {
+            let Some(insert) = entry.as_mut() else {
+                continue;
+            };
             if !insert.linked {
                 insert.chain.end_fade();
             }
             if let Some(old) = insert.chain.take_replaced() {
-                self.garbage
-                    .retire(Garbage::Chain(old), &self.links.counters);
+                self.garbage.retire(Garbage::Chain(old), counters);
             }
+            if insert.chain.has_left() {
+                if let Some(gone) = entry.take() {
+                    self.garbage.retire(Garbage::Chain(gone.chain), counters);
+                    left = true;
+                }
+            }
+        }
+        if left {
+            self.relink_inserts();
         }
     }
 
@@ -397,15 +443,34 @@ impl Processor {
                         continue;
                     };
                     let old = entry.replace(Insert::new(key, chain));
+                    let leaving = self.take_leaving(key, slot);
                     self.relink_inserts();
-                    if let Some(old) = old {
-                        self.replace_chain(slot, old);
-                    }
+                    self.start_chain(slot, old, leaving);
                 }
                 Command::ClearChain { slot } => {
-                    if let Some(old) = self.inserts.get_mut(slot).and_then(Option::take) {
-                        self.garbage.retire(Garbage::Chain(old.chain), counters);
-                        self.relink_inserts();
+                    let state = self
+                        .inserts
+                        .get(slot)
+                        .and_then(Option::as_ref)
+                        .map(|i| (i.linked, i.chain.is_leaving()));
+                    match state {
+                        // Playing: it fades out, and is retired once it
+                        // has left (`collect_chains`).
+                        Some((true, false)) => {
+                            if let Some(Some(insert)) = self.inserts.get_mut(slot) {
+                                if let Some(old) = insert.chain.fade_out() {
+                                    self.garbage.retire(Garbage::Chain(old), counters);
+                                }
+                            }
+                        }
+                        Some((false, false)) => {
+                            if let Some(old) = self.inserts.get_mut(slot).and_then(Option::take) {
+                                self.garbage.retire(Garbage::Chain(old.chain), counters);
+                                self.relink_inserts();
+                            }
+                        }
+                        // Empty, or already leaving.
+                        Some((_, true)) | None => {}
                     }
                 }
                 Command::EditChain { slot, edit } => {
