@@ -184,12 +184,12 @@ MXCSR stays untouched.
   smoothed over 20 ms; the **noise floor** follows it down at once and
   rises at most 5 dB/s (a minimum tracker, so it settles on the quiet
   moments between words and follows noise that grows slowly); a frame
-  of **digital silence** (windowed mean square below −160 dBFS: a muted
-  source, one not started yet, a closed gate before it) passes as it is
-  and teaches the estimates nothing, since a floor pulled to zero would
-  never rise from it, and after a `prepare` or `reset` the first three
-  frames that are not silent set the power and the floor directly, so a
-  noise that starts after silence is learnt at once; the gain
+  either half of which is **digital silence** (windowed mean square
+  below −160 dBFS: a muted source, one not started yet; not the zeros a
+  `prepare` or `reset` leaves in the first frame) passes as it is and
+  teaches the estimates nothing, since a floor pulled to zero would
+  never rise from it, and one pulled down by a frame where a sound fills
+  a few samples after silence would take many seconds to rise; the gain
   is `max(1 − β·floor/power, −reduction)` with `β` the sensitivity as a
   power ratio (default 6 dB); the gain rises at once and falls with a
   50 ms time constant against musical noise. **Latency: one frame**
@@ -391,10 +391,16 @@ and the size of the delay lines, which the mixer cannot allocate.
     room size 1 gave +2.98 dBFS RMS and sample peaks of 6.47; a limiter
     after it keeps the bus in range;
   - the suppressor takes any sound held for many seconds for noise (the
-    floor rises 5 dB/s under it), needs about 2 s to learn a noise that
-    replaces another (a noise after silence or a reset is learnt at
-    once: −10.4 to −16.4 dB in the first second, full reduction from the
-    second),
+    floor rises 5 dB/s under it), learns a noise from where its first
+    frames put the floor and then rises at most 5 dB/s (steady noise from
+    the start: 4.7 to 5.0 dB less in the first second, the full
+    reduction from 3 s), takes the first sound after digital silence
+    partly for noise (a 1 kHz burst over noise after 2 s of silence lost
+    2.66 to 4.12 dB over its first 250 ms, against 0.12 dB at most from
+    the first sample), is pulled down by a signal attenuated rather than
+    silenced (a closed gate before it: steady noise 80 dB down for 1 s
+    left no reduction for the 6 s measured after it), so a gate belongs
+    after the suppressor,
     passes transients (a click, a hard-gated tone's edges), and holds
     the bins a sound opened for about 50 ms after it, so the noise just
     after a word is reduced less (21.1 dB instead of 30 at 100 ms);
@@ -459,7 +465,7 @@ and the size of the delay lines, which the mixer cannot allocate.
   1, with 60 dB decay times of 0.65, 1.15, 2.45 and 8.80 s and exact
   zeros from 6.42, 13.02 and 28.38 s (room 1 still decaying at 60 s);
   no growth under 10 s of full-scale noise at room 1; the suppressor
-  reaching −12.0, −19.9 and −29.2 dB on steady noise for reductions of
+  reaching −12.0, −19.9 and −29.1 dB on steady noise for reductions of
   12, 20 and 30 dB (and −19.9 dB for 20 dB on a noise that starts
   after one block or 2 s of silence, and after a 0.5 s mute in it),
   removing 11.9, 19.4 and 26.7 dB of noise between
