@@ -1,4 +1,5 @@
-//! Effect chains in the routing file, added in version 2 (ADR-0071).
+//! Effect chains in the routing file, added in version 2, and effect
+//! presets, added in version 3 (ADR-0071).
 //!
 //! ```json
 //! "effects": [
@@ -17,6 +18,16 @@
 //! ]
 //! ```
 //!
+//! Version 3 adds the effect presets next to the document, each a named
+//! chain in the same form:
+//!
+//! ```json
+//! "effect_presets": [
+//!   { "id": 1, "name": "Voice",
+//!     "chain": [ { "bypass": false, "mix": 1.0, "effect": { "type": "limiter", ... } } ] }
+//! ]
+//! ```
+//!
 //! An EQ lists its bands in order, `null` for an unused one; trailing
 //! unused bands are not written. Effect types are `eq`, `compressor`,
 //! `limiter`, `gate`, `delay`, `reverb` and `denoise`; the values are
@@ -24,10 +35,11 @@
 
 use std::collections::BTreeMap;
 
+use openrecord_domain::audio_routing::limits::MAX_EFFECT_PRESETS;
 use openrecord_domain::audio_routing::{
-    CompressorSettings, DelaySettings, DenoiseSettings, Detector, Effect, EffectChain, EffectSlot,
-    EqBand, EqSettings, FilterKind, GateMode, GateSettings, LimiterSettings, NodeRef,
-    ReverbSettings, EQ_BANDS,
+    CompressorSettings, DelaySettings, DenoiseSettings, Detector, Effect, EffectChain,
+    EffectPreset, EffectPresetId, EffectSlot, EqBand, EqSettings, FilterKind, GateMode,
+    GateSettings, LimiterSettings, NodeRef, ReverbSettings, EQ_BANDS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +48,14 @@ use super::{node_from, node_to, NodeV1};
 #[derive(Serialize, Deserialize)]
 pub(super) struct ChainEntryV2 {
     node: NodeV1,
+    chain: Vec<SlotV2>,
+}
+
+/// An effect preset, since version 3.
+#[derive(Serialize, Deserialize)]
+pub(super) struct EffectPresetV3 {
+    id: u64,
+    name: String,
     chain: Vec<SlotV2>,
 }
 
@@ -131,15 +151,30 @@ pub(super) fn effects_to(effects: &BTreeMap<NodeRef, EffectChain>) -> Vec<ChainE
         .iter()
         .map(|(node, chain)| ChainEntryV2 {
             node: node_to(*node),
-            chain: chain
-                .slots
-                .iter()
-                .map(|slot| SlotV2 {
-                    bypass: slot.bypass,
-                    mix: slot.mix,
-                    effect: effect_to(&slot.effect),
-                })
-                .collect(),
+            chain: chain_to(chain),
+        })
+        .collect()
+}
+
+pub(super) fn effect_presets_to(presets: &[EffectPreset]) -> Vec<EffectPresetV3> {
+    presets
+        .iter()
+        .map(|preset| EffectPresetV3 {
+            id: preset.id.get(),
+            name: preset.name.clone(),
+            chain: chain_to(&preset.chain),
+        })
+        .collect()
+}
+
+fn chain_to(chain: &EffectChain) -> Vec<SlotV2> {
+    chain
+        .slots
+        .iter()
+        .map(|slot| SlotV2 {
+            bypass: slot.bypass,
+            mix: slot.mix,
+            effect: effect_to(&slot.effect),
         })
         .collect()
 }
@@ -232,25 +267,52 @@ fn effect_to(effect: &Effect) -> EffectV2 {
 pub(super) fn effects_from(entries: Vec<ChainEntryV2>) -> Option<BTreeMap<NodeRef, EffectChain>> {
     let mut effects = BTreeMap::new();
     for entry in entries {
-        let chain = EffectChain {
-            slots: entry
-                .chain
-                .into_iter()
-                .map(|slot| {
-                    Some(EffectSlot {
-                        effect: effect_from(slot.effect)?,
-                        bypass: slot.bypass,
-                        mix: slot.mix,
-                    })
-                })
-                .collect::<Option<_>>()?,
-        };
+        let chain = chain_from(entry.chain)?;
         if effects.insert(node_from(entry.node), chain).is_some() {
             return None;
         }
     }
     effects.retain(|_, chain: &mut EffectChain| !chain.is_empty());
     Some(effects)
+}
+
+/// The effect presets of a file. Unlike the document's chains they are
+/// checked here, as nothing validates them later: `None` when there are
+/// more than [`MAX_EFFECT_PRESETS`], two share an identifier, or one is
+/// not well formed ([`EffectPreset::is_well_formed`]: an empty chain or a
+/// value out of range among others).
+pub(super) fn effect_presets_from(entries: Vec<EffectPresetV3>) -> Option<Vec<EffectPreset>> {
+    if entries.len() > MAX_EFFECT_PRESETS {
+        return None;
+    }
+    let mut presets: Vec<EffectPreset> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let preset = EffectPreset {
+            id: EffectPresetId::from_raw(entry.id),
+            name: entry.name,
+            chain: chain_from(entry.chain)?,
+        };
+        if !preset.is_well_formed() || presets.iter().any(|p| p.id == preset.id) {
+            return None;
+        }
+        presets.push(preset);
+    }
+    Some(presets)
+}
+
+fn chain_from(slots: Vec<SlotV2>) -> Option<EffectChain> {
+    Some(EffectChain {
+        slots: slots
+            .into_iter()
+            .map(|slot| {
+                Some(EffectSlot {
+                    effect: effect_from(slot.effect)?,
+                    bypass: slot.bypass,
+                    mix: slot.mix,
+                })
+            })
+            .collect::<Option<_>>()?,
+    })
 }
 
 fn filter_from(kind: FilterKindV2) -> FilterKind {

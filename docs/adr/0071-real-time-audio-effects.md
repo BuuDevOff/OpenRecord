@@ -4,8 +4,8 @@
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
 - **Related:** `TASK.md` 6.7 (EQ, compressor, limiter, gate, expander,
-  delay, reverb, effect chains with bypass and wet/dry; presets are not
-  part of this decision) and 6.1g (noise suppression);
+  delay, reverb, effect chains with bypass and wet/dry, effect presets)
+  and 6.1g (noise suppression);
   `docs/specs/advanced-audio-routing-engine.md` (the equalizer,
   compressor, limiter, noise gate and noise suppression of its
   processing list). Code in `crates/audio/src/effects.rs`,
@@ -354,6 +354,29 @@ prepared-size pieces through a scratch buffer, with the same output.
   a value out of range is corrupt and set aside like any other. An entry
   with an empty chain is never written; a hand-made one is dropped on
   reading, so the document still holds no empty chain.
+- **Effect presets** (`audio_routing::effect_preset`, the service's
+  `effect_presets.rs`): an `EffectPreset { id, name, chain }` is a named
+  copy of one node's chain, kept next to the document like the routing
+  presets, at most 64 (`MAX_EFFECT_PRESETS`), numbered one past the
+  highest in their own list. `save_effect_preset(node, name)` copies the
+  applied chain of a node (refused for a node with no effect,
+  `AudioRoutingError::NoEffects`); `rename_effect_preset` and
+  `delete_effect_preset` change the list, not the routing, so they are
+  not undoable, as for the routing presets;
+  `apply_effect_preset(id, node)` replaces the node's chain in the draft
+  through the same path as every effect edit: one undo step, no step
+  when the node already has that chain, and in the engine a rebuilt
+  chain that fades in over the old one. A node keeps no link to the
+  preset it got its chain from. The routing file stores them as
+  `effect_presets: [ { "id", "name", "chain": [ ...slots as above ] } ]`
+  in **version 3** of `openrecord.audio-routing`, the version that also
+  adds the strip pan (ADR-0074); both were added before version 3
+  reached `main`. A preset is checked when the file is read, since
+  nothing validates it later: identifier 0, two presets with one
+  identifier, an invalid name, an empty chain, a value out of range or
+  more than 64 presets make the file corrupt. A version 1 or 2 file
+  reads with no effect presets, whatever it holds. The routing preset
+  file does not change.
 - **Plan**: `MixPlan::effects` carries the chains as `ChainPlan { key,
   chain }` on the nodes' engine keys. `Some` lists every chain the
   engine runs; `None` leaves the engine's chains alone (the
@@ -500,6 +523,17 @@ running, held for the new chain's latency, then crossfaded over 20 ms,
 as a slot does when it comes out of bypass (see Transport). It costs a
 block buffer per chain and both chains' processing during the fade.
 
+### Effect presets inside routing presets, or in files of their own
+
+A routing preset already holds every chain of its document, so a
+"voice" chain could be carried by a routing preset; applying one,
+though, replaces the whole routing, not one node's effects. Exporting
+an effect preset as a file of its own would need a third format and a
+codec port of its own, or a second method on `AudioPresetCodec` and
+every implementation of it; left for when the effects UI shows what
+users share. Factory presets (a voice chain shipped with the app) need
+values tuned on real microphones, which no test here has.
+
 ## Consequences
 
 - Positive: seven effects exist with the measured accuracy below;
@@ -567,7 +601,8 @@ block buffer per chain and both chains' processing during the fade.
     passes transients (a click, a hard-gated tone's edges), and holds
     the bins a sound opened for about 50 ms after it, so the noise just
     after a word is reduced less (21.1 dB instead of 30 at 100 ms);
-  - no presets, no sidechain input, no true-peak limiting;
+  - no factory presets, and effect presets cannot be exported or
+    imported as files; no sidechain input, no true-peak limiting;
   - only sample rates and blocks generated in tests and the simulated
     devices of the engine tests were exercised; no effect has processed
     a real device stream;

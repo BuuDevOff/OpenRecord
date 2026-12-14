@@ -1,7 +1,8 @@
 //! On-disk format of the audio routing, version 3 (ADR-0021, ADR-0071,
 //! ADR-0074).
 //!
-//! The routing file holds the current document and the user's presets:
+//! The routing file holds the current document, the user's presets and
+//! their effect presets:
 //!
 //! ```json
 //! {
@@ -38,7 +39,8 @@
 //!                 "groups": [], "viewport": { "x": 0.0, "y": 0.0, "zoom": 1.0 } },
 //!     "effects": [ { "node": { "bus": 8 }, "chain": [ ... ] } ]
 //!   },
-//!   "presets": [ { "id": 1, "name": "Podcast", "document": { ... } } ]
+//!   "presets": [ { "id": 1, "name": "Podcast", "document": { ... } } ],
+//!   "effect_presets": [ { "id": 1, "name": "Voice", "chain": [ ... ] } ]
 //! }
 //! ```
 //!
@@ -53,9 +55,11 @@
 //!   nodes ([`effects`] shows their form). Both formats moved to 2
 //!   together, since a preset holds a document. A version 1 file or
 //!   preset is still read, as a routing without effects.
-//! - **3** adds `pan` to every strip, in `-1.0..=1.0`. A version 1 or 2
-//!   file or preset is still read, with every strip centred; writing
-//!   always produces version 3.
+//! - **3** adds `pan` to every strip, in `-1.0..=1.0`, and
+//!   `effect_presets` to the routing file, named effect chains next to
+//!   the document. A version 1 or 2 file or preset is still read, with
+//!   every strip centred and no effect preset; writing always produces
+//!   version 3. Both additions were made before version 3 reached `main`.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -102,6 +106,9 @@ const EFFECTS_VERSION: u64 = 2;
 /// The first version with a pan on every strip.
 const PAN_VERSION: u64 = 3;
 
+/// The first version with effect presets.
+const EFFECT_PRESETS_VERSION: u64 = 3;
+
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DecodeError {
@@ -141,6 +148,9 @@ struct FileV1 {
     version: u64,
     document: DocumentV1,
     presets: Vec<PresetV1>,
+    /// Since version 3; absent before.
+    #[serde(default)]
+    effect_presets: Vec<effects::EffectPresetV3>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -426,11 +436,16 @@ fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument
     document_from(document)
 }
 
-/// Parse a routing file. The document must validate and every preset
-/// must be well formed, or the file is corrupt.
+/// Parse a routing file. The document must validate and every preset and
+/// effect preset must be well formed, or the file is corrupt.
 pub(super) fn decode(bytes: &[u8]) -> Result<AudioRoutingState, DecodeError> {
     let version = check_envelope(bytes, FORMAT)?;
     let file: FileV1 = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
+    let effect_presets = if version < EFFECT_PRESETS_VERSION {
+        Vec::new()
+    } else {
+        effects::effect_presets_from(file.effect_presets).ok_or(DecodeError::Corrupt)?
+    };
     let document = document_of(file.document, version).ok_or(DecodeError::Corrupt)?;
     if validate(&document).is_err() || file.presets.len() > MAX_PRESETS {
         return Err(DecodeError::Corrupt);
@@ -448,7 +463,11 @@ pub(super) fn decode(bytes: &[u8]) -> Result<AudioRoutingState, DecodeError> {
         }
         presets.push(preset);
     }
-    Ok(AudioRoutingState { document, presets })
+    Ok(AudioRoutingState {
+        document,
+        presets,
+        effect_presets,
+    })
 }
 
 /// Serialise a routing state: pretty-printed, with a final newline. The
@@ -464,6 +483,7 @@ pub(super) fn encode(state: &AudioRoutingState) -> Result<Vec<u8>, EncodeError> 
             .iter()
             .map(preset_to)
             .collect::<Result<_, _>>()?,
+        effect_presets: effects::effect_presets_to(&state.effect_presets),
     };
     let mut bytes = serde_json::to_vec_pretty(&file)
         .map_err(|error| EncodeError::Unrepresentable(error.to_string()))?;
@@ -1039,10 +1059,11 @@ fn routes_from(routes: RoutesV1) -> Option<Routes> {
 mod tests {
     use std::collections::BTreeMap;
 
+    use openrecord_domain::audio_routing::limits::MAX_EFFECT_PRESETS;
     use openrecord_domain::audio_routing::{
         default_document, CompressorSettings, DelaySettings, DenoiseSettings, Detector, Effect,
-        EffectChain, EffectSlot, EqBand, EqSettings, FilterKind, GateMode, GateSettings,
-        LimiterSettings, ReverbSettings,
+        EffectChain, EffectPreset, EffectPresetId, EffectSlot, EqBand, EqSettings, FilterKind,
+        GateMode, GateSettings, LimiterSettings, ReverbSettings,
     };
 
     use super::*;
@@ -1333,12 +1354,25 @@ mod tests {
     fn state() -> AudioRoutingState {
         let document = rich_document();
         let preset = RoutingPreset::capture(PresetId::from_raw(2), "Everything", &document);
+        // Every chain of the document as an effect preset, numbered 2, 4,
+        // 6 and 8: identifiers are kept as they are, gaps included.
+        let effect_presets = document
+            .effects
+            .values()
+            .zip(1_u64..)
+            .map(|(chain, n)| EffectPreset {
+                id: EffectPresetId::from_raw(n * 2),
+                name: format!("Chain {n}"),
+                chain: chain.clone(),
+            })
+            .collect();
         AudioRoutingState {
             document,
             presets: vec![
                 preset,
                 RoutingPreset::capture(PresetId::from_raw(5), "Default", &default_document()),
             ],
+            effect_presets,
         }
     }
 
@@ -1364,6 +1398,8 @@ mod tests {
             "\"kind\": \"high_shelf\"",
             "\"detector\": \"rms\"",
             "\"detector\": \"peak\"",
+            "\"effect_presets\": [",
+            "\"name\": \"Chain 4\"",
         ] {
             assert!(text.contains(expected), "{expected} missing from\n{text}");
         }
@@ -1561,8 +1597,10 @@ mod tests {
         for preset in &mut expected.presets {
             preset.document.effects.clear();
         }
+        expected.effect_presets.clear();
         let bytes = edit(&state(), |v| {
             v["version"] = 1.into();
+            v.as_object_mut().unwrap().remove("effect_presets");
             v["document"].as_object_mut().unwrap().remove("effects");
             for preset in v["presets"].as_array_mut().unwrap() {
                 preset["document"]
@@ -1632,12 +1670,14 @@ mod tests {
 
     #[test]
     fn version_2_files_and_presets_read_with_every_strip_centred() {
-        // Written as version 2, with the pans a version 2 build could not
-        // have written: they are ignored, as any unknown field, and the
-        // effects are kept.
+        // Written as version 2, with the pans and effect presets a version
+        // 2 build could not have written: they are ignored, as any unknown
+        // field, and the effects are kept.
         let bytes = edit(&state(), |v| v["version"] = 2.into());
         let read = decode(&bytes).unwrap();
-        assert_eq!(read, centred(state()));
+        let mut expected = centred(state());
+        expected.effect_presets.clear();
+        assert_eq!(read, expected);
         assert!(!read.document.effects.is_empty());
         // Without the field at all, as version 2 wrote it.
         let bytes = edit(&state(), |v| {
@@ -1655,6 +1695,7 @@ mod tests {
         let expected = centred(AudioRoutingState {
             document: preset.document.clone(),
             presets: Vec::new(),
+            effect_presets: Vec::new(),
         });
         assert_eq!(read.document, expected.document);
     }
@@ -1772,6 +1813,85 @@ mod tests {
                 edit(&state, |v| {
                     let first = v["document"]["effects"][0].clone();
                     v["document"]["effects"].as_array_mut().unwrap().push(first);
+                }),
+            ),
+        ];
+        for (label, bytes) in cases {
+            assert_eq!(decode(&bytes), Err(DecodeError::Corrupt), "{label}");
+        }
+    }
+
+    #[test]
+    fn effect_presets_round_trip_bit_for_bit() {
+        let state = state();
+        let back = decode(&encode(&state).unwrap()).unwrap();
+        assert_eq!(back.effect_presets.len(), 4);
+        for (a, b) in state.effect_presets.iter().zip(&back.effect_presets) {
+            assert_eq!(a.id, b.id);
+            assert_eq!(a.name, b.name);
+            assert_eq!(format!("{:?}", a.chain), format!("{:?}", b.chain));
+            for (x, y) in a.chain.slots.iter().zip(&b.chain.slots) {
+                assert_eq!(x.mix.to_bits(), y.mix.to_bits());
+            }
+        }
+        // A file without the field, as version 3 wrote it before effect
+        // presets existed, reads with none.
+        let bytes = edit(&state, |v| {
+            v.as_object_mut().unwrap().remove("effect_presets");
+        });
+        let read = decode(&bytes).unwrap();
+        assert!(read.effect_presets.is_empty());
+        assert_eq!(read.document, state.document);
+    }
+
+    #[test]
+    fn malformed_effect_presets_are_corrupt() {
+        let state = state();
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "empty chain",
+                edit(&state, |v| {
+                    v["effect_presets"][0]["chain"] = serde_json::json!([]);
+                }),
+            ),
+            (
+                "identifier 0",
+                edit(&state, |v| v["effect_presets"][0]["id"] = 0.into()),
+            ),
+            (
+                "two presets with one identifier",
+                edit(&state, |v| {
+                    let id = v["effect_presets"][0]["id"].clone();
+                    v["effect_presets"][1]["id"] = id;
+                }),
+            ),
+            (
+                "empty name",
+                edit(&state, |v| v["effect_presets"][0]["name"] = "".into()),
+            ),
+            (
+                "mix out of range",
+                edit(&state, |v| {
+                    v["effect_presets"][0]["chain"][0]["mix"] = 2.into();
+                }),
+            ),
+            (
+                "unknown effect",
+                edit(&state, |v| {
+                    v["effect_presets"][0]["chain"][0]["effect"] =
+                        serde_json::json!({"type": "chorus"});
+                }),
+            ),
+            (
+                "too many presets",
+                edit(&state, |v| {
+                    let list = v["effect_presets"].as_array_mut().unwrap();
+                    let first = list[0].clone();
+                    for n in 0..MAX_EFFECT_PRESETS {
+                        let mut copy = first.clone();
+                        copy["id"] = (100 + n).into();
+                        list.push(copy);
+                    }
                 }),
             ),
         ];

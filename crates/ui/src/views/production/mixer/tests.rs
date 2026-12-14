@@ -91,6 +91,7 @@ fn open(document: RoutingDocument) -> Rig {
     let repository = Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
         document,
         presets: Vec::new(),
+        effect_presets: Vec::new(),
     }));
     let routing = Arc::new(
         AudioRoutingService::open(repository, Arc::new(UnavailablePresetCodec))

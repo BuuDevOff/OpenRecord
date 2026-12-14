@@ -15,6 +15,8 @@
 //! removing, moving and bypassing an effect, and changing its mix or
 //! settings, are undoable edits of the draft. Values out of range are
 //! refused before anything changes ([`AudioRoutingError::Effect`]).
+//! Effect presets save a node's chain under a name and apply it to any
+//! node as one such edit (`effect_presets.rs`).
 //!
 //! Undo and redo walk the draft's history (at most [`MAX_HISTORY`]
 //! steps). The strip edits of one gesture, such as a fader drag or a held
@@ -31,8 +33,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_EFFECT_CHAINS, MAX_PRESETS};
 use openrecord_domain::audio_routing::{
     default_document, validate, AudioRoutingState, CommandError, DestinationMix, Effect,
-    EffectChain, EffectError, EffectSlot, NodeRef, PresetId, RoutingCommand, RoutingDocument,
-    RoutingIssue, RoutingPreset, Strip, ValidatedRouting,
+    EffectChain, EffectError, EffectPresetId, EffectSlot, NodeRef, PresetId, RoutingCommand,
+    RoutingDocument, RoutingIssue, RoutingPreset, Strip, ValidatedRouting,
 };
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
@@ -42,6 +44,8 @@ use crate::errors::ApplicationError;
 use crate::ports::audio_engine::{AudioEngineError, AudioEnginePort, MixPlan, TapId};
 use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::services::audio_plan::{build_plan, destination_tap};
+
+mod effect_presets;
 
 /// Undo steps kept.
 pub const MAX_HISTORY: usize = 100;
@@ -97,6 +101,15 @@ pub enum AudioRoutingError {
     /// The preset's routing does not validate.
     #[error("the preset is not a valid routing ({} issues)", .0.len())]
     InvalidPreset(Vec<RoutingIssue>),
+    /// No effect preset has this identifier.
+    #[error("{0} does not exist")]
+    UnknownEffectPreset(EffectPresetId),
+    /// The effect preset list is full.
+    #[error("at most {0} effect presets are allowed")]
+    TooManyEffectPresets(usize),
+    /// The node has no effect to save as a preset.
+    #[error("{0} has no effect to save")]
+    NoEffects(NodeRef),
     /// The undo history is empty.
     #[error("nothing to undo")]
     NothingToUndo,
@@ -325,6 +338,7 @@ impl AudioRoutingService {
         let state = AudioRoutingState {
             document: valid.document().clone(),
             presets: inner.applied.presets.clone(),
+            effect_presets: inner.applied.effect_presets.clone(),
         };
         self.store(inner, state)?;
         send(inner, &valid)?;
@@ -523,6 +537,7 @@ impl AudioRoutingService {
         let state = AudioRoutingState {
             document: inner.applied.document.clone(),
             presets,
+            effect_presets: inner.applied.effect_presets.clone(),
         };
         self.store(inner, state)
     }

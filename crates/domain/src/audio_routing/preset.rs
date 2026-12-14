@@ -14,6 +14,7 @@
 //! replacements). The identifier counter never goes back.
 
 use super::defaults::default_document;
+use super::effect_preset::EffectPreset;
 use super::ids::PresetId;
 use super::model::RoutingDocument;
 use super::validate::validate;
@@ -75,13 +76,16 @@ fn adds_no_issue(candidate: &RoutingDocument) -> bool {
     }
 }
 
-/// Everything persisted for audio routing: the document and the presets.
+/// Everything persisted for audio routing: the document, the presets and
+/// the effect presets.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AudioRoutingState {
     /// The current routing.
     pub document: RoutingDocument,
     /// Saved presets, in the user's order.
     pub presets: Vec<RoutingPreset>,
+    /// Saved effect presets, in the user's order.
+    pub effect_presets: Vec<EffectPreset>,
 }
 
 impl Default for AudioRoutingState {
@@ -89,6 +93,7 @@ impl Default for AudioRoutingState {
         Self {
             document: default_document(),
             presets: Vec::new(),
+            effect_presets: Vec::new(),
         }
     }
 }
