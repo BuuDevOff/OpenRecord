@@ -6,16 +6,18 @@
 - **Related:** `TASK.md` 8.6e (salvage past a damaged middle fragment,
   progress reporting for repair and validation, per-fragment content
   checksums), with the recursive scan of the recordings folder done in
-  the same package. Code in `crates/recovery/src/walk/salvage.rs`,
-  `splice.rs`, `progress.rs`, `journal.rs`, `scanner.rs`, `repair.rs`,
-  `validate.rs`, `classify.rs`; port in
+  the same package, and 7.5j (recovery of Matroska recordings, refusal
+  of classic MP4 and MOV recordings). Code in
+  `crates/recovery/src/walk/salvage.rs`, `splice.rs`, `progress.rs`,
+  `journal.rs`, `scanner.rs`, `repair.rs`, `validate.rs`, `classify.rs`,
+  `matroska.rs`, `matroska/copy.rs`, `ebml.rs`; port in
   `crates/application/src/ports/recovery.rs`; use case in
   `crates/application/src/services/recovery.rs` and
   `startup_recovery.rs`. Builds on
   [ADR-0013](0013-durable-checkpoints-and-recovery-journal.md),
   [ADR-0025](0025-startup-recovery-scanner-and-repair.md) and
   [ADR-0051](0051-one-copy-packets-and-asynchronous-durability.md).
-- **Supersedes / superseded by:** none. Revises ADR-0025 in four places,
+- **Supersedes / superseded by:** none. Revises ADR-0025 in five places,
   listed under "What changes in ADR-0025", and bumps the ADR-0013
   journal format from version 1 to version 2.
 
@@ -203,16 +205,94 @@ instead of failing the scan. Recordings in progress given with their
 folder are matched in that folder only; a bare file name matches that
 name in every folder scanned, which errs towards not reading a file.
 
+### Matroska recordings
+
+`Recording::start` accepts fragmented MP4, Matroska and WebM, and
+refuses classic MP4 and MOV before anything is created, with the reason:
+such a file is unreadable until it is finished, so a crash would lose
+all of it (`Container::survives_a_crash`). Fragmented MP4 stays the
+default. ADR-0070 explains why classic files cannot be checkpointed.
+
+The scan recognises a Matroska or WebM file by its EBML header, whatever
+its journal says, and walks it without decoding, as it walks MP4
+fragments (`crates/recovery/src/matroska.rs`, `ebml.rs`):
+
+- The header: `DocType` `matroska` or `webm`, one `Segment`, and before
+  the first `Cluster` an `Info` and a `Tracks` of 1 to 64 entries with
+  distinct numbers. A cut there is an incomplete header; anything else
+  wrong is a damaged one. A file another application wrote (its
+  `MuxingApp` is not Open Record) without a journal is not a recording.
+- A complete cluster is the unit, as a fragment is: the journal's
+  checkpoints count clusters as fragments and blocks as samples (the
+  Matroska writer's checkpoint ends on a closed cluster, ADR-0070). Each
+  cluster starts with its `Timestamp` and holds `SimpleBlock`s without
+  lacing, of declared tracks; anything else in it is damage. A cluster
+  of known size ends where its size says; one of unknown size (the live
+  layout, or a crash before the writer filled its size in) ends where
+  the next level 1 element starts or the segment ends. One that runs to
+  the end of the file is cut, unless the journal's durable record ends
+  exactly there: the writer closed and synced it, and nothing else
+  vouches for a cluster.
+- Times: block time (cluster time plus offset, in `TimestampScale`
+  units) minus the track's `CodecDelay`, plus its `DefaultDuration` or,
+  without one, the time since the track's previous block. A Matroska
+  time has a resolution of one millisecond, so the scan tolerates two
+  ticks of difference with the journal's duration before it reports
+  one.
+- After the clusters, only the `Cues` and other level 1 elements; a
+  cluster after them is damage. Salvage past damage and checksums do
+  not apply: the walk stops at the first cluster that is not whole, and
+  the journal of a Matroska recording carries no checksums (its writer
+  does not read the recording back).
+
+The repaired copy keeps every byte of the recording at its offset up to
+the end of its last complete cluster, so every position in the file
+stays right, and rewrites in place, in the room the writer kept:
+
+- the segment's 8-byte size, to the copy's segment;
+- the `SeekHead` and the `Void`s after it, to a `SeekHead` naming the
+  `Info`, the `Tracks` and the new `Cues`;
+- the `Info`'s `Duration`, or the `Void` kept for it, to the duration of
+  the clusters kept (an 8-byte float, or a 4-byte one in less room);
+- the 8-byte unknown size of each cluster kept.
+
+It appends `Cues` built as the writer builds them: one cue point per
+cluster that starts with a keyframe of the first track. A part without
+room is left as it is; an unknown size and a missing `Duration` are
+valid Matroska. The copy's content (`Content::bytes`) is the end of its
+last cluster in the recording; the copy is longer by its `Cues`. The
+validation walks the copy, finds the recording's cluster boundary there,
+compares what both hold, then rebuilds the copy's bytes from the
+recording and compares them byte for byte, as for a salvaged MP4 copy.
+
+Classic MP4 and MOV files (an `mdat` before any `moov`) are recognised
+too: one whose `moov` was never written is reported as not recoverable,
+with the reason (`UnrecoverableReason::MovieMissing`): "the file is a
+classic MP4 or MOV whose index is written only when it is finished, and
+that index was never written". A classic file whose `moov` is whole is
+not a recording; with a journal whose final record has its length, it
+is clean. The scan lists `.mp4`, `.mkv`, `.webm` and `.mov` files.
+
+Journals name their container with `journal_container`: `fmp4`, `mkv`,
+`webm`, and `mp4` and `mov` for files of builds that did not refuse
+them. A new name needs no new field, so the journal stays at version 2;
+a name recovery does not know is still an unsupported container.
+
 ### What changes in ADR-0025
 
 1. "Fragments after a damaged one are never salvaged" no longer holds:
    whole fragments after it are kept as above, and nothing is decoded.
 2. A repaired copy is a byte-identical prefix only when nothing was left
    out; otherwise it differs from the recording in the two fields above.
+   A Matroska copy differs in the fields listed above and ends with its
+   `Cues`.
 3. Invariant 3 (sequence numbers 1, 2, 3, ...) still holds for every
    file the writer produces and for every copy; a recording with a gap
    breaks it, and the gap is what the salvage reports.
 4. The scan reads subfolders.
+5. Recovery reads Matroska and WebM recordings, a complete cluster being
+   a fragment, and says why a classic MP4 or MOV file cut before its
+   `moov` cannot be recovered.
 
 ## Options considered
 
@@ -241,6 +321,15 @@ Per sample would locate damage more finely, but the repair keeps or
 drops whole fragments anyway, and per-sample records would grow the
 journal by the number of frames.
 
+### Matroska copies: rewrite the file, or patch it in place
+
+A copy that drops the `SeekHead` and `Void`s and writes the header anew
+would move every cluster, so every position (cue points, `SeekHead`)
+would have to be computed again, and the validation could no longer
+compare the clusters byte for byte with the recording. Patching only
+the fields the writer keeps room for leaves every cluster at its offset,
+and a field without room is simply left as the live layout has it.
+
 ### Progress: a channel, or a callback
 
 A callback on the working thread needs no extra thread and lets the
@@ -267,6 +356,14 @@ would fix one way of consuming it.
   also discards the damaged bytes that were left out.
 - Scans of a folder with many subfolders take longer; the depth and
   folder caps bound that.
+- Matroska recordings can be offered: a crash loses at most the cluster
+  being written, as with fragmented MP4. Their journals have no
+  checksums, so damage inside a block's data is not found; and a cluster
+  of unknown size at the end of a file without a journal counts as cut.
+- A classic MP4 or MOV file can no longer be recorded; one left by an
+  earlier build is reported with the reason it cannot be recovered.
+- The scan reads `.mkv`, `.webm` and `.mov` files that are not
+  recordings, and reports them as such.
 
 ## Verification
 
@@ -294,6 +391,33 @@ hand-built files (`crates/recovery/src/walk/tests.rs`):
 - subfolders to the depth limit with a symbolic link and junctions
   pointing back up, created only inside the test's temporary folder.
 
+Matroska and classic files (`crates/recovery/src/matroska/tests.rs`,
+`crates/recovery/tests/matroska.rs`, `tests/tests/recovery_matroska.rs`,
+`crates/application/src/services/recording.rs`):
+
+- a file from the Matroska writer cut at every byte keeps exactly the
+  clusters its checkpoints count; copies of cuts with sizes filled in
+  and of the live layout are whole, have every size, `Cues` and the
+  recording's content; a copy of every cluster equals the finished file
+  but for the 8 bytes of the `Duration`'s value;
+- laced blocks, an unknown track, a `BlockGroup`, blank bytes and a
+  stray EBML header in a cluster stop the walk there; a foreign
+  `MuxingApp` and another `DocType` are told apart;
+- through `FileRecovery`, cuts at every cluster and inside blocks, with
+  a file sink and a pipe sink, are scanned, repaired and validated; a
+  finished recording is clean; classic MP4 and MOV files cut before
+  their `moov`, journaled or not, are not recoverable with the reason;
+- rav1e AV1 and Media Foundation AAC through the multitrack mux loop
+  with an `mkv` journal, cut at every cluster, in a block header and
+  half-way through a cluster: each copy read by the in-repo EBML reader
+  (sizes, `Duration`, `SeekHead`, `Cues` equal to the writer's) and
+  decoded by Media Foundation on Windows to the fragmented control's
+  pictures and the 440 Hz tone;
+- a recording plan asking for MP4 or MOV is refused with the reason;
+  one asking for Matroska or fragmented MP4 starts.
+
 Not verified: players' handling of the gap, Linux and macOS (links and
 permissions behave differently there), and subfolders that cannot be
-read.
+read. For Matroska: other players than Media Foundation, files of other
+writers with a journal, WebM copies in a player, and a recording of the
+desktop application in Matroska (its plan asks for fragmented MP4).
