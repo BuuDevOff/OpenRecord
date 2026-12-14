@@ -21,12 +21,14 @@
 // recording is refused and the engine is not started.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{AudioDeviceBackend, RealtimeThreads};
-use openrecord_application::ports::audio_engine::AudioEnginePort;
+use openrecord_application::ports::audio_engine::{
+    AudioEnginePort, AudioMeterSource, MeterReading,
+};
 use openrecord_application::ports::encoding::{BackendId, EncodingPort};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_plan::build_plan;
@@ -340,6 +342,17 @@ impl AppAudio {
         })
     }
 
+    /// The engine's meters for the mixer (ADR-0074): empty while the
+    /// engine starts or when there is none, the running engine's once it
+    /// runs. A read never waits for the start.
+    #[must_use]
+    pub fn meters(&self) -> Arc<dyn AudioMeterSource> {
+        Arc::new(EngineMeters {
+            shared: Arc::clone(&self.shared),
+            engine: OnceLock::new(),
+        })
+    }
+
     /// Stop the engine and every device stream, after waiting for a start
     /// in flight. Later recordings have no sound. Returns whether an
     /// engine was running.
@@ -362,6 +375,41 @@ impl AppAudio {
                 true
             }
             Slot::Starting | Slot::Unavailable(_) | Slot::Stopped => false,
+        }
+    }
+}
+
+/// The meters of the engine once it runs; see [`AppAudio::meters`].
+struct EngineMeters {
+    shared: Arc<Shared>,
+    /// The running engine's meters, from the first read that found it.
+    engine: OnceLock<Arc<dyn AudioMeterSource>>,
+}
+
+impl std::fmt::Debug for EngineMeters {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineMeters")
+            .field("attached", &self.engine.get().is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AudioMeterSource for EngineMeters {
+    fn read(&self, out: &mut Vec<MeterReading>) {
+        if let Some(meters) = self.engine.get() {
+            meters.read(out);
+            return;
+        }
+        out.clear();
+        // The start thread holds the slot only to set it: never wait.
+        let slot = match self.shared.slot.try_lock() {
+            Ok(slot) => slot,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if let Slot::Running(engine) = &*slot {
+            let meters = self.engine.get_or_init(|| engine.meters());
+            meters.read(out);
         }
     }
 }
@@ -412,9 +460,12 @@ fn start_engine(parts: EngineParts, routing: Option<&AudioRoutingService>) -> Sl
 mod tests {
     use openrecord_application::in_memory::InMemoryAudioRoutingRepository;
     use openrecord_application::ports::audio::{AudioFlow, NoRealtimeThreads, StreamMode};
+    use openrecord_application::ports::audio_engine::{MeterTarget, SourceKey};
     use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
     use openrecord_audio_codecs::AudioCodecRegistry;
-    use openrecord_domain::audio_routing::{AudioRoutingState, InputKind, NodeRef, TapPoint};
+    use openrecord_domain::audio_routing::{
+        AudioRoutingState, InputKind, NodeRef, Strip, TapPoint,
+    };
     use openrecord_media_core::SystemMediaClock;
     use openrecord_storage::JsonAudioPresetCodec;
 
@@ -497,6 +548,55 @@ mod tests {
         let names: std::collections::BTreeSet<&str> =
             NoSound::ALL.iter().map(|reason| reason.name()).collect();
         assert_eq!(names.len(), NoSound::ALL.len(), "each log name is its own");
+    }
+
+    #[test]
+    fn the_mixer_reads_no_meters_before_the_engine_runs_then_its_own() {
+        let mut readings = Vec::new();
+        let starting = AppAudio::still_starting(encoders(None));
+        starting.meters().read(&mut readings);
+        assert_eq!(readings.len(), 0, "no engine yet, no meters");
+        let none = AppAudio::unavailable(NoSound::NoDevices, encoders(None));
+        none.meters().read(&mut readings);
+        assert_eq!(readings.len(), 0);
+
+        let backend = devices();
+        let routing = routing(AudioRoutingState::default());
+        let audio = AppAudio::start(
+            parts(&backend, AudioEngineConfig::default()),
+            Some(Arc::clone(&routing)),
+            encoders(None),
+        );
+        // Asked before the start ends: the same source attaches later.
+        let meters = audio.meters();
+        let engine = audio.engine(Duration::from_secs(10)).unwrap();
+        wait_for_streams(&backend, 1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            meters.read(&mut readings);
+            if readings.iter().any(|reading| reading.blocks > 0) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the meters never moved");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let targets: Vec<MeterTarget> = readings.iter().map(|reading| reading.target).collect();
+        let input = SourceKey(routing.document().inputs[0].id.get());
+        assert!(targets.contains(&MeterTarget::Master), "{targets:?}");
+        assert!(targets.contains(&MeterTarget::Source(input)), "{targets:?}");
+
+        // A strip edit, as the mixer makes it, reaches the running engine
+        // as a parameter change.
+        let updates = engine.metrics().graph.parameter_updates;
+        let master = NodeRef::Bus(routing.document().master().unwrap().id);
+        let quieter = Strip {
+            gain: 0.5,
+            ..Strip::default()
+        };
+        routing.set_strip(master, quieter, None).unwrap();
+        assert_eq!(engine.metrics().graph.parameter_updates, updates + 1);
+        drop(engine);
+        assert!(audio.stop());
     }
 
     #[test]

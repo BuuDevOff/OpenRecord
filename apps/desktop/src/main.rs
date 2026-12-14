@@ -80,7 +80,7 @@ use openrecord_storage::{
     AUDIO_ROUTING_FILE,
 };
 use openrecord_streaming::{RtmpConfig, RtmpTransport};
-use openrecord_ui::{Persistence, ScenePersistence, UiServices, UpdateServices};
+use openrecord_ui::{AudioServices, Persistence, ScenePersistence, UiServices, UpdateServices};
 use openrecord_updates::{DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
@@ -115,7 +115,19 @@ fn main() {
     // blocks and the captured frames share one timeline (ADR-0007,
     // ADR-0022).
     let media_clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-    let audio = Arc::new(start_audio(&media_clock, routing));
+    let audio = Arc::new(start_audio(&media_clock, routing.clone()));
+    // The mixer edits the routing the engine runs and shows its meters
+    // (ADR-0074).
+    services.audio = match routing {
+        Some(routing) => AudioServices {
+            routing: Some(routing),
+            meters: audio.meters(),
+            unavailable: String::new(),
+        },
+        None => AudioServices::unavailable(
+            "The audio routing could not be loaded or saved: see the log.",
+        ),
+    };
     // The one recordings folder: the Record control writes to it, the
     // Recording page of Settings shows and changes it, and the startup
     // recovery scan reads the folder its `current()` names at startup.
