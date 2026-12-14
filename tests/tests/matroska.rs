@@ -855,12 +855,19 @@ fn av1_and_aac_in_mkv_and_av1_in_webm_decode_in_media_foundation() {
         )
         .unwrap();
     let mut cut = None;
-    for packet in &video {
+    let mut mid_block = Vec::new();
+    for (index, packet) in video.iter().enumerate() {
         writer.write_packet(0, packet).unwrap();
         let checkpoint = writer.checkpoint().committed;
         if checkpoint.fragments == 2 && cut.is_none() {
             let bytes = sink.snapshot();
             cut = Some(bytes[..usize::try_from(checkpoint.bytes_written).unwrap()].to_vec());
+        }
+        if index == 40 {
+            // Inside the block of picture 40, in the third cluster, whose
+            // size is still unknown.
+            mid_block = sink.snapshot();
+            mid_block.truncate(mid_block.len() - 5);
         }
     }
     let cut = cut.expect("two clusters closed");
@@ -882,6 +889,79 @@ fn av1_and_aac_in_mkv_and_av1_in_webm_decode_in_media_foundation() {
          decoded {} pictures, equal to the control's first ones",
         cut.len(),
         decoded.pictures.len()
+    );
+
+    // Cut inside a block of an open cluster: the reader keeps the 40
+    // whole blocks; Media Foundation decodes what it can of them.
+    let read = mkv::read(&mid_block).unwrap();
+    assert!(read.truncated);
+    assert_eq!(read.blocks(1).len(), 40);
+    let mid_path = output("av1-cut-mid-block.mkv");
+    std::fs::write(&mid_path, &mid_block).unwrap();
+    let decoded = media_foundation::decode(&mid_path)
+        .unwrap_or_else(|error| panic!("{mid_path:?}: Media Foundation: {error}"));
+    assert!(
+        decoded.pictures.len() >= 30,
+        "{} pictures from a file cut inside its third cluster",
+        decoded.pictures.len()
+    );
+    for (index, (picture, control)) in decoded.pictures.iter().zip(&reference.pictures).enumerate()
+    {
+        assert!(
+            picture.luma == control.luma,
+            "mid-block cut picture {index} differs from the control"
+        );
+    }
+    println!(
+        "av1-cut-mid-block.mkv ({} bytes, 5 bytes short of picture 40's block): the reader \
+         keeps 40 blocks; Media Foundation decoded {} pictures, equal to the control's",
+        mid_block.len(),
+        decoded.pictures.len()
+    );
+}
+
+#[test]
+fn a_file_opened_for_appending_fails_when_the_first_cluster_closes() {
+    let (video, av1c) = encode_av1();
+    let path = output("append.mkv");
+    let _ = std::fs::remove_file(&path);
+    let file = std::fs::File::options()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .unwrap();
+    let mut writer = Muxer::new(Duration::from_millis(500))
+        .open(Container::Mkv, vec![video_track(av1c)], Box::new(file))
+        .unwrap();
+    let mut failure = None;
+    for (index, packet) in video.iter().enumerate() {
+        if let Err(error) = writer.write_packet(0, packet) {
+            failure = Some((index, error));
+            break;
+        }
+    }
+    drop(writer);
+    let (index, error) = failure.expect("the cluster size cannot be rewritten");
+    assert!(
+        matches!(&error, MuxError::Io(io) if io.kind() == std::io::ErrorKind::Unsupported),
+        "{error}"
+    );
+    // Picture 15 (500 ms) closes the first cluster; the failed rewrite
+    // added its 8 bytes after the first 15 blocks, where a reader stops.
+    assert_eq!(index, 15);
+    let bytes = std::fs::read(&path).unwrap();
+    let file = mkv::read(&bytes).unwrap();
+    assert!(file.truncated);
+    assert_eq!(file.blocks(1).len(), 15);
+    assert_eq!(
+        bytes[bytes.len() - 8],
+        0x01,
+        "an 8-byte size field at the end"
+    );
+    println!(
+        "append mode: picture {index} failed ({error}); {} bytes on disk, the last 8 the \
+         cluster size, read back as 15 blocks and a truncated end",
+        bytes.len()
     );
 }
 
