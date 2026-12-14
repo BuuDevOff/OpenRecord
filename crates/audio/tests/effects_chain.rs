@@ -955,3 +955,31 @@ fn noise_suppression_keeps_a_tone_that_comes_first() {
         assert!(fourth.abs() < 0.5, "{label}: {fourth}");
     }
 }
+
+#[test]
+fn a_non_finite_sample_is_silenced_before_it_reaches_an_effect() {
+    let frames = RATE as usize / 2;
+    let input = sine(440.0, 0.5, frames);
+    let spec_of = ChainSpec::of(&[
+        eq_boost(),
+        compressor(),
+        EffectConfig::Reverb(ReverbParams::default()),
+    ]);
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let mut broken = input.clone();
+        broken[1000] = bad;
+        let mut silenced = input.clone();
+        silenced[1000] = 0.0;
+        run(&mut chain(&spec_of, 1), &mut broken, 1, 480);
+        run(&mut chain(&spec_of, 1), &mut silenced, 1, 480);
+        assert!(broken.iter().all(|x| x.is_finite()), "{bad}");
+        // Exactly as if the sample had been silence.
+        assert!(
+            broken
+                .iter()
+                .zip(&silenced)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "{bad}"
+        );
+    }
+}

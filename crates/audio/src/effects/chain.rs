@@ -19,6 +19,11 @@
 //! effects, bypassed or not, and does not move when a slot is bypassed:
 //! a recording or a stream in sync stays in sync.
 //!
+//! A NaN or an infinite sample never reaches an effect: it would stay in
+//! its memories (a filter's state, a delay line) until a reset, and keep
+//! its output NaN. The chain turns such a sample into silence first, and
+//! resets an effect that still gives one, silencing that too.
+//!
 //! A chain is built on the control thread from plain data
 //! ([`ChainSpec`]) and prepared there; its run-time changes
 //! ([`ChainEdit`]) are small `Copy` values applied by the mixer thread
@@ -595,10 +600,27 @@ impl EffectChain {
     }
 
     fn process_fitting(&mut self, block: &mut AudioBlockMut<'_>) {
+        silence_non_finite(block);
         for slot in &mut self.slots {
             slot.process(block, &mut self.dry);
+            if silence_non_finite(block) {
+                slot.reset();
+            }
         }
     }
+}
+
+/// Replace every NaN or infinite sample of `block` with silence. Whether
+/// there was one. Real time.
+fn silence_non_finite(block: &mut AudioBlockMut<'_>) -> bool {
+    let mut found = false;
+    for sample in block.samples_mut() {
+        if !sample.is_finite() {
+            *sample = 0.0;
+            found = true;
+        }
+    }
+    found
 }
 
 impl Effect for EffectChain {
