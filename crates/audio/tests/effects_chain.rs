@@ -746,3 +746,37 @@ fn blocks_longer_than_prepared_give_the_same_output() {
         .zip(&large)
         .all(|(a, b)| a.to_bits() == b.to_bits()));
 }
+
+#[test]
+fn bypass_switched_off_fades_the_effect_back_in_without_click() {
+    let frames = RATE as usize;
+    let input = sine(440.0, 0.9, frames);
+    let mut spec_of = ChainSpec::of(&[EffectConfig::Limiter {
+        lookahead_ms: 5.0,
+        params: LimiterParams {
+            ceiling_db: -6.0,
+            ..LimiterParams::default()
+        },
+    }]);
+    spec_of.slots[0].bypass = true;
+    let mut chain = chain(&spec_of, 1);
+    let mut signal = input.clone();
+    // The first sample the reset limiter lets out is the input at the
+    // switch: put it on a crest of the sine.
+    let switch = frames / 2 + 27;
+    run(&mut chain, &mut signal[..switch], 1, 480);
+    assert!(chain.edit(ChainEdit::Bypass {
+        slot: 0,
+        bypass: false
+    }));
+    run(&mut chain, &mut signal[switch..], 1, 480);
+    let latency = chain.latency();
+    let before = largest_step(&signal[switch - 4800..switch]);
+    let during = largest_step(&signal[switch..=switch + latency + 960]);
+    let after = largest_step(&signal[switch + 4800..]);
+    println!(
+        "bypass off at run time (limiter, -6 dB, 5 ms): largest step {during:.5} while it comes \
+         back, {before:.5} before (bypassed), {after:.5} after"
+    );
+    assert!(during <= before.max(after) * 1.02);
+}

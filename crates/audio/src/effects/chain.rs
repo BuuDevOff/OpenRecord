@@ -10,7 +10,9 @@
 //!   dry signal over [`SMOOTHING_SECONDS`]. Once faded out, the effect is
 //!   not processed at all and the slot passes its input **bit for bit**,
 //!   delayed by the effect's latency; switched back on, the effect is
-//!   reset first, so it does not replay stale state, then faded in.
+//!   reset first, so it does not replay stale state, and faded in once
+//!   its latency has passed (before that it would only give the silence
+//!   its reset left in its delay lines).
 //!
 //! A bypassed slot keeps its latency, so the **latency of a chain**
 //! ([`EffectChain::latency`]) is the sum of the latencies of all its
@@ -343,6 +345,8 @@ pub struct ChainSlot {
     bypass: bool,
     /// 1 while the effect plays, 0 once bypassed.
     active: Smoothed,
+    /// Samples to wait, after a reset on un-bypass, before fading in.
+    hold: usize,
     mix: Smoothed,
     latency: usize,
     /// Planar dry delay lines, `latency` samples per channel.
@@ -358,6 +362,7 @@ impl ChainSlot {
             effect: spec.effect.build(),
             bypass: spec.bypass,
             active: Smoothed::new(on),
+            hold: 0,
             mix: Smoothed::new(f64::from(sanitize(spec.mix, 0.0, 1.0, 1.0))),
             latency: 0,
             dry_line: Vec::new(),
@@ -399,6 +404,7 @@ impl ChainSlot {
     fn clear(&mut self) {
         self.dry_line.fill(0.0);
         self.dry_pos = 0;
+        self.hold = 0;
         self.active.snap();
         self.mix.snap();
     }
@@ -414,12 +420,15 @@ impl ChainSlot {
         }
         self.bypass = bypass;
         if bypass {
+            self.hold = 0;
             self.active.set_target(0.0);
         } else {
             if self.active.is_settled() {
                 // Faded out: the effect has not run since; clear what it
-                // remembers from before.
+                // remembers from before, and let its first output reach
+                // the end of its delay lines before fading it in.
                 self.effect.effect_mut().reset();
+                self.hold = self.latency;
             }
             self.active.set_target(1.0);
         }
@@ -484,11 +493,21 @@ impl ChainSlot {
         self.delay_dry(block, channels, Some(dry));
         self.effect.effect_mut().process(block);
         #[allow(clippy::float_cmp)]
-        if self.active.is_settled() && self.mix.is_settled() && self.mix.value() == 1.0 {
+        if self.hold == 0
+            && self.active.is_settled()
+            && self.mix.is_settled()
+            && self.mix.value() == 1.0
+        {
             return;
         }
         for n in 0..frames {
-            let wet_share = self.active.next_value() * self.mix.next_value();
+            let active = if self.hold > 0 {
+                self.hold -= 1;
+                0.0
+            } else {
+                self.active.next_value()
+            };
+            let wet_share = active * self.mix.next_value();
             for c in 0..channels {
                 let d = f64::from(dry[c * frames + n]);
                 let w = f64::from(block.get(c, n));
