@@ -394,12 +394,12 @@ impl StartupRecovery for StartupRecoveryService {
 }
 
 impl StartupRecoveryService {
-    /// The first copy an earlier session made of `session` that passes its
-    /// check and holds all of the complete part, with that validation.
-    /// Newest first: a later copy was made after the earlier ones.
+    /// The first copy an earlier session made of `session`, in the scan's
+    /// order, that passes its check and holds all of the complete part,
+    /// with that validation. Any such copy holds the same fragments.
     fn earlier_copy(&self, session: &SessionScan) -> Option<(RepairedCopy, Validation)> {
         let (_canceller, cancel) = cancellation_pair();
-        for output in session.outputs.iter().rev() {
+        for output in &session.outputs {
             match self.recovery.validate(session, output, &cancel) {
                 Ok(validation) if validation.passed && validation.complete => {
                     let Some(held) = validation.found.clone() else {
