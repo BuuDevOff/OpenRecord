@@ -19,7 +19,8 @@ const LIST_MAX_HEIGHT: f32 = 240.0;
 const DOT_TOP: f32 = 6.0;
 
 impl RecoveryView {
-    /// The notice: a dot in its tone, what was found, Review and Hide.
+    /// The notice: a dot in its tone, what was found, Review, Check again
+    /// and Hide.
     pub(super) fn notice_strip(
         &self,
         notice: &Notice,
@@ -57,7 +58,22 @@ impl RecoveryView {
         } else {
             strip
         };
-        strip.child(
+        let rescanning = self.ui.rescanning;
+        let can_rescan = self.ui.can_rescan();
+        let rescan = ghost_button("recovery-rescan", false, !can_rescan, palette)
+            .role(Role::Button)
+            .aria_label("Check the recordings folder again")
+            .child(if rescanning {
+                "Checking…"
+            } else {
+                "Check again"
+            });
+        let rescan = if can_rescan {
+            rescan.on_click(cx.listener(|view, _, _, cx| view.rescan(cx)))
+        } else {
+            rescan
+        };
+        strip.child(rescan).child(
             ghost_button("recovery-hide", false, false, palette)
                 .role(Role::Button)
                 .aria_label("Hide until Open Record starts again")

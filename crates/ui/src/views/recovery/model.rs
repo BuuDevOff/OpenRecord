@@ -22,6 +22,8 @@ pub(super) struct RecoveryUi {
     /// The recording whose repair or removal this view started and that
     /// has not returned yet.
     pub pending: Option<RecordingKey>,
+    /// A new scan of the folder this view started has not returned yet.
+    pub rescanning: bool,
     /// Whether the report is open under the notice.
     pub open: bool,
     /// The notice was hidden until Open Record starts again.
@@ -103,9 +105,33 @@ impl RecoveryUi {
         }
     }
 
-    /// Whether a repair or a removal runs.
+    /// Whether a scan, a repair or a removal runs.
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.list().is_some_and(RecoveryList::busy)
+        self.rescanning || self.pending.is_some() || self.list().is_some_and(RecoveryList::busy)
+    }
+
+    /// Whether the folder can be checked again now: a scan finished or
+    /// failed, and no step runs.
+    pub fn can_rescan(&self) -> bool {
+        !self.busy()
+            && matches!(
+                self.status,
+                Some(RecoveryStatus::Scanned(_) | RecoveryStatus::ScanFailed { .. })
+            )
+    }
+
+    /// Begin checking the folder again. The list stays shown until the
+    /// scan returns, with new keys; a question asked goes away. Returns
+    /// `false` when it cannot run now.
+    pub fn begin_rescan(&mut self) -> bool {
+        if !self.can_rescan() {
+            return false;
+        }
+        self.rescanning = true;
+        self.confirming = None;
+        self.refusal = None;
+        self.actions += 1;
+        true
     }
 
     /// Apply `status`, read when the count was `actions`. Returns whether
@@ -187,6 +213,7 @@ impl RecoveryUi {
     pub fn finish(&mut self, result: Result<(), RecoveryActionError>, status: RecoveryStatus) {
         self.actions += 1;
         self.pending = None;
+        self.rescanning = false;
         self.status = Some(status);
         self.refusal = result
             .err()
@@ -757,6 +784,67 @@ mod tests {
             ui.confirm_removal().map(|removal| removal.partial),
             Some(false)
         );
+    }
+
+    #[test]
+    fn checking_again_blocks_other_steps_and_shows_the_new_list() {
+        let mut ui = RecoveryUi::default();
+        // Not before the first scan has finished.
+        assert!(!ui.can_rescan());
+        ui.apply_refresh(ui.actions, RecoveryStatus::Scanning);
+        assert!(!ui.begin_rescan());
+        ui.apply_refresh(ui.actions, scanned());
+        ui.toggle();
+        let repaired = with_step(&scanned(), 0, RecoveryStep::Repaired(full()));
+        ui.apply_refresh(ui.actions, repaired);
+        assert!(ui.ask_removal(key(0)));
+
+        let before = ui.actions;
+        assert!(ui.begin_rescan());
+        assert!(ui.busy());
+        assert_eq!(ui.confirming, None, "the question goes away");
+        assert!(!ui.begin_rescan());
+        assert!(!ui.begin_repair(key(1)));
+        assert!(!ui.ask_removal(key(0)));
+        assert!(!row(&ui, 0).enabled);
+        // A read made before the scan began is dropped.
+        assert!(!ui.apply_refresh(before, scanned()));
+
+        // The new scan finds one recording, under a new key.
+        let newer = RecoveryStatus::Scanned(RecoveryList {
+            recordings: vec![RecoveryItem {
+                key: RecordingKey { scan: 2, index: 0 },
+                ..item(0, "later.mp4", SessionStatus::Recoverable)
+            }],
+            leftovers: 0,
+        });
+        ui.finish(Ok(()), newer);
+        assert!(!ui.rescanning);
+        assert!(!ui.busy());
+        assert!(ui.open, "the report stays open");
+        let rows = ui.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "later.mp4");
+        assert!(rows[0].enabled);
+        assert!(
+            !ui.begin_repair(key(0)),
+            "keys of the earlier scan are gone"
+        );
+        assert!(ui.begin_repair(RecordingKey { scan: 2, index: 0 }));
+    }
+
+    #[test]
+    fn a_failed_scan_can_be_checked_again_and_a_refused_one_says_why() {
+        let mut ui = shown(RecoveryStatus::ScanFailed {
+            reason: "the folder could not be read".into(),
+        });
+        assert!(ui.begin_rescan());
+        ui.finish(Err(RecoveryActionError::Busy), scanned());
+        assert_eq!(
+            ui.refusal.as_deref(),
+            Some("Nothing was done: another recovery step is still running.")
+        );
+        assert!(ui.can_rescan());
     }
 
     #[test]

@@ -6,7 +6,8 @@
 //! what can be done: repair it to a copy, then remove the original, only
 //! after a question that names the file and says plainly when the copy is
 //! partial. The report docks above the tab instead of floating, so it
-//! never covers the program preview.
+//! never covers the program preview. Check again scans the folder anew,
+//! while recording too: the files being recorded are left alone.
 //!
 //! Every port call runs on the background executor. The status is read
 //! every [`POLL`] until the startup scan is over, then after each step;
@@ -34,6 +35,7 @@ const POLL: Duration = Duration::from_millis(500);
 
 /// A step the user started.
 enum Step {
+    Scan,
     Repair(RecordingKey),
     Remove(ConfirmedRemoval),
 }
@@ -134,6 +136,15 @@ impl RecoveryView {
         }
     }
 
+    fn rescan(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(recovery) = port(cx) else {
+            return;
+        };
+        if self.ui.begin_rescan() {
+            Self::run(recovery, Step::Scan, cx);
+        }
+    }
+
     fn ask_removal(&mut self, key: RecordingKey, cx: &mut Context<'_, Self>) {
         if self.ui.ask_removal(key) {
             cx.notify();
@@ -164,6 +175,7 @@ impl RecoveryView {
                 .background_executor()
                 .spawn(async move {
                     let result = match &step {
+                        Step::Scan => recovery.scan(),
                         Step::Repair(key) => recovery.repair(*key),
                         Step::Remove(removal) => recovery.remove_original(removal),
                     };
