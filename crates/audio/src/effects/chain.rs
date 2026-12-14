@@ -420,8 +420,16 @@ impl ChainSlot {
         }
         self.bypass = bypass;
         if bypass {
-            self.hold = 0;
             self.active.set_target(0.0);
+            if self.hold > 0 {
+                // Still waiting out the latency after a reset: the effect
+                // was never faded in (`active` is 0), so the slot is
+                // bypassed at once. Switched on again, it is reset and
+                // waits again, rather than fading in an effect whose
+                // lines still hold the silence of the last reset.
+                self.hold = 0;
+                self.active.snap();
+            }
         } else {
             if self.active.is_settled() {
                 // Faded out: the effect has not run since; clear what it

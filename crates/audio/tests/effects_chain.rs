@@ -835,3 +835,44 @@ fn bypass_switched_off_fades_the_effect_back_in_without_click() {
     );
     assert!(during <= before.max(after) * 1.02);
 }
+
+#[test]
+fn bypass_toggled_twice_before_the_effect_returned_waits_for_it_again() {
+    // A suppressor with no reduction is the input one frame late, like
+    // the slot's dry line: whichever side the output comes from, it is
+    // the input `latency` samples late.
+    let frames = RATE as usize;
+    let input = sine(440.0, 0.9, frames);
+    let mut spec_of = ChainSpec::of(&[EffectConfig::Denoise(DenoiseParams {
+        reduction_db: 0.0,
+        sensitivity_db: 6.0,
+    })]);
+    spec_of.slots[0].bypass = true;
+    let mut chain = chain(&spec_of, 1);
+    let latency = chain.latency();
+    let mut signal = input.clone();
+    // On, off and on again, 100 samples apart: well inside the wait for
+    // the effect's latency after the first switch.
+    let switch = frames / 2;
+    let edits = [(switch, false), (switch + 100, true), (switch + 200, false)];
+    let mut start = 0;
+    for (at, bypass) in edits {
+        run(&mut chain, &mut signal[start..at], 1, 480);
+        assert!(chain.edit(ChainEdit::Bypass { slot: 0, bypass }));
+        start = at;
+    }
+    run(&mut chain, &mut signal[start..], 1, 480);
+    let deviation = signal[latency..]
+        .iter()
+        .zip(&input)
+        .map(|(a, b)| f64::from(a - b).abs())
+        .fold(0.0, f64::max);
+    let during = largest_step(&signal[switch..switch + 4800]);
+    let before = largest_step(&signal[switch - 4800..switch]);
+    println!(
+        "bypass on, off and on 100 samples apart (suppressor, no reduction): largest deviation \
+         from the input {latency} samples late {deviation:.2e}; largest step {during:.5} after the \
+         switches, {before:.5} before"
+    );
+    assert!(deviation < 1e-5, "{deviation}");
+}
