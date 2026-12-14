@@ -320,7 +320,9 @@ time, as measured below). Not adopted.
   block, but the journal's checkpoints count clusters as fragments).
 - A file opened for appending says it can rewrite but cannot (first
   part): the Matroska writer then fails when it closes the first cluster,
-  and the 8 bytes of that failed rewrite were appended to the file.
+  and the 8 bytes of that failed rewrite end up at the end of the file,
+  where a reader stops (tested: 15 blocks read back, then a truncated
+  end).
 - `Language` holds the track's three letters as given (ISO 639-2/T by
   the port's contract); Matroska's `Language` uses the bibliographic
   codes, which differ for about twenty languages (`deu`/`ger`,
@@ -400,7 +402,10 @@ file below:
   tone from the MKV (96,256 frames from 0, 0.250 of full scale). It also
   decoded the bytes on the sink when the second of the 500 ms clusters
   closed (unknown segment size, 2336 bytes): 30 pictures, equal to the
-  control's first 30.
+  control's first 30; and those bytes cut 5 bytes short of the end of
+  picture 40's block, inside a cluster of unknown size (3825 bytes): 40
+  pictures, equal to the control's, where the reader keeps 40 whole
+  blocks.
 - `nvenc_video_and_aac_in_matroska`: NVENC H.264 and HEVC at 640×360, 0
   and 2 B-frames, next to Media Foundation AAC in MKV: the blocks read
   back at the frames' times from 0, a cue point per keyframe (0 and
@@ -422,6 +427,10 @@ file below:
   WebM through any decoder; Matroska `CodecDelay` through Media Foundation
   (its AAC encoder primes 0).
 - Seeking with the `Cues` in a player.
+- The elements Media Foundation may not need to decode (`Cues`,
+  `SeekHead`, `CodecDelay`, `SeekPreRoll`, `Colour`, `DefaultDuration`,
+  `Language`, `Duration`) were written and read back with IDs from the
+  same recollection; no independent source checked them.
 
 ## References
 

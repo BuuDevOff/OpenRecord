@@ -295,9 +295,10 @@ impl<W: SyncWrite> MatroskaWriter<W> {
     /// Start a writer of `flavor` for `tracks`: at most one video track,
     /// first, then up to 32 audio tracks. A cluster lasts at most
     /// `max_cluster_duration` (30 s at most) before it is cut at the next
-    /// video packet. Any sink works; one that can rewrite
-    /// ([`SyncWrite::can_rewrite`]) gets cluster and segment sizes, `Cues`
-    /// and a `Duration`.
+    /// video packet. Pipes work, with sizes left unknown; a sink that can
+    /// rewrite ([`SyncWrite::can_rewrite`]) gets cluster and segment sizes,
+    /// `Cues` and a `Duration`. A file opened for appending says it can
+    /// rewrite but cannot: writing fails when the first cluster closes.
     ///
     /// # Errors
     ///

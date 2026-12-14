@@ -52,10 +52,11 @@ pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 /// - [`Container::Mkv`] and [`Container::WebM`]: Matroska and WebM
 ///   (ADR-0070) with at most one video track and up to 32 audio tracks,
 ///   in clusters that start at video keyframes. A file whose writing stops
-///   keeps every complete cluster. Any sink works; one that can rewrite
-///   also gets the sizes, the `Cues` and the `Duration` at
-///   [`ContainerWriter::finish`]. WebM refuses codecs other than AV1, VP8,
-///   VP9 and Opus.
+///   keeps every complete cluster. Pipes work (sizes stay unknown); a
+///   sink that can rewrite also gets the sizes, the `Cues` and the
+///   `Duration` at [`ContainerWriter::finish`]. A file opened for
+///   appending fails when the first cluster closes. WebM refuses codecs
+///   other than AV1, VP8, VP9 and Opus.
 ///
 /// [`SyncWrite::can_rewrite`]: openrecord_application::ports::muxing::SyncWrite::can_rewrite
 #[derive(Debug, Clone, Copy)]
