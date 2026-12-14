@@ -63,7 +63,7 @@ impl fmt::Display for Language {
     }
 }
 
-/// Fader, mute and solo of a mixing node.
+/// Fader, pan, mute and solo of a mixing node.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Strip {
     /// Linear gain of the fader (1.0 = unity), in `0..=MAX_GAIN`.
@@ -73,6 +73,11 @@ pub struct Strip {
     /// Monitoring only: while any node is soloed, monitoring buses hear
     /// the soloed nodes and nothing else.
     pub solo: bool,
+    /// Stereo pan after the fader, in `-1.0..=1.0` (0 is centre): the
+    /// side panned away from is scaled by `1 - |pan|`, the other stays at
+    /// unity. Applied to stereo nodes only; a node of another layout keeps
+    /// it without effect.
+    pub pan: f32,
 }
 
 impl Default for Strip {
@@ -81,6 +86,7 @@ impl Default for Strip {
             gain: 1.0,
             muted: false,
             solo: false,
+            pan: 0.0,
         }
     }
 }

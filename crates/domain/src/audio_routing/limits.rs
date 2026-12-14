@@ -57,6 +57,12 @@ pub fn is_valid_gain(gain: f32) -> bool {
     (0.0..=MAX_GAIN).contains(&gain)
 }
 
+/// Whether `pan` is a usable stereo pan: in `-1.0..=1.0`, not NaN.
+#[must_use]
+pub fn is_valid_pan(pan: f32) -> bool {
+    (-1.0..=1.0).contains(&pan)
+}
+
 /// Whether `name` is usable: not blank, at most [`MAX_NAME_CHARS`]
 /// characters, no control character.
 #[must_use]

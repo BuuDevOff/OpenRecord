@@ -19,11 +19,13 @@ use thiserror::Error;
 use super::effects::EffectError;
 use super::ids::{BusId, ConnectionId, InputId};
 use super::limits::{
-    is_valid_gain, is_valid_name, MAX_CONNECTIONS, MAX_DESTINATION_MIXES, MAX_EFFECT_CHAINS,
-    MAX_GAIN, MAX_GROUPS, MAX_INPUTS, MAX_METADATA, MAX_METADATA_VALUE_CHARS, MAX_NODES,
-    MAX_TRACKS,
+    is_valid_gain, is_valid_name, is_valid_pan, MAX_CONNECTIONS, MAX_DESTINATION_MIXES,
+    MAX_EFFECT_CHAINS, MAX_GAIN, MAX_GROUPS, MAX_INPUTS, MAX_METADATA, MAX_METADATA_VALUE_CHARS,
+    MAX_NODES, MAX_TRACKS,
 };
-use super::model::{BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument};
+use super::model::{
+    BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip,
+};
 use super::routes::{DestinationMix, MixRef};
 use crate::ids::{AudioTrackId, DestinationId};
 
@@ -283,29 +285,30 @@ fn check_ids(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
 fn check_strip(
     subject: impl Fn() -> String,
     name: &str,
-    gain: f32,
+    strip: Strip,
     issues: &mut Vec<RoutingIssue>,
 ) {
     if !is_valid_name(name) {
         issues.push(RoutingIssue::InvalidName { subject: subject() });
     }
-    if !is_valid_gain(gain) {
+    if !is_valid_gain(strip.gain) {
         issues.push(RoutingIssue::InvalidGain { subject: subject() });
+    }
+    if !is_valid_pan(strip.pan) {
+        issues.push(RoutingIssue::InvalidValue {
+            subject: subject(),
+            reason: "pan is outside -1..=1",
+        });
     }
 }
 
 fn check_nodes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
     for input in &document.inputs {
-        check_strip(
-            || input.id.to_string(),
-            &input.name,
-            input.strip.gain,
-            issues,
-        );
+        check_strip(|| input.id.to_string(), &input.name, input.strip, issues);
     }
     for track in &document.tracks {
         let subject = || format!("track {}", track.id.get());
-        check_strip(subject, &track.name, track.strip.gain, issues);
+        check_strip(subject, &track.name, track.strip, issues);
         if track.metadata.len() > MAX_METADATA {
             issues.push(RoutingIssue::TooMany {
                 what: "metadata entries",
@@ -327,7 +330,7 @@ fn check_nodes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
     }
     let mut masters = 0;
     for bus in &document.buses {
-        check_strip(|| bus.id.to_string(), &bus.name, bus.strip.gain, issues);
+        check_strip(|| bus.id.to_string(), &bus.name, bus.strip, issues);
         if bus.kind == BusKind::Master {
             masters += 1;
         }
@@ -1035,6 +1038,8 @@ mod tests {
     fn values_out_of_range_are_reported() {
         let mut document = default_document();
         document.inputs[0].strip.gain = f32::NAN;
+        document.buses[0].strip.pan = 1.5;
+        document.tracks[1].strip.pan = f32::NAN;
         document.tracks[0].name = String::new();
         document.tracks[0].metadata = (0..=MAX_METADATA)
             .map(|i| (format!("key{i}"), "value".to_owned()))
@@ -1057,5 +1062,18 @@ mod tests {
         assert!(issues
             .iter()
             .any(|i| matches!(i, RoutingIssue::InvalidValue { .. })));
+        let pans = issues
+            .iter()
+            .filter(|i| {
+                matches!(
+                    i,
+                    RoutingIssue::InvalidValue {
+                        reason: "pan is outside -1..=1",
+                        ..
+                    }
+                )
+            })
+            .count();
+        assert_eq!(pans, 2, "{issues:?}");
     }
 }

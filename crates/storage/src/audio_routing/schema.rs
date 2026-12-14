@@ -876,6 +876,7 @@ fn strip_from(strip: StripV1) -> Strip {
         gain: strip.gain,
         muted: strip.muted,
         solo: strip.solo,
+        pan: 0.0,
     }
 }
 
@@ -1113,6 +1114,7 @@ mod tests {
             gain: 0.708,
             muted: true,
             solo: true,
+            pan: 0.0,
         };
         document.routes.monitoring = Monitoring {
             bus: Some(monitor),

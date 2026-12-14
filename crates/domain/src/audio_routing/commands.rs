@@ -616,6 +616,7 @@ mod tests {
                     gain: 0.25,
                     muted: true,
                     solo: true,
+                    pan: 0.0,
                 },
             },
             RoutingCommand::UpdateTrack(Box::new(renamed)),
@@ -778,6 +779,7 @@ mod tests {
                     gain: 0.0,
                     muted: true,
                     solo: false,
+                    pan: 0.0,
                 },
             },
             RoutingCommand::Disconnect {

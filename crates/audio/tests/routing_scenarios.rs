@@ -88,6 +88,7 @@ fn pre_fader_sends_ignore_the_fader_and_the_mute() {
             gain: 0.25,
             muted: true,
             solo: false,
+            pan: 0.0,
         },
     }
     .apply(&mut document)
@@ -127,6 +128,7 @@ fn solo_changes_what_the_monitor_hears_and_nothing_recorded() {
             gain: 1.0,
             muted: false,
             solo: true,
+            pan: 0.0,
         },
     }
     .apply(&mut soloed)

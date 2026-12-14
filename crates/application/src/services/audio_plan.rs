@@ -446,6 +446,7 @@ mod tests {
                 gain: 0.5,
                 muted: false,
                 solo: true,
+                pan: 0.0,
             },
         }
         .apply(&mut document)
