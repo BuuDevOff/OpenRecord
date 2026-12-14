@@ -106,7 +106,7 @@ pub(super) enum DecodeError {
 /// Why a state could not be written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum EncodeError {
-    /// The state holds something version 1 cannot represent (a variant
+    /// The state holds something the format cannot represent (a variant
     /// added to the domain after it), or something that would not read
     /// back the same (a non-finite number, an invalid routing).
     Unrepresentable(String),
