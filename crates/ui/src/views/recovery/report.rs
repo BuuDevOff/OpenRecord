@@ -1,11 +1,13 @@
 //! How the notice and the report are drawn.
 
-use gpui::{div, prelude::*, AnyElement, Context, Div, FontWeight, Role, Stateful};
+use gpui::{
+    div, prelude::*, AnyElement, Context, Div, FocusHandle, FontWeight, Role, Stateful, Window,
+};
 
 use super::model::{Notice, Row, RowAction};
 use super::RecoveryView;
 use crate::components::{
-    button, ghost_button, glass_panel, rim, section_header, status_dot, ButtonKind,
+    button, focus_ring, ghost_button, glass_panel, rim, section_header, status_dot, ButtonKind,
 };
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -18,15 +20,38 @@ const LIST_MAX_HEIGHT: f32 = 240.0;
 /// Room above a status dot, to sit on the first line of its row.
 const DOT_TOP: f32 = 6.0;
 
+/// What a control needs to draw its focus ring: whether the keyboard
+/// moved the focus last, the window that knows where the focus is, and
+/// the palette.
+pub(super) struct Ring<'a> {
+    pub(super) keyboard: bool,
+    pub(super) window: &'a Window,
+    pub(super) palette: &'a Palette,
+}
+
+impl Ring<'_> {
+    /// `element` as a Tab stop tracking `focus`, with the focus ring while
+    /// the keyboard moved the focus to it. `radius` is its corner radius.
+    fn on(&self, element: Stateful<Div>, focus: &FocusHandle, radius: f32) -> Stateful<Div> {
+        let element = element.relative().track_focus(focus);
+        if self.keyboard && focus.is_focused(self.window) {
+            element.child(focus_ring(radius, 1.0, self.palette))
+        } else {
+            element
+        }
+    }
+}
+
 impl RecoveryView {
     /// The notice: a dot in its tone, what was found, Review, Check again
     /// and Hide.
     pub(super) fn notice_strip(
         &self,
         notice: &Notice,
-        palette: &Palette,
+        ring: &Ring<'_>,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
+        let palette = ring.palette;
         let open = self.ui.open;
         let strip = div()
             .id("recovery-notice")
@@ -48,12 +73,16 @@ impl RecoveryView {
             .child(div().flex_1().min_w_0().child(notice.text.clone()));
         let strip = if notice.review {
             strip.child(
-                ghost_button("recovery-review", open, false, palette)
-                    .role(Role::Button)
-                    .aria_label("Review earlier recordings")
-                    .aria_expanded(open)
-                    .child("Review")
-                    .on_click(cx.listener(|view, _, _, cx| view.toggle(cx))),
+                ring.on(
+                    ghost_button("recovery-review", open, false, palette),
+                    &self.stops.review,
+                    radius::SM,
+                )
+                .role(Role::Button)
+                .aria_label("Review earlier recordings")
+                .aria_expanded(open)
+                .child("Review")
+                .on_click(cx.listener(|view, _, _, cx| view.toggle(cx))),
             )
         } else {
             strip
@@ -73,18 +102,25 @@ impl RecoveryView {
         } else {
             rescan
         };
-        strip.child(rescan).child(
-            ghost_button("recovery-hide", false, false, palette)
+        strip
+            .child(ring.on(rescan, &self.stops.rescan, radius::SM))
+            .child(
+                ring.on(
+                    ghost_button("recovery-hide", false, false, palette),
+                    &self.stops.hide,
+                    radius::SM,
+                )
                 .role(Role::Button)
                 .aria_label("Hide until Open Record starts again")
                 .child("Hide")
                 .on_click(cx.listener(|view, _, _, cx| view.hide(cx))),
-        )
+            )
     }
 
     /// The report: a heading, what a repair does, and one row per
     /// recording.
-    pub(super) fn report(&self, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+    pub(super) fn report(&self, ring: &Ring<'_>, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+        let palette = ring.palette;
         let rows = self.ui.rows();
         let waiting = rows
             .iter()
@@ -135,7 +171,11 @@ impl RecoveryView {
             .gap(px(2.0))
             .max_h(px(LIST_MAX_HEIGHT))
             .overflow_y_scroll()
-            .children(rows.iter().map(|row| Self::row(row, palette, cx)));
+            .children(
+                rows.iter()
+                    .enumerate()
+                    .map(|(place, row)| Self::row(row, self.stops.rows.get(place), ring, cx)),
+            );
         let panel = panel.child(list);
         // Under the list rather than in it, so the whole question shows
         // however far the list is scrolled.
@@ -143,11 +183,11 @@ impl RecoveryView {
             .iter()
             .find_map(|row| row.question.as_ref().map(|question| (row, question)))
         {
-            Some((row, question)) => panel.child(Self::confirmation(
+            Some((row, question)) => panel.child(self.confirmation(
                 u64::from(row.key.index),
                 question,
                 row.enabled,
-                palette,
+                ring,
                 cx,
             )),
             None => panel,
@@ -156,7 +196,13 @@ impl RecoveryView {
 
     /// One recording: its name, where it stands, what the scan found and
     /// its button. It takes the selected fill while its removal is asked.
-    fn row(row: &Row, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn row(
+        row: &Row,
+        stop: Option<&FocusHandle>,
+        ring: &Ring<'_>,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
+        let palette = ring.palette;
         let id = u64::from(row.key.index);
         let asking = row.question.is_some();
         // Faint text is too light on the selected fill.
@@ -195,7 +241,7 @@ impl RecoveryView {
             .p(px(spacing::S))
             .child(div().pt(px(DOT_TOP)).child(status_dot(row.tone, palette)))
             .child(text)
-            .children(Self::row_button(row, palette, cx));
+            .children(Self::row_button(row, stop, ring, cx));
         let item = div()
             .id(("recovery-row", id))
             .role(Role::ListItem)
@@ -212,9 +258,16 @@ impl RecoveryView {
         }
     }
 
-    /// The button of a row, if it has one. A disabled button gets no click
-    /// handler; the report says why it waits.
-    fn row_button(row: &Row, palette: &Palette, cx: &mut Context<'_, Self>) -> Option<AnyElement> {
+    /// The button of a row, if it has one, a Tab stop on `stop`. A
+    /// disabled button gets no click handler; the report says why it
+    /// waits.
+    fn row_button(
+        row: &Row,
+        stop: Option<&FocusHandle>,
+        ring: &Ring<'_>,
+        cx: &mut Context<'_, Self>,
+    ) -> Option<AnyElement> {
+        let palette = ring.palette;
         let id = u64::from(row.key.index);
         let key = row.key;
         let disabled = !row.enabled;
@@ -246,7 +299,9 @@ impl RecoveryView {
                 if disabled {
                     button
                 } else {
-                    button.on_click(cx.listener(move |view, _, _, cx| view.ask_removal(key, cx)))
+                    button.on_click(
+                        cx.listener(move |view, _, window, cx| view.ask_removal(key, window, cx)),
+                    )
                 }
             }
             RowAction::Working(label) => button(
@@ -257,6 +312,10 @@ impl RecoveryView {
                 palette,
             ),
         };
+        let element = match stop {
+            Some(stop) => ring.on(element, stop, radius::MD),
+            None => element,
+        };
         Some(element.into_any_element())
     }
 
@@ -264,29 +323,40 @@ impl RecoveryView {
     /// the report on the selected fill of its row. Keep comes first;
     /// Escape keeps too.
     fn confirmation(
+        &self,
         id: u64,
         question: &str,
         enabled: bool,
-        palette: &Palette,
+        ring: &Ring<'_>,
         cx: &mut Context<'_, Self>,
     ) -> Div {
-        let keep = button(
-            ("recovery-keep", id),
-            "Keep",
-            ButtonKind::Secondary,
-            false,
-            palette,
-        )
-        .on_click(cx.listener(|view, _, _, cx| view.keep(cx)));
-        let remove = button(
-            ("recovery-confirm-remove", id),
-            "Remove original",
-            ButtonKind::Danger,
-            !enabled,
-            palette,
+        let palette = ring.palette;
+        let keep = ring
+            .on(
+                button(
+                    ("recovery-keep", id),
+                    "Keep",
+                    ButtonKind::Secondary,
+                    false,
+                    palette,
+                ),
+                &self.stops.keep,
+                radius::MD,
+            )
+            .on_click(cx.listener(|view, _, window, cx| view.keep(window, cx)));
+        let remove = ring.on(
+            button(
+                ("recovery-confirm-remove", id),
+                "Remove original",
+                ButtonKind::Danger,
+                !enabled,
+                palette,
+            ),
+            &self.stops.remove,
+            radius::MD,
         );
         let remove = if enabled {
-            remove.on_click(cx.listener(|view, _, _, cx| view.confirm_removal(cx)))
+            remove.on_click(cx.listener(|view, _, window, cx| view.confirm_removal(window, cx)))
         } else {
             remove
         };
