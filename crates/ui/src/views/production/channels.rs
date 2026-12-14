@@ -346,6 +346,15 @@ impl ChannelList {
         before != self.shown
     }
 
+    /// Offer Retry or not, as the stream's state now says, keeping the
+    /// statuses shown: a stream that is ending offers none.
+    pub fn set_retry_offered(&mut self, retry_offered: bool) {
+        if retry_offered != self.retry_offered {
+            self.retry_offered = retry_offered;
+            self.reshow();
+        }
+    }
+
     /// The destinations among `ids` whose Retry is shown and not already
     /// in flight, now marked in flight.
     pub fn begin_retry(&mut self, ids: &[DestinationId]) -> Vec<DestinationId> {
@@ -387,7 +396,10 @@ impl ChannelList {
                 let status = live
                     .iter()
                     .find(|status| status.destination == destination.id);
-                let retry = offered.then(|| retrying.contains(&destination.id));
+                // A channel switched off is not connected again, even if it
+                // failed before it was switched off.
+                let retry =
+                    (offered && destination.enabled).then(|| retrying.contains(&destination.id));
                 ChannelRow::new(
                     destination,
                     self.pending.contains(&destination.id),

@@ -164,6 +164,9 @@ impl ProductionView {
         if !self.live.begin(action) {
             return;
         }
+        // While the stream ends, no row offers Retry.
+        let offered = self.live.retry_offered();
+        self.channels.set_retry_offered(offered);
         self.request_redraw(cx);
         let services = cx.global::<UiServices>();
         let live = Arc::clone(&services.live);
