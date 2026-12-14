@@ -544,14 +544,16 @@ fn left_out(
 ) -> fmt::Result {
     let (_, fragments, _) = which;
     left_out_which(f, which)?;
-    let one = fragments == 1;
+    // Several fragments are "they"; one fragment, or bytes between two
+    // whole fragments that hide none, are "it".
+    let several = fragments > 1;
     write!(
         f,
         " {} {} out ({}), and the complete fragments after {} are kept",
-        if one { "It is" } else { "They are" },
-        if one { "left" } else { "all left" },
+        if several { "They are" } else { "It is" },
+        if several { "all left" } else { "left" },
         plain_bytes(bytes),
-        if one { "it" } else { "them" },
+        if several { "them" } else { "it" },
     )?;
     if duration.is_zero() {
         f.write_str(".")?;
@@ -572,30 +574,24 @@ fn left_out(
 }
 
 /// The first sentence of [`RecoveryProblem::LeftOut`]: which fragments,
-/// and what was found instead.
+/// and what was found instead. No fragment at all when the bytes left out
+/// sit between two whole fragments numbered one after the other.
 fn left_out_which(
     f: &mut fmt::Formatter<'_>,
     (fragment, fragments, found): (u64, u64, StopReason),
 ) -> fmt::Result {
-    if fragments == 1 {
-        write!(f, "Fragment {fragment}")?;
-    } else {
-        write!(f, "Fragments {fragment} to {}", fragment + fragments - 1)?;
+    match fragments {
+        0 => write!(f, "Data before fragment {fragment}")?,
+        1 => write!(f, "Fragment {fragment}")?,
+        _ => write!(f, "Fragments {fragment} to {}", fragment + fragments - 1)?,
     }
-    let one = fragments == 1;
+    let verb = if fragments > 1 { "are" } else { "is" };
     match found {
-        StopReason::Damaged { defect, .. } => {
-            write!(f, " {} damaged ({defect}).", if one { "is" } else { "are" })
-        }
-        StopReason::Unwritten => write!(
-            f,
-            " {} blank: never written to the disk.",
-            if one { "is" } else { "are" }
-        ),
+        StopReason::Damaged { defect, .. } => write!(f, " {verb} damaged ({defect})."),
+        StopReason::Unwritten => write!(f, " {verb} blank: never written to the disk."),
         StopReason::Cut | StopReason::EndOfFile => write!(
             f,
-            " {} damaged: a box size runs past the end of the file.",
-            if one { "is" } else { "are" }
+            " {verb} damaged: a box size runs past the end of the file."
         ),
     }
 }
@@ -1276,6 +1272,25 @@ mod tests {
             several.to_string(),
             "Fragments 1 to 3 are blank: never written to the disk. They are all left out \
              (999 bytes), and the complete fragments after them are kept."
+        );
+        let between = RecoveryProblem::LeftOut {
+            fragment: 6,
+            fragments: 0,
+            found: StopReason::Damaged {
+                fragment: 6,
+                defect: Defect::UnexpectedBox,
+            },
+            bytes: 28,
+            duration: Duration::ZERO,
+            resumes_on_keyframe: Some(true),
+        };
+        assert_eq!(
+            between.to_string(),
+            format!(
+                "Data before fragment 6 is damaged ({}). It is left out (28 bytes), and the \
+                 complete fragments after it are kept.",
+                Defect::UnexpectedBox
+            )
         );
         let content = Content {
             duration: Duration::from_millis(1_500),

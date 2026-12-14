@@ -1433,3 +1433,28 @@ fn a_track_missing_from_the_fragment_after_a_gap_resumes_without_a_note() {
     assert_eq!(walk.recovered().fragments, 3);
     assert!(walk.notes.is_empty(), "{:?}", walk.notes);
 }
+
+#[test]
+fn bytes_between_two_whole_fragments_are_a_gap_of_no_fragment() {
+    // A box that is not a fragment between fragments 1 and 2: nothing is
+    // missing from the numbering, only the box is left out.
+    let head = init(&[VIDEO]);
+    let stray = bx(*b"junk", &[0x11; 20]);
+    let data = [
+        head.clone(),
+        fragment(1, 0, &SAMPLES),
+        stray.clone(),
+        fragment(2, 3, &SAMPLES),
+    ]
+    .concat();
+    let walk = salvaged(&data);
+    assert_eq!(walk.stop, damaged(2, Defect::UnexpectedBox));
+    let gap = &walk.salvage.as_ref().unwrap().gaps[0];
+    assert_eq!(
+        (gap.first_fragment, gap.fragments, gap.end - gap.start),
+        (2, 0, stray.len() as u64)
+    );
+    assert_eq!(gap.duration, Duration::ZERO);
+    assert_eq!(walk.recovered().fragments, 2);
+    assert_eq!(walk.recovered().left_out, Duration::ZERO);
+}
