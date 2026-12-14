@@ -29,7 +29,7 @@ mod scan;
 use std::time::Duration;
 
 use openrecord_application::ports::muxing::{
-    Container, ContainerWriter, MuxError, MuxSink, MuxingPort, TrackConfig,
+    check_tracks, Container, ContainerWriter, MuxError, MuxSink, MuxingPort, TrackConfig,
 };
 
 pub use classic::{ClassicFlavor, ClassicMp4Writer};
@@ -57,6 +57,13 @@ pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 ///   `Duration` at [`ContainerWriter::finish`]. A file opened for
 ///   appending fails when the first cluster closes. WebM refuses codecs
 ///   other than AV1, VP8, VP9 and Opus.
+///
+/// [`MuxingPort::open`] first checks every track's codec against the
+/// compatibility matrix of the port
+/// ([`check_tracks`](openrecord_application::ports::muxing::check_tracks),
+/// ADR-0070) and refuses a codec the container does not take with
+/// [`MuxError::Unsupported`] and the matrix's reason, before a writer is
+/// made or a byte is written.
 ///
 /// [`SyncWrite::can_rewrite`]: openrecord_application::ports::muxing::SyncWrite::can_rewrite
 #[derive(Debug, Clone, Copy)]
@@ -106,6 +113,7 @@ impl MuxingPort for Muxer {
         tracks: Vec<TrackConfig>,
         sink: MuxSink,
     ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+        check_tracks(container, &tracks)?;
         let classic = match container {
             Container::FMp4 => None,
             Container::Mp4 => Some(ClassicFlavor::Mp4),
@@ -288,6 +296,132 @@ mod tests {
                 Err(MuxError::Unsupported(_))
             ));
         }
+    }
+
+    /// A sink that can rewrite and whose bytes the test can read.
+    #[derive(Debug, Clone, Default)]
+    struct Rewritable(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Rewritable {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl SyncWrite for Rewritable {
+        fn sync_data(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn can_rewrite(&self) -> bool {
+            true
+        }
+
+        fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().rewrite_behind(distance, bytes)
+        }
+    }
+
+    /// A valid track of `codec`: the records each writer needs.
+    fn video_of(codec: VideoCodec) -> VideoTrackConfig {
+        match codec {
+            VideoCodec::H264 | VideoCodec::Hevc => crate::fmp4::tests::nal_track(codec),
+            _ => VideoTrackConfig { codec, ..video() },
+        }
+    }
+
+    fn audio_of(codec: AudioCodec) -> AudioTrackConfig {
+        let config: &'static [u8] = match codec {
+            AudioCodec::Opus => b"OpusHead\x01\x02\x38\x01\x80\xBB\x00\x00\x00\x00\x00",
+            _ => &[0x11, 0x90],
+        };
+        AudioTrackConfig {
+            codec,
+            sample_rate: 48_000,
+            channels: 2,
+            timescale: 48_000,
+            codec_config: Some(Bytes::from_static(config)),
+            priming_samples: 0,
+            frame_samples: if codec == AudioCodec::Opus { 960 } else { 1024 },
+            name: "Mic".into(),
+            language: *b"und",
+            default: true,
+            avg_bitrate: 96_000,
+            max_bitrate: 96_000,
+        }
+    }
+
+    #[test]
+    fn open_refuses_every_codec_the_matrix_refuses_before_writing() {
+        use openrecord_application::ports::muxing::check_combination;
+
+        let videos = [
+            None,
+            Some(VideoCodec::Av1),
+            Some(VideoCodec::H264),
+            Some(VideoCodec::Hevc),
+            Some(VideoCodec::Vp8),
+            Some(VideoCodec::Vp9),
+        ];
+        let audios = [
+            None,
+            Some(AudioCodec::Aac),
+            Some(AudioCodec::Opus),
+            Some(AudioCodec::Flac),
+            Some(AudioCodec::Pcm),
+        ];
+        let muxer = Muxer::default();
+        let (mut opened, mut refused, mut layouts) = (0, 0, 0);
+        for container in Container::ALL {
+            for video in videos {
+                for audio in audios {
+                    if video.is_none() && audio.is_none() {
+                        continue;
+                    }
+                    let mut tracks = Vec::new();
+                    tracks.extend(video.map(|codec| TrackConfig::Video(video_of(codec))));
+                    tracks.extend(audio.map(|codec| TrackConfig::Audio(audio_of(codec))));
+                    let sink = Rewritable::default();
+                    let result = muxer.open(container, tracks, Box::new(sink.clone()));
+                    let case = format!("{video:?} + {audio:?} in {container}");
+                    match check_combination(container, video, audio) {
+                        Err(incompatibility) => {
+                            assert!(!incompatibility.fit.is_written());
+                            let Err(MuxError::Unsupported(message)) = result else {
+                                panic!("{case}: opened or failed otherwise: {result:?}");
+                            };
+                            assert_eq!(message, incompatibility.to_string(), "{case}");
+                            refused += 1;
+                        }
+                        // Classic files need a video track: a layout rule of
+                        // the writer, not of the matrix.
+                        Ok(())
+                            if video.is_none()
+                                && matches!(container, Container::Mp4 | Container::Mov) =>
+                        {
+                            let Err(MuxError::Unsupported(message)) = result else {
+                                panic!("{case}: audio alone opened: {result:?}");
+                            };
+                            assert!(message.contains("video"), "{case}: {message}");
+                            layouts += 1;
+                        }
+                        Ok(()) => {
+                            assert!(result.is_ok(), "{case}: {result:?}");
+                            opened += 1;
+                        }
+                    }
+                    assert!(sink.0.lock().unwrap().is_empty(), "{case}: bytes written");
+                }
+            }
+        }
+        // 5 containers x 29 layouts; 50 written combinations less the 5
+        // empty ones, 2 of them audio alone in MP4 and MOV.
+        assert_eq!((opened, refused, layouts), (43, 100, 2));
     }
 
     #[test]
