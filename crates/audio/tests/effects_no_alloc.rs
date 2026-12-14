@@ -8,7 +8,12 @@
 //! change every 10 blocks (EQ gains, frequencies, filter types and bands
 //! turned on and off; detector, threshold, ratio and makeup of the
 //! compressor; ceiling and release of the limiter; gate thresholds and
-//! modes) and a `reset` every 1,000 blocks.
+//! modes) and a `reset` every 1,000 blocks. The same blocks go through a
+//! delay, a reverb, a noise suppressor and an effect chain (EQ, limiter,
+//! delay, reverb, suppressor), with their parameters changed every 10
+//! blocks (delay times, which crossfade between taps; feedback; room
+//! size; reduction) and chain edits (bypass on and off, wet/dry,
+//! parameters).
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -21,10 +26,16 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use openrecord_audio::effects::biquad::{BandParams, FilterKind};
+use openrecord_audio::effects::chain::{
+    ChainEdit, ChainSpec, EffectChain, EffectConfig, EffectParams,
+};
 use openrecord_audio::effects::compressor::{Compressor, CompressorParams, Detector};
+use openrecord_audio::effects::delay::{Delay, DelayParams};
+use openrecord_audio::effects::denoise::{Denoise, DenoiseParams};
 use openrecord_audio::effects::eq::ParametricEq;
 use openrecord_audio::effects::gate::{Gate, GateMode, GateParams};
 use openrecord_audio::effects::limiter::{Limiter, LimiterParams};
+use openrecord_audio::effects::reverb::{Reverb, ReverbParams};
 use openrecord_audio::effects::{AudioBlockMut, Effect, ProcessSpec};
 
 struct CountingAllocator;
@@ -111,6 +122,64 @@ static GLOBAL: CountingAllocator = CountingAllocator;
 const BLOCKS: usize = 10_000;
 const FRAMES: usize = 480;
 
+/// The change number `k` of the effects added with chains (real time:
+/// values only).
+fn change_more(
+    k: usize,
+    delay: &mut Delay,
+    reverb: &mut Reverb,
+    denoise: &mut Denoise,
+    chain: &mut EffectChain,
+) {
+    let f = k as f32;
+    delay.set_params(DelayParams {
+        time_ms: 20.0 + 30.0 * (f % 9.0),
+        feedback: 0.1 * (f % 10.0),
+        mix: 0.5,
+    });
+    reverb.set_params(ReverbParams {
+        room_size: 0.1 * (f % 11.0),
+        damping: 0.2 * (f % 5.0),
+        mix: 0.3,
+    });
+    denoise.set_params(DenoiseParams {
+        reduction_db: 3.0 * (f % 10.0),
+        sensitivity_db: f % 12.0,
+    });
+    let slot = k % 5;
+    let edit = match k % 4 {
+        0 => ChainEdit::Bypass {
+            slot,
+            bypass: (k / 4).is_multiple_of(3),
+        },
+        1 => ChainEdit::Mix {
+            slot,
+            mix: 0.1 * (f % 11.0),
+        },
+        2 => ChainEdit::Params {
+            slot: 2,
+            params: EffectParams::Delay(DelayParams {
+                time_ms: 10.0 + 25.0 * (f % 7.0),
+                feedback: 0.4,
+                mix: 0.4,
+            }),
+        },
+        _ => ChainEdit::Params {
+            slot: 0,
+            params: EffectParams::EqBand {
+                index: k % 3,
+                band: Some(BandParams::new(
+                    FilterKind::Peaking,
+                    500.0 + 100.0 * (f % 9.0),
+                    1.0,
+                    4.0,
+                )),
+            },
+        },
+    };
+    assert!(chain.edit(edit));
+}
+
 /// The parameter change number `k` (real time: values only).
 fn change(
     k: usize,
@@ -182,6 +251,7 @@ fn change(
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn ten_thousand_blocks_of_effects_allocate_and_free_nothing() {
     // The counter works: an armed allocation is seen.
     arm(true);
@@ -202,15 +272,37 @@ fn ten_thousand_blocks_of_effects_allocate_and_free_nothing() {
         mode: GateMode::Expander { ratio: 2.0 },
         ..GateParams::default()
     });
+    let mut delay = Delay::new(500.0, DelayParams::default());
+    let mut reverb = Reverb::new(ReverbParams::default());
+    let mut denoise = Denoise::new(DenoiseParams::default());
+    let mut chain = EffectChain::new(&ChainSpec::of(&[
+        EffectConfig::eq(&[BandParams::new(FilterKind::LowShelf, 120.0, 0.7, 3.0)]),
+        EffectConfig::Limiter {
+            lookahead_ms: 3.0,
+            params: LimiterParams::default(),
+        },
+        EffectConfig::Delay {
+            max_time_ms: 300.0,
+            params: DelayParams::default(),
+        },
+        EffectConfig::Reverb(ReverbParams::default()),
+        EffectConfig::Denoise(DenoiseParams::default()),
+    ]));
     for effect in [
         &mut eq as &mut dyn Effect,
         &mut compressor,
         &mut limiter,
         &mut gate,
         &mut expander,
+        &mut delay,
+        &mut reverb,
+        &mut denoise,
+        &mut chain,
     ] {
         effect.prepare(spec);
     }
+    let mut second = vec![0.0_f32; 2 * FRAMES];
+    let mut second_energy = 0.0_f64;
     let mut buffer = vec![0.0_f32; 2 * FRAMES];
     let mut phase = 0.0_f64;
     let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
@@ -229,6 +321,7 @@ fn ten_thousand_blocks_of_effects_allocate_and_free_nothing() {
                 &mut gate,
                 &mut expander,
             );
+            change_more(changes, &mut delay, &mut reverb, &mut denoise, &mut chain);
         }
         if block % 1000 == 999 {
             for effect in [
@@ -237,6 +330,10 @@ fn ten_thousand_blocks_of_effects_allocate_and_free_nothing() {
                 &mut limiter,
                 &mut gate,
                 &mut expander,
+                &mut delay,
+                &mut reverb,
+                &mut denoise,
+                &mut chain,
             ] {
                 effect.reset();
             }
@@ -254,6 +351,18 @@ fn ten_thousand_blocks_of_effects_allocate_and_free_nothing() {
             buffer[n] = x as f32;
             buffer[FRAMES + n] = (x * 0.8) as f32;
         }
+        second.copy_from_slice(&buffer);
+        if let Some(mut audio) = AudioBlockMut::new(&mut second, 2) {
+            for effect in [
+                &mut delay as &mut dyn Effect,
+                &mut reverb,
+                &mut denoise,
+                &mut chain,
+            ] {
+                effect.process(&mut audio);
+            }
+        }
+        second_energy += second.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>();
         let Some(mut audio) = AudioBlockMut::new(&mut buffer, 2) else {
             continue;
         };
@@ -276,7 +385,9 @@ fn ten_thousand_blocks_of_effects_allocate_and_free_nothing() {
     let deallocations = DEALLOCATIONS.load(Ordering::Relaxed);
     println!(
         "effect blocks: {BLOCKS}, parameter changes: {changes}, allocations: {allocations}, \
-         deallocations: {deallocations}, output peak {out_peak:.4}"
+         deallocations: {deallocations}, output peak {out_peak:.4}, delay/reverb/suppressor/chain \
+         path RMS {:.4}",
+        (second_energy / (2 * FRAMES * BLOCKS) as f64).sqrt()
     );
     let first = FIRST_SEEN.lock().unwrap().take().unwrap_or_default();
     assert_eq!(

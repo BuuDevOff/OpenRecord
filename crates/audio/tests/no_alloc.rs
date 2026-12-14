@@ -20,6 +20,14 @@
 //! in (tracks, a destination, a balance processor, mono and 5.1 layouts
 //! come and go) or only gains change, and the meters are read, so graph
 //! swaps, ramps, ghosts and meter writes run armed too.
+//!
+//! Effect chains (ADR-0071) run on the Master bus (EQ, compressor,
+//! limiter, delay, reverb, noise suppression), on the desktop input
+//! strip (gate, noise suppression) and on track 2, which comes and goes
+//! and changes layout (delay, reverb; rebuilt for each layout). Every 10
+//! blocks a chain is edited (bypass, wet/dry, parameters) and every
+//! 1,000 the Master chain is replaced, so chain edits, installs and
+//! retirements run armed too.
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
@@ -38,6 +46,14 @@ use openrecord_application::ports::audio_engine::{
     AudioEngineMetrics, AudioEnginePort, ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind,
     NodePlan, SourceKey, SourcePlan, TapConfig, TapId,
 };
+use openrecord_audio::effects::biquad::{BandParams, FilterKind};
+use openrecord_audio::effects::chain::{ChainEdit, ChainSpec, EffectConfig, EffectParams};
+use openrecord_audio::effects::compressor::CompressorParams;
+use openrecord_audio::effects::delay::DelayParams;
+use openrecord_audio::effects::denoise::DenoiseParams;
+use openrecord_audio::effects::gate::GateParams;
+use openrecord_audio::effects::limiter::LimiterParams;
+use openrecord_audio::effects::reverb::ReverbParams;
 use openrecord_audio::testing::fake_backend::{default_format, FakeDeviceBackend, FakeStream};
 use openrecord_audio::testing::sim_device::SimDevice;
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
@@ -251,6 +267,78 @@ fn link(from: NodeKey, to: NodeKey, tap: TapPoint, gain: f32) -> ConnectionPlan 
     }
 }
 
+/// The chain of the Master bus; `k` varies its parameters.
+fn master_chain(k: u64) -> ChainSpec {
+    let f = f32::from(u8::try_from(k % 7).unwrap_or(0));
+    ChainSpec::of(&[
+        EffectConfig::eq(&[BandParams::new(
+            FilterKind::Peaking,
+            800.0 + 100.0 * f,
+            1.0,
+            3.0,
+        )]),
+        EffectConfig::Compressor(CompressorParams::default()),
+        EffectConfig::Limiter {
+            lookahead_ms: 5.0,
+            params: LimiterParams::default(),
+        },
+        EffectConfig::Delay {
+            max_time_ms: 500.0,
+            params: DelayParams::default(),
+        },
+        EffectConfig::Reverb(ReverbParams::default()),
+        EffectConfig::Denoise(DenoiseParams::default()),
+    ])
+}
+
+/// Chain edit `k`, on one of the three chained nodes.
+fn chain_edit(k: u64, master: NodeKey, desktop: NodeKey) -> (NodeKey, ChainEdit) {
+    let f = f32::from(u8::try_from(k % 11).unwrap_or(0));
+    let slot = (k % 6) as usize;
+    match k % 5 {
+        0 => (
+            master,
+            ChainEdit::Bypass {
+                slot,
+                bypass: (k / 5).is_multiple_of(2),
+            },
+        ),
+        1 => (master, ChainEdit::Mix { slot, mix: 0.1 * f }),
+        2 => (
+            master,
+            ChainEdit::Params {
+                slot: 3,
+                params: EffectParams::Delay(DelayParams {
+                    time_ms: 50.0 + 40.0 * f,
+                    feedback: 0.05 * f,
+                    mix: 0.5,
+                }),
+            },
+        ),
+        3 => (
+            master,
+            ChainEdit::Params {
+                slot: 4,
+                params: EffectParams::Reverb(ReverbParams {
+                    room_size: 0.09 * f,
+                    damping: 0.5,
+                    mix: 0.3,
+                }),
+            },
+        ),
+        _ => (
+            desktop,
+            ChainEdit::Params {
+                slot: 1,
+                params: EffectParams::Denoise(DenoiseParams {
+                    reduction_db: 2.0 * f,
+                    sensitivity_db: 6.0,
+                }),
+            },
+        ),
+    }
+}
+
 /// The routing of change `step`: the default graph, then extra tracks,
 /// a destination and a balance processor in turn. Steps 2 and 3 differ
 /// only by gains.
@@ -358,6 +446,37 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
         .open_tap(TapId::Master, TapConfig { queue_blocks: 64 })
         .unwrap();
 
+    // Effect chains, built and prepared on the control side.
+    let master = GraphPlan::default_for(&plan.sources).nodes[2].key;
+    let desktop = NodeKey::Input(SourceKey(1));
+    let track2 = NodeKey::Track(AudioTrackId::from_raw(2));
+    engine
+        .set_effect_chain(master, Some(master_chain(0)))
+        .unwrap();
+    engine
+        .set_effect_chain(
+            desktop,
+            Some(ChainSpec::of(&[
+                EffectConfig::Gate(GateParams::default()),
+                EffectConfig::Denoise(DenoiseParams::default()),
+            ])),
+        )
+        .unwrap();
+    engine
+        .set_effect_chain(
+            track2,
+            Some(ChainSpec::of(&[
+                EffectConfig::Delay {
+                    max_time_ms: 300.0,
+                    params: DelayParams::default(),
+                },
+                EffectConfig::Reverb(ReverbParams::default()),
+            ])),
+        )
+        .unwrap();
+    let mut chain_edits = 0_u64;
+    let mut chain_replacements = 0_u64;
+
     let meters = engine.meters();
     let mut readings = Vec::with_capacity(64);
     let mut meter_blocks = 0_u64;
@@ -391,6 +510,15 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
             engine.apply(plan.clone()).unwrap();
             meters.read(&mut readings);
             meter_blocks += readings.iter().map(|r| r.blocks).sum::<u64>();
+            chain_edits += 1;
+            let (node, edit) = chain_edit(chain_edits, master, desktop);
+            engine.edit_effect_chain(node, edit).unwrap();
+        }
+        if iteration > warm_up && (iteration - warm_up).is_multiple_of(1000) {
+            chain_replacements += 1;
+            engine
+                .set_effect_chain(master, Some(master_chain(chain_replacements)))
+                .unwrap();
         }
 
         clock.advance(Duration::from_millis(10));
@@ -435,6 +563,21 @@ fn ten_thousand_blocks_allocate_and_free_nothing_on_the_real_time_path() {
     );
 
     check_work(&metrics, received, armed_blocks);
+
+    // The chains ran: the Master chain is the last one installed.
+    println!(
+        "chain edits: {chain_edits}, master chain replacements: {chain_replacements}, master \
+         chain latency: {:?}",
+        engine.effect_chain_latency(master)
+    );
+    assert!(chain_edits >= 999);
+    assert!(chain_replacements >= 9);
+    assert_eq!(engine.effect_chain_latency(master), Some(240 + 512));
+    assert_eq!(
+        driver.effect_chain(master).map(|c| c.slots().len()),
+        Some(6)
+    );
+    assert!(driver.effect_chain(desktop).is_some());
 
     // The routing changes reached the mixer: three of four built a graph,
     // the fourth only moved gains.
