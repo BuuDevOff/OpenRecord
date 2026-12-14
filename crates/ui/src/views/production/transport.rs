@@ -412,7 +412,8 @@ fn follow_up_button(
         .role(Role::Button)
         .aria_label(follow_up.label())
         .aria_description(follow_up.description())
-        .child(follow_up.label());
+        .child(follow_up.label())
+        .debug_selector(move || id.to_owned());
     reachable(element, focus, radius::SM, palette, window).on_click(cx.listener(
         |view, _, _, cx| {
             if let Some(follow_up) = view.record.follow_up().cloned() {

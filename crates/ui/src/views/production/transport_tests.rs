@@ -264,6 +264,55 @@ fn a_tooltip_in_the_bar_opens_above_its_control() {
 }
 
 #[test]
+fn show_in_folder_is_a_tab_stop_after_a_recording_and_goes_at_the_next_start() {
+    let recorder = FakeRecorder::with(RecorderStatus::Ready {
+        setup: "Primary display.".into(),
+        last: Some(RecordedFile {
+            path: PathBuf::from("Clip.mp4"),
+            recorded: Duration::from_secs(3),
+            bytes: 1,
+            frames: 90,
+            dropped: 0,
+            complete: true,
+        }),
+        problem: None,
+    });
+    let Opened { mut cx, view } = open(&recorder);
+    assert!(
+        cx.debug_bounds("show-in-folder").is_some(),
+        "Show in folder is drawn after a recording"
+    );
+
+    // Tab reaches it from Record, past the other controls of the bar.
+    focus_record(&view, &mut cx);
+    let on_follow_up = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.read_with(cx, |view, _| view.transport.follow_up.is_focused(window))
+        })
+    };
+    let mut reached = false;
+    for _ in 0..12 {
+        press(&mut cx, "tab");
+        frames(&mut cx, 1);
+        if on_follow_up(&mut cx) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches Show in folder");
+
+    // The next start takes it away; the focus comes back to the view, so
+    // the Record shortcut still stops the recording.
+    cx.simulate_keystrokes(RECORD);
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(cx.debug_bounds("show-in-folder"), None);
+    cx.simulate_keystrokes(RECORD);
+    frames(&mut cx, 2);
+    assert_eq!(recorder.stops.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn a_click_on_record_starts_once_and_leaves_the_focus_where_it_was() {
     let recorder = FakeRecorder::with(FakeRecorder::ready());
     let Opened { mut cx, view } = open(&recorder);
