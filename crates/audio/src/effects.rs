@@ -64,6 +64,7 @@ pub mod chain;
 pub mod compressor;
 pub mod delay;
 pub mod denoise;
+pub mod document;
 pub mod eq;
 pub mod fft;
 pub mod gate;

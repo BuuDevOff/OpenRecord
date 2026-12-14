@@ -24,9 +24,9 @@ use openrecord_application::ports::audio::{
     StreamMode,
 };
 use openrecord_application::ports::audio_engine::{
-    AudioEngineError, AudioEngineMetrics, AudioTapStream, GraphMetrics, GraphPlan, MixPlan,
-    NodeKey, NodePlan, SourceKey, SourceMetrics, SourcePlan, SourceStatus, TapConfig, TapId,
-    TapMetrics, ENGINE_SAMPLE_RATE,
+    AudioEngineError, AudioEngineMetrics, AudioTapStream, ChainPlan, GraphMetrics, GraphPlan,
+    MixPlan, NodeKey, NodePlan, SourceKey, SourceMetrics, SourcePlan, SourceStatus, TapConfig,
+    TapId, TapMetrics, ENGINE_SAMPLE_RATE,
 };
 use openrecord_media_core::MediaClock;
 use rtrb::{Consumer, Producer};
@@ -413,11 +413,83 @@ impl ControlCore {
             );
             self.run(actions);
         }
+        // Chains a node of the new graph runs are installed before the
+        // graph, so a node never plays a block without its chain; slots
+        // of removed chains are emptied after it.
+        let cleared = match &plan.effects {
+            Some(effects) => self.reconcile_chains(effects, &graph),
+            None => Vec::new(),
+        };
         // New sources are installed (or will be when their stream opens);
         // the graph comes after them in the command ring.
         let installed = self.install(graph, &order);
+        for slot in cleared {
+            self.send(Command::ClearChain { slot });
+        }
         self.flush_commands();
         installed
+    }
+
+    /// Bring the chains to `wanted` (ADR-0071), for `graph`:
+    ///
+    /// - a chain equal to the running one is left alone;
+    /// - a chain that differs only in bypasses, mixes and parameters is
+    ///   reached with run-time edits, smoothed, with its state kept;
+    /// - any other chain is built, prepared here and swapped in between
+    ///   two blocks;
+    /// - chains not wanted any more are dropped from the books, and their
+    ///   slots returned for the caller to empty once the graph is sent
+    ///   (unless a new chain took the slot over).
+    fn reconcile_chains(&mut self, wanted: &[ChainPlan], graph: &GraphPlan) -> Vec<usize> {
+        let wanted: BTreeMap<NodeKey, ChainSpec> = wanted
+            .iter()
+            .filter(|c| !c.chain.is_empty())
+            .map(|c| (c.key, ChainSpec::from(&c.chain)))
+            .collect();
+        let removed: Vec<NodeKey> = self
+            .chains
+            .keys()
+            .filter(|key| !wanted.contains_key(key))
+            .copied()
+            .collect();
+        let mut cleared = Vec::with_capacity(removed.len());
+        for key in removed {
+            if let Some(entry) = self.chains.remove(&key) {
+                // Reused last: a new chain takes a fresh slot when it can.
+                self.free_chain_slots.insert(0, entry.slot);
+                cleared.push(entry.slot);
+                info!(node = %key, "effect chain removed");
+            }
+        }
+        let mut edits = Vec::new();
+        for (key, spec) in wanted {
+            let channels = chain_channels(graph, key);
+            let edited = match self.chains.get_mut(&key) {
+                Some(entry) if entry.spec == spec => true,
+                Some(entry)
+                    if entry.channels == channels && entry.spec.edits_to(&spec, &mut edits) =>
+                {
+                    entry.spec = spec.clone();
+                    true
+                }
+                _ => false,
+            };
+            if edited {
+                let slot = self.chains.get(&key).map_or(usize::MAX, |e| e.slot);
+                if !edits.is_empty() {
+                    debug!(node = %key, edits = edits.len(), "effect chain edited");
+                }
+                for edit in edits.drain(..) {
+                    self.send(Command::EditChain { slot, edit });
+                }
+            } else if let Err(error) = self.install_chain(key, spec, graph) {
+                // The plan holds at most as many chains as there are
+                // slots, and removed chains freed theirs first.
+                warn!(node = %key, %error, "effect chain not installed");
+            }
+        }
+        cleared.retain(|slot| !self.chains.values().any(|e| e.slot == *slot));
+        cleared
     }
 
     fn remove_source(&mut self, key: SourceKey) {

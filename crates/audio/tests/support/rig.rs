@@ -25,7 +25,8 @@ pub type Tone = (&'static str, f64, f64);
 pub struct Rig {
     pub clock: Arc<ManualMediaClock>,
     pub backend: FakeDeviceBackend,
-    pub engine: AudioEngine,
+    /// Shared, so an application service can drive it too.
+    pub engine: Arc<AudioEngine>,
     pub driver: ManualDriver,
     tones: Vec<Tone>,
     devices: Vec<(FakeStream, SimDevice)>,
@@ -71,7 +72,7 @@ impl Rig {
         Self {
             clock,
             backend,
-            engine,
+            engine: Arc::new(engine),
             driver,
             tones: tones.to_vec(),
             devices: Vec::new(),
