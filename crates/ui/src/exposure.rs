@@ -1,0 +1,395 @@
+//! Whether a part of the window can be seen, so that views draw only what
+//! the user can see (ADR-0034).
+//!
+//! GPUI's `Window::is_visible` is false only for a window that is not shown
+//! or is minimised. On Windows it cannot tell a window under other windows,
+//! on another virtual desktop, on a display turned off or in a locked
+//! session (GPUI 0.3.0, `WindowVisibility`). [`Exposed`] adds what the
+//! [`ExposureTracker`] of [`UiServices`] reports about one element's
+//! bounds: a [`probe`](Exposed::probe) laid out over the element registers
+//! them, and every change of the answer notifies the entity.
+//!
+//! Until the probe is laid out, and wherever the platform cannot tell
+//! (Linux, macOS, a window without a native handle), the answer is
+//! [`Exposure::Unknown`] and [`Exposed::shows`] follows GPUI alone. When the
+//! tracker is unsure it answers visible: a hidden preview the user is
+//! looking at is worse than one drawn for nobody.
+//!
+//! # Use
+//!
+//! Gating a view's drawing on it takes three steps:
+//!
+//! ```ignore
+//! // 1. In the view's constructor: an entity, and a redraw on every change
+//! //    (a redraw is what restarts a loop that stopped).
+//! let exposed = cx.new(Exposed::new);
+//! subscriptions.push(cx.observe(&exposed, |view, _, cx| cx.notify()));
+//!
+//! // 2. In render: the probe as the last child of the element whose
+//! //    bounds matter (it fills its parent and draws nothing).
+//! well.child(Exposed::probe(&self.exposed))
+//!
+//! // 3. Wherever the view asked `window.is_visible()` before drawing:
+//! let visible = self.exposed.read(cx).shows(window);
+//! ```
+
+use gpui::{canvas, prelude::*, Bounds, Context, Entity, Pixels, Task, Window};
+use openrecord_application::ports::exposure::{
+    ClientRect, Exposure, ExposureChanges, ExposureTracker, ExposureWatch, NativeWindow,
+};
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+use crate::services::UiServices;
+
+/// Whether one element of a window can be seen. See the module
+/// documentation.
+pub struct Exposed {
+    tracking: Tracking,
+    /// Applies the tracker's changes; dropping it stops them.
+    changes: Option<Task<()>>,
+}
+
+impl std::fmt::Debug for Exposed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Exposed")
+            .field("tracking", &self.tracking)
+            .field("applying_changes", &self.changes.is_some())
+            .finish()
+    }
+}
+
+impl Exposed {
+    /// Nothing watched yet: [`Exposure::Unknown`] until the probe is laid
+    /// out.
+    pub fn new(_cx: &mut Context<'_, Self>) -> Self {
+        Self {
+            tracking: Tracking::default(),
+            changes: None,
+        }
+    }
+
+    /// The newest answer.
+    pub fn exposure(&self) -> Exposure {
+        self.tracking.exposure
+    }
+
+    /// Whether to draw the element in `window` now: GPUI says the window is
+    /// shown, and the tracker says the element can be seen or cannot tell.
+    pub fn shows(&self, window: &Window) -> bool {
+        window.is_visible() && self.exposure().should_render()
+    }
+
+    /// An element that fills its parent, draws nothing and takes no input,
+    /// and watches the bounds it is laid out at. Make it the last child of
+    /// the element whose visibility matters; give that element a size.
+    pub fn probe(this: &Entity<Self>) -> impl IntoElement {
+        let this = this.clone();
+        canvas(
+            move |bounds, window, cx| {
+                this.update(cx, |exposed, cx| exposed.place(bounds, window, cx));
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+    }
+
+    /// The probe was laid out at `bounds`.
+    fn place(&mut self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let region = client_rect(
+            bounds.origin.x.as_f32(),
+            bounds.origin.y.as_f32(),
+            bounds.size.width.as_f32(),
+            bounds.size.height.as_f32(),
+            window.scale_factor(),
+        );
+        let tracker = cx.global::<UiServices>().exposure.as_ref();
+        let Placed::Started {
+            mut changes,
+            redraw,
+        } = self
+            .tracking
+            .place(region, || native_window(window), tracker)
+        else {
+            return;
+        };
+        self.changes = Some(cx.spawn(async move |this, cx| {
+            while let Some(exposure) = changes.changed().await {
+                if this
+                    .update(cx, |exposed, cx| exposed.set(exposure, cx))
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        }));
+        if redraw {
+            cx.notify();
+        }
+    }
+
+    fn set(&mut self, exposure: Exposure, cx: &mut Context<'_, Self>) {
+        if self.tracking.set(exposure) {
+            cx.notify();
+        }
+    }
+}
+
+/// The part of [`Exposed`] that needs no GPUI: the watch and the newest
+/// answer.
+#[derive(Debug, Default)]
+struct Tracking {
+    /// The watch of the probe's bounds, from the first layout on.
+    watch: Option<ExposureWatch>,
+    /// The newest answer; [`Exposure::Unknown`] until a watch starts.
+    exposure: Exposure,
+}
+
+/// What a layout of the probe asks of the entity.
+enum Placed {
+    /// The watched region was moved, or there is nothing to watch.
+    Kept,
+    /// A watch started: apply its `changes`, and redraw now if `redraw`.
+    Started {
+        changes: ExposureChanges,
+        redraw: bool,
+    },
+}
+
+impl Tracking {
+    /// The probe was laid out over `region` of the window that `window`
+    /// names, if it has a native handle.
+    fn place(
+        &mut self,
+        region: ClientRect,
+        window: impl FnOnce() -> Option<NativeWindow>,
+        tracker: &dyn ExposureTracker,
+    ) -> Placed {
+        if let Some(watch) = &self.watch {
+            watch.set_region(region);
+            return Placed::Kept;
+        }
+        let Some(window) = window() else {
+            return Placed::Kept;
+        };
+        let watch = tracker.watch(window, region);
+        let changes = watch.changes();
+        let initial = watch.exposure();
+        self.watch = Some(watch);
+        // Laid out during a frame: redraw only if drawing must change.
+        let redraw = initial.should_render() != self.exposure.should_render();
+        self.exposure = initial;
+        Placed::Started { changes, redraw }
+    }
+
+    /// Take the tracker's newest answer. Returns whether it changed, so
+    /// that the views using it redraw.
+    fn set(&mut self, exposure: Exposure) -> bool {
+        if self.exposure == exposure {
+            return false;
+        }
+        self.exposure = exposure;
+        true
+    }
+}
+
+/// The native handle of `window`, for the trackers that use one: the
+/// `HWND` on Windows. `None` elsewhere, where the tracker cannot tell
+/// anyway.
+fn native_window(window: &Window) -> Option<NativeWindow> {
+    // `Window` has an inherent `window_handle` too: call the trait's.
+    let handle = HasWindowHandle::window_handle(window).ok()?;
+    match handle.as_raw() {
+        RawWindowHandle::Win32(handle) => Some(NativeWindow::from_raw(handle.hwnd.get())),
+        _ => None,
+    }
+}
+
+/// An element's bounds in logical window pixels (`left`, `top`, `width`,
+/// `height`) at `scale` physical pixels per logical one, as a rectangle of
+/// the window's client area in physical pixels. GPUI lays out from the top
+/// left of the client area on every platform (on Windows its title bar is
+/// drawn inside the client area). Rounded outwards: a pixel the element
+/// only partly covers counts as its own. Saturates far outside `i32`.
+#[allow(clippy::cast_possible_truncation)]
+fn client_rect(left: f32, top: f32, width: f32, height: f32, scale: f32) -> ClientRect {
+    let physical = |value: f32| value * scale;
+    // Float to int casts saturate, and NaN becomes 0.
+    ClientRect::new(
+        physical(left).floor() as i32,
+        physical(top).floor() as i32,
+        physical(left + width.max(0.0)).ceil() as i32,
+        physical(top + height.max(0.0)).ceil() as i32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::future::Future;
+    use std::pin::pin;
+    use std::task::{Poll, Waker};
+
+    use openrecord_application::ports::exposure::ManualExposureTracker;
+
+    use super::*;
+
+    const WINDOW: NativeWindow = NativeWindow::from_raw(0x2a);
+
+    /// Poll `future` once, without waiting.
+    fn poll_now<F: Future>(future: F) -> Poll<F::Output> {
+        let mut future = pin!(future);
+        future
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(Waker::noop()))
+    }
+
+    /// The change stream of a probe laid out once, at `region`.
+    fn started(
+        tracking: &mut Tracking,
+        tracker: &ManualExposureTracker,
+        region: ClientRect,
+    ) -> (ExposureChanges, bool) {
+        match tracking.place(region, || Some(WINDOW), tracker) {
+            Placed::Started { changes, redraw } => (changes, redraw),
+            Placed::Kept => panic!("the first layout must start a watch"),
+        }
+    }
+
+    #[test]
+    fn the_first_layout_watches_the_probe_s_region() {
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        let mut tracking = Tracking::default();
+        let region = ClientRect::new(10, 20, 310, 220);
+        // Unknown and Visible both draw: no redraw needed.
+        let (_changes, redraw) = started(&mut tracking, &tracker, region);
+        assert!(!redraw);
+        assert_eq!(tracker.watched(), vec![(WINDOW, region)]);
+        assert_eq!(tracking.exposure, Exposure::Visible);
+    }
+
+    #[test]
+    fn a_hidden_first_answer_redraws_at_once() {
+        let tracker = ManualExposureTracker::new(Exposure::Covered);
+        let mut tracking = Tracking::default();
+        let (_changes, redraw) = started(&mut tracking, &tracker, ClientRect::new(0, 0, 8, 8));
+        assert!(redraw);
+        assert!(!tracking.exposure.should_render());
+    }
+
+    #[test]
+    fn later_layouts_move_the_region_and_start_nothing() {
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        let mut tracking = Tracking::default();
+        let _changes = started(&mut tracking, &tracker, ClientRect::new(0, 0, 8, 8));
+        let moved = ClientRect::new(4, 4, 12, 12);
+        let placed = tracking.place(moved, || panic!("not asked again"), &tracker);
+        assert!(matches!(placed, Placed::Kept));
+        assert_eq!(tracker.watched(), vec![(WINDOW, moved)]);
+        assert_eq!(tracker.wakes(), 1);
+        // The same bounds at the next frame wake nothing.
+        let _ = tracking.place(moved, || None, &tracker);
+        assert_eq!(tracker.wakes(), 1);
+    }
+
+    #[test]
+    fn a_window_without_a_native_handle_stays_unknown() {
+        let tracker = ManualExposureTracker::new(Exposure::Covered);
+        let mut tracking = Tracking::default();
+        let placed = tracking.place(ClientRect::new(0, 0, 8, 8), || None, &tracker);
+        assert!(matches!(placed, Placed::Kept));
+        assert_eq!(tracker.watched(), Vec::<(NativeWindow, ClientRect)>::new());
+        assert_eq!(tracking.exposure, Exposure::Unknown);
+        assert!(tracking.exposure.should_render());
+    }
+
+    #[test]
+    fn every_change_reaches_the_bridge_and_asks_for_a_redraw() {
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        let mut tracking = Tracking::default();
+        let (mut changes, _) = started(&mut tracking, &tracker, ClientRect::new(0, 0, 8, 8));
+        assert_eq!(poll_now(changes.changed()), Poll::Pending);
+
+        tracker.set(Exposure::Covered);
+        let Poll::Ready(Some(covered)) = poll_now(changes.changed()) else {
+            panic!("a change must be ready");
+        };
+        assert_eq!(covered, Exposure::Covered);
+        assert!(tracking.set(covered));
+        assert!(!tracking.exposure.should_render());
+        // The same answer again changes nothing.
+        assert!(!tracking.set(Exposure::Covered));
+
+        // Uncovered: drawing resumes.
+        tracker.set(Exposure::Visible);
+        assert_eq!(
+            poll_now(changes.changed()),
+            Poll::Ready(Some(Exposure::Visible))
+        );
+        assert!(tracking.set(Exposure::Visible));
+        assert!(tracking.exposure.should_render());
+    }
+
+    #[test]
+    fn dropping_the_bridge_ends_the_watch_and_its_changes() {
+        let tracker = ManualExposureTracker::new(Exposure::Visible);
+        let mut tracking = Tracking::default();
+        let (mut changes, _) = started(&mut tracking, &tracker, ClientRect::new(0, 0, 8, 8));
+        drop(tracking);
+        assert_eq!(tracker.watched(), Vec::<(NativeWindow, ClientRect)>::new());
+        assert_eq!(poll_now(changes.changed()), Poll::Ready(None));
+    }
+
+    #[test]
+    fn whole_pixels_at_scale_one_are_kept() {
+        assert_eq!(
+            client_rect(10.0, 20.0, 300.0, 200.0, 1.0),
+            ClientRect::new(10, 20, 310, 220)
+        );
+    }
+
+    #[test]
+    fn logical_pixels_are_scaled_to_physical_ones() {
+        assert_eq!(
+            client_rect(10.0, 20.0, 300.0, 200.0, 2.0),
+            ClientRect::new(20, 40, 620, 440)
+        );
+        assert_eq!(
+            client_rect(100.0, 50.0, 800.0, 450.0, 1.5),
+            ClientRect::new(150, 75, 1350, 750)
+        );
+    }
+
+    #[test]
+    fn partly_covered_pixels_are_rounded_outwards() {
+        // 10.5 × 1.25 = 13.125 and (10.5 + 100.3) × 1.25 = 138.5.
+        assert_eq!(
+            client_rect(10.5, 10.5, 100.3, 100.3, 1.25),
+            ClientRect::new(13, 13, 139, 139)
+        );
+    }
+
+    #[test]
+    fn negative_origins_are_rounded_outwards_too() {
+        // An element scrolled partly out of the window.
+        assert_eq!(
+            client_rect(-10.4, -0.5, 20.0, 10.0, 1.0),
+            ClientRect::new(-11, -1, 10, 10)
+        );
+    }
+
+    #[test]
+    fn negative_sizes_give_an_empty_rectangle() {
+        let rect = client_rect(40.0, 40.0, -5.0, -5.0, 1.0);
+        assert!(rect.is_empty());
+        assert_eq!(rect, ClientRect::new(40, 40, 40, 40));
+    }
+
+    #[test]
+    fn values_beyond_i32_saturate() {
+        let rect = client_rect(0.0, 0.0, 1e12, f32::INFINITY, 1.0);
+        assert_eq!(rect, ClientRect::new(0, 0, i32::MAX, i32::MAX));
+        assert_eq!(client_rect(f32::NAN, 0.0, 1.0, 1.0, 1.0).left, 0);
+    }
+}

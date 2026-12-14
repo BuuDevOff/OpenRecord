@@ -40,6 +40,7 @@ supersede an earlier one; we never edit history.
 | [0030](0030-gpu-program-preview.md) | Program preview drawn on the GPU | proposed |
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
 | [0032](0032-keeping-the-blur-through-maximize-and-restore.md) | Keeping the blur through maximize and restore | proposed |
+| [0034](0034-preview-exposure.md) | Render only what can be seen (preview exposure) | proposed |
 | [0035](0035-automatic-releases-from-the-workspace-version.md) | Automatic releases from the workspace version | proposed |
 | [0036](0036-update-check-against-github-releases.md) | Update check against the GitHub releases | proposed |
 | [0040](0040-headless-ui-test-harness.md) | Headless UI tests on GPUI's test platform | proposed |

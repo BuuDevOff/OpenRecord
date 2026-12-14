@@ -14,6 +14,7 @@ use openrecord_application::in_memory::{
     UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
+use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
@@ -172,6 +173,9 @@ pub struct UiServices {
     /// shows and changes it. Choosing and resetting block on the disk, so
     /// the page calls them on the background executor.
     pub recordings_folder: Arc<dyn RecordingsFolderSettings>,
+    /// Whether parts of the window can be seen (ADR-0034), through
+    /// `crate::exposure::Exposed`.
+    pub exposure: Arc<dyn ExposureTracker>,
 }
 
 impl UiServices {
@@ -212,6 +216,7 @@ impl UiServices {
             updates: UpdateServices::none("0.0.0"),
             workspace: Arc::new(InMemoryWorkspaceStore::default()),
             recordings_folder: Arc::new(UnavailableRecordingsFolder),
+            exposure: Arc::new(UnknownExposure),
         }
     }
 

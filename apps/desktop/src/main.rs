@@ -24,6 +24,8 @@
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
 //! - Wire the operating system's resource counters (ADR-0015).
+//! - Wire the platform's exposure tracker, which tells the views whether a
+//!   part of the window can be seen (ADR-0034).
 //! - Wire the platform's virtual camera backend (ADR-0016).
 //! - Build the stream fan-out service over the RTMP and RTMPS adapter
 //!   (ADR-0023). It stays idle: no UI control starts a stream yet.
@@ -61,7 +63,7 @@ use openrecord_application::services::updates::{checks_for_updates, UpdateCheck,
 use openrecord_capture::ImageFileLoader;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
-use openrecord_platform::{SystemResourceMonitor, SystemWindowBackdrop};
+use openrecord_platform::{SystemExposureTracker, SystemResourceMonitor, SystemWindowBackdrop};
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
@@ -112,6 +114,8 @@ fn main() {
     services.recordings_folder = recordings as _;
     services.resources = Arc::new(SystemResourceMonitor::new());
     services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
+    // Its thread and hooks start with the first watched region.
+    services.exposure = Arc::new(SystemExposureTracker::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     services.updates = update_services();
     // Kept for the whole session. Nothing starts a stream yet: no UI

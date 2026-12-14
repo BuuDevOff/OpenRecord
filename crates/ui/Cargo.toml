@@ -23,9 +23,10 @@ unicode-segmentation = "1.10"
 image.workspace = true
 
 # The window's operating-system handle, for the compositor settings of its
-# backdrop (ADR-0032): GPUI's `Window` implements `HasWindowHandle` but does
-# not re-export the crate. Already in the lock file through GPUI (MIT OR
-# Apache-2.0 OR Zlib); same requirement as GPUI's.
+# backdrop (ADR-0032) and for the exposure tracker (ADR-0034): GPUI's
+# `Window` implements `HasWindowHandle` but does not re-export the crate.
+# Already in the lock file through GPUI (MIT OR Apache-2.0 OR Zlib); same
+# requirement as GPUI's.
 raw-window-handle = "0.6"
 
 # Debug timings of the preview stage (ADR-0029); durations only.
