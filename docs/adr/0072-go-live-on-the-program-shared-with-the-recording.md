@@ -151,6 +151,14 @@ on a channel first.", ahead of "Checking the stream…" and of the port's
 "not available" reason: it is the one the user can act on from the
 Production tab. With a channel on, those reasons show as before.
 
+### 8. Stopping
+
+Ending the stream detaches it, stops the pipeline if no recording is
+attached, then drains the destinations for at most the stream service's
+2 s. A destination still stalled at that point is aborted, so ending the
+stream takes the full 2 s in that case. Closing the window ends the
+stream before it stops the recording.
+
 ### 9. Live status per channel, and retrying one channel
 
 The stream service already reports each destination's status
@@ -201,14 +209,6 @@ a retry returns.
   and the chip are made when the list, a switch, a retry or a sample
   changes them, never while drawing (the view renders with every preview
   frame). The time live therefore moves once a second.
-
-### 8. Stopping
-
-Ending the stream detaches it, stops the pipeline if no recording is
-attached, then drains the destinations for at most the stream service's
-2 s. A destination still stalled at that point is aborted, so ending the
-stream takes the full 2 s in that case. Closing the window ends the
-stream before it stops the recording.
 
 ## Options considered
 
