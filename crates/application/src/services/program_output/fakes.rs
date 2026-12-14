@@ -209,10 +209,15 @@ struct FakeEncoder {
     pending: Vec<EncodedPacket>,
     frames: i64,
     requested: bool,
+    /// Frames it encodes before it fails, as a lost device does.
+    fail_after: Option<i64>,
 }
 
 impl VideoEncoder for FakeEncoder {
     fn feed(&mut self, frame: &VideoFrame) -> Result<(), EncoderError> {
+        if self.fail_after.is_some_and(|after| self.frames >= after) {
+            return Err(EncoderError::DeviceLost);
+        }
         let keyframe = self.frames % GOP == 0 || self.requested;
         self.requested = false;
         self.frames += 1;
@@ -264,6 +269,9 @@ impl VideoEncoder for FakeEncoder {
 pub(crate) struct FakeEncoding {
     /// Encoders opened.
     pub(crate) opens: AtomicUsize,
+    /// Frames each encoder opened from now on encodes before it fails;
+    /// `None`, the default, never fails.
+    pub(crate) fail_after: Mutex<Option<i64>>,
 }
 
 #[async_trait]
@@ -283,6 +291,7 @@ impl EncodingPort for FakeEncoding {
             pending: Vec::new(),
             frames: 0,
             requested: false,
+            fail_after: *self.fail_after.lock().unwrap(),
         }))
     }
 

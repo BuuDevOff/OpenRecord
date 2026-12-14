@@ -466,3 +466,59 @@ fn a_recording_joining_late_skips_to_the_next_keyframe_and_rebases() {
     assert_eq!(branch.counters.skipped.load(Ordering::Relaxed), 1);
     drop(packets);
 }
+
+/// Wait until the pipeline has ended on its own.
+fn wait_pipeline_ended(rig: &Rig) {
+    wait_until("the pipeline to end on its own", || {
+        lock(&rig.outputs.outputs)
+            .pipeline
+            .as_ref()
+            .is_some_and(|pipeline| !pipeline.is_running())
+    });
+}
+
+#[test]
+fn a_recording_cut_short_by_the_encoder_fails_while_a_stream_runs() {
+    let rig = Rig::new(LaneTransport::default());
+    *rig.launcher.encoding.fail_after.lock().unwrap() = Some(40);
+    rig.go_live(&[HEALTHY], None);
+    rig.record();
+    rig.wait_live(&[HEALTHY]);
+    rig.feed(30);
+    wait_until("30 recorded packets", || rig.muxing.len(0) == 30);
+    // The encoder fails at frame 40: the pipeline ends under both outputs,
+    // and the capture's queue closes once the canvas has stopped.
+    let _ = rig.launcher.capture.feed(30);
+    wait_pipeline_ended(&rig);
+
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Failed, "{report:?}");
+    assert_eq!(report.sent, 40);
+    let pipeline = report.pipeline.expect("the ended pipeline's report");
+    assert!(matches!(
+        pipeline.encode.exit,
+        EncodeLoopExit::Failed(EncoderError::DeviceLost)
+    ));
+    assert!(rig.outputs.is_streaming(), "the stream is still attached");
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
+fn a_recording_whose_pipeline_ended_and_was_replaced_still_fails() {
+    let rig = Rig::new(LaneTransport::default());
+    *rig.launcher.encoding.fail_after.lock().unwrap() = Some(20);
+    rig.record();
+    let _ = rig.launcher.capture.feed(30);
+    wait_pipeline_ended(&rig);
+
+    // Going live replaces the ended pipeline with a new one.
+    *rig.launcher.encoding.fail_after.lock().unwrap() = None;
+    rig.go_live(&[HEALTHY], None);
+    assert_eq!(rig.launcher.launches().len(), 2);
+
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Failed, "{report:?}");
+    assert_eq!(report.sent, 20);
+    assert!(report.pipeline.is_some(), "the ended pipeline's report");
+    rig.outputs.stop_stream().expect("the stream stops");
+}

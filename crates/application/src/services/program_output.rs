@@ -822,7 +822,8 @@ pub struct ProgramRecordingReport {
     /// Frames dropped at the capture while it ran.
     pub capture_dropped: u64,
     /// The pipeline's report, when the pipeline stopped with the
-    /// recording (no stream was running).
+    /// recording (no stream was running) or had ended on its own under
+    /// it, an encoder or capture failure, which cut the recording short.
     pub pipeline: Option<PipelineReport>,
 }
 
@@ -836,6 +837,10 @@ struct AttachedRecording {
     counters: Arc<BranchCounters>,
     capture_dropped_at_start: u64,
     drain_timeout: Duration,
+    /// The report of the pipeline it ran on, when that pipeline ended on
+    /// its own and a stream start replaced it before the recording
+    /// stopped.
+    ended: Option<PipelineReport>,
 }
 
 impl AttachedRecording {
@@ -953,7 +958,12 @@ impl ProgramOutputs {
         {
             if let Some(ended) = outputs.pipeline.take() {
                 warn!("the program pipeline had ended on its own; starting it again");
-                let _ = ended.stop();
+                let report = ended.stop();
+                // A recording still attached was cut short there: its
+                // stop reports how.
+                if let Some(recording) = outputs.recording.as_mut() {
+                    recording.ended.get_or_insert(report);
+                }
             }
         }
         if outputs.pipeline.is_none() {
@@ -1064,29 +1074,47 @@ impl ProgramOutputs {
             counters,
             capture_dropped_at_start,
             drain_timeout,
+            ended: None,
         });
         Ok(RecordingClock { clock, started })
     }
 
     /// Stop the recording. With no stream running the whole pipeline
     /// stops and drains into the file; otherwise the recording is
-    /// detached at the current packet and the stream goes on.
+    /// detached at the current packet and the stream goes on. A pipeline
+    /// that ended on its own under the recording fails it, whether or not
+    /// a stream was attached too.
     ///
     /// # Errors
     ///
     /// [`OutputError::NotRecording`], or a muxer thread that panicked.
     pub fn stop_recording(&self) -> Result<ProgramRecordingReport, OutputError> {
         let mut outputs = lock(&self.outputs);
-        let recording = outputs.recording.take().ok_or(OutputError::NotRecording)?;
-        let (dropped_now, pipeline) = if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
-            (report.capture.frames_dropped, Some(report))
+        let mut recording = outputs.recording.take().ok_or(OutputError::NotRecording)?;
+        let ended_on_its_own = outputs
+            .pipeline
+            .as_ref()
+            .is_some_and(|pipeline| !pipeline.is_running());
+        let pipeline = if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+            Some(report)
+        } else if ended_on_its_own {
+            // A stream is attached to it too; it gets nothing more either.
+            outputs.pipeline.take().map(ProgramPipeline::stop)
         } else {
-            let dropped = outputs.pipeline.as_ref().map_or(0, |pipeline| {
+            if let Some(pipeline) = &outputs.pipeline {
                 pipeline.detach_recording();
-                pipeline.capture_metrics().frames_dropped
-            });
-            (dropped, None)
+            }
+            recording.ended.take()
         };
+        let dropped_now = pipeline.as_ref().map_or_else(
+            || {
+                outputs
+                    .pipeline
+                    .as_ref()
+                    .map_or(0, |pipeline| pipeline.capture_metrics().frames_dropped)
+            },
+            |report| report.capture.frames_dropped,
+        );
         let report = recording.finish(dropped_now, pipeline)?;
         info!(
             state = ?report.state,
