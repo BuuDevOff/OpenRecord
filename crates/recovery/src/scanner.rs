@@ -46,6 +46,8 @@ pub(crate) struct Limits {
     pub max_depth: u32,
     /// Most folders scanned, the directory included.
     pub max_folders: usize,
+    /// Progress reports per repair or validation, at most (and the last).
+    pub progress_steps: u32,
 }
 
 /// The files of one directory, sorted into recordings, their repaired

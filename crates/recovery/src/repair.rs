@@ -26,6 +26,9 @@
 //!    directory is synced.
 //!
 //! Every error and every cancellation removes the files of steps 4 and 5.
+//!
+//! Progress counts the bytes of the recording walked in step 1, then the
+//! bytes of the copy written in step 5 and walked in step 6 (ADR-0073).
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
@@ -35,7 +38,8 @@ use std::time::Duration;
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::recovery::{
-    display_name, Content, RecoveryError, RepairExtent, RepairOutput, SessionScan,
+    display_name, Content, ProgressReport, RecoveryError, RecoveryPhase, RepairExtent,
+    RepairOutput, SessionScan,
 };
 
 use crate::journal::sync_parent;
@@ -43,10 +47,11 @@ use crate::journal::FragmentChecksum;
 use crate::naming::{
     media_of_journal, output_name, output_of, partial_name, partial_of, MAX_OUTPUTS,
 };
+use crate::progress::Meter;
 use crate::scanner::{session_checksums, Limits};
 use crate::space::SpaceProbe;
 use crate::splice::{emit, EmitError, Plan};
-use crate::walk::{walk, walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
+use crate::walk::{walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
 
 /// Bytes copied or compared per read.
 pub(crate) const CHUNK: usize = 1 << 20;
@@ -58,6 +63,8 @@ pub(crate) struct RepairSettings<'a> {
     /// Free space required on top of the copy.
     pub margin: u64,
     pub space: &'a dyn SpaceProbe,
+    /// Progress reports per repair, at most (and the last).
+    pub progress_steps: u32,
 }
 
 /// The directory and the file name of a recording.
@@ -74,6 +81,15 @@ pub(crate) fn split_media(media: &Path) -> Result<(PathBuf, String), RecoveryErr
         _ => PathBuf::from("."),
     };
     Ok((directory, name.to_owned()))
+}
+
+/// The error for a pass over `path` that failed with `error`: cancelled
+/// when the work was, else the I/O error.
+pub(crate) fn stopped(meter: &Meter<'_>, path: &Path, error: &io::Error) -> RecoveryError {
+    match meter.check() {
+        Err(cancelled) => cancelled,
+        Ok(()) => RecoveryError::io(path, error),
+    }
 }
 
 pub(crate) fn cancelled(cancel: &CancellationToken) -> Result<(), RecoveryError> {
@@ -149,6 +165,7 @@ pub(crate) fn repair(
     session: &SessionScan,
     extent: RepairExtent,
     cancel: &CancellationToken,
+    progress: ProgressReport<'_>,
 ) -> Result<RepairOutput, RecoveryError> {
     let name = session.media_name();
     if !session.status.is_repairable() {
@@ -182,9 +199,25 @@ pub(crate) fn repair(
     //    copy.
     let media = &session.media;
     let mut original = File::open(media).map_err(|error| RecoveryError::io(media, &error))?;
-    let Some(plan) = plan(&mut original, target, &settings.limits.walk, &checksums)
+    let media_len = original
+        .metadata()
         .map_err(|error| RecoveryError::io(media, &error))?
-    else {
+        .len();
+    let mut meter = Meter::new(
+        RecoveryPhase::Repair,
+        media_len.saturating_add(target.bytes.saturating_mul(2)),
+        settings.progress_steps,
+        progress,
+        cancel,
+    );
+    let planned = plan(
+        &mut original,
+        target,
+        &settings.limits.walk,
+        &checksums,
+        &mut meter,
+    );
+    let Some(plan) = planned.map_err(|error| stopped(&meter, media, &error))? else {
         return Err(RecoveryError::ChangedSinceScan { name });
     };
 
@@ -215,16 +248,15 @@ pub(crate) fn repair(
         &plan,
         &settings.limits.walk,
         (&mut copy, &partial),
-        cancel,
+        &mut meter,
     )?;
     drop(original);
 
     // 6. Synced, and walked again.
     copy.sync_all()
         .map_err(|error| RecoveryError::io(&partial, &error))?;
-    if !holds_exactly(&mut copy, target, &settings.limits.walk)
-        .map_err(|error| RecoveryError::io(&partial, &error))?
-    {
+    let whole = holds_exactly(&mut copy, target, &settings.limits.walk, &mut meter);
+    if !whole.map_err(|error| stopped(&meter, &partial, &error))? {
         return Err(RecoveryError::CopyCheckFailed {
             name: display_name(&output),
         });
@@ -238,6 +270,7 @@ pub(crate) fn repair(
     cleanup.expect_len(&output, Some(target.bytes));
     sync_parent(&output).map_err(|error| RecoveryError::io(&directory, &error))?;
     cleanup.disarm();
+    meter.finish();
     Ok(RepairOutput {
         media: session.media.clone(),
         output,
@@ -255,12 +288,16 @@ fn plan(
     target: &Content,
     limits: &WalkLimits,
     checksums: &[FragmentChecksum],
+    meter: &mut Meter<'_>,
 ) -> io::Result<Option<Plan>> {
     let len = file.metadata()?.len();
     let keep = [target.bytes];
+    meter.pass();
+    let mut progress = meter.walk_progress();
     let options = WalkOptions {
         checksums,
         salvage: true,
+        progress: Some(&mut progress),
         ..WalkOptions::keep(Keep::At(&keep))
     };
     Ok(match walk_with(file, len, limits, options)? {
@@ -271,10 +308,11 @@ fn plan(
 
 /// Whether the file is exactly `target`: whole, ending at its last
 /// fragment, with no index.
-pub(crate) fn holds_exactly(
+fn holds_exactly(
     file: &mut File,
     target: &Content,
     limits: &WalkLimits,
+    meter: &mut Meter<'_>,
 ) -> io::Result<bool> {
     let len = file.metadata()?.len();
     if len != target.bytes {
@@ -286,7 +324,13 @@ pub(crate) fn holds_exactly(
         left_out: Duration::ZERO,
         ..target.clone()
     };
-    Ok(match walk(file, len, limits, Keep::At(&[]))? {
+    meter.pass();
+    let mut progress = meter.walk_progress();
+    let options = WalkOptions {
+        progress: Some(&mut progress),
+        ..WalkOptions::keep(Keep::At(&[]))
+    };
+    Ok(match walk_with(file, len, limits, options)? {
         WalkOutcome::Walked(found) => {
             found.stop == Stop::EndOfFile
                 && !found.has_index
@@ -389,14 +433,18 @@ fn copy_planned(
     plan: &Plan,
     limits: &WalkLimits,
     target: (&mut File, &Path),
-    cancel: &CancellationToken,
+    meter: &mut Meter<'_>,
 ) -> Result<(), RecoveryError> {
     let (target, target_path) = target;
+    meter.pass();
+    let mut written = 0_u64;
     let mut write = |bytes: &[u8]| -> Result<bool, RecoveryError> {
-        cancelled(cancel)?;
+        meter.check()?;
         target
             .write_all(bytes)
             .map_err(|error| RecoveryError::io(target_path, &error))?;
+        written += bytes.len() as u64;
+        meter.at(written);
         Ok(true)
     };
     match emit(source, plan, limits, &mut write) {

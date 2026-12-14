@@ -1046,6 +1046,51 @@ impl RecoveryError {
     }
 }
 
+/// Which long step of recovery a [`RecoveryProgress`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RecoveryPhase {
+    /// Writing a repaired copy: reading the recording, copying it, and
+    /// reading the copy back.
+    Repair,
+    /// Checking a copy, or a recording in place, against the recording.
+    Validation,
+}
+
+/// How far a repair or a validation of one recording got, in bytes of
+/// work: every byte read or written counts once per pass over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryProgress {
+    /// The step reporting.
+    pub phase: RecoveryPhase,
+    /// Bytes of work done, never more than `total`.
+    pub done: u64,
+    /// Bytes of work in all.
+    pub total: u64,
+}
+
+impl RecoveryProgress {
+    /// Done, in thousandths of the total; 1 000 when there is nothing to do.
+    #[must_use]
+    pub fn per_mille(self) -> u64 {
+        if self.total == 0 {
+            return 1_000;
+        }
+        u64::try_from(u128::from(self.done.min(self.total)) * 1_000 / u128::from(self.total))
+            .unwrap_or(1_000)
+    }
+}
+
+/// Told how far a repair or a validation got, on the thread doing it.
+/// Within one call of the port, `done` never goes down, reports come at
+/// most about once per hundredth of the work, and the last report of a
+/// step that completes has `done == total`. To stop, cancel the
+/// [`CancellationToken`] given with the call, from inside the callback if
+/// need be: the step stops at its next chunk.
+pub type ProgressReport<'a> = &'a dyn Fn(RecoveryProgress);
+
+/// A [`ProgressReport`] that ignores the reports.
+pub fn no_progress(_: RecoveryProgress) {}
+
 /// Finds and checks recordings left behind by a crash.
 ///
 /// Blocking: call it from a background thread, never from the UI thread.
@@ -1090,6 +1135,32 @@ pub trait RecoveryPort: Send + Sync {
         output: &Path,
         cancel: &CancellationToken,
     ) -> Result<Validation, RecoveryError>;
+
+    /// [`RecoveryPort::repair`], telling `progress` how far it got. An
+    /// adapter that does not report progress repairs without reports.
+    fn repair_reporting(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<RepairOutput, RecoveryError> {
+        let _ = progress;
+        self.repair(session, extent, cancel)
+    }
+
+    /// [`RecoveryPort::validate`], telling `progress` how far it got. An
+    /// adapter that does not report progress validates without reports.
+    fn validate_reporting(
+        &self,
+        session: &SessionScan,
+        output: &Path,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<Validation, RecoveryError> {
+        let _ = progress;
+        self.validate(session, output, cancel)
+    }
 
     /// Remove the recording of `session` and its journal, or only the
     /// journal when `validation` checked the recording in place, and keep

@@ -27,14 +27,15 @@ use std::time::{Duration, SystemTime};
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::recovery::{
-    display_name, Content, Discarded, FileFingerprint, RecoveryError, SessionScan, Validation,
-    ValidationMismatch,
+    display_name, Content, Discarded, FileFingerprint, ProgressReport, RecoveryError,
+    RecoveryPhase, SessionScan, Validation, ValidationMismatch,
 };
 
 use crate::journal::FragmentChecksum;
 use crate::journal::{journal_path_for, sync_parent};
 use crate::naming::output_of;
-use crate::repair::{cancelled, split_media, CHUNK};
+use crate::progress::Meter;
+use crate::repair::{cancelled, split_media, stopped, CHUNK};
 use crate::scanner::{is_recent, session_checksums, Limits};
 use crate::splice::{emit, EmitError, Plan};
 use crate::walk::{walk_with, Keep, Stop, Walk, WalkLimits, WalkOptions, WalkOutcome};
@@ -141,7 +142,7 @@ fn first_difference(
     a: (&mut File, &Path),
     b: (&mut File, &Path),
     plan: (&Plan, &WalkLimits),
-    cancel: &CancellationToken,
+    meter: &mut Meter<'_>,
 ) -> Result<Option<u64>, RecoveryError> {
     let (a, a_path) = a;
     let (b, b_path) = b;
@@ -151,8 +152,10 @@ fn first_difference(
     let mut b_buffer = vec![0_u8; CHUNK];
     let mut at = 0_u64;
     let mut difference = None;
+    meter.pass();
     let mut compare = |expected: &[u8]| -> Result<bool, RecoveryError> {
-        cancelled(cancel)?;
+        meter.at(at);
+        meter.check()?;
         let mut done = 0;
         while done < expected.len() {
             let chunk = (expected.len() - done).min(CHUNK);
@@ -206,19 +209,33 @@ fn read_up_to(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
 fn open_and_walk(
     path: &Path,
     limits: &WalkLimits,
-    keep: &[u64],
-    checksums: &[FragmentChecksum],
-    salvage: bool,
-) -> Result<(File, FileFingerprint, WalkOutcome), RecoveryError> {
+    (keep, checksums, salvage): (&[u64], &[FragmentChecksum], bool),
+    mut meter: Option<&mut Meter<'_>>,
+) -> Result<Walked, RecoveryError> {
     let mut file = File::open(path).map_err(|error| RecoveryError::io(path, &error))?;
     let fingerprint = fingerprint(&file).map_err(|error| RecoveryError::io(path, &error))?;
-    let options = WalkOptions {
-        checksums,
-        salvage,
-        ..WalkOptions::keep(Keep::At(keep))
+    let outcome = if let Some(meter) = meter.as_deref_mut() {
+        meter.pass();
+        let mut progress = meter.walk_progress();
+        let options = WalkOptions {
+            checksums,
+            salvage,
+            progress: Some(&mut progress),
+            ..WalkOptions::keep(Keep::At(keep))
+        };
+        walk_with(&mut file, fingerprint.len, limits, options)
+    } else {
+        let options = WalkOptions {
+            checksums,
+            salvage,
+            ..WalkOptions::keep(Keep::At(keep))
+        };
+        walk_with(&mut file, fingerprint.len, limits, options)
     };
-    let outcome = walk_with(&mut file, fingerprint.len, limits, options)
-        .map_err(|error| RecoveryError::io(path, &error))?;
+    let outcome = outcome.map_err(|error| match meter {
+        Some(meter) => stopped(meter, path, &error),
+        None => RecoveryError::io(path, &error),
+    })?;
     Ok((file, fingerprint, outcome))
 }
 
@@ -251,6 +268,62 @@ fn check_is_copy(session: &SessionScan, checked: &Path) -> Result<(), RecoveryEr
     }
 }
 
+/// The meter of a validation: the copy walked, the recording walked, the
+/// copy compared.
+fn validation_meter<'a>(
+    session: &SessionScan,
+    checked: &Path,
+    in_place: bool,
+    reading: &Limits,
+    (cancel, progress): (&'a CancellationToken, ProgressReport<'a>),
+) -> Meter<'a> {
+    let media_len = session.fingerprints.media.map_or(0, |media| media.len);
+    let copy_len = if in_place {
+        0
+    } else {
+        fs::metadata(checked).map_or(0, |metadata| metadata.len())
+    };
+    Meter::new(
+        RecoveryPhase::Validation,
+        media_len.saturating_add(copy_len.saturating_mul(2)),
+        reading.progress_steps,
+        progress,
+        cancel,
+    )
+}
+
+/// A file opened, its fingerprint, and its walk.
+type Walked = (File, FileFingerprint, WalkOutcome);
+
+/// Walk the copy `checked` (unless the recording is checked in place),
+/// then the recording, keeping its boundary at the copy's length.
+fn walk_both(
+    session: &SessionScan,
+    checked: &Path,
+    in_place: bool,
+    (limits, checksums): (&WalkLimits, &[FragmentChecksum]),
+    meter: &mut Meter<'_>,
+) -> Result<(Option<Walked>, Walked), RecoveryError> {
+    let copy = if in_place {
+        None
+    } else {
+        Some(open_and_walk(
+            checked,
+            limits,
+            (&[], &[], false),
+            Some(&mut *meter),
+        )?)
+    };
+    let copy_len = copy.as_ref().map(|(_, fingerprint, _)| fingerprint.len);
+    let original = open_and_walk(
+        &session.media,
+        limits,
+        (copy_len.as_slice(), checksums, true),
+        Some(meter),
+    )?;
+    Ok((copy, original))
+}
+
 /// Check `checked`, a repaired copy of `session` or the recording itself.
 /// Refused when the recording or its journal changed since the scan of
 /// `session`. A passing validation is recorded in `registry`; any other,
@@ -261,7 +334,7 @@ pub(crate) fn validate(
     registry: &Registry,
     session: &SessionScan,
     checked: &Path,
-    cancel: &CancellationToken,
+    (cancel, progress): (&CancellationToken, ProgressReport<'_>),
 ) -> Result<Validation, RecoveryError> {
     let name = session.media_name();
     if !session.status.is_repairable() {
@@ -295,21 +368,9 @@ pub(crate) fn validate(
     };
     let journal_path = journal_path_for(&session.media);
     let journal = fingerprint_at(&journal_path)?;
-    // The copy first: the walk of the recording keeps the boundary at the
-    // copy's length.
-    let copy = if in_place {
-        None
-    } else {
-        Some(open_and_walk(checked, limits, &[], &[], false)?)
-    };
-    let copy_len = copy.as_ref().map(|(_, fingerprint, _)| fingerprint.len);
-    let (mut original, media, original_walk) = open_and_walk(
-        &session.media,
-        limits,
-        copy_len.as_slice(),
-        &checksums,
-        true,
-    )?;
+    let mut meter = validation_meter(session, checked, in_place, reading, (cancel, progress));
+    let (copy, (mut original, media, original_walk)) =
+        walk_both(session, checked, in_place, (limits, &checksums), &mut meter)?;
     // The recording and its journal must still be as the scan saw them:
     // the session's status, and the journal version it was read with, come
     // from them. A recording that grew since would otherwise validate an
@@ -346,7 +407,7 @@ pub(crate) fn validate(
                     (&mut original, &session.media),
                     (&mut copy, checked),
                     (&plan, limits),
-                    cancel,
+                    &mut meter,
                 )?
                 .map(|offset| ValidationMismatch::Bytes { offset }),
             );
@@ -357,6 +418,7 @@ pub(crate) fn validate(
         media
     };
     validation.passed = passes(&validation);
+    meter.finish();
     registry.with(|validated| {
         if validation.passed {
             validated.insert(
@@ -504,7 +566,7 @@ pub(crate) fn discard(
         }
     }
     // The kept file is still whole.
-    let (_, _, outcome) = open_and_walk(&record.output, limits, &[], &[], false)?;
+    let (_, _, outcome) = open_and_walk(&record.output, limits, (&[], &[], false), None)?;
     let whole = match &outcome {
         WalkOutcome::Walked(walk) if record.in_place => walk.stop == Stop::EndOfFile,
         WalkOutcome::Walked(walk) => ends_with_a_fragment(walk),

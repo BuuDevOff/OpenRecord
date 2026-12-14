@@ -359,6 +359,7 @@ pub(crate) fn fourcc_label(code: [u8; 4]) -> String {
 /// Walk the `len` first bytes of `source`, keeping the boundaries `keep`
 /// names, checking structure only. Only I/O errors are errors; every
 /// malformed input is an outcome.
+#[cfg(test)]
 pub(crate) fn walk<R: Read + Seek>(
     source: &mut R,
     len: u64,
@@ -368,8 +369,10 @@ pub(crate) fn walk<R: Read + Seek>(
     walk_with(source, len, limits, WalkOptions::keep(keep))
 }
 
-/// [`walk`] with checksums and progress. A progress callback that returns
-/// `false` ends the walk with [`cancelled_error`].
+/// Walk the `len` first bytes of `source` as `options` say: keeping
+/// boundaries, checking checksums, salvaging past damage, reporting
+/// progress. A progress callback that returns `false` ends the walk with
+/// [`cancelled_error`].
 pub(crate) fn walk_with<R: Read + Seek>(
     source: &mut R,
     len: u64,

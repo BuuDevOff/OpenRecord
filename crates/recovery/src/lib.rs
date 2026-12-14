@@ -39,6 +39,7 @@ mod bmff;
 mod classify;
 mod journal;
 mod naming;
+mod progress;
 mod repair;
 mod scanner;
 mod space;

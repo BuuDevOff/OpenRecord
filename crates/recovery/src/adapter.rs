@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::recovery::{
-    Discarded, RecoveryError, RecoveryPort, RecoveryScan, RepairExtent, RepairOutput, SessionScan,
-    Validation,
+    no_progress, Discarded, ProgressReport, RecoveryError, RecoveryPort, RecoveryScan,
+    RepairExtent, RepairOutput, SessionScan, Validation,
 };
 
 use crate::repair::{repair, RepairSettings};
@@ -49,6 +49,10 @@ pub struct RecoveryConfig {
     /// Most folders one scan lists, the folder it is given included; the
     /// rest are left out. Default: 1 000.
     pub max_folders: usize,
+    /// Progress reports one repair or one validation makes at most,
+    /// besides its first and last: one per this fraction of its work.
+    /// Default: 100.
+    pub progress_steps: u32,
 }
 
 impl Default for RecoveryConfig {
@@ -63,6 +67,7 @@ impl Default for RecoveryConfig {
             free_space_margin: 256 * MIB,
             max_depth: 3,
             max_folders: 1_000,
+            progress_steps: 100,
         }
     }
 }
@@ -76,6 +81,7 @@ impl RecoveryConfig {
             verify_checksums: self.verify_checksums,
             max_depth: self.max_depth,
             max_folders: self.max_folders,
+            progress_steps: self.progress_steps,
         }
     }
 
@@ -150,12 +156,7 @@ impl RecoveryPort for FileRecovery {
         extent: RepairExtent,
         cancel: &CancellationToken,
     ) -> Result<RepairOutput, RecoveryError> {
-        let settings = RepairSettings {
-            limits: self.config.limits(),
-            margin: self.config.free_space_margin,
-            space: &*self.space,
-        };
-        repair(&settings, session, extent, cancel)
+        self.repair_reporting(session, extent, cancel, &no_progress)
     }
 
     fn validate(
@@ -164,12 +165,38 @@ impl RecoveryPort for FileRecovery {
         output: &Path,
         cancel: &CancellationToken,
     ) -> Result<Validation, RecoveryError> {
+        self.validate_reporting(session, output, cancel, &no_progress)
+    }
+
+    fn repair_reporting(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<RepairOutput, RecoveryError> {
+        let settings = RepairSettings {
+            limits: self.config.limits(),
+            margin: self.config.free_space_margin,
+            space: &*self.space,
+            progress_steps: self.config.progress_steps,
+        };
+        repair(&settings, session, extent, cancel, progress)
+    }
+
+    fn validate_reporting(
+        &self,
+        session: &SessionScan,
+        output: &Path,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<Validation, RecoveryError> {
         validate(
             &self.config.limits(),
             &self.validated,
             session,
             output,
-            cancel,
+            (cancel, progress),
         )
     }
 
