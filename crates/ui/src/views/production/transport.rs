@@ -66,9 +66,9 @@ static TABULAR: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
 
 /// From this window width the bar shows the stream summary's Retry. A
-/// full bar 1200 px wide, recording for 99:59:59 with GPU and video
-/// memory in the readout, overflowed by 1 px with it (headless test,
-/// GPUI's test fonts); every failed channel's row has its own Retry.
+/// full bar 1200 px wide, recording for 99:59:59 beside the widest
+/// summary, overflowed by 1 px with it (headless test, GPUI's test
+/// fonts); every failed channel's row has its own Retry.
 const RETRY_FROM: f32 = 1280.0;
 
 /// Whether a window `width` wide has room for the summary's Retry.
