@@ -1,8 +1,10 @@
 //! How the mixer's strips are drawn (TASK.md 6.5, ADR-0074).
 //!
 //! Each strip is a column of glass: its name, the stereo meter with its
-//! hold marks beside the fader, the fader's readout, the mute, solo and
-//! clipping buttons, and under them the pan of a stereo strip. Every
+//! hold marks beside the fader, the fader's readout, the mute, solo,
+//! clipping and effects buttons, and under them the pan of a stereo
+//! strip. With the effects of a strip open, that strip stands beside its
+//! effects editor ([`super::draw_effects`]) in place of the others. Every
 //! control is a Tab stop with the shared
 //! focus ring. Drawing formats nothing and builds the same elements
 //! whatever the meters read: the texts come from the strip
@@ -52,8 +54,8 @@ const THUMB: f32 = 12.0;
 const TRAVEL: f32 = 26.0;
 /// Height of the pan control.
 const PAN_HEIGHT: f32 = 14.0;
-/// Size of the pan control's knob.
-const PAN_KNOB: f32 = 10.0;
+/// Size of the pan control's knob, and of an effect slider's.
+pub(super) const PAN_KNOB: f32 = 10.0;
 /// Width of the pan's readout, enough for "R100".
 const PAN_READOUT: f32 = 30.0;
 /// Steps of the meter from which it is drawn in the warning colour:
@@ -89,7 +91,7 @@ struct FaderDrag(usize);
 struct PanDrag(usize);
 
 /// What a fader drag shows under the pointer: nothing, the thumb moves.
-struct NoPreview;
+pub(super) struct NoPreview;
 
 impl Render for NoPreview {
     fn render(&mut self, _: &mut Window, _: &mut Context<'_, Self>) -> impl IntoElement {
@@ -111,7 +113,7 @@ fn travel_position(y: f32, top: f32, height: f32) -> f32 {
 /// Where across the pan control `x` falls, from 0 at the left end to 1 at
 /// the right, for a control from `left` that is `width` wide: the knob's
 /// centre stops half a knob from each end.
-fn pan_position(x: f32, left: f32, width: f32) -> f32 {
+pub(super) fn pan_position(x: f32, left: f32, width: f32) -> f32 {
     let span = width - PAN_KNOB;
     if span <= 0.0 {
         return 0.5;
@@ -178,7 +180,7 @@ fn meter(shown: &MeterView, palette: &Palette) -> Div {
 
 /// `element` as a Tab stop: it tracks `focus` and draws the focus ring
 /// while the keyboard moved the focus to it.
-fn reachable(
+pub(super) fn reachable(
     element: Stateful<Div>,
     focus: &gpui::FocusHandle,
     keyboard: bool,
@@ -195,7 +197,7 @@ fn reachable(
 
 /// A press on a strip button keeps the focus where it is, as the
 /// transport bar's buttons do; the keyboard reaches it with Tab.
-fn keep_focus(element: Stateful<Div>) -> Stateful<Div> {
+pub(super) fn keep_focus(element: Stateful<Div>) -> Stateful<Div> {
     element.on_mouse_down(MouseButton::Left, |_, window, cx| {
         window.prevent_default();
         cx.stop_propagation();
@@ -506,7 +508,11 @@ fn pan_row(
 }
 
 /// A small square button of a strip: the smallest hit target.
-fn small_button(id: (&'static str, usize), selected: bool, palette: &Palette) -> Stateful<Div> {
+pub(super) fn small_button(
+    id: (&'static str, usize),
+    selected: bool,
+    palette: &Palette,
+) -> Stateful<Div> {
     ghost_button(id, selected, false, palette)
         .w(px(control::SM))
         .h(px(control::SM))
@@ -515,11 +521,13 @@ fn small_button(id: (&'static str, usize), selected: bool, palette: &Palette) ->
         .line_height(px(line_height::CAPTION))
 }
 
-/// The readout and the mute, solo and clipping buttons of strip `index`,
-/// in a column beside its fader.
+/// The readout and the mute, solo, clipping and effects buttons of strip
+/// `index`, in a column beside its fader. `open` says whether its effects
+/// editor is open.
 fn controls(
     index: usize,
     row: &StripRow,
+    open: bool,
     keyboard: bool,
     palette: &Palette,
     window: &Window,
@@ -550,6 +558,15 @@ fn controls(
             panel.toggle_solo(index, cx);
         }))
         .child("S");
+    let effects = small_button(("mixer-effects", index), open, palette)
+        .debug_selector(move || format!("mixer-effects-{index}"))
+        .role(Role::Button)
+        .aria_label(row.texts.effects.clone())
+        .aria_expanded(open)
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.toggle_effects(index, cx);
+        }))
+        .child("FX");
     let clipped = row.shown.clipped;
     let clip = small_button(("mixer-clip", index), false, palette)
         .debug_selector(move || format!("mixer-clip-{index}"))
@@ -606,13 +623,33 @@ fn controls(
                     window,
                 )),
         )
-        .child(reachable(keep_focus(clip), &row.focus.clip, keyboard, palette, window).w_full())
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(COLUMN - 2.0 * control::SM))
+                .child(reachable(
+                    keep_focus(clip),
+                    &row.focus.clip,
+                    keyboard,
+                    palette,
+                    window,
+                ))
+                .child(reachable(
+                    keep_focus(effects),
+                    &row.focus.effects,
+                    keyboard,
+                    palette,
+                    window,
+                )),
+        )
 }
 
 /// Strip `index`: its name over its meter, its fader and its controls.
 fn strip(
     index: usize,
     row: &StripRow,
+    open: bool,
     keyboard: bool,
     palette: &Palette,
     window: &Window,
@@ -659,7 +696,7 @@ fn strip(
                 .gap(px(spacing::XS))
                 .child(meter(&row.shown, palette))
                 .child(fader(index, row, keyboard, palette, window, cx))
-                .child(controls(index, row, keyboard, palette, window, cx)),
+                .child(controls(index, row, open, keyboard, palette, window, cx)),
         )
         .child(pan_row(index, row, keyboard, palette, window, cx))
 }
@@ -693,11 +730,18 @@ impl Render for MixerPanel {
             ));
         }
         let error: Option<SharedString> = self.error.clone();
-        let strips = self
+        let open = self.effects.as_ref().map(|editor| editor.node);
+        let strips: Vec<Div> = self
             .strips
             .iter()
             .enumerate()
-            .map(|(index, row)| strip(index, row, keyboard, &palette, window, cx));
+            .filter(|(_, row)| open.is_none_or(|node| node == row.node))
+            .map(|(index, row)| strip(index, row, open.is_some(), keyboard, &palette, window, cx))
+            .collect();
+        let editor = self
+            .effects
+            .as_ref()
+            .map(|editor| super::draw_effects::editor(editor, keyboard, &palette, window, cx));
         root.children(error.map(|error| {
             div()
                 .id("mixer-error")
@@ -716,7 +760,8 @@ impl Render for MixerPanel {
                 .min_h(px(0.0))
                 .gap(px(spacing::S))
                 .overflow_x_scroll()
-                .children(strips),
+                .children(strips)
+                .children(editor),
         )
     }
 }

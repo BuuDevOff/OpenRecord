@@ -6,7 +6,9 @@
 //! it for undo. Service calls may write the disk, so they run on the
 //! background executor; the panel shows a change at once and sends one
 //! edit per strip at a time, the latest value winning. The edits of one
-//! fader drag or one held key make one undo step ([`EditGesture`]).
+//! fader drag or one held key make one undo step ([`EditGesture`]). The
+//! effects editor of one strip at a time sends its changes the same way
+//! ([`super::editor`]).
 //!
 //! While Production shows it open, the panel reads the engine's meters
 //! every [`METER_PERIOD`] on the UI thread, into a buffer it keeps, and
@@ -25,6 +27,7 @@ use openrecord_application::services::audio_routing::{
 };
 use openrecord_domain::audio_routing::{NodeRef, RoutingDocument, Strip};
 
+use super::effects::{EffectQueue, EffectsEditor};
 use super::fader;
 use super::pan;
 use super::rows::{self, StripRow};
@@ -38,7 +41,7 @@ const METER_SECONDS: f32 = 1.0 / 30.0;
 
 /// The mixer's strips.
 pub struct MixerPanel {
-    routing: Option<Arc<AudioRoutingService>>,
+    pub(super) routing: Option<Arc<AudioRoutingService>>,
     meters: Arc<dyn AudioMeterSource>,
     /// Shown instead of strips when there is no routing.
     pub(super) unavailable: SharedString,
@@ -58,6 +61,12 @@ pub struct MixerPanel {
     gestures: u64,
     /// An undo or a redo is with the service.
     history_busy: bool,
+    /// The routing as last read, for the chain an editor opens on.
+    pub(super) document: Option<RoutingDocument>,
+    /// The effects editor, open on one strip.
+    pub(super) effects: Option<EffectsEditor>,
+    /// The effect edits on their way to the routing.
+    pub(super) effect_edits: EffectQueue,
 }
 
 impl std::fmt::Debug for MixerPanel {
@@ -66,6 +75,7 @@ impl std::fmt::Debug for MixerPanel {
             .field("strips", &self.strips.len())
             .field("loaded", &self.loaded)
             .field("metering", &self.metering.is_some())
+            .field("effects", &self.effects.as_ref().map(|editor| editor.node))
             .finish_non_exhaustive()
     }
 }
@@ -87,6 +97,9 @@ impl MixerPanel {
             metering: None,
             gestures: 0,
             history_busy: false,
+            document: None,
+            effects: None,
+            effect_edits: EffectQueue::default(),
         };
         panel.reload(cx);
         panel
@@ -133,6 +146,8 @@ impl MixerPanel {
         self.loaded = true;
         let previous = std::mem::take(&mut self.strips);
         self.strips = rows::rebuild(document, previous, cx);
+        self.sync_effects(document, cx);
+        self.document = Some(document.clone());
         cx.notify();
     }
 
@@ -260,9 +275,14 @@ impl MixerPanel {
         }
     }
 
-    /// Whether any strip has an edit on its way.
+    /// Whether any strip or the effects editor has an edit on its way.
     fn editing(&self) -> bool {
-        self.strips.iter().any(|row| row.edits.busy())
+        self.effect_edits.busy()
+            || self
+                .effects
+                .as_ref()
+                .is_some_and(|editor| editor.deferred.is_some())
+            || self.strips.iter().any(|row| row.edits.busy())
     }
 
     /// Undo (`redo` false) or redo the last change of the routing. Ignored

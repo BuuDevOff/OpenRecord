@@ -3,16 +3,25 @@
 //! one control per parameter ([`Effect::parameters`]), and the keys those
 //! controls take.
 //!
+//! Settings that are not on a scale, such as the response of an EQ band
+//! or a gate's mode, are choices whose options carry the effect they make
+//! ([`choices`]). The editor ([`EffectsEditor`]) keeps the chain as shown,
+//! its Tab stops and where its controls were laid out; the edits it makes
+//! go to the routing in order ([`EffectQueue`]).
+//!
 //! As for the strips ([`super::rows`]), every text is built when the
 //! chain is read or changes, never while drawing.
 
-// Drawn by the effects editor, which comes next; until then only the
-// tests use it.
-#![cfg_attr(not(test), allow(dead_code))]
+use std::cell::Cell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
 
-use gpui::SharedString;
+use gpui::{App, Bounds, FocusHandle, Pixels, SharedString};
+use openrecord_application::services::audio_routing::EditGesture;
+use openrecord_domain::audio_routing::limits::MAX_CHAIN_EFFECTS;
 use openrecord_domain::audio_routing::{
-    Effect, EffectChain, GateMode, Parameter, ParameterId, Unit,
+    CompressorSettings, Detector, Effect, EffectChain, EffectError, EffectKind, EffectSlot, EqBand,
+    FilterKind, GateMode, GateSettings, NodeRef, Parameter, ParameterId, Scale, Unit, EQ_BANDS,
 };
 
 /// The title of `effect`: its kind, or "Expander" for a gate in expander
@@ -127,6 +136,9 @@ pub(super) struct EffectRow {
     pub(super) effect: Effect,
     /// Its title, such as "Compressor".
     pub(super) title: SharedString,
+    /// What a screen reader calls it: its title, numbered when the
+    /// chain has more than one ("Compressor 2").
+    pub(super) name: SharedString,
     /// Whether it is bypassed.
     pub(super) bypass: bool,
     /// What a screen reader says of the bypass button.
@@ -137,6 +149,12 @@ pub(super) struct EffectRow {
     pub(super) mix_readout: SharedString,
     /// What a screen reader says of the mix control.
     pub(super) mix_spoken: SharedString,
+    /// Of the button that moves it one place earlier.
+    pub(super) earlier_spoken: SharedString,
+    /// Of the button that moves it one place later.
+    pub(super) later_spoken: SharedString,
+    /// Of the button that takes it out.
+    pub(super) remove_spoken: SharedString,
     /// One control per parameter.
     pub(super) parameters: Vec<ParameterRow>,
 }
@@ -168,11 +186,15 @@ pub(super) fn rows(chain: &EffectChain) -> Vec<EffectRow> {
             EffectRow {
                 effect: slot.effect,
                 title: SharedString::new_static(base),
+                name: spoken.clone().into(),
                 bypass: slot.bypass,
                 bypass_spoken: format!("Bypass {spoken}").into(),
                 mix: slot.mix,
                 mix_readout: readout(Unit::Share, slot.mix),
                 mix_spoken: format!("Wet and dry mix of {spoken}").into(),
+                earlier_spoken: format!("Move {spoken} earlier in the chain").into(),
+                later_spoken: format!("Move {spoken} later in the chain").into(),
+                remove_spoken: format!("Remove {spoken}").into(),
                 parameters: slot
                     .effect
                     .parameters()
@@ -182,6 +204,503 @@ pub(super) fn rows(chain: &EffectChain) -> Vec<EffectRow> {
             }
         })
         .collect()
+}
+
+/// Every kind of effect, in the order the add menu lists them.
+pub(super) const KINDS: [EffectKind; 7] = [
+    EffectKind::Eq,
+    EffectKind::Compressor,
+    EffectKind::Limiter,
+    EffectKind::Gate,
+    EffectKind::Delay,
+    EffectKind::Reverb,
+    EffectKind::Denoise,
+];
+
+/// The title of an effect of `kind` as added: its default settings.
+pub(super) fn kind_title(kind: EffectKind) -> &'static str {
+    title(&Effect::default_of(kind))
+}
+
+/// The responses an EQ band can have, with their labels.
+const FILTERS: [(FilterKind, &str); 5] = [
+    (FilterKind::LowPass, "Low pass"),
+    (FilterKind::HighPass, "High pass"),
+    (FilterKind::LowShelf, "Low shelf"),
+    (FilterKind::HighShelf, "High shelf"),
+    (FilterKind::Peaking, "Bell"),
+];
+
+/// A band of `kind` turned on from off: its corner or centre where that
+/// response is most often used, a Q of 0.71 and no gain.
+fn new_band(kind: FilterKind) -> EqBand {
+    let frequency_hz = match kind {
+        FilterKind::LowPass => 12_000.0,
+        FilterKind::HighPass => 80.0,
+        FilterKind::LowShelf => 150.0,
+        FilterKind::HighShelf => 8_000.0,
+        FilterKind::Peaking => 1_000.0,
+    };
+    EqBand {
+        kind,
+        frequency_hz,
+        q: 0.707,
+        gain_db: 0.0,
+    }
+}
+
+/// One option of a choice: its label, whether it is the current one, and
+/// the effect once it is chosen.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ChoiceOption {
+    /// Its label, such as "Bell".
+    pub(super) label: &'static str,
+    /// What a screen reader says of it, such as "EQ band 2 response:
+    /// Bell".
+    pub(super) spoken: SharedString,
+    /// Whether the effect has it now.
+    pub(super) selected: bool,
+    /// The effect with this option chosen.
+    pub(super) effect: Effect,
+}
+
+/// A setting of an effect that is not a value on a scale: the response
+/// of an EQ band, a compressor's detector, a gate's mode.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct ChoiceRow {
+    /// Its label, such as "Band 2".
+    pub(super) name: SharedString,
+    /// What a screen reader says of the group, such as "EQ band 2
+    /// response".
+    pub(super) spoken: SharedString,
+    pub(super) options: Vec<ChoiceOption>,
+}
+
+/// The choices of `effect`, named after `spoken` ("EQ", "Compressor
+/// 2"). An EQ lists its bands in use and the first one that is not, so
+/// that a band can be turned on.
+pub(super) fn choices(effect: &Effect, spoken: &str) -> Vec<ChoiceRow> {
+    match effect {
+        Effect::Eq(settings) => {
+            let free = settings.bands.iter().position(Option::is_none);
+            (0..EQ_BANDS)
+                .filter(|&band| settings.bands[band].is_some() || Some(band) == free)
+                .map(|band| {
+                    let current = settings.bands[band];
+                    let with = |next: Option<EqBand>| {
+                        let mut settings = *settings;
+                        settings.bands[band] = next;
+                        Effect::Eq(settings)
+                    };
+                    let group = format!("{spoken} band {} response", band + 1);
+                    let mut options = vec![ChoiceOption {
+                        label: "Off",
+                        spoken: format!("{group}: Off").into(),
+                        selected: current.is_none(),
+                        effect: with(None),
+                    }];
+                    options.extend(FILTERS.iter().map(|&(kind, label)| ChoiceOption {
+                        label,
+                        spoken: format!("{group}: {label}").into(),
+                        selected: current.is_some_and(|b| b.kind == kind),
+                        effect: with(Some(
+                            current.map_or_else(|| new_band(kind), |b| EqBand { kind, ..b }),
+                        )),
+                    }));
+                    ChoiceRow {
+                        name: format!("Band {}", band + 1).into(),
+                        spoken: group.into(),
+                        options,
+                    }
+                })
+                .collect()
+        }
+        Effect::Compressor(settings) => {
+            let option = |label: &'static str, detector| ChoiceOption {
+                label,
+                spoken: format!("{spoken} detector: {label}").into(),
+                selected: settings.detector == detector,
+                effect: Effect::Compressor(CompressorSettings {
+                    detector,
+                    ..*settings
+                }),
+            };
+            vec![ChoiceRow {
+                name: SharedString::new_static("Detector"),
+                spoken: format!("{spoken} detector").into(),
+                options: vec![option("Peak", Detector::Peak), option("RMS", Detector::Rms)],
+            }]
+        }
+        Effect::Gate(settings) => {
+            let ratio = match settings.mode {
+                GateMode::Expander { ratio } => ratio,
+                GateMode::Gate => 2.0,
+            };
+            let option = |label: &'static str, mode| ChoiceOption {
+                label,
+                spoken: format!("{spoken} mode: {label}").into(),
+                selected: settings.mode == mode,
+                effect: Effect::Gate(GateSettings { mode, ..*settings }),
+            };
+            vec![ChoiceRow {
+                name: SharedString::new_static("Mode"),
+                spoken: format!("{spoken} mode").into(),
+                options: vec![
+                    option("Gate", GateMode::Gate),
+                    option("Expander", GateMode::Expander { ratio }),
+                ],
+            }]
+        }
+        Effect::Limiter(_) | Effect::Delay(_) | Effect::Reverb(_) | Effect::Denoise(_) => {
+            Vec::new()
+        }
+    }
+}
+
+/// A control on a scale in the editor: the wet/dry mix of a slot, or a
+/// parameter of its effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Control {
+    /// The wet/dry mix of slot `0`.
+    Mix(usize),
+    /// A parameter of the effect in slot `0`.
+    Parameter(usize, ParameterId),
+}
+
+impl Control {
+    /// The slot it belongs to.
+    pub(super) fn slot(self) -> usize {
+        match self {
+            Self::Mix(slot) | Self::Parameter(slot, _) => slot,
+        }
+    }
+}
+
+/// One change of a chain, as the editor sends it to the routing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum EffectEdit {
+    /// New settings for the effect in a slot, of the same kind.
+    Set { index: usize, effect: Effect },
+    /// A slot's wet share.
+    Mix { index: usize, mix: f32 },
+    /// A slot's bypass.
+    Bypass { index: usize, bypass: bool },
+    /// An effect of this kind at the end of the chain.
+    Add(EffectKind),
+    /// The slot taken out.
+    Remove(usize),
+    /// A slot moved to another place.
+    Move { from: usize, to: usize },
+}
+
+impl EffectEdit {
+    /// Apply the edit to `chain`, as the routing will.
+    pub(super) fn apply(self, chain: &mut EffectChain) -> Result<(), EffectError> {
+        match self {
+            Self::Set { index, effect } => chain.set_effect(index, effect),
+            Self::Mix { index, mix } => chain.set_mix(index, mix),
+            Self::Bypass { index, bypass } => chain.set_bypass(index, bypass),
+            Self::Add(kind) => chain.insert(None, EffectSlot::new(Effect::default_of(kind))),
+            Self::Remove(index) => chain.remove(index).map(|_| ()),
+            Self::Move { from, to } => chain.move_effect(from, to),
+        }
+    }
+
+    /// Whether this edit makes `earlier` needless: both set the same
+    /// slot's settings, or both its mix. Only those values are folded:
+    /// an edit that changes which slot is where goes in order.
+    fn replaces(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            (Self::Set { index: a, .. }, Self::Set { index: b, .. })
+            | (Self::Mix { index: a, .. }, Self::Mix { index: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// The effect edits on their way to the routing, in order, one with the
+/// service at a time. A value edit of the gesture of the last one waiting,
+/// on the same slot, replaces it: the latest value wins, as on the strips.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct EffectQueue {
+    /// An edit is with the service.
+    pub(super) in_flight: bool,
+    pending: VecDeque<(NodeRef, EffectEdit, Option<EditGesture>)>,
+}
+
+impl EffectQueue {
+    /// Whether an edit is in flight or waiting.
+    pub(super) fn busy(&self) -> bool {
+        self.in_flight || !self.pending.is_empty()
+    }
+
+    /// Queue `edit` of the chain of `node`, under `gesture`.
+    pub(super) fn push(&mut self, node: NodeRef, edit: EffectEdit, gesture: Option<EditGesture>) {
+        if gesture.is_some() {
+            if let Some(last) = self.pending.back_mut() {
+                if last.0 == node && last.2 == gesture && edit.replaces(&last.1) {
+                    *last = (node, edit, gesture);
+                    return;
+                }
+            }
+        }
+        self.pending.push_back((node, edit, gesture));
+    }
+
+    /// The next edit to send.
+    pub(super) fn next(&mut self) -> Option<(NodeRef, EffectEdit, Option<EditGesture>)> {
+        self.pending.pop_front()
+    }
+
+    /// Drop every waiting edit, after one failed.
+    pub(super) fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// The value control `control` stands for, as a parameter: a slot's mix
+/// is a share from 0 to 1.
+fn mix_parameter(mix: f32) -> Parameter {
+    Parameter {
+        id: ParameterId::Mix,
+        name: "Mix",
+        unit: Unit::Share,
+        range: 0.0..=1.0,
+        scale: Scale::Linear,
+        rebuilds: false,
+        value: mix,
+    }
+}
+
+/// A Tab stop of the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Stop {
+    /// The button that opens the list of effects to add.
+    Add,
+    /// The button that closes the editor.
+    Close,
+    /// An effect of the list of effects to add.
+    Kind(EffectKind),
+    /// The bypass button of a slot.
+    Bypass(usize),
+    /// The button that moves a slot one place earlier.
+    Earlier(usize),
+    /// The button that moves a slot one place later.
+    Later(usize),
+    /// The button that takes a slot out.
+    Remove(usize),
+    /// A control on a scale.
+    Control(Control),
+    /// Option `2` of choice `1` of slot `0`.
+    Choice(usize, usize, usize),
+}
+
+/// Where a control was laid out in the last frame, for a press: a press
+/// event carries the pointer, not the bounds.
+pub(super) type Track = Rc<Cell<Option<Bounds<Pixels>>>>;
+
+/// The effects editor of one node: what it shows, and what it keeps
+/// between frames.
+#[derive(Debug)]
+pub(super) struct EffectsEditor {
+    /// The node whose chain it edits.
+    pub(super) node: NodeRef,
+    /// "Effects of Mic".
+    pub(super) heading: SharedString,
+    /// "Mic has no effects. Add one to process its sound."
+    pub(super) empty: SharedString,
+    /// The chain as shown: the routing's, with the user's changes that
+    /// are on their way.
+    pub(super) chain: EffectChain,
+    pub(super) rows: Vec<EffectRow>,
+    /// The choices of each slot.
+    pub(super) choices: Vec<Vec<ChoiceRow>>,
+    /// Whether the list of effects to add is open.
+    pub(super) adding: bool,
+    /// The control the last value edits came from, and their gesture.
+    pub(super) gesture: Option<(Control, EditGesture)>,
+    /// A value of a parameter that rebuilds the effect, shown and sent
+    /// when the pointer or the key is released.
+    pub(super) deferred: Option<EffectEdit>,
+    /// The Tab stops, kept across changes of the chain.
+    pub(super) focus: HashMap<Stop, FocusHandle>,
+    /// Where each control was laid out.
+    pub(super) tracks: HashMap<Control, Track>,
+}
+
+impl EffectsEditor {
+    /// The editor of the chain of `node`, named `name`.
+    pub(super) fn new(node: NodeRef, name: &str, chain: EffectChain) -> Self {
+        let mut editor = Self {
+            node,
+            heading: SharedString::default(),
+            empty: SharedString::default(),
+            chain: EffectChain::default(),
+            rows: Vec::new(),
+            choices: Vec::new(),
+            adding: false,
+            gesture: None,
+            deferred: None,
+            focus: HashMap::new(),
+            tracks: HashMap::new(),
+        };
+        editor.rename(name);
+        editor.show(chain);
+        editor
+    }
+
+    /// Name the node `name` in the texts.
+    pub(super) fn rename(&mut self, name: &str) {
+        self.heading = format!("Effects of {name}").into();
+        self.empty = format!("{name} has no effects. Add one to process its sound.").into();
+    }
+
+    /// Show `chain`, and rebuild what depends on it.
+    pub(super) fn show(&mut self, chain: EffectChain) {
+        if chain == self.chain && !self.rows.is_empty() {
+            return;
+        }
+        self.rows = rows(&chain);
+        self.choices = self
+            .rows
+            .iter()
+            .map(|row| choices(&row.effect, &row.name))
+            .collect();
+        self.chain = chain;
+    }
+
+    /// Whether the chain holds as many effects as it may.
+    pub(super) fn full(&self) -> bool {
+        self.chain.slots.len() >= MAX_CHAIN_EFFECTS
+    }
+
+    /// Every Tab stop of what is shown, in Tab order.
+    pub(super) fn stops(&self) -> Vec<Stop> {
+        let mut stops = vec![Stop::Add, Stop::Close];
+        if self.adding {
+            stops.extend(KINDS.iter().map(|&kind| Stop::Kind(kind)));
+        }
+        for (slot, row) in self.rows.iter().enumerate() {
+            stops.extend([
+                Stop::Bypass(slot),
+                Stop::Earlier(slot),
+                Stop::Later(slot),
+                Stop::Remove(slot),
+            ]);
+            for (choice, row) in self.choices[slot].iter().enumerate() {
+                stops.extend(
+                    (0..row.options.len()).map(|option| Stop::Choice(slot, choice, option)),
+                );
+            }
+            stops.push(Stop::Control(Control::Mix(slot)));
+            stops.extend(
+                row.parameters
+                    .iter()
+                    .map(|p| Stop::Control(Control::Parameter(slot, p.parameter.id))),
+            );
+        }
+        stops
+    }
+
+    /// Give every stop shown a focus handle and every control a track,
+    /// keeping those it had, and drop the others.
+    pub(super) fn keep_stops(&mut self, cx: &mut App) {
+        let stops = self.stops();
+        self.focus.retain(|stop, _| stops.contains(stop));
+        self.tracks
+            .retain(|control, _| stops.contains(&Stop::Control(*control)));
+        for stop in stops {
+            self.focus
+                .entry(stop)
+                .or_insert_with(|| cx.focus_handle().tab_stop(true));
+            if let Stop::Control(control) = stop {
+                self.tracks
+                    .entry(control)
+                    .or_insert_with(|| Rc::new(Cell::new(None)));
+            }
+        }
+    }
+
+    /// The value behind `control`, as a parameter.
+    pub(super) fn parameter(&self, control: Control) -> Option<Parameter> {
+        let row = self.rows.get(control.slot())?;
+        match control {
+            Control::Mix(_) => Some(mix_parameter(row.mix)),
+            Control::Parameter(_, id) => row
+                .parameters
+                .iter()
+                .find(|p| p.parameter.id == id)
+                .map(|p| p.parameter.clone()),
+        }
+    }
+
+    /// Whether changing `control` rebuilds the effect in the engine, so
+    /// that it is sent only when released.
+    pub(super) fn rebuilds(&self, control: Control) -> bool {
+        self.parameter(control).is_some_and(|p| p.rebuilds)
+    }
+
+    /// The edit that sets `control` to `value`. A delay's time follows its
+    /// longest time down, which the routing would otherwise refuse.
+    pub(super) fn edit_to(&self, control: Control, value: f32) -> Option<EffectEdit> {
+        let slot = control.slot();
+        let row = self.rows.get(slot)?;
+        match control {
+            Control::Mix(_) => Some(EffectEdit::Mix {
+                index: slot,
+                mix: value.clamp(0.0, 1.0),
+            }),
+            Control::Parameter(_, id) => {
+                let mut effect = row.effect.with_parameter(id, value)?;
+                if let Effect::Delay(delay) = &mut effect {
+                    delay.time_ms = delay.time_ms.min(delay.max_time_ms);
+                }
+                Some(EffectEdit::Set {
+                    index: slot,
+                    effect,
+                })
+            }
+        }
+    }
+
+    /// The edit of `control` at `position` of its travel.
+    pub(super) fn edit_at(&self, control: Control, position: f32) -> Option<EffectEdit> {
+        let value = self.parameter(control)?.value_at(position);
+        self.edit_to(control, value)
+    }
+
+    /// The edit a key makes on `control`, or `None` for keys it does not
+    /// take.
+    pub(super) fn edit_for_key(&self, control: Control, key: &str) -> Option<EffectEdit> {
+        let value = step_for_key(&self.parameter(control)?, key)?;
+        self.edit_to(control, value)
+    }
+
+    /// The edit that puts `control` back to where a new effect has it: a
+    /// fully wet mix, or the parameter's default. EQ bands have no
+    /// default to go back to.
+    pub(super) fn reset(&self, control: Control) -> Option<EffectEdit> {
+        let value = match control {
+            Control::Mix(_) => 1.0,
+            Control::Parameter(slot, id) => {
+                Effect::default_of(self.rows.get(slot)?.effect.kind())
+                    .parameters()
+                    .into_iter()
+                    .find(|p| p.id == id)?
+                    .value
+            }
+        };
+        self.edit_to(control, value)
+    }
+
+    /// The edit that picks option `option` of choice `choice` of `slot`.
+    pub(super) fn choose(&self, slot: usize, choice: usize, option: usize) -> Option<EffectEdit> {
+        let option = self.choices.get(slot)?.get(choice)?.options.get(option)?;
+        (!option.selected).then_some(EffectEdit::Set {
+            index: slot,
+            effect: option.effect,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -287,5 +806,215 @@ mod tests {
                 assert!((control.position - control.parameter.position()).abs() < f32::EPSILON);
             }
         }
+    }
+
+    fn node() -> NodeRef {
+        NodeRef::Bus(openrecord_domain::audio_routing::BusId::from_raw(1))
+    }
+
+    #[test]
+    fn the_queue_folds_the_values_of_one_gesture_and_keeps_moves_in_order() {
+        let compressor = |ratio| {
+            Effect::Compressor(CompressorSettings {
+                ratio,
+                ..CompressorSettings::default()
+            })
+        };
+        let set = |index, ratio| EffectEdit::Set {
+            index,
+            effect: compressor(ratio),
+        };
+        let drag = Some(EditGesture(1));
+        let mut queue = EffectQueue::default();
+        queue.in_flight = true;
+        queue.push(node(), set(0, 2.0), drag);
+        queue.push(node(), set(0, 3.0), drag);
+        // Another slot, a move, then the same slot again: nothing folds
+        // across the move.
+        queue.push(node(), set(1, 5.0), drag);
+        queue.push(node(), EffectEdit::Move { from: 0, to: 1 }, None);
+        queue.push(node(), set(0, 4.0), drag);
+        queue.push(node(), set(0, 6.0), Some(EditGesture(2)));
+        let sent: Vec<EffectEdit> = std::iter::from_fn(|| queue.next())
+            .map(|(_, edit, _)| edit)
+            .collect();
+        assert_eq!(
+            sent,
+            [
+                set(0, 3.0),
+                set(1, 5.0),
+                EffectEdit::Move { from: 0, to: 1 },
+                set(0, 4.0),
+                set(0, 6.0),
+            ]
+        );
+        // Bypass toggles never fold, even under a gesture.
+        let mut queue = EffectQueue::default();
+        let bypass = |bypass| EffectEdit::Bypass { index: 0, bypass };
+        queue.push(node(), bypass(true), drag);
+        queue.push(node(), bypass(false), drag);
+        assert!(queue.busy());
+        assert_eq!(std::iter::from_fn(|| queue.next()).count(), 2);
+        queue.clear();
+        assert!(!queue.busy());
+    }
+
+    #[test]
+    fn the_editor_maps_controls_to_edits_the_routing_accepts() {
+        let chain = EffectChain::of(&[
+            Effect::default_of(EffectKind::Compressor),
+            Effect::default_of(EffectKind::Delay),
+            Effect::default_of(EffectKind::Limiter),
+        ]);
+        let mut editor = EffectsEditor::new(node(), "Mic", chain.clone());
+        assert_eq!(text(editor.heading.clone()), "Effects of Mic");
+        assert_eq!(editor.rows.len(), 3);
+
+        // The far end of the threshold is 0 dB; a reset goes back to the
+        // default.
+        let threshold = Control::Parameter(0, ParameterId::Threshold);
+        let Some(EffectEdit::Set { effect, .. }) = editor.edit_at(threshold, 1.0) else {
+            panic!("a threshold edit");
+        };
+        assert!(matches!(effect, Effect::Compressor(c) if c.threshold_db.abs() < f32::EPSILON));
+        let mut moved = chain.clone();
+        EffectEdit::Set { index: 0, effect }
+            .apply(&mut moved)
+            .expect("in range");
+        editor.show(moved);
+        let Some(EffectEdit::Set { effect, .. }) = editor.reset(threshold) else {
+            panic!("a reset");
+        };
+        assert!(
+            matches!(effect, Effect::Compressor(c) if (c.threshold_db + 18.0).abs() < f32::EPSILON)
+        );
+
+        // The mix: a share, reset to fully wet, stepped by hundredths.
+        assert_eq!(
+            editor.edit_at(Control::Mix(0), 0.25),
+            Some(EffectEdit::Mix {
+                index: 0,
+                mix: 0.25
+            })
+        );
+        assert!(matches!(
+            editor.edit_for_key(Control::Mix(0), "down"),
+            Some(EffectEdit::Mix { index: 0, mix }) if (mix - 0.99).abs() < 1e-6
+        ));
+        assert_eq!(editor.edit_for_key(Control::Mix(0), "tab"), None);
+
+        // A delay's longest time taken under its time takes the time
+        // down with it, so the routing accepts the edit.
+        let max_time = Control::Parameter(1, ParameterId::MaxTime);
+        let edit = editor.edit_at(max_time, 0.0).expect("a max time edit");
+        let mut shrunk = editor.chain.clone();
+        edit.apply(&mut shrunk).expect("the time follows");
+        assert!(matches!(
+            shrunk.slots[1].effect,
+            Effect::Delay(d) if d.time_ms <= d.max_time_ms
+        ));
+
+        // The lookahead and the longest time rebuild the effect; the
+        // threshold does not.
+        assert!(editor.rebuilds(Control::Parameter(2, ParameterId::Lookahead)));
+        assert!(editor.rebuilds(max_time));
+        assert!(!editor.rebuilds(threshold));
+        assert!(!editor.rebuilds(Control::Mix(2)));
+        // A control of a slot that is not there makes no edit.
+        assert_eq!(editor.edit_at(Control::Mix(9), 0.5), None);
+    }
+
+    #[test]
+    fn choices_turn_eq_bands_on_and_switch_modes() {
+        let mut editor = EffectsEditor::new(
+            node(),
+            "Mic",
+            EffectChain::of(&[
+                Effect::default_of(EffectKind::Eq),
+                Effect::default_of(EffectKind::Gate),
+            ]),
+        );
+        // An EQ with no band offers its first band, off.
+        let bands = &editor.choices[0];
+        assert_eq!(bands.len(), 1);
+        assert_eq!(text(bands[0].name.clone()), "Band 1");
+        let labels: Vec<&str> = bands[0].options.iter().map(|o| o.label).collect();
+        assert_eq!(
+            labels,
+            [
+                "Off",
+                "Low pass",
+                "High pass",
+                "Low shelf",
+                "High shelf",
+                "Bell"
+            ]
+        );
+        assert!(bands[0].options[0].selected);
+        assert_eq!(
+            text(bands[0].options[5].spoken.clone()),
+            "EQ band 1 response: Bell"
+        );
+        // The current option makes no edit.
+        assert_eq!(editor.choose(0, 0, 0), None);
+
+        // A bell turns band 1 on at 1 kHz; band 2 is offered next, and
+        // band 1 has its frequency, Q and gain.
+        let edit = editor.choose(0, 0, 5).expect("a bell");
+        let mut chain = editor.chain.clone();
+        edit.apply(&mut chain).expect("in range");
+        editor.show(chain);
+        let names: Vec<String> = editor.choices[0]
+            .iter()
+            .map(|c| text(c.name.clone()))
+            .collect();
+        assert_eq!(names, ["Band 1", "Band 2"]);
+        assert!(editor.choices[0][0].options[5].selected);
+        let ids: Vec<ParameterId> = editor.rows[0]
+            .parameters
+            .iter()
+            .map(|p| p.parameter.id)
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                ParameterId::EqFrequency(0),
+                ParameterId::EqQ(0),
+                ParameterId::EqGain(0)
+            ]
+        );
+        assert_eq!(
+            text(editor.rows[0].parameters[0].readout.clone()),
+            "1.00 kHz"
+        );
+
+        // A gate becomes an expander, which has a ratio and a new title.
+        let edit = editor.choose(1, 0, 1).expect("an expander");
+        let mut chain = editor.chain.clone();
+        edit.apply(&mut chain).expect("in range");
+        editor.show(chain);
+        assert_eq!(text(editor.rows[1].title.clone()), "Expander");
+        assert!(editor.rows[1]
+            .parameters
+            .iter()
+            .any(|p| p.parameter.id == ParameterId::ExpanderRatio));
+    }
+
+    #[test]
+    fn every_stop_shown_is_listed_once_in_tab_order() {
+        let mut editor = EffectsEditor::new(
+            node(),
+            "Mic",
+            EffectChain::of(&[Effect::default_of(EffectKind::Compressor)]),
+        );
+        let stops = editor.stops();
+        assert_eq!(stops[..2], [Stop::Add, Stop::Close]);
+        assert_eq!(stops[2], Stop::Bypass(0));
+        assert!(stops.contains(&Stop::Choice(0, 0, 1)));
+        assert!(stops.contains(&Stop::Control(Control::Parameter(0, ParameterId::Makeup))));
+        let unique: std::collections::HashSet<Stop> = stops.iter().copied().collect();
+        assert_eq!(unique.len(), stops.len());
+        editor.adding = true;
+        assert!(editor.stops().contains(&Stop::Kind(EffectKind::Denoise)));
     }
 }

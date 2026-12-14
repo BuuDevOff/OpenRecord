@@ -16,8 +16,8 @@ use openrecord_application::ports::audio_engine::{
 };
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_domain::audio_routing::{
-    default_document, AudioRoutingState, BusKind, ChannelLayout, NodeRef, RoutingDocument, Strip,
-    TapPoint,
+    default_document, AudioRoutingState, BusKind, ChannelLayout, Effect, EffectChain, EffectKind,
+    NodeRef, RoutingDocument, Strip, TapPoint,
 };
 
 use super::fader;
@@ -206,6 +206,7 @@ fn focused(rig: &mut Rig, index: usize) -> Option<&'static str> {
                 ("mute", &focus.mute),
                 ("solo", &focus.solo),
                 ("clip", &focus.clip),
+                ("effects", &focus.effects),
                 ("pan", &focus.pan),
             ]
             .into_iter()
@@ -408,13 +409,17 @@ fn the_pan_of_a_stereo_strip_takes_the_keyboard_and_a_press_and_reaches_the_plan
     let index = index_of(&rig, master);
     assert_eq!(index, 1);
 
-    // After the clipping indicator, Tab reaches the pan.
+    // After the clipping indicator and the effects button, Tab reaches
+    // the pan.
     let panel = rig.panel.clone();
     rig.cx.update(|window, cx| {
         let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.clip.clone());
         window.focus(&focus, cx);
     });
     frames(&mut rig.cx, 1);
+    press(&mut rig.cx, "tab");
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, index), Some("effects"));
     press(&mut rig.cx, "tab");
     frames(&mut rig.cx, 1);
     assert_eq!(focused(&mut rig, index), Some("pan"));
@@ -681,4 +686,173 @@ fn without_a_routing_the_mixer_says_why_and_reads_no_meters() {
     assert!(!metering);
     assert_eq!(reason.as_ref(), "The audio routing could not be loaded.");
     assert!(cx.debug_bounds("mixer-fader-0").is_none());
+}
+
+/// The centre of the element drawn for `selector`.
+fn center(rig: &mut Rig, selector: &'static str) -> Point<gpui::Pixels> {
+    rig.cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+        .center()
+}
+
+/// Click the element drawn for `selector`.
+fn click(rig: &mut Rig, selector: &'static str) {
+    let at = center(rig, selector);
+    rig.cx.simulate_click(at, Modifiers::none());
+    rig.cx.run_until_parked();
+    frames(&mut rig.cx, 2);
+}
+
+/// Where `position` (0 at the start) falls on the slider drawn for
+/// `selector`: its knob stops half a knob from each end.
+fn on_slider(rig: &mut Rig, selector: &'static str) -> impl Fn(f32) -> Point<gpui::Pixels> {
+    let bounds = rig
+        .cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    let left = f32::from(bounds.origin.x);
+    let width = f32::from(bounds.size.width);
+    let y = bounds.center().y;
+    move |position| Point::new(px(left + 5.0 + position * (width - 10.0)), y)
+}
+
+fn chain_of(rig: &Rig, node: NodeRef) -> Option<EffectChain> {
+    rig.routing.document().effect_chain(node).cloned()
+}
+
+fn no_effects(rig: &Rig, node: NodeRef) -> bool {
+    chain_of(rig, node).is_none_or(|chain| chain.is_empty())
+}
+
+/// Open the effects of the master strip, the second, and add the effect
+/// listed `kind`-th.
+fn master_with(rig: &mut Rig, kind: &'static str) -> NodeRef {
+    let master = NodeRef::Bus(rig.routing.document().master().expect("a master").id);
+    assert_eq!(index_of(rig, master), 1);
+    click(rig, "mixer-effects-1");
+    click(rig, "effect-add");
+    click(rig, kind);
+    master
+}
+
+#[test]
+fn the_effects_editor_opens_beside_its_strip_and_adds_an_effect() {
+    let mut rig = open(default_document());
+    assert!(
+        rig.cx.debug_bounds("effect-editor").is_none(),
+        "closed at first"
+    );
+    let master = master_with(&mut rig, "effect-kind-1");
+    let open = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.effects.as_ref().map(|e| e.node));
+    assert_eq!(open, Some(master));
+    assert!(rig.cx.debug_bounds("effect-editor").is_some());
+    // The edited strip stays; the others make room.
+    assert!(rig.cx.debug_bounds("mixer-fader-1").is_some());
+    assert!(rig.cx.debug_bounds("mixer-fader-0").is_none());
+    assert_eq!(
+        chain_of(&rig, master),
+        Some(EffectChain::of(&[Effect::default_of(
+            EffectKind::Compressor
+        )]))
+    );
+
+    // Bypass, then remove: two more steps, each undone on its own.
+    click(&mut rig, "effect-bypass-0");
+    assert!(chain_of(&rig, master).expect("a chain").slots[0].bypass);
+    click(&mut rig, "effect-remove-0");
+    assert!(no_effects(&rig, master));
+    for _ in 0..3 {
+        rig.routing.undo().expect("a step");
+    }
+    assert!(!rig.routing.can_undo());
+
+    // Closing shows every strip again.
+    rig.panel.update(&mut rig.cx, MixerPanel::reload);
+    frames(&mut rig.cx, 2);
+    click(&mut rig, "effect-close");
+    assert!(rig.cx.debug_bounds("effect-editor").is_none());
+    assert!(rig.cx.debug_bounds("mixer-fader-0").is_some());
+}
+
+#[test]
+fn a_slider_drag_in_the_effects_editor_is_one_undo_step() {
+    let mut rig = open(default_document());
+    let master = master_with(&mut rig, "effect-kind-1");
+    let added = chain_of(&rig, master).expect("a compressor");
+
+    // The threshold is the compressor's first control after the mix.
+    let at = on_slider(&mut rig, "effect-control-1");
+    rig.cx
+        .simulate_mouse_down(at(0.5), MouseButton::Left, Modifiers::none());
+    rig.cx.run_until_parked();
+    for step in 6..=10_u8 {
+        rig.cx.simulate_mouse_move(
+            at(f32::from(step) / 10.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        rig.cx.run_until_parked();
+    }
+    rig.cx
+        .simulate_mouse_up(at(1.0), MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    let threshold = |chain: Option<EffectChain>| match chain.expect("a chain").slots[0].effect {
+        Effect::Compressor(c) => c.threshold_db,
+        _ => panic!("a compressor"),
+    };
+    assert!(threshold(chain_of(&rig, master)).abs() < 1e-6, "at 0 dB");
+
+    // One undo goes back to the compressor as added, the next takes it out.
+    rig.routing.undo().expect("the drag");
+    assert_eq!(chain_of(&rig, master), Some(added));
+    rig.routing.undo().expect("the add");
+    assert!(no_effects(&rig, master));
+    assert!(!rig.routing.can_undo());
+}
+
+#[test]
+fn a_lookahead_drag_is_sent_once_when_released_outside_its_slider() {
+    let mut rig = open(default_document());
+    let master = master_with(&mut rig, "effect-kind-2");
+    let lookahead = |chain: Option<EffectChain>| match chain.expect("a chain").slots[0].effect {
+        Effect::Limiter(l) => l.lookahead_ms,
+        _ => panic!("a limiter"),
+    };
+    let before = lookahead(chain_of(&rig, master));
+
+    // The lookahead is the limiter's third control after the mix. While
+    // it moves the routing keeps its value; the editor shows the new one.
+    let at = on_slider(&mut rig, "effect-control-3");
+    rig.cx
+        .simulate_mouse_down(at(0.5), MouseButton::Left, Modifiers::none());
+    rig.cx.run_until_parked();
+    for step in (0..5_u8).rev() {
+        rig.cx.simulate_mouse_move(
+            at(f32::from(step) / 10.0),
+            MouseButton::Left,
+            Modifiers::none(),
+        );
+        rig.cx.run_until_parked();
+    }
+    frames(&mut rig.cx, 2);
+    assert!((lookahead(chain_of(&rig, master)) - before).abs() < f32::EPSILON);
+    let shown = rig.panel.read_with(&rig.cx, |panel, _| {
+        panel.effects.as_ref().map(|editor| editor.chain.clone())
+    });
+    let shown = lookahead(shown);
+    assert!((shown - before).abs() > 0.1, "the editor shows the drag");
+
+    // Released well above the slider: the value goes to the routing, once.
+    let above = Point::new(at(0.0).x, at(0.0).y - px(120.0));
+    rig.cx
+        .simulate_mouse_up(above, MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    assert!((lookahead(chain_of(&rig, master)) - shown).abs() < 1e-6);
+    rig.routing.undo().expect("the drag");
+    assert!((lookahead(chain_of(&rig, master)) - before).abs() < f32::EPSILON);
+    rig.routing.undo().expect("the add");
+    assert!(!rig.routing.can_undo());
 }

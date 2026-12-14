@@ -30,6 +30,8 @@ pub(super) struct StripFocus {
     pub(super) solo: FocusHandle,
     /// The clipping indicator, which a press puts out.
     pub(super) clip: FocusHandle,
+    /// The button that opens the strip's effects.
+    pub(super) effects: FocusHandle,
     /// The pan control, drawn on stereo strips only.
     pub(super) pan: FocusHandle,
 }
@@ -42,6 +44,7 @@ impl StripFocus {
             mute: stop(),
             solo: stop(),
             clip: stop(),
+            effects: stop(),
             pan: stop(),
         }
     }
@@ -60,6 +63,8 @@ pub(super) struct StripTexts {
     pub(super) solo: SharedString,
     /// Of the clipping indicator.
     pub(super) clip: SharedString,
+    /// Of the button that opens the effects.
+    pub(super) effects: SharedString,
     /// The pan's readout, such as "L25".
     pub(super) pan: SharedString,
     /// What a screen reader says of the pan's value, such as "25% left".
@@ -76,6 +81,7 @@ impl StripTexts {
             mute: format!("Mute {name}").into(),
             solo: format!("Solo {name} on the monitoring bus").into(),
             clip: format!("Clipping on {name}: press to clear").into(),
+            effects: format!("Effects of {name}").into(),
             pan: pan::label(strip.pan),
             pan_value: pan::spoken(strip.pan),
             pan_name: format!("Pan of {name}").into(),

@@ -7,6 +7,8 @@
 //! cache unless it changed, so the meters redraw it alone.
 
 mod draw;
+mod draw_effects;
+mod editor;
 mod effects;
 mod fader;
 mod meter;
