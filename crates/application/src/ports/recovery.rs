@@ -562,16 +562,20 @@ impl SessionScan {
     }
 }
 
-/// Everything a scan of one directory found.
+/// Everything a scan of one directory, and of its subfolders, found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RecoveryScan {
     /// The directory scanned.
     pub directory: PathBuf,
-    /// Recordings, sorted by file name.
+    /// Recordings: those of the directory first, sorted by file name, then
+    /// those of each subfolder, folders in name order, depth first.
     pub sessions: Vec<SessionScan>,
     /// Unfinished repair files that belong to no recording. They are
     /// reported, never deleted.
     pub orphan_leftovers: Vec<PathBuf>,
+    /// Subfolders that could not be listed, and so were not scanned. The
+    /// rest of the scan went on without them.
+    pub unreadable_folders: Vec<PathBuf>,
 }
 
 /// How much of a recording a repair copies.
@@ -927,10 +931,11 @@ impl RecoveryError {
 ///
 /// Blocking: call it from a background thread, never from the UI thread.
 pub trait RecoveryPort: Send + Sync {
-    /// Look at every recording in `directory` (not its subdirectories).
-    /// The files in `in_progress` are being recorded right now: they are
-    /// reported as such and not read. A scan never creates, renames or
-    /// writes any file.
+    /// Look at every recording in `directory` and in its subfolders, down
+    /// to the adapter's depth limit, never following a symbolic link or a
+    /// junction. The files in `in_progress` are being recorded right now:
+    /// they are reported as such and not read. A scan never creates,
+    /// renames or writes any file.
     fn scan(
         &self,
         directory: &Path,

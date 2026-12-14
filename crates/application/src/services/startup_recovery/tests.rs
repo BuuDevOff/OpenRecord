@@ -80,6 +80,7 @@ fn scan_of(sessions: Vec<SessionScan>) -> RecoveryScan {
         directory: PathBuf::from(DIR),
         sessions,
         orphan_leftovers: Vec::new(),
+        unreadable_folders: Vec::new(),
     }
 }
 

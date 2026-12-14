@@ -678,6 +678,7 @@ mod tests {
             directory: PathBuf::from(DIR),
             sessions,
             orphan_leftovers: vec![Path::new(DIR).join("gone.recovered.mp4.orpartial")],
+            unreadable_folders: Vec::new(),
         }
     }
 

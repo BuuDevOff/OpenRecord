@@ -37,6 +37,13 @@ pub struct RecoveryConfig {
     /// Free space a repair leaves on the volume after its copy. Default:
     /// 256 MiB.
     pub free_space_margin: u64,
+    /// Levels of subfolders a scan looks into below the folder it is
+    /// given; 0 scans that folder alone. Links and junctions are never
+    /// followed. Default: 3.
+    pub max_depth: u32,
+    /// Most folders one scan lists, the folder it is given included; the
+    /// rest are left out. Default: 1 000.
+    pub max_folders: usize,
 }
 
 impl Default for RecoveryConfig {
@@ -48,6 +55,8 @@ impl Default for RecoveryConfig {
             max_fragment_header: 16 * MIB,
             max_index: 16 * MIB,
             free_space_margin: 256 * MIB,
+            max_depth: 3,
+            max_folders: 1_000,
         }
     }
 }
@@ -115,6 +124,8 @@ impl RecoveryPort for FileRecovery {
             recent_window: config.recent_window,
             max_journal: config.max_journal,
             walk: config.walk_limits(),
+            max_depth: config.max_depth,
+            max_folders: config.max_folders,
         };
         scan(&limits, directory, in_progress, SystemTime::now())
     }

@@ -296,3 +296,102 @@ pub fn scan_unchanged(
 pub fn scan(dir: &Path) -> RecoveryScan {
     scan_unchanged(dir, &[], Duration::ZERO)
 }
+
+/// Every entry under `dir`, by path relative to it with `/` separators,
+/// without following any link: files with their length, modification
+/// time, checksum and content; folders (`name/`) and links (`name@`) by
+/// name only. A link's target is never read.
+pub fn snapshot_tree(dir: &Path) -> BTreeMap<String, Option<Seen>> {
+    let mut seen = BTreeMap::new();
+    let mut folders = vec![(dir.to_path_buf(), String::new())];
+    while let Some((folder, prefix)) = folders.pop() {
+        for entry in fs::read_dir(&folder).unwrap() {
+            let entry = entry.unwrap();
+            let name = format!("{prefix}{}", entry.file_name().into_string().unwrap());
+            let path = entry.path();
+            let metadata = fs::symlink_metadata(&path).unwrap();
+            if metadata.file_type().is_symlink() {
+                seen.insert(format!("{name}@"), None);
+            } else if metadata.is_dir() {
+                seen.insert(format!("{name}/"), None);
+                folders.push((path, format!("{name}/")));
+            } else {
+                let bytes = fs::read(&path).unwrap();
+                seen.insert(
+                    name,
+                    Some(Seen {
+                        len: metadata.len(),
+                        modified: metadata.modified().unwrap(),
+                        crc: crc32(&bytes),
+                        bytes,
+                    }),
+                );
+            }
+        }
+    }
+    seen
+}
+
+/// How a link to a folder was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FolderLink {
+    /// A directory symbolic link.
+    Symlink,
+    /// A Windows junction, which needs no privilege.
+    Junction,
+}
+
+/// Make `link` a directory symbolic link to `target`, and with `junction`
+/// on Windows a junction instead. `None` when the system refuses (a
+/// symbolic link needs a privilege or Developer Mode on Windows).
+pub fn folder_link(target: &Path, link: &Path, junction: bool) -> Option<FolderLink> {
+    if junction {
+        return make_junction(target, link).then_some(FolderLink::Junction);
+    }
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_dir(target, link);
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, link);
+    match made {
+        Ok(()) => Some(FolderLink::Symlink),
+        Err(error) => {
+            println!("SKIPPED symbolic link: the system refused it ({error})");
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+fn make_junction(target: &Path, link: &Path) -> bool {
+    use std::os::windows::process::CommandExt;
+
+    // `mklink /J` is a command of cmd.exe, and makes a junction without
+    // elevation. The paths are quoted by hand: cmd.exe parses its own line.
+    let output = std::process::Command::new("cmd")
+        .raw_arg(format!(
+            "/C mklink /J \"{}\" \"{}\"",
+            link.display(),
+            target.display()
+        ))
+        .output();
+    match output {
+        Ok(output) if output.status.success() => true,
+        Ok(output) => {
+            println!(
+                "SKIPPED junction: mklink failed ({})",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+            false
+        }
+        Err(error) => {
+            println!("SKIPPED junction: cmd could not run ({error})");
+            false
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn make_junction(_target: &Path, _link: &Path) -> bool {
+    println!("SKIPPED junction: junctions exist on Windows only");
+    false
+}

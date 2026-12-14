@@ -759,3 +759,117 @@ fn a_locked_recording_does_not_fail_the_scan() {
     ));
     assert_eq!(session(&found, "free.mp4").status, SessionStatus::Clean);
 }
+
+/// The scanned sessions by path relative to `dir`, `/` separated.
+fn relative_names(scan: &RecoveryScan, dir: &std::path::Path) -> Vec<String> {
+    scan.sessions
+        .iter()
+        .map(|session| {
+            let relative = session.media.strip_prefix(dir).unwrap();
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .collect()
+}
+
+/// Recordings in subfolders are found down to the depth limit, in folder
+/// order, depth first; a file being recorded in a subfolder is not read;
+/// links back up the tree (a junction, and a directory symbolic link when
+/// the system allows one) are never followed, so the loops they make do
+/// not repeat a recording or run forever; nothing is changed.
+#[test]
+fn subfolders_are_scanned_to_the_depth_limit_without_following_links() {
+    use openrecord_recovery::RecoveryConfig;
+    use support::{folder_link, snapshot_tree, FolderLink};
+
+    let dir = fresh_dir("tree");
+    let deep = ["a", "a/b", "a/b/c", "a/b/c/d"];
+    for folder in deep {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    fs::create_dir_all(dir.join("z")).unwrap();
+    clip("top.mp4", End::Finalized).write(&dir, "top.mp4");
+    clip("one.mp4", End::Cancelled).write(&dir.join("a"), "one.mp4");
+    clip("live.mp4", End::Cancelled).write(&dir.join("a"), "live.mp4");
+    clip("two.mp4", End::Finalized).write(&dir.join("a/b"), "two.mp4");
+    clip("three.mp4", End::Finalized).write(&dir.join("a/b/c"), "three.mp4");
+    clip("four.mp4", End::Finalized).write(&dir.join("a/b/c/d"), "four.mp4");
+    clip("zed.mp4", End::Finalized).write(&dir.join("z"), "zed.mp4");
+
+    // Loops: from deep inside back to the top, and from a/ to a/b.
+    let mut made = Vec::new();
+    for (target, link, junction) in [
+        (dir.clone(), dir.join("a/b/c/up-junction"), true),
+        (dir.join("a/b"), dir.join("a/again-junction"), true),
+        (dir.clone(), dir.join("a/b/up-symlink"), false),
+    ] {
+        if let Some(kind) = folder_link(&target, &link, junction) {
+            made.push(kind);
+        }
+    }
+    println!("folder links made: {made:?}");
+    if cfg!(windows) {
+        assert!(
+            made.contains(&FolderLink::Junction),
+            "a junction needs no privilege on Windows"
+        );
+    }
+
+    let before = snapshot_tree(&dir);
+    let scan_with = |max_depth, max_folders| {
+        FileRecovery::new(RecoveryConfig {
+            recent_window: Duration::ZERO,
+            max_depth,
+            max_folders,
+            ..RecoveryConfig::default()
+        })
+        .scan(&dir, &[dir.join("a").join("LIVE.mp4")])
+        .unwrap()
+    };
+    let found = scan_with(3, 1_000);
+    assert_eq!(
+        relative_names(&found, &dir),
+        [
+            "top.mp4",
+            "a/live.mp4",
+            "a/one.mp4",
+            "a/b/two.mp4",
+            "a/b/c/three.mp4",
+            "z/zed.mp4"
+        ]
+    );
+    assert_eq!(found.unreadable_folders, Vec::<PathBuf>::new());
+    assert_eq!(
+        session(&found, "live.mp4").status,
+        SessionStatus::InProgress
+    );
+    assert_eq!(
+        session(&found, "live.mp4").fingerprints,
+        Fingerprints::default()
+    );
+    assert_eq!(session(&found, "one.mp4").status, SessionStatus::Whole);
+    assert_eq!(session(&found, "three.mp4").status, SessionStatus::Clean);
+    // The same file name in the top folder is not the one being recorded.
+    assert_eq!(relative_names(&scan_with(0, 1_000), &dir), ["top.mp4"]);
+    assert_eq!(
+        relative_names(&scan_with(9, 1_000), &dir),
+        [
+            "top.mp4",
+            "a/live.mp4",
+            "a/one.mp4",
+            "a/b/two.mp4",
+            "a/b/c/three.mp4",
+            "a/b/c/d/four.mp4",
+            "z/zed.mp4"
+        ]
+    );
+    // At most two folders: the top one and `a`.
+    assert_eq!(
+        relative_names(&scan_with(9, 2), &dir),
+        ["top.mp4", "a/live.mp4", "a/one.mp4"]
+    );
+    support::assert_same(&before, &snapshot_tree(&dir));
+}

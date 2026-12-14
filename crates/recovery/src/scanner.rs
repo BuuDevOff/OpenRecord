@@ -2,6 +2,13 @@
 //!
 //! The scanner only ever opens files with `File::open`, reads them and
 //! closes them: it never writes, renames or deletes anything.
+//!
+//! Subfolders are scanned too, down to a depth limit and up to a number of
+//! folders (ADR-0073). A folder is entered only when its directory entry
+//! says it is a directory: symbolic links and junctions are neither files
+//! nor directories to `DirEntry::file_type` (on Windows, every name
+//! surrogate reparse point counts as a link), so they are never followed
+//! and a link loop cannot make the scan run forever.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
@@ -30,6 +37,11 @@ pub(crate) struct Limits {
     pub max_journal: u64,
     /// Caps of the box walker.
     pub walk: WalkLimits,
+    /// Levels of subfolders scanned below the directory; 0 scans the
+    /// directory alone.
+    pub max_depth: u32,
+    /// Most folders scanned, the directory included.
+    pub max_folders: usize,
 }
 
 /// The files of one directory, sorted into recordings, their repaired
@@ -88,76 +100,140 @@ fn sort_names(names: &BTreeSet<String>) -> Listing {
     listing
 }
 
-/// Scan `directory`. `now` is the time the recent window is measured
-/// from.
+/// Scan `directory` and its subfolders. `now` is the time the recent
+/// window is measured from.
 pub(crate) fn scan(
     limits: &Limits,
     directory: &Path,
     in_progress: &[PathBuf],
     now: SystemTime,
 ) -> Result<RecoveryScan, RecoveryError> {
-    let unreadable = |error: io::Error| RecoveryError::DirectoryUnreadable {
+    let entries = fs::read_dir(directory).map_err(|error| RecoveryError::DirectoryUnreadable {
         name: display_name(directory),
         kind: error.kind(),
+    })?;
+    let mut found = RecoveryScan {
+        directory: directory.to_path_buf(),
+        ..RecoveryScan::default()
     };
-    let mut names = BTreeSet::new();
-    for entry in fs::read_dir(directory).map_err(unreadable)? {
-        // One entry that cannot be listed does not fail the scan.
-        let Ok(entry) = entry else { continue };
-        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
-        if let (true, Ok(name)) = (is_file, entry.file_name().into_string()) {
-            names.insert(name);
-        }
-    }
-    let mut listing = sort_names(&names);
-    let recording = recording_now(directory, in_progress);
+    let mut folders = 1;
+    let mut walk = FolderWalk {
+        limits,
+        in_progress,
+        now,
+        found: &mut found,
+        folders: &mut folders,
+    };
+    walk.folder(directory, entries, 0);
+    Ok(found)
+}
 
-    // An empty file named like a copy of a recording that is gone is the
-    // leftover of a repair, not a recording.
-    listing.sessions.retain(|media, &mut has_journal| {
-        let leftover = !has_journal
-            && output_of(media).is_some()
-            && file_len(&directory.join(media)) == Some(0);
-        if leftover {
-            listing.orphans.push(media.clone());
-            if let Some(copies) = listing.linked.remove(media) {
-                listing.orphans.extend(copies);
+/// One scan going through a tree of folders.
+struct FolderWalk<'a> {
+    limits: &'a Limits,
+    in_progress: &'a [PathBuf],
+    now: SystemTime,
+    found: &'a mut RecoveryScan,
+    /// Folders entered so far, the scanned directory included.
+    folders: &'a mut usize,
+}
+
+impl FolderWalk<'_> {
+    /// Scan the folder `directory` listed by `entries`, `depth` levels
+    /// below the scanned directory, then its subfolders.
+    fn folder(&mut self, directory: &Path, entries: fs::ReadDir, depth: u32) {
+        let mut names = BTreeSet::new();
+        let mut subfolders = BTreeSet::new();
+        for entry in entries {
+            // One entry that cannot be listed does not fail the scan.
+            let Ok(entry) = entry else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            // A link (or a junction) is neither a file nor a directory here.
+            if kind.is_file() {
+                names.insert(name);
+            } else if kind.is_dir() && depth < self.limits.max_depth {
+                subfolders.insert(name);
             }
         }
-        !leftover
-    });
-    listing.orphans.sort();
-
-    let mut orphan_leftovers = Vec::new();
-    let mut linked = listing.linked;
-    for name in listing.orphans {
-        // An empty copy, or an unfinished one, of no recording.
-        if partial_of(&name).is_some() || file_len(&directory.join(&name)) == Some(0) {
-            orphan_leftovers.push(directory.join(name));
+        self.files(directory, &names);
+        for name in subfolders {
+            if *self.folders >= self.limits.max_folders {
+                return;
+            }
+            let path = directory.join(name);
+            // Checked again without following anything: the entry may
+            // have been replaced by a link since it was listed.
+            let still_a_folder = fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.file_type().is_dir() && !is_link(&metadata));
+            if !still_a_folder {
+                continue;
+            }
+            match fs::read_dir(&path) {
+                Ok(entries) => {
+                    *self.folders += 1;
+                    self.folder(&path, entries, depth + 1);
+                }
+                Err(_) => self.found.unreadable_folders.push(path),
+            }
         }
     }
-    let sessions = listing
-        .sessions
-        .into_iter()
-        .map(|(media, has_journal)| {
+
+    /// The recordings, copies and leftovers among the files `names` of
+    /// `directory`.
+    fn files(&mut self, directory: &Path, names: &BTreeSet<String>) {
+        let limits = self.limits;
+        let mut listing = sort_names(names);
+        let recording = recording_now(directory, self.in_progress);
+
+        // An empty file named like a copy of a recording that is gone is
+        // the leftover of a repair, not a recording.
+        listing.sessions.retain(|media, &mut has_journal| {
+            let leftover = !has_journal
+                && output_of(media).is_some()
+                && file_len(&directory.join(media)) == Some(0);
+            if leftover {
+                listing.orphans.push(media.clone());
+                if let Some(copies) = listing.linked.remove(media) {
+                    listing.orphans.extend(copies);
+                }
+            }
+            !leftover
+        });
+        listing.orphans.sort();
+
+        let mut linked = listing.linked;
+        for name in listing.orphans {
+            // An empty copy, or an unfinished one, of no recording.
+            if partial_of(&name).is_some() || file_len(&directory.join(&name)) == Some(0) {
+                self.found.orphan_leftovers.push(directory.join(name));
+            }
+        }
+        for (media, has_journal) in listing.sessions {
             let copies = linked.remove(&media).unwrap_or_default();
             let in_progress = recording.contains(&media.to_ascii_lowercase());
-            read_session(
+            self.found.sessions.push(read_session(
                 limits,
                 directory,
                 &media,
                 has_journal,
                 in_progress,
                 &copies,
-                now,
-            )
-        })
-        .collect();
-    Ok(RecoveryScan {
-        directory: directory.to_path_buf(),
-        sessions,
-        orphan_leftovers,
-    })
+                self.now,
+            ));
+        }
+    }
+}
+
+/// Whether `metadata`, read without following links, is a link: a
+/// symbolic link, or on Windows any name surrogate reparse point (a
+/// junction among them), which the standard library reports as a link.
+fn is_link(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
 }
 
 /// The file names, in ASCII lower case, of the recordings the caller is
