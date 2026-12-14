@@ -41,6 +41,71 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-14 — Audio effects and effect chains
+
+- Task / milestone: 6.7a, 6.7b and 6.7c; 6.7d opened for what is left;
+  6.1g noted. ADR-0071 (proposed). Formats `openrecord.audio-routing`
+  and `openrecord.audio-routing-preset` go from 1 to 2.
+- Branch `v1/audio`, from `main` at `3aee21f`, three packages, each built
+  and then reviewed by a separate pass that re-ran its numbers:
+  - `64931b1` to `ac04ea9`: the `Effect` trait, smoothing, RBJ biquads,
+    EQ, compressor, limiter, gate and expander. The review found that an
+    EQ cutoff sweep clicked (coefficients every 16 frames: a low pass
+    swept from 200 Hz to 23.5 kHz stepped 3.0 times the input sine's
+    largest step, 10 times for an out-of-range target); `4016954`
+    recomputes them every frame while a band moves (worst 1.063 times).
+  - `ac04ea9` to `8b0aad2`: delay, reverb, the STFT noise suppressor
+    (FFT written here, no dependency), chains and their wiring into the
+    routing graph engine. The review found three bugs, each with a test
+    that fails without its fix: the suppressor stopped reducing after
+    any frame of digital silence (0.0 dB on noise after one silent
+    block; 19.9 dB after the fix, `1410fe5`), a slot switched off and on
+    within its fade-in faded in silence (deviation 0.268, then 1.86e-16,
+    `2ff18c6`), and edits past slot 16 or to a missing EQ band returned
+    `Ok` and did nothing (now refused, `ac385eb`).
+  - `8b0aad2` to `79dd1aa`: chains in the routing document, the
+    `AudioRoutingService` operations with undo, and the engine following
+    each plan. The review made effect error messages count from 1, drops
+    empty chains when a file is read, and added a test that a chain on
+    any node gives a valid plan.
+- Measured on this machine (Windows 11, debug build), all in the gate:
+  - EQ within 2.89e-7 dB of the analytic response at 185 points (44.1,
+    48 and 96 kHz); compressor curve within 5.48e-7 dB over 84 levels;
+    RMS detector on sines 2.28e-2 dB; expander curve 1.04e-6 dB.
+  - Limiter: output peak -1.0000 dB for a -1 dB ceiling with inputs up
+    to +20 dBFS; the final clamp touched 16 samples by at most 1.021e-14
+    of the ceiling.
+  - Gate opened at -39.995 dBFS (threshold -40), closed at -45.998
+    (threshold -46). Reported latency equals the measured delay for
+    every effect (0, 0, 240, 0 samples; suppressor 512).
+  - Delay impulses bit-exact at 44.1, 48 and 96 kHz; reverb 60 dB decay
+    0.65, 1.15, 2.45 and 8.80 s for room sizes 0, 0.5, 0.8 and 1.
+  - Suppressor: steady noise down 12.0, 19.9 and 29.1 dB for settings of
+    12, 20 and 30 dB; noise between 1 kHz bursts down 11.9, 19.4 and
+    26.7 dB while the bursts change by -0.001 dB.
+  - Chain order matters (-16.99 against -8.00 dBFS); bypass passes the
+    input bit for bit, one latency late; a 10 ms delay on the Master bus
+    or an input strip delays what the node feeds by 480 samples, bit for
+    bit; a reverb on Master is bit-identical with and without a graph
+    swap.
+  - `effects_no_alloc`: 0 allocations over 10,000 blocks with 1,000
+    parameter changes; the engine's `no_alloc` with chains, 1,000 edits
+    and 10 replacements: 0 allocations, 0 deallocations.
+  - `effects_routing`: the routing service drives a stepped engine over a
+    simulated 440 Hz device; in-place edits step at most 0.0288, the
+    tone's own largest step. Rebuilt chains (a limiter added, moved or
+    removed) step 0.474, 0.340 and 0.347: they start with their latency
+    of silence (6.7d).
+  - Every effect's parameters round-trip through the file bit for bit; a
+    hand-written version 1 file and preset load with no effects.
+- Gate on the track's last commit `79dd1aa`: fmt 0, clippy pedantic 0,
+  `cargo test --workspace` 1839 passed, 0 failed, 31 ignored,
+  architecture check passed (25 crates), cargo deny ok. The merged tree
+  is gated before the push.
+- Not verified: the threaded engine edited while running, real devices,
+  CPU cost, everything but the EQ at rates other than 48 kHz, non-finite
+  input, and any UI (no view calls the new operations yet). The app does
+  not run the audio engine yet.
 ### 2026-12-14 — Classic MP4, MOV, Matroska and WebM, and the codec and container matrix
 
 - Task / milestone: 7.5b, with 7.5g, 7.5h and 7.5i; 7.5j opened for what

@@ -13,6 +13,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Audio effects in the audio engine (ADR-0071, proposed): parametric EQ,
+  compressor, lookahead limiter, noise gate and expander, delay, reverb
+  and noise suppression, in chains of up to 16 on any mixer node, with
+  per-effect bypass and wet/dry, click-free parameter changes and no
+  allocation on the audio thread. The chains are saved with the audio
+  routing and edited with undo through the routing service; there is no
+  effects UI yet.
+
 - More file formats (ADR-0070, proposed): classic MP4 and QuickTime MOV
   with the index at the end, and Matroska (.mkv) and WebM (.webm) written
   cluster by cluster, so a Matroska file cut short keeps its complete
@@ -340,6 +348,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - A release build of the Windows program opens no console window.
+- `audio-routing.json` and exported routing presets move to format
+  version 2 with the effect chains; version 1 files open with no effects.
 - `preferences.json` moves to format version 6: version 3 adds
   `check_for_updates`, version 4 the pointer light's `pointer_sheen`,
   version 5 the recordings folder and version 6 the virtual camera's

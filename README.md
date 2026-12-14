@@ -95,8 +95,8 @@ On Windows 11, from a source build of `main`:
 - **Going live.** The RTMP/RTMPS client and multi-destination fan-out exist
   and are tested against local servers only; Go Live in the app is disabled.
 - **Audio in the app.** The real-time audio engine, routing graph and
-  multitrack AAC output are tested on their own, but the app does not run
-  them: recordings have no sound, and there is no mixer or microphone.
+  multitrack AAC output and the audio effects are tested on their own, but the
+  app does not run them: recordings have no sound, and there is no mixer or microphone.
 - **Recording the scene.** Record captures the display, not the composed
   scene; no pause, splitting, or choice of encoder.
 - **More sources and canvases.** Window, camera and text sources are not drawn;
@@ -212,7 +212,7 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 [`docs/architecture/threading.md`](docs/architecture/threading.md) and the
 [ADR index](docs/adr/README.md). Most ADRs are accepted; ADR-0016, ADR-0023,
 ADR-0026 to ADR-0036, ADR-0040, ADR-0041, ADR-0050 to ADR-0053, ADR-0060 to
-ADR-0065 and ADR-0070 are still proposed.
+ADR-0065, ADR-0070 and ADR-0071 are still proposed.
 
 ```text
 /
@@ -227,7 +227,7 @@ ADR-0065 and ADR-0070 are still proposed.
 │   ├── encoding/                  # Encoder port and rav1e (software AV1)
 │   ├── nvenc/                     # NVENC H.264 and HEVC
 │   ├── muxing/                    # MP4, fragmented MP4, MOV, Matroska and WebM writers
-│   ├── audio/                     # Real-time audio engine and routing graph
+│   ├── audio/                     # Real-time audio engine, routing graph and effects
 │   ├── audio-devices/             # WASAPI devices
 │   ├── audio-codecs/              # Media Foundation AAC
 │   ├── streaming/                 # RTMP/RTMPS client and fan-out

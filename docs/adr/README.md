@@ -57,6 +57,7 @@ supersede an earlier one; we never edit history.
 | [0064](0064-plugin-abi-manifest-capabilities-and-isolation.md) | Plugin ABI, manifest, capabilities and isolation | proposed |
 | [0065](0065-platform-integration-ports.md) | Platform integration ports | proposed |
 | [0070](0070-classic-mp4-and-mov-writers.md) | Classic MP4, MOV, Matroska and WebM writers, and the codec and container matrix | proposed |
+| [0071](0071-real-time-audio-effects.md) | Real-time audio effects and effect chains | proposed |
 
 ## Writing a new ADR
 

@@ -200,7 +200,8 @@ and silence on its timeline if the node disappears.
 
 `JsonAudioRoutingRepository` stores the document and the presets in
 `audio-routing.json` in the configuration directory (format
-`openrecord.audio-routing`, version 1), with the rules of ADR-0014:
+`openrecord.audio-routing`, version 1; version 2 adds effect chains,
+ADR-0071), with the rules of ADR-0014:
 atomic writes, nothing created on open, a corrupt file (including one
 whose routing does not validate) set aside and the default used, a newer
 version neither read nor written, one instance per path. A state that
@@ -208,7 +209,8 @@ would not read back identical (an invalid document, a number that is
 not finite) is refused before anything is written. Devices are stored
 by endpoint identifier and friendly name, so an absent device loads as
 an offline input. `JsonAudioPresetCodec` exports one preset per file
-(format `openrecord.audio-routing-preset`, version 1).
+(format `openrecord.audio-routing-preset`, version 1, then 2 with the
+routing document's effect chains).
 
 The desktop composition root opens the routing file when the
 destination list is the saved one, and wraps the destination port in

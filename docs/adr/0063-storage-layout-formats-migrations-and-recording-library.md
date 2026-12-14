@@ -92,7 +92,7 @@ Where each file stands today:
 | `destinations.json` | ADR-0014 | 1 | yes | yes | yes | none | none; below 1 is corrupt |
 | `preferences.json` | `TASK.md` 3.4b | writes 2, reads 1 and 2; 3 on `feat/recordings-folder` | no: two stores are "not coordinated" | yes | yes | none | inline, no `.v<n>` copy |
 | `scenes.json` | ADR-0026 | 1 | yes | yes | yes | 16 MiB | table (empty) and `.v<n>` copy |
-| `audio-routing.json` | ADR-0021 | 1 | yes | yes | yes | none | none |
+| `audio-routing.json` | ADR-0021, ADR-0071 | 2 | yes | yes | yes | none | none |
 | `<recording>.orjournal` | ADR-0013, ADR-0025 | journal header | `create_new` | never changed by a scan | yes (`NewerVersion`) | 64 MiB read | none |
 
 `TASK.md` 3.4b says "Versioned (v1)"; the code
