@@ -876,3 +876,39 @@ fn bypass_toggled_twice_before_the_effect_returned_waits_for_it_again() {
     );
     assert!(deviation < 1e-5, "{deviation}");
 }
+
+#[test]
+fn edits_the_running_chain_cannot_apply_are_refused() {
+    use openrecord_audio::effects::chain::MAX_SLOTS;
+    use openrecord_audio::effects::eq::MAX_BANDS;
+
+    // A spec longer than a chain runs: its extra slots take no edit.
+    let mut long = ChainSpec::of(&vec![eq_boost(); MAX_SLOTS + 2]);
+    let mut running = chain(&long, 1);
+    assert_eq!(running.slots().len(), MAX_SLOTS);
+    for slot in [MAX_SLOTS, MAX_SLOTS + 1] {
+        for edit in [
+            ChainEdit::Bypass { slot, bypass: true },
+            ChainEdit::Mix { slot, mix: 0.5 },
+        ] {
+            assert!(!long.apply(edit), "{edit:?}");
+            assert!(!running.edit(edit), "{edit:?}");
+        }
+    }
+    assert!(long.apply(ChainEdit::Mix {
+        slot: MAX_SLOTS - 1,
+        mix: 0.5
+    }));
+    // An EQ band past the last one is no band.
+    let band = |index| ChainEdit::Params {
+        slot: 0,
+        params: EffectParams::EqBand {
+            index,
+            band: Some(BandParams::new(FilterKind::Peaking, 500.0, 1.0, 3.0)),
+        },
+    };
+    assert!(!long.apply(band(MAX_BANDS)));
+    assert!(!running.edit(band(MAX_BANDS)));
+    assert!(long.apply(band(MAX_BANDS - 1)));
+    assert!(running.edit(band(MAX_BANDS - 1)));
+}

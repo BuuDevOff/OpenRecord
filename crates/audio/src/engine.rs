@@ -337,7 +337,9 @@ impl AudioEngine {
     /// # Errors
     ///
     /// [`AudioEngineError::InvalidPlan`] when the node has no chain or
-    /// the edit names no slot of it or the wrong kind of effect,
+    /// the edit names no slot it runs (slots past
+    /// [`MAX_SLOTS`](crate::effects::chain::MAX_SLOTS) are not run), the
+    /// wrong kind of effect or no EQ band,
     /// [`AudioEngineError::Stopped`] after shutdown.
     pub fn edit_effect_chain(&self, key: NodeKey, edit: ChainEdit) -> Result<(), AudioEngineError> {
         self.inner.core().edit_chain(key, edit)

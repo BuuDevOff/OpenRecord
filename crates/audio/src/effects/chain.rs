@@ -108,14 +108,14 @@ impl EffectConfig {
 
     /// Fold a run-time change into the configuration, so a chain rebuilt
     /// from it starts where the running one is. `false` when the change
-    /// is for another kind of effect.
+    /// is for another kind of effect or names no EQ band.
     pub fn apply(&mut self, params: EffectParams) -> bool {
         match (self, params) {
             (Self::Eq { bands }, EffectParams::EqBand { index, band }) => {
-                if let Some(slot) = bands.get_mut(index) {
+                bands.get_mut(index).is_some_and(|slot| {
                     *slot = band;
-                }
-                true
+                    true
+                })
             }
             (Self::Compressor(p), EffectParams::Compressor(new)) => {
                 *p = new;
@@ -210,9 +210,18 @@ impl ChainSpec {
         }
     }
 
-    /// Fold `edit` into the spec. `false` when it names no slot or the
-    /// wrong kind of effect.
+    /// Fold `edit` into the spec. `false` when it names no slot a chain
+    /// runs (none, or one past [`MAX_SLOTS`]), the wrong kind of effect
+    /// or no EQ band.
     pub fn apply(&mut self, edit: ChainEdit) -> bool {
+        let slot = match edit {
+            ChainEdit::Bypass { slot, .. }
+            | ChainEdit::Mix { slot, .. }
+            | ChainEdit::Params { slot, .. } => slot,
+        };
+        if slot >= MAX_SLOTS {
+            return false;
+        }
         match edit {
             ChainEdit::Bypass { slot, bypass } => self.slots.get_mut(slot).is_some_and(|s| {
                 s.bypass = bypass;
@@ -302,10 +311,10 @@ impl ChainEffect {
     }
 
     /// Apply `params` through the effect's own setter. Real time. `false`
-    /// when they are for another kind of effect.
+    /// when they are for another kind of effect or name no EQ band.
     pub fn apply(&mut self, params: EffectParams) -> bool {
         match (self, params) {
-            (Self::Eq(e), EffectParams::EqBand { index, band }) => {
+            (Self::Eq(e), EffectParams::EqBand { index, band }) if index < MAX_BANDS => {
                 e.set_band(index, band);
                 true
             }
@@ -566,8 +575,8 @@ impl EffectChain {
         self.spec
     }
 
-    /// Apply `edit`. Real time. `false` when it names no slot or the
-    /// wrong kind of effect.
+    /// Apply `edit`. Real time. `false` when it names no slot, the
+    /// wrong kind of effect or no EQ band.
     pub fn edit(&mut self, edit: ChainEdit) -> bool {
         match edit {
             ChainEdit::Bypass { slot, bypass } => self.slots.get_mut(slot).is_some_and(|s| {
