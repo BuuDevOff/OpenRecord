@@ -40,7 +40,7 @@ use openrecord_application::ports::encoding::{
 };
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{
-    LaunchError, RecordedFile, Recorder, RecorderStatus,
+    LaunchError, RecordedFile, Recorder, RecorderStatus, RecordingLauncher,
 };
 use openrecord_application::services::mux_loop::SyncPolicy;
 use openrecord_application::services::recorder::RecorderService;
@@ -67,7 +67,7 @@ use openrecord_storage::{JsonAudioRoutingRepository, AUDIO_ROUTING_FILE};
 use openrecord_tests::fmp4;
 
 use super::folder_service;
-use super::launch::{AvLauncher, VideoParts, VideoSide};
+use super::launch::{AvLauncher, VideoParts, VideoSide, AUDIO_WAIT};
 use crate::sound::{AppAudio, AudioEncoders, EngineParts, NoSound};
 
 const RATE: u32 = 48_000;
@@ -778,4 +778,48 @@ fn tracks_that_fail_to_start_leave_a_recording_of_the_picture() {
         opened(&backend),
         BTreeSet::from([(SPEAKERS.0.to_owned(), true)])
     );
+}
+
+#[test]
+fn an_engine_still_starting_delays_a_free_name_only_and_is_named() {
+    let scratch = Scratch::new("starting");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let audio = Arc::new(AppAudio::still_starting(AudioEncoders::platform()));
+    let launcher = AvLauncher::new(PatternVideo, Some(Arc::clone(&audio)), clock);
+
+    // A taken name, or a journal left under it, is reported at once: the
+    // recorder tries the next of its 99 names without waiting each time
+    // for the engine.
+    let taken = scratch.0.join("taken.mp4");
+    std::fs::write(&taken, b"").unwrap();
+    let orphan = scratch.0.join("orphan.mp4");
+    std::fs::write(journal_path_for(&orphan), b"").unwrap();
+    for path in [&taken, &orphan] {
+        let asked = Instant::now();
+        assert!(matches!(
+            launcher.launch(path),
+            Err(LaunchError::FileExists)
+        ));
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            asked.elapsed()
+        );
+    }
+
+    // A free name waits for the engine, then records the picture and
+    // says why it has no sound.
+    let free = scratch.0.join("free.mp4");
+    let asked = Instant::now();
+    let run = launcher.launch(&free).expect("the picture is recorded");
+    let waited = asked.elapsed();
+    assert!(waited >= AUDIO_WAIT, "{waited:?}");
+    assert_eq!(run.note().as_deref(), Some(NoSound::Starting.sentence()));
+    std::thread::sleep(Duration::from_millis(500));
+    let file = run.stop().unwrap();
+    assert!(file.complete, "{file:?}");
+    let movie = fmp4::read(&std::fs::read(&free).unwrap()).unwrap();
+    assert_eq!(movie.tracks.len(), 1, "the picture only");
+    assert!(!audio.stop(), "no engine ever ran");
+    println!("waited {waited:?} for the engine");
 }

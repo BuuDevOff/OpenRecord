@@ -38,7 +38,15 @@ use super::plan::{
 use crate::sound::{AppAudio, NoSound};
 
 /// How long a launch waits for the audio engine still starting.
-const AUDIO_WAIT: Duration = Duration::from_secs(5);
+pub(super) const AUDIO_WAIT: Duration = Duration::from_secs(5);
+
+/// Whether `path`, or the journal next to it, already exists: the name is
+/// taken. `create_output` decides for good; this only spares a launch on
+/// a taken name the wait for an engine still starting, since the
+/// recorder tries up to 99 names in turn.
+fn name_taken(path: &Path) -> bool {
+    path.exists() || journal_path_for(path).exists()
+}
 
 /// What one launch records the picture with.
 pub struct VideoParts {
@@ -224,6 +232,9 @@ impl<V: VideoSide> RecordingLauncher for AvLauncher<V> {
     }
 
     fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        if name_taken(path) {
+            return Err(LaunchError::FileExists);
+        }
         let session = self.sessions.fetch_add(1, Ordering::Relaxed) + 1;
         let (audio, mut note) = match self
             .sound

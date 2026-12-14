@@ -257,6 +257,24 @@ impl AppAudio {
         }
     }
 
+    /// Tests: an engine that is still starting and never finishes, as a
+    /// device that blocks its start would leave it.
+    #[cfg(test)]
+    #[must_use]
+    pub fn still_starting(encoders: AudioEncoders) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                slot: Mutex::new(Slot::Starting),
+                changed: Condvar::new(),
+            }),
+            starter: Mutex::new(None),
+            routing: None,
+            hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
+            encoders,
+            hold_blocks: None,
+        }
+    }
+
     /// Let a recording's gate hold up to `blocks` engine blocks per track
     /// while the video catches up, instead of the plan's default.
     #[cfg_attr(not(test), allow(dead_code))]
