@@ -8,7 +8,9 @@
 //!
 //! The packets are synthetic AV1 (a temporal delimiter, a sequence header
 //! on keyframes, one frame OBU of varying length); they do not decode, and
-//! the scanner never decodes.
+//! the scanner never decodes. Multitrack recordings add AAC tracks of
+//! synthetic 1024-sample packets, written by the multitrack writer the
+//! recordings with sound use (ADR-0022, ADR-0074).
 
 // Each test binary uses part of these helpers.
 #![allow(dead_code)]
@@ -19,11 +21,15 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
-use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
-use openrecord_application::ports::muxing::{ContainerWriter, MuxSummary, VideoTrackConfig};
+use openrecord_application::ports::encoding::{
+    AudioCodec, EncodedPacket, PacketFraming, VideoCodec,
+};
+use openrecord_application::ports::muxing::{
+    AudioTrackConfig, ContainerWriter, MuxSummary, TrackConfig, VideoTrackConfig,
+};
 use openrecord_application::ports::recovery::{RecoveryJournal, RecoveryPort, RecoveryScan};
-use openrecord_media_core::{ColorSpace, FrameRate};
-use openrecord_muxing::Fmp4Writer;
+use openrecord_media_core::{ColorSpace, FrameRate, Timestamp};
+use openrecord_muxing::{Fmp4MultitrackWriter, Fmp4Writer};
 use openrecord_recovery::{crc32, FileRecovery, JournalHeader, JournalWriter, RecoveryConfig};
 
 /// An empty directory for one test, under Cargo's target directory.
@@ -203,6 +209,143 @@ pub fn record_with(media: &str, frames: i64, gop: i64, end: End, durable: bool) 
         journal,
         checkpoints,
         record_ends,
+    }
+}
+
+/// Samples per channel of an AAC packet.
+pub const AAC_SAMPLES: i64 = 1024;
+/// Sample rate of the audio tracks.
+pub const AUDIO_RATE: i64 = 48_000;
+/// Encoder delay of the audio tracks, hidden by their edit lists.
+pub const PRIMING: u32 = 1024;
+
+fn audio_track(index: usize) -> AudioTrackConfig {
+    AudioTrackConfig {
+        codec: AudioCodec::Aac,
+        sample_rate: 48_000,
+        channels: 2,
+        timescale: 48_000,
+        // AAC-LC, 48 kHz, stereo.
+        codec_config: Some(Bytes::from_static(&[0x11, 0x90])),
+        priming_samples: PRIMING,
+        frame_samples: 1024,
+        name: format!("Track {}", index + 1),
+        language: *b"und",
+        default: index == 0,
+        avg_bitrate: 160_000,
+        max_bitrate: 160_000,
+    }
+}
+
+/// AAC packet `index` of audio track `track`: opaque bytes of varying
+/// length, 1024 samples from media time `index * 1024`.
+fn audio_packet(track: usize, index: i64) -> EncodedPacket {
+    let len = 60 + usize::try_from((index + i64::try_from(track).unwrap()) % 13).unwrap() * 7;
+    let fill = u8::try_from((index * 3 + i64::try_from(track).unwrap()) & 0xFF).unwrap();
+    let pts = Timestamp::new(index * AAC_SAMPLES, 48_000);
+    EncodedPacket {
+        video_codec: None,
+        framing: PacketFraming::Raw,
+        data: Bytes::from(vec![fill; len]),
+        pts,
+        dts: pts,
+        is_keyframe: true,
+    }
+}
+
+/// A recording with sound and its journal, and how many packets each
+/// track got.
+#[derive(Debug, Clone)]
+pub struct MultitrackRecording {
+    pub recording: Recording,
+    /// Packets written per track: the video first, then each audio track.
+    pub packets: Vec<u64>,
+}
+
+/// Record `frames` frames at 30 fps, a keyframe every `gop`, and
+/// `audio_tracks` AAC tracks covering the same time, interleaved as the
+/// mux loop receives them (each audio packet once the video has reached
+/// it), in fragments of at most 100 ms, every record synced.
+pub fn record_multitrack(
+    media: &str,
+    frames: i64,
+    gop: i64,
+    audio_tracks: usize,
+    end: End,
+) -> MultitrackRecording {
+    let header = JournalHeader {
+        session: 7,
+        media: media.into(),
+        container: "fmp4".into(),
+    };
+    let mut tracks = vec![TrackConfig::Video(track())];
+    tracks.extend((0..audio_tracks).map(|index| TrackConfig::Audio(audio_track(index))));
+    let mut data = Vec::new();
+    let mut journal = Vec::new();
+    let mut checkpoints = Vec::new();
+    let mut record_ends = Vec::new();
+    let mut packets = vec![0_u64; 1 + audio_tracks];
+    {
+        let mut writer =
+            Fmp4MultitrackWriter::new(&mut data, tracks, Duration::from_millis(100)).unwrap();
+        let mut journal_writer = JournalWriter::new(&mut journal, &header).unwrap();
+        let mut checkpointed = 0;
+        let mut advance =
+            |writer: &dyn ContainerWriter, journal: &mut dyn RecoveryJournal| -> bool {
+                let checkpoint = writer.checkpoint();
+                if checkpoint.committed.bytes_written <= checkpointed {
+                    return false;
+                }
+                checkpointed = checkpoint.committed.bytes_written;
+                journal.checkpoint(&checkpoint, true).unwrap();
+                checkpoints.push(checkpoint.committed);
+                true
+            };
+        // Audio samples the video covers after `frame` frames.
+        let covered = |frame: i64| frame * AUDIO_RATE / 30;
+        let mut next_audio = 0_i64;
+        for index in 0..frames {
+            writer
+                .write_packet(0, &packet(index, index % gop == 0))
+                .unwrap();
+            packets[0] += 1;
+            advance(&writer, &mut journal_writer);
+            while (next_audio + 1) * AAC_SAMPLES <= covered(index + 1) {
+                for audio in 0..audio_tracks {
+                    writer
+                        .write_packet(1 + audio, &audio_packet(audio, next_audio))
+                        .unwrap();
+                    packets[1 + audio] += 1;
+                    advance(&writer, &mut journal_writer);
+                }
+                next_audio += 1;
+            }
+        }
+        let summary = writer.finish().unwrap();
+        advance(&writer, &mut journal_writer);
+        if end == End::Finalized {
+            journal_writer.finalize(&summary, true).unwrap();
+        }
+    }
+    let mut at = 0;
+    for line in journal.split_inclusive(|&byte| byte == b'\n') {
+        at += line.len();
+        record_ends.push(at);
+    }
+    assert_eq!(data.len() as u64, checkpoints.last().unwrap().bytes_written);
+    assert_eq!(
+        checkpoints.last().unwrap().samples,
+        packets.iter().sum::<u64>(),
+        "every packet is in the file"
+    );
+    MultitrackRecording {
+        recording: Recording {
+            media: data,
+            journal,
+            checkpoints,
+            record_ends,
+        },
+        packets,
     }
 }
 
