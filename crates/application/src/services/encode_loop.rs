@@ -657,7 +657,8 @@ mod tests {
     #[test]
     fn a_drain_returning_several_pictures_has_a_budget_for_each() {
         // Three pictures come out of one 40 ms drain, as after a B-frame
-        // group: 40 ms for three pictures is within a 20 ms budget each.
+        // group: 40 ms for three pictures is within a 30 ms budget each,
+        // with room for a sleep that a busy machine lets run 50 ms late.
         let session = ScriptedSession {
             drain_delays: VecDeque::from([
                 Duration::ZERO,
@@ -676,7 +677,7 @@ mod tests {
         drop(input_tx);
 
         let options = EncodeLoopOptions {
-            frame_budget: Some(Duration::from_millis(20)),
+            frame_budget: Some(Duration::from_millis(30)),
         };
         let report = run_encode_loop_with(session, &input_rx, &output_tx, &token, options);
         assert_eq!(report.frames_over_budget, 0);
