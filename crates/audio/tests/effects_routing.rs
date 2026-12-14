@@ -317,6 +317,10 @@ fn a_chain_restored_with_its_node_runs_from_the_first_block() {
     service.undo().unwrap();
     rig.step();
     assert!(rig.driver.node_output(key).is_some());
+    // The node's first block ran with the chain linked to it.
+    let graph = rig.driver.graph().unwrap();
+    let index = graph.find(key).unwrap();
+    assert!(graph.insert_of(index).is_some(), "the chain is linked");
     let chain = rig.driver.effect_chain(key).expect("the chain is back");
     assert_eq!(chain.slots().len(), 1);
     assert_eq!(rig.engine.effect_chain_latency(key), Some(0));

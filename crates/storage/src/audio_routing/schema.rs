@@ -1264,6 +1264,19 @@ mod tests {
                     false,
                     0.75,
                 ),
+                slot(
+                    Effect::Compressor(CompressorSettings {
+                        detector: Detector::Peak,
+                        threshold_db: -30.0,
+                        ratio: 1.5,
+                        knee_db: 0.0,
+                        attack_ms: 0.0,
+                        release_ms: 1.0,
+                        makeup_db: -24.0,
+                    }),
+                    false,
+                    1.0,
+                ),
             ],
         };
         let gate = EffectChain {
@@ -1321,6 +1334,7 @@ mod tests {
             "\"expander\": {",
             "\"kind\": \"high_shelf\"",
             "\"detector\": \"rms\"",
+            "\"detector\": \"peak\"",
         ] {
             assert!(text.contains(expected), "{expected} missing from\n{text}");
         }
@@ -1508,6 +1522,27 @@ mod tests {
         value["document"]["effects"] = rich["document"]["effects"].clone();
         let bytes = serde_json::to_vec(&value).unwrap();
         assert!(decode(&bytes).unwrap().document.effects.is_empty());
+    }
+
+    #[test]
+    fn a_rich_state_written_as_version_1_reads_the_same_without_effects() {
+        let mut expected = state();
+        expected.document.effects.clear();
+        for preset in &mut expected.presets {
+            preset.document.effects.clear();
+        }
+        let bytes = edit(&state(), |v| {
+            v["version"] = 1.into();
+            v["document"].as_object_mut().unwrap().remove("effects");
+            for preset in v["presets"].as_array_mut().unwrap() {
+                preset["document"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("effects");
+            }
+        });
+        assert!(!String::from_utf8_lossy(&bytes).contains("effects"));
+        assert_eq!(decode(&bytes).unwrap(), expected);
     }
 
     #[test]
