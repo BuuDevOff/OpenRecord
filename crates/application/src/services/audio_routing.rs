@@ -242,6 +242,18 @@ impl AudioRoutingService {
         &self,
         build: impl FnOnce(&mut RoutingDocument) -> Option<RoutingCommand>,
     ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_in(None, build)
+    }
+
+    /// [`edit_with`](Self::edit_with) under `gesture`, a gesture on one
+    /// node: an edit that continues the gesture on top of the undo
+    /// history adds no step, so the step it began goes back to before
+    /// the gesture. `None` always adds a step and ends any gesture.
+    fn edit_in(
+        &self,
+        gesture: Option<(EditGesture, NodeRef)>,
+        build: impl FnOnce(&mut RoutingDocument) -> Option<RoutingCommand>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
         let mut inner = self.lock();
         let mut draft = inner.draft.clone();
         let Some(command) = build(&mut draft) else {
@@ -249,9 +261,12 @@ impl AudioRoutingService {
         };
         let inverse = command.apply(&mut draft)?;
         inner.draft = draft;
-        push_bounded(&mut inner.undo, inverse);
+        let continues = gesture.is_some() && inner.gesture == gesture && !inner.undo.is_empty();
+        if !continues {
+            push_bounded(&mut inner.undo, inverse);
+        }
         inner.redo.clear();
-        inner.gesture = None;
+        inner.gesture = gesture;
         self.commit(&mut inner)
     }
 
@@ -435,8 +450,19 @@ impl AudioRoutingService {
         node: NodeRef,
         change: impl FnOnce(&mut EffectChain) -> Result<(), EffectError>,
     ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects_in(node, None, change)
+    }
+
+    /// [`edit_effects`](Self::edit_effects) under `gesture`
+    /// ([`edit_in`](Self::edit_in)).
+    fn edit_effects_in(
+        &self,
+        node: NodeRef,
+        gesture: Option<EditGesture>,
+        change: impl FnOnce(&mut EffectChain) -> Result<(), EffectError>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
         let mut refused = None;
-        let outcome = self.edit_with(|draft| {
+        let outcome = self.edit_in(gesture.map(|g| (g, node)), |draft| {
             if !draft.contains(node) {
                 refused = Some(CommandError::UnknownNode(node).into());
                 return None;
@@ -512,7 +538,20 @@ impl AudioRoutingService {
         index: usize,
         mix: f32,
     ) -> Result<EditOutcome, AudioRoutingError> {
-        self.edit_effects(node, |chain| chain.set_mix(index, mix))
+        self.set_effect_mix_in(node, index, mix, None)
+    }
+
+    /// [`set_effect_mix`](Self::set_effect_mix) under `gesture`: the mix
+    /// changes of one drag or held key on one node make one undo step, as
+    /// for [`set_strip`](Self::set_strip).
+    pub fn set_effect_mix_in(
+        &self,
+        node: NodeRef,
+        index: usize,
+        mix: f32,
+        gesture: Option<EditGesture>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects_in(node, gesture, |chain| chain.set_mix(index, mix))
     }
 
     /// Replace the settings of effect `index` of the chain of `node` with
@@ -524,7 +563,21 @@ impl AudioRoutingService {
         index: usize,
         effect: Effect,
     ) -> Result<EditOutcome, AudioRoutingError> {
-        self.edit_effects(node, |chain| chain.set_effect(index, effect))
+        self.set_effect_in(node, index, effect, None)
+    }
+
+    /// [`set_effect`](Self::set_effect) under `gesture`: the parameter
+    /// changes of one drag or held key on one node make one undo step, as
+    /// for [`set_strip`](Self::set_strip). A refused value ends nothing:
+    /// the gesture's step stays as it was.
+    pub fn set_effect_in(
+        &self,
+        node: NodeRef,
+        index: usize,
+        effect: Effect,
+        gesture: Option<EditGesture>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        self.edit_effects_in(node, gesture, |chain| chain.set_effect(index, effect))
     }
 
     // -- presets ----------------------------------------------------------
@@ -1251,6 +1304,60 @@ pub(crate) mod tests {
         service.undo().unwrap();
         assert!((gain_of(service, master) - 1.0).abs() < f32::EPSILON);
         assert!(!service.can_undo());
+    }
+
+    #[test]
+    fn the_effect_edits_of_one_gesture_are_one_undo_step() {
+        let rig = rig();
+        let service = &rig.service;
+        let master = NodeRef::Bus(service.document().master().unwrap().id);
+        service
+            .add_effect(master, None, EffectSlot::new(compressor(2.0)))
+            .unwrap();
+        let drag = Some(EditGesture(3));
+        for ratio in [3.0, 4.0, 5.0] {
+            assert_eq!(
+                service
+                    .set_effect_in(master, 0, compressor(ratio), drag)
+                    .unwrap(),
+                EditOutcome::Applied
+            );
+        }
+        // A value out of range is refused and leaves the gesture going.
+        assert!(service
+            .set_effect_in(master, 0, compressor(500.0), drag)
+            .is_err());
+        service
+            .set_effect_in(master, 0, compressor(6.0), drag)
+            .unwrap();
+        assert_eq!(
+            master_chain(&rig.engine),
+            Some(EffectChain::of(&[compressor(6.0)]))
+        );
+        // A mix drag is a gesture of its own.
+        let mix = Some(EditGesture(4));
+        for share in [0.75, 0.5] {
+            service.set_effect_mix_in(master, 0, share, mix).unwrap();
+        }
+
+        // Two undos: the mix drag, then the ratio drag, back to the chain
+        // as it was added; the third removes the compressor.
+        service.undo().unwrap();
+        let mut ratio_six = EffectChain::of(&[compressor(6.0)]);
+        assert_eq!(master_chain(&rig.engine), Some(ratio_six.clone()));
+        service.undo().unwrap();
+        assert_eq!(
+            master_chain(&rig.engine),
+            Some(EffectChain::of(&[compressor(2.0)]))
+        );
+        service.undo().unwrap();
+        assert_eq!(service.document().effect_chain(master), None);
+        assert!(!service.can_undo());
+        for _ in 0..3 {
+            service.redo().unwrap();
+        }
+        ratio_six.slots[0].mix = 0.5;
+        assert_eq!(master_chain(&rig.engine), Some(ratio_six));
     }
 
     #[test]
