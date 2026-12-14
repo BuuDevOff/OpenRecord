@@ -66,7 +66,7 @@ pub enum AudioRoutingFileError {
     },
     /// The file was written by a newer version of Open Record.
     #[error(
-        "{} was written by a newer Open Record (format version {found}; this build reads version {supported})",
+        "{} was written by a newer Open Record (format version {found}; this build reads versions up to {supported})",
         path.display()
     )]
     NewerSchema {
@@ -74,7 +74,7 @@ pub enum AudioRoutingFileError {
         path: PathBuf,
         /// Format version found in the file.
         found: u64,
-        /// Format version this build reads.
+        /// Newest format version this build reads.
         supported: u64,
     },
     /// The file is not a valid routing file and could not be moved aside.
@@ -204,7 +204,7 @@ impl AudioRoutingRepository for JsonAudioRoutingRepository {
 }
 
 /// Exported presets as JSON files (`openrecord.audio-routing-preset`,
-/// version 1).
+/// version 2; version 1 is still read).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct JsonAudioPresetCodec;
 
@@ -220,7 +220,7 @@ impl AudioPresetCodec for JsonAudioPresetCodec {
                 DecodeError::Corrupt => "not an Open Record audio routing preset".to_owned(),
                 DecodeError::Newer(found) => format!(
                     "the preset was exported by a newer Open Record (format version {found}; \
-                     this build reads version {})",
+                     this build reads versions up to {})",
                     schema::VERSION
                 ),
             })
@@ -343,14 +343,14 @@ mod tests {
     fn a_newer_file_is_neither_read_nor_written() {
         let dir = TempDir::new("routing-newer");
         let path = dir.path().join(AUDIO_ROUTING_FILE);
-        let newer = b"{\"format\":\"openrecord.audio-routing\",\"version\":2,\"document\":{}}";
+        let newer = b"{\"format\":\"openrecord.audio-routing\",\"version\":3,\"document\":{}}";
         fs::write(&path, newer).unwrap();
         let error = JsonAudioRoutingRepository::open(&path).unwrap_err();
         assert!(matches!(
             error,
             AudioRoutingFileError::NewerSchema {
-                found: 2,
-                supported: 1,
+                found: 3,
+                supported: 2,
                 ..
             }
         ));

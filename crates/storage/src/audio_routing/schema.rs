@@ -1,11 +1,11 @@
-//! On-disk format of the audio routing, version 1 (ADR-0021).
+//! On-disk format of the audio routing, version 2 (ADR-0021, ADR-0071).
 //!
 //! The routing file holds the current document and the user's presets:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 1,
+//!   "version": 2,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
@@ -32,15 +32,27 @@
 //!       "destination_mixes": [ { "destination": 3, "follow": { "track": 1 } } ]
 //!     },
 //!     "editor": { "positions": [ { "node": { "input": 7 }, "x": 0.0, "y": 0.0 } ],
-//!                 "groups": [], "viewport": { "x": 0.0, "y": 0.0, "zoom": 1.0 } }
+//!                 "groups": [], "viewport": { "x": 0.0, "y": 0.0, "zoom": 1.0 } },
+//!     "effects": [ { "node": { "bus": 8 }, "chain": [ ... ] } ]
 //!   },
 //!   "presets": [ { "id": 1, "name": "Podcast", "document": { ... } } ]
 //! }
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 1, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 2, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
+//!
+//! # Versions
+//!
+//! - **1**: the routing without effects.
+//! - **2** adds `effects` to every document, the effect chains of its
+//!   nodes ([`effects`] shows their form). Both formats moved to 2
+//!   together, since a preset holds a document. A version 1 file or
+//!   preset is still read, as a routing without effects; writing always
+//!   produces version 2.
+//!
+//! The types named `...V1` are unchanged since version 1.
 //!
 //! Channel layouts are `"mono"`, `"stereo"`, `"5.1"` and `"7.1"`; colours
 //! are `"#rrggbb"`; gains are linear. Inputs keep the endpoint identifier
@@ -64,14 +76,22 @@ use openrecord_domain::audio_routing::{
 use openrecord_domain::ids::{AudioTrackId, DestinationId, SourceId};
 use serde::{Deserialize, Serialize};
 
+mod effects;
+
 /// Value of the `format` field of the routing file.
 pub(super) const FORMAT: &str = "openrecord.audio-routing";
 
 /// Value of the `format` field of an exported preset.
 pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 
-/// The version this build reads and writes, for both formats.
-pub(super) const VERSION: u64 = 1;
+/// The version this build writes, for both formats.
+pub(super) const VERSION: u64 = 2;
+
+/// The oldest version this build reads.
+const FIRST_VERSION: u64 = 1;
+
+/// The first version with effect chains.
+const EFFECTS_VERSION: u64 = 2;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +158,9 @@ struct DocumentV1 {
     connections: Vec<ConnectionV1>,
     routes: RoutesV1,
     editor: EditorV1,
+    /// Since version 2; absent from version 1.
+    #[serde(default)]
+    effects: Vec<effects::ChainEntryV2>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -357,31 +380,40 @@ struct EditorV1 {
     viewport: ViewportV1,
 }
 
-/// Read the version envelope of `bytes` in `format`.
-fn check_envelope(bytes: &[u8], format: &str) -> Result<(), DecodeError> {
+/// Read the version envelope of `bytes` in `format`: its version.
+fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
     let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
     if envelope.format != format {
         return Err(DecodeError::Corrupt);
     }
     match envelope.version {
-        VERSION => Ok(()),
+        version @ FIRST_VERSION..=VERSION => Ok(version),
         newer if newer > VERSION => Err(DecodeError::Newer(newer)),
         _ => Err(DecodeError::Corrupt),
     }
 }
 
+/// A document of a file in `version`: before version 2 there are no
+/// effects, whatever the file holds.
+fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
+    if version < EFFECTS_VERSION {
+        document.effects.clear();
+    }
+    document_from(document)
+}
+
 /// Parse a routing file. The document must validate and every preset
 /// must be well formed, or the file is corrupt.
 pub(super) fn decode(bytes: &[u8]) -> Result<AudioRoutingState, DecodeError> {
-    check_envelope(bytes, FORMAT)?;
+    let version = check_envelope(bytes, FORMAT)?;
     let file: FileV1 = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
-    let document = document_from(file.document).ok_or(DecodeError::Corrupt)?;
+    let document = document_of(file.document, version).ok_or(DecodeError::Corrupt)?;
     if validate(&document).is_err() || file.presets.len() > MAX_PRESETS {
         return Err(DecodeError::Corrupt);
     }
     let mut presets: Vec<RoutingPreset> = Vec::with_capacity(file.presets.len());
     for preset in file.presets {
-        let preset = preset_from(preset).ok_or(DecodeError::Corrupt)?;
+        let preset = preset_from(preset, version).ok_or(DecodeError::Corrupt)?;
         if preset.id.get() == 0
             || presets.iter().any(|p| p.id == preset.id)
             || !is_valid_name(&preset.name)
@@ -424,9 +456,9 @@ pub(super) fn encode(state: &AudioRoutingState) -> Result<Vec<u8>, EncodeError> 
 /// Parse an exported preset. Its document is not validated here: the
 /// caller decides what to do with an invalid one.
 pub(super) fn decode_preset(bytes: &[u8]) -> Result<RoutingPreset, DecodeError> {
-    check_envelope(bytes, PRESET_FORMAT)?;
+    let version = check_envelope(bytes, PRESET_FORMAT)?;
     let file: PresetFileV1 = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
-    preset_from(file.preset).ok_or(DecodeError::Corrupt)
+    preset_from(file.preset, version).ok_or(DecodeError::Corrupt)
 }
 
 /// Serialise one preset for export.
@@ -455,11 +487,11 @@ fn preset_to(preset: &RoutingPreset) -> Result<PresetV1, EncodeError> {
     })
 }
 
-fn preset_from(preset: PresetV1) -> Option<RoutingPreset> {
+fn preset_from(preset: PresetV1, version: u64) -> Option<RoutingPreset> {
     Some(RoutingPreset {
         id: PresetId::from_raw(preset.id),
         name: preset.name,
-        document: document_from(preset.document)?,
+        document: document_of(preset.document, version)?,
     })
 }
 
@@ -576,6 +608,7 @@ fn document_to(document: &RoutingDocument) -> Result<DocumentV1, EncodeError> {
                 zoom: document.editor.viewport.zoom,
             },
         },
+        effects: effects::effects_to(&document.effects),
     })
 }
 
@@ -834,6 +867,7 @@ fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
             zoom: file.editor.viewport.zoom,
         },
     };
+    document.effects = effects::effects_from(file.effects)?;
     Some(document)
 }
 
@@ -977,7 +1011,13 @@ fn routes_from(routes: RoutesV1) -> Option<Routes> {
 
 #[cfg(test)]
 mod tests {
-    use openrecord_domain::audio_routing::default_document;
+    use std::collections::BTreeMap;
+
+    use openrecord_domain::audio_routing::{
+        default_document, CompressorSettings, DelaySettings, DenoiseSettings, Detector, Effect,
+        EffectChain, EffectSlot, EqBand, EqSettings, FilterKind, GateMode, GateSettings,
+        LimiterSettings, ReverbSettings,
+    };
 
     use super::*;
 
@@ -1112,8 +1152,141 @@ mod tests {
             collapsed: true,
             color: Rgb::new(0x12, 0xab, 0xff),
         });
+        let balance = document.processors[1].id;
+        document.effects = every_effect(
+            NodeRef::Bus(master),
+            NodeRef::Input(mic),
+            NodeRef::Track(document.tracks[1].id),
+            NodeRef::Processor(balance),
+        );
         validate(&document).unwrap();
         document
+    }
+
+    /// Every effect, every filter kind, detector and gate mode, with no
+    /// value left at its default, on four nodes.
+    #[allow(clippy::too_many_lines)]
+    pub(crate) fn every_effect(
+        bus: NodeRef,
+        input: NodeRef,
+        track: NodeRef,
+        processor: NodeRef,
+    ) -> BTreeMap<NodeRef, EffectChain> {
+        let band = |kind, frequency_hz, q, gain_db| {
+            Some(EqBand {
+                kind,
+                frequency_hz,
+                q,
+                gain_db,
+            })
+        };
+        let mut eq = EqSettings::default();
+        eq.bands[0] = band(FilterKind::HighPass, 80.5, 0.707, 0.0);
+        eq.bands[1] = band(FilterKind::LowShelf, 120.0, 0.9, -3.25);
+        eq.bands[3] = band(FilterKind::Peaking, 3150.0, 1.4, 2.5);
+        eq.bands[5] = band(FilterKind::HighShelf, 9000.0, 0.6, 4.0);
+        eq.bands[6] = band(FilterKind::LowPass, 18_000.0, 0.5, 0.0);
+        let slot = |effect, bypass, mix| EffectSlot {
+            effect,
+            bypass,
+            mix,
+        };
+        let master = EffectChain {
+            slots: vec![
+                slot(Effect::Eq(eq), false, 1.0),
+                slot(
+                    Effect::Compressor(CompressorSettings {
+                        detector: Detector::Rms,
+                        threshold_db: -21.5,
+                        ratio: 3.3,
+                        knee_db: 4.5,
+                        attack_ms: 7.25,
+                        release_ms: 180.0,
+                        makeup_db: 2.75,
+                    }),
+                    true,
+                    0.8,
+                ),
+                slot(
+                    Effect::Limiter(LimiterSettings {
+                        lookahead_ms: 3.5,
+                        ceiling_db: -0.3,
+                        release_ms: 60.0,
+                    }),
+                    false,
+                    1.0,
+                ),
+            ],
+        };
+        let voice = EffectChain {
+            slots: vec![
+                slot(
+                    Effect::Gate(GateSettings {
+                        mode: GateMode::Expander { ratio: 2.5 },
+                        threshold_db: -52.0,
+                        hysteresis_db: 4.0,
+                        range_db: 35.0,
+                        attack_ms: 0.5,
+                        hold_ms: 75.0,
+                        release_ms: 140.0,
+                    }),
+                    false,
+                    0.9,
+                ),
+                slot(
+                    Effect::Denoise(DenoiseSettings {
+                        reduction_db: 14.5,
+                        sensitivity_db: 8.25,
+                    }),
+                    true,
+                    0.65,
+                ),
+            ],
+        };
+        let space = EffectChain {
+            slots: vec![
+                slot(
+                    Effect::Delay(DelaySettings {
+                        max_time_ms: 750.0,
+                        time_ms: 333.3,
+                        feedback: 0.45,
+                        mix: 0.2,
+                    }),
+                    false,
+                    0.5,
+                ),
+                slot(
+                    Effect::Reverb(ReverbSettings {
+                        room_size: 0.72,
+                        damping: 0.31,
+                        mix: 0.18,
+                    }),
+                    false,
+                    0.75,
+                ),
+            ],
+        };
+        let gate = EffectChain {
+            slots: vec![slot(
+                Effect::Gate(GateSettings {
+                    mode: GateMode::Gate,
+                    threshold_db: -60.0,
+                    hysteresis_db: 2.0,
+                    range_db: 120.0,
+                    attack_ms: 2.0,
+                    hold_ms: 10.0,
+                    release_ms: 50.0,
+                }),
+                true,
+                0.0,
+            )],
+        };
+        BTreeMap::from([
+            (bus, master),
+            (input, voice),
+            (track, space),
+            (processor, gate),
+        ])
     }
 
     fn state() -> AudioRoutingState {
@@ -1143,6 +1316,11 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
+            "\"version\": 2",
+            "\"type\": \"denoise\"",
+            "\"expander\": {",
+            "\"kind\": \"high_shelf\"",
+            "\"detector\": \"rms\"",
         ] {
             assert!(text.contains(expected), "{expected} missing from\n{text}");
         }
@@ -1256,8 +1434,178 @@ mod tests {
     fn newer_versions_are_reported_with_their_number() {
         let newer = edit(&state(), |v| v["version"] = 3.into());
         assert_eq!(decode(&newer), Err(DecodeError::Newer(3)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":2}}");
-        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(2)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":3}}");
+        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(3)));
+    }
+
+    /// A routing file in version 1, written by hand from the version 1
+    /// schema: one input into the Master bus into a recorded track, and
+    /// one preset.
+    const VERSION_1_FILE: &str = r##"{
+  "format": "openrecord.audio-routing",
+  "version": 1,
+  "document": {
+    "next_id": 4,
+    "inputs": [
+      { "id": 1, "name": "Desktop Audio", "kind": { "type": "default_loopback" },
+        "strip": { "gain": 0.5, "muted": false, "solo": false } }
+    ],
+    "tracks": [
+      { "id": 3, "name": "Track 1", "color": "#4f8cff", "layout": "stereo", "language": "und",
+        "metadata": [], "strip": { "gain": 1.0, "muted": false, "solo": false } }
+    ],
+    "buses": [
+      { "id": 2, "name": "Master", "kind": "master", "layout": "stereo", "color": "#8a8f98",
+        "strip": { "gain": 1.0, "muted": false, "solo": false } }
+    ],
+    "processors": [],
+    "connections": [],
+    "routes": {
+      "recording": [ { "track": 3, "codec": "aac_lc", "bitrate_kbps": 160 } ],
+      "default_playback": 3, "streaming": { "track": 3 }, "vod": null,
+      "monitoring": { "bus": null, "device": null },
+      "destination_mixes": []
+    },
+    "editor": { "positions": [], "groups": [], "viewport": { "x": 0.0, "y": 0.0, "zoom": 1.0 } }
+  },
+  "presets": [ { "id": 1, "name": "Saved", "document": {
+    "next_id": 4, "inputs": [], "processors": [], "connections": [],
+    "tracks": [
+      { "id": 3, "name": "Track 1", "color": "#4f8cff", "layout": "stereo", "language": "und",
+        "metadata": [], "strip": { "gain": 1.0, "muted": false, "solo": false } }
+    ],
+    "buses": [],
+    "routes": {
+      "recording": [ { "track": 3, "codec": "aac_lc", "bitrate_kbps": 160 } ],
+      "default_playback": 3, "streaming": null, "vod": null,
+      "monitoring": { "bus": null, "device": null }, "destination_mixes": []
+    },
+    "editor": { "positions": [], "groups": [], "viewport": { "x": 0.0, "y": 0.0, "zoom": 1.0 } }
+  } } ]
+}"##;
+
+    #[test]
+    fn version_1_files_read_as_routings_without_effects() {
+        let old = decode(VERSION_1_FILE.as_bytes()).unwrap();
+        assert!(old.document.effects.is_empty());
+        assert_eq!(old.document.inputs[0].name, "Desktop Audio");
+        assert!((old.document.inputs[0].strip.gain - 0.5).abs() < f32::EPSILON);
+        assert_eq!(old.presets.len(), 1);
+        assert!(old.presets[0].document.effects.is_empty());
+
+        // Written back, the file is version 2 and reads the same.
+        let bytes = encode(&old).unwrap();
+        let text = String::from_utf8(bytes.clone()).unwrap();
+        assert!(text.contains("\"version\": 2"), "{text}");
+        assert!(text.contains("\"effects\": []"), "{text}");
+        assert_eq!(decode(&bytes).unwrap(), old);
+
+        // An `effects` field in a version 1 file cannot come from a
+        // version 1 build: it is ignored, as any unknown field.
+        let mut value: serde_json::Value = serde_json::from_str(VERSION_1_FILE).unwrap();
+        let rich = encode(&state()).unwrap();
+        let rich: serde_json::Value = serde_json::from_slice(&rich).unwrap();
+        value["document"]["effects"] = rich["document"]["effects"].clone();
+        let bytes = serde_json::to_vec(&value).unwrap();
+        assert!(decode(&bytes).unwrap().document.effects.is_empty());
+    }
+
+    #[test]
+    fn version_1_presets_read_without_effects() {
+        let file: serde_json::Value = serde_json::from_str(VERSION_1_FILE).unwrap();
+        let preset = serde_json::json!({
+            "format": PRESET_FORMAT,
+            "version": 1,
+            "preset": file["presets"][0].clone(),
+        });
+        let preset = decode_preset(&serde_json::to_vec(&preset).unwrap()).unwrap();
+        assert_eq!(preset.name, "Saved");
+        assert!(preset.document.effects.is_empty());
+        let bytes = encode_preset(&preset).unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 2"));
+        assert_eq!(decode_preset(&bytes).unwrap(), preset);
+    }
+
+    #[test]
+    fn effect_parameters_round_trip_bit_for_bit() {
+        let state = state();
+        let back = decode(&encode(&state).unwrap()).unwrap();
+        assert_eq!(back.document.effects.len(), 4);
+        for (node, chain) in &state.document.effects {
+            let read = back.document.effect_chain(*node).unwrap();
+            assert_eq!(read.slots.len(), chain.slots.len());
+            for (a, b) in chain.slots.iter().zip(&read.slots) {
+                // PartialEq on f32 would also accept -0.0 for 0.0.
+                assert_eq!(format!("{a:?}"), format!("{b:?}"));
+                assert_eq!(a.mix.to_bits(), b.mix.to_bits());
+            }
+        }
+        // Presets carry their effects too.
+        let preset = &state.presets[0];
+        let bytes = encode_preset(preset).unwrap();
+        assert_eq!(decode_preset(&bytes).unwrap().document.effects.len(), 4);
+    }
+
+    #[test]
+    fn effects_out_of_range_or_malformed_are_corrupt() {
+        // The Master bus's chain: EQ, compressor, limiter.
+        fn master(v: &mut serde_json::Value) -> &mut serde_json::Value {
+            let effects = v["document"]["effects"].as_array_mut().unwrap();
+            effects
+                .iter_mut()
+                .find(|e| e["node"].get("bus").is_some())
+                .unwrap()
+        }
+        let state = state();
+        let cases: Vec<(&str, Vec<u8>)> = vec![
+            (
+                "ratio out of range",
+                edit(&state, |v| {
+                    master(v)["chain"][1]["effect"]["ratio"] = 150.into();
+                }),
+            ),
+            (
+                "mix out of range",
+                edit(&state, |v| {
+                    master(v)["chain"][0]["mix"] = 2.into();
+                }),
+            ),
+            (
+                "EQ frequency out of range",
+                edit(&state, |v| {
+                    master(v)["chain"][0]["effect"]["bands"][0]["frequency_hz"] = 5.into();
+                }),
+            ),
+            (
+                "nine EQ bands",
+                edit(&state, |v| {
+                    master(v)["chain"][0]["effect"]["bands"] =
+                        serde_json::Value::Array(vec![serde_json::Value::Null; 9]);
+                }),
+            ),
+            (
+                "unknown effect",
+                edit(&state, |v| {
+                    master(v)["chain"][0]["effect"] = serde_json::json!({"type": "chorus"});
+                }),
+            ),
+            (
+                "chain on a missing node",
+                edit(&state, |v| {
+                    master(v)["node"] = serde_json::json!({"bus": 9999});
+                }),
+            ),
+            (
+                "two chains on one node",
+                edit(&state, |v| {
+                    let first = v["document"]["effects"][0].clone();
+                    v["document"]["effects"].as_array_mut().unwrap().push(first);
+                }),
+            ),
+        ];
+        for (label, bytes) in cases {
+            assert_eq!(decode(&bytes), Err(DecodeError::Corrupt), "{label}");
+        }
     }
 
     #[test]
