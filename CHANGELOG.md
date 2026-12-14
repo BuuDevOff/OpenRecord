@@ -13,6 +13,49 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Production workspace layout (ADR-0041, proposed): splitters beside the
+  rails and above the mixer, by pointer or keyboard; buttons that show or
+  hide each rail and fold the mixer; the mixer docked under the preview
+  or at the foot of the right rail; a Layout menu that resets the layout,
+  saves up to 8 layouts and shows a saved one; preview only with
+  Ctrl+Shift+F (Cmd+Shift+F on macOS), Esc to come back. The layout is
+  kept in `workspace.json` (format version 2; version 1 still reads).
+  Settings > Appearance > Display offers Default, Focus on the preview
+  and Large mixer, and Motion, Full or Reduced. Checked with headless
+  GPUI tests on Windows 11, not yet looked at on screen.
+- Glass controls v2: design tokens (type scale, control heights, icon
+  sizes, elevation, glow, springs), violet and graphite buttons, switch,
+  slider and segmented control with specular edges, 28 shared icons, one
+  focus ring, tooltips (500 ms, at once on keyboard focus, Escape hides
+  them), a keyboard-operable tab bar and segmented control. Transport
+  bar v2: icons, a recording timer, Ctrl+Shift+R (Cmd+Shift+R on macOS)
+  to start or stop a recording, and a tooltip on each disabled output
+  that says why. Settings > Hotkeys lists the shortcuts.
+- Pointer light, off by default (Settings > Appearance): the Production
+  tab's glass panels catch a light from the pointer, never the preview;
+  off with opaque surfaces or reduced motion.
+- Headless UI tests (ADR-0040, proposed): GPUI test windows, render
+  counters behind the `render-probe` feature and a counting allocator,
+  with baseline figures in `docs/benchmarks.md`.
+- Encode hot path (ADR-0050 and ADR-0051, proposed): the encoder's
+  latency mode drives canvas pacing; the NVENC readout allocates nothing
+  per frame once warm and converts to length-prefixed NAL units while it
+  copies; the fMP4 writer stores those as they are and each RTMP
+  destination copies them once; file syncs and journal records run on
+  their own thread. Feed-to-packet latency and frames over budget are
+  reported by the encode loop.
+- Adaptive quantization in the NVENC mapping (ADR-0052, proposed):
+  spatial AQ under every rate control but a fixed QP, temporal AQ where
+  the GPU offers it. H.264 P6 and P7 with high-quality tuning, which gave
+  no packet, now work: the mapping turns the presets' lookahead off.
+- H.264 and HEVC next to AAC tracks in fragmented MP4 (ADR-0053,
+  proposed), with B-frame delay carried into the audio edit lists.
+- Design ADRs for what comes next (ADR-0060 to ADR-0065, proposed):
+  graphics backend per platform, media pipeline, hardware encoder
+  backends, storage layout, plugins and platform ports. The disk space,
+  notification, keep-awake, global hotkey, permission and plugin ports
+  have in-memory stand-ins and use cases, no adapter yet.
+
 - Release workflow (ADR-0035, proposed): when the workspace version
   changes to a new version with its section in this file, CI builds the
   program for Windows x64, Linux x64 and macOS on Apple silicon, packs
