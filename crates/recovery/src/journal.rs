@@ -417,6 +417,13 @@ impl SyncWrite for RecordingFile {
     fn sync_handle(&self) -> io::Result<Option<Box<dyn DataSync>>> {
         Ok(Some(Box::new(self.sync.try_clone()?)))
     }
+    fn can_rewrite(&self) -> bool {
+        true
+    }
+
+    fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> io::Result<()> {
+        SyncWrite::rewrite_behind(&mut self.file, distance, bytes)
+    }
 }
 
 /// Make the name of `path` durable: on Unix, sync its parent directory.
@@ -683,8 +690,13 @@ mod tests {
         synced.unwrap();
         file.write_all(b" second").unwrap();
         SyncWrite::sync_data(&mut file).unwrap();
+        // A header written last (ADR-0070) lands in place, and writing
+        // goes on at the end.
+        assert!(file.can_rewrite());
+        file.rewrite_behind(12, b"F").unwrap();
+        file.write_all(b"!").unwrap();
         drop(file);
-        assert_eq!(std::fs::read(&media).unwrap(), b"first second");
+        assert_eq!(std::fs::read(&media).unwrap(), b"First second!");
         let error = create_recording_file(&media).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         std::fs::remove_dir_all(&dir).unwrap();
