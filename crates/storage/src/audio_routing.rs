@@ -360,6 +360,50 @@ mod tests {
     }
 
     #[test]
+    fn effect_edits_through_the_service_reach_the_file() {
+        use openrecord_domain::audio_routing::{
+            Effect, EffectKind, EffectSlot, NodeRef, ReverbSettings,
+        };
+
+        let dir = TempDir::new("routing-effects");
+        let path = dir.path().join(AUDIO_ROUTING_FILE);
+        let service =
+            AudioRoutingService::open(Arc::new(open(&path)), Arc::new(JsonAudioPresetCodec))
+                .unwrap();
+        let master = NodeRef::Bus(service.document().master().unwrap().id);
+        let reverb = Effect::Reverb(ReverbSettings {
+            room_size: 0.8,
+            damping: 0.2,
+            mix: 0.4,
+        });
+        service
+            .add_effect(master, None, EffectSlot::new(reverb))
+            .unwrap();
+        service
+            .add_effect(
+                master,
+                Some(0),
+                EffectSlot::new(Effect::default_of(EffectKind::Denoise)),
+            )
+            .unwrap();
+        service.set_effect_bypass(master, 1, true).unwrap();
+        // Refused: nothing reaches the file.
+        assert!(service.set_effect_mix(master, 0, 7.0).is_err());
+        let expected = service.document();
+        drop(service);
+
+        let bytes = fs::read_to_string(&path).unwrap();
+        assert!(bytes.contains("\"version\": 2"));
+        assert!(bytes.contains("\"type\": \"reverb\""));
+        let state = open(&path).load().unwrap();
+        assert_eq!(state.document, expected);
+        let chain = state.document.effect_chain(master).unwrap();
+        assert_eq!(chain.slots.len(), 2);
+        assert!(chain.slots[1].bypass);
+        assert_eq!(chain.slots[1].effect, reverb);
+    }
+
+    #[test]
     fn a_path_opens_once_per_process() {
         let dir = TempDir::new("routing-claim");
         let path = dir.path().join(AUDIO_ROUTING_FILE);
