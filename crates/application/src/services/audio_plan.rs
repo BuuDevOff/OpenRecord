@@ -328,6 +328,44 @@ mod tests {
         );
     }
 
+    /// The service stores a document before it sends its plan, so a
+    /// chain the document accepts must never make the plan invalid: every
+    /// node of the document, reserved inputs, unconnected buses and
+    /// processors included, is a node of the plan's graph.
+    #[test]
+    fn a_chain_on_any_node_gives_a_valid_plan() {
+        use openrecord_domain::audio_routing::{Effect, EffectChain, EffectKind};
+
+        let mut document = default_document();
+        for add in [
+            document.add_input_command(
+                "Game",
+                InputKind::Application {
+                    executable: "game.exe".into(),
+                },
+            ),
+            document.add_bus_command("Aux", BusKind::Aux, ChannelLayout::Mono),
+            document.add_processor_command(
+                "Gain",
+                ChannelLayout::Stereo,
+                ProcessorKind::Gain { gain: 0.5 },
+            ),
+        ] {
+            add.apply(&mut document).unwrap();
+        }
+        let chain = EffectChain::of(&[Effect::default_of(EffectKind::Compressor)]);
+        let nodes: Vec<NodeRef> = document.nodes().collect();
+        assert_eq!(nodes.len(), 11);
+        for node in &nodes {
+            document.effects.insert(*node, chain.clone());
+        }
+        let plan = plan_of(&document);
+        let effects = plan.effects.unwrap();
+        assert_eq!(effects.len(), nodes.len());
+        let graph = plan.graph.unwrap();
+        assert!(effects.iter().all(|c| graph.node(c.key).is_some()));
+    }
+
     #[test]
     fn reserved_inputs_have_a_node_but_no_source() {
         let mut document = default_document();
