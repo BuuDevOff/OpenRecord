@@ -10,7 +10,7 @@
 //! prompt is a calm sentence in the dialog, not an error.
 
 use gpui::{
-    anchored, deferred, div, point, prelude::*, Anchor, BoxShadow, Context, Div, Entity,
+    anchored, deferred, div, point, prelude::*, Anchor, App, BoxShadow, Context, Div, Entity,
     FocusHandle, Focusable, FontWeight, MouseButton, Role, SharedString, Subscription, Window,
 };
 use openrecord_application::ports::virtual_camera::{
@@ -103,6 +103,12 @@ impl CameraSetup {
     pub(super) fn take_pending_focus(&mut self) -> Option<FocusHandle> {
         self.pending_focus.take()
     }
+
+    /// Whether the name field holds the focus.
+    #[cfg(test)]
+    pub(super) fn field_is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.input.read(cx).focus_handle(cx).is_focused(window)
+    }
 }
 
 impl ProductionView {
@@ -178,9 +184,20 @@ impl ProductionView {
         {
             return;
         }
-        if self.camera_setup.take().is_some() {
+        if self.drop_camera_setup(cx) {
             self.request_redraw(cx);
         }
+    }
+
+    /// Drop the dialog, keeping its field's focus handle until the next
+    /// draw, where [`ProductionView::claim_focus`] gives the focus back to
+    /// the view if the field held it.
+    fn drop_camera_setup(&mut self, cx: &App) -> bool {
+        let Some(setup) = self.camera_setup.take() else {
+            return false;
+        };
+        self.closed_setup_field = Some(setup.input.read(cx).focus_handle(cx));
+        true
     }
 
     fn clear_camera_name_error(&mut self, cx: &mut Context<'_, Self>) {
@@ -246,7 +263,7 @@ impl ProductionView {
         match result {
             Ok(()) => {
                 self.camera.finish(status, None);
-                self.camera_setup = None;
+                self.drop_camera_setup(cx);
             }
             // Installed, but the camera did not start: the dialog's job is
             // done, and the status line says what went wrong, as for a
@@ -254,7 +271,7 @@ impl ProductionView {
             Err(CameraServiceError::Camera(error)) => {
                 let error = format!("Could not start the virtual camera: {error}");
                 self.camera.finish(status, Some(error.into()));
-                self.camera_setup = None;
+                self.drop_camera_setup(cx);
             }
             Err(error) => {
                 self.camera.finish(status, None);

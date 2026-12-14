@@ -151,6 +151,9 @@ pub struct ProductionView {
     camera_setup: Option<CameraSetup>,
     /// The dialog is reading what it opens with.
     camera_setup_opening: bool,
+    /// The field of the dialog that just closed, until the next draw: if
+    /// it still holds the focus, the view takes it back.
+    closed_setup_field: Option<FocusHandle>,
     /// The Record control's recorder (ADR-0027).
     record: RecordState,
     /// The transport control under the pointer.
@@ -226,6 +229,7 @@ impl ProductionView {
             camera: CameraState::default(),
             camera_setup: None,
             camera_setup_opening: false,
+            closed_setup_field: None,
             record: RecordState::default(),
             hint: None,
             transport: TransportFocus::new(cx),
@@ -323,8 +327,10 @@ impl ProductionView {
     /// Keyboard shortcuts follow the focus path, so the view takes focus
     /// whenever it is shown without holding it (on first show, and back
     /// from a tab where a control took it). A dialog that just opened
-    /// gets it first, for its field. An open layout menu takes the focus
-    /// before it is first drawn, so it is left alone.
+    /// gets it first, for its field, and gives it back as it closes: the
+    /// field is no longer drawn, but it would keep the focus away from
+    /// the view's shortcuts. An open layout menu takes the focus before
+    /// it is first drawn, so it is left alone.
     fn claim_focus(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         if let Some(focus) = self
             .camera_setup
@@ -333,6 +339,13 @@ impl ProductionView {
         {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
             return;
+        }
+        if let Some(field) = self.closed_setup_field.take() {
+            if field.is_focused(window) {
+                let focus = self.focus.clone();
+                window.defer(cx, move |window, cx| window.focus(&focus, cx));
+                return;
+            }
         }
         if self.workspace.menu.is_none()
             && !self.focus.contains_focused(window, cx)
