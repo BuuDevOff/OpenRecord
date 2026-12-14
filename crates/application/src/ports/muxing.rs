@@ -14,6 +14,13 @@ use thiserror::Error;
 
 use crate::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
 
+mod compatibility;
+
+pub use compatibility::{
+    audio_fit, check_codecs, check_combination, check_tracks, fit, video_fit, Codec, Fit,
+    Incompatibility,
+};
+
 /// Container formats supported by muxing adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Container {
@@ -133,6 +140,14 @@ pub enum MuxError {
     /// The sink failed.
     #[error("i/o error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// A codec the container does not take is an unsupported layout; the
+/// message is the whole [`Incompatibility`] sentence.
+impl From<Incompatibility> for MuxError {
+    fn from(incompatibility: Incompatibility) -> Self {
+        Self::Unsupported(incompatibility.to_string())
+    }
 }
 
 /// A byte sink whose written data can be pushed to stable storage.
