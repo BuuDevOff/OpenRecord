@@ -457,6 +457,61 @@ fn noise_suppression_removes_noise_between_bursts_and_keeps_the_bursts() {
 }
 
 #[test]
+fn noise_suppression_learns_noise_that_follows_silence() {
+    // A source that starts silent (no device stream yet, a muted input,
+    // a gate before the suppressor) must not teach the noise floor zero.
+    let r = RATE as usize;
+    let hiss = noise(0.01, 8 * r, 11);
+    for (label, silence) in [("one block", 480), ("2 s", 2 * r)] {
+        let mut denoise = Denoise::new(DenoiseParams {
+            reduction_db: 20.0,
+            sensitivity_db: 6.0,
+        });
+        denoise.prepare(spec(RATE, 1));
+        let latency = denoise.latency();
+        let mut signal = vec![0.0_f32; silence];
+        signal.extend_from_slice(&hiss);
+        run(&mut denoise, &mut signal, 1, 480);
+        // Output `silence + n + latency` is input noise sample `n`.
+        let settled =
+            db(rms(&signal[silence + 4 * r + latency..]) / rms(&hiss[4 * r..8 * r - latency]));
+        println!(
+            "denoise reduction 20 dB, noise after {label} of silence: from 4 s after the noise \
+             starts {settled:.1} dB"
+        );
+        assert!(settled < -18.0, "{label}: {settled}");
+        assert!(denoise.state_is_normal());
+    }
+}
+
+#[test]
+fn noise_suppression_keeps_its_noise_floor_through_a_mute() {
+    // Noise, half a second of digital silence, the same noise again.
+    let r = RATE as usize;
+    let hiss = noise(0.01, 8 * r, 13);
+    let mut signal = hiss.clone();
+    signal[4 * r..4 * r + r / 2].fill(0.0);
+    let input = signal.clone();
+    let mut denoise = Denoise::new(DenoiseParams {
+        reduction_db: 20.0,
+        sensitivity_db: 6.0,
+    });
+    denoise.prepare(spec(RATE, 1));
+    let latency = denoise.latency();
+    run(&mut denoise, &mut signal, 1, 480);
+    let before = db(rms(&signal[3 * r + latency..4 * r]) / rms(&input[3 * r..4 * r - latency]));
+    // From 1 s after the noise comes back.
+    let back = 4 * r + r / 2 + r;
+    let after = db(rms(&signal[back + latency..]) / rms(&input[back..8 * r - latency]));
+    println!(
+        "denoise reduction 20 dB, 0.5 s mute in steady noise: {before:.1} dB before it, {after:.1} \
+         dB from 1 s after it"
+    );
+    assert!(before < -18.0, "{before}");
+    assert!(after < -18.0, "{after}");
+}
+
+#[test]
 fn noise_suppression_latency_equals_the_measured_delay() {
     for rate in [44_100, 48_000, 96_000] {
         let mut denoise = Denoise::new(DenoiseParams {
