@@ -42,7 +42,9 @@
 //!   range, attack, hold and release;
 //! - [`delay::Delay`]: feedback delay with a time in milliseconds;
 //! - [`reverb::Reverb`]: Freeverb-style reverb with room size, damping
-//!   and mix.
+//!   and mix;
+//! - [`denoise::Denoise`]: spectral noise suppression over a tracked
+//!   noise floor.
 
 // Signal values move between `f32` samples and `f64` internal state, and
 // sample counts between `usize` and `f64`: the casts are intended.
@@ -55,7 +57,9 @@
 pub mod biquad;
 pub mod compressor;
 pub mod delay;
+pub mod denoise;
 pub mod eq;
+pub mod fft;
 pub mod gate;
 pub mod limiter;
 pub mod reverb;
