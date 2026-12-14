@@ -781,6 +781,69 @@ fn tracks_that_fail_to_start_leave_a_recording_of_the_picture() {
 }
 
 #[test]
+fn a_recording_still_running_at_exit_ends_with_its_tracks_before_the_engine_stops() {
+    if !mf_available() {
+        return;
+    }
+    let scratch = Scratch::new("exit");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = devices();
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let audio = Arc::new(
+        AppAudio::start(
+            engine_parts(&backend, &clock),
+            Some(saved_routing(&scratch.0)),
+            AudioEncoders::platform(),
+        )
+        .with_hold_blocks(30_000),
+    );
+    let (reports_tx, reports) = mpsc::channel::<AudioRecordingReport>();
+    let recorder = recorder(
+        AvLauncher::new(PatternVideo, Some(Arc::clone(&audio)), Arc::clone(&clock))
+            .with_audio_reports(reports_tx),
+        &scratch.0,
+    );
+    wait_for_streams(&backend, 2);
+    let path = recorder.start().expect("the recording starts");
+    std::thread::sleep(Duration::from_secs(1));
+
+    // The window closed with the recording running: `main` stops it,
+    // then the engine.
+    assert_eq!(
+        crate::stop_media_on_exit(&recorder, &audio, Duration::from_secs(10)),
+        (true, true)
+    );
+    assert!(backend.running_streams().is_empty());
+    drop(feeder);
+
+    // The recording ended while the engine still ran: every track
+    // reached the picture's last frame, to the sample.
+    let report = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(report.gate.exit, AudioGateExit::Ended);
+    let span = report.gate.end.unwrap() - report.gate.origin.unwrap();
+    assert_eq!(report.tracks.len(), 6);
+    for (index, track) in report.tracks.iter().enumerate() {
+        assert!(track.gate.reached_end, "track {}", index + 1);
+        assert_eq!(i64::try_from(track.gate.samples_forwarded).unwrap(), span);
+    }
+    let movie = fmp4::read(&std::fs::read(&path).unwrap()).expect("a readable file");
+    assert_eq!(movie.tracks.len(), 7, "the picture and six tracks");
+    let video = &movie.tracks[0];
+    let video_span: u64 = video.samples.iter().map(|s| u64::from(s.duration)).sum();
+    assert_eq!(
+        u64::try_from(span).unwrap() * u64::from(video.timescale),
+        video_span * u64::from(RATE),
+        "the audio spans the video exactly"
+    );
+    let journal = read_journal(&std::fs::read(journal_path_for(&path)).unwrap()).unwrap();
+    assert!(journal.finalized.expect("a final journal record").durable);
+    println!(
+        "stopped at exit: {} frames, {span} samples per track",
+        video.samples.len()
+    );
+}
+
+#[test]
 fn an_engine_still_starting_delays_a_free_name_only_and_is_named() {
     let scratch = Scratch::new("starting");
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
