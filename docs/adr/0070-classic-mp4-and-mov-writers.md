@@ -44,8 +44,10 @@ overwrites bytes that start `distance` bytes before the end of what was
 written and leaves the sink at the end. Counting from the end keeps it
 independent of where the sink started. `File`, `Vec<u8>` and the
 recovery crate's `RecordingFile` implement it (a seek and a write, then a
-seek back to the end); `&mut T` and `Box<T>` forward both methods. No
-persisted format changes.
+seek back to the end); `&mut T` and `Box<T>` forward both methods. A file
+opened for appending writes at its end whatever its position; the
+platform does not say so up front, so the rewrite checks where its write
+ended and fails rather than append. No persisted format changes.
 
 ### `ClassicMp4Writer`
 
@@ -88,7 +90,10 @@ Matroska and WebM are still refused.
   starts later than the first picture, an empty edit (media time -1)
   until it starts. Edits carry real durations in the movie timescale
   (1000 per second, as FFmpeg's muxers use), because the length is known
-  when the `moov` is written; `mvhd`, `tkhd` and `mdhd` carry real
+  when the `moov` is written. An entry that rounds to 0 ms is left out,
+  as a duration of 0 has no agreed meaning in a file without fragments,
+  and a list left with one edit that presents the media from its first
+  sample is not written; `mvhd`, `tkhd` and `mdhd` carry real
   durations too, in 64-bit fields when they do not fit in 32.
 - **Track boxes** are the fragmented writers': the same visual and `mp4a`
   sample entries, the same `tkhd` flags and alternate group for audio,
@@ -181,17 +186,21 @@ owner (see Consequences).
 Windows 11 Pro 10.0.26300, NVIDIA GeForce RTX 3090 Ti. Outputs are in the
 work notes of this change; the main results:
 
-- `cargo test -p openrecord-muxing`: 72 tests, among them the classic
+- `cargo test -p openrecord-muxing`: 76 tests, among them the classic
   writer against a small in-crate sample-table reader: AV1 with two
   audio tracks (one `mdat` whose size equals the sum of the samples,
   three chunks per track interleaved video then audio, priming edit
   (2987 ms, 1024), tkhd flags 0x7 and 0x6), H.264 with two B-frames
   (offsets 2 4 1 1 4 1 1, one sync sample, video edit (233 ms, 2), audio
   edit at priming plus 3200), audio starting 500 ms late (empty edit
-  500 ms, then 213 ms), dropped early audio, the QuickTime boxes, the
-  refused layouts and sinks, `stco`/`co64` and 64-bit edit fields.
+  500 ms, then 213 ms), dropped early audio, primed audio whose start was
+  dropped (media edit inside the priming), late primed audio, an audio
+  track without samples, edits that round to 0 ms left out, the QuickTime
+  boxes, the refused layouts and sinks, `stco`/`co64` and 64-bit edit
+  fields.
 - `cargo test -p openrecord-application` and `-p openrecord-recovery`:
-  rewrites of memory buffers, boxed sinks, files and recording files.
+  rewrites of memory buffers, boxed sinks, files and recording files,
+  and a file opened for appending that refuses the rewrite.
 - `tests/tests/classic_mp4.rs`: rav1e AV1 (60 frames, 160×90) next to an
   audio track as fragmented MP4, MP4 and MOV; the classic files hold the
   same samples (decoding time, duration, offset, sync flag, bytes) and the

@@ -42,8 +42,9 @@ pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 ///   QuickTime with the `moov` at the end (ADR-0070), for one video track
 ///   and up to 32 AAC tracks. **Not crash-safe**: a file whose writing
 ///   stops before [`ContainerWriter::finish`] has no `moov`, and no
-///   player can read it. The sink must be an empty file, or another sink
-///   that can rewrite ([`SyncWrite::can_rewrite`]).
+///   player can read it. The sink must be an empty file not opened for
+///   appending, or another sink that can rewrite
+///   ([`SyncWrite::can_rewrite`]).
 ///
 /// [`SyncWrite::can_rewrite`]: openrecord_application::ports::muxing::SyncWrite::can_rewrite
 #[derive(Debug, Clone, Copy)]
