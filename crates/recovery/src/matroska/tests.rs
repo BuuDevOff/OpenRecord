@@ -599,3 +599,53 @@ fn classic_files_without_their_movie_are_told_apart() {
         WalkOutcome::Header(HeaderFailure::NotFragmented)
     );
 }
+
+#[test]
+fn a_block_time_past_any_number_is_damage_not_an_overflow() {
+    assert_eq!(block_time(2, -1, 1_000_000), Some(1_000_000));
+    assert_eq!(block_time(0, -5, 1_000), Some(-5_000));
+    assert!(block_time(u64::MAX, 0, 1 << 62).is_some());
+    assert_eq!(block_time(u64::MAX, i16::MAX, u64::MAX), None);
+}
+
+#[test]
+fn what_a_walk_collects_stops_at_its_limit() {
+    assert_eq!(collect_limit(&WalkLimits::default()), 1 << 20);
+    // A pipe's clusters keep their unknown sizes: both kinds are collected.
+    let written = record(MatroskaFlavor::Matroska, false);
+    let file = written.unfinished.as_slice();
+    let whole = walked(file, &[]);
+    let layout = whole.matroska().unwrap();
+    let collected = (layout.cues.len() + layout.open_clusters.len()) as u64;
+    assert!(collected >= 2, "{collected}");
+    // A limit one short of what the file needs.
+    let limits = WalkLimits {
+        index: 16 * (collected - 1),
+        ..WalkLimits::default()
+    };
+    let walk_at = |collect| {
+        let options = WalkOptions {
+            collect,
+            ..WalkOptions::keep(Keep::At(&[]))
+        };
+        match walk_with(&mut Cursor::new(file), file.len() as u64, &limits, options).unwrap() {
+            WalkOutcome::Walked(walk) => walk,
+            WalkOutcome::Header(failure) => panic!("header: {failure:?}"),
+        }
+    };
+    let limited = walk_at(true);
+    assert!(
+        matches!(
+            limited.stop,
+            Stop::Damaged {
+                defect: Defect::TooLarge,
+                ..
+            }
+        ),
+        "{:?}",
+        limited.stop
+    );
+    assert!(limited.recovered().fragments < whole.recovered().fragments);
+    // Collecting nothing, the same limit reads the file to its end.
+    assert_eq!(walk_at(false).recovered(), whole.recovered());
+}

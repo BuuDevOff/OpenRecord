@@ -523,6 +523,14 @@ fn codec_label(codec_id: &[u8]) -> [u8; 4] {
     }
 }
 
+/// The time of a block, in nanoseconds: its cluster's `timestamp` plus its
+/// own `offset`, in ticks of `scale` nanoseconds. Both the scale and the
+/// cluster's time are 8-byte values from the file, so their product can
+/// pass even an `i128`: `None` then.
+fn block_time(timestamp: u64, offset: i16, scale: u64) -> Option<i128> {
+    (i128::from(timestamp) + i128::from(offset)).checked_mul(i128::from(scale))
+}
+
 /// Most cue points and unknown cluster sizes a walk collects: as many as
 /// the largest index holds at 16 bytes each, about a million, one a second
 /// for over 11 days. Each takes up to 24 bytes in memory.
@@ -762,10 +770,7 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
             return Ok(Err(Defect::UnknownTrack));
         };
         let offset = i16::from_be_bytes([high, low]);
-        let scale = i128::from(self.layout.timestamp_scale);
-        // Both the scale and the cluster's time are 8-byte values from
-        // the file: their product can pass even an i128.
-        let Some(time) = (i128::from(timestamp) + i128::from(offset)).checked_mul(scale) else {
+        let Some(time) = block_time(timestamp, offset, self.layout.timestamp_scale) else {
             return Ok(Err(Defect::MalformedHeader));
         };
         let timing = self.timings[track];
@@ -809,6 +814,13 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
         let Some(timestamp) = pending.timestamp else {
             return Ok(ClusterEnd::Stop(self.damaged(Defect::MalformedHeader)));
         };
+        // What is collected grows with the clusters: past the limit, the
+        // file is not one a recording writes, and this cluster is not kept.
+        if self.collect
+            && self.layout.cues.len() + self.layout.open_clusters.len() >= self.collect_limit
+        {
+            return Ok(ClusterEnd::Stop(self.damaged(Defect::TooLarge)));
+        }
         self.fragments += 1;
         self.totals = pending.totals;
         self.previous = pending.previous;
@@ -818,11 +830,6 @@ impl<R: Read + Seek> Clusters<'_, '_, '_, R> {
             self.boundaries.push(boundary);
         }
         if self.collect {
-            // What is collected grows with the clusters: past the limit,
-            // the file is not one a recording writes.
-            if self.layout.cues.len() + self.layout.open_clusters.len() >= self.collect_limit {
-                return Ok(ClusterEnd::Stop(self.damaged(Defect::TooLarge)));
-            }
             if pending.first == Some((self.layout.lead_track, true)) {
                 self.layout.cues.push(CuePoint {
                     time: timestamp,

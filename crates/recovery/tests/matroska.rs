@@ -372,3 +372,36 @@ fn classic_files_cut_before_their_index_are_not_recoverable_with_the_reason() {
         println!("{name}: {}", UnrecoverableReason::MovieMissing);
     }
 }
+
+#[test]
+fn a_validated_copy_lets_the_original_go() {
+    let recovery = recovery();
+    let recording = record("clip.mkv", true);
+    let dir = fresh_dir("mkv_discard");
+    let cut = usize::try_from(recording.checkpoints[2].bytes_written).unwrap() + 40;
+    fs::write(dir.join("clip.mkv"), &recording.media[..cut]).unwrap();
+    fs::write(
+        dir.join("clip.mkv.orjournal"),
+        recording.journal_at(cut as u64),
+    )
+    .unwrap();
+    let found = session(&scan(&recovery, &dir), "clip.mkv");
+    let (_canceller, cancel) = cancellation_pair();
+    let output = recovery
+        .repair(&found, RepairExtent::AllComplete, &cancel)
+        .unwrap();
+    let validation = recovery.validate(&found, &output.output, &cancel).unwrap();
+    assert!(validation.passed, "{validation}");
+    // The copy ends with its Cues, past its last cluster, and still counts
+    // as whole.
+    let discarded = recovery.discard(&found, &validation).unwrap();
+    assert_eq!(discarded.kept, vec![output.output.clone()]);
+    assert_eq!(
+        discarded.removed.len(),
+        2,
+        "the journal, then the recording"
+    );
+    assert!(!dir.join("clip.mkv").exists());
+    assert!(!dir.join("clip.mkv.orjournal").exists());
+    assert!(output.output.exists());
+}
