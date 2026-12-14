@@ -332,6 +332,13 @@ mod tests {
                 .pop()
                 .unwrap_or(Err(LiveError::Busy))
         }
+
+        fn retry(
+            &self,
+            _destination: openrecord_domain::ids::DestinationId,
+        ) -> Result<(), LiveError> {
+            Err(LiveError::NotLive)
+        }
     }
 
     fn scripted_live(mut answers: Vec<Result<(), LiveError>>) -> ScriptedLive {

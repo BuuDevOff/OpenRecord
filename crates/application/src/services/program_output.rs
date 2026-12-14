@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use crossbeam_channel::{bounded, select, Receiver, Sender};
-use openrecord_domain::ids::RecordingSessionId;
+use openrecord_domain::ids::{DestinationId, RecordingSessionId};
 use openrecord_domain::recording::{RecordingCommand, RecordingSession, RecordingState};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, Timestamp};
 use thiserror::Error;
@@ -50,6 +50,7 @@ use crate::ports::streaming::{NalFraming, StreamLayout, StreamPacket, VideoTrack
 use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMode,
 };
+use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
     spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeSession,
 };
@@ -59,7 +60,9 @@ use crate::services::mux_loop::{
 use crate::services::recording::{
     RecordingError, RecordingOutput, CANVAS_QUEUE_CAPACITY, RECORDING_TIMESCALE,
 };
-use crate::services::streaming::{StreamReport, StreamSession, StreamSink, StreamingError};
+use crate::services::streaming::{
+    RetryError, StreamReport, StreamSession, StreamSink, StreamingError, TargetGate,
+};
 
 /// Name of the fan-out thread.
 pub const FANOUT_THREAD: &str = "openrecord-fanout";
@@ -763,6 +766,9 @@ pub enum OutputError {
     /// The stream could not start.
     #[error(transparent)]
     Streaming(#[from] StreamingError),
+    /// A destination of the stream could not be connected again.
+    #[error(transparent)]
+    Retry(#[from] RetryError),
 }
 
 /// Where and how a recording is written.
@@ -1175,6 +1181,26 @@ impl ProgramOutputs {
         );
         outputs.stream = Some(session);
         Ok(video)
+    }
+
+    /// Connect `destination` of the running stream again after it failed
+    /// (see [`StreamSession::retry`]), with `resolved` read again and
+    /// `gate` applied again. The pipeline, the recording and the other
+    /// destinations go on untouched.
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::NotStreaming`], or why the session refused.
+    pub fn retry_stream(
+        &self,
+        destination: DestinationId,
+        resolved: Result<PublishTarget, DestinationError>,
+        gate: &TargetGate<'_>,
+    ) -> Result<(), OutputError> {
+        let mut outputs = lock(&self.outputs);
+        let session = outputs.stream.as_mut().ok_or(OutputError::NotStreaming)?;
+        session.retry(destination, resolved, gate)?;
+        Ok(())
     }
 
     /// End the stream. Without a recording the pipeline stops first, so

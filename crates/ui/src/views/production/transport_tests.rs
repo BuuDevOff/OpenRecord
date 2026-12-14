@@ -468,6 +468,10 @@ impl GoLive for FakeLive {
         self.set(LiveStatus::Ready { problem: None });
         Ok(())
     }
+
+    fn retry(&self, _destination: openrecord_domain::ids::DestinationId) -> Result<(), LiveError> {
+        Err(LiveError::NotLive)
+    }
 }
 
 /// The view over `live`, with one channel, switched on when `enabled`.

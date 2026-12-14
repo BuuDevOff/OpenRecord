@@ -25,6 +25,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
 use tracing::{info, warn};
 
@@ -33,7 +34,7 @@ use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::streaming::{StreamFailure, StreamLayout};
 use crate::services::destinations::{DestinationService, PublishTarget, ResolvedTarget};
 use crate::services::program_output::{OutputError, ProgramOutputs};
-use crate::services::streaming::{StreamingError, StreamingService};
+use crate::services::streaming::{RetryError, StreamingError, StreamingService};
 
 /// Why the destinations could not be read. Shown after "Could not go
 /// live: ".
@@ -41,6 +42,9 @@ pub const DESTINATIONS_UNREADABLE: &str = "The channels could not be read.";
 
 /// Why the stream could not start, when nothing more precise applies.
 pub const STREAM_FAILED: &str = "The stream could not start.";
+
+/// Why a channel could not be connected again.
+pub const RETRY_FAILED: &str = "The channel could not be connected again.";
 
 /// Whether `platform` takes video in `codec`, as the catalog documents
 /// it: H.264 everywhere, any codec the transport carries on a custom
@@ -254,6 +258,27 @@ impl GoLive for LiveService {
                 Err(LiveError::Failed(STREAM_FAILED.to_owned()))
             }
         }
+    }
+
+    fn retry(&self, destination: DestinationId) -> Result<(), LiveError> {
+        if !matches!(*self.lock(), State::Live { .. }) {
+            return Err(LiveError::NotLive);
+        }
+        // Read before the outputs' lock: it can wait on the credential
+        // store.
+        let resolved = self.destinations.resolve_publish_target(destination);
+        self.outputs
+            .retry_stream(destination, resolved, &platform_gate)
+            .map_err(|error| match error {
+                OutputError::NotStreaming | OutputError::Retry(RetryError::Ended) => {
+                    LiveError::NotLive
+                }
+                OutputError::Retry(RetryError::NotFailed) => LiveError::NotFailed,
+                other => {
+                    warn!(error = %other, "a channel could not be retried");
+                    LiveError::Failed(RETRY_FAILED.to_owned())
+                }
+            })
     }
 }
 

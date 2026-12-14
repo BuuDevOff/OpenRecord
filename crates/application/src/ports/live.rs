@@ -1,12 +1,14 @@
 //! The Go Live control's port (ADR-0072).
 //!
-//! The UI sees [`GoLive`]: a status it can show and two blocking calls,
-//! start and stop, that it runs on the background executor, as it does
+//! The UI sees [`GoLive`]: a status it can show and three blocking calls,
+//! start, stop and a retry of one failed destination, that it runs on the
+//! background executor, as it does
 //! for the [`Recorder`](crate::ports::recorder::Recorder). Behind it,
 //! [`crate::services::live::LiveService`] resolves the enabled
 //! destinations, starts or joins the program pipeline and fans its
 //! packets out to every destination.
 
+use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
 
 /// What the Go Live control can show.
@@ -52,6 +54,10 @@ pub enum LiveError {
     /// The stream could not start, in one sentence for the user.
     #[error("{0}")]
     Failed(String),
+    /// Retry was asked for a channel that has not failed: it is
+    /// connecting, live, reconnecting or stopping.
+    #[error("That channel has not failed.")]
+    NotFailed,
 }
 
 /// The Go Live control's port.
@@ -68,4 +74,11 @@ pub trait GoLive: Send + Sync {
 
     /// End the stream on every destination.
     fn stop(&self) -> Result<(), LiveError>;
+
+    /// Connect `destination` again after it failed, while the stream
+    /// runs. The other destinations, and a recording, go on untouched.
+    /// It reads the destination's key again, which can block on the
+    /// credential store, so callers on a UI thread run it on a background
+    /// executor too.
+    fn retry(&self, destination: DestinationId) -> Result<(), LiveError>;
 }

@@ -35,6 +35,7 @@ use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, Scen
 use crate::ports::startup_recovery::{
     ConfirmedRemoval, RecordingKey, RecoveryActionError, RecoveryStatus, StartupRecovery,
 };
+use crate::ports::streaming::{DestinationStatus, StreamStatusPort};
 use crate::ports::virtual_camera::{
     CameraName, SetupAvailability, SetupError, VirtualCameraPort, VirtualCameraSetup,
     VirtualCameraStatus,
@@ -460,6 +461,25 @@ impl GoLive for UnavailableLive {
 
     fn stop(&self) -> Result<(), LiveError> {
         Err(LiveError::NotLive)
+    }
+
+    fn retry(&self, _destination: DestinationId) -> Result<(), LiveError> {
+        Err(LiveError::NotLive)
+    }
+}
+
+/// The status of a build that never streams: no destination, and no
+/// update ever.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoStreamStatus;
+
+impl StreamStatusPort for NoStreamStatus {
+    fn statuses(&self) -> Vec<DestinationStatus> {
+        Vec::new()
+    }
+
+    fn subscribe(&self) -> crossbeam_channel::Receiver<DestinationStatus> {
+        crossbeam_channel::never()
     }
 }
 

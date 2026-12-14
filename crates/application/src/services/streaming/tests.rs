@@ -1240,3 +1240,189 @@ fn debug_output_never_shows_a_key() {
     assert_eq!(error.to_string(), "destination 7 appears twice");
     drop(session);
 }
+
+// ----- retrying one destination ---------------------------------------------------
+
+/// A gate that refuses nothing.
+const ACCEPT_ALL: &TargetGate<'static> = &|_, _| Ok(());
+
+#[test]
+fn a_retry_connects_a_failed_destination_again_and_leaves_the_others_alone() {
+    let mock = Arc::new(Mock::default());
+    // A wrong key: rejected at once, never retried on its own. The next
+    // connection, after the key was fixed, is accepted.
+    mock.script(
+        1,
+        vec![Step::Fail(PublishError::fatal(StreamFailure::Rejected))],
+    );
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let mut session = service
+        .start(vec![rtmp(1), rtmp(2)], layout(VideoCodec::H264))
+        .unwrap();
+    statuses_until(&updates, 1, is_failed);
+    let mut pushed = 0;
+    let (_, frames) = push_until(&session, 33, Duration::from_millis(2), |frames| {
+        frames >= 20 && is_live(&session.statuses()[1].status)
+    });
+    pushed += frames;
+
+    let retried = DestinationId::from_raw(1);
+    session.retry(retried, rtmp(1).1, ACCEPT_ALL).unwrap();
+    // A second press before the first one's connection ends starts
+    // nothing.
+    assert!(matches!(
+        session.retry(retried, rtmp(1).1, ACCEPT_ALL),
+        Err(RetryError::NotFailed)
+    ));
+    let second = session.statuses()[1];
+    let mut ms = i64::try_from(pushed).unwrap() * 33;
+    let deadline = Instant::now() + WAIT;
+    let mut live_pushes = 0;
+    while live_pushes < 20 {
+        assert!(
+            Instant::now() < deadline,
+            "the retried destination never went live"
+        );
+        session.push(frame(ms, pushed % 10 == 0));
+        pushed += 1;
+        ms += 33;
+        if is_live(&session.statuses()[0].status) {
+            live_pushes += 1;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let live = session.statuses()[0];
+    assert!(live.live_for.is_some());
+    assert_eq!(live.counters.reconnects, 0, "a retry is a new start");
+
+    let stopping = Instant::now();
+    let report = session.stop();
+    let stopped_in = stopping.elapsed();
+    assert!(
+        stopped_in < config().stop_drain,
+        "stopped in {stopped_in:?}: every worker was waited for, none for longer"
+    );
+    assert_eq!(status_of(&report, 1).status, LinkStatus::Stopped);
+    assert_eq!(status_of(&report, 2).status, LinkStatus::Stopped);
+    assert_eq!(mock.connects(1), 2, "rejected, then connected on the retry");
+    assert_eq!(
+        mock.connects(2),
+        1,
+        "the other destination never reconnected"
+    );
+    assert_eq!(status_of(&report, 2).counters.reconnects, 0);
+    assert!(second.counters.video_frames_sent > 0);
+    let other: Vec<_> = mock.sent(2);
+    assert!(other.iter().all(|(connection, ..)| *connection == 1));
+    let retried_sent = mock.sent(1);
+    assert!(
+        retried_sent[0].3,
+        "the retried destination starts at a keyframe"
+    );
+    assert!(
+        mock.events(1).contains(&Event::Finished(2)),
+        "it unpublished"
+    );
+}
+
+#[test]
+fn a_retry_reads_the_destination_again_and_reports_a_refusal() {
+    let mock = Arc::new(Mock::default());
+    let service = service(&mock, config(), 0);
+    let missing = || {
+        Err(DestinationError::MissingStreamKey(DestinationId::from_raw(
+            1,
+        )))
+    };
+    let mut session = service
+        .start(
+            vec![(DestinationId::from_raw(1), missing()), rtmp(2)],
+            layout(VideoCodec::H264),
+        )
+        .unwrap();
+    let failed = |reason| LinkStatus::Failed { reason };
+    let id = DestinationId::from_raw(1);
+    assert_eq!(
+        service.statuses()[0].status,
+        failed(StreamFailure::NotConfigured)
+    );
+
+    // Still no key: it fails again at once, with no connection.
+    session.retry(id, missing(), ACCEPT_ALL).unwrap();
+    assert_eq!(
+        service.statuses()[0].status,
+        failed(StreamFailure::NotConfigured)
+    );
+    // Moved to a protocol the transport lacks, then to a platform the
+    // gate refuses: each refusal is the new reason.
+    session
+        .retry(id, target(1, Protocol::Srt).1, ACCEPT_ALL)
+        .unwrap();
+    assert_eq!(
+        service.statuses()[0].status,
+        failed(StreamFailure::UnsupportedProtocol)
+    );
+    session
+        .retry(id, rtmp(1).1, &|_, _| Err(StreamFailure::UnsupportedCodec))
+        .unwrap();
+    assert_eq!(
+        service.statuses()[0].status,
+        failed(StreamFailure::UnsupportedCodec)
+    );
+    assert_eq!(mock.connects(1), 0);
+
+    // Not a destination of this stream, or not failed.
+    assert!(matches!(
+        session.retry(DestinationId::from_raw(9), rtmp(9).1, ACCEPT_ALL),
+        Err(RetryError::UnknownDestination(other)) if other.get() == 9
+    ));
+    statuses_until(&service.subscribe(), 2, |_| true);
+    let deadline = Instant::now() + WAIT;
+    while !is_live(&service.statuses()[1].status) {
+        assert!(
+            Instant::now() < deadline,
+            "the second destination never went live"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(matches!(
+        session.retry(DestinationId::from_raw(2), rtmp(2).1, ACCEPT_ALL),
+        Err(RetryError::NotFailed)
+    ));
+    let report = session.stop();
+    assert_eq!(status_of(&report, 2).status, LinkStatus::Stopped);
+}
+
+#[test]
+fn retries_never_pile_up_worker_handles() {
+    let mock = Arc::new(Mock::default());
+    let refused = Step::Fail(PublishError::fatal(StreamFailure::Certificate));
+    mock.script(1, vec![refused; 6]);
+    let service = service(&mock, config(), 0);
+    let updates = service.subscribe();
+    let mut session = service
+        .start(vec![rtmp(1)], layout(VideoCodec::H264))
+        .unwrap();
+    let id = DestinationId::from_raw(1);
+    for _ in 0..5 {
+        statuses_until(&updates, 1, is_failed);
+        session.retry(id, rtmp(1).1, ACCEPT_ALL).unwrap();
+        assert!(
+            session.workers.len() <= 2,
+            "{} handles after a retry",
+            session.workers.len()
+        );
+    }
+    statuses_until(&updates, 1, is_failed);
+    assert_eq!(mock.connects(1), 6);
+    let stopping = Instant::now();
+    let report = session.stop();
+    assert!(stopping.elapsed() < config().stop_drain);
+    assert_eq!(
+        report.destinations[0].status,
+        LinkStatus::Failed {
+            reason: StreamFailure::Certificate
+        }
+    );
+}

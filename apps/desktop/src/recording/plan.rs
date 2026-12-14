@@ -341,7 +341,8 @@ pub fn output_failure(error: &OutputError) -> String {
         OutputError::NotRecording
         | OutputError::AlreadyStreaming
         | OutputError::NotStreaming
-        | OutputError::Streaming(_) => PLAN_INVALID.to_owned(),
+        | OutputError::Streaming(_)
+        | OutputError::Retry(_) => PLAN_INVALID.to_owned(),
     }
 }
 

@@ -200,6 +200,17 @@ impl Lane {
         lock(&self.queue).go_offline();
     }
 
+    /// Carry `carried` audio tracks from now on. Only for a lane that is
+    /// offline, before a new worker connects it.
+    pub(crate) fn carry_audio(&self, carried: usize) {
+        lock(&self.queue).carry_audio(carried);
+    }
+
+    /// Bytes sent so far, by every worker the lane had.
+    pub(crate) fn bytes_sent(&self) -> u64 {
+        lock(&self.link).bytes_sent
+    }
+
     /// Change the worker's side of the status.
     pub(crate) fn update(&self, change: impl FnOnce(&mut LinkInfo)) {
         change(&mut lock(&self.link));

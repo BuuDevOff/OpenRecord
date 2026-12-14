@@ -10,13 +10,16 @@ use super::*;
 use crate::in_memory::{InMemoryCredentialStore, InMemoryDestinationRepository};
 use crate::ports::destinations::Secret;
 use crate::ports::live::GoLive;
+use crate::ports::muxing::Container;
 use crate::ports::muxing::MuxingPort;
 use crate::ports::streaming::{LinkStatus, StreamStatusPort};
-use crate::services::destinations::DestinationDraft;
+use crate::services::destinations::{DestinationDraft, StreamKeyChange};
+use crate::services::mux_loop::SyncPolicy;
 use crate::services::program_output::fakes::{
     streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport,
 };
-use crate::services::program_output::{ProgramLauncher, ProgramRate};
+use crate::services::program_output::{ProgramLauncher, ProgramRate, RecordingTarget};
+use crate::services::recording::RecordingOutput;
 
 fn draft(platform: &str, url: Option<&str>) -> DestinationDraft {
     DestinationDraft {
@@ -44,6 +47,8 @@ fn resolved(platform: &str) -> ResolvedTarget {
 
 struct Rig {
     launcher: Arc<FakeLauncher>,
+    outputs: Arc<ProgramOutputs>,
+    muxing: Arc<KeepingMuxing>,
     destinations: Arc<DestinationService>,
     transport: Arc<LaneTransport>,
     streaming: Arc<StreamingService>,
@@ -52,9 +57,10 @@ struct Rig {
 
 fn rig(launcher: FakeLauncher) -> Rig {
     let launcher = Arc::new(launcher);
+    let muxing = Arc::new(KeepingMuxing::default());
     let outputs = Arc::new(ProgramOutputs::new(
         Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
-        Arc::new(KeepingMuxing::default()) as Arc<dyn MuxingPort>,
+        Arc::clone(&muxing) as Arc<dyn MuxingPort>,
     ));
     let destinations = Arc::new(DestinationService::new(
         Arc::new(InMemoryDestinationRepository::default()),
@@ -62,9 +68,15 @@ fn rig(launcher: FakeLauncher) -> Rig {
     ));
     let transport = Arc::new(LaneTransport::default());
     let streaming = Arc::new(streaming(Arc::clone(&transport)));
-    let live = LiveService::new(outputs, Arc::clone(&streaming), Arc::clone(&destinations));
+    let live = LiveService::new(
+        Arc::clone(&outputs),
+        Arc::clone(&streaming),
+        Arc::clone(&destinations),
+    );
     Rig {
         launcher,
+        outputs,
+        muxing,
         destinations,
         transport,
         streaming,
@@ -231,4 +243,98 @@ fn av1_goes_only_to_a_custom_server() {
     assert_eq!(rig.transport.connects(twitch.get()), 0, "no network I/O");
     assert_eq!(rig.transport.connects(custom.get()), 1);
     assert_eq!(rig.live.stop(), Ok(()));
+}
+
+fn status_of(rig: &Rig, id: DestinationId) -> LinkStatus {
+    rig.streaming
+        .statuses()
+        .into_iter()
+        .find(|status| status.destination == id)
+        .map(|status| status.status)
+        .expect("the destination has a status")
+}
+
+#[test]
+fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on() {
+    let rig = rig(FakeLauncher::new(VideoCodec::H264));
+    let healthy = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("key-one")),
+        )
+        .unwrap();
+    // No key yet: it fails as the stream starts.
+    let keyless = rig.destinations.add(&draft("twitch", None), None).unwrap();
+    rig.outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .expect("the recording starts");
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_until("the healthy channel to go live", || {
+        matches!(status_of(&rig, healthy), LinkStatus::Live { .. })
+    });
+    assert_eq!(
+        status_of(&rig, keyless),
+        LinkStatus::Failed {
+            reason: StreamFailure::NotConfigured
+        }
+    );
+    assert_eq!(rig.live.retry(healthy), Err(LiveError::NotFailed));
+    assert_eq!(rig.launcher.capture.feed(30), 30);
+    wait_until("30 frames on the healthy channel", || {
+        rig.transport.received(healthy.get()).len() == 30
+    });
+
+    // Still no key: the retry reads it again and fails again.
+    assert_eq!(rig.live.retry(keyless), Ok(()));
+    assert_eq!(
+        status_of(&rig, keyless),
+        LinkStatus::Failed {
+            reason: StreamFailure::NotConfigured
+        }
+    );
+    // The key is set in Settings; the next retry connects.
+    rig.destinations
+        .edit(
+            keyless,
+            &draft("twitch", None),
+            StreamKeyChange::Replace(Secret::new("key-two")),
+        )
+        .unwrap();
+    assert_eq!(rig.live.retry(keyless), Ok(()));
+    wait_until("the retried channel to go live", || {
+        matches!(status_of(&rig, keyless), LinkStatus::Live { .. })
+    });
+    assert_eq!(rig.launcher.capture.feed(30), 30);
+    wait_until("60 frames on the healthy channel", || {
+        rig.transport.received(healthy.get()).len() == 60
+    });
+    wait_until("the retried channel to receive frames", || {
+        !rig.transport.received(keyless.get()).is_empty()
+    });
+    let retried = rig.transport.received(keyless.get());
+    assert!(retried[0].1, "the retried channel starts at a keyframe");
+    assert_eq!(
+        rig.transport.connects(healthy.get()),
+        1,
+        "never reconnected"
+    );
+    assert_eq!(rig.transport.connects(keyless.get()), 1);
+    assert!(rig.outputs.is_recording(), "the recording runs on");
+
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert_eq!(rig.live.retry(keyless), Err(LiveError::NotLive));
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(
+        report.state,
+        openrecord_domain::recording::RecordingState::Stopped
+    );
+    assert_eq!(rig.muxing.len(0), 60, "the recording kept every frame");
 }

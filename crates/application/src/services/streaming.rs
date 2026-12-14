@@ -65,7 +65,7 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{bounded, Receiver};
+use crossbeam_channel::{unbounded, Receiver, Sender};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::ReconnectPolicy;
 use thiserror::Error;
@@ -268,7 +268,7 @@ impl StreamingService {
             "stream starting"
         );
 
-        let (done_sender, done) = bounded(pending.len().max(1));
+        let (done_sender, done) = unbounded();
         let mut session = StreamSession {
             sink: StreamSink {
                 shared: Arc::new(SinkShared {
@@ -276,55 +276,54 @@ impl StreamingService {
                     keyframe_wanted: Arc::new(AtomicBool::new(false)),
                 }),
             },
+            spawner: Spawner {
+                transport: Arc::clone(&self.transport),
+                hub: Arc::clone(&self.hub),
+                jitter: Arc::clone(&self.jitter),
+                layout,
+                settings: WorkerSettings {
+                    reconnect: self.config.reconnect,
+                    stable_after: self.config.stable_after,
+                    idle_interval: self.config.idle_interval,
+                    status_interval: self.config.status_interval,
+                },
+                done: done_sender,
+            },
             workers: Vec::with_capacity(pending.len()),
+            next_generation: 0,
             done,
             busy: Arc::clone(&self.busy),
             stop_drain: self.config.stop_drain,
             ended: false,
         };
-        let settings = WorkerSettings {
-            reconnect: self.config.reconnect,
-            stable_after: self.config.stable_after,
-            idle_interval: self.config.idle_interval,
-            status_interval: self.config.status_interval,
-        };
         for (index, target) in pending {
-            let lane = Arc::clone(&session.sink.shared.lanes[index]);
-            let abort = AbortSignal::new();
-            let worker = Worker {
-                lane: Arc::clone(&lane),
-                hub: Arc::clone(&self.hub),
-                transport: Arc::clone(&self.transport),
-                target,
-                layout: Arc::clone(&layout),
-                abort: abort.clone(),
-                settings,
-                jitter: Arc::clone(&self.jitter),
-                keyframe_wanted: Arc::clone(&session.sink.shared.keyframe_wanted),
-                _done: DoneSignal {
-                    sender: done_sender.clone(),
-                    index,
-                },
-            };
-            let spawned = std::thread::Builder::new()
-                .name(format!("openrecord-stream-{}", lane.destination().get()))
-                .spawn(move || worker.run());
-            match spawned {
-                Ok(thread) => session.workers.push(WorkerHandle {
-                    lane: index,
-                    abort,
-                    thread: Some(thread),
-                }),
-                Err(error) => {
-                    // Stops and joins the workers already started, and
-                    // frees the service for another start.
-                    session.abort_now();
-                    return Err(StreamingError::Spawn(error));
-                }
+            if let Err(error) = session.spawn(index, target) {
+                // Stops and joins the workers already started, and
+                // frees the service for another start.
+                session.abort_now();
+                return Err(StreamingError::Spawn(error));
             }
         }
         Ok(session)
     }
+}
+
+/// Whether `resolved` can connect for `layout`: its target and the number
+/// of audio tracks the transport carries, or why it cannot.
+fn plan_target(
+    transport: &dyn PublishTransport,
+    resolved: Result<PublishTarget, DestinationError>,
+    layout: &StreamLayout,
+    gate: &TargetGate<'_>,
+) -> Result<(PublishTarget, usize), StreamFailure> {
+    let target = resolved.map_err(|_| StreamFailure::NotConfigured)?;
+    let caps = transport
+        .capabilities(target.protocol)
+        .ok_or(StreamFailure::UnsupportedProtocol)?;
+    caps.check(layout)?;
+    gate(&target, layout)?;
+    let carried = caps.carried_audio_tracks(layout);
+    Ok((target, carried))
 }
 
 impl StreamingService {
@@ -336,17 +335,7 @@ impl StreamingService {
         layout: &StreamLayout,
         gate: &TargetGate<'_>,
     ) -> (Arc<Lane>, Option<PublishTarget>) {
-        let plan = resolved
-            .map_err(|_| StreamFailure::NotConfigured)
-            .and_then(|target| {
-                let caps = self
-                    .transport
-                    .capabilities(target.protocol)
-                    .ok_or(StreamFailure::UnsupportedProtocol)?;
-                caps.check(layout)?;
-                gate(&target, layout)?;
-                Ok((target, caps.carried_audio_tracks(layout)))
-            });
+        let plan = plan_target(self.transport.as_ref(), resolved, layout, gate);
         let (status, carried, target) = match plan {
             Ok((target, carried)) => (LinkStatus::Connecting, carried, Some(target)),
             Err(reason) => {
@@ -433,8 +422,42 @@ impl StreamSink {
 struct WorkerHandle {
     /// Index of the worker's lane.
     lane: usize,
+    /// Number of the worker in its session, sent when it ends.
+    generation: u64,
     abort: AbortSignal,
     thread: Option<JoinHandle<()>>,
+    /// Whether its end was received.
+    ended: bool,
+}
+
+/// What a session needs to start a worker, at the start or on a retry.
+struct Spawner {
+    transport: Arc<dyn PublishTransport>,
+    hub: Arc<StatusHub>,
+    jitter: Arc<dyn JitterSource>,
+    layout: Arc<StreamLayout>,
+    settings: WorkerSettings,
+    /// Receives a worker's generation when it ends.
+    done: Sender<u64>,
+}
+
+/// Why [`StreamSession::retry`] did not connect a destination again. No
+/// variant carries a URL or a key.
+#[derive(Debug, Error)]
+pub enum RetryError {
+    /// The stream is stopping or has ended.
+    #[error("the stream has ended")]
+    Ended,
+    /// The destination is not part of this stream.
+    #[error("destination {} is not part of the stream", .0.get())]
+    UnknownDestination(DestinationId),
+    /// The destination has not failed: it is connecting, live,
+    /// reconnecting or stopping on its own.
+    #[error("the destination has not failed")]
+    NotFailed,
+    /// Its worker thread could not be started.
+    #[error("could not start a stream worker thread: {0}")]
+    Spawn(#[source] std::io::Error),
 }
 
 /// The final status and counters of every destination of a stream.
@@ -449,9 +472,12 @@ pub struct StreamReport {
 /// connection at once. Dropping it aborts.
 pub struct StreamSession {
     sink: StreamSink,
+    spawner: Spawner,
     workers: Vec<WorkerHandle>,
-    /// Receives a lane index from every worker that ended.
-    done: Receiver<usize>,
+    /// The generation of the next worker.
+    next_generation: u64,
+    /// Receives the generation of every worker that ended.
+    done: Receiver<u64>,
     busy: Arc<AtomicBool>,
     stop_drain: Duration,
     ended: bool,
@@ -516,6 +542,144 @@ impl StreamSession {
         self.shutdown(true)
     }
 
+    /// Connect `destination` again after it failed, without touching the
+    /// other destinations: a new worker starts its connection from the
+    /// beginning, as at the start of the stream, with `resolved` read
+    /// again (a key or URL fixed meanwhile is used) and `gate` and the
+    /// transport's checks applied again. A destination they refuse stays
+    /// [`LinkStatus::Failed`] with the new reason, and the call succeeds.
+    /// Its counters go on from where they were.
+    ///
+    /// # Errors
+    ///
+    /// [`RetryError::Ended`] once the session is stopping;
+    /// [`RetryError::UnknownDestination`]; [`RetryError::NotFailed`] while
+    /// it connects, is live, reconnects or stops, so a second retry
+    /// started before the first one's worker fails never starts another;
+    /// [`RetryError::Spawn`], after which the destination reads
+    /// [`StreamFailure::Internal`].
+    pub fn retry(
+        &mut self,
+        destination: DestinationId,
+        resolved: Result<PublishTarget, DestinationError>,
+        gate: &TargetGate<'_>,
+    ) -> Result<(), RetryError> {
+        if self.ended {
+            return Err(RetryError::Ended);
+        }
+        let shared = Arc::clone(&self.sink.shared);
+        let index = shared
+            .lanes
+            .iter()
+            .position(|lane| lane.destination() == destination)
+            .ok_or(RetryError::UnknownDestination(destination))?;
+        let lane = &shared.lanes[index];
+        if lane.is_closed() {
+            return Err(RetryError::Ended);
+        }
+        self.reap();
+        // A failed worker writes Failed last, so nothing else writes this
+        // lane until the worker started below.
+        if !matches!(lane.status().status, LinkStatus::Failed { .. }) {
+            return Err(RetryError::NotFailed);
+        }
+        let spawner = &self.spawner;
+        let plan = plan_target(spawner.transport.as_ref(), resolved, &spawner.layout, gate);
+        let (target, carried) = match plan {
+            Ok(plan) => plan,
+            Err(reason) => {
+                warn!(
+                    destination = destination.get(),
+                    %reason,
+                    "stream destination cannot start again"
+                );
+                lane.update(|info| info.set_status(LinkStatus::Failed { reason }));
+                spawner.hub.broadcast(lane.status());
+                return Ok(());
+            }
+        };
+        lane.carry_audio(carried);
+        lane.update(|info| info.set_status(LinkStatus::Connecting));
+        spawner.hub.broadcast(lane.status());
+        info!(
+            destination = destination.get(),
+            "stream destination retried"
+        );
+        self.spawn(index, target).map_err(|error| {
+            lane.update(|info| {
+                info.set_status(LinkStatus::Failed {
+                    reason: StreamFailure::Internal,
+                });
+            });
+            self.spawner.hub.broadcast(lane.status());
+            RetryError::Spawn(error)
+        })
+    }
+
+    /// Start the worker of lane `index`, connecting to `target`.
+    fn spawn(&mut self, index: usize, target: PublishTarget) -> std::io::Result<()> {
+        let lane = Arc::clone(&self.sink.shared.lanes[index]);
+        let generation = self.next_generation;
+        self.next_generation += 1;
+        let abort = AbortSignal::new();
+        let spawner = &self.spawner;
+        let worker = Worker {
+            lane: Arc::clone(&lane),
+            hub: Arc::clone(&spawner.hub),
+            transport: Arc::clone(&spawner.transport),
+            target,
+            layout: Arc::clone(&spawner.layout),
+            abort: abort.clone(),
+            settings: spawner.settings,
+            jitter: Arc::clone(&spawner.jitter),
+            keyframe_wanted: Arc::clone(&self.sink.shared.keyframe_wanted),
+            _done: DoneSignal {
+                sender: spawner.done.clone(),
+                generation,
+            },
+        };
+        let thread = std::thread::Builder::new()
+            .name(format!("openrecord-stream-{}", lane.destination().get()))
+            .spawn(move || worker.run())?;
+        self.workers.push(WorkerHandle {
+            lane: index,
+            generation,
+            abort,
+            thread: Some(thread),
+            ended: false,
+        });
+        Ok(())
+    }
+
+    /// Note the worker of `generation` as ended.
+    fn mark_ended(&mut self, generation: u64) {
+        if let Some(worker) = self
+            .workers
+            .iter_mut()
+            .find(|worker| worker.generation == generation)
+        {
+            worker.ended = true;
+        }
+    }
+
+    /// Join and forget the workers that ended, so retries never pile up
+    /// handles.
+    fn reap(&mut self) {
+        while let Ok(generation) = self.done.try_recv() {
+            self.mark_ended(generation);
+        }
+        let shared = Arc::clone(&self.sink.shared);
+        self.workers.retain_mut(|worker| {
+            if !worker.ended {
+                return true;
+            }
+            if let Some(thread) = worker.thread.take() {
+                join_worker(thread, &shared.lanes[worker.lane]);
+            }
+            false
+        });
+    }
+
     fn abort_now(&mut self) {
         self.shutdown(true);
     }
@@ -523,7 +687,8 @@ impl StreamSession {
     fn shutdown(&mut self, abort_now: bool) -> StreamReport {
         if !self.ended {
             self.ended = true;
-            let lanes = &self.sink.shared.lanes;
+            let shared = Arc::clone(&self.sink.shared);
+            let lanes = &shared.lanes;
             if abort_now {
                 // Before the lanes close: a worker that sees its lane
                 // closed must also see the abort, or it would start to
@@ -546,36 +711,26 @@ impl StreamSession {
             if !abort_now {
                 // No deadline when the drain time is too large to add.
                 let deadline = Instant::now().checked_add(self.stop_drain);
-                let mut running = self.workers.len();
-                while running > 0 {
-                    let ended = match deadline {
-                        Some(deadline) => self.done.recv_deadline(deadline).is_ok(),
-                        None => self.done.recv().is_ok(),
+                while let Ok(generation) = self.done.try_recv() {
+                    self.mark_ended(generation);
+                }
+                while self.workers.iter().any(|worker| !worker.ended) {
+                    let received = match deadline {
+                        Some(deadline) => self.done.recv_deadline(deadline).ok(),
+                        None => self.done.recv().ok(),
                     };
-                    if !ended {
+                    let Some(generation) = received else {
                         break;
-                    }
-                    running -= 1;
+                    };
+                    self.mark_ended(generation);
                 }
                 for worker in &self.workers {
                     worker.abort.abort();
                 }
             }
             for worker in &mut self.workers {
-                let Some(thread) = worker.thread.take() else {
-                    continue;
-                };
-                if thread.join().is_err() {
-                    let lane = &lanes[worker.lane];
-                    warn!(
-                        destination = lane.destination().get(),
-                        "stream worker panicked"
-                    );
-                    lane.update(|info| {
-                        info.status = LinkStatus::Failed {
-                            reason: StreamFailure::Internal,
-                        };
-                    });
+                if let Some(thread) = worker.thread.take() {
+                    join_worker(thread, &lanes[worker.lane]);
                 }
             }
             self.busy.store(false, Ordering::SeqCst);
@@ -584,6 +739,22 @@ impl StreamSession {
         StreamReport {
             destinations: self.statuses(),
         }
+    }
+}
+
+/// Join a worker's thread; a worker that panicked leaves its lane
+/// [`LinkStatus::Failed`] with [`StreamFailure::Internal`].
+fn join_worker(thread: JoinHandle<()>, lane: &Lane) {
+    if thread.join().is_err() {
+        warn!(
+            destination = lane.destination().get(),
+            "stream worker panicked"
+        );
+        lane.update(|info| {
+            info.set_status(LinkStatus::Failed {
+                reason: StreamFailure::Internal,
+            });
+        });
     }
 }
 

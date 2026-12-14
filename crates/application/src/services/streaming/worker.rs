@@ -44,15 +44,15 @@ pub(crate) struct Worker {
     pub _done: DoneSignal,
 }
 
-/// Sends the lane index when dropped.
+/// Sends the worker's generation when dropped.
 pub(crate) struct DoneSignal {
-    pub sender: Sender<usize>,
-    pub index: usize,
+    pub sender: Sender<u64>,
+    pub generation: u64,
 }
 
 impl Drop for DoneSignal {
     fn drop(&mut self) {
-        let _ = self.sender.try_send(self.index);
+        let _ = self.sender.try_send(self.generation);
     }
 }
 
@@ -112,13 +112,16 @@ impl Meter {
 
 impl Worker {
     /// Run until the destination stops or fails. The state starts at
-    /// Connecting: the session applied `Connect` before spawning.
+    /// Connecting: the session set it before spawning, at the start of
+    /// the stream or on a retry.
     pub(crate) fn run(self) {
+        // A retried destination goes on counting from its last worker.
+        let bytes_before = self.lane.bytes_sent();
         let mut run = Run {
             state: DestinationState::Connecting,
             ever_live: false,
             live: None,
-            bytes_before: 0,
+            bytes_before,
             worker: self,
         };
         run.drive();
