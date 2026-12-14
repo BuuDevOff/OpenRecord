@@ -189,7 +189,7 @@ recording path exists.
 A folder chosen on the Recording page of Settings replaces the default
 behind the same `RecordingFolder` port (`TASK.md` 8.1d): the
 application's `RecordingsFolderService` takes the debug override, else
-the chosen folder (kept in the preferences, format 5), else this
+the chosen folder (kept in the preferences, format 6), else this
 default, checks it at every start through the `FolderCheck` port
 (made if missing, a uniquely named probe file created and deleted) and
 never falls back to another folder. Logs name the rule, never the path.
