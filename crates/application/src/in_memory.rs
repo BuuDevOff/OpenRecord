@@ -1,5 +1,5 @@
 //! In-memory stand-ins for the destination, credential, preferences,
-//! audio routing, resource, virtual camera and its setup, program
+//! audio routing, audio preset, audio meter, resource, virtual camera and its setup, program
 //! preview, recorder, recovery report, recordings folder and scene
 //! collection ports.
 //!
@@ -12,14 +12,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use openrecord_domain::audio_routing::AudioRoutingState;
+use openrecord_domain::audio_routing::{AudioRoutingState, RoutingPreset};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::source::CaptureTarget;
 use openrecord_domain::stream::Destination;
 use openrecord_media_core::VideoFrame;
 
 use crate::errors::ApplicationError;
-use crate::ports::audio_routing::AudioRoutingRepository;
+use crate::ports::audio_engine::{AudioMeterSource, MeterReading};
+use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::preferences::{
     is_valid_recordings_folder, AppearancePreferences, PreferencesStore,
@@ -278,6 +279,35 @@ impl AudioRoutingRepository for InMemoryAudioRoutingRepository {
         *self.state.lock().map_err(|_| poisoned())? = Some(state.clone());
         self.saves.fetch_add(1, Ordering::Relaxed);
         Ok(())
+    }
+}
+
+/// A preset codec with no file format: exporting and importing presets
+/// fail, saying so. For tests and builds without storage.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct UnavailablePresetCodec;
+
+impl AudioPresetCodec for UnavailablePresetCodec {
+    fn encode(&self, _preset: &RoutingPreset) -> Result<Vec<u8>, ApplicationError> {
+        Err(ApplicationError::Adapter(
+            "audio presets cannot be exported in this build".into(),
+        ))
+    }
+
+    fn decode(&self, _bytes: &[u8]) -> Result<RoutingPreset, ApplicationError> {
+        Err(ApplicationError::Adapter(
+            "audio presets cannot be imported in this build".into(),
+        ))
+    }
+}
+
+/// Meters of an engine that is not running: every read is empty.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoAudioMeters;
+
+impl AudioMeterSource for NoAudioMeters {
+    fn read(&self, out: &mut Vec<MeterReading>) {
+        out.clear();
     }
 }
 
