@@ -9,7 +9,8 @@
 //!
 //! Per frequency bin and channel:
 //!
-//! 1. the power is smoothed over [`POWER_SMOOTHING_SECONDS`];
+//! 1. the power, averaged with its two neighbours (weights ¼ ½ ¼), is
+//!    smoothed over [`POWER_SMOOTHING_SECONDS`];
 //! 2. the noise floor follows that power down at once and rises at most
 //!    [`FLOOR_RISE_DB_PER_SECOND`], so it settles on the quiet moments
 //!    between words and follows a noise that grows slowly (a minimum
@@ -103,6 +104,8 @@ pub struct Denoise {
     window: Vec<f64>,
     re: Vec<f64>,
     im: Vec<f64>,
+    /// Power of every bin of the frame being analysed.
+    spectrum: Vec<f64>,
     channels: Vec<ChannelState>,
     /// Samples taken since the last frame.
     fill: usize,
@@ -127,6 +130,7 @@ impl Denoise {
             window: Vec::new(),
             re: Vec::new(),
             im: Vec::new(),
+            spectrum: Vec::new(),
             channels: Vec::new(),
             fill: 0,
             power_coeff: 0.0,
@@ -196,7 +200,14 @@ impl Denoise {
             }
             fft.forward(&mut self.re, &mut self.im);
             for k in 0..bins {
-                let power = self.re[k] * self.re[k] + self.im[k] * self.im[k];
+                self.spectrum[k] = self.re[k] * self.re[k] + self.im[k] * self.im[k];
+            }
+            for k in 0..bins {
+                // Neighbouring bins share most of a Hann window's main
+                // lobe: averaging them steadies the estimate.
+                let below = self.spectrum[k.saturating_sub(1)];
+                let above = self.spectrum[(k + 1).min(bins - 1)];
+                let power = 0.25 * below + 0.5 * self.spectrum[k] + 0.25 * above;
                 let smoothed =
                     flush(self.power_coeff * state.power[k] + (1.0 - self.power_coeff) * power);
                 state.power[k] = smoothed;
@@ -248,6 +259,7 @@ impl Effect for Denoise {
         self.re = vec![0.0; frame];
         self.im = vec![0.0; frame];
         let bins = frame / 2 + 1;
+        self.spectrum = vec![0.0; bins];
         self.channels = (0..spec.channels)
             .map(|_| ChannelState {
                 input: vec![0.0; frame],
