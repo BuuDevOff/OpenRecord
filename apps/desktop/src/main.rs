@@ -24,7 +24,9 @@
 //!   shared with a recording that runs at the same time, fanned out by the
 //!   stream service over the RTMP and RTMPS adapter (ADR-0023) to every
 //!   enabled destination. Video only. A stream still running when the
-//!   window closes is ended.
+//!   window closes is ended. The stream service's status per destination
+//!   feeds the Channels panel and the transport bar, and a failed
+//!   destination can be retried alone.
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
@@ -37,8 +39,7 @@
 //!   does only the step and exits, before anything else runs.
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
 //!
-//! The remaining adapter wiring (audio, the per-destination stream status,
-//! plugins) lands in later ADRs.
+//! The remaining adapter wiring (audio, plugins) lands in later ADRs.
 //! See `docs/adr/0002-hexagonal-architecture.md`.
 
 #![forbid(unsafe_code)]
@@ -139,6 +140,9 @@ fn main() {
         Arc::new(RtmpTransport::new(RtmpConfig::default())),
         StreamingConfig::default(),
     ));
+    // Its status per destination feeds the Channels panel and the
+    // transport bar.
+    services.stream_status = Arc::clone(&streaming) as _;
     let live = Arc::new(LiveService::new(
         program.outputs,
         streaming,
