@@ -2,8 +2,11 @@
 //!
 //! Implements the port of [`openrecord_application::ports::muxing`]. Today
 //! it writes fragmented MP4 with one video track: AV1 (ADR-0010), H.264
-//! or HEVC (ADR-0018). A second writer puts AAC audio tracks next to an
-//! AV1 video track or alone (ADR-0022). Matroska and WebM come later.
+//! or HEVC (ADR-0018). A second writer puts AAC audio tracks next to the
+//! video track or alone (ADR-0022, ADR-0053). A third writes classic MP4
+//! and QuickTime files, with the `moov` at the end, which are not
+//! crash-safe: recordings keep fragmented MP4 (ADR-0070). Matroska and
+//! WebM come later.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -13,9 +16,11 @@ mod audio_entry;
 mod av1;
 mod avc;
 mod boxes;
+mod classic;
 mod fmp4;
 mod fmp4_multitrack;
 mod hevc;
+mod sample_table;
 mod scan;
 
 use std::time::Duration;
@@ -24,11 +29,23 @@ use openrecord_application::ports::muxing::{
     Container, ContainerWriter, MuxError, MuxSink, MuxingPort, TrackConfig,
 };
 
+pub use classic::{ClassicFlavor, ClassicMp4Writer};
 pub use fmp4::Fmp4Writer;
 pub use fmp4_multitrack::{Fmp4MultitrackWriter, MAX_TRACKS};
 pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 
-/// [`MuxingPort`] for the containers this crate writes.
+/// [`MuxingPort`] for the containers this crate writes:
+///
+/// - [`Container::FMp4`]: fragmented MP4, the default for recordings. A
+///   crash keeps every fragment written before it (ADR-0010, ADR-0013).
+/// - [`Container::Mp4`] and [`Container::Mov`]: classic MP4 and
+///   QuickTime with the `moov` at the end (ADR-0070), for one video track
+///   and up to 32 AAC tracks. **Not crash-safe**: a file whose writing
+///   stops before [`ContainerWriter::finish`] has no `moov`, and no
+///   player can read it. The sink must be an empty file, or another sink
+///   that can rewrite ([`SyncWrite::can_rewrite`]).
+///
+/// [`SyncWrite::can_rewrite`]: openrecord_application::ports::muxing::SyncWrite::can_rewrite
 #[derive(Debug, Clone, Copy)]
 pub struct Muxer {
     max_fragment_duration: Duration,
@@ -39,7 +56,8 @@ impl Muxer {
     /// when the next packet arrives, so with continuous frames a crash loses
     /// about two seconds plus the encoder delay. The recording canvas
     /// repeats frames while the source is idle, which keeps frames
-    /// continuous for on-change sources too (ADR-0012).
+    /// continuous for on-change sources too (ADR-0012). Classic MP4 and
+    /// MOV use the same duration for their chunks.
     pub const DEFAULT_MAX_FRAGMENT: Duration = Duration::from_secs(2);
 
     /// A muxer whose fragments last at most `max_fragment_duration`.
@@ -59,7 +77,7 @@ impl Default for Muxer {
 
 impl MuxingPort for Muxer {
     fn supported_containers(&self) -> Vec<Container> {
-        vec![Container::FMp4]
+        vec![Container::FMp4, Container::Mp4, Container::Mov]
     }
 
     fn open(
@@ -68,10 +86,23 @@ impl MuxingPort for Muxer {
         tracks: Vec<TrackConfig>,
         sink: MuxSink,
     ) -> Result<Box<dyn ContainerWriter>, MuxError> {
-        if container != Container::FMp4 {
-            return Err(MuxError::Unsupported(format!(
-                "{container:?} is not implemented yet"
-            )));
+        let classic = match container {
+            Container::FMp4 => None,
+            Container::Mp4 => Some(ClassicFlavor::Mp4),
+            Container::Mov => Some(ClassicFlavor::QuickTime),
+            Container::Mkv | Container::WebM => {
+                return Err(MuxError::Unsupported(format!(
+                    "{container:?} is not implemented yet"
+                )));
+            }
+        };
+        if let Some(flavor) = classic {
+            return Ok(Box::new(ClassicMp4Writer::new(
+                sink,
+                flavor,
+                tracks,
+                self.max_fragment_duration,
+            )?));
         }
         // Exactly one video track keeps the single-track writer, whose
         // output is unchanged; anything else uses the multitrack one.
@@ -195,5 +226,43 @@ mod tests {
             Muxer::default().open(Container::FMp4, vec![], Box::new(Shared::default())),
             Err(MuxError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn mp4_and_mov_open_the_classic_writer_on_sinks_that_can_rewrite() {
+        let muxer = Muxer::default();
+        assert_eq!(
+            muxer.supported_containers(),
+            [Container::FMp4, Container::Mp4, Container::Mov]
+        );
+        for container in [Container::Mp4, Container::Mov] {
+            let opened = muxer
+                .open(
+                    container,
+                    vec![TrackConfig::Video(video())],
+                    Box::new(Vec::<u8>::new()),
+                )
+                .unwrap();
+            assert!(format!("{opened:?}").contains("ClassicMp4Writer"));
+            // A sink that cannot rewrite the mdat size is refused up front.
+            assert!(matches!(
+                muxer.open(
+                    container,
+                    vec![TrackConfig::Video(video())],
+                    Box::new(Shared::default())
+                ),
+                Err(MuxError::Unsupported(_))
+            ));
+        }
+        for container in [Container::Mkv, Container::WebM] {
+            assert!(matches!(
+                muxer.open(
+                    container,
+                    vec![TrackConfig::Video(video())],
+                    Box::new(Vec::<u8>::new())
+                ),
+                Err(MuxError::Unsupported(_))
+            ));
+        }
     }
 }

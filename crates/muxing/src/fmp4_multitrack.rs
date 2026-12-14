@@ -188,7 +188,7 @@ fn ticks(at: Timestamp, timescale: u32) -> Result<i64, MuxError> {
 }
 
 /// Check `video` and read its codec record.
-fn check_video(video: &VideoTrackConfig) -> Result<CodecTrack, MuxError> {
+pub(crate) fn check_video(video: &VideoTrackConfig) -> Result<CodecTrack, MuxError> {
     if video.timescale == 0 || !video.frame_rate.is_valid() {
         return Err(unsupported(
             "track needs a positive timescale and frame rate",
@@ -200,10 +200,10 @@ fn check_video(video: &VideoTrackConfig) -> Result<CodecTrack, MuxError> {
     CodecTrack::new(video)
 }
 
-fn check_audio(audio: &AudioTrackConfig) -> Result<(), MuxError> {
+pub(crate) fn check_audio(audio: &AudioTrackConfig) -> Result<(), MuxError> {
     if audio.codec != AudioCodec::Aac {
         return Err(unsupported(format!(
-            "fragmented MP4 writer supports AAC audio only for now, not {:?}",
+            "the MP4 writers support AAC audio only for now, not {:?}",
             audio.codec
         )));
     }
@@ -900,7 +900,7 @@ fn write_audio_trak(out: &mut Vec<u8>, track_id: u32, track: &AudioTrackConfig, 
     });
 }
 
-fn write_dinf(out: &mut Vec<u8>) {
+pub(crate) fn write_dinf(out: &mut Vec<u8>) {
     write_box(out, *b"dinf", |out| {
         write_full_box(out, *b"dref", 0, 0, |out| {
             out.put_u32(1);
