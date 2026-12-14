@@ -33,6 +33,11 @@ socket2 = "0.6"
 # rules, ADR-0002).
 serde_json.workspace = true
 openrecord-encoding.workspace = true
+# The live pipeline test: fake capture and encoder ports of the
+# application, and a block-on executor for the pipeline's start.
+async-trait.workspace = true
+crossbeam-channel.workspace = true
+futures.workspace = true
 
 [lints]
 workspace = true
