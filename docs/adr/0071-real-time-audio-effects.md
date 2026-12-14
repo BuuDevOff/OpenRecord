@@ -3,13 +3,17 @@
 - **Status:** proposed
 - **Date:** 2026-12-14
 - **Authors:** BuuDevOff
-- **Related:** `TASK.md` 6.7 (EQ, compressor, limiter, gate, expander;
-  noise suppression, delay, reverb, bypass and presets are not part of
-  this decision); `docs/specs/advanced-audio-routing-engine.md` (the
-  equalizer, compressor, limiter and noise gate of its processing
-  list). Code in `crates/audio/src/effects.rs` and
-  `crates/audio/src/effects/`; tests in `crates/audio/tests/effects.rs`
-  and `crates/audio/tests/effects_no_alloc.rs`. Builds on
+- **Related:** `TASK.md` 6.7 (EQ, compressor, limiter, gate, expander,
+  delay, reverb, effect chains with bypass and wet/dry; presets are not
+  part of this decision) and 6.1g (noise suppression);
+  `docs/specs/advanced-audio-routing-engine.md` (the equalizer,
+  compressor, limiter, noise gate and noise suppression of its
+  processing list). Code in `crates/audio/src/effects.rs`,
+  `crates/audio/src/effects/`, `crates/audio/src/graph/compiled.rs`
+  (inserts), `crates/audio/src/rt/` and `crates/audio/src/control.rs`
+  (chain transport); tests in `crates/audio/tests/effects.rs`,
+  `effects_chain.rs`, `effects_engine.rs`, `effects_no_alloc.rs` and
+  `no_alloc.rs`. Builds on
   [ADR-0019](0019-real-time-audio-engine-and-threading.md) (real-time
   rules, `#![forbid(unsafe_code)]` in `openrecord-audio`) and
   [ADR-0021](0021-audio-routing-model-and-graph-engine.md) (planar
@@ -20,8 +24,9 @@
 
 The routing graph of ADR-0021 has gain, balance and channel-map
 processors and nothing else. Streamers expect an equalizer, a
-compressor, a limiter and a noise gate on a microphone, and a limiter
-on what leaves for a platform. These run on the mixer thread, so they
+compressor, a limiter, a noise gate and noise suppression on a
+microphone, a delay and a reverb as effects, and a limiter on what
+leaves for a platform, each switchable without touching the rest. These run on the mixer thread, so they
 inherit its rules (ADR-0019): no allocation or deallocation, no lock,
 no logging, no I/O, no system call. They also inherit the promise of
 ADR-0021 that changing something while recording does not put a step
@@ -145,6 +150,110 @@ MXCSR stays untouched.
   moves in dB with the attack time when it rises and the release time
   when it falls. Latency 0.
 
+### Delay, reverb and noise suppression
+
+- **Delay** (`delay::Delay`): one line per channel; the wet signal is
+  the line read `time` samples back and the line takes
+  `input + feedback·wet`, so an impulse repeats every `time` samples,
+  each echo `feedback` times the last. The time is in milliseconds (no
+  tempo), **rounded to whole samples**, so an echo lands exactly on a
+  sample and is bit-exact. Feedback is clamped to `0..=0.98`: every
+  echo is smaller than the one before. A new time does not move the read
+  point (which would sweep the pitch): the output **crossfades from the
+  old tap to the new** over 20 ms; a time set during a crossfade waits
+  for it. Feedback and mix are smoothed. The longest time (up to 5 s)
+  is configuration (`Delay::new`) because it sizes the lines. Latency 0:
+  the delay is the effect, the dry signal passes at once.
+- **Reverb** (`reverb::Reverb`): Freeverb's structure (Jezar at
+  Dreampoint, public domain), written here: per channel 8 parallel
+  low-pass-feedback combs then 4 series all-passes (feedback 0.5), all
+  fed the mono sum times 0.015; Freeverb's 44.1 kHz tunings scaled to
+  the sample rate, odd channels 23 samples longer. Room size sets the
+  comb feedback `0.7 + 0.28·room`, at most **0.98 < 1**, so every loop
+  gain is below 1 and the tail decays; damping sets the in-loop one-pole
+  low pass (`0.4·damping`); mix is the wet share, the wet signal scaled
+  by 3 as in Freeverb. The three are smoothed; lines and comb memories
+  are flushed below the denormal floor, so a tail ends in exact zeros.
+  Latency 0.
+- **Noise suppression** (`denoise::Denoise`): a short-time Fourier
+  transform, **written here** (`fft::Fft`, iterative radix-2): frames of
+  about 10 ms (512 points at 44.1 and 48 kHz, 1024 at 96 kHz), hop half
+  a frame, square-root Hann windows on analysis and synthesis (their
+  product, a Hann window, sums to exactly 1 at that hop). Per bin and
+  channel: the power, averaged with its two neighbours (¼ ½ ¼), is
+  smoothed over 20 ms; the **noise floor** follows it down at once and
+  rises at most 5 dB/s (a minimum tracker, so it settles on the quiet
+  moments between words and follows noise that grows slowly); the gain
+  is `max(1 − β·floor/power, −reduction)` with `β` the sensitivity as a
+  power ratio (default 6 dB); the gain rises at once and falls with a
+  50 ms time constant against musical noise. **Latency: one frame**
+  (512 samples at 48 kHz); with no reduction the output is the input one
+  frame late. Parameters: reduction (0 to 60 dB, smoothed) and
+  sensitivity (0 to 20 dB).
+
+### Effect chains
+
+`chain::EffectChain` runs effects in order, in place. Its slots hold a
+`ChainEffect`, an enum of the effects above (the EQ boxed), so a run-time
+parameter change calls the effect's own setter without downcasting.
+Each slot has:
+
+- a **wet/dry mix** (`0..=1`, smoothed): `dry·(1 − mix) + wet·mix`,
+  where the dry signal goes through a line as long as the effect's
+  latency, so it lines up with the wet signal (a limiter's lookahead
+  would otherwise comb with its own input). The dry scratch and lines
+  are allocated by `prepare`;
+- a **bypass**: switching it crossfades over 20 ms. Faded out, the
+  effect is **not processed** and the slot passes its input **bit for
+  bit**, delayed by the effect's latency through the same dry line.
+  Switched back on, the effect is **reset** first (it has not heard the
+  signal in between, so its delay lines and envelopes are stale), then
+  faded in;
+- a **latency that does not move**: a bypassed slot keeps its effect's
+  latency, so the chain's latency, **the sum of its slots' latencies,
+  bypassed or not**, never changes while the chain runs, and a
+  recording or a stream in sync stays in sync.
+
+A chain is **plain data first**: `ChainSpec` (a list of `SlotSpec`:
+`EffectConfig`, bypass, mix) is what the control side keeps; the chain
+is built and prepared from it on the control thread. Run-time changes
+are `ChainEdit` values (bypass, mix, `EffectParams`), small and `Copy`,
+applied by the mixer between blocks; the control side folds each into
+its `ChainSpec` too, so a chain rebuilt later starts where the running
+one is. A block longer than the prepared maximum is processed in
+prepared-size pieces through a scratch buffer, with the same output.
+
+### Chains in the routing graph
+
+- **Where**: any node of the graph (input strip, bus, track,
+  destination mix) can carry one chain, run in place on its
+  **pre-fader** signal once its connections are summed. The fader, the
+  node's own processing (balance, channel map), its pre- and post-fader
+  sends and its meter all see the processed signal, as in a mixing
+  console's insert.
+- **Ownership**: the processor owns the chains, in 32 fixed slots
+  (`EFFECT_CHAIN_SLOTS`), each keyed by its node. The compiled graph
+  only maps each node to a slot (`CompiledGraph::link_inserts`, a linear
+  scan, at a swap and when a chain is set or cleared). So **a graph swap
+  keeps every chain's state**: a reverb tail or a delay line goes on
+  through a routing change elsewhere, bit for bit.
+- **Transport**: `AudioEngine::set_effect_chain(node, Some(spec))`
+  builds and prepares the chain on the control thread, for the node's
+  input layout (stereo while the node is not in the graph), and sends it
+  on the command ring (`SetChain`); the chain it replaces goes back on
+  the garbage ring and is dropped on the control thread.
+  `set_effect_chain(node, None)` sends `ClearChain`.
+  `AudioEngine::edit_effect_chain` sends `EditChain` with a `ChainEdit`;
+  an edit naming no slot or the wrong kind of effect is refused on the
+  control side. When a new graph changes a chained node's channel count,
+  the chain is rebuilt for it (its state is lost) and sent just before
+  the graph, so both apply in the same block.
+- **Latency**: `AudioEngine::effect_chain_latency(node)` reports the
+  chain's latency in samples at 48 kHz. It is not compensated between
+  parallel paths (see Known limits).
+- **Not persisted**: chains live in the engine only; `audio-routing.json`
+  and every other file format are unchanged (no version bump).
+
 ### Real-time rules, restated for effects
 
 `prepare` is the only method that allocates. `process`, `reset`,
@@ -157,6 +266,47 @@ average). `crates/audio/tests/effects_no_alloc.rs` enforces this with a
 counting allocator, as `no_alloc.rs` does for the engine.
 
 ## Options considered
+
+### Chains owned by the compiled graph
+
+Rejected: a routing change anywhere builds a new graph, and the chains
+would be rebuilt with it, cutting every reverb tail and delay line on
+every change. Owned by the processor and keyed by node, they outlive
+swaps, and the graph keeps only a slot index per node.
+
+### Inserts on the post-fader signal
+
+Rejected: a pre-fader send (a monitor mix, a recording track) would
+get the raw microphone, without its noise suppression or EQ, and the
+fader position would change what a compressor or gate hears. Pre-fader
+inserts are what mixing consoles do.
+
+### A trait object per slot, with downcasting for parameters
+
+Rejected: a parameter change would need `Any` downcasting or a generic
+parameter map. An enum of the known effects calls each effect's typed
+setter, and the parameter values stay `Copy` for the command ring.
+
+### Dropping a bypassed effect's latency
+
+Rejected: the chain's latency would jump by the effect's latency when
+it is bypassed, which shifts the audio against the video of a running
+recording. A bypassed slot delays its input by the same latency, bit
+for bit.
+
+### A modulated read position for delay time changes
+
+Rejected: sliding the read position sweeps the pitch (the tape-delay
+effect) and makes the echoes land between samples. A crossfade between
+two whole-sample taps keeps every echo on a sample.
+
+### A noise suppression crate
+
+Not taken: no FFT or noise suppression crate is in the dependency tree,
+and adding one is a new dependency to vet; a radix-2 FFT and a
+minimum-tracking spectral gain are about 300 lines, tested here.
+Learned (neural) suppressors need model files and a runtime, out of
+scope.
 
 ### FTZ and DAZ through MXCSR
 
@@ -191,23 +341,42 @@ and the size of the delay lines, which the mixer cannot allocate.
 
 ## Consequences
 
-- Positive: four effect families exist with the measured accuracy
-  below; they are real-time safe and click-free by test; their latency
-  is reported exactly, which latency compensation will need.
+- Positive: seven effects exist with the measured accuracy below;
+  they are real-time safe and click-free by test; their latency is
+  reported exactly, which latency compensation will need. Any node of
+  the routing graph can run an ordered chain of them with per-slot
+  bypass and wet/dry, whose state survives routing changes and whose
+  latency does not move when a slot is bypassed.
 - Negative: the EQ recomputes coefficients (a `sin_cos`, a `powf`)
   every frame per moving band; the compressor and gate convert dB
-  to gain (`powf`) every frame. No CPU benchmark was run.
+  to gain (`powf`) every frame; the suppressor runs two 512-point FFTs
+  per channel every 256 samples, and the reverb 12 filters per channel
+  per sample. No CPU benchmark was run. A chain that is replaced
+  (rather than edited) starts from silence.
 - Known limits (not done in this decision):
-  - the effects are **not wired into the routing graph**: no
-    `NodeKind`/`NodeOp` effect node, no `audio-routing.json` change, no
-    parameter transport from the control thread (gain slots in the
-    `ParamBank` or commands on the mixer ring are the candidates), no
-    effect state kept across graph swaps, no latency compensation
-    between paths;
-  - no bypass, presets, noise suppression, delay or reverb; no
-    sidechain input; no true-peak limiting;
-  - only sample rates and blocks generated in tests were exercised; no
-    effect has processed a real device stream;
+  - chains are **not persisted** and have no UI: nothing in
+    `audio-routing.json`, scenes or the desktop app sets them yet; only
+    the engine API does;
+  - **no latency compensation** between paths: a node whose chain has
+    latency (a limiter, the suppressor) arrives late where it is summed
+    with a path without one; the latency is reported, not compensated;
+  - when a chained node changes channel count the chain is rebuilt and
+    its state (tails, envelopes, noise floor) starts over;
+  - bypass is bit-exact for the slot; the chain's output is bit-exact
+    once the slots after a switched one have flushed what the fade put
+    in their dry lines (the sum of their latencies);
+  - the reverb's wet signal can exceed its input: full-scale noise at
+    room size 1 gave +2.98 dBFS RMS and sample peaks of 6.47; a limiter
+    after it keeps the bus in range;
+  - the suppressor takes any sound held for many seconds for noise (the
+    floor rises 5 dB/s under it), needs about 2 s to learn a new noise,
+    passes transients (a click, a hard-gated tone's edges), and holds
+    the bins a sound opened for about 50 ms after it, so the noise just
+    after a word is reduced less (21.1 dB instead of 30 at 100 ms);
+  - no presets, no sidechain input, no true-peak limiting;
+  - only sample rates and blocks generated in tests and the simulated
+    devices of the engine tests were exercised; no effect has processed
+    a real device stream;
   - lowering the limiter ceiling clips a loud frame that is already in
     the delay line when quiet follows it: 2.65 dB for a 5 ms lookahead
     and a ceiling lowered from −1 to −12 dB 10 frames after the frame,
@@ -252,8 +421,42 @@ and the size of the delay lines, which the mixer cannot allocate.
     threshold and range;
   - 30 s runs of noise then silence: no subnormal output, exact zeros.
 - `crates/audio/tests/effects_no_alloc.rs`: 10,000 stereo blocks
-  through EQ, compressor, limiter, gate and expander with 1,000
-  parameter changes and 10 resets, 0 allocations and 0 deallocations.
+  through EQ, compressor, limiter, gate and expander, and through a
+  delay, a reverb, a noise suppressor and a five-effect chain, with
+  1,000 parameter changes and chain edits and 10 resets, 0 allocations
+  and 0 deallocations.
+- `crates/audio/tests/effects_chain.rs`: delay impulse responses
+  bit-exact at 44.1, 48 and 96 kHz (echoes at multiples of the tap,
+  each half the last); echoes that never grow for feedback 0 to 4
+  (used: at most 0.98); a 100 to 250.3 ms time change whose largest
+  step (0.03151) stays below the settled one (0.03170); reverb impulse
+  tails whose energy falls every second at room sizes 0, 0.5, 0.8 and
+  1, with 60 dB decay times of 0.65, 1.15, 2.45 and 8.80 s and exact
+  zeros from 6.42, 13.02 and 28.38 s (room 1 still decaying at 60 s);
+  no growth under 10 s of full-scale noise at room 1; the suppressor
+  reaching −12.0, −19.9 and −29.1 dB on steady noise for reductions of
+  12, 20 and 30 dB, removing 11.9, 19.4 and 26.7 dB of noise between
+  1 kHz bursts (from 200 ms after each) while the bursts change by
+  −0.001 dB, with latency 512, 512 and 1024 samples reported and
+  measured at 44.1, 48 and 96 kHz; chain order (EQ then compressor
+  −16.99 dBFS, compressor then EQ −8.00 dBFS); bypassed slots bit-exact
+  (zero-latency ones in place, a limiter and the suppressor 752 samples
+  late); a run-time bypass fading without a click then bit-exact; a
+  50/50 and 70/30 wet/dry over latent effects keeping an impulse a
+  single impulse; blocks of 4000 frames giving the output of blocks of
+  480.
+- `crates/audio/tests/effects_engine.rs`: two engines over the same
+  simulated devices, one with a chain: a 10 ms delay on the Master bus
+  or on an input strip makes what the node feeds (Master, a track, a
+  pre-fader aux send) bit-exact 480 samples late; a reverb on the
+  Master bus gives the same 110,400 samples per channel with and
+  without a graph swap after block 30; bypass through the engine is
+  bit-exact one chain latency (752 samples) late; a chain follows its
+  node from stereo to 5.1 and a waiting chain to its mono node.
+- `crates/audio/tests/no_alloc.rs`: the engine's 10,000-block run with
+  chains on the Master bus, an input strip and a track that comes and
+  goes, 1,000 chain edits and 10 Master chain replacements while armed:
+  0 allocations, 0 deallocations, no garbage leaked.
 - Measured (`cargo test -p openrecord-audio --test effects --
   --nocapture`, debug build, Windows 11): EQ worst error 2.89e-7 dB
   over the 185 points; EQ bands in series 8.75e-8 dB; compressor curve
