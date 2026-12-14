@@ -2,8 +2,12 @@
 //!
 //! Implements the port of [`openrecord_application::ports::muxing`]. Today
 //! it writes fragmented MP4 with one video track: AV1 (ADR-0010), H.264
-//! or HEVC (ADR-0018). A second writer puts AAC audio tracks next to an
-//! AV1 video track or alone (ADR-0022). Matroska and WebM come later.
+//! or HEVC (ADR-0018). A second writer puts AAC audio tracks next to the
+//! video track or alone (ADR-0022, ADR-0053). A third writes classic MP4
+//! and QuickTime files, with the `moov` at the end, which are not
+//! crash-safe: recordings keep fragmented MP4 (ADR-0070). A fourth writes
+//! Matroska and WebM, whose complete clusters stay readable when writing
+//! stops (ADR-0070).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -13,22 +17,55 @@ mod audio_entry;
 mod av1;
 mod avc;
 mod boxes;
+mod classic;
+mod ebml;
 mod fmp4;
 mod fmp4_multitrack;
 mod hevc;
+mod matroska;
+mod sample_table;
 mod scan;
 
 use std::time::Duration;
 
 use openrecord_application::ports::muxing::{
-    Container, ContainerWriter, MuxError, MuxSink, MuxingPort, TrackConfig,
+    check_tracks, Container, ContainerWriter, MuxError, MuxSink, MuxingPort, TrackConfig,
 };
 
+pub use classic::{ClassicFlavor, ClassicMp4Writer};
 pub use fmp4::Fmp4Writer;
 pub use fmp4_multitrack::{Fmp4MultitrackWriter, MAX_TRACKS};
+pub use matroska::{MatroskaFlavor, MatroskaWriter};
 pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 
-/// [`MuxingPort`] for the containers this crate writes.
+/// [`MuxingPort`] for the containers this crate writes:
+///
+/// - [`Container::FMp4`]: fragmented MP4, the default for recordings. A
+///   crash keeps every fragment written before it (ADR-0010, ADR-0013).
+/// - [`Container::Mp4`] and [`Container::Mov`]: classic MP4 and
+///   QuickTime with the `moov` at the end (ADR-0070), for one video track
+///   and up to 32 AAC tracks. **Not crash-safe**: a file whose writing
+///   stops before [`ContainerWriter::finish`] has no `moov`, and no
+///   player can read it. The sink must be an empty file not opened for
+///   appending, or another sink that can rewrite
+///   ([`SyncWrite::can_rewrite`]).
+/// - [`Container::Mkv`] and [`Container::WebM`]: Matroska and WebM
+///   (ADR-0070) with at most one video track and up to 32 audio tracks,
+///   in clusters that start at video keyframes. A file whose writing stops
+///   keeps every complete cluster. Pipes work (sizes stay unknown); a
+///   sink that can rewrite also gets the sizes, the `Cues` and the
+///   `Duration` at [`ContainerWriter::finish`]. A file opened for
+///   appending fails when the first cluster closes. WebM refuses codecs
+///   other than AV1, VP8, VP9 and Opus.
+///
+/// [`MuxingPort::open`] first checks every track's codec against the
+/// compatibility matrix of the port
+/// ([`check_tracks`](openrecord_application::ports::muxing::check_tracks),
+/// ADR-0070) and refuses a codec the container does not take with
+/// [`MuxError::Unsupported`] and the matrix's reason, before a writer is
+/// made or a byte is written.
+///
+/// [`SyncWrite::can_rewrite`]: openrecord_application::ports::muxing::SyncWrite::can_rewrite
 #[derive(Debug, Clone, Copy)]
 pub struct Muxer {
     max_fragment_duration: Duration,
@@ -39,7 +76,9 @@ impl Muxer {
     /// when the next packet arrives, so with continuous frames a crash loses
     /// about two seconds plus the encoder delay. The recording canvas
     /// repeats frames while the source is idle, which keeps frames
-    /// continuous for on-change sources too (ADR-0012).
+    /// continuous for on-change sources too (ADR-0012). Classic MP4 and
+    /// MOV use the same duration for their chunks, Matroska and WebM as the
+    /// longest cluster before one is cut between keyframes.
     pub const DEFAULT_MAX_FRAGMENT: Duration = Duration::from_secs(2);
 
     /// A muxer whose fragments last at most `max_fragment_duration`.
@@ -59,7 +98,13 @@ impl Default for Muxer {
 
 impl MuxingPort for Muxer {
     fn supported_containers(&self) -> Vec<Container> {
-        vec![Container::FMp4]
+        vec![
+            Container::FMp4,
+            Container::Mp4,
+            Container::Mov,
+            Container::Mkv,
+            Container::WebM,
+        ]
     }
 
     fn open(
@@ -68,10 +113,32 @@ impl MuxingPort for Muxer {
         tracks: Vec<TrackConfig>,
         sink: MuxSink,
     ) -> Result<Box<dyn ContainerWriter>, MuxError> {
-        if container != Container::FMp4 {
-            return Err(MuxError::Unsupported(format!(
-                "{container:?} is not implemented yet"
-            )));
+        check_tracks(container, &tracks)?;
+        let classic = match container {
+            Container::FMp4 => None,
+            Container::Mp4 => Some(ClassicFlavor::Mp4),
+            Container::Mov => Some(ClassicFlavor::QuickTime),
+            Container::Mkv | Container::WebM => {
+                let flavor = if container == Container::Mkv {
+                    MatroskaFlavor::Matroska
+                } else {
+                    MatroskaFlavor::WebM
+                };
+                return Ok(Box::new(MatroskaWriter::new(
+                    sink,
+                    flavor,
+                    tracks,
+                    self.max_fragment_duration,
+                )?));
+            }
+        };
+        if let Some(flavor) = classic {
+            return Ok(Box::new(ClassicMp4Writer::new(
+                sink,
+                flavor,
+                tracks,
+                self.max_fragment_duration,
+            )?));
         }
         // Exactly one video track keeps the single-track writer, whose
         // output is unchanged; anything else uses the multitrack one.
@@ -195,5 +262,230 @@ mod tests {
             Muxer::default().open(Container::FMp4, vec![], Box::new(Shared::default())),
             Err(MuxError::Unsupported(_))
         ));
+    }
+
+    #[test]
+    fn mp4_and_mov_open_the_classic_writer_on_sinks_that_can_rewrite() {
+        let muxer = Muxer::default();
+        assert_eq!(
+            muxer.supported_containers(),
+            [
+                Container::FMp4,
+                Container::Mp4,
+                Container::Mov,
+                Container::Mkv,
+                Container::WebM
+            ]
+        );
+        for container in [Container::Mp4, Container::Mov] {
+            let opened = muxer
+                .open(
+                    container,
+                    vec![TrackConfig::Video(video())],
+                    Box::new(Vec::<u8>::new()),
+                )
+                .unwrap();
+            assert!(format!("{opened:?}").contains("ClassicMp4Writer"));
+            // A sink that cannot rewrite the mdat size is refused up front.
+            assert!(matches!(
+                muxer.open(
+                    container,
+                    vec![TrackConfig::Video(video())],
+                    Box::new(Shared::default())
+                ),
+                Err(MuxError::Unsupported(_))
+            ));
+        }
+    }
+
+    /// A sink that can rewrite and whose bytes the test can read.
+    #[derive(Debug, Clone, Default)]
+    struct Rewritable(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Rewritable {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl SyncWrite for Rewritable {
+        fn sync_data(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn can_rewrite(&self) -> bool {
+            true
+        }
+
+        fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> std::io::Result<()> {
+            self.0.lock().unwrap().rewrite_behind(distance, bytes)
+        }
+    }
+
+    /// A valid track of `codec`: the records each writer needs.
+    fn video_of(codec: VideoCodec) -> VideoTrackConfig {
+        match codec {
+            VideoCodec::H264 | VideoCodec::Hevc => crate::fmp4::tests::nal_track(codec),
+            _ => VideoTrackConfig { codec, ..video() },
+        }
+    }
+
+    fn audio_of(codec: AudioCodec) -> AudioTrackConfig {
+        let config: &'static [u8] = match codec {
+            AudioCodec::Opus => b"OpusHead\x01\x02\x38\x01\x80\xBB\x00\x00\x00\x00\x00",
+            _ => &[0x11, 0x90],
+        };
+        AudioTrackConfig {
+            codec,
+            sample_rate: 48_000,
+            channels: 2,
+            timescale: 48_000,
+            codec_config: Some(Bytes::from_static(config)),
+            priming_samples: 0,
+            frame_samples: if codec == AudioCodec::Opus { 960 } else { 1024 },
+            name: "Mic".into(),
+            language: *b"und",
+            default: true,
+            avg_bitrate: 96_000,
+            max_bitrate: 96_000,
+        }
+    }
+
+    #[test]
+    fn open_refuses_every_codec_the_matrix_refuses_before_writing() {
+        use openrecord_application::ports::muxing::check_combination;
+
+        let videos = [
+            None,
+            Some(VideoCodec::Av1),
+            Some(VideoCodec::H264),
+            Some(VideoCodec::Hevc),
+            Some(VideoCodec::Vp8),
+            Some(VideoCodec::Vp9),
+        ];
+        let audios = [
+            None,
+            Some(AudioCodec::Aac),
+            Some(AudioCodec::Opus),
+            Some(AudioCodec::Flac),
+            Some(AudioCodec::Pcm),
+        ];
+        let muxer = Muxer::default();
+        let (mut opened, mut refused, mut layouts) = (0, 0, 0);
+        for container in Container::ALL {
+            for video in videos {
+                for audio in audios {
+                    if video.is_none() && audio.is_none() {
+                        continue;
+                    }
+                    let mut tracks = Vec::new();
+                    tracks.extend(video.map(|codec| TrackConfig::Video(video_of(codec))));
+                    tracks.extend(audio.map(|codec| TrackConfig::Audio(audio_of(codec))));
+                    let sink = Rewritable::default();
+                    let result = muxer.open(container, tracks, Box::new(sink.clone()));
+                    let case = format!("{video:?} + {audio:?} in {container}");
+                    match check_combination(container, video, audio) {
+                        Err(incompatibility) => {
+                            assert!(!incompatibility.fit.is_written());
+                            let Err(MuxError::Unsupported(message)) = result else {
+                                panic!("{case}: opened or failed otherwise: {result:?}");
+                            };
+                            assert_eq!(message, incompatibility.to_string(), "{case}");
+                            refused += 1;
+                        }
+                        // Classic files need a video track: a layout rule of
+                        // the writer, not of the matrix.
+                        Ok(())
+                            if video.is_none()
+                                && matches!(container, Container::Mp4 | Container::Mov) =>
+                        {
+                            let Err(MuxError::Unsupported(message)) = result else {
+                                panic!("{case}: audio alone opened: {result:?}");
+                            };
+                            assert!(message.contains("video"), "{case}: {message}");
+                            layouts += 1;
+                        }
+                        Ok(()) => {
+                            assert!(result.is_ok(), "{case}: {result:?}");
+                            opened += 1;
+                        }
+                    }
+                    assert!(sink.0.lock().unwrap().is_empty(), "{case}: bytes written");
+                }
+            }
+        }
+        // 5 containers x 29 layouts; 50 written combinations less the 5
+        // empty ones, 2 of them audio alone in MP4 and MOV.
+        assert_eq!((opened, refused, layouts), (43, 100, 2));
+    }
+
+    #[test]
+    fn open_refuses_a_later_audio_track_the_container_does_not_take() {
+        let muxer = Muxer::default();
+        let tracks = |audios: &[AudioCodec]| {
+            std::iter::once(TrackConfig::Video(video_of(VideoCodec::H264)))
+                .chain(audios.iter().enumerate().map(|(index, &codec)| {
+                    TrackConfig::Audio(AudioTrackConfig {
+                        default: index == 0,
+                        ..audio_of(codec)
+                    })
+                }))
+                .collect::<Vec<_>>()
+        };
+        let sink = Rewritable::default();
+        let refused = muxer.open(
+            Container::Mkv,
+            tracks(&[AudioCodec::Aac, AudioCodec::Opus, AudioCodec::Flac]),
+            Box::new(sink.clone()),
+        );
+        let Err(MuxError::Unsupported(message)) = refused else {
+            panic!("FLAC as the third audio track opened: {refused:?}");
+        };
+        assert_eq!(
+            message,
+            "FLAC in Matroska (MKV): the Matroska writer does not write FLAC yet"
+        );
+        assert!(sink.0.lock().unwrap().is_empty(), "bytes written");
+
+        let taken = muxer.open(
+            Container::Mkv,
+            tracks(&[AudioCodec::Aac, AudioCodec::Opus]),
+            Box::new(sink.clone()),
+        );
+        assert!(taken.is_ok(), "{taken:?}");
+    }
+
+    #[test]
+    fn mkv_and_webm_open_the_matroska_writer_on_any_sink() {
+        let muxer = Muxer::default();
+        for container in [Container::Mkv, Container::WebM] {
+            for sink in [
+                Box::new(Vec::<u8>::new()) as MuxSink,
+                Box::new(Shared::default()),
+            ] {
+                let opened = muxer
+                    .open(container, vec![TrackConfig::Video(video())], sink)
+                    .unwrap();
+                assert!(format!("{opened:?}").contains("MatroskaWriter"));
+            }
+        }
+        let mut h264 = video();
+        h264.codec = VideoCodec::H264;
+        let refused = muxer
+            .open(
+                Container::WebM,
+                vec![TrackConfig::Video(h264)],
+                Box::new(Vec::<u8>::new()),
+            )
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("WebM holds AV1, VP8 or VP9"),
+            "{refused}"
+        );
     }
 }

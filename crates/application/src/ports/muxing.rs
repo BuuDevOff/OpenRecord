@@ -5,7 +5,7 @@
 //! which already owns the output sink.
 
 use std::fmt;
-use std::io::{self, Write};
+use std::io::{self, Seek, SeekFrom, Write};
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -14,18 +14,31 @@ use thiserror::Error;
 
 use crate::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
 
+mod compatibility;
+
+pub use compatibility::{
+    audio_fit, check_codecs, check_combination, check_tracks, fit, video_fit, Codec, Fit,
+    Incompatibility,
+};
+
 /// Container formats supported by muxing adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Container {
-    /// MP4 (ISO BMFF) with moov at the end.
+    /// MP4 (ISO BMFF) with moov at the end. Not crash-safe: a file whose
+    /// writing stops before [`ContainerWriter::finish`] has no `moov` and
+    /// cannot be read, so recordings use [`Container::FMp4`] (ADR-0070).
     Mp4,
-    /// Fragmented MP4.
+    /// Fragmented MP4: what was written before a crash stays readable,
+    /// fragment by fragment (ADR-0010, ADR-0013).
     FMp4,
-    /// Matroska.
+    /// Matroska. Written in clusters: what was written before a crash
+    /// stays readable up to the last complete cluster (ADR-0070).
     Mkv,
-    /// WebM.
+    /// WebM: Matroska restricted to AV1, VP8 and VP9 video and Opus and
+    /// Vorbis audio (ADR-0070).
     WebM,
-    /// QuickTime.
+    /// QuickTime, with moov at the end. Not crash-safe, as
+    /// [`Container::Mp4`] (ADR-0070).
     Mov,
 }
 
@@ -129,6 +142,14 @@ pub enum MuxError {
     Io(#[from] std::io::Error),
 }
 
+/// A codec the container does not take is an unsupported layout; the
+/// message is the whole [`Incompatibility`] sentence.
+impl From<Incompatibility> for MuxError {
+    fn from(incompatibility: Incompatibility) -> Self {
+        Self::Unsupported(incompatibility.to_string())
+    }
+}
+
 /// A byte sink whose written data can be pushed to stable storage.
 pub trait SyncWrite: Write + Send {
     /// Push the data written so far to stable storage: `File::sync_data`
@@ -148,6 +169,72 @@ pub trait SyncWrite: Write + Send {
     fn sync_handle(&self) -> io::Result<Option<Box<dyn DataSync>>> {
         Ok(None)
     }
+
+    /// Whether [`SyncWrite::rewrite_behind`] works on this sink. Files and
+    /// memory buffers can; pipes and network streams cannot. `false` by
+    /// default. A file opened for appending says it can, but its
+    /// [`SyncWrite::rewrite_behind`] fails: the platform cannot tell.
+    fn can_rewrite(&self) -> bool {
+        false
+    }
+
+    /// Overwrite bytes already written: `bytes` replace what starts
+    /// `distance` bytes before the end of the data written so far
+    /// (`distance >= bytes.len()`), and later writes go on at the end.
+    /// Containers whose header is only known at the end need it (MP4 and
+    /// MOV with the movie box last, ADR-0070). The distance counts from
+    /// the end, so it does not matter where the sink started.
+    ///
+    /// # Errors
+    ///
+    /// [`io::ErrorKind::Unsupported`] by default; the distance does not
+    /// fit in what was written; or the sink failed.
+    fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> io::Result<()> {
+        let _ = (distance, bytes);
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "this sink cannot rewrite what it wrote",
+        ))
+    }
+}
+
+/// Overwrite `bytes` at `distance` bytes before the current position of
+/// `target`, then go back to that position.
+fn rewrite_seekable<T: Write + Seek>(
+    target: &mut T,
+    distance: u64,
+    bytes: &[u8],
+) -> io::Result<()> {
+    if distance < bytes.len() as u64 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the bytes to rewrite run past the end",
+        ));
+    }
+    let end = target.stream_position()?;
+    let at = end.checked_sub(distance).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the bytes to rewrite start before the sink",
+        )
+    })?;
+    target.seek(SeekFrom::Start(at))?;
+    let written = target.write_all(bytes).and_then(|()| {
+        // A file opened for appending writes at its end whatever the
+        // position: the bytes were added, not rewritten.
+        if target.stream_position()? == at + bytes.len() as u64 {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the bytes went to the end: is the file opened for appending?",
+            ))
+        }
+    });
+    // Back to the end also when the write failed, so the sink is where
+    // its writer expects it.
+    target.seek(SeekFrom::Start(end))?;
+    written
 }
 
 /// Pushes the data of a sink to stable storage from another thread
@@ -172,10 +259,36 @@ impl SyncWrite for std::fs::File {
     fn sync_data(&mut self) -> io::Result<()> {
         std::fs::File::sync_data(self)
     }
+
+    fn can_rewrite(&self) -> bool {
+        true
+    }
+
+    fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> io::Result<()> {
+        rewrite_seekable(self, distance, bytes)
+    }
 }
 
 impl SyncWrite for Vec<u8> {
     fn sync_data(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn can_rewrite(&self) -> bool {
+        true
+    }
+
+    fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> io::Result<()> {
+        let len = self.len() as u64;
+        if distance < bytes.len() as u64 || distance > len {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "the bytes to rewrite are not inside what was written",
+            ));
+        }
+        // Both fit in `len`, which is a `usize`.
+        let start = usize::try_from(len - distance).unwrap_or(usize::MAX);
+        self[start..start + bytes.len()].copy_from_slice(bytes);
         Ok(())
     }
 }
@@ -188,6 +301,13 @@ impl<T: SyncWrite + ?Sized> SyncWrite for &mut T {
     fn sync_handle(&self) -> io::Result<Option<Box<dyn DataSync>>> {
         (**self).sync_handle()
     }
+    fn can_rewrite(&self) -> bool {
+        (**self).can_rewrite()
+    }
+
+    fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> io::Result<()> {
+        (**self).rewrite_behind(distance, bytes)
+    }
 }
 
 impl<T: SyncWrite + ?Sized> SyncWrite for Box<T> {
@@ -197,6 +317,13 @@ impl<T: SyncWrite + ?Sized> SyncWrite for Box<T> {
 
     fn sync_handle(&self) -> io::Result<Option<Box<dyn DataSync>>> {
         (**self).sync_handle()
+    }
+    fn can_rewrite(&self) -> bool {
+        (**self).can_rewrite()
+    }
+
+    fn rewrite_behind(&mut self, distance: u64, bytes: &[u8]) -> io::Result<()> {
+        (**self).rewrite_behind(distance, bytes)
     }
 }
 
@@ -260,4 +387,97 @@ pub trait MuxingPort: Send + Sync {
         tracks: Vec<TrackConfig>,
         sink: MuxSink,
     ) -> Result<Box<dyn ContainerWriter>, MuxError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_sinks_rewrite_from_the_end() {
+        let mut sink: Vec<u8> = b"headerbody".to_vec();
+        assert!(SyncWrite::can_rewrite(&sink));
+        sink.rewrite_behind(10, b"HEAD").unwrap();
+        sink.write_all(b"!").unwrap();
+        assert_eq!(sink, b"HEADerbody!");
+        assert!(sink.rewrite_behind(12, b"x").is_err(), "before the start");
+        assert!(sink.rewrite_behind(1, b"xy").is_err(), "past the end");
+    }
+
+    #[test]
+    fn boxed_sinks_forward_the_rewrite() {
+        let mut boxed: MuxSink = Box::<Vec<u8>>::default();
+        assert!(boxed.can_rewrite());
+        boxed.write_all(b"abcd").unwrap();
+        boxed.rewrite_behind(4, b"X").unwrap();
+    }
+
+    /// A sink without the capability.
+    struct Pipe;
+
+    impl Write for Pipe {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl SyncWrite for Pipe {
+        fn sync_data(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn other_sinks_cannot_rewrite() {
+        let mut pipe: MuxSink = Box::new(Pipe);
+        assert!(!pipe.can_rewrite());
+        let error = pipe.rewrite_behind(0, b"").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn files_opened_for_appending_refuse_to_rewrite() {
+        let path = std::env::temp_dir().join(format!(
+            "openrecord-rewrite-append-{}-{:?}.bin",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_file(&path);
+        let mut file = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap();
+        file.write_all(b"0123456789").unwrap();
+        // The write lands at the end in append mode: an error, not a
+        // silent append.
+        let error = file.rewrite_behind(8, b"ab").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        drop(file);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn files_rewrite_and_keep_appending_at_the_end() {
+        let path = std::env::temp_dir().join(format!(
+            "openrecord-rewrite-{}-{:?}.bin",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let mut file = std::fs::File::create(&path).unwrap();
+        file.write_all(b"0123456789").unwrap();
+        assert!(SyncWrite::can_rewrite(&file));
+        file.rewrite_behind(8, b"ab").unwrap();
+        file.write_all(b"Z").unwrap();
+        assert!(file.rewrite_behind(20, b"x").is_err());
+        file.write_all(b"Y").unwrap();
+        drop(file);
+        let bytes = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(bytes, b"01ab456789ZY");
+    }
 }

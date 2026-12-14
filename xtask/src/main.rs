@@ -4,10 +4,12 @@
 //!
 //! - `cargo run -p xtask -- check-architecture`
 //! - `cargo run -p xtask -- treemap [--check]`
+//! - `cargo run -p xtask -- camera-source [--next-to <executable or folder>]`
 
 #![forbid(unsafe_code)]
 
 mod architecture;
+mod camera_source;
 mod metadata;
 mod treemap;
 
@@ -22,7 +24,11 @@ usage: cargo run -p xtask -- <command>
 commands:
   check-architecture  check the crate layering (ADR-0002, ADR-0004)
   treemap             write docs/progress/treemap.svg from TASK.md
-  treemap --check     fail if docs/progress/treemap.svg is out of date";
+  treemap --check     fail if docs/progress/treemap.svg is out of date
+  camera-source       build the Windows camera component (static C runtime) and
+                      copy it into target/debug and target/release, next to the app
+  camera-source --next-to <executable or folder>
+                      the same, copied next to that executable instead";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -35,6 +41,10 @@ fn main() -> ExitCode {
         ["check-architecture"] => check_architecture(),
         ["treemap"] => treemap(false),
         ["treemap", "--check"] => treemap(true),
+        ["camera-source"] => camera_source::run(&repository_root(), None),
+        ["camera-source", "--next-to", path] => {
+            camera_source::run(&repository_root(), Some(Path::new(path)))
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)

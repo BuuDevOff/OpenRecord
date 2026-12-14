@@ -4,7 +4,7 @@
 //! missing; the status line shows that reason when the pointer is over the
 //! control. Everything here is pure so each case is unit-tested.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use gpui::SharedString;
@@ -63,6 +63,8 @@ pub const REPLAY_UNWIRED: &str = "Replay is not available yet.";
 pub const SCREENSHOT_UNWIRED: &str = "Screenshots are not available yet.";
 /// What starting the virtual camera does.
 const CAMERA_START: &str = "Start a webcam other apps can use.";
+/// While the camera component installs (ADR-0033).
+const CAMERA_INSTALLING: &str = "Installing the virtual camera…";
 
 /// Whether a control can be used, and if not, why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,6 +211,59 @@ impl RecordControl {
     }
 }
 
+/// What the status area offers after the recorder's sentence, until the
+/// next recording starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecordFollowUp {
+    /// Open the last recording's folder with the file selected.
+    ShowInFolder(PathBuf),
+    /// Open the Recording page of Settings: the last start failed on the
+    /// recordings folder.
+    OpenSettings,
+}
+
+impl RecordFollowUp {
+    /// The follow-up for `status` while `pending` is in flight.
+    /// `folder_problem` tells whether the last start failed on the
+    /// recordings folder.
+    pub fn from_status(
+        status: Option<&RecorderStatus>,
+        pending: Option<RecordAction>,
+        folder_problem: bool,
+    ) -> Option<Self> {
+        if pending.is_some() {
+            return None;
+        }
+        let Some(RecorderStatus::Ready { last, problem, .. }) = status else {
+            return None;
+        };
+        if folder_problem && problem.is_some() {
+            return Some(Self::OpenSettings);
+        }
+        last.as_ref()
+            .map(|last| Self::ShowInFolder(last.path.clone()))
+    }
+
+    /// The control's label.
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::ShowInFolder(_) => "Show in folder",
+            Self::OpenSettings => "Settings",
+        }
+    }
+
+    /// What the control does, for assistive technologies.
+    pub fn description(&self) -> &'static str {
+        match self {
+            Self::ShowInFolder(_) => "Opens the recording's folder with the file selected.",
+            Self::OpenSettings => "Opens the Recording settings to choose another folder.",
+        }
+    }
+}
+
+/// What the status line says when "Show in folder" finds the file gone.
+pub const RECORDING_MISSING: &str = "The last recording was moved or deleted.";
+
 /// The last component of `path`: the user sees the file's name, never the
 /// folder it is in.
 fn file_name(path: &Path) -> String {
@@ -234,6 +289,9 @@ pub enum CameraAction {
     Start,
     /// Stop it.
     Stop,
+    /// Open the setup dialog, which installs the camera component and
+    /// starts the camera (ADR-0033). In flight, the install.
+    Setup,
 }
 
 /// The virtual camera control, derived from the port's status.
@@ -245,16 +303,21 @@ pub struct VirtualCameraControl {
     pub kind: ButtonKind,
     /// What a press does; `None` when the control is disabled.
     pub action: Option<CameraAction>,
-    /// Why it is disabled, or what it is doing.
+    /// Why it is disabled, what it is doing, or why it must be set up
+    /// first.
     pub reason: Option<SharedString>,
 }
 
 impl VirtualCameraControl {
     /// The control for `status` (`None` until the first status arrives)
-    /// while `pending` is in flight.
+    /// while `pending` is in flight. `setup_offered` says whether the app
+    /// can install what a `NotInstalled` camera lacks (ADR-0033); when it
+    /// cannot (v4l2loopback on Linux), the control stays disabled with
+    /// the port's reason.
     pub fn from_status(
         status: Option<&VirtualCameraStatus>,
         pending: Option<CameraAction>,
+        setup_offered: bool,
     ) -> Self {
         let disabled = |label, reason: SharedString| Self {
             label,
@@ -269,14 +332,22 @@ impl VirtualCameraControl {
             (Some(CameraAction::Stop), _) => {
                 disabled("Stopping…", "Stopping the virtual camera…".into())
             }
+            (Some(CameraAction::Setup), _) => disabled("Installing…", CAMERA_INSTALLING.into()),
             (None, None) => disabled("Virtual camera", "Checking the virtual camera…".into()),
-            (
-                None,
-                Some(
-                    VirtualCameraStatus::Unsupported { reason }
-                    | VirtualCameraStatus::NotInstalled { reason },
-                ),
-            ) => disabled("Virtual camera", reason.clone().into()),
+            (None, Some(VirtualCameraStatus::Unsupported { reason })) => {
+                disabled("Virtual camera", reason.clone().into())
+            }
+            (None, Some(VirtualCameraStatus::NotInstalled { reason })) if !setup_offered => {
+                disabled("Virtual camera", reason.clone().into())
+            }
+            // The component is missing or this account is not allowed:
+            // a press opens the setup dialog.
+            (None, Some(VirtualCameraStatus::NotInstalled { reason })) => Self {
+                label: "Virtual camera",
+                kind: ButtonKind::Secondary,
+                action: Some(CameraAction::Setup),
+                reason: Some(reason.clone().into()),
+            },
             (None, Some(VirtualCameraStatus::Ready)) => Self {
                 label: "Virtual camera",
                 kind: ButtonKind::Secondary,
@@ -334,17 +405,24 @@ pub struct StatusLine<'a> {
     pub go_live: &'a Availability,
     /// Record as it stands.
     pub record: &'a RecordControl,
+    /// What the view found about the last recording (it was moved or
+    /// deleted), shown in place of the recorder's sentence.
+    pub record_note: Option<&'a SharedString>,
+    /// What the status area offers after the recorder's sentence.
+    pub follow_up: Option<&'a RecordFollowUp>,
     /// The virtual camera control as it stands.
     pub camera: &'a VirtualCameraControl,
 }
 
 impl StatusLine<'_> {
     /// The text of the status line. With nothing hovered: the last camera
-    /// error, else what the recorder has to say, else [`IDLE_STATUS`].
+    /// error, else what the view found about the last recording, else
+    /// what the recorder has to say, else [`IDLE_STATUS`].
     pub fn text(&self) -> SharedString {
         let Some(hovered) = self.hovered else {
             return self
                 .camera_error
+                .or(self.record_note)
                 .or(self.record.idle.as_ref())
                 .cloned()
                 .unwrap_or_else(|| IDLE_STATUS.into());
@@ -358,6 +436,16 @@ impl StatusLine<'_> {
             Hint::Readout => READOUT_HINT.into(),
             Hint::Chat => CHAT_HINT.into(),
         }
+    }
+
+    /// The follow-up the status area shows: it goes with the recorder's
+    /// sentence, so it is hidden while the line explains a hovered control
+    /// or shows a camera error, and those keep the whole line.
+    pub fn shown_follow_up(&self) -> Option<&RecordFollowUp> {
+        if self.hovered.is_some() || self.camera_error.is_some() {
+            return None;
+        }
+        self.follow_up
     }
 }
 
@@ -554,7 +642,7 @@ mod tests {
 
     #[test]
     fn the_camera_is_checked_before_its_status_arrives() {
-        let control = VirtualCameraControl::from_status(None, None);
+        let control = VirtualCameraControl::from_status(None, None, true);
         assert_eq!(control.action, None);
         assert_eq!(
             control.reason.as_deref(),
@@ -563,33 +651,51 @@ mod tests {
     }
 
     #[test]
-    fn an_unavailable_camera_shows_the_ports_reason() {
+    fn an_unsupported_camera_is_disabled_with_the_ports_reason() {
         let unsupported = VirtualCameraStatus::Unsupported {
             reason: "Needs Windows 11.".into(),
         };
-        let control = VirtualCameraControl::from_status(Some(&unsupported), None);
+        let control = VirtualCameraControl::from_status(Some(&unsupported), None, true);
         assert_eq!(control.action, None);
         assert_eq!(control.reason.as_deref(), Some("Needs Windows 11."));
+    }
 
+    #[test]
+    fn a_camera_not_installed_offers_the_setup_and_says_why() {
         let missing = VirtualCameraStatus::NotInstalled {
-            reason: "Install the camera component from Settings.".into(),
+            reason: "The camera is not installed yet.".into(),
         };
-        let control = VirtualCameraControl::from_status(Some(&missing), None);
+        let control = VirtualCameraControl::from_status(Some(&missing), None, true);
+        assert_eq!(control.action, Some(CameraAction::Setup));
+        assert_eq!(control.label, "Virtual camera");
+        assert_eq!(control.hint(), "The camera is not installed yet.");
+
+        let installing =
+            VirtualCameraControl::from_status(Some(&missing), Some(CameraAction::Setup), true);
+        assert_eq!(installing.action, None);
+        assert_eq!(installing.label, "Installing…");
+        assert_eq!(installing.hint(), CAMERA_INSTALLING);
+
+        // Nothing the app can install (v4l2loopback on Linux): disabled,
+        // with the port's reason.
+        let loopback = VirtualCameraStatus::NotInstalled {
+            reason: "Load v4l2loopback.".into(),
+        };
+        let control = VirtualCameraControl::from_status(Some(&loopback), None, false);
         assert_eq!(control.action, None);
-        assert_eq!(
-            control.hint(),
-            "Install the camera component from Settings."
-        );
+        assert_eq!(control.hint(), "Load v4l2loopback.");
     }
 
     #[test]
     fn a_ready_camera_starts_and_a_running_one_stops() {
-        let ready = VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None);
+        let ready =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
         assert_eq!(ready.action, Some(CameraAction::Start));
         assert_eq!(ready.kind, ButtonKind::Secondary);
         assert_eq!(ready.reason, None);
 
-        let running = VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Running), None);
+        let running =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Running), None, true);
         assert_eq!(running.action, Some(CameraAction::Stop));
         assert_eq!(running.kind, ButtonKind::Primary);
         assert_eq!(running.label, "Virtual camera on");
@@ -600,12 +706,14 @@ mod tests {
         let starting = VirtualCameraControl::from_status(
             Some(&VirtualCameraStatus::Ready),
             Some(CameraAction::Start),
+            true,
         );
         assert_eq!(starting.label, "Starting…");
         assert_eq!(starting.action, None);
         let stopping = VirtualCameraControl::from_status(
             Some(&VirtualCameraStatus::Running),
             Some(CameraAction::Stop),
+            true,
         );
         assert_eq!(stopping.label, "Stopping…");
         assert_eq!(stopping.action, None);
@@ -620,12 +728,15 @@ mod tests {
                 reason: "Not in this build.".into(),
             }),
             None,
+            true,
         );
         let line = |hovered, camera_error| StatusLine {
             hovered,
             camera_error,
             go_live: &go_live,
             record: &record,
+            record_note: None,
+            follow_up: None,
             camera: &camera,
         };
         assert_eq!(line(None, None).text(), IDLE_STATUS);
@@ -655,13 +766,16 @@ mod tests {
     #[test]
     fn the_idle_line_tells_what_the_recorder_does() {
         let go_live = go_live(false, 0);
-        let camera = VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None);
+        let camera =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
         let text = |record: &RecordControl, camera_error| {
             StatusLine {
                 hovered: None,
                 camera_error,
                 go_live: &go_live,
                 record,
+                record_note: None,
+                follow_up: None,
                 camera: &camera,
             }
             .text()
@@ -683,6 +797,115 @@ mod tests {
         assert_eq!(text(&unavailable, None), IDLE_STATUS);
     }
 
+    fn clip() -> PathBuf {
+        Path::new("Videos").join("Open Record").join("Clip.mp4")
+    }
+
+    #[test]
+    fn a_saved_recording_offers_show_in_folder_until_the_next_start() {
+        let follow_up = RecordFollowUp::from_status;
+        let saved = ready(Some("Clip.mp4"), None);
+        let show = Some(RecordFollowUp::ShowInFolder(clip()));
+        assert_eq!(follow_up(Some(&saved), None, false), show);
+        // A recording that ended with an error kept its file: shown too.
+        let incomplete = ready(
+            Some("Clip.mp4"),
+            Some("The recording ended with an error; the file was kept."),
+        );
+        assert_eq!(follow_up(Some(&incomplete), None, false), show);
+        // Nothing recorded yet, a start or stop in flight, a recording
+        // running: nothing to show.
+        assert_eq!(follow_up(Some(&ready(None, None)), None, false), None);
+        assert_eq!(
+            follow_up(Some(&saved), Some(RecordAction::Start), false),
+            None
+        );
+        assert_eq!(
+            follow_up(Some(&RecorderStatus::Starting), None, false),
+            None
+        );
+        assert_eq!(follow_up(Some(&recording(3)), None, false), None);
+        assert_eq!(follow_up(None, None, false), None);
+    }
+
+    #[test]
+    fn a_start_that_failed_on_the_folder_links_to_the_recording_settings() {
+        let follow_up = RecordFollowUp::from_status;
+        let failed = ready(
+            Some("Clip.mp4"),
+            Some("Could not start recording: The folder is not available."),
+        );
+        assert_eq!(
+            follow_up(Some(&failed), None, true),
+            Some(RecordFollowUp::OpenSettings)
+        );
+        // Any other failure keeps the last file at hand.
+        assert_eq!(
+            follow_up(Some(&failed), None, false),
+            Some(RecordFollowUp::ShowInFolder(clip()))
+        );
+        // The link goes with the sentence that explains it.
+        assert_eq!(
+            follow_up(Some(&ready(Some("Clip.mp4"), None)), None, true),
+            Some(RecordFollowUp::ShowInFolder(clip()))
+        );
+        let first_start = ready(
+            None,
+            Some("Could not start recording: There is no Videos folder."),
+        );
+        assert_eq!(
+            follow_up(Some(&first_start), None, true),
+            Some(RecordFollowUp::OpenSettings)
+        );
+    }
+
+    #[test]
+    fn the_follow_up_goes_with_the_recorders_sentence() {
+        let go_live = go_live(false, 0);
+        let camera =
+            VirtualCameraControl::from_status(Some(&VirtualCameraStatus::Ready), None, true);
+        let record = RecordControl::from_status(Some(&ready(Some("Clip.mp4"), None)), None);
+        let show = RecordFollowUp::ShowInFolder(clip());
+        let missing: SharedString = RECORDING_MISSING.into();
+        let error: SharedString = "Could not start the virtual camera.".into();
+        let line = |hovered, camera_error, record_note| StatusLine {
+            hovered,
+            camera_error,
+            go_live: &go_live,
+            record: &record,
+            record_note,
+            follow_up: Some(&show),
+            camera: &camera,
+        };
+        assert_eq!(line(None, None, None).text(), "Saved Clip.mp4");
+        assert_eq!(line(None, None, None).shown_follow_up(), Some(&show));
+        // A file found gone is said in place of "Saved …"; the action stays
+        // so it can be tried again.
+        assert_eq!(line(None, None, Some(&missing)).text(), RECORDING_MISSING);
+        assert_eq!(
+            line(None, None, Some(&missing)).shown_follow_up(),
+            Some(&show)
+        );
+        // A hovered control or a camera error takes the whole line.
+        assert_eq!(line(Some(Hint::Chat), None, None).shown_follow_up(), None);
+        assert_eq!(line(None, Some(&error), None).shown_follow_up(), None);
+        assert_eq!(line(None, Some(&error), Some(&missing)).text(), error);
+    }
+
+    #[test]
+    fn follow_up_texts_are_short_and_plain() {
+        let show = RecordFollowUp::ShowInFolder(clip());
+        assert_eq!(show.label(), "Show in folder");
+        assert_eq!(RecordFollowUp::OpenSettings.label(), "Settings");
+        for follow_up in [show, RecordFollowUp::OpenSettings] {
+            let description = follow_up.description();
+            assert!(description.ends_with('.'), "{description}");
+            assert!(description.chars().count() <= STATUS_BUDGET);
+        }
+        assert!(RECORDING_MISSING.chars().count() <= STATUS_BUDGET);
+        assert!(RECORDING_MISSING.ends_with('.'));
+    }
+
     #[test]
     fn every_fixed_status_text_fits_the_smallest_window() {
         let hints = [
@@ -701,6 +924,7 @@ mod tests {
             (Some(VirtualCameraStatus::Running), None),
             (Some(VirtualCameraStatus::Ready), Some(CameraAction::Start)),
             (Some(VirtualCameraStatus::Running), Some(CameraAction::Stop)),
+            (Some(VirtualCameraStatus::Ready), Some(CameraAction::Setup)),
         ];
         // The recorder's own sentences (setup, reasons, problems) come from
         // a port; these use the launcher's longest setup and the longest
@@ -733,13 +957,16 @@ mod tests {
                     let record =
                         RecordControl::from_status(record_status.as_ref(), *record_pending);
                     for (status, pending) in &cameras {
-                        let camera = VirtualCameraControl::from_status(status.as_ref(), *pending);
+                        let camera =
+                            VirtualCameraControl::from_status(status.as_ref(), *pending, true);
                         for hovered in hints {
                             let text = StatusLine {
                                 hovered,
                                 camera_error: None,
                                 go_live: &go_live,
                                 record: &record,
+                                record_note: None,
+                                follow_up: None,
                                 camera: &camera,
                             }
                             .text();

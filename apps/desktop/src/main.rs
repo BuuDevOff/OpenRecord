@@ -13,16 +13,23 @@
 //!   scene files (ADR-0026), and save the collection once more when the
 //!   window closes.
 //! - Draw the active scene for the preview stage, with display capture on
-//!   Windows, still images and the CPU preview renderer (ADR-0028).
+//!   Windows, still images, and the Direct3D 11 preview renderer on
+//!   Windows or the CPU one (ADR-0028, ADR-0030).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
-//!   NVENC H.264 or the software AV1 encoder, into the user's Videos
-//!   folder; elsewhere the control says recording is not available yet.
-//!   A recording still running when the window closes is stopped.
+//!   NVENC H.264 or the software AV1 encoder, into the folder chosen in
+//!   Settings or the user's Videos folder; elsewhere the control says
+//!   recording is not available yet. A recording still running when the
+//!   window closes is stopped.
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
 //! - Wire the operating system's resource counters (ADR-0015).
-//! - Wire the platform's virtual camera backend (ADR-0016).
+//! - Wire the platform's exposure tracker, which tells the views whether a
+//!   part of the window can be seen (ADR-0034).
+//! - Wire the platform's virtual camera backend (ADR-0016) and the
+//!   install and removal of its component (ADR-0033). Started as that
+//!   elevated step (`--vcam-install`, `--vcam-uninstall`), the process
+//!   does only the step and exits, before anything else runs.
 //! - Build the stream fan-out service over the RTMP and RTMPS adapter
 //!   (ADR-0023). It stays idle: no UI control starts a stream yet.
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
@@ -37,10 +44,11 @@
 // lines then go nowhere; a debug build keeps the console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod preview;
 mod recording;
 mod recovery;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -56,9 +64,9 @@ use openrecord_application::services::scene::{SaveState, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::ImageFileLoader;
-use openrecord_compositor::CpuPreviewRenderer;
 use openrecord_domain::version::Version;
-use openrecord_platform::{SystemResourceMonitor, SystemWindowBackdrop};
+use openrecord_media_core::{MediaClock, SystemMediaClock};
+use openrecord_platform::{SystemExposureTracker, SystemResourceMonitor, SystemWindowBackdrop};
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
@@ -72,15 +80,15 @@ use openrecord_updates::{DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
-use crate::recording::RecordingsFolder;
-
-/// Debug builds: the folder recordings go to instead of the Videos folder
-/// (ADR-0027), for development runs that must not write there.
-const RECORDINGS_DIR_VARIABLE: &str = "OPENRECORD_RECORDINGS_DIR";
 /// How long closing the window waits for a start or stop in flight.
 const EXIT_WAIT: Duration = Duration::from_secs(60);
 
 fn main() {
+    // First, before logging or any window: the elevated install step of
+    // the virtual camera relaunches this executable (ADR-0033).
+    if let Some(code) = openrecord_virtual_camera::run_setup_step() {
+        std::process::exit(code);
+    }
     init_tracing();
     info!(
         version = env!("CARGO_PKG_VERSION"),
@@ -98,22 +106,27 @@ fn main() {
     let services = with_persistent_workspace(services);
     let services = with_persistent_scenes(services);
     let mut services = with_program_preview(services);
+    // The one recordings folder: the Record control writes to it, the
+    // Recording page of Settings shows and changes it, and the startup
+    // recovery scan reads the folder its `current()` names at startup.
+    let recordings = recording::recordings_folder(Arc::clone(&services.preferences));
     // Nothing is probed until the Production tab first asks for the
     // status, on a background thread.
-    // The one place the recordings folder is named: the Record control
-    // writes there and the recovery scan reads it.
-    let folder = recordings_folder();
     let outputs = Arc::new(recovery::OutputsInUse::default());
     let recorder = Arc::new(RecorderService::new(
         recovery::track(recording::launcher(), &outputs),
-        Arc::new(folder.clone()),
+        Arc::clone(&recordings) as _,
     ));
     services.recorder = Arc::clone(&recorder) as _;
-    services.recovery = recovery::start(folder.path(), outputs);
+    services.recovery = recovery::start(recordings.current().as_deref(), outputs);
+    services.recordings_folder = recordings as _;
     services.resources = Arc::new(SystemResourceMonitor::new());
     services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
+    // Its thread and hooks start with the first watched region.
+    services.exposure = Arc::new(SystemExposureTracker::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     services.updates = update_services();
+    services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // Kept for the whole session. Nothing starts a stream yet: no UI
     // control is wired to it (ADR-0023).
     let _streaming = Arc::new(StreamingService::new(
@@ -167,23 +180,6 @@ fn update_services() -> UpdateServices {
         installer,
         version: version.to_owned(),
     }
-}
-
-/// Recordings go to `Open Record` in the user's Videos folder. Debug
-/// builds take [`RECORDINGS_DIR_VARIABLE`] instead when it is set and not
-/// empty. The folder is created when a recording starts.
-fn recordings_folder() -> RecordingsFolder {
-    if cfg!(debug_assertions) {
-        if let Some(dir) = std::env::var_os(RECORDINGS_DIR_VARIABLE).filter(|dir| !dir.is_empty()) {
-            warn!("{RECORDINGS_DIR_VARIABLE} is set: recordings go to the folder it names");
-            return RecordingsFolder::new(Some(PathBuf::from(dir)));
-        }
-    }
-    let directory = openrecord_storage::paths::recordings_dir();
-    if directory.is_none() {
-        warn!("no Videos folder: the Record control cannot record");
-    }
-    RecordingsFolder::new(directory)
 }
 
 fn init_tracing() {
@@ -409,16 +405,20 @@ fn with_persistent_scenes(mut services: UiServices) -> UiServices {
 }
 
 /// Draw the active scene of the wired collection for the preview stage
-/// (ADR-0028). The preview runs only while the stage is on screen.
+/// (ADR-0028). The preview runs only while the stage is on screen. Its
+/// renders are timed on the capture's clock and summarised in the debug
+/// log (ADR-0030).
 fn with_program_preview(mut services: UiServices) -> UiServices {
-    let (capture, capture_unavailable) = display_capture();
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let (capture, capture_unavailable) = display_capture(&clock);
+    let renderer = preview::renderer(clock);
     let preview = Arc::new(ProgramPreviewService::new(
         Arc::clone(&services.scenes.service),
         PreviewPorts {
             capture,
             capture_unavailable,
             images: Arc::new(ImageFileLoader::new()),
-            renderer: Arc::new(CpuPreviewRenderer::new()),
+            renderer,
         },
         PreviewConfig::DEFAULT,
     ));
@@ -427,17 +427,17 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     services
 }
 
-/// Display capture through Windows.Graphics.Capture, frames on the CPU.
+/// Display capture through Windows.Graphics.Capture, frames on the CPU,
+/// stamped on `clock`.
 #[cfg(windows)]
-fn display_capture() -> (Option<Arc<dyn VideoCapturePort>>, String) {
-    let clock = Arc::new(openrecord_media_core::SystemMediaClock::new());
-    let port = openrecord_capture::windows::WindowsCapturePort::new(clock);
+fn display_capture(clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
+    let port = openrecord_capture::windows::WindowsCapturePort::new(Arc::clone(clock));
     (Some(Arc::new(port)), String::new())
 }
 
 /// Display capture is wired on Windows only so far.
 #[cfg(not(windows))]
-fn display_capture() -> (Option<Arc<dyn VideoCapturePort>>, String) {
+fn display_capture(_clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
     (
         None,
         "Display capture is not available on this system yet.".to_owned(),

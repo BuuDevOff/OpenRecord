@@ -106,6 +106,39 @@ pub(crate) fn write_mp4a_entry(out: &mut Vec<u8>, track: &AudioTrackConfig, asc:
     });
 }
 
+/// The QuickTime `mp4a` sound description (ADR-0070): version 1, whose
+/// extra fields give the samples per packet, compression ID -2 (variable
+/// bitrate), and a `wave` box holding `frma` (`mp4a`), an empty `mp4a`
+/// box, the `esds` and a terminator, as FFmpeg's MOV muxer writes AAC.
+/// The layout follows Apple's QuickTime File Format description as far as
+/// we know it; it was not checked against that document here, and Media
+/// Foundation's decode is the test.
+pub(crate) fn write_quicktime_mp4a_entry(out: &mut Vec<u8>, track: &AudioTrackConfig, asc: &[u8]) {
+    write_box(out, *b"mp4a", |out| {
+        out.extend_from_slice(&[0; 6]);
+        out.put_u16(1); // data_reference_index
+        out.put_u16(1); // version
+        out.put_u16(0); // revision level
+        out.put_u32(0); // vendor
+        out.put_u16(u16::from(track.channels));
+        out.put_u16(16); // sample size
+        out.put_u16(0xFFFE); // compression ID -2: variable bitrate
+        out.put_u16(0); // packet size
+        out.put_u32(track.sample_rate.min(0xFFFF) << 16);
+        out.put_u32(track.frame_samples); // samples per packet
+        out.put_u32(0); // bytes per packet: variable
+        out.put_u32(0); // bytes per frame: variable
+        out.put_u32(2); // bytes per sample
+        write_box(out, *b"wave", |out| {
+            write_box(out, *b"frma", |out| out.extend_from_slice(b"mp4a"));
+            write_box(out, *b"mp4a", |out| out.put_u32(0));
+            write_esds(out, track, asc);
+            out.put_u32(8); // terminator: an empty box of type 0
+            out.put_u32(0);
+        });
+    });
+}
+
 /// The edit list of an audio track: one edit that starts presentation
 /// `priming` samples into the media, so the encoder delay is not played.
 /// Its duration is 0, "to the end of the media", because a fragmented
@@ -210,6 +243,38 @@ mod tests {
         assert_eq!(&body[32..36], b"esds");
         let size = u32::from_be_bytes(out[..4].try_into().unwrap()) as usize;
         assert_eq!(size, out.len());
+    }
+
+    #[test]
+    fn the_quicktime_entry_is_version_1_with_a_wave_box() {
+        let mut out = Vec::new();
+        write_quicktime_mp4a_entry(&mut out, &track(2), &[0x11, 0x90]);
+        let size = u32::from_be_bytes(out[..4].try_into().unwrap()) as usize;
+        assert_eq!(size, out.len());
+        assert_eq!(&out[4..8], b"mp4a");
+        let body = &out[8..];
+        assert_eq!(&body[6..8], &[0, 1]); // data_reference_index
+        assert_eq!(&body[8..10], &[0, 1]); // version 1
+        assert_eq!(&body[16..18], &[0, 2]); // channels
+        assert_eq!(&body[18..20], &[0, 16]); // sample size
+        assert_eq!(&body[20..22], &[0xFF, 0xFE]); // compression ID -2
+        assert_eq!(&body[24..28], &(48_000_u32 << 16).to_be_bytes());
+        assert_eq!(&body[28..32], &1024_u32.to_be_bytes()); // samples per packet
+        assert_eq!(&body[40..44], &2_u32.to_be_bytes()); // bytes per sample
+        let wave = &body[44..];
+        assert_eq!(&wave[4..8], b"wave");
+        assert_eq!(
+            &wave[8..20],
+            &[0, 0, 0, 12, b'f', b'r', b'm', b'a', b'm', b'p', b'4', b'a']
+        );
+        assert_eq!(
+            &wave[20..32],
+            &[0, 0, 0, 12, b'm', b'p', b'4', b'a', 0, 0, 0, 0]
+        );
+        let mut esds = Vec::new();
+        write_esds(&mut esds, &track(2), &[0x11, 0x90]);
+        assert_eq!(&wave[32..32 + esds.len()], &esds[..]);
+        assert_eq!(&wave[32 + esds.len()..], &[0, 0, 0, 8, 0, 0, 0, 0]);
     }
 
     #[test]

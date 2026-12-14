@@ -1,21 +1,25 @@
 //! Program preview ports (ADR-0028).
 //!
 //! The preview stage reads [`ProgramPreview`]: a status, start and stop,
-//! and the newest frame, which it never waits for. Behind it,
+//! and the newest frame, which it never waits for; a [`FrameSubscription`]
+//! tells it when a frame is published. Behind it,
 //! [`crate::services::program_preview::ProgramPreviewService`] draws the
 //! active scene with a [`PreviewRenderer`] and the still images a
 //! [`StillImageLoader`] decodes. [`CaptureTargets`] lists what a capture
-//! source can point at, for the source's menu. The preview also tells the
-//! size it drew each source at, so the stage can place items on the canvas
-//! (ADR-0029).
+//! source can point at, for the source's menu. The preview also tells
+//! what each frame was drawn from, so the stage can place items on the
+//! canvas where the frame shows them (ADR-0029).
 
 use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+use futures::channel::mpsc;
+use futures::StreamExt;
 use openrecord_domain::canvas::Size;
-use openrecord_domain::ids::SourceId;
+use openrecord_domain::ids::{SceneId, SourceId};
+use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::source::CaptureTarget;
 use openrecord_media_core::VideoFrame;
 
@@ -41,6 +45,64 @@ impl fmt::Debug for PreviewFrame {
             .field("height", &self.height)
             .field("sequence", &self.sequence)
             .finish_non_exhaustive()
+    }
+}
+
+/// A frame of the preview and what it was drawn from, read together.
+#[derive(Debug, Clone)]
+pub struct DrawnFrame {
+    /// The frame.
+    pub frame: Arc<PreviewFrame>,
+    /// The scenes the frame was drawn from.
+    pub collection: Arc<SceneCollection>,
+    /// The scene drawn; `None` when there was none.
+    pub scene: Option<SceneId>,
+    /// The size, in pixels, every source drawn was laid out with.
+    pub sizes: Arc<HashMap<SourceId, Size>>,
+    /// Revision of the scenes when the drawing began: `collection` is at
+    /// this revision or a later one.
+    pub revision: u64,
+}
+
+/// Wakes when the preview publishes a frame (see
+/// [`ProgramPreview::subscribe`]). Frames published while nobody waits
+/// wake once.
+#[derive(Debug)]
+pub struct FrameSubscription {
+    receiver: mpsc::Receiver<()>,
+    /// Holds the channel of a subscription that never wakes open.
+    _open: Option<mpsc::Sender<()>>,
+}
+
+impl FrameSubscription {
+    /// A subscription, and the sender a preview wakes it with.
+    pub(crate) fn channel() -> (mpsc::Sender<()>, Self) {
+        // No buffer: the one sender has one slot, so frames published
+        // while a wake is pending merge into it.
+        let (sender, receiver) = mpsc::channel(0);
+        (
+            sender,
+            Self {
+                receiver,
+                _open: None,
+            },
+        )
+    }
+
+    /// A subscription that never wakes.
+    #[must_use]
+    pub fn never() -> Self {
+        let (sender, receiver) = mpsc::channel(0);
+        Self {
+            receiver,
+            _open: Some(sender),
+        }
+    }
+
+    /// Wait for the next frame: `true` when one was published, `false`
+    /// once the preview is gone.
+    pub async fn next(&mut self) -> bool {
+        self.receiver.next().await.is_some()
     }
 }
 
@@ -93,6 +155,19 @@ pub trait ProgramPreview: Send + Sync {
     /// with. Empty until a frame is drawn, and by default.
     fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
         Arc::default()
+    }
+
+    /// The newest frame and what it was drawn from, if one was drawn
+    /// since the last start. `None` by default: a preview that draws
+    /// frames tells it.
+    fn drawn(&self) -> Option<DrawnFrame> {
+        None
+    }
+
+    /// Wakes whenever a frame is published, so that it can be shown at
+    /// once. By default it never wakes.
+    fn subscribe(&self) -> FrameSubscription {
+        FrameSubscription::never()
     }
 }
 

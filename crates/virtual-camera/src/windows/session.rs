@@ -3,7 +3,7 @@
 //! `start` spawns a thread that enters the multithreaded COM apartment,
 //! claims the single-writer mutex, calls `MFStartup`, creates the camera
 //! with `MFCreateVirtualCamera(SoftwareCameraSource, Session,
-//! CurrentUser, "Open Record", CLSID)` and starts it. A session camera
+//! CurrentUser, <the user's camera name>, CLSID)` and starts it. A session camera
 //! needs no administrator rights and disappears when it is shut down or
 //! the process ends. The thread keeps the camera until `shutdown`, then
 //! undoes everything in reverse order on the same thread, which the

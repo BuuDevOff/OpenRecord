@@ -8,10 +8,10 @@
   hotkeys category of Settings); ADR-0002 (hexagonal architecture);
   ADR-0004 (GPUI version pin); ADR-0006 (`PermissionKind`); ADR-0015
   (resource monitoring, whose `unsafe` rule for `openrecord-platform`
-  this ADR reuses); ADR-0027 and the unmerged branch
-  `feat/recordings-folder` (Show in folder, commits `9160ca9` and
-  `8fc904f`); ADR-0032 (window backdrop port); the unmerged ADR-0034
-  on `feat/preview-exposure` (commit `aee48b3`); ADR-0063 (storage);
+  this ADR reuses); ADR-0027 and the branch
+  `feat/recordings-folder`, merged since (Show in folder, commits `9160ca9` and
+  `8fc904f`); ADR-0032 (window backdrop port); ADR-0034, merged since
+  from `feat/preview-exposure` (commit `aee48b3`); ADR-0063 (storage);
   ADR-0064 (plugin capabilities).
 - **Supersedes / superseded by:** none
 
@@ -147,7 +147,7 @@ run on other threads (`docs/architecture/threading.md`).
 
 ### Already decided elsewhere
 
-- **Exposure.** The unmerged ADR-0034 (`feat/preview-exposure`,
+- **Exposure.** ADR-0034, merged since, (`feat/preview-exposure`,
   `aee48b3`) adds `ports::exposure`: whether a region of a window can be
   seen, including a display that is off and a locked session, through
   `RegisterPowerSettingNotification` and
@@ -156,7 +156,7 @@ run on other threads (`docs/architecture/threading.md`).
   `ports::window_backdrop` and its Windows adapter,
   `SystemWindowBackdrop`, in `openrecord-platform`. This ADR does not
   touch it.
-- **Show in folder.** The unmerged `feat/recordings-folder` (`9160ca9`)
+- **Show in folder.** `feat/recordings-folder`, merged since (`9160ca9`)
   shows a recording in the file manager from the UI:
   `crates/ui/src/views/production/record.rs` checks that the file is
   there on the background executor, then calls `cx.reveal_path`;

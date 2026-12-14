@@ -9,7 +9,7 @@ use openrecord_domain::canvas::Size;
 use openrecord_domain::scene::limits::{MAX_EDGE, MAX_POSITION, MAX_SCALE};
 use openrecord_domain::scene::{Affine2, Alignment, Bounds, BoundsFit, PointF, Transform, Vec2};
 
-use super::{box_matrix, extent, Placed, Shape};
+use super::{drawn, extent, Placed, Shape};
 
 /// The shortest side a resize leaves, in the box's units.
 pub const MIN_SIDE: f64 = 1.0;
@@ -122,8 +122,8 @@ pub fn moved(placed: &Placed, delta: PointF) -> Transform {
 /// `placed` resized by dragging `handle` to `pointer`: the opposite
 /// handle stays where it is, and no side gets shorter than [`MIN_SIDE`].
 /// A corner keeps the box's aspect ratio when `keep_aspect`. With bounds,
-/// the bounds change; otherwise the scale does, keeping its sign. `None`
-/// for a group.
+/// the bounds become the new box (see [`sized`]); otherwise the scale
+/// changes, keeping its sign. `None` for a group.
 #[must_use]
 pub fn resized(
     placed: &Placed,
@@ -167,34 +167,44 @@ fn side(side: Side, pointer: f64, fixed: f64, length: f64) -> f64 {
 /// `placed` with a box `size` large, the point opposite `handle` kept in
 /// place. Pass the corner opposite a corner, or the middle of the edge
 /// opposite an edge.
+///
+/// With bounds, the bounds become that box, so the content fills them.
+/// When the box no longer has the content's aspect ratio, only stretching
+/// fills it, and the fit becomes [`BoundsFit::Stretch`]; the item keeps
+/// its size on the canvas if its source changes size later.
 pub(super) fn sized(placed: &Placed, size: (f64, f64), handle: Handle) -> Transform {
-    let mut transform = placed.transform;
-    let size = match (transform.bounds.as_mut(), placed.content) {
-        (Some(bounds), _) => {
-            let edge = f64::from(MAX_EDGE);
-            let size = (size.0.clamp(1.0, edge), size.1.clamp(1.0, edge));
-            bounds.size = Vec2::new(narrow(size.0), narrow(size.1));
-            size
-        }
-        (None, Some(content)) => {
-            let (width, height) = extent(content.cropped);
-            let max = f64::from(MAX_SCALE);
-            let kx = (size.0 / width).min(max);
-            let ky = (size.1 / height).min(max);
-            transform.scale =
-                Vec2::new(signed(kx, transform.scale.x), signed(ky, transform.scale.y));
-            (width * kx, height * ky)
-        }
-        (None, None) => return transform,
+    let Some(content) = placed.content else {
+        return placed.transform;
     };
+    let content = extent(content.cropped);
+    let mut transform = placed.transform;
+    if let Some(bounds) = transform.bounds.as_mut() {
+        let edge = f64::from(MAX_EDGE);
+        let size = (size.0.clamp(1.0, edge), size.1.clamp(1.0, edge));
+        if !same_aspect(size, content) {
+            bounds.fit = BoundsFit::Stretch;
+        }
+        bounds.size = Vec2::new(narrow(size.0), narrow(size.1));
+    } else {
+        let max = f64::from(MAX_SCALE);
+        let kx = (size.0 / content.0).min(max);
+        let ky = (size.1 / content.1).min(max);
+        transform.scale = Vec2::new(signed(kx, transform.scale.x), signed(ky, transform.scale.y));
+    }
+    let (after, _) = drawn(&transform, content);
     let (ox, oy) = handle.opposite();
     reanchored(
         transform,
         placed,
         (ox * placed.size.0, oy * placed.size.1),
-        (ox * size.0, oy * size.1),
-        size,
+        (ox * after.0, oy * after.1),
+        content,
     )
+}
+
+/// Whether `a` and `b` have the same aspect ratio, to a millionth.
+fn same_aspect(a: (f64, f64), b: (f64, f64)) -> bool {
+    (a.0 * b.1 - a.1 * b.0).abs() <= 1e-6 * (a.0 * b.1).abs()
 }
 
 /// `placed` cropped by dragging the edge `handle` to `pointer`. The
@@ -255,7 +265,7 @@ pub fn cropped(placed: &Placed, handle: Handle, pointer: PointF) -> Option<Trans
         &start,
         (ox * start.size.0, oy * start.size.1),
         (ox * size.0, oy * size.1),
-        size,
+        extent(left),
     ))
 }
 
@@ -269,34 +279,23 @@ fn moved_edge(edge: u32, pixels: i64, length: u32, far: u32) -> u32 {
 }
 
 /// `placed` without bounds, drawn the same: the scale the bounds fitted
-/// the content with, the box shrunk or grown to the content. `None` when
-/// that scale is larger than a scale may be.
+/// the content with, in the same box. `None` when that scale is larger
+/// than a scale may be.
 fn unbounded(placed: &Placed) -> Option<Placed> {
-    let Some(bounds) = placed.transform.bounds else {
+    if placed.transform.bounds.is_none() {
         return Some(placed.clone());
-    };
+    }
     let content = extent(placed.content?.cropped);
-    let (kx, ky) = bounds.fit.factors(content, placed.size);
+    let (kx, ky) = (placed.size.0 / content.0, placed.size.1 / content.1);
     let max = f64::from(MAX_SCALE);
     if !(kx.is_finite() && ky.is_finite()) || kx > max || ky > max || kx <= 0.0 || ky <= 0.0 {
         return None;
     }
-    let (fx, fy) = bounds.align.fractions();
-    let offset = (
-        (placed.size.0 - content.0 * kx) * fx,
-        (placed.size.1 - content.1 * ky) * fy,
-    );
     let mut transform = placed.transform;
     transform.bounds = None;
     transform.scale = Vec2::new(signed(kx, transform.scale.x), signed(ky, transform.scale.y));
-    let size = (content.0 * kx, content.1 * ky);
-    let transform = reanchored(transform, placed, offset, (0.0, 0.0), size);
-    Some(Placed {
-        transform,
-        frame: placed.parent.compose(box_matrix(&transform, size)),
-        size,
-        ..placed.clone()
-    })
+    let transform = reanchored(transform, placed, (0.0, 0.0), (0.0, 0.0), content);
+    placed.with_transform(transform)
 }
 
 /// `placed` moved so that its box is centred on a canvas of `canvas`
@@ -362,21 +361,21 @@ fn similarity(map: Affine2) -> Option<(f64, f64)> {
     (even && scale > 0.0 && scale.is_finite()).then(|| (scale, map.b.atan2(map.a).to_degrees()))
 }
 
-/// `transform`, whose box is now `new` large, moved so that the point
-/// `at_new` of the new box lands where the point `at_old` of the box of
-/// `placed` was. The turn and the anchor are those of `transform`.
+/// `transform`, which draws content `content` large, moved so that the
+/// point `at_new` of its box lands where the point `at_old` of the box of
+/// `placed` was. The turn is that of `transform`, which must be the turn
+/// of `placed`.
 fn reanchored(
     mut transform: Transform,
     placed: &Placed,
     at_old: (f64, f64),
     at_new: (f64, f64),
-    new: (f64, f64),
+    content: (f64, f64),
 ) -> Transform {
-    let (ax, ay) = transform.alignment.fractions();
-    let old = placed.size;
+    let (_, anchor) = drawn(&transform, content);
     let shift = PointF::new(
-        (at_old.0 - ax * old.0) - (at_new.0 - ax * new.0),
-        (at_old.1 - ay * old.1) - (at_new.1 - ay * new.1),
+        (at_old.0 - placed.anchor.0) - (at_new.0 - anchor.0),
+        (at_old.1 - placed.anchor.1) - (at_new.1 - anchor.1),
     );
     let shift = Affine2::rotation_deg(f64::from(transform.rotation_deg)).apply(shift);
     transform.position = Vec2::new(

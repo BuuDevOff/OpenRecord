@@ -13,6 +13,58 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- More file formats (ADR-0070, proposed): classic MP4 and QuickTime MOV
+  with the index at the end, and Matroska (.mkv) and WebM (.webm) written
+  cluster by cluster, so a Matroska file cut short keeps its complete
+  clusters. Each takes one video track and up to 32 audio tracks. A codec
+  and container matrix refuses a codec a format does not take before
+  anything is written, with the reason; `docs/formats.md` lists what goes
+  where. Classic MP4 and MOV are not crash-safe, and recovery reads
+  fragmented MP4 only, so recordings still use fragmented MP4.
+
+- Production workspace layout (ADR-0041, proposed): splitters beside the
+  rails and above the mixer, by pointer or keyboard; buttons that show or
+  hide each rail and fold the mixer; the mixer docked under the preview
+  or at the foot of the right rail; a Layout menu that resets the layout,
+  saves up to 8 layouts and shows a saved one; preview only with
+  Ctrl+Shift+F (Cmd+Shift+F on macOS), Esc to come back. The layout is
+  kept in `workspace.json` (format version 2; version 1 still reads).
+  Settings > Appearance > Display offers Default, Focus on the preview
+  and Large mixer, and Motion, Full or Reduced. Checked with headless
+  GPUI tests on Windows 11, not yet looked at on screen.
+- Glass controls v2: design tokens (type scale, control heights, icon
+  sizes, elevation, glow, springs), violet and graphite buttons, switch,
+  slider and segmented control with specular edges, 28 shared icons, one
+  focus ring, tooltips (500 ms, at once on keyboard focus, Escape hides
+  them), a keyboard-operable tab bar and segmented control. Transport
+  bar v2: icons, a recording timer, Ctrl+Shift+R (Cmd+Shift+R on macOS)
+  to start or stop a recording, and a tooltip on each disabled output
+  that says why. Settings > Hotkeys lists the shortcuts.
+- Pointer light, off by default (Settings > Appearance): the Production
+  tab's glass panels catch a light from the pointer, never the preview;
+  off with opaque surfaces or reduced motion.
+- Headless UI tests (ADR-0040, proposed): GPUI test windows, render
+  counters behind the `render-probe` feature and a counting allocator,
+  with baseline figures in `docs/benchmarks.md`.
+- Encode hot path (ADR-0050 and ADR-0051, proposed): the encoder's
+  latency mode drives canvas pacing; the NVENC readout allocates nothing
+  per frame once warm and converts to length-prefixed NAL units while it
+  copies; the fMP4 writer stores those as they are and each RTMP
+  destination copies them once; file syncs and journal records run on
+  their own thread. Feed-to-packet latency and frames over budget are
+  reported by the encode loop.
+- Adaptive quantization in the NVENC mapping (ADR-0052, proposed):
+  spatial AQ under every rate control but a fixed QP, temporal AQ where
+  the GPU offers it. H.264 P6 and P7 with high-quality tuning, which gave
+  no packet, now work: the mapping turns the presets' lookahead off.
+- H.264 and HEVC next to AAC tracks in fragmented MP4 (ADR-0053,
+  proposed), with B-frame delay carried into the audio edit lists.
+- Design ADRs for what comes next (ADR-0060 to ADR-0065, proposed):
+  graphics backend per platform, media pipeline, hardware encoder
+  backends, storage layout, plugins and platform ports. The disk space,
+  notification, keep-awake, global hotkey, permission and plugin ports
+  have in-memory stand-ins and use cases, no adapter yet.
+
 - Release workflow (ADR-0035, proposed): when the workspace version
   changes to a new version with its section in this file, CI builds the
   program for Windows x64, Linux x64 and macOS on Apple silicon, packs
@@ -36,6 +88,40 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   page. Nothing is installed while a recording runs. Settings > Updates
   shows the version, turns the check at startup off and has Check now.
   Development builds and version 0.0.0 never check.
+- Recordings folder in Settings (ADR-0027): the Recording page shows
+  the folder recordings go to and offers Choose…, Use default
+  (`Videos\Open Record`) and Open folder. The choice is saved in the
+  preferences (format version 6; versions 1 to 5 still open). The
+  folder is checked when chosen and at every start; if it cannot be
+  used, recording does not start, says why in one sentence, offers a
+  link to the Recording page and writes nothing elsewhere. Logs say
+  "custom folder" or "default folder", never the path.
+- Show in folder: after a recording is saved, the Production status
+  area offers Show in folder until the next recording starts. It opens
+  the file manager with the file selected, or says calmly that the file
+  was moved or deleted.
+- Exposure tracking (ADR-0034, proposed): on Windows, the app knows
+  whether a part of its window can be seen. It counts as hidden when
+  opaque windows cover all of it, or when the window is minimised or on
+  another virtual desktop. It also counts as hidden when the displays are
+  off or the session is locked. When unsure, it counts as visible.
+  Resource sampling in Production is gated on it over the whole tab (not
+  yet checked live while covered). The preview canvas can stop the same
+  way, through `crates/ui/src/exposure.rs`. On macOS and Linux nothing
+  changes.
+- The virtual camera installs itself (ADR-0033, proposed): on Windows,
+  pressing Virtual camera while its component is not installed opens a
+  small dialog with the camera's name (prefilled with "Open Record") and
+  Install. Windows asks for permission once; Open Record then copies the
+  camera component from next to its executable into Program Files,
+  registers it, adds the account to the camera's allow-list and starts
+  the camera under that name. Settings > Virtual camera renames the
+  camera (a running camera restarts) and removes the component after a
+  confirmation. The name is kept in the preferences (format version 6;
+  versions 1 to 5 still open). `cargo run -p xtask -- camera-source`
+  builds the component and puts it next to the app. Not yet tried on a
+  real machine: the permission prompt and the installation itself are
+  for the owner to test.
 - Arranging sources on the PC canvas (ADR-0029): click an item to select
   it (the Sources list follows), drag it to move it, drag one of its
   eight handles to resize it (corners keep the aspect ratio unless Shift
@@ -254,11 +340,24 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 ### Changed
 
 - A release build of the Windows program opens no console window.
-- `preferences.json` moves to format version 4: version 3 adds
-  `check_for_updates` and version 4 the pointer light's `pointer_sheen`.
-  Older files are read with the check on and the pointer light off. The
+- `preferences.json` moves to format version 6: version 3 adds
+  `check_for_updates`, version 4 the pointer light's `pointer_sheen`,
+  version 5 the recordings folder and version 6 the virtual camera's
+  name. Older files are read with the check on, the pointer light off,
+  the default folder and the default camera name. The
   Privacy page names the one connection Open Record opens on its own,
   the update check (ADR-0036).
+- The program preview draws on the GPU on Windows (ADR-0030, proposed):
+  Direct3D 11 composes the scene at the preview's size and only that
+  image is read back. In release, a 3440×1440 display fills a 1920×1080
+  preview in 4.9 ms from the read-back capture the app uses (2.0 ms
+  from a GPU texture), where the CPU renderer took 38 ms, and the
+  preview keeps 30 frames a second at every size up to 2560×1440. At
+  the app's default preview size it is about as fast as the CPU
+  renderer, as long as the capture's frames are uploaded. The CPU
+  renderer remains the fallback, and the renderer on macOS and Linux.
+  The preview still shows at most 30 frames a second, and its capture
+  still reads every frame back to the CPU.
 - The Display tab is gone: theme and glass settings are on the
   Appearance page of Settings, which scrolls when the window is short.
   The tabs are Production, Settings and Marketplace.
@@ -316,10 +415,22 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Removed
 
-- N/A.
+- `tools/virtual-camera/install.ps1` and `uninstall.ps1`: the app
+  installs and removes the camera component itself (ADR-0033).
+  `status.ps1` stays as a read-only check.
 
 ### Fixed
 
+- Canvas: the outline and handles of an item with bounds hug the
+  picture drawn inside them, so a picture contained in wider bounds no
+  longer shows empty bands inside its outline; clicks, snapping and
+  Center follow the picture too. Resizing such an item makes the new box
+  its bounds, and switches it to Stretch when the box no longer has the
+  picture's aspect ratio.
+- Canvas: during a fast drag the outline no longer runs ahead of the
+  picture; both show the frame on screen. The preview draws an edit as
+  soon as it is made instead of at its next tick, and the canvas shows a
+  frame as soon as it is published.
 - CI: Windows `cargo fmt` (CRLF checkouts, fixed with `.gitattributes`),
   Ubuntu build (GPUI's Linux system libraries now installed) and
   cargo-deny (private crates and workspace path dependencies). CI is

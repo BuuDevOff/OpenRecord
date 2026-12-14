@@ -8,9 +8,8 @@
   (hexagonal architecture), ADR-0006 (capture abstraction), ADR-0011 (CPU
   converter), ADR-0017 (GPU texture interop and the shared Direct3D 11
   device), ADR-0018 (NVENC), ADR-0028 (program preview of the active
-  scene); ADR-0030 (GPU program preview, proposed on branch
-  `feat/gpu-preview`, not merged) and ADR-0034 (preview exposure,
-  proposed on branch `feat/preview-exposure`, not merged); ADR-0061
+  scene); ADR-0030 (GPU program preview, proposed) and ADR-0034 (preview
+  exposure, proposed), both merged after this ADR was written; ADR-0061
   (media pipeline), ADR-0062 (hardware encoder backends).
 - **Supersedes / superseded by:** none. This ADR extends ADR-0017 to
   Linux and macOS; nothing ADR-0017 decided for Windows changes.

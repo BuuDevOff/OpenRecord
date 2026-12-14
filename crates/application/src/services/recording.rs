@@ -27,7 +27,7 @@ use crate::ports::capture::{
 use crate::ports::compositor::{CanvasFormat, FrameConverter};
 use crate::ports::encoding::{BackendId, EncoderError, EncodingPort, VideoEncoderConfig};
 use crate::ports::muxing::{
-    Container, MuxError, MuxSink, MuxingPort, TrackConfig, VideoTrackConfig,
+    check_codecs, Codec, Container, MuxError, MuxSink, MuxingPort, TrackConfig, VideoTrackConfig,
 };
 use crate::ports::recovery::RecoveryJournal;
 use crate::services::audio_encode_hub::{AudioStreamHandle, AudioStreamKey, Delivery};
@@ -42,8 +42,8 @@ use crate::services::mux_loop::{
     spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
 use crate::services::recording_audio::{
-    timeline, AudioGate, AudioGateExit, AudioGateReport, AudioRecordingReport, AudioTrackReport,
-    OriginProbe, RecordingAudio,
+    timeline, AudioGate, AudioGateExit, AudioGateReport, AudioRecordingPlan, AudioRecordingReport,
+    AudioTrackReport, OriginProbe, RecordingAudio,
 };
 
 /// Timescale of recorded video tracks: the customary 90 kHz, which
@@ -127,6 +127,23 @@ impl RecordingPlan {
         }
         Ok(())
     }
+}
+
+/// Check that the plan's container takes its video codec and the codec
+/// of every audio track (ADR-0070), before anything is opened.
+fn check_container(
+    plan: &RecordingPlan,
+    audio: Option<&AudioRecordingPlan>,
+) -> Result<(), RecordingError> {
+    let audio_codecs = audio
+        .into_iter()
+        .flat_map(|audio| audio.tracks.iter())
+        .map(|track| Codec::Audio(track.encoder.codec));
+    check_codecs(
+        plan.container,
+        std::iter::once(Codec::Video(plan.encoder.codec)).chain(audio_codecs),
+    )
+    .map_err(|refused| RecordingError::InvalidPlan(refused.to_string()))
 }
 
 /// Where a recording is written.
@@ -232,7 +249,8 @@ impl Recording {
     /// Fails with [`RecordingError::InvalidPlan`], before the container or
     /// the capture is opened, when the converter's output storage is not
     /// the encoder's input storage (a GPU converter with a CPU encoder, or
-    /// the reverse).
+    /// the reverse), and before the encoder is opened when the plan's
+    /// container does not take its video or audio codecs (ADR-0070).
     #[allow(clippy::too_many_arguments)]
     pub async fn start(
         plan: RecordingPlan,
@@ -276,6 +294,7 @@ impl Recording {
         if let Some(audio) = &audio {
             audio.plan.validate().map_err(RecordingError::InvalidPlan)?;
         }
+        check_container(&plan, audio.as_ref().map(|audio| &audio.plan))?;
 
         let mut session = RecordingSession::new(plan.id, plan.title.clone());
         session.apply(RecordingCommand::Start, clock.now())?;
@@ -702,9 +721,21 @@ mod tests {
     }
 
     /// Opens [`StubEncoder`]s that take frames from `storage`, or from the
-    /// default storage when `None`.
+    /// default storage when `None`, and counts the video encoders opened.
     #[derive(Debug)]
-    struct StubEncoding(Option<FrameStorage>);
+    struct StubEncoding {
+        storage: Option<FrameStorage>,
+        opened: AtomicUsize,
+    }
+
+    impl StubEncoding {
+        fn new(storage: Option<FrameStorage>) -> Self {
+            Self {
+                storage,
+                opened: AtomicUsize::new(0),
+            }
+        }
+    }
 
     /// An encoder that keeps the trait's default storage.
     #[derive(Debug)]
@@ -741,7 +772,8 @@ mod tests {
             _backend: &BackendId,
             config: VideoEncoderConfig,
         ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
-            Ok(match self.0 {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(match self.storage {
                 Some(storage) => Box::new(StubEncoder { config, storage }),
                 None => Box::new(DefaultStorageEncoder(config)),
             })
@@ -907,27 +939,64 @@ mod tests {
     struct Outcome {
         result: Result<Recording, RecordingError>,
         capture_opened: usize,
+        encoder_opened: usize,
         muxer_opened: usize,
     }
 
     fn start(converter: FrameStorage, encoder: Option<FrameStorage>) -> Outcome {
+        start_plan(plan(), converter, encoder)
+    }
+
+    fn start_plan(
+        plan: RecordingPlan,
+        converter: FrameStorage,
+        encoder: Option<FrameStorage>,
+    ) -> Outcome {
+        start_with(plan, None, converter, encoder)
+    }
+
+    /// Start through [`Recording::start`], or through
+    /// [`Recording::start_with_audio`] when `audio` is given.
+    fn start_with(
+        plan: RecordingPlan,
+        audio: Option<RecordingAudio>,
+        converter: FrameStorage,
+        encoder: Option<FrameStorage>,
+    ) -> Outcome {
         let capture = SilentCapture::default();
+        let encoding = StubEncoding::new(encoder);
         let muxing = StubMuxing::default();
-        let result = block_on(Recording::start(
-            plan(),
-            Arc::new(ManualMediaClock::new()),
-            &capture,
-            &StubEncoding(encoder),
-            Box::new(StubConverter(converter)),
-            &muxing,
-            RecordingOutput {
-                sink: Box::new(Vec::<u8>::new()),
-                journal: None,
-            },
-        ));
+        let clock = Arc::new(ManualMediaClock::new());
+        let converter = Box::new(StubConverter(converter));
+        let output = RecordingOutput {
+            sink: Box::new(Vec::<u8>::new()),
+            journal: None,
+        };
+        let result = block_on(async {
+            match audio {
+                None => {
+                    Recording::start(plan, clock, &capture, &encoding, converter, &muxing, output)
+                        .await
+                }
+                Some(audio) => {
+                    Recording::start_with_audio(
+                        plan,
+                        Some(audio),
+                        clock,
+                        &capture,
+                        &encoding,
+                        converter,
+                        &muxing,
+                        output,
+                    )
+                    .await
+                }
+            }
+        });
         Outcome {
             result,
             capture_opened: capture.opened.load(Ordering::SeqCst),
+            encoder_opened: encoding.opened.load(Ordering::SeqCst),
             muxer_opened: muxing.opened.load(Ordering::SeqCst),
         }
     }
@@ -973,6 +1042,145 @@ mod tests {
         let outcome = start(FrameStorage::Cpu, None);
         let report = outcome.result.expect("CPU to default").stop().unwrap();
         assert_eq!(report.state, RecordingState::Stopped);
+    }
+
+    #[test]
+    fn a_container_that_does_not_take_the_video_codec_is_refused_first() {
+        let mut webm = plan();
+        webm.container = Container::WebM;
+        // The storages do not match either: refused on the container, the
+        // encoder was never opened to find that out.
+        let outcome = start_plan(webm, GPU, Some(FrameStorage::Cpu));
+        assert_eq!(outcome.encoder_opened, 0, "encoder opened for a bad plan");
+        let message = invalid_plan_message(outcome);
+        assert_eq!(
+            message,
+            "H.264 in WebM: WebM holds AV1, VP8 or VP9 video, not H.264: \
+             write Matroska (.mkv) instead"
+        );
+
+        let mut mkv = plan();
+        mkv.container = Container::Mkv;
+        let outcome = start_plan(mkv, GPU, Some(GPU));
+        assert_eq!(outcome.muxer_opened, 1, "H.264 goes into Matroska");
+        outcome.result.expect("H.264 in MKV").stop().unwrap();
+    }
+
+    #[test]
+    fn the_container_must_take_every_audio_track() {
+        use crate::ports::audio_engine::TapId;
+        use crate::ports::encoding::AudioCodec;
+        use crate::services::recording_audio::AudioTrackPlan;
+
+        let audio = |codecs: &[AudioCodec]| {
+            let tracks = codecs
+                .iter()
+                .map(|&codec| AudioTrackPlan {
+                    tap: TapId::Master,
+                    name: "track".into(),
+                    language: *b"und",
+                    default: false,
+                    encoder: AudioEncoderConfig {
+                        codec,
+                        sample_rate: 48_000,
+                        channels: 2,
+                        bitrate_kbps: 160,
+                    },
+                    frame_samples: 1024,
+                })
+                .collect();
+            AudioRecordingPlan::new(BackendId::new("test"), tracks)
+        };
+        let with = |container, codecs: &[AudioCodec]| {
+            let mut plan = plan();
+            plan.container = container;
+            check_container(&plan, Some(&audio(codecs))).map_err(|error| error.to_string())
+        };
+        assert!(with(Container::FMp4, &[AudioCodec::Aac, AudioCodec::Aac]).is_ok());
+        assert!(with(Container::Mkv, &[AudioCodec::Aac, AudioCodec::Opus]).is_ok());
+        assert_eq!(
+            with(Container::Mkv, &[AudioCodec::Aac, AudioCodec::Flac]),
+            Err("invalid recording plan: FLAC in Matroska (MKV): \
+                 the Matroska writer does not write FLAC yet"
+                .into())
+        );
+        let opus = with(Container::Mp4, &[AudioCodec::Opus]).unwrap_err();
+        assert!(opus.contains("Opus in MP4"), "{opus}");
+
+        let mut av1 = plan();
+        av1.container = Container::WebM;
+        av1.encoder.codec = VideoCodec::Av1;
+        assert!(check_container(&av1, None).is_ok());
+        assert!(check_container(&av1, Some(&audio(&[AudioCodec::Opus]))).is_ok());
+        let aac = check_container(&av1, Some(&audio(&[AudioCodec::Aac])))
+            .unwrap_err()
+            .to_string();
+        assert!(aac.contains("AAC in WebM"), "{aac}");
+    }
+
+    #[test]
+    fn start_with_audio_refuses_an_audio_track_the_container_does_not_take() {
+        use crate::ports::audio_engine::TapId;
+        use crate::ports::encoding::AudioCodec;
+        use crate::services::audio_encode_hub::AudioEncodeHub;
+        use crate::services::audio_routing::tests::RecordingEngine;
+        use crate::services::recording_audio::AudioTrackPlan;
+
+        let audio = |codecs: &[AudioCodec]| {
+            let tracks = codecs
+                .iter()
+                .map(|&codec| AudioTrackPlan {
+                    tap: TapId::Master,
+                    name: format!("{codec:?}"),
+                    language: *b"und",
+                    default: false,
+                    encoder: AudioEncoderConfig {
+                        codec,
+                        sample_rate: 48_000,
+                        channels: 2,
+                        bitrate_kbps: 160,
+                    },
+                    frame_samples: 1024,
+                })
+                .collect();
+            RecordingAudio {
+                plan: AudioRecordingPlan::new(BackendId::new("test"), tracks),
+                engine: Arc::new(RecordingEngine::default()),
+                hub: Arc::new(AudioEncodeHub::new(Arc::new(StubEncoding::new(None)))),
+            }
+        };
+        let mkv = || {
+            let mut plan = plan();
+            plan.container = Container::Mkv;
+            plan
+        };
+
+        let refused = start_with(
+            mkv(),
+            Some(audio(&[AudioCodec::Aac, AudioCodec::Flac])),
+            GPU,
+            Some(GPU),
+        );
+        assert_eq!(refused.encoder_opened, 0, "encoder opened for a bad plan");
+        assert_eq!(
+            invalid_plan_message(refused),
+            "FLAC in Matroska (MKV): the Matroska writer does not write FLAC yet"
+        );
+
+        // Control: codecs Matroska takes pass the check and fail later, on
+        // the stand-in audio side, after the video encoder opened.
+        let taken = start_with(
+            mkv(),
+            Some(audio(&[AudioCodec::Aac, AudioCodec::Opus])),
+            GPU,
+            Some(GPU),
+        );
+        assert_eq!(taken.encoder_opened, 1);
+        assert!(
+            !matches!(taken.result, Err(RecordingError::InvalidPlan(_)) | Ok(_)),
+            "the stand-in audio side cannot start: {:?}",
+            taken.result.as_ref().map(|_| ())
+        );
     }
 
     #[test]

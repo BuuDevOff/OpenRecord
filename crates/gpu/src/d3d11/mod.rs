@@ -1,7 +1,8 @@
 //! Direct3D 11 interop (ADR-0017): the device shared by a pipeline, the
 //! guard of its immediate context, texture pools, and the
-//! [`PooledTexture`] behind `"d3d11"` `GpuTextureHandle`s, and the
-//! compositor's passes ([`ComposeEngine`]).
+//! [`PooledTexture`] behind `"d3d11"` `GpuTextureHandle`s, the
+//! compositor's passes ([`ComposeEngine`]) and the program preview's
+//! ([`PreviewEngine`], ADR-0030).
 //!
 //! This is the only module of the crate that may use `unsafe`: COM and
 //! Direct3D 11 calls require it. Every `unsafe` block states why it is
@@ -15,6 +16,7 @@ mod context;
 mod copy;
 mod device;
 mod pool;
+mod preview;
 mod readback;
 mod shader;
 mod timing;
@@ -30,6 +32,10 @@ pub use device::{
     enumerate_adapters, AdapterInfo, AdapterPreference, D3d11Device, DeviceId, NVIDIA_VENDOR_ID,
 };
 pub use pool::{dxgi_format, PoolStats, PooledTexture, TexturePool, TexturePoolConfig};
+pub use preview::{
+    PreviewEngine, PreviewStats, PreviewTicket, ReadWait, DEFAULT_RING_DEPTH, MAX_PREVIEW_SIDE,
+    MAX_RING_DEPTH,
+};
 pub use readback::{read_texture, write_texture, CpuImage};
 pub use timing::{GpuTimer, TimerSpan};
 pub use upload::{upload_image, UploadSlot};

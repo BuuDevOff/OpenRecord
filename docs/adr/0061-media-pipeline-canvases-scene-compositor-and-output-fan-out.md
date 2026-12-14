@@ -13,9 +13,8 @@
   audio encoding), and the proposed ADR-0023 (stream outputs and
   fan-out), ADR-0026 (scene model and render list), ADR-0027 (record
   control) and ADR-0028 (program preview); ADR-0030 (GPU program
-  preview, proposed on branch `feat/gpu-preview`, not merged) and
-  ADR-0034 (preview exposure, proposed on branch `feat/preview-exposure`,
-  not merged); ADR-0060 (graphics backend per platform), ADR-0062
+  preview, proposed) and ADR-0034 (preview exposure, proposed), both
+  merged after this ADR was written; ADR-0060 (graphics backend per platform), ADR-0062
   (hardware encoder backends).
 - **Supersedes / superseded by:** none. This ADR builds on proposed
   ADR-0023, ADR-0026 and ADR-0028; if one of them changes before it is
@@ -53,7 +52,8 @@ output fan-out, the network destination, the fan-out to destinations
 ("drop until the next keyframe … planned") and to recorders ("failing
 the recording after a timeout is still planned").
 
-Unmerged work this ADR is not written against: on 2026-12-13 the branch
+Work merged after this ADR was written, which it is not written against:
+on 2026-12-13 the branch
 `wf/encoding-output` (tip `c747743`) adds a pacing mode to the canvas,
 `PacingMode::OnArrival`, which presents a frame in the call that
 delivers it and which recording picks for the `ZeroLatency` and

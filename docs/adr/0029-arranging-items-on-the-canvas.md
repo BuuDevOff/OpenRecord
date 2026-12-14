@@ -32,28 +32,38 @@ Three facts shape the design:
    empty by default). The stage lays the active scene out with the same
    `render_list` and uses it to hit-test, outline and edit items. A
    source the preview cannot size has no outline and is picked in the
-   Sources list only.
+   Sources list only. The outlines and handles are laid out from the
+   scenes the frame on screen was drawn from (`ProgramPreview::drawn`),
+   so they move with the picture; presses, drags and keys use the scenes
+   as they are now.
 2. **The rail keeps the selection.** A press on the canvas selects the
    front-most item under the pointer: the top-level item, or the selected
    member of a group that is already on that item's path. A nested scene
    is one item. Ctrl-press (Cmd on macOS) adds or removes it; a press on
    empty canvas clears the selection. The stage reads the rail's
    selection and outlines its items.
-3. **A drag is one gesture.** At most once a frame, the stage sets the
-   item's transform with the drag's gesture, so the preview shows the
-   real result while the drag goes on and the history keeps one entry
-   for it. Releasing the button ends the gesture; Escape ends it and
-   undoes it when it changed anything. Locked items are outlined but do
-   not move.
+3. **A drag is one gesture.** The stage sets the item's transform with
+   the drag's gesture, so the preview shows the real result while the
+   drag goes on and the history keeps one entry for it. The first move
+   after a frame is applied at once; the moves after it wait for the
+   next frame, so there is at most one edit a frame. Releasing the
+   button ends the gesture; Escape ends it and undoes it when it changed
+   anything. Locked items are outlined but do not move.
 4. **Move.** The pointer's movement in canvas pixels moves the item's
    anchor; for a member of a group it is converted into the group's
    frame first.
-5. **Resize.** Eight handles sit on the item's box: its bounds when it has
-   them, otherwise its scaled content. The handle opposite the dragged one
-   stays where it is. Corners keep the box's aspect ratio unless Shift is
-   held; edges change one side. With bounds, the bounds size changes;
-   without, the scale does, keeping its sign. A side never gets shorter
-   than 1 pixel, and the item never flips. Groups have no box: they move
+5. **Resize.** Eight handles sit on the item's box: the rectangle its
+   content is drawn into, as `Transform::matrix` places it. Without
+   bounds that is the scaled content; with bounds it is the content
+   fitted into them, so a contained picture's box is narrower or shorter
+   than its bounds, and a covering one's is larger. The box is also what
+   is hit-tested, snapped and centred. The handle opposite the dragged
+   one stays where it is. Corners keep the box's aspect ratio unless
+   Shift is held; edges change one side. With bounds, the new box
+   becomes the bounds, and the fit becomes Stretch when the box no
+   longer has the content's aspect ratio; without bounds, the scale
+   changes, keeping its sign. A side never gets shorter than 1 pixel,
+   and the item never flips. Groups have no box: they move
    but have no handles.
 6. **Crop.** Alt-dragging an edge handle crops that edge. Bounds are first
    replaced by the scale that draws the item identically, so the pixels
@@ -103,15 +113,20 @@ not see the drag until it ends.
   resize (all nine anchors, rotations, flips, bounds, rotated groups),
   crop and snapping.
 - A drag costs one scene edit per frame; the history keeps one entry.
-- The outline follows the pointer at once; the picture follows when the
-  preview draws its next frame.
+- The outline and the picture move together: both come from the frame
+  on screen, which is drawn as soon as the edit is made and shown as
+  soon as it is published. The delay from a drag step to that frame
+  cannot be zero, since the picture is a rendered frame; it is measured
+  in `docs/progress.md`.
 - Items of sources that are not drawn cannot be picked on the canvas.
 
 ## Compliance and license notes
 
-No new dependency. The handles behave as streaming users expect from
-OBS Studio's preview (handles on the bounding box, Alt to crop, Shift to
-free the aspect ratio); no code was taken.
+The UI crate now depends on `tracing`, already used by the workspace, to
+log the timings of a drag at debug level (durations only). The handles
+behave as streaming users expect from OBS Studio's preview (handles on
+the bounding box, Alt to crop, Shift to free the aspect ratio); no code
+was taken.
 
 ## References
 

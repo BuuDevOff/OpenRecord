@@ -1,5 +1,5 @@
-//! The DLL's two exports. There is no `DllRegisterServer`: only the
-//! owner's `tools/virtual-camera/install.ps1` registers the CLSID.
+//! The DLL's two exports. There is no `DllRegisterServer`: only Open
+//! Record's own elevated install step registers the CLSID (ADR-0033).
 
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]

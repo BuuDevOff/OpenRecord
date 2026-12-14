@@ -25,7 +25,7 @@ use super::registry;
 use crate::shared::ring::counter_to_100ns;
 
 /// First Windows build with `MFCreateVirtualCamera` (Windows 11).
-pub(crate) const MIN_BUILD: u32 = 22_000;
+pub(crate) const MIN_BUILD: u32 = crate::setup::MIN_WINDOWS_BUILD;
 
 /// The Windows build number, from the registry.
 pub(crate) fn os_build_number() -> Option<u32> {

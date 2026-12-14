@@ -1,12 +1,16 @@
 //! The program preview (ADR-0028): the active scene drawn at the size of
-//! the preview well, at most 30 times a second, on a thread of its own.
+//! the preview well, on a thread of its own.
 //!
 //! The thread runs only between [`ProgramPreview::start`] and
 //! [`ProgramPreview::stop`], which the preview stage calls as it is shown
-//! and hidden. Each tick it takes the newest frame of every input, and
-//! draws again only when the scene, the size or an input changed, so a
-//! still scene costs nothing after its first frame. Captures are opened
-//! for the sources the active scene shows, and closed as soon as it stops
+//! and hidden. It wakes at the frame rate to take the newest frame of
+//! every input, and at once when the scenes change, so an edit is drawn
+//! as soon as the frame being drawn is done. It draws one frame at a time;
+//! edits made meanwhile are drawn together in the next. It draws again
+//! only when the scenes, the size or an input changed, so a still scene
+//! costs nothing after its first frame, and wakes the subscribers of
+//! [`ProgramPreview::subscribe`] with each frame. Captures are opened for
+//! the sources the active scene shows, and closed as soon as it stops
 //! showing them.
 
 mod inputs;
@@ -15,11 +19,15 @@ mod layers;
 mod tests;
 
 use std::collections::{HashMap, HashSet};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::{Context, Poll, Wake, Waker};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{RecvTimeoutError, Sender};
+use crossbeam_channel::Sender;
+use futures::channel::mpsc;
+use futures::{Stream, StreamExt};
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::source::CaptureTarget;
@@ -30,8 +38,8 @@ use self::inputs::{InputPorts, Inputs};
 use self::layers::preview_scene;
 use crate::ports::capture::{VideoCapturePort, VideoSourceKind};
 use crate::ports::program::{
-    CaptureTargets, NotDrawn, PreviewFrame, PreviewRenderer, PreviewStatus, ProgramPreview,
-    StillImageLoader,
+    CaptureTargets, DrawnFrame, FrameSubscription, NotDrawn, PreviewFrame, PreviewRenderer,
+    PreviewStatus, ProgramPreview, StillImageLoader,
 };
 use crate::services::scene::SceneService;
 
@@ -82,11 +90,12 @@ impl std::fmt::Debug for PreviewPorts {
 /// What the stage reads, under a short lock.
 struct Shared {
     status: PreviewStatus,
-    latest: Option<Arc<PreviewFrame>>,
-    /// Sizes of the sources latest was laid out with.
-    sizes: Arc<HashMap<SourceId, Size>>,
+    /// The newest frame and what it was drawn from.
+    drawn: Option<DrawnFrame>,
     size: Size,
     sequence: u64,
+    /// Woken with every frame published.
+    subscribers: Vec<mpsc::Sender<()>>,
 }
 
 struct Worker {
@@ -132,10 +141,10 @@ impl ProgramPreviewService {
                 config,
                 shared: Mutex::new(Shared {
                     status: PreviewStatus::Stopped,
-                    latest: None,
-                    sizes: Arc::default(),
+                    drawn: None,
                     size: Size::new(0, 0),
                     sequence: 0,
+                    subscribers: Vec::new(),
                 }),
             }),
             worker: Mutex::new(None),
@@ -203,18 +212,35 @@ impl ProgramPreview for ProgramPreviewService {
         }
         let mut shared = self.inner.shared();
         shared.status = PreviewStatus::Stopped;
-        shared.latest = None;
-        shared.sizes = Arc::default();
+        shared.drawn = None;
         drop(shared);
         drop(worker);
     }
 
     fn latest(&self) -> Option<Arc<PreviewFrame>> {
-        self.inner.shared().latest.clone()
+        self.inner
+            .shared()
+            .drawn
+            .as_ref()
+            .map(|drawn| Arc::clone(&drawn.frame))
     }
 
     fn source_sizes(&self) -> Arc<HashMap<SourceId, Size>> {
-        Arc::clone(&self.inner.shared().sizes)
+        self.inner
+            .shared()
+            .drawn
+            .as_ref()
+            .map_or_default(|drawn| Arc::clone(&drawn.sizes))
+    }
+
+    fn drawn(&self) -> Option<DrawnFrame> {
+        self.inner.shared().drawn.clone()
+    }
+
+    fn subscribe(&self) -> FrameSubscription {
+        let (sender, subscription) = FrameSubscription::channel();
+        self.inner.shared().subscribers.push(sender);
+        subscription
     }
 }
 
@@ -251,7 +277,8 @@ impl Inner {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// The preview thread: tick until told to stop.
+    /// The preview thread: draw what changed, then wait for the next tick
+    /// of the frame rate or a change of the scenes, until told to stop.
     fn run(&self, stop: &crossbeam_channel::Receiver<()>) {
         let mut inputs = Inputs::new(InputPorts {
             capture: self.capture.clone(),
@@ -260,37 +287,47 @@ impl Inner {
             frame_rate: self.config.frame_rate,
         });
         let interval = frame_interval(self.config.frame_rate);
+        let (wake, woken) = crossbeam_channel::bounded(1);
+        let waker = Waker::from(Arc::new(ChannelWaker(wake)));
+        let mut context = Context::from_waker(&waker);
+        let mut changes = scene_changes(&self.scenes);
         let mut drawn: Option<Drawn> = None;
-        let mut next = Instant::now();
+        let mut tick = Instant::now();
         loop {
+            // Take the changes so far; the next one wakes this thread.
+            while let Poll::Ready(Some(())) = changes.poll_next_unpin(&mut context) {}
             inputs.poll();
-            let now = Drawn {
+            let wanted = Drawn {
                 revision: self.scenes.revision(),
                 size: self.shared().size,
                 generation: inputs.generation(),
             };
-            if drawn != Some(now) {
-                self.draw(&mut inputs, now.size);
+            if drawn != Some(wanted) {
+                self.draw(&mut inputs, wanted.size, wanted.revision);
                 drawn = Some(Drawn {
                     generation: inputs.generation(),
-                    ..now
+                    ..wanted
                 });
             }
-            next += interval;
-            let wait = next.saturating_duration_since(Instant::now());
-            if wait.is_zero() {
-                next = Instant::now();
+            let now = Instant::now();
+            if tick <= now {
+                tick += interval;
+                if tick <= now {
+                    tick = now + interval;
+                }
             }
-            match stop.recv_timeout(wait) {
-                Err(RecvTimeoutError::Timeout) => {}
-                Ok(()) | Err(RecvTimeoutError::Disconnected) => break,
+            crossbeam_channel::select! {
+                recv(stop) -> _ => break,
+                recv(woken) -> _ => {}
+                default(tick.saturating_duration_since(now)) => {}
             }
         }
         inputs.close_all();
     }
 
-    /// Draw the active scene at `size` and publish it.
-    fn draw(&self, inputs: &mut Inputs, size: Size) {
+    /// Draw the active scene at `size` and publish it. `revision` is the
+    /// revision of the scenes read before this call.
+    fn draw(&self, inputs: &mut Inputs, size: Size, revision: u64) {
         let collection = self.scenes.snapshot();
         let mut not_drawn = Vec::new();
         let mut problem = None;
@@ -301,7 +338,8 @@ impl Inner {
         };
         let mut frames = Vec::new();
         let mut sizes = HashMap::new();
-        match self.scenes.active() {
+        let active = self.scenes.active();
+        match active {
             None => inputs.reconcile(&collection, &HashSet::new()),
             Some(active) => {
                 let list = openrecord_domain::scene::render_list(
@@ -352,20 +390,63 @@ impl Inner {
             }
         };
         let mut shared = self.shared();
+        let published = bgra.is_some();
         if let Some(bgra) = bgra {
-            if *shared.sizes != sizes {
-                shared.sizes = Arc::new(sizes);
-            }
+            // The same sizes keep the same allocation.
+            let sizes = match &shared.drawn {
+                Some(drawn) if *drawn.sizes == sizes => Arc::clone(&drawn.sizes),
+                _ => Arc::new(sizes),
+            };
             shared.sequence += 1;
-            shared.latest = Some(Arc::new(PreviewFrame {
-                width: size.width,
-                height: size.height,
-                bgra: Arc::from(bgra.into_boxed_slice()),
-                sequence: shared.sequence,
-            }));
+            shared.drawn = Some(DrawnFrame {
+                frame: Arc::new(PreviewFrame {
+                    width: size.width,
+                    height: size.height,
+                    bgra: Arc::from(bgra.into_boxed_slice()),
+                    sequence: shared.sequence,
+                }),
+                collection,
+                scene: active,
+                sizes,
+                revision,
+            });
         }
         shared.status = PreviewStatus::Running { not_drawn, problem };
+        if published {
+            shared
+                .subscribers
+                .retain_mut(|subscriber| match subscriber.try_send(()) {
+                    Ok(()) => true,
+                    // Full: a wake is pending already.
+                    Err(error) => !error.is_disconnected(),
+                });
+        }
     }
+}
+
+/// Wakes the preview thread through a channel with one slot: wakes that
+/// come while one is pending merge into it.
+struct ChannelWaker(Sender<()>);
+
+impl Wake for ChannelWaker {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        let _ = self.0.try_send(());
+    }
+}
+
+/// The changes of `scenes`, one item each wake, until the service is
+/// gone; polled after that, it stays ended.
+fn scene_changes(scenes: &SceneService) -> Pin<Box<dyn Stream<Item = ()>>> {
+    Box::pin(
+        futures::stream::unfold(scenes.subscribe(), |mut subscription| async move {
+            subscription.changed().await.map(|_| ((), subscription))
+        })
+        .fuse(),
+    )
 }
 
 /// The sources that are not drawn: those whose input reports a problem,

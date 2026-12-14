@@ -24,7 +24,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
 
-use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
+use openrecord_application::ports::virtual_camera::{
+    CameraName, VirtualCameraPort, VirtualCameraStatus,
+};
 use openrecord_application::ApplicationError;
 use openrecord_media_core::VideoFrame;
 use tracing::{info, warn};
@@ -287,7 +289,9 @@ impl<O: DeviceOpener> VirtualCameraPort for LoopbackCamera<O> {
         }
     }
 
-    fn start(&self) -> Result<(), ApplicationError> {
+    /// The device's name is the card label v4l2loopback was loaded with,
+    /// so `_name` is not used.
+    fn start(&self, _name: &CameraName) -> Result<(), ApplicationError> {
         let mut worker = self.lock()?;
         if worker.is_some() {
             return Ok(());
@@ -505,8 +509,8 @@ mod tests {
             fake_camera("write", LOOPBACK_DRIVER, CAP_VIDEO_OUTPUT | CAP_READWRITE);
         assert_eq!(camera.status(), VirtualCameraStatus::Ready);
         camera.push_frame(&bgra(64, 36)).unwrap(); // stopped: dropped
-        camera.start().unwrap();
-        camera.start().unwrap();
+        camera.start(&CameraName::default()).unwrap();
+        camera.start(&CameraName::default()).unwrap();
         assert_eq!(camera.status(), VirtualCameraStatus::Running);
 
         camera.push_frame(&bgra(2400, 1200)).unwrap();
@@ -525,11 +529,17 @@ mod tests {
     #[test]
     fn devices_that_are_not_loopback_outputs_are_refused() {
         let (_sys, camera, _) = fake_camera("driver", "uvcvideo", CAP_VIDEO_OUTPUT | CAP_READWRITE);
-        let error = camera.start().unwrap_err().to_string();
+        let error = camera
+            .start(&CameraName::default())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("not a v4l2loopback device"), "{error}");
 
         let (_sys, camera, _) = fake_camera("busy", LOOPBACK_DRIVER, CAP_READWRITE);
-        let error = camera.start().unwrap_err().to_string();
+        let error = camera
+            .start(&CameraName::default())
+            .unwrap_err()
+            .to_string();
         assert!(error.contains("another program"), "{error}");
         assert_eq!(camera.status(), VirtualCameraStatus::Ready);
     }
@@ -538,7 +548,7 @@ mod tests {
     fn push_frame_refuses_gpu_and_invalid_frames() {
         let (_sys, camera, _) =
             fake_camera("push", LOOPBACK_DRIVER, CAP_VIDEO_OUTPUT | CAP_READWRITE);
-        camera.start().unwrap();
+        camera.start(&CameraName::default()).unwrap();
         let gpu = VideoFrame::Gpu {
             format: PixelFormat::Bgra8,
             width: 64,
@@ -591,6 +601,6 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert!(camera.start().is_err());
+        assert!(camera.start(&CameraName::default()).is_err());
     }
 }

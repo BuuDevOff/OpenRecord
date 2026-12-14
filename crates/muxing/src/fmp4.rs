@@ -77,7 +77,7 @@ impl CodecTrack {
             VideoCodec::H264 => Ok(Self::Avc(avc::parse(&record("avcC")?).map_err(invalid)?)),
             VideoCodec::Hevc => Ok(Self::Hevc(hevc::parse(&record("hvcC")?).map_err(invalid)?)),
             other => Err(MuxError::Unsupported(format!(
-                "fragmented MP4 writer supports AV1, H.264 and HEVC, not {other:?}"
+                "the MP4 writers support AV1, H.264 and HEVC, not {other:?}"
             ))),
         }
     }
@@ -120,6 +120,13 @@ impl CodecTrack {
                 config: config.record.to_vec(),
             },
         }
+    }
+
+    /// The configuration record of the sample entry (`av1C` with the
+    /// sequence header once [`CodecTrack::take_config`] has run, `avcC`,
+    /// `hvcC`): Matroska's `CodecPrivate` for the same codecs.
+    pub(crate) fn record(&self, track: &VideoTrackConfig) -> Vec<u8> {
+        self.sample_entry(track).config
     }
 
     /// Keep what the sample entry needs from the stream's first keyframe
@@ -612,9 +619,29 @@ pub(crate) fn write_edit_list(out: &mut Vec<u8>, media_time: i32) {
     });
 }
 
+/// How a sample entry describes its colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ColourBox {
+    /// ISO/IEC 14496-12 `nclx`: the H.273 codes and the full-range flag.
+    Nclx,
+    /// QuickTime `nclc`: the H.273 codes without the range flag
+    /// (ADR-0070).
+    Nclc,
+}
+
 /// The visual sample entry (`av01`, `avc1` or `hvc1`) with its
 /// configuration record and `colr` boxes.
 pub(crate) fn write_visual_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, entry: &SampleEntry) {
+    write_visual_entry_with(out, track, entry, ColourBox::Nclx);
+}
+
+/// [`write_visual_entry`] with the `colr` form `colour_box`.
+pub(crate) fn write_visual_entry_with(
+    out: &mut Vec<u8>,
+    track: &VideoTrackConfig,
+    entry: &SampleEntry,
+    colour_box: ColourBox,
+) {
     write_box(out, entry.kind, |out| {
         out.extend_from_slice(&[0; 6]);
         out.put_u16(1); // data_reference_index
@@ -635,18 +662,24 @@ pub(crate) fn write_visual_entry(out: &mut Vec<u8>, track: &VideoTrackConfig, en
         write_box(out, entry.config_kind, |out| {
             out.extend_from_slice(&entry.config);
         });
-        // ISO/IEC 14496-12 ColourInformationBox, `nclx` form.
+        // ISO/IEC 14496-12 ColourInformationBox, `nclx` form, or the
+        // QuickTime `nclc` form, which has no range flag.
         let color = track.color_space;
         write_box(out, *b"colr", |out| {
-            out.extend_from_slice(b"nclx");
+            out.extend_from_slice(match colour_box {
+                ColourBox::Nclx => b"nclx",
+                ColourBox::Nclc => b"nclc",
+            });
             out.put_u16(u16::from(color.primaries.h273_code()));
             out.put_u16(u16::from(color.transfer.h273_code()));
             out.put_u16(u16::from(color.matrix.h273_code()));
-            out.push(if color.range == ColorRange::Full {
-                0x80
-            } else {
-                0
-            });
+            if colour_box == ColourBox::Nclx {
+                out.push(if color.range == ColorRange::Full {
+                    0x80
+                } else {
+                    0
+                });
+            }
         });
     });
 }

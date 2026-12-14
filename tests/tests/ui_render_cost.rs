@@ -22,6 +22,7 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -31,8 +32,13 @@ use gpui::{
     VisualTestContext, Window,
 };
 use openrecord_application::in_memory::InMemoryWorkspaceStore;
-use openrecord_application::ports::program::{PreviewFrame, PreviewStatus, ProgramPreview};
+use openrecord_application::ports::program::{
+    DrawnFrame, PreviewFrame, PreviewStatus, ProgramPreview,
+};
 use openrecord_application::ports::workspace::WorkspaceStore;
+use openrecord_domain::canvas::Size as CanvasSize;
+use openrecord_domain::ids::SourceId;
+use openrecord_domain::scene::SceneCollection;
 use openrecord_ui::probe::{self, Allocations, Snapshot, View};
 use openrecord_ui::{Percent, Shell, Tab, ThemeSettings, UiServices};
 
@@ -119,7 +125,13 @@ struct FakeState {
     on: bool,
     running: bool,
     frame: Option<Arc<PreviewFrame>>,
+    /// What every frame is drawn from, made once so that reading a frame
+    /// allocates nothing, as with the real preview.
+    drawn_from: Option<DrawnFrom>,
 }
+
+/// The scenes a frame was drawn from and the size of each source drawn.
+type DrawnFrom = (Arc<SceneCollection>, Arc<HashMap<SourceId, CanvasSize>>);
 
 impl FakePreview {
     fn state(&self) -> std::sync::MutexGuard<'_, FakeState> {
@@ -127,7 +139,10 @@ impl FakePreview {
     }
 
     fn switch_on(&self) {
-        self.state().on = true;
+        let collection = SceneCollection::empty("Render cost").expect("a valid name");
+        let mut state = self.state();
+        state.on = true;
+        state.drawn_from = Some((Arc::new(collection), Arc::default()));
     }
 
     /// Publish a 16 x 9 frame numbered `sequence`.
@@ -166,6 +181,21 @@ impl ProgramPreview for FakePreview {
     fn latest(&self) -> Option<Arc<PreviewFrame>> {
         let state = self.state();
         state.frame.clone().filter(|_| state.running)
+    }
+
+    /// The stage reads the frame with what it was drawn from (ADR-0029):
+    /// no scene here, so no outline.
+    fn drawn(&self) -> Option<DrawnFrame> {
+        let state = self.state();
+        let frame = state.frame.clone().filter(|_| state.running)?;
+        let (collection, sizes) = state.drawn_from.clone()?;
+        Some(DrawnFrame {
+            frame,
+            collection,
+            scene: None,
+            sizes,
+            revision: 0,
+        })
     }
 }
 

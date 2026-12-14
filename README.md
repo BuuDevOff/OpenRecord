@@ -51,21 +51,31 @@ On Windows 11, from a source build of `main`:
   pre-alpha label, the Production, Settings and Marketplace tabs and themed
   window buttons.
 - **Glass appearance.** Dark Glass and Light Glass themes with window opacity,
-  background blur, glow, opaque mode and opaque canvases, in
-  Settings > Appearance; saved and restored at the next start.
+  background blur, glow, opaque mode, opaque canvases and an optional pointer
+  light, in Settings > Appearance; saved and restored at the next start.
+- **Workspace layout.** Resizable rails and mixer (pointer or keyboard),
+  panels that hide or fold, the mixer docked under the preview or in the
+  right rail, up to 8 saved layouts and a preview-only view
+  (Ctrl+Shift+F); kept in `workspace.json`. Checked with headless tests, not
+  yet looked at on screen.
+- **Keyboard.** Every Production control is a Tab stop with a focus ring and
+  tooltips; Ctrl+Shift+R starts or stops a recording; Settings > Hotkeys
+  lists the shortcuts.
 - **Scenes and sources.** Scene list and source tree with nested scenes,
   groups, visibility and lock, rename, duplicate, reorder, context menus and
   undo/redo; saved to `scenes.json`.
 - **Program preview.** The PC canvas draws the active scene's display sources
   (choice of display, cursor on or off), image sources (PNG, JPEG, BMP, GIF or
-  WebP from a file dialog; only BMP and PNG tried so far) and color sources.
+  WebP from a file dialog; only BMP and PNG tried so far) and color sources,
+  drawn with Direct3D 11 (the CPU as fallback), and only while it can be seen.
 - **Arranging sources on the canvas.** Click to select, drag to move, eight
   resize handles, snapping with guides, arrow-key nudges, one undo step per
   drag, and Fit, Stretch, Center and Reset in the item menu.
 - **Recording to MP4.** The Record button records the primary display, video
-  only, at 30 fps into a fragmented MP4 in `Videos\Open Record`, with the
-  NVIDIA hardware encoder (NVENC H.264, 1920×1080) when an NVIDIA GPU offers
-  it, otherwise software AV1 at 640×360.
+  only, at 30 fps into a fragmented MP4 in the folder chosen in Settings >
+  Recording (`Videos\Open Record` by default), with the NVIDIA hardware
+  encoder (NVENC H.264, 1920×1080) when an NVIDIA GPU offers it, otherwise
+  software AV1 at 640×360. Show in folder opens the saved file's folder.
 - **Recovery at startup.** The app scans its recordings folder at start; a
   report lists recordings left by a crash, repairs one to a checked copy on
   request, and removes an original only after a confirmation that says when
@@ -88,12 +98,13 @@ On Windows 11, from a source build of `main`:
   multitrack AAC output are tested on their own, but the app does not run
   them: recordings have no sound, and there is no mixer or microphone.
 - **Recording the scene.** Record captures the display, not the composed
-  scene; no pause, splitting, or choice of folder or encoder.
+  scene; no pause, splitting, or choice of encoder.
 - **More sources and canvases.** Window, camera and text sources are not drawn;
   the Mobile 9:16 canvas is empty; no rotation handles.
-- **Virtual camera output.** It needs a one-time administrator install
-  ([`tools/virtual-camera`](tools/virtual-camera/README.md)), has not been seen
-  in another application yet, and nothing feeds it frames.
+- **Virtual camera output.** The app installs its component through one
+  Windows permission prompt and lets you name the camera (Settings > Virtual
+  camera), but this install has never run for real, the release package does
+  not ship the component yet, and nothing feeds the camera frames.
 - **Linux and macOS.** No display capture or recording there yet.
 - Chat, alerts and widgets, plugins and the Marketplace (a placeholder tab),
   replay buffer, screenshots, platform sign-in, releases and installers.
@@ -200,8 +211,8 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 [ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
 [`docs/architecture/threading.md`](docs/architecture/threading.md) and the
 [ADR index](docs/adr/README.md). Most ADRs are accepted; ADR-0016, ADR-0023,
-ADR-0026 to ADR-0029, ADR-0031, ADR-0035, ADR-0036 and ADR-0060 to ADR-0065
-are still proposed.
+ADR-0026 to ADR-0036, ADR-0040, ADR-0041, ADR-0050 to ADR-0053, ADR-0060 to
+ADR-0065 and ADR-0070 are still proposed.
 
 ```text
 /
@@ -215,7 +226,7 @@ are still proposed.
 │   ├── compositor/                # CPU and Direct3D 11 compositors
 │   ├── encoding/                  # Encoder port and rav1e (software AV1)
 │   ├── nvenc/                     # NVENC H.264 and HEVC
-│   ├── muxing/                    # Fragmented MP4 writer
+│   ├── muxing/                    # MP4, fragmented MP4, MOV, Matroska and WebM writers
 │   ├── audio/                     # Real-time audio engine and routing graph
 │   ├── audio-devices/             # WASAPI devices
 │   ├── audio-codecs/              # Media Foundation AAC
@@ -231,7 +242,7 @@ are still proposed.
 │   └── telemetry/                 # Placeholder
 ├── tests/                         # Workspace integration tests
 ├── xtask/                         # Architecture check and progress treemap
-├── tools/virtual-camera/          # Virtual camera install scripts (Windows)
+├── tools/virtual-camera/          # Virtual camera status script and notes (Windows)
 ├── docs/                          # ADRs, progress log, benchmarks, design
 └── TASK.md                        # Roadmap and checklist
 ```
