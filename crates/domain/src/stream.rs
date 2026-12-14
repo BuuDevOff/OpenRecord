@@ -154,8 +154,18 @@ pub enum DestinationCommand {
     Connect,
     /// The transport handshake succeeded.
     Connected,
-    /// The connection dropped or could not be established.
+    /// The connection dropped or could not be established. From
+    /// [`DestinationState::Live`] this starts the attempt count again:
+    /// the connection stayed up long enough to count as recovered.
     ConnectionLost,
+    /// A live connection dropped before it stayed up long enough to count
+    /// as recovered. The count goes on from `after_attempt`, the attempt
+    /// that made the connection (0 for the first connection), so a server
+    /// that accepts and then drops cannot be retried forever.
+    ConnectionLostEarly {
+        /// The attempt that made the connection that dropped.
+        after_attempt: u32,
+    },
     /// The user stopped the destination.
     Stop,
     /// The connection is closed.
@@ -192,7 +202,13 @@ impl DestinationState {
             (S::Idle, C::Connect) => S::Connecting,
             (S::Connecting | S::Reconnecting { .. }, C::Connected) => S::Live,
             (S::Connecting | S::Live, C::ConnectionLost) => retry(1),
-            (S::Reconnecting { attempt }, C::ConnectionLost) => retry(attempt.saturating_add(1)),
+            (S::Reconnecting { attempt }, C::ConnectionLost)
+            | (
+                S::Live,
+                C::ConnectionLostEarly {
+                    after_attempt: attempt,
+                },
+            ) => retry(attempt.saturating_add(1)),
             (S::Connecting | S::Live | S::Reconnecting { .. }, C::Stop) => S::Stopping,
             (S::Stopping, C::Closed) => S::Stopped,
             (state, C::Fail) if !state.is_terminal() => S::Failed,
@@ -356,6 +372,42 @@ mod tests {
     }
 
     #[test]
+    fn early_drops_keep_counting_until_the_budget_runs_out() {
+        let policy = ReconnectPolicy {
+            max_attempts: 3,
+            ..ReconnectPolicy::DEFAULT
+        };
+        let early = |after_attempt| C::ConnectionLostEarly { after_attempt };
+        let mut state = S::Idle;
+        for (command, expected) in [
+            (C::Connect, S::Connecting),
+            (C::Connected, S::Live),
+            (early(0), S::Reconnecting { attempt: 1 }),
+            (C::Connected, S::Live),
+            (early(1), S::Reconnecting { attempt: 2 }),
+            (C::ConnectionLost, S::Reconnecting { attempt: 3 }),
+            (C::Connected, S::Live),
+            (early(3), S::Failed),
+        ] {
+            state = state.apply(command, &policy).unwrap();
+            assert_eq!(state, expected, "after {command:?}");
+        }
+        // A connection that stayed up starts the count again.
+        assert_eq!(
+            S::Live.apply(C::ConnectionLost, &policy),
+            Ok(S::Reconnecting { attempt: 1 })
+        );
+        // Only a live connection can drop early.
+        for state in [S::Idle, S::Connecting, S::Reconnecting { attempt: 1 }] {
+            assert!(state.apply(early(1), &policy).is_err(), "{state:?}");
+        }
+        assert_eq!(
+            S::Live.apply(early(u32::MAX), &ReconnectPolicy::DEFAULT),
+            Ok(S::Failed)
+        );
+    }
+
+    #[test]
     fn stopping_is_allowed_from_every_active_state() {
         let policy = ReconnectPolicy::DEFAULT;
         for state in [S::Connecting, S::Live, S::Reconnecting { attempt: 3 }] {
@@ -376,6 +428,7 @@ mod tests {
                 C::Connect,
                 C::Connected,
                 C::ConnectionLost,
+                C::ConnectionLostEarly { after_attempt: 1 },
                 C::Stop,
                 C::Closed,
                 C::Fail,
