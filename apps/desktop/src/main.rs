@@ -13,7 +13,8 @@
 //!   scene files (ADR-0026), and save the collection once more when the
 //!   window closes.
 //! - Draw the active scene for the preview stage, with display capture on
-//!   Windows, still images and the CPU preview renderer (ADR-0028).
+//!   Windows, still images, and the Direct3D 11 preview renderer on
+//!   Windows or the CPU one (ADR-0028, ADR-0030).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
 //!   NVENC H.264 or the software AV1 encoder, into the folder chosen in
 //!   Settings or the user's Videos folder; elsewhere the control says
@@ -38,6 +39,7 @@
 // lines then go nowhere; a debug build keeps the console.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod preview;
 mod recording;
 mod recovery;
 
@@ -57,8 +59,8 @@ use openrecord_application::services::scene::{SaveState, SceneService};
 use openrecord_application::services::streaming::{StreamingConfig, StreamingService};
 use openrecord_application::services::updates::{checks_for_updates, UpdateCheck, UpdatePlatform};
 use openrecord_capture::ImageFileLoader;
-use openrecord_compositor::CpuPreviewRenderer;
 use openrecord_domain::version::Version;
+use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_platform::{SystemResourceMonitor, SystemWindowBackdrop};
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
@@ -390,16 +392,20 @@ fn with_persistent_scenes(mut services: UiServices) -> UiServices {
 }
 
 /// Draw the active scene of the wired collection for the preview stage
-/// (ADR-0028). The preview runs only while the stage is on screen.
+/// (ADR-0028). The preview runs only while the stage is on screen. Its
+/// renders are timed on the capture's clock and summarised in the debug
+/// log (ADR-0030).
 fn with_program_preview(mut services: UiServices) -> UiServices {
-    let (capture, capture_unavailable) = display_capture();
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let (capture, capture_unavailable) = display_capture(&clock);
+    let renderer = preview::renderer(clock);
     let preview = Arc::new(ProgramPreviewService::new(
         Arc::clone(&services.scenes.service),
         PreviewPorts {
             capture,
             capture_unavailable,
             images: Arc::new(ImageFileLoader::new()),
-            renderer: Arc::new(CpuPreviewRenderer::new()),
+            renderer,
         },
         PreviewConfig::DEFAULT,
     ));
@@ -408,17 +414,17 @@ fn with_program_preview(mut services: UiServices) -> UiServices {
     services
 }
 
-/// Display capture through Windows.Graphics.Capture, frames on the CPU.
+/// Display capture through Windows.Graphics.Capture, frames on the CPU,
+/// stamped on `clock`.
 #[cfg(windows)]
-fn display_capture() -> (Option<Arc<dyn VideoCapturePort>>, String) {
-    let clock = Arc::new(openrecord_media_core::SystemMediaClock::new());
-    let port = openrecord_capture::windows::WindowsCapturePort::new(clock);
+fn display_capture(clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
+    let port = openrecord_capture::windows::WindowsCapturePort::new(Arc::clone(clock));
     (Some(Arc::new(port)), String::new())
 }
 
 /// Display capture is wired on Windows only so far.
 #[cfg(not(windows))]
-fn display_capture() -> (Option<Arc<dyn VideoCapturePort>>, String) {
+fn display_capture(_clock: &Arc<dyn MediaClock>) -> (Option<Arc<dyn VideoCapturePort>>, String) {
     (
         None,
         "Display capture is not available on this system yet.".to_owned(),

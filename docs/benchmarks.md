@@ -311,6 +311,262 @@ out.
   the scenes rail once (`headless_smoke`); the next changes render it no
   more. Why the first one does is not established yet.
 
+## Program preview on the GPU (ADR-0030)
+
+Component and whole-path measurements, not scenario results, taken on
+2026-12-13: Windows 11 Pro 10.0.26300, AMD Ryzen 7 7800X3D (16 logical
+processors), NVIDIA GeForce RTX 3090 Ti (driver 32.0.16.2140) on the
+default adapter, primary display 3440×1440 at 99 Hz. Ordinary desktop
+applications were open. The source is a 3440×1440 display fitted into
+the preview (letterboxed). Times are means, with p95 where given.
+
+### Before: the CPU renderer
+
+`CpuPreviewRenderer` alone, 30 frames each, release (`cargo test
+--release -p openrecord-compositor --lib -- --ignored --nocapture
+render_time`): 3.77 ms at 640×360, 15.66 ms at 1280×720, 38.28 ms at
+1920×1080.
+
+Through the preview service, on the instrumented baseline (`ec43e34`,
+before any renderer change), release, 10 s per size (`cargo test
+--release -p openrecord-tests --test preview_live -- --ignored
+--nocapture --test-threads=1`). The service ticks 30 times a second and
+draws when an input changed. "Synthetic" is a 3440×1440 capture that
+changes 60 times a second, stamped when it is queued, so its ages are
+exact. "Live" is the primary display through Windows.Graphics.Capture
+with the read back of ADR-0008; it delivers a frame only when the screen
+changes, so its counts depend on what the screen did.
+
+| Source | Preview | Published a second | Render | Capture → published (p95) |
+|--------|---------|--------------------|--------|---------------------------|
+| synthetic | 640×360 | 30.0 | 4.49 ms | 15.90 ms (22.19) |
+| synthetic | 1280×720 | 30.0 | 19.00 ms | 32.93 ms (38.22) |
+| synthetic | 1920×1080 | 20.0 | 45.62 ms | 75.24 ms (118.58) |
+| synthetic | 2560×1440 | 12.0 | 75.70 ms | 142.72 ms (203.32) |
+| live | 640×360 | 12.8 | 4.50 ms | 27.72 ms (46.56) |
+| live | 1280×720 | 1.3 | 16.45 ms | 46.07 ms (74.31) |
+| live | 1920×1080 | 1.4 | 40.45 ms | 73.30 ms (92.17) |
+| live | 2560×1440 | 3.5 | 69.63 ms | 105.53 ms (127.03) |
+
+The live capture's read back took 7.6 to 8.4 ms a frame in its
+callback.
+
+### After: the Direct3D 11 renderer's stages
+
+`D3d11PreviewRenderer` alone, 300 frames per row after 30 to warm up
+(`cargo test [--release] -p openrecord-compositor --test
+d3d11_preview_measure -- --ignored --nocapture --test-threads=1`).
+"GPU texture" is the display as a texture of the renderer's device, as
+a capture on that device delivers it; "CPU frame" is the display as the
+read-back capture delivers it, uploaded for every frame. Columns:
+
+- GPU: drawing the layers, then making the BGRA rows and copying them
+  into the staging ring, from timestamp queries (an upload's GPU work is
+  in neither);
+- submit: CPU time of `submit` (the upload included);
+- mapped: from `submit` returning to the rows mapped, the wait for the
+  GPU included; copy: the mapped rows copied out;
+- render: `render` as the service calls it, returning new rows each
+  frame; publish: the copy into an `Arc<[u8]>` that the service makes;
+  end to end: both.
+
+Submit, mapped and copy come from a submit and a read into a reused
+buffer; render is timed apart, on the next frame, and its extra time is
+mostly writing into a fresh buffer. All times in ms.
+
+Release, on `b36507d`:
+
+| Source | Preview | GPU: draw + rows | Submit | Mapped | Copy | Render | Publish | End to end (p95) |
+|--------|---------|------------------|--------|--------|------|--------|---------|------------------|
+| GPU texture | 640×360 | 0.095 + 0.042 | 0.080 | 0.287 | 0.055 | 0.552 | 0.170 | 0.723 (1.129) |
+| GPU texture | 1280×720 | 0.067 + 0.160 | 0.074 | 0.404 | 0.209 | 1.048 | 1.025 | 2.074 (2.735) |
+| GPU texture | 1920×1080 | 0.127 + 0.357 | 0.075 | 0.679 | 0.467 | 1.991 | 2.190 | 4.182 (5.044) |
+| GPU texture | 2560×1440 | 0.215 + 0.628 | 0.080 | 1.033 | 1.023 | 3.327 | 3.967 | 7.295 (8.280) |
+| CPU frame | 640×360 | 0.095 + 0.044 | 1.739 | 0.978 | 0.063 | 2.875 | 0.170 | 3.045 (3.797) |
+| CPU frame | 1280×720 | 0.065 + 0.161 | 1.806 | 1.074 | 0.271 | 3.457 | 1.054 | 4.511 (5.288) |
+| CPU frame | 1920×1080 | 0.125 + 0.596 | 1.916 | 1.685 | 0.676 | 4.941 | 2.518 | 7.459 (9.109) |
+| CPU frame | 2560×1440 | 0.214 + 0.973 | 2.011 | 2.536 | 1.207 | 6.780 | 4.422 | 11.203 (13.246) |
+
+Debug, on `b36507d`. The dev profile builds `openrecord-compositor` at
+`opt-level = 3` (see `Cargo.toml`) and the rest is Direct3D calls and
+copies, so debug and release are close:
+
+| Source | Preview | GPU: draw + rows | Submit | Mapped | Copy | Render | Publish | End to end (p95) |
+|--------|---------|------------------|--------|--------|------|--------|---------|------------------|
+| GPU texture | 640×360 | 0.094 + 0.042 | 0.082 | 0.274 | 0.067 | 0.546 | 0.157 | 0.704 (1.154) |
+| GPU texture | 1280×720 | 0.066 + 0.160 | 0.088 | 0.398 | 0.258 | 1.160 | 1.103 | 2.264 (3.452) |
+| GPU texture | 1920×1080 | 0.126 + 0.464 | 0.088 | 0.752 | 0.475 | 2.076 | 2.212 | 4.289 (5.049) |
+| GPU texture | 2560×1440 | 0.215 + 0.842 | 0.099 | 1.274 | 1.148 | 3.632 | 4.287 | 7.919 (9.435) |
+| CPU frame | 640×360 | 0.093 + 0.043 | 1.443 | 0.967 | 0.081 | 2.591 | 0.169 | 2.760 (3.417) |
+| CPU frame | 1280×720 | 0.066 + 0.311 | 1.582 | 1.458 | 0.286 | 3.601 | 1.060 | 4.661 (6.299) |
+| CPU frame | 1920×1080 | 0.126 + 0.530 | 1.725 | 1.830 | 0.630 | 4.800 | 2.425 | 7.225 (9.154) |
+| CPU frame | 2560×1440 | 0.386 + 0.774 | 1.794 | 2.533 | 1.153 | 6.738 | 4.424 | 11.163 (13.163) |
+
+Throughput at 1920×1080, unthrottled for 10 s, from four animated
+3440×1440 GPU textures, one copied into the display texture before each
+frame:
+
+| Build | Pipelined: submit N, read N − 1, ring of 3 | Blocking: `render` |
+|-------|--------------------------------------------|--------------------|
+| release | 12,775 frames, 1277 fps (0.783 ms a frame) | 4,325 frames, 432 fps (2.312 ms) |
+| debug | 12,921 frames, 1292 fps (0.774 ms a frame) | 4,477 frames, 448 fps (2.234 ms) |
+
+Two earlier release runs that day gave 1198 and 1329 fps pipelined, 392
+and 440 fps blocking.
+
+Against the target of well under 4 ms for a 1080p frame: from a GPU
+texture the renderer returns the frame in 2.0 ms (0.5 ms of GPU work,
+0.8 ms a frame when pipelined); the service's publish copy brings that
+to 4.2 ms. From the read-back CPU frame that the app's capture delivers
+today, the upload makes it 4.9 ms (7.5 ms with the publish copy), which
+misses the target.
+
+### After: through the preview service
+
+The same harness as the baseline, on `b36507d`, both renderers in the
+same session. The app ships this path: the preview's capture still
+reads every frame back (the service takes CPU frames only), and the GPU
+renderer uploads it.
+
+| Source | Renderer | Preview | Published a second | Render | Capture → published (p95) |
+|--------|----------|---------|--------------------|--------|---------------------------|
+| synthetic | CPU | 640×360 | 30.0 | 4.67 ms | 17.74 ms (22.34) |
+| synthetic | CPU | 1280×720 | 30.0 | 18.67 ms | 32.75 ms (38.53) |
+| synthetic | CPU | 1920×1080 | 21.1 | 43.20 ms | 69.93 ms (80.96) |
+| synthetic | CPU | 2560×1440 | 12.8 | 70.38 ms | 131.75 ms (143.08) |
+| synthetic | GPU | 640×360 | 29.9 | 4.08 ms | 18.13 ms (23.44) |
+| synthetic | GPU | 1280×720 | 30.0 | 4.42 ms | 18.31 ms (24.61) |
+| synthetic | GPU | 1920×1080 | 30.0 | 5.88 ms | 20.86 ms (27.76) |
+| synthetic | GPU | 2560×1440 | 30.0 | 7.81 ms | 25.95 ms (32.72) |
+| live | CPU | 640×360 | 25.3 | 4.73 ms | 29.56 ms (47.03) |
+| live | CPU | 1280×720 | 25.3 | 17.80 ms | 43.70 ms (60.21) |
+| live | CPU | 1920×1080 | 21.8 | 40.05 ms | 71.62 ms (92.54) |
+| live | CPU | 2560×1440 | 13.0 | 66.51 ms | 104.69 ms (127.21) |
+| live | GPU | 640×360 | 25.5 | 4.95 ms | 29.40 ms (45.39) |
+| live | GPU | 1280×720 | 23.5 | 7.45 ms | 36.08 ms (62.87) |
+| live | GPU | 1920×1080 | 25.3 | 7.14 ms | 35.96 ms (54.87) |
+| live | GPU | 2560×1440 | 25.4 | 8.29 ms | 37.62 ms (53.58) |
+
+The live capture's read back took 4.9 to 7.9 ms a frame in its
+callback.
+
+Debug, same harness and code. Other programs were using the GPU during
+these runs (`nvidia-smi` showed it 27 to 41 % busy with nothing of mine
+running), and the live rows are disturbed: during the live GPU run at
+1920×1080 the capture's read back averaged 28 ms a frame instead of 5
+to 11 ms. An earlier debug run was disturbed more (for example 96 ms of
+render a frame with the GPU renderer at 1920×1080) and is not used.
+
+| Source | Renderer | Preview | Published a second | Render (ms) | Capture → published, ms (p95) |
+|--------|----------|---------|--------------------|-------------|-------------------------------|
+| synthetic | CPU | 640×360 | 30.0 | 4.49 | 12.95 (22.29) |
+| synthetic | CPU | 1280×720 | 30.0 | 17.97 | 27.19 (37.59) |
+| synthetic | CPU | 1920×1080 | 21.6 | 42.17 | 67.63 (82.76) |
+| synthetic | CPU | 2560×1440 | 10.8 | 83.46 | 160.94 (206.35) |
+| synthetic | GPU | 640×360 | 30.0 | 4.92 | 15.57 (28.33) |
+| synthetic | GPU | 1280×720 | 28.9 | 6.25 | 24.48 (37.19) |
+| synthetic | GPU | 1920×1080 | 29.0 | 7.41 | 16.93 (33.55) |
+| synthetic | GPU | 2560×1440 | 30.0 | 8.55 | 20.91 (34.68) |
+| live | CPU | 640×360 | 23.8 | 4.91 | 24.73 (40.23) |
+| live | CPU | 1280×720 | 22.1 | 21.07 | 45.15 (71.57) |
+| live | CPU | 1920×1080 | 16.2 | 51.20 | 86.27 (145.30) |
+| live | CPU | 2560×1440 | 11.2 | 77.83 | 121.72 (214.83) |
+| live | GPU | 640×360 | 22.4 | 4.18 | 19.70 (35.18) |
+| live | GPU | 1280×720 | 21.5 | 9.04 | 35.74 (70.22) |
+| live | GPU | 1920×1080 | 18.6 | 10.16 | 68.63 (156.59) |
+| live | GPU | 2560×1440 | 24.3 | 9.14 | 34.58 (51.36) |
+ With the GPU renderer every size keeps the service's 30 frames
+a second; the time from capture to the UI is then mostly the wait for
+the next 30 fps tick (11.6 to 13.8 ms on average with the synthetic
+source) and, for a live display, the read back. A first run of the same
+harness, partly while a build was running, gave the same picture.
+
+Live ages are measured from the frame's Windows.Graphics.Capture stamp,
+its presentation time, not from its arrival. In the run below, frames
+reached the consumer 1.6 to 2.2 ms before their stamp on average
+(between 10.6 ms after and 7.4 ms before it), so live ages are about
+2 ms short of the time since the frame arrived.
+
+### Zero copy: Windows capture textures into the renderer
+
+`gpu_capture_into_the_gpu_preview` (same command) bypasses the service:
+the primary display is captured as textures of the renderer's device
+(60 frames a second requested, no cursor), and each frame is drawn as
+soon as it arrives, then copied into an `Arc<[u8]>`. Release, 10 s per
+size, `b36507d`.
+
+| Preview | Frames drawn a second | Arrival → published (p95) | Capture's GPU copy | Frames read back |
+|---------|-----------------------|---------------------------|--------------------|------------------|
+| 640×360 | 48.0 | 0.67 ms (1.01) | 0.071 ms | 0 |
+| 1280×720 | 48.3 | 2.21 ms (2.77) | 0.074 ms | 0 |
+| 1920×1080 | 49.0 | 4.60 ms (5.51) | 0.065 ms | 0 |
+| 2560×1440 | 48.8 | 8.03 ms (9.56) | 0.060 ms | 0 |
+
+The capture delivered 48 to 49 frames a second (60 requested, the screen
+changing); the renderer drew every one.
+
+### In the app
+
+My own release instance (the code of `b36507d`), with a scratch
+configuration folder whose scene fits the primary display into the
+canvas, started and closed with `WM_CLOSE` after 7 to 25 s, nothing
+clicked.
+The log said `the program preview draws on the GPU` (device and shaders
+ready 51 to 140 ms after the first frame was asked for, in 11 starts), and
+`TimedPreviewRenderer` logged a summary every 5 s. The stage's preview
+was 613×344 pixels. Means of render per 5 s summary:
+
+| Run | Renderer | Render means (ms) | Renders a second |
+|-----|----------|-------------------|------------------|
+| 1 | GPU | 18.5, 51.5, 45.4, 55.9 | 7 to 14 |
+| 2 | GPU | 12.5, 16.9, 19.8, 14.5, 13.3 | 13 to 19 |
+| A | GPU | 4.3, 5.3, 4.3, 5.4, 7.4 | 24 to 25 |
+| B | CPU | 3.8, 3.9, 4.1, 4.1, 4.1 | 24 to 25 |
+| C | GPU | 4.1, 3.7, 3.7, 4.5, 4.5 | 23 to 26 |
+| D | CPU | 6.8, 6.3, 5.8, 11.6, 12.9, 8.8 | 12 to 22 |
+
+Runs A to D alternated, on a build with a temporary switch to the CPU
+renderer and a probe of where the GPU renderer's time went (neither
+committed): the time outside the wait for the rows, mostly uploading
+the 3440×1440 frame, was 2.3 to 3.6 ms on average, and the wait 1.1 to
+3.7 ms. I did not
+find why runs 1 and 2, minutes earlier, were slower: `nvidia-smi` showed
+the GPU 6 to 41 % busy during run 2 (27 to 41 % before any instance was
+started), and a run of `d3d11_preview_measure` started during a third
+instance saw its own waits for the rows rise to 2.4 ms on average (p95
+13.8 ms) at 640×360 while that instance's renders averaged 15 to 21 ms,
+then both returned to normal. So at the size the app showed here, and
+while the capture delivers CPU frames, the GPU renderer is about as
+fast as the CPU renderer; it is faster from 1280×720 up (tables above),
+and the upload goes away once the capture delivers textures (phase 2).
+
+In 3 of 19 closes the process ended with an access violation
+(0xC0000005) after the preview had stopped: 2 of 11 with the GPU
+renderer, 1 of 8 with the CPU switch, which never creates the Direct3D
+device. Not investigated, and not checked on `main`.
+
+### What limits the frames shown
+
+The renderer is not the limit any more. In order along the path:
+
+- Windows.Graphics.Capture delivers a frame only when the screen
+  changes, at most at the display's refresh rate (99 Hz here), and at
+  most at the session's minimum update interval, which follows the
+  preview's frame rate (30 a second in the app).
+- The preview's capture reads every frame back to the CPU (5 to 8 ms a
+  3440×1440 frame in its callback) because the service takes CPU frames
+  only.
+- The preview service draws on a 30 fps tick, so a frame waits for the
+  next tick: half a tick on average.
+- The service copies each rendered frame into a new `Arc<[u8]>`: 2.2 ms
+  at 1920×1080, 4.0 ms at 2560×1440 (the "publish" column above). New
+  multi-megabyte buffers are fresh pages, which the first write faults
+  in.
+- The stage polls for a new frame and then waits 33 ms before polling
+  again, so it polls fewer than 30 times a second. It copies each
+  frame into a new GPUI image and drops the previous one.
+- The GPUI window presents at its own rate.
+
 ## 1080p60 screen recording: GPU and CPU paths (ADR-0017, ADR-0018)
 
 Whole-pipeline measurement, not a scenario result: it records whatever

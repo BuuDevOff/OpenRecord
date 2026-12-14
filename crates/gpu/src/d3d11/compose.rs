@@ -21,6 +21,10 @@
 //! Every pass binds the whole pipeline state it uses, after
 //! `ClearState`, and unbinds its views at the end, because the immediate
 //! context is shared (ADR-0017).
+//!
+//! Drawing layers is [`LayerPipeline`]'s job, shared with the program
+//! preview's engine (`preview.rs`, ADR-0030), so both draw a scene the
+//! same way.
 
 use std::fmt;
 use std::sync::{Arc, OnceLock};
@@ -63,6 +67,7 @@ const FULLSCREEN_HLSL: &str = include_str!("shaders/fullscreen.hlsl");
 const FIT_SCALE_HLSL: &str = include_str!("shaders/fit_scale.hlsl");
 const TO_NV12_HLSL: &str = include_str!("shaders/to_nv12.hlsl");
 const LAYER_HLSL: &str = include_str!("shaders/layer.hlsl");
+const TO_BGRA_HLSL: &str = include_str!("shaders/to_bgra.hlsl");
 
 /// Most source texels one canvas pixel may average (1024 × 1024). Scaling
 /// down averages every texel under a pixel in one shader thread; past this,
@@ -93,7 +98,9 @@ const PS_CHROMA: usize = 3;
 const PS_SCENE_LUMA: usize = 4;
 const PS_SCENE_CHROMA: usize = 5;
 const PS_LAYER: usize = 6;
-const SHADER_COUNT: usize = 7;
+/// The preview's float canvas to BGRA rows (`to_bgra.hlsl`).
+pub(super) const PS_TO_BGRA: usize = 7;
+const SHADER_COUNT: usize = 8;
 
 const SHADERS: [ShaderSource; SHADER_COUNT] = [
     ShaderSource {
@@ -145,10 +152,17 @@ const SHADERS: [ShaderSource; SHADER_COUNT] = [
         target: c"ps_5_0",
         defines: &[],
     },
+    ShaderSource {
+        name: c"to_bgra.hlsl",
+        text: TO_BGRA_HLSL,
+        entry: c"main",
+        target: c"ps_5_0",
+        defines: &[],
+    },
 ];
 
 /// The compositor's shaders, compiled on first use, once per process.
-fn bytecode() -> Result<&'static Compiled<SHADER_COUNT>, GpuError> {
+pub(super) fn bytecode() -> Result<&'static Compiled<SHADER_COUNT>, GpuError> {
     static BYTECODE: OnceLock<Result<Compiled<SHADER_COUNT>, GpuError>> = OnceLock::new();
     BYTECODE
         .get_or_init(|| {
@@ -254,7 +268,8 @@ pub struct LayerDraw<'a> {
 pub struct GpuPassTimes {
     /// Drawing the canvas: the fit scale pass, or every layer of a scene.
     pub composite: Vec<Option<Duration>>,
-    /// Converting the canvas to NV12.
+    /// Converting the canvas to NV12; for the preview, to BGRA rows and
+    /// their copy into the staging ring.
     pub convert: Vec<Option<Duration>>,
 }
 
@@ -277,7 +292,7 @@ struct YuvConstants {
 /// straddles a 16-byte register).
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct LayerConstants {
+pub(super) struct LayerConstants {
     center: [f32; 2],
     rotation: [f32; 2],
     half_size: [f32; 2],
@@ -301,77 +316,49 @@ const _: () = {
 /// Size of the one constant buffer every pass rewrites.
 const CONSTANTS_SIZE: u32 = 128;
 
-/// A texture the engine draws into and then reads.
-struct Target {
-    _texture: ID3D11Texture2D,
-    rtv: ID3D11RenderTargetView,
-    srv: ID3D11ShaderResourceView,
+/// A texture an engine draws into and then reads.
+pub(super) struct Target {
+    pub(super) texture: ID3D11Texture2D,
+    pub(super) rtv: ID3D11RenderTargetView,
+    pub(super) srv: ID3D11ShaderResourceView,
 }
 
 /// Timers of the two halves of a frame.
-struct PassTimers {
-    composite: GpuTimer,
-    convert: GpuTimer,
+pub(super) struct PassTimers {
+    pub(super) composite: GpuTimer,
+    pub(super) convert: GpuTimer,
 }
 
-/// The compositor's Direct3D 11 passes on one device, for one canvas size.
-pub struct ComposeEngine {
-    device: Arc<D3d11Device>,
-    width: u32,
-    height: u32,
-    yuv: YuvConstants,
+/// A layer checked and ready to draw: the view of its source, its
+/// constants and its scissor rectangle.
+pub(super) struct PreparedLayer {
+    view: ID3D11ShaderResourceView,
+    constants: LayerConstants,
+    scissor: RECT,
+}
+
+/// What drawing scene layers needs, shared by [`ComposeEngine`] and the
+/// preview engine: the full-viewport vertex shader, the layer shader, the
+/// Normal blend, the scissoring rasterizer and one constant buffer.
+pub(super) struct LayerPipeline {
+    pub(super) device: Arc<D3d11Device>,
     vertex: ID3D11VertexShader,
-    fit_scale: ID3D11PixelShader,
-    luma: ID3D11PixelShader,
-    chroma: ID3D11PixelShader,
-    scene_luma: ID3D11PixelShader,
-    scene_chroma: ID3D11PixelShader,
     layer: ID3D11PixelShader,
     over: ID3D11BlendState,
     rasterizer: ID3D11RasterizerState,
     constants: ID3D11Buffer,
-    fit_canvas: Target,
-    scene_canvas: Option<Target>,
-    timers: Option<PassTimers>,
 }
 
-impl fmt::Debug for ComposeEngine {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ComposeEngine")
-            .field("device", &self.device.id())
-            .field("size", &(self.width, self.height))
-            .field("scene_canvas", &self.scene_canvas.is_some())
-            .field("timing", &self.timers.is_some())
-            .finish_non_exhaustive()
-    }
-}
-
-impl ComposeEngine {
-    /// An engine drawing `width` × `height` NV12 canvases (both even) with
-    /// `matrix` on `device`.
-    ///
-    /// Fails with [`GpuError::Invalid`] when the device cannot render NV12
-    /// or the canvas formats, or when the shaders do not compile.
-    pub fn new(
-        device: Arc<D3d11Device>,
-        width: u32,
-        height: u32,
-        matrix: YuvMatrix,
-    ) -> Result<Self, GpuError> {
-        if width < 2 || height < 2 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
-            return Err(GpuError::Invalid(format!(
-                "an NV12 canvas needs an even width and height of at least 2, not {width}x{height}"
-            )));
-        }
-        check_support(&device)?;
+impl LayerPipeline {
+    /// The pipeline on `device`, compiling the shaders if no engine did.
+    pub(super) fn new(device: Arc<D3d11Device>) -> Result<Self, GpuError> {
         let compiled = bytecode()?;
-        let d3d = device.device();
         let vertex = {
             let mut shader = None;
             // SAFETY: the bytecode is a complete vs_5_0 DXBC container from
             // D3DCompile; the out-parameter points to a local.
             unsafe {
-                d3d.CreateVertexShader(
+                device.device().CreateVertexShader(
                     &compiled.bytecode[VS_FULLSCREEN],
                     None,
                     Some(&raw mut shader),
@@ -380,202 +367,37 @@ impl ComposeEngine {
             .map_err(|e| device.error("CreateVertexShader", &e))?;
             shader.ok_or_else(|| missing("CreateVertexShader"))?
         };
-        let pixel = |index: usize| -> Result<ID3D11PixelShader, GpuError> {
-            let mut shader = None;
-            // SAFETY: as above, for a ps_5_0 container.
-            unsafe {
-                d3d.CreatePixelShader(&compiled.bytecode[index], None, Some(&raw mut shader))
-            }
-            .map_err(|e| device.error("CreatePixelShader", &e))?;
-            shader.ok_or_else(|| missing("CreatePixelShader"))
-        };
-        let fit_scale = pixel(PS_FIT_SCALE)?;
-        let luma = pixel(PS_LUMA)?;
-        let chroma = pixel(PS_CHROMA)?;
-        let scene_luma = pixel(PS_SCENE_LUMA)?;
-        let scene_chroma = pixel(PS_SCENE_CHROMA)?;
-        let layer = pixel(PS_LAYER)?;
-        let over = create_over_blend(&device)?;
-        let rasterizer = create_rasterizer(&device)?;
-        let constants = create_constants(&device)?;
-        let fit_canvas = create_target(&device, width, height, DXGI_FORMAT_R8G8B8A8_UINT)?;
-        // Fail now, not on the first frame, when NV12 planes cannot be
-        // render targets through integer views.
-        let probe = device.create_texture(2, 2, DXGI_FORMAT_NV12, nv12_bind_flags(), 0)?;
-        plane_views(&device, &probe)?;
-        let widen = |c: [i32; 3]| [c[0], c[1], c[2], 0];
         Ok(Self {
-            yuv: YuvConstants {
-                luma: widen(matrix.luma),
-                cb: widen(matrix.cb),
-                cr: widen(matrix.cr),
-            },
-            device,
-            width,
-            height,
             vertex,
-            fit_scale,
-            luma,
-            chroma,
-            scene_luma,
-            scene_chroma,
-            layer,
-            over,
-            rasterizer,
-            constants,
-            fit_canvas,
-            scene_canvas: None,
-            timers: None,
+            layer: pixel_shader(&device, PS_LAYER)?,
+            over: create_over_blend(&device)?,
+            rasterizer: create_rasterizer(&device)?,
+            constants: create_constants(&device)?,
+            device,
         })
     }
 
-    /// The device the engine draws with.
-    #[must_use]
-    pub fn device(&self) -> &Arc<D3d11Device> {
-        &self.device
-    }
-
-    /// `(width, height)` of the canvas.
-    #[must_use]
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    /// Time the composite and convert halves of every following frame with
-    /// timestamp queries; `depth` frames may be in flight before frames go
-    /// untimed.
-    pub fn enable_timing(&mut self, depth: usize) -> Result<(), GpuError> {
-        self.timers = Some(PassTimers {
-            composite: GpuTimer::new(&self.device, depth)?,
-            convert: GpuTimer::new(&self.device, depth)?,
-        });
-        Ok(())
-    }
-
-    /// Times of frames whose GPU work finished, without waiting.
-    pub fn poll_timing(&mut self, guard: &ContextGuard<'_>) -> Result<GpuPassTimes, GpuError> {
-        self.check_guard(guard)?;
-        let Some(timers) = &mut self.timers else {
-            return Ok(GpuPassTimes::default());
-        };
-        Ok(GpuPassTimes {
-            composite: timers.composite.poll(guard)?,
-            convert: timers.convert.poll(guard)?,
-        })
-    }
-
-    /// Times of every frame submitted so far, waiting for the GPU. Blocks
-    /// while holding `guard`: for measurements only.
-    pub fn wait_timing(&mut self, guard: &ContextGuard<'_>) -> Result<GpuPassTimes, GpuError> {
-        self.check_guard(guard)?;
-        let Some(timers) = &mut self.timers else {
-            return Ok(GpuPassTimes::default());
-        };
-        Ok(GpuPassTimes {
-            composite: timers.composite.wait_all(guard)?,
-            convert: timers.convert.wait_all(guard)?,
-        })
-    }
-
-    /// Fit pipeline: scale `source` into `placement` on a black canvas and
-    /// convert it into `output`, an NV12 texture of the canvas size made
-    /// with [`nv12_bind_flags`]. The commands are flushed to the GPU before
-    /// returning.
-    pub fn fit(
-        &mut self,
-        guard: &ContextGuard<'_>,
-        source: &PooledTexture,
-        placement: FitPlacement,
-        output: &PooledTexture,
-    ) -> Result<(), GpuError> {
-        self.check_guard(guard)?;
-        let (width, height) = (self.width, self.height);
-        if [placement.x, placement.y, placement.width, placement.height]
-            .iter()
-            .any(|value| !value.is_multiple_of(2))
-            || placement.width == 0
-            || placement.height == 0
-            || placement
-                .x
-                .checked_add(placement.width)
-                .is_none_or(|right| right > width)
-            || placement
-                .y
-                .checked_add(placement.height)
-                .is_none_or(|bottom| bottom > height)
-        {
-            return Err(GpuError::Invalid(format!(
-                "placement {placement:?} is not an even rectangle inside the {width}x{height} canvas"
-            )));
-        }
-        let (source_width, source_height) = source.size();
-        check_downscale(
-            [
-                f64::from(source_width) / f64::from(placement.width),
-                f64::from(source_height) / f64::from(placement.height),
-            ],
-            "the fit",
-        )?;
-        let source_view = self.source_view(source)?;
-        let (luma_view, chroma_view) = self.output_views(output)?;
-        let constants = FitConstants {
-            placement: [placement.x, placement.y, placement.width, placement.height],
-            source: [source_width, source_height, 0, 0],
-        };
-
-        let context = guard.context();
-        let mut timers = self.timers.take();
-        let mut open = None;
-        let result = (|| {
-            open = begin(&mut timers, guard, Pass::Composite)?;
-            self.bind_common(guard);
-            self.write_constants(guard, &constants)?;
-            // SAFETY: every view and shader was created on the guard's
-            // device and outlives the call; the source view is not bound as
-            // a target; the guard gives this thread the context.
-            unsafe {
-                context.OMSetRenderTargets(Some(&[Some(self.fit_canvas.rtv.clone())]), None);
-                context.RSSetViewports(Some(&[viewport(width, height)]));
-                context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
-                context.PSSetShader(&self.fit_scale, None);
-                context.PSSetShaderResources(0, Some(&[Some(source_view.clone())]));
-                context.Draw(3, 0);
-                // The canvas is read next: it must not stay a target.
-                context.OMSetRenderTargets(None, None);
-            }
-            end(&mut timers, guard, open.take())?;
-            open = begin(&mut timers, guard, Pass::Convert)?;
-            self.convert(
-                guard,
-                &self.fit_canvas.srv,
-                [&self.luma, &self.chroma],
-                &luma_view,
-                &chroma_view,
-            )?;
-            end(&mut timers, guard, open.take())?;
+    /// [`GpuError::WrongDevice`] unless `guard` is the context guard of
+    /// the pipeline's device.
+    pub(super) fn check_guard(&self, guard: &ContextGuard<'_>) -> Result<(), GpuError> {
+        if guard.device().id() == self.device.id() {
             Ok(())
-        })();
-        abandon(&mut timers, guard, open);
-        self.timers = timers;
-        Self::unbind(guard);
-        result?;
-        guard.flush();
-        Ok(())
+        } else {
+            Err(GpuError::WrongDevice(format!(
+                "the context guard of {}, expected {}",
+                guard.device().id(),
+                self.device.id()
+            )))
+        }
     }
 
-    /// Scene pipeline: clear the canvas to `background` (R'G'B'), draw
-    /// `layers` back to front, and convert the canvas into `output` (as in
-    /// [`fit`](Self::fit)). The commands are flushed to the GPU before
-    /// returning.
-    pub fn compose(
-        &mut self,
-        guard: &ContextGuard<'_>,
-        background: [u8; 3],
+    /// Check `layers` against a `width` × `height` canvas and make what
+    /// drawing them needs. Layers that cover no pixel are left out.
+    pub(super) fn prepare(
+        &self,
         layers: &[LayerDraw<'_>],
-        output: &PooledTexture,
-    ) -> Result<(), GpuError> {
-        self.check_guard(guard)?;
-        let (width, height) = (self.width, self.height);
+        (width, height): (u32, u32),
+    ) -> Result<Vec<PreparedLayer>, GpuError> {
         let mut prepared = Vec::with_capacity(layers.len());
         for layer in layers {
             let [x0, y0, x1, y1] = layer.params.bounds;
@@ -588,121 +410,75 @@ impl ComposeEngine {
             if x0 == x1 || y0 == y1 {
                 continue;
             }
-            check_downscale(
-                [
-                    f64::from(layer.params.to_source[0]).abs(),
-                    f64::from(layer.params.to_source[1]).abs(),
-                ],
-                "a layer",
-            )?;
-            prepared.push((
-                self.source_view(layer.source)?,
-                layer_constants(&layer.params),
-                rect(x0, y0, x1, y1),
-            ));
+            // Bilinear sampling reads four texels at any scale; only the
+            // area filter's loop grows with the footprint.
+            if matches!(layer.params.filter, LayerFilter::Area) {
+                check_downscale(
+                    [
+                        f64::from(layer.params.to_source[0]).abs(),
+                        f64::from(layer.params.to_source[1]).abs(),
+                    ],
+                    "a layer",
+                )?;
+            }
+            prepared.push(PreparedLayer {
+                view: self.source_view(layer.source)?,
+                constants: layer_constants(&layer.params),
+                scissor: rect(x0, y0, x1, y1),
+            });
         }
-        let (luma_view, chroma_view) = self.output_views(output)?;
-        if self.scene_canvas.is_none() {
-            self.scene_canvas = Some(create_target(
-                &self.device,
-                width,
-                height,
-                DXGI_FORMAT_R32G32B32A32_FLOAT,
-            )?);
-        }
-
-        let context = guard.context();
-        let mut timers = self.timers.take();
-        let mut open = None;
-        let result = (|| {
-            let Some(canvas) = &self.scene_canvas else {
-                unreachable!("created above");
-            };
-            open = begin(&mut timers, guard, Pass::Composite)?;
-            self.bind_common(guard);
-            let clear = [
-                f32::from(background[0]),
-                f32::from(background[1]),
-                f32::from(background[2]),
-                1.0,
-            ];
-            // SAFETY: as in `fit`; the blend state, views and shaders belong
-            // to the guard's device.
-            unsafe {
-                context.OMSetRenderTargets(Some(&[Some(canvas.rtv.clone())]), None);
-                context.ClearRenderTargetView(&canvas.rtv, &clear);
-                context.OMSetBlendState(&self.over, None, u32::MAX);
-                context.RSSetViewports(Some(&[viewport(width, height)]));
-                context.PSSetShader(&self.layer, None);
-            }
-            for (view, constants, scissor) in &prepared {
-                self.write_constants(guard, constants)?;
-                // SAFETY: as above; the source view is never a target.
-                unsafe {
-                    context.RSSetScissorRects(Some(&[*scissor]));
-                    context.PSSetShaderResources(0, Some(&[Some(view.clone())]));
-                    context.Draw(3, 0);
-                }
-            }
-            // SAFETY: as above.
-            unsafe {
-                context.OMSetBlendState(None, None, u32::MAX);
-                context.OMSetRenderTargets(None, None);
-            }
-            end(&mut timers, guard, open.take())?;
-            open = begin(&mut timers, guard, Pass::Convert)?;
-            self.convert(
-                guard,
-                &canvas.srv,
-                [&self.scene_luma, &self.scene_chroma],
-                &luma_view,
-                &chroma_view,
-            )?;
-            end(&mut timers, guard, open.take())?;
-            Ok(())
-        })();
-        abandon(&mut timers, guard, open);
-        self.timers = timers;
-        Self::unbind(guard);
-        result?;
-        guard.flush();
-        Ok(())
+        Ok(prepared)
     }
 
-    /// The NV12 passes: luma at canvas size, chroma at half size.
-    fn convert(
+    /// Clear `canvas` (an `R32G32B32A32_FLOAT` target of `width` ×
+    /// `height`) to `background` and draw `prepared` back to front. Leaves
+    /// the vertex shader, rasterizer and constant buffer bound, and no
+    /// render target or blend state.
+    pub(super) fn draw(
         &self,
         guard: &ContextGuard<'_>,
-        canvas: &ID3D11ShaderResourceView,
-        [luma, chroma]: [&ID3D11PixelShader; 2],
-        luma_view: &ID3D11RenderTargetView,
-        chroma_view: &ID3D11RenderTargetView,
+        canvas: &ID3D11RenderTargetView,
+        (width, height): (u32, u32),
+        background: [u8; 3],
+        prepared: &[PreparedLayer],
     ) -> Result<(), GpuError> {
-        let (width, height) = (self.width, self.height);
-        self.write_constants(guard, &self.yuv)?;
         let context = guard.context();
-        // SAFETY: the canvas view is no longer bound as a target (the
-        // callers unbind it); the NV12 views and shaders belong to the
-        // guard's device; the guard gives this thread the context.
+        self.bind_common(guard);
+        let clear = [
+            f32::from(background[0]),
+            f32::from(background[1]),
+            f32::from(background[2]),
+            1.0,
+        ];
+        // SAFETY: the canvas view, blend state and shader belong to the
+        // guard's device and outlive the call; the guard gives this thread
+        // the context.
+        unsafe {
+            context.OMSetRenderTargets(Some(&[Some(canvas.clone())]), None);
+            context.ClearRenderTargetView(canvas, &clear);
+            context.OMSetBlendState(&self.over, None, u32::MAX);
+            context.RSSetViewports(Some(&[viewport(width, height)]));
+            context.PSSetShader(&self.layer, None);
+        }
+        for layer in prepared {
+            self.write_constants(guard, &layer.constants)?;
+            // SAFETY: as above; the source view is never a target.
+            unsafe {
+                context.RSSetScissorRects(Some(&[layer.scissor]));
+                context.PSSetShaderResources(0, Some(&[Some(layer.view.clone())]));
+                context.Draw(3, 0);
+            }
+        }
+        // SAFETY: as above.
         unsafe {
             context.OMSetBlendState(None, None, u32::MAX);
-            context.PSSetShaderResources(0, Some(&[Some(canvas.clone())]));
-            context.OMSetRenderTargets(Some(&[Some(luma_view.clone())]), None);
-            context.RSSetViewports(Some(&[viewport(width, height)]));
-            context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
-            context.PSSetShader(luma, None);
-            context.Draw(3, 0);
-            context.OMSetRenderTargets(Some(&[Some(chroma_view.clone())]), None);
-            context.RSSetViewports(Some(&[viewport(width / 2, height / 2)]));
-            context.RSSetScissorRects(Some(&[rect(0, 0, width / 2, height / 2)]));
-            context.PSSetShader(chroma, None);
-            context.Draw(3, 0);
+            context.OMSetRenderTargets(None, None);
         }
         Ok(())
     }
 
     /// Reset the context and bind what every pass shares.
-    fn bind_common(&self, guard: &ContextGuard<'_>) {
+    pub(super) fn bind_common(&self, guard: &ContextGuard<'_>) {
         let context = guard.context();
         // SAFETY: ClearState only resets bindings; the shaders, states and
         // buffer belong to the guard's device; the guard gives this thread
@@ -717,16 +493,16 @@ impl ComposeEngine {
     }
 
     /// Leave nothing of ours bound to the shared context: no view, and no
-    /// shader, state or buffer that would keep the engine's objects alive
+    /// shader, state or buffer that would keep an engine's objects alive
     /// after it is dropped.
-    fn unbind(guard: &ContextGuard<'_>) {
+    pub(super) fn unbind(guard: &ContextGuard<'_>) {
         // SAFETY: ClearState only resets bindings; the guard gives this
         // thread the context.
         unsafe { guard.context().ClearState() };
     }
 
     /// Replace the content of the constant buffer with `value`.
-    fn write_constants<T: Copy>(
+    pub(super) fn write_constants<T: Copy>(
         &self,
         guard: &ContextGuard<'_>,
         value: &T,
@@ -760,20 +536,11 @@ impl ComposeEngine {
         Ok(())
     }
 
-    fn check_guard(&self, guard: &ContextGuard<'_>) -> Result<(), GpuError> {
-        if guard.device().id() == self.device.id() {
-            Ok(())
-        } else {
-            Err(GpuError::WrongDevice(format!(
-                "the context guard of {}, expected {}",
-                guard.device().id(),
-                self.device.id()
-            )))
-        }
-    }
-
     /// A shader view of a BGRA8 or RGBA8 UNORM source of this device.
-    fn source_view(&self, source: &PooledTexture) -> Result<ID3D11ShaderResourceView, GpuError> {
+    pub(super) fn source_view(
+        &self,
+        source: &PooledTexture,
+    ) -> Result<ID3D11ShaderResourceView, GpuError> {
         if source.device_id() != self.device.id() {
             return Err(GpuError::WrongDevice(format!(
                 "a source texture of {}, expected {}",
@@ -796,6 +563,320 @@ impl ComposeEngine {
         }
         shader_view(&self.device, source.texture(), desc.Format)
     }
+}
+
+/// A pixel shader of [`SHADERS`] on `device`.
+pub(super) fn pixel_shader(
+    device: &D3d11Device,
+    index: usize,
+) -> Result<ID3D11PixelShader, GpuError> {
+    let compiled = bytecode()?;
+    let mut shader = None;
+    // SAFETY: the bytecode is a complete ps_5_0 DXBC container from
+    // D3DCompile; the out-parameter points to a local.
+    unsafe {
+        device
+            .device()
+            .CreatePixelShader(&compiled.bytecode[index], None, Some(&raw mut shader))
+    }
+    .map_err(|e| device.error("CreatePixelShader", &e))?;
+    shader.ok_or_else(|| missing("CreatePixelShader"))
+}
+
+/// The compositor's Direct3D 11 passes on one device, for one canvas size.
+pub struct ComposeEngine {
+    pipeline: LayerPipeline,
+    width: u32,
+    height: u32,
+    yuv: YuvConstants,
+    fit_scale: ID3D11PixelShader,
+    luma: ID3D11PixelShader,
+    chroma: ID3D11PixelShader,
+    scene_luma: ID3D11PixelShader,
+    scene_chroma: ID3D11PixelShader,
+    fit_canvas: Target,
+    scene_canvas: Option<Target>,
+    timers: Option<PassTimers>,
+}
+
+impl fmt::Debug for ComposeEngine {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ComposeEngine")
+            .field("device", &self.pipeline.device.id())
+            .field("size", &(self.width, self.height))
+            .field("scene_canvas", &self.scene_canvas.is_some())
+            .field("timing", &self.timers.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ComposeEngine {
+    /// An engine drawing `width` × `height` NV12 canvases (both even) with
+    /// `matrix` on `device`.
+    ///
+    /// Fails with [`GpuError::Invalid`] when the device cannot render NV12
+    /// or the canvas formats, or when the shaders do not compile.
+    pub fn new(
+        device: Arc<D3d11Device>,
+        width: u32,
+        height: u32,
+        matrix: YuvMatrix,
+    ) -> Result<Self, GpuError> {
+        if width < 2 || height < 2 || !width.is_multiple_of(2) || !height.is_multiple_of(2) {
+            return Err(GpuError::Invalid(format!(
+                "an NV12 canvas needs an even width and height of at least 2, not {width}x{height}"
+            )));
+        }
+        check_support(&device)?;
+        let fit_scale = pixel_shader(&device, PS_FIT_SCALE)?;
+        let luma = pixel_shader(&device, PS_LUMA)?;
+        let chroma = pixel_shader(&device, PS_CHROMA)?;
+        let scene_luma = pixel_shader(&device, PS_SCENE_LUMA)?;
+        let scene_chroma = pixel_shader(&device, PS_SCENE_CHROMA)?;
+        let fit_canvas = create_target(&device, width, height, DXGI_FORMAT_R8G8B8A8_UINT)?;
+        // Fail now, not on the first frame, when NV12 planes cannot be
+        // render targets through integer views.
+        let probe = device.create_texture(2, 2, DXGI_FORMAT_NV12, nv12_bind_flags(), 0)?;
+        plane_views(&device, &probe)?;
+        let widen = |c: [i32; 3]| [c[0], c[1], c[2], 0];
+        Ok(Self {
+            yuv: YuvConstants {
+                luma: widen(matrix.luma),
+                cb: widen(matrix.cb),
+                cr: widen(matrix.cr),
+            },
+            pipeline: LayerPipeline::new(device)?,
+            width,
+            height,
+            fit_scale,
+            luma,
+            chroma,
+            scene_luma,
+            scene_chroma,
+            fit_canvas,
+            scene_canvas: None,
+            timers: None,
+        })
+    }
+
+    /// The device the engine draws with.
+    #[must_use]
+    pub fn device(&self) -> &Arc<D3d11Device> {
+        &self.pipeline.device
+    }
+
+    /// `(width, height)` of the canvas.
+    #[must_use]
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Time the composite and convert halves of every following frame with
+    /// timestamp queries; `depth` frames may be in flight before frames go
+    /// untimed.
+    pub fn enable_timing(&mut self, depth: usize) -> Result<(), GpuError> {
+        self.timers = Some(PassTimers {
+            composite: GpuTimer::new(&self.pipeline.device, depth)?,
+            convert: GpuTimer::new(&self.pipeline.device, depth)?,
+        });
+        Ok(())
+    }
+
+    /// Times of frames whose GPU work finished, without waiting.
+    pub fn poll_timing(&mut self, guard: &ContextGuard<'_>) -> Result<GpuPassTimes, GpuError> {
+        self.pipeline.check_guard(guard)?;
+        let Some(timers) = &mut self.timers else {
+            return Ok(GpuPassTimes::default());
+        };
+        Ok(GpuPassTimes {
+            composite: timers.composite.poll(guard)?,
+            convert: timers.convert.poll(guard)?,
+        })
+    }
+
+    /// Times of every frame submitted so far, waiting for the GPU. Blocks
+    /// while holding `guard`: for measurements only.
+    pub fn wait_timing(&mut self, guard: &ContextGuard<'_>) -> Result<GpuPassTimes, GpuError> {
+        self.pipeline.check_guard(guard)?;
+        let Some(timers) = &mut self.timers else {
+            return Ok(GpuPassTimes::default());
+        };
+        Ok(GpuPassTimes {
+            composite: timers.composite.wait_all(guard)?,
+            convert: timers.convert.wait_all(guard)?,
+        })
+    }
+
+    /// Fit pipeline: scale `source` into `placement` on a black canvas and
+    /// convert it into `output`, an NV12 texture of the canvas size made
+    /// with [`nv12_bind_flags`]. The commands are flushed to the GPU before
+    /// returning.
+    pub fn fit(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        source: &PooledTexture,
+        placement: FitPlacement,
+        output: &PooledTexture,
+    ) -> Result<(), GpuError> {
+        self.pipeline.check_guard(guard)?;
+        let (width, height) = (self.width, self.height);
+        if [placement.x, placement.y, placement.width, placement.height]
+            .iter()
+            .any(|value| !value.is_multiple_of(2))
+            || placement.width == 0
+            || placement.height == 0
+            || placement
+                .x
+                .checked_add(placement.width)
+                .is_none_or(|right| right > width)
+            || placement
+                .y
+                .checked_add(placement.height)
+                .is_none_or(|bottom| bottom > height)
+        {
+            return Err(GpuError::Invalid(format!(
+                "placement {placement:?} is not an even rectangle inside the {width}x{height} canvas"
+            )));
+        }
+        let (source_width, source_height) = source.size();
+        check_downscale(
+            [
+                f64::from(source_width) / f64::from(placement.width),
+                f64::from(source_height) / f64::from(placement.height),
+            ],
+            "the fit",
+        )?;
+        let source_view = self.pipeline.source_view(source)?;
+        let (luma_view, chroma_view) = self.output_views(output)?;
+        let constants = FitConstants {
+            placement: [placement.x, placement.y, placement.width, placement.height],
+            source: [source_width, source_height, 0, 0],
+        };
+
+        let context = guard.context();
+        let mut timers = self.timers.take();
+        let mut open = None;
+        let result = (|| {
+            open = begin(&mut timers, guard, Pass::Composite)?;
+            self.pipeline.bind_common(guard);
+            self.pipeline.write_constants(guard, &constants)?;
+            // SAFETY: every view and shader was created on the guard's
+            // device and outlives the call; the source view is not bound as
+            // a target; the guard gives this thread the context.
+            unsafe {
+                context.OMSetRenderTargets(Some(&[Some(self.fit_canvas.rtv.clone())]), None);
+                context.RSSetViewports(Some(&[viewport(width, height)]));
+                context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
+                context.PSSetShader(&self.fit_scale, None);
+                context.PSSetShaderResources(0, Some(&[Some(source_view.clone())]));
+                context.Draw(3, 0);
+                // The canvas is read next: it must not stay a target.
+                context.OMSetRenderTargets(None, None);
+            }
+            end(&mut timers, guard, open.take())?;
+            open = begin(&mut timers, guard, Pass::Convert)?;
+            self.convert(
+                guard,
+                &self.fit_canvas.srv,
+                [&self.luma, &self.chroma],
+                &luma_view,
+                &chroma_view,
+            )?;
+            end(&mut timers, guard, open.take())?;
+            Ok(())
+        })();
+        abandon(&mut timers, guard, open);
+        self.timers = timers;
+        LayerPipeline::unbind(guard);
+        result?;
+        guard.flush();
+        Ok(())
+    }
+
+    /// Scene pipeline: clear the canvas to `background` (R'G'B'), draw
+    /// `layers` back to front, and convert the canvas into `output` (as in
+    /// [`fit`](Self::fit)). The commands are flushed to the GPU before
+    /// returning.
+    pub fn compose(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        background: [u8; 3],
+        layers: &[LayerDraw<'_>],
+        output: &PooledTexture,
+    ) -> Result<(), GpuError> {
+        self.pipeline.check_guard(guard)?;
+        let (width, height) = (self.width, self.height);
+        let prepared = self.pipeline.prepare(layers, (width, height))?;
+        let (luma_view, chroma_view) = self.output_views(output)?;
+        if self.scene_canvas.is_none() {
+            self.scene_canvas = Some(create_target(
+                &self.pipeline.device,
+                width,
+                height,
+                DXGI_FORMAT_R32G32B32A32_FLOAT,
+            )?);
+        }
+
+        let mut timers = self.timers.take();
+        let mut open = None;
+        let result = (|| {
+            let Some(canvas) = &self.scene_canvas else {
+                unreachable!("created above");
+            };
+            open = begin(&mut timers, guard, Pass::Composite)?;
+            self.pipeline
+                .draw(guard, &canvas.rtv, (width, height), background, &prepared)?;
+            end(&mut timers, guard, open.take())?;
+            open = begin(&mut timers, guard, Pass::Convert)?;
+            self.convert(
+                guard,
+                &canvas.srv,
+                [&self.scene_luma, &self.scene_chroma],
+                &luma_view,
+                &chroma_view,
+            )?;
+            end(&mut timers, guard, open.take())?;
+            Ok(())
+        })();
+        abandon(&mut timers, guard, open);
+        self.timers = timers;
+        LayerPipeline::unbind(guard);
+        result?;
+        guard.flush();
+        Ok(())
+    }
+
+    /// The NV12 passes: luma at canvas size, chroma at half size.
+    fn convert(
+        &self,
+        guard: &ContextGuard<'_>,
+        canvas: &ID3D11ShaderResourceView,
+        [luma, chroma]: [&ID3D11PixelShader; 2],
+        luma_view: &ID3D11RenderTargetView,
+        chroma_view: &ID3D11RenderTargetView,
+    ) -> Result<(), GpuError> {
+        let (width, height) = (self.width, self.height);
+        self.pipeline.write_constants(guard, &self.yuv)?;
+        let context = guard.context();
+        // SAFETY: the canvas view is no longer bound as a target (the
+        // callers unbind it); the NV12 views and shaders belong to the
+        // guard's device; the guard gives this thread the context.
+        unsafe {
+            context.OMSetBlendState(None, None, u32::MAX);
+            context.PSSetShaderResources(0, Some(&[Some(canvas.clone())]));
+            context.OMSetRenderTargets(Some(&[Some(luma_view.clone())]), None);
+            context.RSSetViewports(Some(&[viewport(width, height)]));
+            context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
+            context.PSSetShader(luma, None);
+            context.Draw(3, 0);
+            context.OMSetRenderTargets(Some(&[Some(chroma_view.clone())]), None);
+            context.RSSetViewports(Some(&[viewport(width / 2, height / 2)]));
+            context.RSSetScissorRects(Some(&[rect(0, 0, width / 2, height / 2)]));
+            context.PSSetShader(chroma, None);
+            context.Draw(3, 0);
+        }
+        Ok(())
+    }
 
     /// The luma and chroma render-target views of an NV12 output of this
     /// device and of the canvas size.
@@ -803,11 +884,11 @@ impl ComposeEngine {
         &self,
         output: &PooledTexture,
     ) -> Result<(ID3D11RenderTargetView, ID3D11RenderTargetView), GpuError> {
-        if output.device_id() != self.device.id() {
+        if output.device_id() != self.pipeline.device.id() {
             return Err(GpuError::WrongDevice(format!(
                 "an output texture of {}, expected {}",
                 output.device_id(),
-                self.device.id()
+                self.pipeline.device.id()
             )));
         }
         let desc = texture_desc(output.texture());
@@ -821,18 +902,18 @@ impl ComposeEngine {
                 self.width, self.height, desc.Width, desc.Height, desc.Format.0, desc.BindFlags
             )));
         }
-        plane_views(&self.device, output.texture())
+        plane_views(&self.pipeline.device, output.texture())
     }
 }
 
 #[derive(Clone, Copy)]
-enum Pass {
+pub(super) enum Pass {
     Composite,
     Convert,
 }
 
 /// A pass being timed.
-type OpenSpan = (Pass, TimerSpan);
+pub(super) type OpenSpan = (Pass, TimerSpan);
 
 fn timer(timers: &mut PassTimers, pass: Pass) -> &mut GpuTimer {
     match pass {
@@ -842,7 +923,7 @@ fn timer(timers: &mut PassTimers, pass: Pass) -> &mut GpuTimer {
 }
 
 /// Start timing `pass`, when timing is on and a slot is free.
-fn begin(
+pub(super) fn begin(
     timers: &mut Option<PassTimers>,
     guard: &ContextGuard<'_>,
     pass: Pass,
@@ -854,7 +935,7 @@ fn begin(
 }
 
 /// Stop timing a pass that ran.
-fn end(
+pub(super) fn end(
     timers: &mut Option<PassTimers>,
     guard: &ContextGuard<'_>,
     open: Option<OpenSpan>,
@@ -867,7 +948,11 @@ fn end(
 
 /// Close the span of a pass that failed, so its slot is not lost. The
 /// guard was checked when the span began, so closing cannot fail.
-fn abandon(timers: &mut Option<PassTimers>, guard: &ContextGuard<'_>, open: Option<OpenSpan>) {
+pub(super) fn abandon(
+    timers: &mut Option<PassTimers>,
+    guard: &ContextGuard<'_>,
+    open: Option<OpenSpan>,
+) {
     if let (Some(timers), Some((pass, span))) = (timers.as_mut(), open) {
         let _ = timer(timers, pass).abandon(guard, span);
     }
@@ -902,9 +987,12 @@ fn layer_constants(params: &LayerParams) -> LayerConstants {
     }
 }
 
-/// Fail unless the device renders every format the engine uses.
+/// A format an engine needs, its name for errors, and what it needs it for.
+pub(super) type FormatNeed<'a> = (DXGI_FORMAT, &'a str, &'a [D3D11_FORMAT_SUPPORT]);
+
+/// Fail unless the device renders every format the NV12 engine uses.
 fn check_support(device: &D3d11Device) -> Result<(), GpuError> {
-    let required: [(DXGI_FORMAT, &str, &[D3D11_FORMAT_SUPPORT]); 3] = [
+    let required: [FormatNeed<'_>; 3] = [
         (
             DXGI_FORMAT_NV12,
             "NV12",
@@ -931,7 +1019,15 @@ fn check_support(device: &D3d11Device) -> Result<(), GpuError> {
             ],
         ),
     ];
-    for (format, name, needs) in required {
+    check_formats(device, &required)
+}
+
+/// Fail unless `device` supports every format of `required` as needed.
+pub(super) fn check_formats(
+    device: &D3d11Device,
+    required: &[FormatNeed<'_>],
+) -> Result<(), GpuError> {
+    for &(format, name, needs) in required {
         // SAFETY: CheckFormatSupport only reads the format; the device is
         // free-threaded.
         let support = unsafe { device.device().CheckFormatSupport(format) }.unwrap_or(0);
@@ -1024,7 +1120,7 @@ fn create_constants(device: &D3d11Device) -> Result<ID3D11Buffer, GpuError> {
     buffer.ok_or_else(|| missing("CreateBuffer"))
 }
 
-fn create_target(
+pub(super) fn create_target(
     device: &D3d11Device,
     width: u32,
     height: u32,
@@ -1039,11 +1135,7 @@ fn create_target(
     )?;
     let rtv = render_view(device, &texture, format)?;
     let srv = shader_view(device, &texture, format)?;
-    Ok(Target {
-        _texture: texture,
-        rtv,
-        srv,
-    })
+    Ok(Target { texture, rtv, srv })
 }
 
 fn render_view(
@@ -1123,7 +1215,7 @@ fn plane_views(
 }
 
 #[allow(clippy::cast_precision_loss)] // canvas sizes are far below 2^24
-fn viewport(width: u32, height: u32) -> D3D11_VIEWPORT {
+pub(super) fn viewport(width: u32, height: u32) -> D3D11_VIEWPORT {
     D3D11_VIEWPORT {
         TopLeftX: 0.0,
         TopLeftY: 0.0,
@@ -1134,7 +1226,7 @@ fn viewport(width: u32, height: u32) -> D3D11_VIEWPORT {
     }
 }
 
-fn rect(x0: u32, y0: u32, x1: u32, y1: u32) -> RECT {
+pub(super) fn rect(x0: u32, y0: u32, x1: u32, y1: u32) -> RECT {
     let signed = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
     RECT {
         left: signed(x0),

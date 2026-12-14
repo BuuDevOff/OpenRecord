@@ -37,6 +37,7 @@ supersede an earlier one; we never edit history.
 | [0027](0027-record-control-from-the-app.md) | Record control from the app | proposed |
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
 | [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
+| [0030](0030-gpu-program-preview.md) | Program preview drawn on the GPU | proposed |
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
 | [0032](0032-keeping-the-blur-through-maximize-and-restore.md) | Keeping the blur through maximize and restore | proposed |
 | [0035](0035-automatic-releases-from-the-workspace-version.md) | Automatic releases from the workspace version | proposed |

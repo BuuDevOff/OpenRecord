@@ -256,7 +256,7 @@ impl FrameConverter for D3d11Compositor {
 }
 
 /// Sources are BGRA8 or RGBA8, on the CPU or the GPU.
-fn check_source_format(frame: &VideoFrame) -> Result<(), CompositorError> {
+pub(crate) fn check_source_format(frame: &VideoFrame) -> Result<(), CompositorError> {
     match frame.format() {
         PixelFormat::Bgra8 | PixelFormat::Rgba8 => Ok(()),
         other => Err(CompositorError::Unsupported(format!(
@@ -267,7 +267,7 @@ fn check_source_format(frame: &VideoFrame) -> Result<(), CompositorError> {
 
 /// The texture of a `"d3d11"` GPU frame of `device`, checked against what
 /// the frame says it holds.
-fn gpu_source<'a>(
+pub(crate) fn gpu_source<'a>(
     frame: &'a VideoFrame,
     device: &D3d11Device,
 ) -> Result<&'a PooledTexture, CompositorError> {
@@ -312,7 +312,7 @@ fn upload<'a>(
     .map_err(gpu_error)
 }
 
-fn layer_params(g: &LayerGeometry) -> LayerParams {
+pub(crate) fn layer_params(g: &LayerGeometry) -> LayerParams {
     LayerParams {
         center: g.center,
         rotation: g.rotation,
@@ -333,7 +333,7 @@ fn layer_params(g: &LayerGeometry) -> LayerParams {
 /// GPU errors as compositor errors: a texture of another device or backend
 /// is an invalid frame; everything else, device loss included ("GPU device
 /// removed …"), is reported as unsupported, which ends the recording.
-fn gpu_error(error: GpuError) -> CompositorError {
+pub(crate) fn gpu_error(error: GpuError) -> CompositorError {
     match error {
         GpuError::WrongDevice(message) => CompositorError::InvalidFrame(message),
         other => CompositorError::Unsupported(other.to_string()),
