@@ -4208,7 +4208,10 @@ dependencies = [
 name = "openrecord-streaming"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "bytes",
+ "crossbeam-channel",
+ "futures",
  "openrecord-application",
  "openrecord-domain",
  "openrecord-encoding",
