@@ -1255,15 +1255,28 @@ fn a_retry_connects_a_failed_destination_again_and_leaves_the_others_alone() {
         1,
         vec![Step::Fail(PublishError::fatal(StreamFailure::Rejected))],
     );
-    let service = service(&mock, config(), 0);
+    // A long drain, so that a stop that waits for it shows, however late
+    // a shared runner is.
+    let service = service(
+        &mock,
+        StreamingConfig {
+            stop_drain: Duration::from_secs(30),
+            ..config()
+        },
+        0,
+    );
     let updates = service.subscribe();
     let mut session = service
         .start(vec![rtmp(1), rtmp(2)], layout(VideoCodec::H264))
         .unwrap();
     statuses_until(&updates, 1, is_failed);
     let mut pushed = 0;
+    // Until the second destination sent pictures: it drops everything
+    // before its first keyframe once live.
     let (_, frames) = push_until(&session, 33, Duration::from_millis(2), |frames| {
-        frames >= 20 && is_live(&session.statuses()[1].status)
+        frames >= 20
+            && is_live(&session.statuses()[1].status)
+            && session.statuses()[1].counters.video_frames_sent > 0
     });
     pushed += frames;
 
@@ -1300,8 +1313,8 @@ fn a_retry_connects_a_failed_destination_again_and_leaves_the_others_alone() {
     let report = session.stop();
     let stopped_in = stopping.elapsed();
     assert!(
-        stopped_in < config().stop_drain,
-        "stopped in {stopped_in:?}: every worker was waited for, none for longer"
+        stopped_in < Duration::from_secs(5),
+        "stopped in {stopped_in:?}: every worker was waited for, none for the drain"
     );
     assert_eq!(status_of(&report, 1).status, LinkStatus::Stopped);
     assert_eq!(status_of(&report, 2).status, LinkStatus::Stopped);
@@ -1399,17 +1412,39 @@ fn retries_never_pile_up_worker_handles() {
     let mock = Arc::new(Mock::default());
     let refused = Step::Fail(PublishError::fatal(StreamFailure::Certificate));
     mock.script(1, vec![refused; 6]);
-    let service = service(&mock, config(), 0);
+    let service = service(
+        &mock,
+        StreamingConfig {
+            stop_drain: Duration::from_secs(30),
+            ..config()
+        },
+        0,
+    );
     let updates = service.subscribe();
     let mut session = service
         .start(vec![rtmp(1)], layout(VideoCodec::H264))
         .unwrap();
     let id = DestinationId::from_raw(1);
+    // A failed worker says so before it ends: wait until its handle is
+    // reaped, so each retry adds one handle to none.
+    let reaped = |session: &mut StreamSession| {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            session.reap();
+            if session.workers.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "a failed worker never ended");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
     for _ in 0..5 {
         statuses_until(&updates, 1, is_failed);
+        reaped(&mut session);
         session.retry(id, rtmp(1).1, ACCEPT_ALL).unwrap();
-        assert!(
-            session.workers.len() <= 2,
+        assert_eq!(
+            session.workers.len(),
+            1,
             "{} handles after a retry",
             session.workers.len()
         );
@@ -1418,7 +1453,7 @@ fn retries_never_pile_up_worker_handles() {
     assert_eq!(mock.connects(1), 6);
     let stopping = Instant::now();
     let report = session.stop();
-    assert!(stopping.elapsed() < config().stop_drain);
+    assert!(stopping.elapsed() < Duration::from_secs(5));
     assert_eq!(
         report.destinations[0].status,
         LinkStatus::Failed {

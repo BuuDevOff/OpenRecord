@@ -452,9 +452,15 @@ mod tests {
             });
         });
         assert_eq!(lane.status().live_for, None);
+        let back = Instant::now();
         lane.update(|info| info.set_status(live(0)));
         let again = lane.status().live_for.expect("live again");
-        assert!(again < first, "{again:?} counts from the reconnection");
+        // However late this thread runs, the time counts from going live
+        // again, not from the first time.
+        assert!(
+            again <= back.elapsed(),
+            "{again:?} counts from the reconnection"
+        );
     }
 
     #[test]
