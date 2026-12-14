@@ -51,8 +51,16 @@ On Windows 11, from a source build of `main`:
   pre-alpha label, the Production, Settings and Marketplace tabs and themed
   window buttons.
 - **Glass appearance.** Dark Glass and Light Glass themes with window opacity,
-  background blur, glow, opaque mode and opaque canvases, in
-  Settings > Appearance; saved and restored at the next start.
+  background blur, glow, opaque mode, opaque canvases and an optional pointer
+  light, in Settings > Appearance; saved and restored at the next start.
+- **Workspace layout.** Resizable rails and mixer (pointer or keyboard),
+  panels that hide or fold, the mixer docked under the preview or in the
+  right rail, up to 8 saved layouts and a preview-only view
+  (Ctrl+Shift+F); kept in `workspace.json`. Checked with headless tests, not
+  yet looked at on screen.
+- **Keyboard.** Every Production control is a Tab stop with a focus ring and
+  tooltips; Ctrl+Shift+R starts or stops a recording; Settings > Hotkeys
+  lists the shortcuts.
 - **Scenes and sources.** Scene list and source tree with nested scenes,
   groups, visibility and lock, rename, duplicate, reorder, context menus and
   undo/redo; saved to `scenes.json`.
@@ -200,8 +208,8 @@ Hexagonal (ports and adapters), in one Cargo workspace:
 [ADR-0003](docs/adr/0003-cargo-workspace-layout.md),
 [`docs/architecture/threading.md`](docs/architecture/threading.md) and the
 [ADR index](docs/adr/README.md). Most ADRs are accepted; ADR-0016, ADR-0023,
-ADR-0026 to ADR-0029, ADR-0031, ADR-0035, ADR-0036 and ADR-0060 to ADR-0065
-are still proposed.
+ADR-0026 to ADR-0029, ADR-0031, ADR-0032, ADR-0035, ADR-0036, ADR-0040,
+ADR-0041, ADR-0050 to ADR-0053 and ADR-0060 to ADR-0065 are still proposed.
 
 ```text
 /
