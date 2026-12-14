@@ -20,6 +20,9 @@ tracing.workspace = true
 # `statvfs` / `GetDiskFreeSpaceExW`. MIT OR Apache-2.0. Declared here, not
 # in the workspace table, like the platform crate's own system crates.
 fs4 = { version = "1.1", default-features = false }
+# CRC-32 of whole fragments for the version 2 journal and its check
+# (ADR-0073), at memory speed. MIT OR Apache-2.0, already in Cargo.lock.
+crc32fast = "1.5"
 
 [dev-dependencies]
 # Real fragmented MP4 files for the scanner tests. A dev-dependency only:

@@ -34,6 +34,11 @@ pub struct RecoveryConfig {
     pub max_fragment_header: u64,
     /// Largest `mfra` box read. Default: 16 MiB.
     pub max_index: u64,
+    /// Read each fragment whole and check it against the checksum its
+    /// journal recorded (version 2 journals, ADR-0073), in every recording
+    /// not stopped cleanly. Off, fragments are checked by structure only.
+    /// Default: on.
+    pub verify_checksums: bool,
     /// Free space a repair leaves on the volume after its copy. Default:
     /// 256 MiB.
     pub free_space_margin: u64,
@@ -54,6 +59,7 @@ impl Default for RecoveryConfig {
             max_init_box: 16 * MIB,
             max_fragment_header: 16 * MIB,
             max_index: 16 * MIB,
+            verify_checksums: true,
             free_space_margin: 256 * MIB,
             max_depth: 3,
             max_folders: 1_000,
@@ -62,6 +68,17 @@ impl Default for RecoveryConfig {
 }
 
 impl RecoveryConfig {
+    fn limits(&self) -> Limits {
+        Limits {
+            recent_window: self.recent_window,
+            max_journal: self.max_journal,
+            walk: self.walk_limits(),
+            verify_checksums: self.verify_checksums,
+            max_depth: self.max_depth,
+            max_folders: self.max_folders,
+        }
+    }
+
     fn walk_limits(&self) -> WalkLimits {
         WalkLimits {
             init_box: self.max_init_box,
@@ -119,15 +136,12 @@ impl RecoveryPort for FileRecovery {
         directory: &Path,
         in_progress: &[PathBuf],
     ) -> Result<RecoveryScan, RecoveryError> {
-        let config = &self.config;
-        let limits = Limits {
-            recent_window: config.recent_window,
-            max_journal: config.max_journal,
-            walk: config.walk_limits(),
-            max_depth: config.max_depth,
-            max_folders: config.max_folders,
-        };
-        scan(&limits, directory, in_progress, SystemTime::now())
+        scan(
+            &self.config.limits(),
+            directory,
+            in_progress,
+            SystemTime::now(),
+        )
     }
 
     fn repair(
@@ -137,7 +151,7 @@ impl RecoveryPort for FileRecovery {
         cancel: &CancellationToken,
     ) -> Result<RepairOutput, RecoveryError> {
         let settings = RepairSettings {
-            limits: self.config.walk_limits(),
+            limits: self.config.limits(),
             margin: self.config.free_space_margin,
             space: &*self.space,
         };
@@ -151,7 +165,7 @@ impl RecoveryPort for FileRecovery {
         cancel: &CancellationToken,
     ) -> Result<Validation, RecoveryError> {
         validate(
-            &self.config.walk_limits(),
+            &self.config.limits(),
             &self.validated,
             session,
             output,

@@ -377,7 +377,7 @@ fn broken_and_newer_journals_are_reported() {
     damaged[record_start + 10] ^= 0x01;
     write("damaged.mp4", &recording.media[..cut], damaged);
 
-    write("newer.mp4", &recording.media, raw_header(2, "newer.mp4"));
+    write("newer.mp4", &recording.media, raw_header(3, "newer.mp4"));
     write(
         "version0.mp4",
         &recording.media,
@@ -457,10 +457,10 @@ fn broken_and_newer_journals_are_reported() {
     // A newer journal is left alone, and its recording is not even
     // opened.
     let newer = session(&found, "newer.mp4");
-    assert_eq!(newer.status, SessionStatus::NewerVersion { version: 2 });
+    assert_eq!(newer.status, SessionStatus::NewerVersion { version: 3 });
     assert_eq!(
         newer.journal_finding,
-        JournalFinding::NewerVersion { version: 2 }
+        JournalFinding::NewerVersion { version: 3 }
     );
     assert_eq!(newer.fingerprints.media, None);
     assert!(newer.fingerprints.journal.is_some());
@@ -480,21 +480,21 @@ fn a_newer_journal_with_unknown_fields_and_records_is_left_alone() {
     let headers = [
         (
             "future_journal_added",
-            "{\"type\":\"header\",\"version\":2,\"session\":9,\"media\":\"future.mp4\",\
+            "{\"type\":\"header\",\"version\":3,\"session\":9,\"media\":\"future.mp4\",\
              \"container\":\"fmp4\",\"tracks\":[\"av01\",\"Opus\"]}",
         ),
         (
             "future_journal_dropped",
-            "{\"type\":\"header\",\"version\":2,\"media\":\"future.mp4\"}",
+            "{\"type\":\"header\",\"version\":3,\"media\":\"future.mp4\"}",
         ),
         (
             "future_journal_renamed",
-            "{\"type\":\"header\",\"version\":3,\"session_id\":\"9\",\
+            "{\"type\":\"header\",\"version\":4,\"session_id\":\"9\",\
              \"file\":\"future.mp4\",\"container\":{\"kind\":\"fmp4\"}}",
         ),
         (
             "future_journal_retyped",
-            "{\"type\":\"start\",\"version\":2}",
+            "{\"type\":\"start\",\"version\":3}",
         ),
     ];
     for (test, header) in headers {
@@ -506,9 +506,9 @@ fn a_newer_journal_with_unknown_fields_and_records_is_left_alone() {
         let found = scan(&dir);
         let future = session(&found, "future.mp4");
         let version = if test == "future_journal_renamed" {
-            3
+            4
         } else {
-            2
+            3
         };
         assert_eq!(
             future.status,

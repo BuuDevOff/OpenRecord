@@ -17,15 +17,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use openrecord_application::ports::recovery::{
-    display_name, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan,
+    display_name, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan, SessionScan,
 };
 
 use crate::classify::{
-    classify, interpret_journal, journal_boundaries, media_needed, Inputs, JournalRead, MediaRead,
+    classify, interpret_journal, journal_boundaries, matches_file, media_needed, Inputs,
+    JournalRead, MediaRead,
 };
-use crate::journal::JOURNAL_EXTENSION;
+use crate::journal::{journal_path_for, FragmentChecksum, JOURNAL_EXTENSION};
 use crate::naming::{is_mp4, media_of_journal, output_of, partial_of};
-use crate::walk::{walk, Keep, WalkLimits};
+use crate::walk::{walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
 
 /// What a scan may read.
 #[derive(Debug, Clone, Copy)]
@@ -37,6 +38,9 @@ pub(crate) struct Limits {
     pub max_journal: u64,
     /// Caps of the box walker.
     pub walk: WalkLimits,
+    /// Check each fragment against the checksum its journal recorded,
+    /// reading it whole, where the journal has one.
+    pub verify_checksums: bool,
     /// Levels of subfolders scanned below the directory; 0 scans the
     /// directory alone.
     pub max_depth: u32,
@@ -304,11 +308,47 @@ fn read_journal_file(path: &Path, media: &str, max: u64) -> (JournalRead, Option
     (interpret_journal(&data, media), Some(fingerprint))
 }
 
-/// Open and walk a recording, keeping the boundaries at `keep`.
+/// The checksums a walk of a recording with this journal checks: the
+/// journal's, when it is usable and checks are on.
+fn journal_checksums<'a>(limits: &Limits, journal: &'a JournalRead) -> &'a [FragmentChecksum] {
+    match journal {
+        JournalRead::Usable { state, .. } if limits.verify_checksums => &state.checksums,
+        _ => &[],
+    }
+}
+
+/// The checksums the scan of `session` checked, read again from its
+/// journal for a repair or a validation, which must walk the recording as
+/// the scan did. Refused when the journal is no longer the one the scan
+/// read.
+pub(crate) fn session_checksums(
+    limits: &Limits,
+    session: &SessionScan,
+) -> Result<Vec<FragmentChecksum>, RecoveryError> {
+    let Some(scanned) = session.fingerprints.journal else {
+        return Ok(Vec::new());
+    };
+    if !limits.verify_checksums {
+        return Ok(Vec::new());
+    }
+    let path = journal_path_for(&session.media);
+    let media = session.media_name();
+    let (read, fingerprint) = read_journal_file(&path, &media, limits.max_journal);
+    if fingerprint != Some(scanned) {
+        return Err(RecoveryError::ChangedSinceScan {
+            name: display_name(&path),
+        });
+    }
+    Ok(journal_checksums(limits, &read).to_vec())
+}
+
+/// Open and walk a recording, keeping the boundaries at `keep` and
+/// checking `checksums`.
 fn read_media(
     path: &Path,
     limits: &WalkLimits,
     keep: &[u64],
+    checksums: &[FragmentChecksum],
 ) -> (MediaRead, Option<FileFingerprint>) {
     let mut file = match File::open(path) {
         Ok(file) => file,
@@ -321,7 +361,11 @@ fn read_media(
         Ok(fingerprint) => fingerprint,
         Err(error) => return (MediaRead::Unreadable(error.kind()), None),
     };
-    match walk(&mut file, fingerprint.len, limits, Keep::At(keep)) {
+    let options = WalkOptions {
+        checksums,
+        ..WalkOptions::keep(Keep::At(keep))
+    };
+    match walk_with(&mut file, fingerprint.len, limits, options) {
         Ok(walk) => (
             MediaRead::Read {
                 len: fingerprint.len,
@@ -365,7 +409,37 @@ fn read_session(
     };
     let media_read = if media_needed(in_progress, &journal) {
         let keep = journal_boundaries(&journal);
-        let (read, fingerprint) = read_media(&media_path, &limits.walk, &keep);
+        let checksums = journal_checksums(limits, &journal);
+        // A recording stopped cleanly that still matches its final record
+        // is clean and not checked further (ADR-0025): its fragments are
+        // read whole only when it does not match. Every other recording
+        // is checked against its journal's checksums as it is walked.
+        let finalized = match &journal {
+            JournalRead::Usable { state, .. } => state.finalized,
+            _ => None,
+        };
+        let first = if finalized.is_some() {
+            &[][..]
+        } else {
+            checksums
+        };
+        let (mut read, mut fingerprint) = read_media(&media_path, &limits.walk, &keep, first);
+        let clean = match (&read, finalized) {
+            (
+                MediaRead::Read {
+                    len,
+                    walk: WalkOutcome::Walked(walk),
+                },
+                Some(finalized),
+            ) => {
+                walk.stop == Stop::EndOfFile
+                    && matches_file(&finalized, *len, &walk.content(walk.last()))
+            }
+            _ => false,
+        };
+        if first.is_empty() && !checksums.is_empty() && !clean {
+            (read, fingerprint) = read_media(&media_path, &limits.walk, &keep, checksums);
+        }
         fingerprints.media = fingerprint;
         read
     } else {

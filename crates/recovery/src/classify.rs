@@ -279,7 +279,7 @@ fn journal_problem(journal: &JournalRead) -> Option<RecoveryProblem> {
 
 /// A final record matches a whole file when it counts the same bytes,
 /// fragments and samples.
-fn matches_file(finalized: &JournalCheckpoint, len: u64, recovered: &Content) -> bool {
+pub(crate) fn matches_file(finalized: &JournalCheckpoint, len: u64, recovered: &Content) -> bool {
     let committed = finalized.committed;
     committed.bytes_written == len
         && committed.fragments == recovered.fragments

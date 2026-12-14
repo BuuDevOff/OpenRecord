@@ -36,11 +36,13 @@ use openrecord_application::ports::recovery::{
 };
 
 use crate::journal::sync_parent;
+use crate::journal::FragmentChecksum;
 use crate::naming::{
     media_of_journal, output_name, output_of, partial_name, partial_of, MAX_OUTPUTS,
 };
+use crate::scanner::{session_checksums, Limits};
 use crate::space::SpaceProbe;
-use crate::walk::{walk, Keep, Stop, WalkLimits, WalkOutcome};
+use crate::walk::{walk, walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
 
 /// Bytes copied or compared per read.
 pub(crate) const CHUNK: usize = 1 << 20;
@@ -48,7 +50,7 @@ pub(crate) const CHUNK: usize = 1 << 20;
 /// What a repair needs besides the session.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RepairSettings<'a> {
-    pub limits: WalkLimits,
+    pub limits: Limits,
     /// Free space required on top of the copy.
     pub margin: u64,
     pub space: &'a dyn SpaceProbe,
@@ -168,12 +170,15 @@ pub(crate) fn repair(
     };
     let (directory, media_name) = split_media(&session.media)?;
     cancelled(cancel)?;
+    // The recording is walked as the scan walked it: against the same
+    // journal's checksums.
+    let checksums = session_checksums(&settings.limits, session)?;
 
     // 1. One handle on the recording, read only, for the check and the
     //    copy.
     let media = &session.media;
     let mut original = File::open(media).map_err(|error| RecoveryError::io(media, &error))?;
-    if !holds(&mut original, target, &settings.limits)
+    if !holds(&mut original, target, &settings.limits.walk, &checksums)
         .map_err(|error| RecoveryError::io(media, &error))?
     {
         return Err(RecoveryError::ChangedSinceScan { name });
@@ -213,7 +218,7 @@ pub(crate) fn repair(
     // 6. Synced, and walked again.
     copy.sync_all()
         .map_err(|error| RecoveryError::io(&partial, &error))?;
-    if !holds_exactly(&mut copy, target, &settings.limits)
+    if !holds_exactly(&mut copy, target, &settings.limits.walk)
         .map_err(|error| RecoveryError::io(&partial, &error))?
     {
         return Err(RecoveryError::CopyCheckFailed {
@@ -240,9 +245,19 @@ pub(crate) fn repair(
 
 /// Whether the file has a fragment boundary at `target.bytes` holding
 /// exactly `target`.
-fn holds(file: &mut File, target: &Content, limits: &WalkLimits) -> io::Result<bool> {
+fn holds(
+    file: &mut File,
+    target: &Content,
+    limits: &WalkLimits,
+    checksums: &[FragmentChecksum],
+) -> io::Result<bool> {
     let len = file.metadata()?.len();
-    Ok(match walk(file, len, limits, Keep::At(&[target.bytes]))? {
+    let keep = [target.bytes];
+    let options = WalkOptions {
+        checksums,
+        ..WalkOptions::keep(Keep::At(&keep))
+    };
+    Ok(match walk_with(file, len, limits, options)? {
         WalkOutcome::Walked(found) => found
             .boundary_at(target.bytes)
             .is_some_and(|boundary| found.content(boundary) == *target),

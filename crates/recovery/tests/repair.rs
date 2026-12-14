@@ -274,7 +274,7 @@ fn recordings_with_nothing_to_repair_are_refused_untouched() {
     clip("done.mp4", End::Finalized).write(&dir, "done.mp4");
     let recording = clip("newer.mp4", End::Finalized);
     fs::write(dir.join("newer.mp4"), &recording.media[..300]).unwrap();
-    fs::write(dir.join("newer.mp4.orjournal"), raw_header(2, "newer.mp4")).unwrap();
+    fs::write(dir.join("newer.mp4.orjournal"), raw_header(3, "newer.mp4")).unwrap();
     fs::write(dir.join("empty.mp4"), b"").unwrap();
     fs::write(dir.join("empty.mp4.orjournal"), raw_header(1, "empty.mp4")).unwrap();
     fs::write(dir.join("foreign.mp4"), b"not a recording").unwrap();
@@ -287,7 +287,7 @@ fn recordings_with_nothing_to_repair_are_refused_untouched() {
     let (_canceller, cancel) = token();
     for (name, status) in [
         ("done.mp4", SessionStatus::Clean),
-        ("newer.mp4", SessionStatus::NewerVersion { version: 2 }),
+        ("newer.mp4", SessionStatus::NewerVersion { version: 3 }),
         (
             "empty.mp4",
             SessionStatus::Unrecoverable(
@@ -751,7 +751,7 @@ fn a_recording_or_journal_changed_since_the_scan_is_not_validated() {
         let output = recovery
             .repair(&session, RepairExtent::AllComplete, &cancel)
             .unwrap();
-        fs::write(dir.join("clip.mp4.orjournal"), raw_header(2, "clip.mp4")).unwrap();
+        fs::write(dir.join("clip.mp4.orjournal"), raw_header(3, "clip.mp4")).unwrap();
         let before = snapshot(&dir);
         assert_eq!(
             recovery.validate(&session, &output.output, &cancel),
@@ -764,7 +764,7 @@ fn a_recording_or_journal_changed_since_the_scan_is_not_validated() {
         let found = scan_with(&recovery, &dir);
         assert_eq!(
             session_status(&found, "clip.mp4"),
-            SessionStatus::NewerVersion { version: 2 },
+            SessionStatus::NewerVersion { version: 3 },
             "{test}"
         );
     }
@@ -894,7 +894,7 @@ fn sessions_without_anything_to_keep_cannot_be_validated_or_discarded() {
     fs::write(dir.join("empty.mp4.orjournal"), raw_header(1, "empty.mp4")).unwrap();
     let newer = clip("newer.mp4", End::Finalized);
     fs::write(dir.join("newer.mp4"), &newer.media).unwrap();
-    fs::write(dir.join("newer.mp4.orjournal"), raw_header(2, "newer.mp4")).unwrap();
+    fs::write(dir.join("newer.mp4.orjournal"), raw_header(3, "newer.mp4")).unwrap();
     let recovery = recovery();
     let found = scan_with(&recovery, &dir);
     let before = snapshot(&dir);

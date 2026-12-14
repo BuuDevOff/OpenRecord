@@ -243,6 +243,9 @@ pub enum Defect {
     DataLayout,
     /// The fragment index at the end of the file is malformed.
     Index,
+    /// The fragment's bytes do not match the checksum its journal recorded
+    /// when it was written (ADR-0073).
+    Checksum,
 }
 
 impl fmt::Display for Defect {
@@ -256,6 +259,7 @@ impl fmt::Display for Defect {
             Self::MalformedHeader => "its header is malformed",
             Self::DataLayout => "its sample data does not match its header",
             Self::Index => "the fragment index is malformed",
+            Self::Checksum => "its content does not match the checksum its journal recorded",
         })
     }
 }

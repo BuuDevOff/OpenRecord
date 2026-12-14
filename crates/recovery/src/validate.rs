@@ -31,11 +31,12 @@ use openrecord_application::ports::recovery::{
     Validation, ValidationMismatch,
 };
 
+use crate::journal::FragmentChecksum;
 use crate::journal::{journal_path_for, sync_parent};
 use crate::naming::output_of;
 use crate::repair::{cancelled, split_media, CHUNK};
-use crate::scanner::is_recent;
-use crate::walk::{walk, Keep, Stop, Walk, WalkLimits, WalkOutcome};
+use crate::scanner::{is_recent, session_checksums, Limits};
+use crate::walk::{walk_with, Keep, Stop, Walk, WalkLimits, WalkOptions, WalkOutcome};
 
 /// A passing validation, as recorded for a later discard.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,15 +200,21 @@ fn read_up_to(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
     Ok(filled)
 }
 
-/// Open `path` read only and walk it, keeping the boundaries at `keep`.
+/// Open `path` read only and walk it, keeping the boundaries at `keep` and
+/// checking `checksums`.
 fn open_and_walk(
     path: &Path,
     limits: &WalkLimits,
     keep: &[u64],
+    checksums: &[FragmentChecksum],
 ) -> Result<(File, FileFingerprint, WalkOutcome), RecoveryError> {
     let mut file = File::open(path).map_err(|error| RecoveryError::io(path, &error))?;
     let fingerprint = fingerprint(&file).map_err(|error| RecoveryError::io(path, &error))?;
-    let outcome = walk(&mut file, fingerprint.len, limits, Keep::At(keep))
+    let options = WalkOptions {
+        checksums,
+        ..WalkOptions::keep(Keep::At(keep))
+    };
+    let outcome = walk_with(&mut file, fingerprint.len, limits, options)
         .map_err(|error| RecoveryError::io(path, &error))?;
     Ok((file, fingerprint, outcome))
 }
@@ -218,13 +225,36 @@ fn ends_with_a_fragment(walk: &Walk) -> bool {
     walk.stop == Stop::EndOfFile && !walk.has_index && walk.last().end == walk.len
 }
 
+/// Refuse `checked` unless it is a regular file in the recording's folder,
+/// named as one of its copies.
+fn check_is_copy(session: &SessionScan, checked: &Path) -> Result<(), RecoveryError> {
+    let (directory, media_name) = split_media(&session.media)?;
+    let parent = match checked.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let is_copy = checked
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(output_of)
+        .is_some_and(|(source, _)| source == media_name);
+    let regular = fs::symlink_metadata(checked).map_or(true, |metadata| metadata.is_file());
+    if is_copy && regular && same_directory(parent, &directory) {
+        Ok(())
+    } else {
+        Err(RecoveryError::NotAnOutput {
+            name: display_name(checked),
+        })
+    }
+}
+
 /// Check `checked`, a repaired copy of `session` or the recording itself.
 /// Refused when the recording or its journal changed since the scan of
 /// `session`. A passing validation is recorded in `registry`; any other,
 /// and a refusal for such a change, replaces an earlier one of the same
 /// recording.
 pub(crate) fn validate(
-    limits: &WalkLimits,
+    reading: &Limits,
     registry: &Registry,
     session: &SessionScan,
     checked: &Path,
@@ -237,26 +267,29 @@ pub(crate) fn validate(
             status: session.status,
         });
     }
-    let (directory, media_name) = split_media(&session.media)?;
     let in_place = checked == session.media;
     if !in_place {
-        let parent = match checked.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent,
-            _ => Path::new("."),
-        };
-        let is_copy = checked
-            .file_name()
-            .and_then(|name| name.to_str())
-            .and_then(output_of)
-            .is_some_and(|(source, _)| source == media_name);
-        let regular = fs::symlink_metadata(checked).map_or(true, |metadata| metadata.is_file());
-        if !is_copy || !regular || !same_directory(parent, &directory) {
-            return Err(RecoveryError::NotAnOutput {
-                name: display_name(checked),
-            });
-        }
+        check_is_copy(session, checked)?;
     }
     cancelled(cancel)?;
+    let limits = &reading.walk;
+    // The recording is walked as the scan walked it, against its journal's
+    // checksums. A recording or a journal changed since the scan is
+    // refused, the recording named first; both are checked again below,
+    // on the handles the checks read.
+    let withdraw = |error: RecoveryError| {
+        registry.with(|validated| validated.remove(&session.media));
+        Err(error)
+    };
+    if fingerprint_at(&session.media)? != session.fingerprints.media {
+        return withdraw(RecoveryError::ChangedSinceScan {
+            name: display_name(&session.media),
+        });
+    }
+    let checksums = match session_checksums(reading, session) {
+        Err(error @ RecoveryError::ChangedSinceScan { .. }) => return withdraw(error),
+        other => other?,
+    };
     let journal_path = journal_path_for(&session.media);
     let journal = fingerprint_at(&journal_path)?;
     // The copy first: the walk of the recording keeps the boundary at the
@@ -264,11 +297,11 @@ pub(crate) fn validate(
     let copy = if in_place {
         None
     } else {
-        Some(open_and_walk(checked, limits, &[])?)
+        Some(open_and_walk(checked, limits, &[], &[])?)
     };
     let copy_len = copy.as_ref().map(|(_, fingerprint, _)| fingerprint.len);
     let (mut original, media, original_walk) =
-        open_and_walk(&session.media, limits, copy_len.as_slice())?;
+        open_and_walk(&session.media, limits, copy_len.as_slice(), &checksums)?;
     // The recording and its journal must still be as the scan saw them:
     // the session's status, and the journal version it was read with, come
     // from them. A recording that grew since would otherwise validate an
@@ -442,7 +475,7 @@ pub(crate) fn discard(
         }
     }
     // The kept file is still whole.
-    let (_, _, outcome) = open_and_walk(&record.output, limits, &[])?;
+    let (_, _, outcome) = open_and_walk(&record.output, limits, &[], &[])?;
     let whole = match &outcome {
         WalkOutcome::Walked(walk) if record.in_place => walk.stop == Stop::EndOfFile,
         WalkOutcome::Walked(walk) => ends_with_a_fragment(walk),

@@ -4177,6 +4177,7 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "bytes",
+ "crc32fast",
  "fs4",
  "openrecord-application",
  "openrecord-media-core",

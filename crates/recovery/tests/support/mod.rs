@@ -4,7 +4,9 @@
 //! `openrecord-muxing` with the real journal writer, replaying what the
 //! mux loop of `openrecord-application` does (ADR-0013): a checkpoint each
 //! time the writer's committed bytes grow, the last one after `finish`,
-//! then a final record unless the recording was cancelled.
+//! then a final record unless the recording was cancelled. The journal
+//! reads the recording back for its fragment checksums (version 2,
+//! ADR-0073), as `create_journal_file` makes it do.
 //!
 //! The packets are synthetic AV1 (a temporal delimiter, a sequence header
 //! on keyframes, one frame OBU of varying length); they do not decode, and
@@ -15,12 +17,16 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use bytes::Bytes;
 use openrecord_application::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
-use openrecord_application::ports::muxing::{ContainerWriter, MuxSummary, VideoTrackConfig};
+use openrecord_application::ports::muxing::{
+    ContainerWriter, MuxSummary, SyncWrite, VideoTrackConfig,
+};
 use openrecord_application::ports::recovery::{RecoveryJournal, RecoveryPort, RecoveryScan};
 use openrecord_media_core::{ColorSpace, FrameRate};
 use openrecord_muxing::Fmp4Writer;
@@ -81,6 +87,74 @@ fn track() -> VideoTrackConfig {
         codec_config: Some(Bytes::from_static(&[0x81, 0x00, 0x0C, 0x00])),
         color_space: ColorSpace::BT709_SDR,
     }
+}
+
+/// A recording in memory that the writer appends to while its journal
+/// reads it back, as both do with the file of a real recording.
+#[derive(Debug, Clone, Default)]
+struct Shared(Arc<Mutex<Vec<u8>>>);
+
+impl Shared {
+    fn take(&self) -> Vec<u8> {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
+}
+
+impl Write for Shared {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl SyncWrite for Shared {
+    fn sync_data(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A read handle on a [`Shared`] recording.
+#[derive(Debug)]
+struct SharedReader {
+    data: Shared,
+    at: u64,
+}
+
+impl Read for SharedReader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let data = self.data.0.lock().unwrap();
+        let start = usize::try_from(self.at).unwrap().min(data.len());
+        let count = buf.len().min(data.len() - start);
+        buf[..count].copy_from_slice(&data[start..start + count]);
+        self.at += count as u64;
+        Ok(count)
+    }
+}
+
+impl Seek for SharedReader {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let len = self.data.0.lock().unwrap().len() as u64;
+        self.at = match to {
+            SeekFrom::Start(at) => at,
+            SeekFrom::End(delta) => len.checked_add_signed(delta).unwrap(),
+            SeekFrom::Current(delta) => self.at.checked_add_signed(delta).unwrap(),
+        };
+        Ok(self.at)
+    }
+}
+
+/// The track of every test recording.
+pub fn track_for_tests() -> VideoTrackConfig {
+    track()
+}
+
+/// Frame `index` of every test recording.
+pub fn packet_for_tests(index: i64, keyframe: bool) -> EncodedPacket {
+    packet(index, keyframe)
 }
 
 /// How a recording ended.
@@ -157,13 +231,19 @@ pub fn record_with(media: &str, frames: i64, gop: i64, end: End, durable: bool) 
         media: media.into(),
         container: "fmp4".into(),
     };
-    let mut data = Vec::new();
+    let shared = Shared::default();
     let mut journal = Vec::new();
     let mut checkpoints = Vec::new();
     let mut record_ends = Vec::new();
     {
-        let mut writer = Fmp4Writer::new(&mut data, track(), Duration::from_millis(100)).unwrap();
-        let mut journal_writer = JournalWriter::new(&mut journal, &header).unwrap();
+        let mut writer =
+            Fmp4Writer::new(shared.clone(), track(), Duration::from_millis(100)).unwrap();
+        let mut journal_writer = JournalWriter::new(&mut journal, &header)
+            .unwrap()
+            .with_media(SharedReader {
+                data: shared.clone(),
+                at: 0,
+            });
         let mut checkpointed = 0;
         let mut advance =
             |writer: &dyn ContainerWriter, journal: &mut dyn RecoveryJournal| -> bool {
@@ -192,6 +272,7 @@ pub fn record_with(media: &str, frames: i64, gop: i64, end: End, durable: bool) 
             1 + checkpoints.len() as u64 + u64::from(end == End::Finalized)
         );
     }
+    let data = shared.take();
     let mut at = 0;
     for line in journal.split_inclusive(|&byte| byte == b'\n') {
         at += line.len();
@@ -394,4 +475,24 @@ fn make_junction(target: &Path, link: &Path) -> bool {
 fn make_junction(_target: &Path, _link: &Path) -> bool {
     println!("SKIPPED junction: junctions exist on Windows only");
     false
+}
+
+/// `journal` as version 1 would have written it: the header names
+/// version 1 and no record carries checksums. Each line keeps its format
+/// and gets its own CRC-32 again.
+pub fn to_version_1(journal: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for line in journal.split_inclusive(|&byte| byte == b'\n') {
+        let line = std::str::from_utf8(line).unwrap().trim_end_matches('\n');
+        let (json, _) = line.rsplit_once(' ').unwrap();
+        let mut value: serde_json::Value = serde_json::from_str(json).unwrap();
+        let record = value.as_object_mut().unwrap();
+        if record["type"] == "header" {
+            record.insert("version".into(), 1.into());
+        }
+        record.remove("checksums");
+        let json = serde_json::to_string(&value).unwrap();
+        out.extend(format!("{json} {:08x}\n", crc32(json.as_bytes())).into_bytes());
+    }
+    out
 }

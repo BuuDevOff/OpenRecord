@@ -15,12 +15,13 @@
 //! ISO/IEC 14496-12 itself was not consulted: they are unverified against
 //! the standard.
 
-use std::io::{self, Read, Seek};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::time::Duration;
 
 use openrecord_application::ports::recovery::{Content, Defect, TrackContent, TrackKind};
 
 use crate::bmff::{children, read_body, read_header, BoxHeader, Fields, HeaderRead};
+use crate::journal::{find_checksum, FragmentChecksum};
 
 const MIB: u64 = 1 << 20;
 
@@ -52,6 +53,41 @@ impl Keep<'_> {
         }
     }
 }
+
+/// Reports how far a walk got, as an offset in the file, and says whether
+/// to go on: `false` stops the walk with [`cancelled_error`].
+pub(crate) type Progress<'a> = &'a mut dyn FnMut(u64) -> bool;
+
+/// What a walk checks, keeps and reports besides the structure.
+pub(crate) struct WalkOptions<'a> {
+    /// The boundaries to keep.
+    pub keep: Keep<'a>,
+    /// Content checksums from the journal, by fragment. A fragment whose
+    /// checksum is here is read whole and must match it
+    /// ([`Defect::Checksum`]); the others are checked by structure only.
+    pub checksums: &'a [FragmentChecksum],
+    /// Told the offsets the walk reaches.
+    pub progress: Option<Progress<'a>>,
+}
+
+impl<'a> WalkOptions<'a> {
+    /// Keep `keep`, check structure only, report nothing.
+    pub(crate) fn keep(keep: Keep<'a>) -> Self {
+        Self {
+            keep,
+            checksums: &[],
+            progress: None,
+        }
+    }
+}
+
+/// The error of a walk its progress callback stopped.
+pub(crate) fn cancelled_error() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "the walk was cancelled")
+}
+
+/// Bytes read per read while a fragment's checksum is computed.
+const CHECKSUM_CHUNK: usize = 1 << 20;
 
 /// Caps on what the walker reads into memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -262,18 +298,41 @@ pub(crate) fn fourcc_label(code: [u8; 4]) -> String {
 }
 
 /// Walk the `len` first bytes of `source`, keeping the boundaries `keep`
-/// names. Only I/O errors are errors; every malformed input is an outcome.
+/// names, checking structure only. Only I/O errors are errors; every
+/// malformed input is an outcome.
 pub(crate) fn walk<R: Read + Seek>(
     source: &mut R,
     len: u64,
     limits: &WalkLimits,
     keep: Keep<'_>,
 ) -> io::Result<WalkOutcome> {
+    walk_with(source, len, limits, WalkOptions::keep(keep))
+}
+
+/// [`walk`] with checksums and progress. A progress callback that returns
+/// `false` ends the walk with [`cancelled_error`].
+pub(crate) fn walk_with<R: Read + Seek>(
+    source: &mut R,
+    len: u64,
+    limits: &WalkLimits,
+    options: WalkOptions<'_>,
+) -> io::Result<WalkOutcome> {
     let init = match read_init(source, len, limits)? {
         Ok(init) => init,
         Err(failure) => return Ok(WalkOutcome::Header(failure)),
     };
+    let WalkOptions {
+        keep,
+        checksums,
+        progress,
+    } = options;
     let mut state = State::new(&init, keep);
+    let mut check = Check {
+        checksums,
+        progress,
+        buffer: Vec::new(),
+    };
+    check.reached(init.end)?;
     let mut at = init.end;
     let mut has_index = false;
     let stop = loop {
@@ -290,10 +349,15 @@ pub(crate) fn walk<R: Read + Seek>(
             }
         };
         match &header.kind {
-            b"moof" => match read_fragment(source, len, limits, &init, &mut state, &header)? {
-                Ok(end) => at = end,
-                Err(stop) => break stop,
-            },
+            b"moof" => {
+                match read_fragment(source, len, limits, &init, &mut state, &mut check, &header)? {
+                    Ok(end) => {
+                        at = end;
+                        check.reached(end)?;
+                    }
+                    Err(stop) => break stop,
+                }
+            }
             b"mfra" => {
                 if let Err(stop) = read_index(source, len, limits, &header, next)? {
                     break stop;
@@ -318,6 +382,62 @@ pub(crate) fn walk<R: Read + Seek>(
 
 fn damaged(fragment: u64, defect: Defect) -> Stop {
     Stop::Damaged { fragment, defect }
+}
+
+/// The content checks and the progress of a walk.
+struct Check<'a> {
+    checksums: &'a [FragmentChecksum],
+    progress: Option<Progress<'a>>,
+    /// Reused for every fragment read whole; allocated at the first.
+    buffer: Vec<u8>,
+}
+
+impl Check<'_> {
+    /// Report `offset`; an error when the callback says to stop.
+    fn reached(&mut self, offset: u64) -> io::Result<()> {
+        let go_on = self
+            .progress
+            .as_mut()
+            .is_none_or(|progress| progress(offset));
+        if go_on {
+            Ok(())
+        } else {
+            Err(cancelled_error())
+        }
+    }
+
+    /// Whether the fragment `sequence`, from `start` to `end`, matches the
+    /// checksum the journal recorded for it. A fragment without one
+    /// matches: it is not checked.
+    fn matches<R: Read + Seek>(
+        &mut self,
+        source: &mut R,
+        sequence: u64,
+        start: u64,
+        end: u64,
+    ) -> io::Result<bool> {
+        let Some(expected) = find_checksum(self.checksums, sequence).copied() else {
+            return Ok(true);
+        };
+        if (expected.start, expected.end) != (start, end) {
+            return Ok(false);
+        }
+        if self.buffer.is_empty() {
+            self.buffer = vec![0; CHECKSUM_CHUNK];
+        }
+        source.seek(SeekFrom::Start(start))?;
+        let mut hasher = crc32fast::Hasher::new();
+        let mut at = start;
+        while at < end {
+            let chunk =
+                usize::try_from(end - at).map_or(CHECKSUM_CHUNK, |left| left.min(CHECKSUM_CHUNK));
+            source.read_exact(&mut self.buffer[..chunk])?;
+            hasher.update(&self.buffer[..chunk]);
+            at += chunk as u64;
+            self.reached(at)?;
+        }
+        Ok(hasher.finalize() == expected.crc32)
+    }
 }
 
 /// Running totals of a walk.
@@ -429,6 +549,7 @@ fn read_fragment<R: Read + Seek>(
     limits: &WalkLimits,
     init: &Init,
     state: &mut State<'_>,
+    check: &mut Check<'_>,
     moof: &BoxHeader,
 ) -> io::Result<Result<u64, Stop>> {
     let next = state.fragments + 1;
@@ -469,6 +590,9 @@ fn read_fragment<R: Read + Seek>(
             cut_fragment: Some(ticks),
         }));
     };
+    if !check.matches(source, u64::from(sequence), moof.start, mdat.end)? {
+        return Ok(Err(damaged(next, Defect::Checksum)));
+    }
     Ok(match state.apply(&trafs, mdat.end) {
         Ok(()) => Ok(mdat.end),
         Err(defect) => Err(damaged(next, defect)),
