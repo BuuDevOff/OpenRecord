@@ -168,9 +168,15 @@ fn a_live_engine_keeps_running_while_its_chain_is_edited() {
         stats
     };
 
-    edit(&mut rig, &mut probe, "add a compressor", true, &|| {
-        service.add_effect(master, None, EffectSlot::new(compressor(2.0)))
-    });
+    // A chain set on the node fades in over what it played (here the dry
+    // signal), and a removed one fades out.
+    let mut faded = vec![edit(
+        &mut rig,
+        &mut probe,
+        "add a compressor",
+        true,
+        &|| service.add_effect(master, None, EffectSlot::new(compressor(2.0))),
+    )];
     probe.run(&mut rig, 50);
     let mut in_place = vec![edit(
         &mut rig,
@@ -201,14 +207,13 @@ fn a_live_engine_keeps_running_while_its_chain_is_edited() {
         &|| service.set_effect_bypass(master, 0, false),
     ));
 
-    // Chains replaced on the node fade in over the running one.
-    let mut replaced = vec![edit(&mut rig, &mut probe, "add a limiter", true, &|| {
+    faded.push(edit(&mut rig, &mut probe, "add a limiter", true, &|| {
         service.add_effect(
             master,
             None,
             EffectSlot::new(Effect::Limiter(LimiterSettings::default())),
         )
-    })];
+    }));
     // 5 ms of lookahead at 48 kHz.
     assert_eq!(rig.engine.effect_chain_latency(key), Some(240));
     probe.run(&mut rig, 20);
@@ -242,14 +247,14 @@ fn a_live_engine_keeps_running_while_its_chain_is_edited() {
     probe.run(&mut rig, 5);
     assert_eq!(running_chain(&rig, key), running);
 
-    replaced.push(edit(
+    faded.push(edit(
         &mut rig,
         &mut probe,
         "limiter moved first",
         true,
         &|| service.move_effect(master, 1, 0),
     ));
-    replaced.push(edit(&mut rig, &mut probe, "limiter removed", true, &|| {
+    faded.push(edit(&mut rig, &mut probe, "limiter removed", true, &|| {
         service.remove_effect(master, 0)
     }));
     assert_eq!(rig.engine.effect_chain_latency(key), Some(0));
@@ -261,7 +266,12 @@ fn a_live_engine_keeps_running_while_its_chain_is_edited() {
         service.remove_effect(master, 0).unwrap(),
         EditOutcome::Applied
     );
-    probe.run(&mut rig, 5);
+    let removal = probe.run(&mut rig, 5);
+    println!(
+        "last effect removed: largest step {:.5}, smallest block peak {:.4}",
+        removal.max_step, removal.min_peak
+    );
+    faded.push(removal);
     assert_eq!(running_chain(&rig, key), None, "the last effect removed");
     assert_eq!(rig.engine.effect_chain_latency(key), None);
 
@@ -282,10 +292,10 @@ fn a_live_engine_keeps_running_while_its_chain_is_edited() {
         );
         assert!(stats.min_peak > 0.1, "{stats:?}");
     }
-    // A replaced chain is crossfaded: no click (without the fade, steps
-    // of 0.34 to 0.47). The two chains' outputs differ by at most about
+    // A chain set or removed is crossfaded: no click (without the fade,
+    // steps of 0.34 to 0.47). The two outputs differ by at most about
     // 1.0, spread over the 960 samples of the fade.
-    for stats in &replaced {
+    for stats in &faded {
         assert!(
             stats.max_step <= 1.5 * baseline.max_step,
             "{stats:?} against {baseline:?}"

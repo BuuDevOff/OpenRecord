@@ -457,16 +457,36 @@ fn a_first_chain_fades_in_and_a_removed_one_fades_out() {
         );
     }
 
-    // No click either way: a cut between the dry signal and its delayed
-    // copy would step by up to twice the tone's amplitude.
+    // Both fades are linear over 960 samples between the dry signal and
+    // the delay's output: silence for its first 480 samples (its latency
+    // is 0, so nothing holds the fade), then the signal 480 samples late.
+    let mut worst = 0.0_f32;
+    for c in 0..2 {
+        let signal = &reference[0][c];
+        for step in 0..960_u16 {
+            let k = usize::from(step);
+            let share = f32::from(step) / 960.0;
+            let wet = if k < 480 {
+                0.0
+            } else {
+                signal[start + k - 480]
+            };
+            let expected = signal[start + k] * (1.0 - share) + wet * share;
+            worst = worst.max((output[0][c][start + k] - expected).abs());
+            let wet = signal[removed + k - 480];
+            let expected = wet * (1.0 - share) + signal[removed + k] * share;
+            worst = worst.max((output[0][c][removed + k] - expected).abs());
+        }
+    }
+    // Fading out of a running delay, nothing starts mid-wave: no click.
     let tone = largest_step(&reference[0][0]);
-    let fade_in = largest_step(&output[0][0][start - 1..start + 960]);
     let fade_out = largest_step(&output[0][0][removed - 1..removed + 960]);
     println!(
-        "Master bus, 10 ms delay set then removed: largest step {fade_in:.5} fading in, \
-         {fade_out:.5} fading out (the tone {tone:.5}); bit-exact before and after"
+        "Master bus, 10 ms delay set then removed: both fades within {worst:.2e} of a linear \
+         blend; largest step fading out {fade_out:.5} (the tone {tone:.5}); bit-exact before and \
+         after"
     );
-    assert!(fade_in <= 1.5 * tone, "{fade_in} against {tone}");
+    assert!(worst < 1e-6, "{worst}");
     assert!(fade_out <= 1.5 * tone, "{fade_out} against {tone}");
     let mixer = chained.engine.metrics().mixer;
     assert_eq!(mixer.garbage_leaked, 0);
