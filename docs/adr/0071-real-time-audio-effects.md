@@ -12,8 +12,13 @@
   `crates/audio/src/effects/`, `crates/audio/src/graph/compiled.rs`
   (inserts), `crates/audio/src/rt/` and `crates/audio/src/control.rs`
   (chain transport); tests in `crates/audio/tests/effects.rs`,
-  `effects_chain.rs`, `effects_engine.rs`, `effects_no_alloc.rs` and
-  `no_alloc.rs`. Builds on
+  `effects_chain.rs`, `effects_engine.rs`, `effects_no_alloc.rs`,
+  `effects_routing.rs` and `no_alloc.rs`. Persistence and editing:
+  `crates/domain/src/audio_routing/effects.rs` (the chain as document
+  data), `crates/storage/src/audio_routing/schema/effects.rs` (format
+  2), `crates/application/src/services/audio_routing.rs` (the edit
+  operations) and `crates/audio/src/effects/document.rs` (from the
+  document to the engine). Builds on
   [ADR-0019](0019-real-time-audio-engine-and-threading.md) (real-time
   rules, `#![forbid(unsafe_code)]` in `openrecord-audio`) and
   [ADR-0021](0021-audio-routing-model-and-graph-engine.md) (planar
@@ -270,8 +275,89 @@ prepared-size pieces through a scratch buffer, with the same output.
 - **Latency**: `AudioEngine::effect_chain_latency(node)` reports the
   chain's latency in samples at 48 kHz. It is not compensated between
   parallel paths (see Known limits).
-- **Not persisted**: chains live in the engine only; `audio-routing.json`
-  and every other file format are unchanged (no version bump).
+- **Driven by the routing document**: the chains are part of the
+  routing document, stored in `audio-routing.json` and edited through
+  the routing service; see the next section.
+
+### Chains in the routing document
+
+- **Model** (`openrecord_domain::audio_routing::effects`): plain data,
+  no engine type. `RoutingDocument::effects` maps a node (`NodeRef`:
+  input, bus, track or processor) to its `EffectChain`, a list of
+  `EffectSlot { effect, bypass, mix }`; `Effect` is an enum of the seven
+  effects with their settings (`EqSettings` with 8 optional bands,
+  `CompressorSettings`, `LimiterSettings` with its lookahead,
+  `GateSettings` with gate or expander mode, `DelaySettings` with its
+  longest time, `ReverbSettings`, `DenoiseSettings`). Destination mixes
+  have no `NodeRef` and so no chain in the document. An empty chain is
+  never kept: emptying a chain removes the node's entry.
+- **Ranges** live in the domain (`effects::ranges`), equal to what the
+  effects accept, so a document value is never clamped by the engine.
+  Out of range or not finite is **refused**, with an error naming the
+  effect, the parameter, the value and the range ("compressor ratio 150
+  is outside 1..=100", "EQ band 3 gain (dB) 40 is outside -30..=30").
+  One rule spans two fields: a delay's time must not exceed its longest
+  time. The EQ frequency is bounded at 20 kHz, below the 0.49 fs the
+  biquads clamp to at 44.1 kHz. `crates/audio/src/effects/document.rs`
+  tests that both bounds of every range pass each effect's `sanitized`
+  unchanged.
+- **Limits** in `audio_routing::limits`: at most 16 effects per chain
+  (`MAX_CHAIN_EFFECTS`, the engine's `MAX_SLOTS`) and 32 nodes with a
+  chain (`MAX_EFFECT_CHAINS`, the engine's `EFFECT_CHAIN_SLOTS`); an EQ
+  has 8 bands (`EQ_BANDS`). A test in the audio crate ties the three to
+  the engine's constants.
+- **Edits**: one command, `RoutingCommand::SetEffectChain { node,
+  chain }`, whose inverse carries the previous chain. Removing a node
+  removes its chain; undoing the removal (a whole-document restore)
+  brings it back. `validate` reports a chain on a missing node, a chain
+  too long, too many chains and any value out of range
+  (`RoutingIssue::UnknownEffectNode`, `InvalidEffect`, `TooMany`), so a
+  hand-edited file or an imported preset cannot bring one in.
+- **Service** (`AudioRoutingService`): `add_effect`, `remove_effect`,
+  `move_effect`, `set_effect_bypass`, `set_effect_mix` and `set_effect`
+  (new settings for an effect of the same kind: how a parameter is
+  set). Each builds the new chain from the draft's, checks it, and
+  applies `SetEffectChain` as one undoable edit, stored then sent like
+  any other. A refused edit (`AudioRoutingError::Effect`: out of range,
+  no such effect, wrong kind, a full chain, a 33rd chain; or
+  `Command(UnknownNode)`) changes nothing: no write, no plan, no undo
+  step. An edit that changes nothing adds no step.
+- **File format 2**: `openrecord.audio-routing` and
+  `openrecord.audio-routing-preset` both move from version 1 to 2 (a
+  preset holds a document). Each document gains `effects`, a list of
+  `{ "node": ..., "chain": [ { "bypass", "mix", "effect": { "type",
+  ...settings } } ] }`; effect types are `eq`, `compressor`, `limiter`,
+  `gate`, `delay`, `reverb` and `denoise`, an EQ lists its bands with
+  `null` for an unused one (trailing unused bands omitted), a gate's
+  `mode` is `"gate"` or `{ "expander": { "ratio": r } }`. Values are
+  stored as the domain holds them (dB, ms, Hz, linear shares). A
+  **version 1 file or preset is still read, as a routing without
+  effects** (an `effects` key in it is ignored), and is written back as
+  version 2. A file with two chains on one node, more than 8 EQ bands or
+  a value out of range is corrupt and set aside like any other.
+- **Plan**: `MixPlan::effects` carries the chains as `ChainPlan { key,
+  chain }` on the nodes' engine keys. `Some` lists every chain the
+  engine runs; `None` leaves the engine's chains alone (the
+  `set_effect_chain` interface above keeps working for callers that
+  manage chains themselves). `MixPlan::validate` refuses two chains on
+  one node, a chain on a node outside the graph, more than 32 chains
+  and values out of range.
+- **Following the plan in the engine** (`ControlCore::apply`), per
+  node:
+  - a chain equal to the running one is left alone;
+  - a chain that differs only in **bypasses, mixes and parameters** is
+    reached with `EditChain` edits (`ChainSpec::edits_to`): smoothed as
+    every setter is, the effects' state kept, the same chain object
+    running;
+  - any other change (an effect **added, removed, moved or replaced**,
+    a limiter's lookahead or a delay's longest time changed) **rebuilds
+    the chain**: it is built and prepared on the control thread and
+    swapped in between two blocks (`SetChain`);
+  - a chain no longer listed is removed (`ClearChain`).
+  New and rebuilt chains are sent before the graph, so a node that
+  comes back with its chain (an undo) runs it from its first block;
+  removed chains are emptied after the graph. Freed slots are reused
+  last, so a new chain takes a fresh slot when one is left.
 
 ### Real-time rules, restated for effects
 
@@ -358,6 +444,43 @@ give a bound that holds by construction.
 Rejected: it changes the latency, which the graph has to compensate,
 and the size of the delay lines, which the mixer cannot allocate.
 
+### Chains as fields of each node
+
+An `effects` field on `Input`, `Bus`, `Track` and `Processor`. Rejected:
+every struct literal of those types in the workspace would change, and
+processors and inputs would need the same code four times; a map keyed
+by `NodeRef` has one place to check and one place to clean up when a
+node is removed, as the editor's positions do.
+
+### One command per chain operation
+
+`AddEffect`, `RemoveEffect`, `MoveEffect` and so on, each with its own
+inverse. Rejected: `SetEffectChain` with the old chain as its inverse
+is exact for every operation, and the engine decides between edits and
+a rebuild by comparing chains, not by the kind of command.
+
+### Clamping out-of-range values
+
+What the effects' setters do. Rejected for the document: a value the
+user typed would be stored as one thing and played as another. The
+setters keep clamping, as a last guard for callers of the engine
+interface.
+
+### A separate engine port method for chains
+
+`AudioEnginePort::apply_effects(...)` next to `apply(plan)`. Rejected:
+two calls cannot order a restored node's chain before the graph that
+brings the node back, so the node could play a block without it.
+
+### Crossfading a rebuilt chain
+
+Keep the replaced chain running after a `SetChain`, hold the new one
+for its latency, then crossfade over 20 ms before retiring the old one,
+as a slot does when it comes out of bypass. It would remove the click
+measured below for edits that rebuild a chain. Not done in this
+decision: it needs a second block buffer per chain slot and changes the
+mixer's `SetChain` handling; it is the natural next step.
+
 ## Consequences
 
 - Positive: seven effects exist with the measured accuracy below;
@@ -371,11 +494,24 @@ and the size of the delay lines, which the mixer cannot allocate.
   to gain (`powf`) every frame; the suppressor runs two 512-point FFTs
   per channel every 256 samples, and the reverb 12 filters per channel
   per sample. No CPU benchmark was run. A chain that is replaced
-  (rather than edited) starts from silence.
+  (rather than edited) starts from silence: every effect of it is reset,
+  including those the edit did not touch.
 - Known limits (not done in this decision):
-  - chains are **not persisted** and have no UI: nothing in
-    `audio-routing.json`, scenes or the desktop app sets them yet; only
-    the engine API does;
+  - chains have **no UI** yet: the routing service and the file carry
+    them, but no view edits them;
+  - an edit that **rebuilds a chain** (adding, removing or moving an
+    effect, changing a lookahead or a longest delay time) is swapped in
+    between two blocks without a crossfade, so it can click: on a
+    0.5-amplitude 440 Hz tone (largest step 0.02879), adding a 5 ms
+    limiter gave a step of 0.47418, moving it 0.34000 and removing it
+    0.34662 (the new chain starts with its latency of silence, and the
+    chain's latency, hence the signal's timing, changes). Every effect of
+    the chain restarts from its reset state: a suppressor relearns its
+    floor, a reverb tail or a delay line is cut. Bypasses, mixes and
+    parameters are not affected: they are edited in place;
+  - every edit through the service is one undo step: a parameter
+    dragged through many values leaves many steps (nothing coalesces
+    them);
   - **no latency compensation** between paths: a node whose chain has
     latency (a limiter, the suppressor) arrives late where it is summed
     with a path without one; the latency is reported, not compensated;
@@ -491,6 +627,47 @@ and the size of the delay lines, which the mixer cannot allocate.
   100 ms echo chain on a track that leaves and comes back is silent for
   its first 100 ms back (it played a peak of 1.565 before the reset was
   added).
+- Chains in the routing document (format 2, service, plan):
+  - domain unit tests: defaults in range, the error texts quoted above,
+    edits that check before they change anything, the 16-effect limit,
+    `SetEffectChain` undone exactly (including emptying a chain), a
+    removed node's chain restored by undo, and `validate` reporting a
+    chain on a missing node, an effect out of range, a chain too long
+    and a 33rd chain;
+  - storage (`schema.rs`, `audio_routing.rs`): every effect, every
+    filter kind, both detectors and both gate modes, each value away
+    from its default (or at a bound), round-trip through the file bit
+    for bit, and through an exported preset; a hand-written version 1
+    file and preset, and the full test state written as version 1, read
+    as routings without effects and are written back as version 2; a
+    ratio, a mix or an EQ frequency out of range, 9 EQ bands, an unknown
+    effect type, a chain on a missing node and two chains on one node
+    make the file corrupt; version 3 is reported as newer; effects
+    added, moved and bypassed through the service reach the file, and a
+    refused edit writes nothing;
+  - application: the six operations stored, sent and undone step by
+    step; out-of-range values, a missing effect or node and a settings
+    change of another kind refused with no write, no plan and no undo
+    step; a 33rd chain refused; the plan lists chains on their engine
+    keys and `MixPlan::validate` refuses duplicate, misplaced and
+    out-of-range chains;
+  - `crates/audio/src/effects/document.rs`: both bounds of every range
+    pass the effects' `sanitized` unchanged; the limits equal the
+    engine's; parameter, mix and bypass changes become edits that bring
+    the spec to its target, and moved, removed or rebuilt effects do
+    not;
+  - `crates/audio/tests/effects_routing.rs`: the routing service drives
+    a manual engine over a simulated 440 Hz, 0.5-amplitude desktop
+    device and edits the Master bus chain between blocks, 275 blocks
+    probed. In-place edits (compressor ratio, mix, bypass on and off,
+    limiter ceiling) kept the same chain object; their largest steps
+    were 0.01290, 0.01793, 0.02879, 0.02875 and 0.01793 against the
+    tone's own 0.02879, and no block's peak fell below 0.12. Adding a
+    compressor, adding, moving and removing a limiter each ran a new
+    chain; the limiter's latency was reported as 240 samples; a refused
+    edit left the running chain alone; every block was finite; no
+    garbage leaked. A Master bus removed and restored by undo had its
+    chain linked in the graph that rendered its first block back.
 - `crates/audio/tests/no_alloc.rs`: the engine's 10,000-block run with
   chains on the Master bus, an input strip and a track that comes and
   goes, 1,000 chain edits and 10 Master chain replacements while armed:
