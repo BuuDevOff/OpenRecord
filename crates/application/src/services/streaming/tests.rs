@@ -1025,6 +1025,43 @@ fn abort_interrupts_a_blocked_send_and_a_hanging_connect() {
 }
 
 #[test]
+fn an_abort_never_unpublishes_a_destination_idle_on_its_queue() {
+    // Live destinations with nothing queued wait on their lane: the lane
+    // closing wakes them, and the abort must already be visible then.
+    const DESTINATIONS: u64 = 24;
+    let mock = Arc::new(Mock::default());
+    let service = service(
+        &mock,
+        StreamingConfig {
+            idle_interval: Duration::from_secs(3_600),
+            ..config()
+        },
+        0,
+    );
+    let ids: Vec<u64> = (1..=DESTINATIONS).collect();
+    let session = service
+        .start(
+            ids.iter().map(|&id| rtmp(id)).collect(),
+            layout(VideoCodec::H264),
+        )
+        .unwrap();
+    let deadline = Instant::now() + WAIT;
+    while !session
+        .statuses()
+        .iter()
+        .all(|status| is_live(&status.status))
+    {
+        assert!(Instant::now() < deadline, "{:?}", session.statuses());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let report = session.abort();
+    for id in ids {
+        assert_eq!(status_of(&report, id).status, LinkStatus::Stopped);
+        assert_eq!(mock.events(id), [Event::Dropped(1)], "destination {id}");
+    }
+}
+
+#[test]
 fn a_stop_during_a_connection_attempt_or_a_backoff_is_immediate() {
     let mock = Arc::new(Mock::default());
     mock.script(1, vec![Step::Hang]);
