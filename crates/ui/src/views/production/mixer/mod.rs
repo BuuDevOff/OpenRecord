@@ -7,6 +7,7 @@
 //! cache unless it changed, so the meters redraw it alone.
 
 mod draw;
+mod effects;
 mod fader;
 mod meter;
 mod pan;
