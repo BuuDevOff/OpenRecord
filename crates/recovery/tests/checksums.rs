@@ -219,3 +219,62 @@ fn only_a_recording_that_no_longer_matches_its_final_record_is_read_whole() {
     assert_eq!(clip.stop, Some(StopReason::Unwritten));
     assert_eq!(clip.recoverable.as_ref().unwrap().fragments, 14);
 }
+
+/// A changed sample byte in a middle fragment of a recording killed
+/// before its final record: only the checksum shows it. That fragment is
+/// left out, the fragments after it are kept and renumbered in the copy,
+/// and the validation, which walks the recording against the same
+/// checksums, passes it.
+#[test]
+fn a_fragment_whose_checksum_fails_in_the_middle_is_left_out_of_the_copy() {
+    let recording = clip("clip.mp4", End::Cancelled);
+    let mut media = recording.media.clone();
+    media[last_byte_of(&recording, 6)] ^= 0x01;
+    let dir = fresh_dir("checksum_middle");
+    fs::write(dir.join("clip.mp4"), &media).unwrap();
+    fs::write(dir.join("clip.mp4.orjournal"), &recording.journal).unwrap();
+    let recovery = recovery(true);
+    let found = recovery.scan(&dir, &[]).unwrap();
+    let clip = &found.sessions[0];
+    assert_eq!(clip.status, SessionStatus::Recoverable);
+    assert_eq!(clip.stop, Some(StopReason::EndOfFile));
+    let at = |n: usize| usize::try_from(recording.checkpoints[n].bytes_written).unwrap();
+    let sixth = (at(6) - at(5)) as u64;
+    assert!(
+        clip.problems.contains(&RecoveryProblem::LeftOut {
+            fragment: 6,
+            fragments: 1,
+            found: StopReason::Damaged {
+                fragment: 6,
+                defect: Defect::Checksum
+            },
+            bytes: sixth,
+            duration: Duration::from_millis(100),
+            resumes_on_keyframe: Some(false),
+        }),
+        "{:?}",
+        clip.problems
+    );
+    let recoverable = clip.recoverable.as_ref().unwrap();
+    assert_eq!(
+        (recoverable.fragments, recoverable.bytes),
+        (14, media.len() as u64 - sixth)
+    );
+
+    let (_canceller, cancel) = cancellation_pair();
+    let output = recovery
+        .repair(clip, RepairExtent::AllComplete, &cancel)
+        .unwrap();
+    // The init segment and fragments 1 to 5 as they are, then fragments
+    // 7 to 15 numbered 6 to 14 (moof 8, mfhd header 8, version 4).
+    let mut expected = recording.media[..at(5)].to_vec();
+    for n in 7..=15_u32 {
+        let from = expected.len();
+        expected.extend_from_slice(&recording.media[at(n as usize - 1)..at(n as usize)]);
+        expected[from + 20..from + 24].copy_from_slice(&(n - 1).to_be_bytes());
+    }
+    assert!(fs::read(&output.output).unwrap() == expected);
+    let validation = recovery.validate(clip, &output.output, &cancel).unwrap();
+    assert!(validation.passed && validation.complete, "{validation}");
+    fs::remove_dir_all(&dir).unwrap();
+}
