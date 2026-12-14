@@ -188,6 +188,9 @@ pub(super) fn render(
         .children(
             view.live
                 .retry_all()
+                // Not when every failed channel was switched off: no row
+                // offers Retry, so the bar's would connect nothing.
+                .filter(|_| view.channels.offers_retry())
                 .filter(|_| has_room_for_retry(window.viewport_size().width))
                 .map(|_| retry_all_button(view, palette, window, cx)),
         )

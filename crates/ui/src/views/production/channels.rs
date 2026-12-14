@@ -246,6 +246,12 @@ impl ChannelList {
         self.save_error.iter().chain(self.load_error.iter())
     }
 
+    /// Whether any row offers its Retry: a failed channel that is switched
+    /// on, while the stream runs.
+    pub fn offers_retry(&self) -> bool {
+        self.shown.iter().any(|row| row.retry.is_some())
+    }
+
     /// Whether a retry is in flight.
     pub fn is_retrying(&self) -> bool {
         !self.retrying.is_empty()
