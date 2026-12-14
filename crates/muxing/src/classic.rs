@@ -517,11 +517,7 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
         let mut traks = Vec::with_capacity(self.tracks.len());
         let mut movie_duration = 0;
         for (index, track) in self.tracks.iter().enumerate() {
-            let edits = track
-                .edits()?
-                .into_iter()
-                .map(|(duration, media_time)| (movie_ticks(duration, track.timescale), media_time))
-                .collect::<Vec<_>>();
+            let edits = movie_edits(track.edits()?, track.timescale);
             let duration = if edits.is_empty() {
                 movie_ticks(
                     i64::try_from(track.table.media_duration()).unwrap_or(i64::MAX),
@@ -662,6 +658,22 @@ impl<W: SyncWrite> ClassicMp4Writer<W> {
             }
         }
     }
+}
+
+/// `edits` (track ticks) in the movie timescale. An entry that rounds to
+/// 0 is left out: in a file without fragments a duration of 0 has no
+/// agreed meaning (ADR-0070). A list left with one edit that presents the
+/// media from its first sample is no list at all.
+fn movie_edits(edits: Vec<(i64, i64)>, timescale: u32) -> Vec<(u64, i64)> {
+    let mut edits: Vec<(u64, i64)> = edits
+        .into_iter()
+        .map(|(duration, media_time)| (movie_ticks(duration, timescale), media_time))
+        .filter(|(duration, _)| *duration > 0)
+        .collect();
+    if matches!(edits[..], [(_, 0)]) {
+        edits.clear();
+    }
+    edits
 }
 
 /// Creation and modification times (0), `timescale` and `duration` of
@@ -1338,6 +1350,46 @@ mod tests {
         );
         assert_eq!(sound.duration(), 713);
         assert_eq!(sound.samples[0].dts, 0, "stored from its first sample");
+    }
+
+    #[test]
+    fn edits_that_round_to_no_time_are_left_out() {
+        // Audio 10 samples (0.2 ms) after the first picture: its empty edit
+        // rounds to 0 ms, and what is left presents the media from its
+        // first sample, which needs no list.
+        let mut packets: Vec<(usize, EncodedPacket)> =
+            (0..30).map(|i| (0, packet(i, i == 0))).collect();
+        packets.extend((0..10).map(|k| (1, audio_packet(1, 10, 0, k))));
+        packets.sort_by_key(|(track, packet)| (packet.dts.as_nanos().unwrap(), *track));
+        let (out, _, _) = write(
+            ClassicFlavor::Mp4,
+            vec![av1(), audio(0, true, "Near")],
+            &packets,
+            Duration::from_secs(2),
+        );
+        let sound = &read(&out).traks[1];
+        assert_eq!(sound.edits, []);
+        assert_eq!(sound.duration(), 213, "its media duration");
+        // One packet shorter than its priming: nothing left to present, and
+        // no edit of duration 0.
+        let mut packets: Vec<(usize, EncodedPacket)> =
+            (0..30).map(|i| (0, packet(i, i == 0))).collect();
+        packets.push((1, audio_packet(1, 0, 2112, 0)));
+        packets.sort_by_key(|(track, packet)| (packet.dts.as_nanos().unwrap(), *track));
+        let (out, _, _) = write(
+            ClassicFlavor::Mp4,
+            vec![av1(), audio(2112, true, "Short")],
+            &packets,
+            Duration::from_secs(2),
+        );
+        let sound = &read(&out).traks[1];
+        assert_eq!(sound.samples.len(), 1);
+        assert_eq!(sound.edits, [], "not (0 ms, 2112)");
+        assert_eq!(movie_edits(vec![(10, -1), (100, 0)], 48_000), []);
+        assert_eq!(
+            movie_edits(vec![(480, -1), (4800, 0)], 48_000),
+            [(10, -1), (100, 0)]
+        );
     }
 
     #[test]
