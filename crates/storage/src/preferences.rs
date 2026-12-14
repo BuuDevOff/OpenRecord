@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 4:
+//! Format, version 5:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 4,
+//!   "version": 5,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -34,18 +34,23 @@
 //!     "opaque": false,
 //!     "opaque_canvases": true,
 //!     "pointer_sheen": false
-//!   }
+//!   },
+//!   "recordings_folder": "D:\\Recordings"
 //! }
 //! ```
 //!
-//! Version 3 is the same without `pointer_sheen`, which then reads as
+//! Version 4 is the same without `recordings_folder`, which then reads as
+//! `null`. Version 3 also lacks `pointer_sheen`, which then reads as
 //! `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 4.
+//! versions are read and rewritten as version 5.
 //!
-//! `appearance` is `null` until the user changes it. Unknown fields are
-//! ignored when reading and lost when the file is written again: a change
-//! that adds a field must therefore raise `version`.
+//! `appearance` is `null` until the user changes it, and
+//! `recordings_folder` while recordings go to the default folder; a folder
+//! is an absolute path, stored as text. Unknown fields are ignored when
+//! reading and lost when the file is written again: a change that adds a
+//! field must therefore raise `version`. Every write holds every field, so
+//! saving one preference keeps the others.
 
 use std::fmt;
 use std::fs;
@@ -55,7 +60,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::preferences::{
-    AppearancePreferences, AppearanceTheme, BackdropMaterial, PreferencesStore,
+    is_valid_recordings_folder, AppearancePreferences, AppearanceTheme, BackdropMaterial,
+    PreferencesStore,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -66,7 +72,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 4;
+const VERSION: u64 = 5;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -124,10 +130,11 @@ pub struct JsonPreferencesStore {
 }
 
 /// What the file holds, once read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Saved {
     appearance: Option<AppearancePreferences>,
     checks_for_updates: bool,
+    recordings_folder: Option<PathBuf>,
 }
 
 impl Default for Saved {
@@ -135,6 +142,7 @@ impl Default for Saved {
         Self {
             appearance: None,
             checks_for_updates: true,
+            recordings_folder: None,
         }
     }
 }
@@ -194,14 +202,15 @@ impl JsonPreferencesStore {
         self.saved.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Write `next` and keep it in memory once it reached the disk.
+    /// Write `next` in place of `current`, which changes only once the
+    /// file is written.
     fn write(&self, current: &mut Saved, next: Saved) -> Result<(), ApplicationError> {
         let io_error = |source| PreferencesFileError::Io {
             path: self.path.clone(),
             source,
         };
         let adapter = |error: PreferencesFileError| ApplicationError::Adapter(error.to_string());
-        let bytes = encode(next).map_err(|error| adapter(io_error(io::Error::other(error))))?;
+        let bytes = encode(&next).map_err(|error| adapter(io_error(io::Error::other(error))))?;
         create_private_dir_all(parent_dir(&self.path)).map_err(|e| adapter(io_error(e)))?;
         write_atomic(&self.path, &bytes).map_err(|e| adapter(io_error(e)))?;
         *current = next;
@@ -223,7 +232,7 @@ impl PreferencesStore for JsonPreferencesStore {
         let mut current = self.lock();
         let next = Saved {
             appearance: Some(appearance),
-            ..*current
+            ..current.clone()
         };
         self.write(&mut current, next)
     }
@@ -236,7 +245,32 @@ impl PreferencesStore for JsonPreferencesStore {
         let mut current = self.lock();
         let next = Saved {
             checks_for_updates: on,
-            ..*current
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
+    fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+        Ok(self.lock().recordings_folder.clone())
+    }
+
+    fn save_recordings_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError> {
+        if let Some(folder) = folder {
+            if !is_valid_recordings_folder(folder) {
+                return Err(ApplicationError::Adapter(
+                    "the recordings folder is not an absolute path".to_owned(),
+                ));
+            }
+            if folder.to_str().is_none() {
+                return Err(ApplicationError::Adapter(
+                    "the recordings folder's name cannot be stored".to_owned(),
+                ));
+            }
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            recordings_folder: folder.map(Path::to_path_buf),
+            ..current.clone()
         };
         self.write(&mut current, next)
     }
@@ -258,8 +292,9 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 to 4: version 1 has no `opaque_canvases`, versions 1 and 2
-/// no `check_for_updates`, and versions 1 to 3 no `pointer_sheen`.
+/// Versions 1 to 5: version 1 has no `opaque_canvases`, versions 1 and 2
+/// no `check_for_updates`, versions 1 to 3 no `pointer_sheen` and
+/// versions 1 to 4 no `recordings_folder`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -269,6 +304,9 @@ struct File {
     check_for_updates: bool,
     #[serde(default)]
     appearance: Option<StoredAppearance>,
+    /// Missing before version 5.
+    #[serde(default)]
+    recordings_folder: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -305,13 +343,25 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         _ => return Err(DecodeError::Corrupt),
     }
     let file: File = serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
-    let checks_for_updates = file.check_for_updates;
-    let Some(stored) = file.appearance else {
-        return Ok(Saved {
-            appearance: None,
-            checks_for_updates,
-        });
+    let recordings_folder = match file.recordings_folder {
+        Some(folder) if is_valid_recordings_folder(Path::new(&folder)) => {
+            Some(PathBuf::from(folder))
+        }
+        Some(_) => return Err(DecodeError::Corrupt),
+        None => None,
     };
+    Ok(Saved {
+        appearance: file
+            .appearance
+            .as_ref()
+            .map(decode_appearance)
+            .transpose()?,
+        checks_for_updates: file.check_for_updates,
+        recordings_folder,
+    })
+}
+
+fn decode_appearance(stored: &StoredAppearance) -> Result<AppearancePreferences, DecodeError> {
     let theme = match stored.theme.as_str() {
         "dark" => AppearanceTheme::Dark,
         "light" => AppearanceTheme::Light,
@@ -336,18 +386,26 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
     if !appearance.is_valid() {
         return Err(DecodeError::Corrupt);
     }
-    Ok(Saved {
-        appearance: Some(appearance),
-        checks_for_updates,
-    })
+    Ok(appearance)
 }
 
-/// Serialise the preferences: pretty-printed, with a final newline.
-fn encode(saved: Saved) -> serde_json::Result<Vec<u8>> {
+/// Serialise the preferences: pretty-printed, with a final newline. A
+/// folder whose name is not Unicode is refused before it gets here.
+fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
+    let recordings_folder = match &saved.recordings_folder {
+        Some(folder) => Some(
+            folder
+                .to_str()
+                .ok_or_else(|| serde::ser::Error::custom("the folder's name is not Unicode"))?
+                .to_owned(),
+        ),
+        None => None,
+    };
     let file = File {
         format: FORMAT.to_owned(),
         version: VERSION,
         check_for_updates: saved.checks_for_updates,
+        recordings_folder,
         appearance: saved.appearance.map(|appearance| StoredAppearance {
             theme: match appearance.theme {
                 AppearanceTheme::Dark => "dark",
@@ -428,7 +486,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_4() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_5() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -442,12 +500,14 @@ mod tests {
         assert!(!read.pointer_sheen);
         assert_eq!((read.window_opacity, read.light), (40, 60));
         assert!(store.checks_for_updates().unwrap());
+        assert_eq!(store.recordings_folder().unwrap(), None);
         store.save_appearance(read).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(text.contains("\"version\": 5"), "{text}");
         assert!(text.contains("\"opaque_canvases\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": true"), "{text}");
         assert!(text.contains("\"pointer_sheen\": false"), "{text}");
+        assert!(text.contains("\"recordings_folder\": null"), "{text}");
     }
 
     #[test]
@@ -472,7 +532,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_4() {
+    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_5() {
         let dir = TempDir::new("prefs-v3");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -492,11 +552,120 @@ mod tests {
             })
             .unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(text.contains("\"version\": 5"), "{text}");
         assert!(text.contains("\"pointer_sheen\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
         drop(store);
         assert!(open(&path).appearance().unwrap().unwrap().pointer_sheen);
+    }
+
+    #[test]
+    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_5() {
+        let dir = TempDir::new("prefs-v4");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":4,"check_for_updates":false,"appearance":{"theme":"light","window_opacity":85,"blur":0,"material":"mica","glow":35,"light":100,"opaque":true,"opaque_canvases":false,"pointer_sheen":true}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(store.recordings_folder().unwrap(), None);
+        let folder = dir.path().join("Recordings");
+        store.save_recordings_folder(Some(&folder)).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert!(!store.checks_for_updates().unwrap());
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"check_for_updates\": false"), "{text}");
+    }
+
+    #[test]
+    fn a_version_2_file_reads_with_the_default_folder_and_keeps_its_appearance() {
+        let dir = TempDir::new("prefs-v2");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":2,"appearance":{"theme":"light","window_opacity":85,"blur":0,"material":"mica","glow":35,"light":100,"opaque":true,"opaque_canvases":false}}"#,
+        )
+        .unwrap();
+        let stored = AppearancePreferences {
+            pointer_sheen: false,
+            ..sample()
+        };
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(stored));
+        assert!(store.checks_for_updates().unwrap());
+        assert_eq!(store.recordings_folder().unwrap(), None);
+        let folder = dir.path().join("Recordings");
+        store.save_recordings_folder(Some(&folder)).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(stored));
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 5"), "{text}");
+    }
+
+    #[test]
+    fn the_recordings_folder_and_the_appearance_are_saved_without_erasing_each_other() {
+        let dir = TempDir::new("prefs-folder");
+        let path = dir.path().join("nested").join(PREFERENCES_FILE);
+        let folder = dir.path().join("Récordings — D");
+        let store = open(&path);
+        store.save_recordings_folder(Some(&folder)).unwrap();
+        store.save_appearance(sample()).unwrap();
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder.clone()));
+        drop(store);
+
+        let store = open(&path);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder.clone()));
+        // Going back to the default keeps no path, and the appearance.
+        store.save_recordings_folder(None).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.recordings_folder().unwrap(), None);
+        assert_eq!(store.appearance().unwrap(), Some(sample()));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("cordings —"), "{text}");
+    }
+
+    #[test]
+    fn a_relative_folder_is_refused_and_changes_nothing() {
+        let dir = TempDir::new("prefs-relative");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        let folder = dir.path().join("Recordings");
+        store.save_recordings_folder(Some(&folder)).unwrap();
+        let before = fs::read(&path).unwrap();
+        for relative in ["Recordings", ""] {
+            assert!(store
+                .save_recordings_folder(Some(Path::new(relative)))
+                .is_err());
+        }
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder));
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn a_relative_or_empty_folder_in_the_file_makes_it_corrupt() {
+        for (n, folder) in ["\"Recordings\"", "\"\"", "42"].into_iter().enumerate() {
+            let dir = TempDir::new(&format!("prefs-bad-folder-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let bytes = format!(
+                r#"{{"format":"openrecord.preferences","version":5,"appearance":null,"recordings_folder":{folder}}}"#
+            );
+            fs::write(&path, &bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            let aside = opened.set_aside.expect("set aside");
+            assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "case {n}");
+            assert_eq!(opened.store.recordings_folder().unwrap(), None, "case {n}");
+        }
     }
 
     #[test]
@@ -537,12 +706,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":5,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":6,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (5, VERSION)),
+            }) => assert_eq!((found, supported), (6, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);

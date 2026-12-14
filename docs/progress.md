@@ -1880,6 +1880,115 @@ original only after a confirmation that says when the copy is partial.
   area became a flex column; the preview area shrinks while the report is
   open and the Mobile tile's label clipped at one size (the stage's own
   layout); release builds, macOS and Linux were not run.
+### 2026-12-13 — Recordings folder in Settings, and Show in folder
+
+- Task / milestone: owner request of 2026-12-13; `TASK.md` 8.1b split
+  into 8.1b (rest), 8.1d (output directory) and 8.1e (show in folder);
+  ADR-0027, which already put the folder behind the `RecordingFolder`
+  port, so no new ADR.
+- Implementation (branch `feat/recordings-folder`, from `edbe5ee`):
+  - `8cc90da`: the rule in the application layer.
+    `RecordingsFolderService` resolves the debug override (debug builds
+    only), else the folder chosen in Settings, else the default, reads
+    the preference at every start, checks the folder through a new
+    `FolderCheck` port and never falls back; a folder problem fails the
+    start as `RecorderError::Folder` with one sentence and nothing
+    written. `current()` names the folder without touching the disk,
+    for the startup recovery scan. `PreferencesStore` gains the
+    recordings folder (absolute only); the JSON store moves to format
+    version 3 and reads versions 1 and 2 with the default folder.
+  - `9614c94`: `FsFolderCheck` in `crates/storage`: makes a missing
+    folder, then creates a uniquely named `.openrecord-write-check-…tmp`
+    file with `create_new` and deletes it; errors map to plain sentences
+    and a missing drive root reads as "not available".
+  - `7775a8b`: the Recording page of Settings (folder, the rule that
+    named it, Choose… through the system folder dialog, Use default,
+    Open folder); every port call and disk look on the background
+    executor.
+  - `87c87ac`: the composition root builds one service
+    (`apps/desktop/src/recording.rs`, `recordings_folder`) for the
+    recorder and the page; `OPENRECORD_RECORDINGS_DIR` keeps priority
+    in debug builds.
+  - `9160ca9`: Show in folder after a saved recording (until the next
+    start), through GPUI's `reveal_path` once the background executor
+    has found the file; "The last recording was moved or deleted."
+    otherwise. After a start that failed on the folder, the status area
+    offers Settings, which opens the Recording page.
+  - Logs name the rule ("custom folder", "default folder", "debug
+    override folder") and the outcome, never a path.
+- Verification (Windows 11):
+  - Gate at `9160ca9` plus these documents: `cargo fmt --all --
+    --check` clean; `cargo clippy --workspace --all-targets -- -D
+    warnings` clean; `cargo test --workspace` 1505 passed, 0 failed,
+    22 ignored (the UI crate has 312 tests; 48 tests added on the
+    branch, one of them Unix only); architecture check passed (24
+    crates); `cargo deny check` advisories, bans, licenses and sources
+    ok; `treemap --check` up to date. Two earlier workspace runs, made
+    while the machine was busy, each failed one timing test in code
+    this branch does not touch (`openrecord-virtual-camera`
+    `an_idle_worker_ticks`: 0 idle ticks in 100 ms; `recording_pipeline`
+    `an_idle_source_still_reaches_the_file_in_complete_fragments`: 2
+    frames presented instead of 30); both passed alone, and the third
+    full run (`--no-fail-fast`, so every test binary ran) passed. Every commit of the branch builds (`cargo check
+    --workspace --all-targets` at each).
+  - Unit tests added: resolution order (override, chosen, default, no
+    folder), the preference read at every start, no fallback, an
+    unreadable setting; choosing checks then keeps, a refused folder is
+    not kept, reset keeps no path and makes nothing; the folder check
+    against temp folders (writable and left with exactly its contents,
+    missing and made, a file in the way, a missing drive letter); the
+    preferences round trip, version 2 and 1 files, relative or empty
+    folders refused; the Settings page states and the status area's
+    follow-up states.
+  - Read-only folder: tested on Unix only (mode 0o555, skipped as
+    root). On Windows a folder's read-only attribute does not stop files
+    being created in it and the standard library cannot set an access
+    control list, so it is not covered there.
+  - Live check, own debug instance, scratch config folder whose
+    `preferences.json` (format 3) named a scratch recordings folder
+    under `%TEMP%`, no `OPENRECORD_*` debug variables; input posted to
+    the app's own window only:
+    - The startup log said `recordings folder folder="custom folder"`
+      before any click; no log line held a path.
+    - Record, about 3.5 s, Stop: `Open Record 2026-12-13 10-01-30.mp4`
+      (3,466,188 bytes, 105 frames, 0 lost, complete, NVENC H.264) and
+      its journal landed in the scratch folder, with no probe file left.
+      The status line read "Saved Open Record 2026-12-13 10-01-30.mp4"
+      followed by Show in folder (window 1440×900).
+    - Show in folder pressed once: with no Explorer window open before,
+      one new window opened on the scratch folder with that file
+      selected (read through `Shell.Application`), and it was closed.
+    - The Recording page showed the scratch path, "Chosen by you." and
+      the three buttons.
+    - With a file put in the folder's place, Record failed: "Could not
+      start recording: A file has the folder's name." with Settings
+      after it; nothing was written; the Settings link opened the
+      Recording page.
+    - The recording, its journal, the scratch folders and the captures
+      were deleted afterwards.
+- Not done:
+  - Stopped at the owner's request (windows were appearing on their
+    screen) before these live checks: Choose… (the system dialog),
+    Use default and Open folder were not pressed in the app; the moved
+    or deleted note and the narrow-window layout of the status line
+    were not checked on screen (unit tests only). The window was
+    minimised during the check, not by the script, and restored without
+    activation. When `WM_CLOSE` was posted at the end, the process was
+    already gone and its log has no exit line, so how it ended is not
+    known.
+  - Likely defect, not measured: the follow-up button is not shrunk
+    (Show in folder about 105 px, Settings about 65 px), and the status
+    line was about 288 px wide at a 1280 px window before it. So below
+    roughly 1320 px a long "Saved …" name or a folder failure sentence
+    is probably cut off with an ellipsis (the accessible name keeps the
+    whole text). At the default 1440×900 window both fitted whole.
+  - GPUI logs the path at error level if revealing or opening fails
+    inside the system call ("Revealing path … in explorer", "Opening …
+    with system"), and the log bridge forwards it. The app checks the
+    file or folder is there first, so this only remains for failures
+    inside the shell itself.
+  - Linux and macOS were not built locally (only the Windows target is
+    installed); CI builds and tests them.
 
 ### 2026-12-13 — Arranging items on the PC canvas (ADR-0029, proposed)
 

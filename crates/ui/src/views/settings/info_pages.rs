@@ -25,7 +25,8 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
         | SettingsCategory::Hotkeys
         | SettingsCategory::Destinations
         | SettingsCategory::Appearance
-        | SettingsCategory::Updates => return None,
+        | SettingsCategory::Updates
+        | SettingsCategory::Recording => return None,
         SettingsCategory::General => InfoPage {
             now: &[
                 "English only for now.",
@@ -36,10 +37,6 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
         SettingsCategory::Output => InfoPage {
             now: &["Encoder settings are not in the app yet."],
             later: &["Encoders, rate control, bitrate and keyframes."],
-        },
-        SettingsCategory::Recording => InfoPage {
-            now: &["Recording from the app is not available yet."],
-            later: &["Containers, file names, folders and splitting."],
         },
         SettingsCategory::Recovery => InfoPage {
             now: &["No recovery options yet."],
@@ -122,6 +119,7 @@ mod tests {
                     | SettingsCategory::Destinations
                     | SettingsCategory::Appearance
                     | SettingsCategory::Updates
+                    | SettingsCategory::Recording
             );
             match info(category) {
                 None => assert!(has_own_view, "{category:?} has no page"),

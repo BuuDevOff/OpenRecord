@@ -10,13 +10,14 @@ use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
     InMemoryWorkspaceStore, UnavailableProgramPreview, UnavailableRecorder,
-    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableStartupRecovery,
-    UnavailableVirtualCamera,
+    UnavailableRecordingsFolder, UnavailableResourceMonitor, UnavailableSceneFiles,
+    UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
+use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::startup_recovery::StartupRecovery;
@@ -167,6 +168,10 @@ pub struct UiServices {
     /// Loading answers from memory; saving syncs the disk, so the views
     /// call it on the background executor.
     pub workspace: Arc<dyn WorkspaceStore>,
+    /// The folder recordings go to, as the Recording page of Settings
+    /// shows and changes it. Choosing and resetting block on the disk, so
+    /// the page calls them on the background executor.
+    pub recordings_folder: Arc<dyn RecordingsFolderSettings>,
 }
 
 impl UiServices {
@@ -206,6 +211,7 @@ impl UiServices {
             window_backdrop: Arc::new(ToolkitBackdrop),
             updates: UpdateServices::none("0.0.0"),
             workspace: Arc::new(InMemoryWorkspaceStore::default()),
+            recordings_folder: Arc::new(UnavailableRecordingsFolder),
         }
     }
 

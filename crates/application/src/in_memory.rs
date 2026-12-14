@@ -1,6 +1,6 @@
 //! In-memory stand-ins for the destination, credential, preferences,
 //! audio routing, resource, virtual camera, program preview, recorder,
-//! recovery report and scene collection ports.
+//! recovery report, recordings folder and scene collection ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
@@ -20,9 +20,14 @@ use openrecord_media_core::VideoFrame;
 use crate::errors::ApplicationError;
 use crate::ports::audio_routing::AudioRoutingRepository;
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
-use crate::ports::preferences::{AppearancePreferences, PreferencesStore};
+use crate::ports::preferences::{
+    is_valid_recordings_folder, AppearancePreferences, PreferencesStore,
+};
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{RecordedFile, Recorder, RecorderError, RecorderStatus};
+use crate::ports::recordings_folder::{
+    FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
+};
 use crate::ports::resources::{ResourceMonitor, ResourceSnapshot};
 use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, SceneDocument};
 use crate::ports::startup_recovery::{
@@ -112,6 +117,7 @@ pub struct InMemoryPreferencesStore {
     appearance: Mutex<Option<AppearancePreferences>>,
     /// `None` until the user changes it: on.
     checks_for_updates: Mutex<Option<bool>>,
+    recordings_folder: Mutex<Option<PathBuf>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
@@ -139,6 +145,24 @@ impl PreferencesStore for InMemoryPreferencesStore {
 
     fn save_checks_for_updates(&self, on: bool) -> Result<(), ApplicationError> {
         *self.checks_for_updates.lock().map_err(|_| poisoned())? = Some(on);
+        Ok(())
+    }
+
+    fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+        Ok(self
+            .recordings_folder
+            .lock()
+            .map_err(|_| poisoned())?
+            .clone())
+    }
+
+    fn save_recordings_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError> {
+        if folder.is_some_and(|folder| !is_valid_recordings_folder(folder)) {
+            return Err(ApplicationError::Adapter(
+                "the recordings folder is not an absolute path".into(),
+            ));
+        }
+        *self.recordings_folder.lock().map_err(|_| poisoned())? = folder.map(Path::to_path_buf);
         Ok(())
     }
 }
@@ -396,6 +420,29 @@ impl StartupRecovery for UnavailableStartupRecovery {
     }
 }
 
+/// A recordings folder that this build does not have: nothing names a
+/// folder and none can be chosen.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UnavailableRecordingsFolder;
+
+impl RecordingsFolderSettings for UnavailableRecordingsFolder {
+    fn state(&self) -> Result<RecordingsFolderState, RecordingsFolderError> {
+        Ok(RecordingsFolderState {
+            folder: None,
+            source: FolderSource::Default,
+            chosen: None,
+        })
+    }
+
+    fn choose(&self, _folder: &Path) -> Result<RecordingsFolderState, RecordingsFolderError> {
+        Err(RecordingsFolderError::Unavailable)
+    }
+
+    fn reset(&self) -> Result<RecordingsFolderState, RecordingsFolderError> {
+        Err(RecordingsFolderError::Unavailable)
+    }
+}
+
 /// A scene collection kept in memory: it is lost when the process exits.
 #[derive(Debug, Default)]
 pub struct InMemorySceneRepository {
@@ -567,6 +614,34 @@ mod tests {
             }),
             refused
         );
+    }
+
+    #[test]
+    fn the_preferences_keep_a_recordings_folder_apart_from_the_appearance() {
+        let store = InMemoryPreferencesStore::default();
+        assert_eq!(store.recordings_folder().unwrap(), None);
+        let folder = std::env::temp_dir().join("Recordings");
+        store.save_recordings_folder(Some(&folder)).unwrap();
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder.clone()));
+        assert_eq!(store.appearance().unwrap(), None);
+        // A relative path is refused and changes nothing.
+        assert!(store
+            .save_recordings_folder(Some(Path::new("Recordings")))
+            .is_err());
+        assert_eq!(store.recordings_folder().unwrap(), Some(folder));
+        store.save_recordings_folder(None).unwrap();
+        assert_eq!(store.recordings_folder().unwrap(), None);
+    }
+
+    #[test]
+    fn an_unavailable_recordings_folder_names_none_and_takes_no_choice() {
+        let folder = UnavailableRecordingsFolder;
+        assert_eq!(folder.state().unwrap().folder, None);
+        assert_eq!(
+            folder.choose(&std::env::temp_dir()),
+            Err(RecordingsFolderError::Unavailable)
+        );
+        assert_eq!(folder.reset(), Err(RecordingsFolderError::Unavailable));
     }
 
     #[test]

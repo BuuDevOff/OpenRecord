@@ -123,13 +123,15 @@ impl Shell {
         production.update(cx, |production, _| {
             production.keep_focus_on(tabs_focus.clone());
         });
-        cx.subscribe(&production, |shell, _, event, cx| match event {
-            ProductionEvent::OpenDestinationSettings => {
-                shell.settings_view.update(cx, |settings, cx| {
-                    settings.select(SettingsCategory::Destinations, cx);
-                });
-                shell.select_tab(Tab::Settings, cx);
-            }
+        cx.subscribe(&production, |shell, _, event, cx| {
+            let category = match event {
+                ProductionEvent::OpenDestinationSettings => SettingsCategory::Destinations,
+                ProductionEvent::OpenRecordingSettings => SettingsCategory::Recording,
+            };
+            shell.settings_view.update(cx, |settings, cx| {
+                settings.select(category, cx);
+            });
+            shell.select_tab(Tab::Settings, cx);
         })
         .detach();
         // Debug builds only: `OPENRECORD_UI_START=settings/...` opens the

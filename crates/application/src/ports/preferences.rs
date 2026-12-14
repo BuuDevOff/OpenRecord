@@ -1,10 +1,13 @@
 //! The user's preferences that outlive a session (`TASK.md` 3.4, 11.7e).
 //!
 //! The window's appearance, which the Appearance page of Settings edits,
-//! and whether Open Record looks for a newer version when it starts
-//! (ADR-0036), which the Updates page edits. The types are plain data, so
-//! that the storage adapter can validate and version them without knowing
-//! the UI's theme types.
+//! whether Open Record looks for a newer version when it starts
+//! (ADR-0036), which the Updates page edits, and the folder chosen for
+//! recordings, which the Recording page edits. The types are plain data,
+//! so that the storage adapter can validate and version them without
+//! knowing the UI's theme types.
+
+use std::path::{Path, PathBuf};
 
 use crate::errors::ApplicationError;
 
@@ -62,10 +65,19 @@ impl AppearancePreferences {
     }
 }
 
+/// Whether `folder` may be kept as the recordings folder: an absolute
+/// path. A relative one would depend on the working directory of each
+/// launch.
+#[must_use]
+pub fn is_valid_recordings_folder(folder: &Path) -> bool {
+    folder.is_absolute()
+}
+
 /// Where preferences are kept.
 ///
-/// The `save_` methods may sync the disk: call them from a background
-/// executor, never from the UI thread.
+/// The `save_*` methods may sync the disk: call them from a background
+/// executor, never from the UI thread. Saving one preference keeps the
+/// others as they are.
 pub trait PreferencesStore: Send + Sync {
     /// The saved appearance, or `None` when none was saved.
     fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError>;
@@ -80,6 +92,14 @@ pub trait PreferencesStore: Send + Sync {
 
     /// Turn the look for a newer version at startup on or off.
     fn save_checks_for_updates(&self, on: bool) -> Result<(), ApplicationError>;
+    /// The folder chosen for recordings, or `None` when none was chosen
+    /// and recordings go to the default folder.
+    fn recordings_folder(&self) -> Result<Option<PathBuf>, ApplicationError>;
+
+    /// Keep `folder` as the recordings folder, or go back to the default
+    /// with `None`. Fails without changing anything when the folder is not
+    /// [valid](is_valid_recordings_folder) or cannot be stored.
+    fn save_recordings_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError>;
 }
 
 #[cfg(test)]
@@ -114,5 +134,17 @@ mod tests {
         ] {
             assert!(!invalid.is_valid(), "{invalid:?}");
         }
+    }
+
+    #[test]
+    fn only_an_absolute_recordings_folder_is_kept() {
+        let absolute = if cfg!(windows) {
+            Path::new(r"D:\Recordings")
+        } else {
+            Path::new("/media/recordings")
+        };
+        assert!(is_valid_recordings_folder(absolute));
+        assert!(!is_valid_recordings_folder(Path::new("Recordings")));
+        assert!(!is_valid_recordings_folder(Path::new("")));
     }
 }

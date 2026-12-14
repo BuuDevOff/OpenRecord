@@ -8,10 +8,10 @@
 //! - Elsewhere it reports that recording is not available on this system
 //!   yet.
 //!
-//! [`RecordingsFolder`] is the folder the composition root names (the
-//! user's Videos folder, `Open Record` inside it) and the clock the files
-//! are named after. Neither logs a path: the folder holds the account
-//! name.
+//! [`recordings_folder`] builds the one recordings folder the recorder,
+//! the Recording page of Settings and the startup recovery scanner share
+//! (the rule is the application's `RecordingsFolderService`). Nothing here
+//! logs a path: the folder holds the account name.
 
 #[cfg(all(test, windows))]
 mod live;
@@ -24,24 +24,73 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::preferences::PreferencesStore;
 #[cfg(not(windows))]
 use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
-use openrecord_application::ports::recorder::{
-    LocalTime, Recorder, RecorderError, RecordingFolder, RecordingLauncher,
-};
+use openrecord_application::ports::recorder::{Recorder, RecorderError, RecordingLauncher};
+use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
+use openrecord_application::services::recordings_folder::RecordingsFolderService;
+use openrecord_storage::FsFolderCheck;
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);
 
-// Why there is no folder to record to. The recorder shows each after
-// "Could not start recording: ", so each stays within 31 characters.
+/// Debug builds: the folder recordings go to instead of the one chosen in
+/// Settings and the Videos folder (ADR-0027), for development runs that
+/// must not write there. Release builds ignore it.
+pub const RECORDINGS_DIR_VARIABLE: &str = "OPENRECORD_RECORDINGS_DIR";
 
-/// Why there is nowhere to record to.
-pub const NO_FOLDER: &str = "There is no Videos folder.";
-/// Why the folder could not be made.
-const FOLDER_FAILED: &str = "The folder could not be made.";
-/// Why the folder may not be made.
-const FOLDER_DENIED: &str = "No permission for the folder.";
+/// The recordings folder: in debug builds the folder
+/// [`RECORDINGS_DIR_VARIABLE`] names when it is set and not empty, else
+/// the folder chosen in Settings (kept in `preferences`), else `Open
+/// Record` in the user's Videos folder. Folders are made and checked when
+/// a recording starts or a folder is chosen, never here.
+///
+/// The composition root builds it once and hands the same instance to the
+/// recorder, the Recording page and the startup recovery scanner, which
+/// reads [`RecordingsFolderService::current`]: all three follow the same
+/// rule and the same choice.
+#[must_use]
+pub fn recordings_folder(preferences: Arc<dyn PreferencesStore>) -> Arc<RecordingsFolderService> {
+    let override_dir = cfg!(debug_assertions)
+        .then(|| std::env::var_os(RECORDINGS_DIR_VARIABLE))
+        .flatten()
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from);
+    folder_service(
+        preferences,
+        openrecord_storage::paths::recordings_dir(),
+        override_dir,
+    )
+}
+
+/// [`recordings_folder`] with the default and the override passed in.
+fn folder_service(
+    preferences: Arc<dyn PreferencesStore>,
+    default: Option<PathBuf>,
+    override_dir: Option<PathBuf>,
+) -> Arc<RecordingsFolderService> {
+    let mut service = RecordingsFolderService::new(
+        preferences,
+        Arc::new(FsFolderCheck),
+        default,
+        openrecord_platform::clock::local_time,
+    );
+    if let Some(dir) = override_dir {
+        tracing::warn!("{RECORDINGS_DIR_VARIABLE} is set: recordings go to the folder it names");
+        service = service.with_override(dir);
+    }
+    match service.state() {
+        Ok(state) if state.folder.is_none() => {
+            tracing::warn!(
+                "no folder chosen and no Videos folder: the Record control cannot record"
+            );
+        }
+        Ok(state) => tracing::info!(folder = state.source.log_name(), "recordings folder"),
+        Err(error) => tracing::warn!(%error, "the recordings folder setting could not be read"),
+    }
+    Arc::new(service)
+}
 
 /// The launcher of this system.
 #[cfg(windows)]
@@ -105,52 +154,14 @@ pub fn stop_on_exit(recorder: &dyn Recorder, wait: Duration) -> bool {
     }
 }
 
-/// Where recordings go, and the local time they are named after.
-#[derive(Debug, Clone)]
-pub struct RecordingsFolder {
-    directory: Option<PathBuf>,
-}
-
-impl RecordingsFolder {
-    /// Recordings go to `directory`, created when a recording starts;
-    /// `None` when the system names no folder for them.
-    #[must_use]
-    pub fn new(directory: Option<PathBuf>) -> Self {
-        Self { directory }
-    }
-
-    /// The folder, without creating it: what the recovery scan reads.
-    #[must_use]
-    pub fn path(&self) -> Option<&std::path::Path> {
-        self.directory.as_deref()
-    }
-}
-
-impl RecordingFolder for RecordingsFolder {
-    fn directory(&self) -> Result<PathBuf, String> {
-        let directory = self.directory.clone().ok_or_else(|| NO_FOLDER.to_owned())?;
-        std::fs::create_dir_all(&directory).map_err(|error| {
-            tracing::warn!(kind = ?error.kind(), "the recordings folder could not be created");
-            if error.kind() == std::io::ErrorKind::PermissionDenied {
-                FOLDER_DENIED.to_owned()
-            } else {
-                FOLDER_FAILED.to_owned()
-            }
-        })?;
-        Ok(directory)
-    }
-
-    fn local_time(&self) -> LocalTime {
-        openrecord_platform::clock::local_time()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Mutex;
 
-    use openrecord_application::ports::recorder::{RecordedFile, RecorderStatus};
+    use openrecord_application::in_memory::InMemoryPreferencesStore;
+    use openrecord_application::ports::recorder::{RecordedFile, RecorderStatus, RecordingFolder};
+    use openrecord_application::ports::recordings_folder::{FolderProblem, FolderSource};
 
     use super::*;
 
@@ -251,24 +262,60 @@ mod tests {
         }
     }
 
+    fn preferences() -> Arc<InMemoryPreferencesStore> {
+        Arc::new(InMemoryPreferencesStore::default())
+    }
+
     #[test]
-    fn the_folder_is_created_when_asked_for() {
+    fn the_default_folder_is_made_when_a_recording_starts() {
         let scratch = Scratch::new("recordings-folder");
         let nested = scratch.0.join("Videos").join("Open Record");
-        let folder = RecordingsFolder::new(Some(nested.clone()));
-        assert_eq!(folder.path(), Some(nested.as_path()));
+        let folder = folder_service(preferences(), Some(nested.clone()), None);
+        assert_eq!(folder.current(), Some(nested.clone()));
         assert!(!nested.exists(), "naming the folder does not create it");
         assert_eq!(folder.directory(), Ok(nested.clone()));
         assert!(nested.is_dir());
-        // Asking again finds it.
-        assert_eq!(folder.directory(), Ok(nested));
+        // Asking again finds it, and the write check left nothing.
+        assert_eq!(folder.directory(), Ok(nested.clone()));
+        assert_eq!(std::fs::read_dir(&nested).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_folder_chosen_in_settings_wins_over_the_default() {
+        let scratch = Scratch::new("recordings-chosen");
+        let default = scratch.0.join("Videos").join("Open Record");
+        let chosen = scratch.0.join("Chosen");
+        let preferences = preferences();
+        let folder = folder_service(preferences.clone(), Some(default.clone()), None);
+        let state = folder.choose(&chosen).unwrap();
+        assert_eq!(state.source, FolderSource::Chosen);
+        assert_eq!(
+            preferences.recordings_folder().unwrap(),
+            Some(chosen.clone())
+        );
+        assert_eq!(folder.directory(), Ok(chosen.clone()));
+        assert_eq!(folder.current(), Some(chosen));
+        assert!(!default.exists(), "the default was made");
+    }
+
+    #[test]
+    fn the_debug_override_wins_over_a_chosen_folder() {
+        let scratch = Scratch::new("recordings-override");
+        let debug = scratch.0.join("Debug");
+        let preferences = preferences();
+        preferences
+            .save_recordings_folder(Some(&scratch.0.join("Chosen")))
+            .unwrap();
+        let folder = folder_service(preferences, None, Some(debug.clone()));
+        assert_eq!(folder.state().unwrap().source, FolderSource::Override);
+        assert_eq!(folder.directory(), Ok(debug));
     }
 
     #[test]
     fn no_videos_folder_means_no_recording() {
         assert_eq!(
-            RecordingsFolder::new(None).directory(),
-            Err(NO_FOLDER.to_owned())
+            folder_service(preferences(), None, None).directory(),
+            Err(FolderProblem::NoFolder.to_string())
         );
     }
 
@@ -278,10 +325,10 @@ mod tests {
         std::fs::create_dir_all(&scratch.0).unwrap();
         let blocker = scratch.0.join("Open Record");
         std::fs::write(&blocker, b"not a folder").unwrap();
-        let error = RecordingsFolder::new(Some(blocker))
+        let error = folder_service(preferences(), Some(blocker), None)
             .directory()
             .unwrap_err();
-        assert!(error == FOLDER_FAILED || error == FOLDER_DENIED, "{error}");
+        assert_eq!(error, FolderProblem::NotAFolder.to_string());
         assert!(!error.contains("openrecord-"), "{error}");
     }
 

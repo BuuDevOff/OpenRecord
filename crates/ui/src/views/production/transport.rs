@@ -1,7 +1,8 @@
 //! Transport bar along the bottom of the Production tab (TASK.md 11.6):
 //! the output controls with their icons, the recording timer, a status
-//! line explaining the controls, the compact resource readout, the chat
-//! toggle and the layout buttons (ADR-0041).
+//! line explaining the controls (with "Show in folder" after a
+//! recording), the compact resource readout, the chat toggle and the
+//! layout buttons (ADR-0041).
 //!
 //! Every control is a Tab stop with the shared focus ring. A press keeps
 //! the focus where it is, as the layout buttons do. The disabled outputs
@@ -20,8 +21,8 @@ use gpui::{
 
 use super::actions::{CHAT, PERFORMANCE, RECORD};
 use super::controls::{
-    self, Availability, Hint, RecordControl, StatusLine, VirtualCameraControl, PIPELINE_WIRED,
-    REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
+    self, Availability, Hint, RecordControl, RecordFollowUp, StatusLine, VirtualCameraControl,
+    PIPELINE_WIRED, REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
 use super::surfaces::Drawer;
 use super::workspace::LayoutBar;
@@ -65,6 +66,7 @@ pub(super) struct TransportFocus {
     pub(super) camera: FocusHandle,
     pub(super) replay: FocusHandle,
     pub(super) screenshot: FocusHandle,
+    pub(super) follow_up: FocusHandle,
     pub(super) readout: FocusHandle,
     pub(super) chat: FocusHandle,
 }
@@ -79,6 +81,7 @@ impl TransportFocus {
             camera: stop(),
             replay: stop(),
             screenshot: stop(),
+            follow_up: stop(),
             readout: stop(),
             chat: stop(),
         }
@@ -97,14 +100,19 @@ pub(super) fn render(
     let record = &view.record.shown;
     let camera =
         VirtualCameraControl::from_status(view.camera.status.as_ref(), view.camera.pending);
-    let status: SharedString = StatusLine {
+    let line = StatusLine {
         hovered: view.hint,
         camera_error: view.camera.error.as_ref(),
         go_live: &go_live,
         record,
+        record_note: view.record.note(),
+        follow_up: view.record.follow_up(),
         camera: &camera,
-    }
-    .text();
+    };
+    let status: SharedString = line.text();
+    let follow_up = line
+        .shown_follow_up()
+        .map(|follow_up| follow_up_button(follow_up, &view.transport.follow_up, palette, window, cx));
     let focus = &view.transport;
 
     let go_live_button = output_button(&GO_LIVE, &go_live, &focus.go_live, palette, window, cx);
@@ -151,6 +159,7 @@ pub(super) fn render(
                 .child(status)
                 .debug_selector(|| "transport-status".to_owned()),
         )
+        .children(follow_up)
         .child(readout_button(view, palette, compact, window, cx))
         .child(chat_button(view, palette, window, cx))
         .child(hairline(palette))
@@ -380,6 +389,35 @@ fn timer(elapsed: &SharedString, palette: &Palette) -> Stateful<Div> {
     #[cfg(test)]
     let chip = chip.debug_selector(|| "record-timer".to_owned());
     chip
+}
+
+/// What the status area offers after the recorder's sentence: "Show in
+/// folder" after a recording, or "Settings" after a start that failed on
+/// the recordings folder. A quiet button, so it reads as part of the
+/// status rather than as an output control.
+///
+/// Drawing it copies nothing: a press reads the follow-up the view keeps.
+fn follow_up_button(
+    follow_up: &RecordFollowUp,
+    focus: &FocusHandle,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let id = match follow_up {
+        RecordFollowUp::ShowInFolder(_) => "show-in-folder",
+        RecordFollowUp::OpenSettings => "recording-settings",
+    };
+    let element = ghost_button(id, false, false, palette)
+        .role(Role::Button)
+        .aria_label(follow_up.label())
+        .aria_description(follow_up.description())
+        .child(follow_up.label());
+    reachable(element, focus, radius::SM, palette, window).on_click(cx.listener(|view, _, _, cx| {
+            if let Some(follow_up) = view.record.follow_up().cloned() {
+                ProductionView::run_follow_up(follow_up, cx);
+            }
+        }))
 }
 
 fn camera_button(

@@ -15,9 +15,10 @@
 //! - Draw the active scene for the preview stage, with display capture on
 //!   Windows, still images and the CPU preview renderer (ADR-0028).
 //! - Wire the Record control (ADR-0027): on Windows the primary display,
-//!   NVENC H.264 or the software AV1 encoder, into the user's Videos
-//!   folder; elsewhere the control says recording is not available yet.
-//!   A recording still running when the window closes is stopped.
+//!   NVENC H.264 or the software AV1 encoder, into the folder chosen in
+//!   Settings or the user's Videos folder; elsewhere the control says
+//!   recording is not available yet. A recording still running when the
+//!   window closes is stopped.
 //! - Check the recordings folder for interrupted recordings at startup,
 //!   on a thread of its own, and wire the recovery report that repairs
 //!   them to copies (ADR-0025). The file being recorded is never touched.
@@ -40,7 +41,7 @@
 mod recording;
 mod recovery;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -72,11 +73,6 @@ use openrecord_updates::{DownloadingInstaller, GithubReleases};
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
-use crate::recording::RecordingsFolder;
-
-/// Debug builds: the folder recordings go to instead of the Videos folder
-/// (ADR-0027), for development runs that must not write there.
-const RECORDINGS_DIR_VARIABLE: &str = "OPENRECORD_RECORDINGS_DIR";
 /// How long closing the window waits for a start or stop in flight.
 const EXIT_WAIT: Duration = Duration::from_secs(60);
 
@@ -98,18 +94,20 @@ fn main() {
     let services = with_persistent_workspace(services);
     let services = with_persistent_scenes(services);
     let mut services = with_program_preview(services);
+    // The one recordings folder: the Record control writes to it, the
+    // Recording page of Settings shows and changes it, and the startup
+    // recovery scan reads the folder its `current()` names at startup.
+    let recordings = recording::recordings_folder(Arc::clone(&services.preferences));
     // Nothing is probed until the Production tab first asks for the
     // status, on a background thread.
-    // The one place the recordings folder is named: the Record control
-    // writes there and the recovery scan reads it.
-    let folder = recordings_folder();
     let outputs = Arc::new(recovery::OutputsInUse::default());
     let recorder = Arc::new(RecorderService::new(
         recovery::track(recording::launcher(), &outputs),
-        Arc::new(folder.clone()),
+        Arc::clone(&recordings) as _,
     ));
     services.recorder = Arc::clone(&recorder) as _;
-    services.recovery = recovery::start(folder.path(), outputs);
+    services.recovery = recovery::start(recordings.current().as_deref(), outputs);
+    services.recordings_folder = recordings as _;
     services.resources = Arc::new(SystemResourceMonitor::new());
     services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
@@ -167,23 +165,6 @@ fn update_services() -> UpdateServices {
         installer,
         version: version.to_owned(),
     }
-}
-
-/// Recordings go to `Open Record` in the user's Videos folder. Debug
-/// builds take [`RECORDINGS_DIR_VARIABLE`] instead when it is set and not
-/// empty. The folder is created when a recording starts.
-fn recordings_folder() -> RecordingsFolder {
-    if cfg!(debug_assertions) {
-        if let Some(dir) = std::env::var_os(RECORDINGS_DIR_VARIABLE).filter(|dir| !dir.is_empty()) {
-            warn!("{RECORDINGS_DIR_VARIABLE} is set: recordings go to the folder it names");
-            return RecordingsFolder::new(Some(PathBuf::from(dir)));
-        }
-    }
-    let directory = openrecord_storage::paths::recordings_dir();
-    if directory.is_none() {
-        warn!("no Videos folder: the Record control cannot record");
-    }
-    RecordingsFolder::new(directory)
 }
 
 fn init_tracing() {

@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 use openrecord_application::ports::recorder::{
     LaunchError, LaunchedRecording, RecordedFile, RecordingLauncher,
 };
+use openrecord_application::ports::recordings_folder::FolderProblem;
 use openrecord_application::ports::recovery::RecoveryPort;
 use openrecord_application::ports::startup_recovery::{
     ActiveOutputs, OutputsInProgress, StartupRecovery,
@@ -31,14 +32,14 @@ use openrecord_application::services::startup_recovery::StartupRecoveryService;
 use openrecord_recovery::FileRecovery;
 use tracing::{info, warn};
 
-use crate::recording::NO_FOLDER;
 
 /// The name of the startup scan's thread.
 const SCAN_THREAD: &str = "recovery-scan";
 
-/// The recovery report for the recordings in `folder` (`None` when the
-/// system names no Videos folder), leaving the files `outputs` lists alone,
-/// with its first scan started in the background.
+/// The recovery report for the recordings in `folder` (`None` when no
+/// folder was chosen and the system names no Videos folder), leaving the
+/// files `outputs` lists alone, with its first scan started in the
+/// background.
 pub fn start(folder: Option<&Path>, outputs: Arc<OutputsInUse>) -> Arc<dyn StartupRecovery> {
     let recovery = wire(
         Arc::new(FileRecovery::default()),
@@ -57,9 +58,9 @@ fn wire(
     folder: Option<PathBuf>,
     outputs: Arc<OutputsInUse>,
 ) -> Arc<dyn StartupRecovery> {
-    let folder = folder.ok_or_else(|| NO_FOLDER.to_owned());
+    let folder = folder.ok_or_else(|| FolderProblem::NoFolder.to_string());
     if folder.is_err() {
-        info!("no Videos folder: nothing to recover");
+        info!("no recordings folder: nothing to recover");
     }
     Arc::new(StartupRecoveryService::new(port, folder, outputs))
 }
@@ -437,7 +438,7 @@ mod tests {
         assert_eq!(
             recovery.status(),
             RecoveryStatus::Unavailable {
-                reason: NO_FOLDER.into()
+                reason: FolderProblem::NoFolder.to_string()
             }
         );
         assert_eq!(port.scans(), Vec::new());

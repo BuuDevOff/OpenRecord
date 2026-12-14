@@ -77,6 +77,11 @@ pub enum RecorderError {
     /// Stop was asked while nothing was recording.
     #[error("nothing is being recorded")]
     NotRecording,
+    /// The recordings folder cannot take the recording, for the reason
+    /// given in one sentence; nothing was written. Another folder can be
+    /// chosen in Settings.
+    #[error("{0}")]
+    Folder(String),
     /// The recording could not be started, or ended with an error.
     #[error("{0}")]
     Failed(String),
@@ -162,7 +167,8 @@ pub struct LocalTime {
 
 /// Where recordings are written.
 pub trait RecordingFolder: Send + Sync {
-    /// The directory for new recordings, created if it is missing.
+    /// The directory for new recordings, created if it is missing and
+    /// checked for writing. Asked at every start.
     ///
     /// # Errors
     ///

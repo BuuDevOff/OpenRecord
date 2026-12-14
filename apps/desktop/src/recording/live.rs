@@ -19,13 +19,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::recorder::{Recorder, RecorderStatus};
 use openrecord_application::services::recorder::RecorderService;
 use openrecord_muxing::scan_fragmented_mp4;
 use openrecord_recovery::{journal_path_for, read_journal};
 
+use super::folder_service;
 use super::windows::{EncoderChoice, WindowsLauncher};
-use super::RecordingsFolder;
 
 const RECORD_FOR: Duration = Duration::from_secs(5);
 
@@ -52,7 +53,11 @@ fn record(choice: EncoderChoice, name: &str) {
     let folder = scratch.0.join("Open Record");
     let recorder = RecorderService::new(
         Arc::new(WindowsLauncher::new(choice)),
-        Arc::new(RecordingsFolder::new(Some(folder.clone()))),
+        folder_service(
+            Arc::new(InMemoryPreferencesStore::default()),
+            Some(folder.clone()),
+            None,
+        ),
     );
 
     let probing = Instant::now();
