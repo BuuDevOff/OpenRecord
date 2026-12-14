@@ -4,7 +4,9 @@
 //! [`RecoveryService`], keeps the recordings that need attention, repairs
 //! the one the user picks and keeps the passing validation of its copy,
 //! and removes an original only when the user confirmed it after that
-//! repair. It never removes anything on its own.
+//! repair. A whole recording the user keeps as it is is checked in place,
+//! then only its journal is removed. It never removes anything on its
+//! own.
 //!
 //! The outputs being recorded ([`ActiveOutputs`]) are passed to every scan
 //! as in progress, read just before it. If one starts or ends while the
@@ -256,11 +258,12 @@ impl StartupRecovery for StartupRecoveryService {
             if !entry.report.scan.status.is_repairable() {
                 return Err(RecoveryActionError::NotRepairable);
             }
-            if !matches!(
-                entry.step,
-                RecoveryStep::Found | RecoveryStep::RepairFailed { .. }
-            ) {
-                return Err(RecoveryActionError::AlreadyRepaired);
+            match entry.step {
+                RecoveryStep::Found
+                | RecoveryStep::RepairFailed { .. }
+                | RecoveryStep::KeepFailed { .. } => {}
+                RecoveryStep::Kept => return Err(RecoveryActionError::AlreadyKept),
+                _ => return Err(RecoveryActionError::AlreadyRepaired),
             }
             if self.in_progress(&entry.report.scan.media) {
                 return Err(RecoveryActionError::InProgress);
@@ -346,6 +349,84 @@ impl StartupRecovery for StartupRecoveryService {
             }
         }
         Ok(())
+    }
+
+    fn keep_as_is(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        let session = {
+            let mut state = self.lock();
+            if state.busy {
+                return Err(RecoveryActionError::Busy);
+            }
+            let entry = state.entry_mut(key)?;
+            if entry.report.scan.status != SessionStatus::Whole {
+                return Err(RecoveryActionError::NotWhole);
+            }
+            match entry.step {
+                RecoveryStep::Found
+                | RecoveryStep::RepairFailed { .. }
+                | RecoveryStep::KeepFailed { .. } => {}
+                RecoveryStep::Kept => return Err(RecoveryActionError::AlreadyKept),
+                _ => return Err(RecoveryActionError::AlreadyRepaired),
+            }
+            if self.in_progress(&entry.report.scan.media) {
+                return Err(RecoveryActionError::InProgress);
+            }
+            entry.step = RecoveryStep::Keeping;
+            let session = entry.report.scan.clone();
+            state.busy = true;
+            session
+        };
+        let step = self.keep(&session);
+        let mut state = self.lock();
+        state.busy = false;
+        if let Ok(entry) = state.entry_mut(key) {
+            entry.step = step;
+        }
+        Ok(())
+    }
+}
+
+impl StartupRecoveryService {
+    /// Check the whole recording of `session` in place, then remove its
+    /// journal only. The step it ends on.
+    fn keep(&self, session: &SessionScan) -> RecoveryStep {
+        let failed = |reason: String| RecoveryStep::KeepFailed { reason };
+        let (_canceller, cancel) = cancellation_pair();
+        let validation = match self.recovery.keep_as_is(session, &cancel) {
+            Ok(validation) if validation.passed && validation.in_place => validation,
+            Ok(validation) => {
+                warn!(
+                    mismatches = validation.mismatches.len(),
+                    "a whole recording failed its check in place"
+                );
+                return failed("it does not read as complete any more".to_owned());
+            }
+            Err(error) => {
+                warn!(
+                    error = error_kind(&error),
+                    io = ?io_kind(&error),
+                    "a whole recording could not be checked in place"
+                );
+                return failed(error.to_string());
+            }
+        };
+        match self.recovery.discard(session, &validation) {
+            Ok(discarded) => {
+                info!(
+                    removed = discarded.removed.len(),
+                    "a whole recording was kept as it is; its journal was removed"
+                );
+                RecoveryStep::Kept
+            }
+            Err(error) => {
+                warn!(
+                    error = error_kind(&error),
+                    io = ?io_kind(&error),
+                    "the journal of a whole recording was not removed"
+                );
+                failed(error.to_string())
+            }
+        }
     }
 }
 

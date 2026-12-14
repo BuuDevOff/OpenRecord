@@ -248,7 +248,7 @@ impl RecoveryPort for Port {
         Ok(Validation {
             media: session.media.clone(),
             output: output.to_path_buf(),
-            in_place: false,
+            in_place: output == session.media,
             passed: self.check != Check::Fail,
             expected: found.clone(),
             found,
@@ -270,8 +270,13 @@ impl RecoveryPort for Port {
         if let Some(error) = self.discard_errors.lock().unwrap().pop_front() {
             return Err(error);
         }
+        // In place, only the journal goes.
+        let mut removed = vec![session.journal.clone().unwrap()];
+        if !validation.in_place {
+            removed.push(session.media.clone());
+        }
         Ok(Discarded {
-            removed: vec![session.journal.clone().unwrap(), session.media.clone()],
+            removed,
             kept: vec![validation.output.clone()],
         })
     }
@@ -804,4 +809,110 @@ fn a_recording_that_cannot_be_repaired_is_listed_without_a_repair() {
         Err(RecoveryActionError::NotRepairable)
     );
     assert_eq!(port.calls(), ["scan []"]);
+}
+
+#[test]
+fn a_whole_recording_is_kept_as_it_is_after_a_check_in_place() {
+    let (service, port) = service(Port::answering(folder()));
+    service.scan().unwrap();
+    let whole = item(&service, "whole.mp4").key;
+    service.keep_as_is(whole).unwrap();
+    assert_eq!(item(&service, "whole.mp4").step, RecoveryStep::Kept);
+    assert_eq!(
+        port.calls(),
+        ["scan []", "validate whole.mp4", "discard whole.mp4"]
+    );
+    assert!(!listed(&service).busy());
+    // Once only, and no copy afterwards.
+    assert_eq!(
+        service.keep_as_is(whole),
+        Err(RecoveryActionError::AlreadyKept)
+    );
+    assert_eq!(service.repair(whole), Err(RecoveryActionError::AlreadyKept));
+    assert_eq!(port.calls().len(), 3);
+}
+
+#[test]
+fn only_a_whole_recording_without_a_copy_is_kept_as_it_is() {
+    let (service, port) = service(Port::answering(folder()));
+    service.scan().unwrap();
+    for name in ["cut.mp4", "empty.mp4"] {
+        assert_eq!(
+            service.keep_as_is(item(&service, name).key),
+            Err(RecoveryActionError::NotWhole),
+            "{name}"
+        );
+    }
+    let whole = item(&service, "whole.mp4").key;
+    service.repair(whole).unwrap();
+    assert_eq!(
+        service.keep_as_is(whole),
+        Err(RecoveryActionError::AlreadyRepaired)
+    );
+    assert!(!port.calls().iter().any(|call| call.starts_with("discard")));
+}
+
+#[test]
+fn a_whole_recording_that_fails_its_check_keeps_its_journal() {
+    let (service, port) = service(Port {
+        check: Check::Fail,
+        ..Port::answering(folder())
+    });
+    service.scan().unwrap();
+    let whole = item(&service, "whole.mp4").key;
+    service.keep_as_is(whole).unwrap();
+    assert_eq!(
+        item(&service, "whole.mp4").step,
+        RecoveryStep::KeepFailed {
+            reason: "it does not read as complete any more".into()
+        }
+    );
+    assert!(!port.calls().iter().any(|call| call.starts_with("discard")));
+    // It can be tried again, or repaired to a copy instead.
+    service.keep_as_is(whole).unwrap();
+    assert_eq!(
+        port.calls()
+            .iter()
+            .filter(|call| *call == "validate whole.mp4")
+            .count(),
+        2
+    );
+    service.repair(whole).unwrap();
+    assert!(!matches!(
+        item(&service, "whole.mp4").step,
+        RecoveryStep::KeepFailed { .. }
+    ));
+}
+
+#[test]
+fn a_journal_that_cannot_be_removed_leaves_the_recording_listed() {
+    let (service, _) = service(Port {
+        discard_errors: Mutex::new(VecDeque::from([RecoveryError::RecentlyModified {
+            name: "whole.mp4".into(),
+        }])),
+        ..Port::answering(folder())
+    });
+    service.scan().unwrap();
+    let whole = item(&service, "whole.mp4").key;
+    service.keep_as_is(whole).unwrap();
+    let RecoveryStep::KeepFailed { reason } = item(&service, "whole.mp4").step else {
+        panic!("not refused");
+    };
+    assert!(reason.contains("may still be recording"), "{reason}");
+    service.keep_as_is(whole).unwrap();
+    assert_eq!(item(&service, "whole.mp4").step, RecoveryStep::Kept);
+}
+
+#[test]
+fn a_whole_recording_being_written_is_not_kept() {
+    let outputs = Arc::new(Outputs::default());
+    let (service, port) = service_over(Port::answering(folder()), Arc::clone(&outputs));
+    service.scan().unwrap();
+    outputs.start(path("whole.mp4"));
+    assert_eq!(
+        service.keep_as_is(item(&service, "whole.mp4").key),
+        Err(RecoveryActionError::InProgress)
+    );
+    assert_eq!(port.calls(), ["scan []"]);
+    assert_eq!(item(&service, "whole.mp4").step, RecoveryStep::Found);
 }

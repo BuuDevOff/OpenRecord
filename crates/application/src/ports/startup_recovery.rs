@@ -1,9 +1,9 @@
 //! What the desktop app's recovery report drives (ADR-0025, `TASK.md`
 //! 8.6d).
 //!
-//! The UI sees [`StartupRecovery`]: a status it can show and three
-//! blocking calls (scan, repair, remove the original) that it runs on the
-//! background executor. Behind it,
+//! The UI sees [`StartupRecovery`]: a status it can show and four
+//! blocking calls (scan, repair, remove the original, keep a whole
+//! recording as it is) that it runs on the background executor. Behind it,
 //! [`crate::services::startup_recovery::StartupRecoveryService`] keeps the
 //! last scan and each repair's validation, and applies the rules of
 //! ADR-0025. The composition root supplies the recordings folder, the
@@ -87,7 +87,7 @@ impl RecoveryList {
         self.recordings.iter().any(|item| {
             matches!(
                 item.step,
-                RecoveryStep::Repairing | RecoveryStep::Removing(_)
+                RecoveryStep::Repairing | RecoveryStep::Removing(_) | RecoveryStep::Keeping
             )
         })
     }
@@ -140,6 +140,17 @@ pub enum RecoveryStep {
         /// The copy's file name.
         copy: String,
     },
+    /// A whole recording is being checked in place, then its journal
+    /// removed.
+    Keeping,
+    /// Not kept as it is: it is still listed, untouched.
+    KeepFailed {
+        /// Why, as a clause for the user.
+        reason: String,
+    },
+    /// Checked whole and kept as it is: only its journal was removed, so
+    /// it is a finished recording now.
+    Kept,
 }
 
 /// A repaired copy that passed its check.
@@ -216,12 +227,18 @@ pub enum RecoveryActionError {
     /// The recording is being written right now.
     #[error("it is being recorded")]
     InProgress,
+    /// Only a recording that is whole can be kept as it is.
+    #[error("only a complete recording can be kept as it is")]
+    NotWhole,
+    /// The recording was already kept as it is.
+    #[error("this recording was already kept as it is")]
+    AlreadyKept,
 }
 
 /// The recovery report's port.
 ///
-/// `scan`, `repair` and `remove_original` block on file I/O, so callers on
-/// a UI thread run them on a background executor; `status` never touches
+/// `scan`, `repair`, `remove_original` and `keep_as_is` block on file
+/// I/O, so callers on a UI thread run them on a background executor; `status` never touches
 /// the disk. One step runs at a time. A failed repair or removal is part of
 /// the status read after it; an `Err` means the step was refused and
 /// nothing was done.
@@ -241,4 +258,9 @@ pub trait StartupRecovery: Send + Sync {
     /// the user confirmed. Refused unless the recording has a checked copy
     /// made by this session that `removal` describes.
     fn remove_original(&self, removal: &ConfirmedRemoval) -> Result<(), RecoveryActionError>;
+    /// Keep the whole recording `key` as it is: check it in place, then
+    /// remove its journal only, so the next scan finds a finished
+    /// recording. Never touches the recording itself. Refused unless the
+    /// recording is whole and has no copy made by this session.
+    fn keep_as_is(&self, key: RecordingKey) -> Result<(), RecoveryActionError>;
 }
