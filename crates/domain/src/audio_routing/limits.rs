@@ -28,6 +28,14 @@ pub const MAX_GROUPS: usize = 64;
 /// Most presets kept next to the document.
 pub const MAX_PRESETS: usize = 64;
 
+/// Most effects in one node's chain. Equal to the engine's slots per
+/// chain (ADR-0071).
+pub const MAX_CHAIN_EFFECTS: usize = 16;
+
+/// Most nodes that may carry an effect chain. Equal to the engine's
+/// chain slots (ADR-0071).
+pub const MAX_EFFECT_CHAINS: usize = 32;
+
 /// Longest name, in characters.
 pub const MAX_NAME_CHARS: usize = 64;
 

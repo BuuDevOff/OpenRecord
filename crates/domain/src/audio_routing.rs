@@ -17,6 +17,7 @@
 //! - [`validate()`](validate::validate): the checks that make a document
 //!   safe to run (unique ids, existing references, an acyclic graph,
 //!   channel bounds, limits);
+//! - [`effects`]: the effect chains of nodes (ADR-0071);
 //! - [`commands`]: edits that return their inverse, for undo and redo;
 //! - [`matrix`]: the inputs × tracks view of Simple mode;
 //! - [`preset`]: named snapshots;
@@ -35,6 +36,7 @@
 
 pub mod commands;
 pub mod defaults;
+pub mod effects;
 pub mod ids;
 pub mod limits;
 pub mod matrix;
@@ -45,6 +47,11 @@ pub mod validate;
 
 pub use commands::{CommandError, RoutingCommand};
 pub use defaults::default_document;
+pub use effects::{
+    CompressorSettings, DelaySettings, DenoiseSettings, Detector, Effect, EffectChain, EffectError,
+    EffectKind, EffectSlot, EqBand, EqSettings, FilterKind, GateMode, GateSettings,
+    LimiterSettings, OutOfRange, ReverbSettings, EQ_BANDS,
+};
 pub use ids::{BusId, ConnectionId, GroupId, InputId, PresetId, ProcessorId};
 pub use matrix::{MatrixCell, RoutingMatrix};
 pub use model::{

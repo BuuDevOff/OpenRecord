@@ -16,6 +16,7 @@
 use openrecord_media_core::ChannelLayout;
 use thiserror::Error;
 
+use super::effects::EffectChain;
 use super::ids::{BusId, ConnectionId, InputId, ProcessorId};
 use super::model::{
     Bus, BusKind, Connection, EditorLayout, Input, InputKind, NodeRef, Point, Processor,
@@ -125,6 +126,14 @@ pub enum RoutingCommand {
         destination: DestinationId,
         /// Its mix.
         mix: Option<DestinationMix>,
+    },
+    /// Replace the effect chain of a node; an empty chain removes it
+    /// (ADR-0071). The inverse carries the previous chain.
+    SetEffectChain {
+        /// The node.
+        node: NodeRef,
+        /// Its chain.
+        chain: EffectChain,
     },
     /// Place a node in the editor.
     MoveNode {
@@ -322,6 +331,20 @@ impl RoutingCommand {
                 }
                 Ok(Self::SetRoutes(Box::new(old)))
             }
+            Self::SetEffectChain { node, chain } => {
+                if !document.contains(*node) {
+                    return Err(CommandError::UnknownNode(*node));
+                }
+                let old = if chain.is_empty() {
+                    document.effects.remove(node)
+                } else {
+                    document.effects.insert(*node, chain.clone())
+                };
+                Ok(Self::SetEffectChain {
+                    node: *node,
+                    chain: old.unwrap_or_default(),
+                })
+            }
             Self::MoveNode { node, position } => {
                 let positions = &mut document.editor.positions;
                 if let Some(entry) = positions.iter_mut().find(|(n, _)| n == node) {
@@ -427,6 +450,7 @@ fn remove_node(document: &mut RoutingDocument, node: NodeRef) {
             true
         }
     });
+    document.effects.remove(&node);
     let editor = &mut document.editor;
     editor.positions.retain(|(n, _)| *n != node);
     for group in &mut editor.groups {
@@ -524,6 +548,7 @@ impl RoutingDocument {
 mod tests {
     use super::*;
     use crate::audio_routing::defaults::default_document;
+    use crate::audio_routing::effects::{Effect, EffectKind};
     use crate::audio_routing::model::{ChannelMap, ChannelRoute, Language, NodeGroup, Rgb};
     use crate::audio_routing::routes::CustomMixEntry;
     use crate::audio_routing::validate::validate;
@@ -605,6 +630,10 @@ mod tests {
                     tap: TapPoint::PostFader,
                 }])),
             },
+            RoutingCommand::SetEffectChain {
+                node: master,
+                chain: EffectChain::of(&[Effect::default_of(EffectKind::Limiter)]),
+            },
             RoutingCommand::MoveNode {
                 node: desktop,
                 position: Point { x: 5.0, y: 6.0 },
@@ -631,6 +660,62 @@ mod tests {
         for command in &commands {
             round_trip(&mut document, command);
         }
+    }
+
+    #[test]
+    fn effect_chains_follow_their_node() {
+        let mut document = default_document();
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let desktop = NodeRef::Input(document.inputs[0].id);
+        let compressor = EffectChain::of(&[Effect::default_of(EffectKind::Compressor)]);
+        let gate = EffectChain::of(&[Effect::default_of(EffectKind::Gate)]);
+        for (node, chain) in [(master, &compressor), (desktop, &gate)] {
+            RoutingCommand::SetEffectChain {
+                node,
+                chain: chain.clone(),
+            }
+            .apply(&mut document)
+            .unwrap();
+        }
+        validate(&document).unwrap();
+
+        // Replacing a chain and emptying one are undone exactly.
+        round_trip(
+            &mut document,
+            &RoutingCommand::SetEffectChain {
+                node: master,
+                chain: gate.clone(),
+            },
+        );
+        let emptied = RoutingCommand::SetEffectChain {
+            node: master,
+            chain: EffectChain::default(),
+        };
+        round_trip(&mut document, &emptied);
+        let mut empty = document.clone();
+        emptied.apply(&mut empty).unwrap();
+        assert_eq!(empty.effect_chain(master), None, "no empty chain is kept");
+
+        // Removing the node removes its chain; undo brings it back.
+        let undo = RoutingCommand::Remove { node: master }
+            .apply(&mut document)
+            .unwrap();
+        assert_eq!(document.effect_chain(master), None);
+        assert_eq!(document.effect_chain(desktop), Some(&gate));
+        undo.apply(&mut document).unwrap();
+        assert_eq!(document.effect_chain(master), Some(&compressor));
+
+        let missing = NodeRef::Track(AudioTrackId::from_raw(999));
+        let before = document.clone();
+        assert_eq!(
+            RoutingCommand::SetEffectChain {
+                node: missing,
+                chain: gate,
+            }
+            .apply(&mut document),
+            Err(CommandError::UnknownNode(missing))
+        );
+        assert_eq!(document, before);
     }
 
     #[test]

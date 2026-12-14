@@ -1,9 +1,11 @@
 //! Nodes, connections and the editor layout of a routing document.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use openrecord_media_core::ChannelLayout;
 
+use super::effects::EffectChain;
 use super::ids::{BusId, ConnectionId, GroupId, InputId, ProcessorId};
 use super::routes::Routes;
 use crate::ids::{AudioTrackId, SourceId};
@@ -430,6 +432,9 @@ pub struct RoutingDocument {
     pub routes: Routes,
     /// Editor layout.
     pub editor: EditorLayout,
+    /// Effect chains, by node (ADR-0071). A node without an entry has no
+    /// effect; the edit commands never leave an empty chain here.
+    pub effects: BTreeMap<NodeRef, EffectChain>,
     next_id: u64,
 }
 
@@ -447,6 +452,7 @@ impl RoutingDocument {
             connections: Vec::new(),
             routes: Routes::default(),
             editor: EditorLayout::default(),
+            effects: BTreeMap::new(),
             next_id: 1,
         }
     }
@@ -507,6 +513,12 @@ impl RoutingDocument {
     #[must_use]
     pub fn connection(&self, id: ConnectionId) -> Option<&Connection> {
         self.connections.iter().find(|c| c.id == id)
+    }
+
+    /// The effect chain of `node`, if it has one.
+    #[must_use]
+    pub fn effect_chain(&self, node: NodeRef) -> Option<&EffectChain> {
+        self.effects.get(&node)
     }
 
     /// The Master bus, if there is one.

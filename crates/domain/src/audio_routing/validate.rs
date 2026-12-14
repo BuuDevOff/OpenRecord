@@ -16,10 +16,12 @@ use std::fmt::Write as _;
 use openrecord_media_core::ChannelLayout;
 use thiserror::Error;
 
+use super::effects::EffectError;
 use super::ids::{BusId, ConnectionId, InputId};
 use super::limits::{
-    is_valid_gain, is_valid_name, MAX_CONNECTIONS, MAX_DESTINATION_MIXES, MAX_GAIN, MAX_GROUPS,
-    MAX_INPUTS, MAX_METADATA, MAX_METADATA_VALUE_CHARS, MAX_NODES, MAX_TRACKS,
+    is_valid_gain, is_valid_name, MAX_CONNECTIONS, MAX_DESTINATION_MIXES, MAX_EFFECT_CHAINS,
+    MAX_GAIN, MAX_GROUPS, MAX_INPUTS, MAX_METADATA, MAX_METADATA_VALUE_CHARS, MAX_NODES,
+    MAX_TRACKS,
 };
 use super::model::{BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument};
 use super::routes::{DestinationMix, MixRef};
@@ -154,6 +156,24 @@ pub enum RoutingIssue {
     /// The editor layout names a node that does not exist.
     #[error("the editor layout refers to {0}, which does not exist")]
     UnknownEditorNode(NodeRef),
+    /// An effect chain is on a node that does not exist.
+    #[error("an effect chain is on {0}, which does not exist")]
+    UnknownEffectNode(NodeRef),
+    /// An effect chain is too long, or one of its effects has a value
+    /// out of range.
+    #[error("effects of {node}{}: {error}", effect_text(*.index))]
+    InvalidEffect {
+        /// The node.
+        node: NodeRef,
+        /// Position of the effect, when one effect is at fault.
+        index: Option<usize>,
+        /// What is wrong.
+        error: EffectError,
+    },
+}
+
+fn effect_text(index: Option<usize>) -> String {
+    index.map_or_else(String::new, |i| format!(", effect {}", i + 1))
 }
 
 fn cycle_text(path: &[NodeRef]) -> String {
@@ -206,6 +226,7 @@ pub fn validate(document: &RoutingDocument) -> Result<ValidatedRouting, Vec<Rout
     let order = topological_order(document, &mut issues);
     check_routes(document, &mut issues);
     check_editor(document, &document.editor, &mut issues);
+    check_effects(document, &mut issues);
     if issues.is_empty() {
         Ok(ValidatedRouting {
             document: document.clone(),
@@ -588,6 +609,27 @@ fn check_routes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
     }
 }
 
+fn check_effects(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
+    too_many(
+        issues,
+        "effect chains",
+        document.effects.len(),
+        MAX_EFFECT_CHAINS,
+    );
+    for (node, chain) in &document.effects {
+        if !document.contains(*node) {
+            issues.push(RoutingIssue::UnknownEffectNode(*node));
+        }
+        if let Err((index, error)) = chain.check() {
+            issues.push(RoutingIssue::InvalidEffect {
+                node: *node,
+                index,
+                error,
+            });
+        }
+    }
+}
+
 fn check_editor(document: &RoutingDocument, editor: &EditorLayout, issues: &mut Vec<RoutingIssue>) {
     let mut placed = BTreeSet::new();
     for (node, point) in &editor.positions {
@@ -661,6 +703,71 @@ mod tests {
             strip: Strip::default(),
         });
         id
+    }
+
+    #[test]
+    fn effect_chains_are_checked() {
+        use crate::audio_routing::effects::{
+            CompressorSettings, Effect, EffectChain, EffectKind, EffectSlot,
+        };
+        use crate::audio_routing::limits::{MAX_CHAIN_EFFECTS, MAX_EFFECT_CHAINS};
+
+        let mut document = default_document();
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let compressor = Effect::default_of(EffectKind::Compressor);
+        document
+            .effects
+            .insert(master, EffectChain::of(&[compressor]));
+        validate(&document).unwrap();
+
+        let mut bad = document.clone();
+        let settings = CompressorSettings {
+            attack_ms: -1.0,
+            ..CompressorSettings::default()
+        };
+        bad.effects
+            .get_mut(&master)
+            .unwrap()
+            .slots
+            .push(EffectSlot {
+                effect: Effect::Compressor(settings),
+                bypass: false,
+                mix: 1.0,
+            });
+        let missing = NodeRef::Bus(BusId::from_raw(999));
+        bad.effects.insert(missing, EffectChain::of(&[compressor]));
+        let issues = validate(&bad).unwrap_err();
+        assert!(issues.contains(&RoutingIssue::UnknownEffectNode(missing)));
+        let invalid = issues
+            .iter()
+            .find(|i| matches!(i, RoutingIssue::InvalidEffect { .. }))
+            .unwrap();
+        assert_eq!(
+            invalid.to_string(),
+            format!("effects of {master}, effect 2: compressor attack (ms) -1 is outside 0..=500")
+        );
+
+        let mut long = document.clone();
+        long.effects.get_mut(&master).unwrap().slots =
+            vec![EffectSlot::new(compressor); MAX_CHAIN_EFFECTS + 1];
+        assert!(matches!(
+            validate(&long).unwrap_err()[0],
+            RoutingIssue::InvalidEffect { index: None, .. }
+        ));
+
+        let mut many = document.clone();
+        for _ in 0..MAX_EFFECT_CHAINS {
+            let bus = add_bus(&mut many, "Aux", BusKind::Aux);
+            many.effects
+                .insert(NodeRef::Bus(bus), EffectChain::of(&[compressor]));
+        }
+        assert!(validate(&many)
+            .unwrap_err()
+            .contains(&RoutingIssue::TooMany {
+                what: "effect chains",
+                count: MAX_EFFECT_CHAINS + 1,
+                max: MAX_EFFECT_CHAINS,
+            }));
     }
 
     #[test]
