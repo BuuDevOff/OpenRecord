@@ -324,6 +324,35 @@ impl Processor {
         }
     }
 
+    /// Remove the chain in `slot`. One whose node is in the graph fades
+    /// out, and is retired once it has left ([`Self::collect_chains`]);
+    /// any other is retired now.
+    fn clear_chain(&mut self, slot: usize) {
+        let counters = &self.links.counters;
+        let state = self
+            .inserts
+            .get(slot)
+            .and_then(Option::as_ref)
+            .map(|i| (i.linked, i.chain.is_leaving()));
+        match state {
+            Some((true, false)) => {
+                if let Some(Some(insert)) = self.inserts.get_mut(slot) {
+                    if let Some(old) = insert.chain.fade_out() {
+                        self.garbage.retire(Garbage::Chain(old), counters);
+                    }
+                }
+            }
+            Some((false, false)) => {
+                if let Some(old) = self.inserts.get_mut(slot).and_then(Option::take) {
+                    self.garbage.retire(Garbage::Chain(old.chain), counters);
+                    self.relink_inserts();
+                }
+            }
+            // Empty, or already leaving.
+            Some((_, true)) | None => {}
+        }
+    }
+
     /// Retire what the chains are done with: the chains running chains
     /// have faded in over, and removed chains that have faded out. A
     /// chain whose node left the graph ends its fades first: nothing
@@ -447,32 +476,7 @@ impl Processor {
                     self.relink_inserts();
                     self.start_chain(slot, old, leaving);
                 }
-                Command::ClearChain { slot } => {
-                    let state = self
-                        .inserts
-                        .get(slot)
-                        .and_then(Option::as_ref)
-                        .map(|i| (i.linked, i.chain.is_leaving()));
-                    match state {
-                        // Playing: it fades out, and is retired once it
-                        // has left (`collect_chains`).
-                        Some((true, false)) => {
-                            if let Some(Some(insert)) = self.inserts.get_mut(slot) {
-                                if let Some(old) = insert.chain.fade_out() {
-                                    self.garbage.retire(Garbage::Chain(old), counters);
-                                }
-                            }
-                        }
-                        Some((false, false)) => {
-                            if let Some(old) = self.inserts.get_mut(slot).and_then(Option::take) {
-                                self.garbage.retire(Garbage::Chain(old.chain), counters);
-                                self.relink_inserts();
-                            }
-                        }
-                        // Empty, or already leaving.
-                        Some((_, true)) | None => {}
-                    }
-                }
+                Command::ClearChain { slot } => self.clear_chain(slot),
                 Command::EditChain { slot, edit } => {
                     if let Some(Some(insert)) = self.inserts.get_mut(slot) {
                         insert.chain.edit(edit);
