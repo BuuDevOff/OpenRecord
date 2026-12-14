@@ -721,9 +721,21 @@ mod tests {
     }
 
     /// Opens [`StubEncoder`]s that take frames from `storage`, or from the
-    /// default storage when `None`.
+    /// default storage when `None`, and counts the video encoders opened.
     #[derive(Debug)]
-    struct StubEncoding(Option<FrameStorage>);
+    struct StubEncoding {
+        storage: Option<FrameStorage>,
+        opened: AtomicUsize,
+    }
+
+    impl StubEncoding {
+        fn new(storage: Option<FrameStorage>) -> Self {
+            Self {
+                storage,
+                opened: AtomicUsize::new(0),
+            }
+        }
+    }
 
     /// An encoder that keeps the trait's default storage.
     #[derive(Debug)]
@@ -760,7 +772,8 @@ mod tests {
             _backend: &BackendId,
             config: VideoEncoderConfig,
         ) -> Result<Box<dyn VideoEncoder + Send>, EncoderError> {
-            Ok(match self.0 {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(match self.storage {
                 Some(storage) => Box::new(StubEncoder { config, storage }),
                 None => Box::new(DefaultStorageEncoder(config)),
             })
@@ -926,6 +939,7 @@ mod tests {
     struct Outcome {
         result: Result<Recording, RecordingError>,
         capture_opened: usize,
+        encoder_opened: usize,
         muxer_opened: usize,
     }
 
@@ -938,23 +952,51 @@ mod tests {
         converter: FrameStorage,
         encoder: Option<FrameStorage>,
     ) -> Outcome {
+        start_with(plan, None, converter, encoder)
+    }
+
+    /// Start through [`Recording::start`], or through
+    /// [`Recording::start_with_audio`] when `audio` is given.
+    fn start_with(
+        plan: RecordingPlan,
+        audio: Option<RecordingAudio>,
+        converter: FrameStorage,
+        encoder: Option<FrameStorage>,
+    ) -> Outcome {
         let capture = SilentCapture::default();
+        let encoding = StubEncoding::new(encoder);
         let muxing = StubMuxing::default();
-        let result = block_on(Recording::start(
-            plan,
-            Arc::new(ManualMediaClock::new()),
-            &capture,
-            &StubEncoding(encoder),
-            Box::new(StubConverter(converter)),
-            &muxing,
-            RecordingOutput {
-                sink: Box::new(Vec::<u8>::new()),
-                journal: None,
-            },
-        ));
+        let clock = Arc::new(ManualMediaClock::new());
+        let converter = Box::new(StubConverter(converter));
+        let output = RecordingOutput {
+            sink: Box::new(Vec::<u8>::new()),
+            journal: None,
+        };
+        let result = block_on(async {
+            match audio {
+                None => {
+                    Recording::start(plan, clock, &capture, &encoding, converter, &muxing, output)
+                        .await
+                }
+                Some(audio) => {
+                    Recording::start_with_audio(
+                        plan,
+                        Some(audio),
+                        clock,
+                        &capture,
+                        &encoding,
+                        converter,
+                        &muxing,
+                        output,
+                    )
+                    .await
+                }
+            }
+        });
         Outcome {
             result,
             capture_opened: capture.opened.load(Ordering::SeqCst),
+            encoder_opened: encoding.opened.load(Ordering::SeqCst),
             muxer_opened: muxing.opened.load(Ordering::SeqCst),
         }
     }
@@ -1006,7 +1048,11 @@ mod tests {
     fn a_container_that_does_not_take_the_video_codec_is_refused_first() {
         let mut webm = plan();
         webm.container = Container::WebM;
-        let message = invalid_plan_message(start_plan(webm, GPU, Some(GPU)));
+        // The storages do not match either: refused on the container, the
+        // encoder was never opened to find that out.
+        let outcome = start_plan(webm, GPU, Some(FrameStorage::Cpu));
+        assert_eq!(outcome.encoder_opened, 0, "encoder opened for a bad plan");
+        let message = invalid_plan_message(outcome);
         assert_eq!(
             message,
             "H.264 in WebM: WebM holds AV1, VP8 or VP9 video, not H.264: \
@@ -1070,6 +1116,71 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(aac.contains("AAC in WebM"), "{aac}");
+    }
+
+    #[test]
+    fn start_with_audio_refuses_an_audio_track_the_container_does_not_take() {
+        use crate::ports::audio_engine::TapId;
+        use crate::ports::encoding::AudioCodec;
+        use crate::services::audio_encode_hub::AudioEncodeHub;
+        use crate::services::audio_routing::tests::RecordingEngine;
+        use crate::services::recording_audio::AudioTrackPlan;
+
+        let audio = |codecs: &[AudioCodec]| {
+            let tracks = codecs
+                .iter()
+                .map(|&codec| AudioTrackPlan {
+                    tap: TapId::Master,
+                    name: format!("{codec:?}"),
+                    language: *b"und",
+                    default: false,
+                    encoder: AudioEncoderConfig {
+                        codec,
+                        sample_rate: 48_000,
+                        channels: 2,
+                        bitrate_kbps: 160,
+                    },
+                    frame_samples: 1024,
+                })
+                .collect();
+            RecordingAudio {
+                plan: AudioRecordingPlan::new(BackendId::new("test"), tracks),
+                engine: Arc::new(RecordingEngine::default()),
+                hub: Arc::new(AudioEncodeHub::new(Arc::new(StubEncoding::new(None)))),
+            }
+        };
+        let mkv = || {
+            let mut plan = plan();
+            plan.container = Container::Mkv;
+            plan
+        };
+
+        let refused = start_with(
+            mkv(),
+            Some(audio(&[AudioCodec::Aac, AudioCodec::Flac])),
+            GPU,
+            Some(GPU),
+        );
+        assert_eq!(refused.encoder_opened, 0, "encoder opened for a bad plan");
+        assert_eq!(
+            invalid_plan_message(refused),
+            "FLAC in Matroska (MKV): the Matroska writer does not write FLAC yet"
+        );
+
+        // Control: codecs Matroska takes pass the check and fail later, on
+        // the stand-in audio side, after the video encoder opened.
+        let taken = start_with(
+            mkv(),
+            Some(audio(&[AudioCodec::Aac, AudioCodec::Opus])),
+            GPU,
+            Some(GPU),
+        );
+        assert_eq!(taken.encoder_opened, 1);
+        assert!(
+            !matches!(taken.result, Err(RecordingError::InvalidPlan(_)) | Ok(_)),
+            "the stand-in audio side cannot start: {:?}",
+            taken.result.as_ref().map(|_| ())
+        );
     }
 
     #[test]
