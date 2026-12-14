@@ -17,15 +17,19 @@ use crate::ports::encoding::{AudioCodec, EncodedPacket, VideoCodec};
 /// Container formats supported by muxing adapters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Container {
-    /// MP4 (ISO BMFF) with moov at the end.
+    /// MP4 (ISO BMFF) with moov at the end. Not crash-safe: a file whose
+    /// writing stops before [`ContainerWriter::finish`] has no `moov` and
+    /// cannot be read, so recordings use [`Container::FMp4`] (ADR-0070).
     Mp4,
-    /// Fragmented MP4.
+    /// Fragmented MP4: what was written before a crash stays readable,
+    /// fragment by fragment (ADR-0010, ADR-0013).
     FMp4,
     /// Matroska.
     Mkv,
     /// WebM.
     WebM,
-    /// QuickTime.
+    /// QuickTime, with moov at the end. Not crash-safe, as
+    /// [`Container::Mp4`] (ADR-0070).
     Mov,
 }
 
