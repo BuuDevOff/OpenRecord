@@ -163,8 +163,8 @@ are unchanged.
 The Production mixer panel shows one strip per node of the routing: the
 inputs first, then the buses (the Master first), then the tracks. A
 strip has the node's name and colour, a stereo meter, a fader, the gain
-in decibels, mute, solo and a clipping indicator. A mono node shows its
-one channel in both bars.
+in decibels, mute, solo, a clipping indicator and, on a stereo node, a
+pan. A mono node shows its one channel in both bars.
 
 - **Fader law.** The travel is linear in decibels from -60 to +24 dB
   (the routing's `MAX_GAIN`); its bottom is silence. 0 dB is exactly
@@ -210,17 +210,28 @@ one channel in both bars.
   meters (the audio thread never waits for it) and never waits for the
   engine: before the engine runs, or while its start
   thread holds the slot, it reads nothing.
-- **Keyboard and focus.** The fader, mute, solo and the clipping
-  indicator are Tab stops, in that order per strip, with the focus ring
-  from the keyboard. Pressing the fader with the pointer focuses it, so
-  the arrow keys continue a drag.
+- **Keyboard and focus.** The fader, mute, solo, the clipping indicator
+  and the pan are Tab stops, in that order per strip, with the focus
+  ring from the keyboard. Pressing the fader or the pan with the pointer
+  focuses it, so the arrow keys continue a drag.
 - **No routing.** Without a routing service (no saved routing could be
   opened, or a build without audio), the panel says so and reads no
   meters.
-- **Pan.** Not in this version: neither the routing's `Strip` nor the
-  engine's plan has a pan, so a pan control would change nothing. It
-  needs a pan on `Strip` (the routing file's version 3, reading 1 and 2),
-  on `NodePlan`, and a parameter slot and law in the engine.
+- **Pan.** `Strip` has a pan from -1 (hard left) to 1 (hard right),
+  centred by default, stored by the routing file from its version 3
+  (versions 1 and 2 read as centred). The law is the balance processor's:
+  the side panned away from is scaled by `1 - |pan|`, the other stays at
+  unity, so a centred pan changes nothing. It applies to stereo inputs,
+  buses and tracks only; a node of another layout keeps its pan without
+  effect, and the plan refuses a pan on any other node. `NodePlan`
+  carries it; the engine gives such a node a pan slot next to its fader,
+  applies the law after the fader and ramps a change over one block like
+  a gain, and a pan change alone builds no graph. The strip's control is
+  a horizontal slider under the buttons, with its readout ("C", "L25",
+  "R100"): the pointer and the keys store whole hundredths, the arrow
+  keys move five, the Page keys a quarter to the next whole quarter, and
+  Home or a double click centres it. A strip that is not stereo draws no
+  pan control and keeps the row's height.
 
 ## Options considered
 
@@ -304,7 +315,7 @@ plan has always done.
 - Moving meters redraw only the mixer's strips, with the same
   allocations every frame; still meters and a hidden mixer redraw
   nothing.
-- There is no pan yet, and solo needs a monitoring bus to be heard.
+- Solo needs a monitoring bus to be heard.
 
 ## Verification
 
@@ -335,8 +346,17 @@ plan has always done.
   a double click is 0 dB; a fake meter source drives the bars, the hold
   marks and the clipping latch, cleared by a click and by Enter; the
   meters stop when the mixer folds; solo changes only what the Monitor
-  bus hears; without a routing the panel says why. Unit tests of the
-  fader law, the ballistics and the strip list sit next to the code.
+  bus hears; without a routing the panel says why; the pan of a stereo
+  strip takes Tab, the keys and a press, each a step of its own, and
+  reaches the engine's plan, and a mono track has no pan control. Unit
+  tests of the fader law, the pan scale, the ballistics and the strip
+  list sit next to the code.
+- `crates/audio/tests/graph_swap.rs`: pans of an input, a bus and a
+  track, moved while the engine runs and back to the centre, match the
+  offline reference render block by block and build no graph; hard
+  right leaves nothing on the left. `crates/application/src/ports/
+  audio_engine.rs`: the plan refuses a pan out of range, not a number,
+  on a mono track or on a processor.
 - `crates/application/src/services/audio_routing.rs`: the edits of one
   gesture are one undo step and are all saved and planned; any other
   edit ends a gesture; an edit of a missing node changes nothing.
