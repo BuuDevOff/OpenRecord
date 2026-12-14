@@ -8,6 +8,8 @@
 //! and Q, and its gain only for the responses that use one (shelves and
 //! peaking); an expander lists its ratio.
 //!
+//! [`Parameter::value_at`] and [`Parameter::position_of`] map a value to
+//! a control's position along its scale and back, inside the range.
 //! [`Effect::with_parameter`] changes one value and checks nothing: the
 //! caller checks the result ([`Effect::check`]) or hands it to the
 //! routing service, which refuses a value out of range.
@@ -114,6 +116,67 @@ pub struct Parameter {
     pub rebuilds: bool,
     /// The current value.
     pub value: f32,
+}
+
+impl Parameter {
+    /// Where `value` sits on a control of this parameter, from 0 at the
+    /// start of the range to 1 at its end, along its scale. A value
+    /// outside the range is placed at the nearer end.
+    #[must_use]
+    pub fn position_of(&self, value: f32) -> f32 {
+        let (low, high) = (*self.range.start(), *self.range.end());
+        let value = if value.is_nan() {
+            low
+        } else {
+            value.clamp(low, high)
+        };
+        let position = match self.scale {
+            Scale::Logarithmic if low > 0.0 => (value / low).ln() / (high / low).ln(),
+            _ => (value - low) / (high - low),
+        };
+        if position.is_finite() {
+            position.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Where the current value sits ([`position_of`](Self::position_of)).
+    #[must_use]
+    pub fn position(&self) -> f32 {
+        self.position_of(self.value)
+    }
+
+    /// The value at `position` (`0..=1`, clamped; NaN reads as 0), always
+    /// inside the range: rounding at the ends cannot step out of it.
+    #[must_use]
+    pub fn value_at(&self, position: f32) -> f32 {
+        let (low, high) = (*self.range.start(), *self.range.end());
+        let position = if position.is_nan() {
+            0.0
+        } else {
+            position.clamp(0.0, 1.0)
+        };
+        // The ends exactly, whatever the rounding of the scale.
+        if position <= 0.0 {
+            return low;
+        }
+        if position >= 1.0 {
+            return high;
+        }
+        let value = match self.scale {
+            Scale::Logarithmic if low > 0.0 => low * (high / low).powf(position),
+            _ => low + (high - low) * position,
+        };
+        value.clamp(low, high)
+    }
+
+    /// The value `steps` hundredths of the control away from the current
+    /// one (negative for down), as a key press moves it.
+    #[must_use]
+    pub fn stepped(&self, steps: i16) -> f32 {
+        self.value_at(self.position() + f32::from(steps) / 100.0)
+    }
 }
 
 impl Effect {
@@ -411,6 +474,63 @@ mod tests {
                         effect.kind()
                     );
                 }
+            }
+        }
+    }
+
+    fn parameter(effect: Effect, id: ParameterId) -> Parameter {
+        effect
+            .parameters()
+            .into_iter()
+            .find(|p| p.id == id)
+            .expect("listed")
+    }
+
+    #[test]
+    fn positions_follow_the_scale_and_stay_in_range() {
+        let frequency = parameter(eq(), ParameterId::EqFrequency(2));
+        // A logarithmic control puts the geometric mean in the middle.
+        let middle = frequency.value_at(0.5);
+        assert!(
+            (middle - (10.0_f32 * 20_000.0).sqrt()).abs() < 0.01,
+            "{middle}"
+        );
+        assert!((frequency.position_of(middle) - 0.5).abs() < 1e-5);
+        let threshold = parameter(
+            Effect::default_of(EffectKind::Compressor),
+            ParameterId::Threshold,
+        );
+        // A linear one, the arithmetic mean.
+        assert!((threshold.value_at(0.5) + 40.0).abs() < 1e-4);
+
+        for effect in every_effect() {
+            for parameter in effect.parameters() {
+                let (low, high) = (*parameter.range.start(), *parameter.range.end());
+                assert_eq!(parameter.value_at(0.0).to_bits(), low.to_bits());
+                assert_eq!(parameter.value_at(1.0).to_bits(), high.to_bits());
+                assert!(parameter.position_of(low).abs() < 1e-6);
+                assert!((parameter.position_of(high) - 1.0).abs() < 1e-6);
+                for position in [-1.0, f32::NAN, 2.0, f32::INFINITY] {
+                    assert!(parameter.range.contains(&parameter.value_at(position)));
+                }
+                for tenth in 0_u8..=10 {
+                    let position = f32::from(tenth) / 10.0;
+                    let value = parameter.value_at(position);
+                    assert!(parameter.range.contains(&value), "{:?}", parameter.id);
+                    assert!(
+                        (parameter.position_of(value) - position).abs() < 1e-4,
+                        "{:?} at {position}",
+                        parameter.id
+                    );
+                }
+                // Keys move by hundredths and stop at the ends.
+                let mut at_end = parameter.clone();
+                at_end.value = high;
+                assert_eq!(at_end.stepped(5).to_bits(), high.to_bits());
+                let mut at_start = parameter.clone();
+                at_start.value = low;
+                assert_eq!(at_start.stepped(-5).to_bits(), low.to_bits());
+                assert!(at_start.stepped(1) > low);
             }
         }
     }
