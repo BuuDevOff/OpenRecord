@@ -1,21 +1,31 @@
 //! Channels panel: the user's configured destinations, each with a
-//! go-live switch and its status (TASK.md 9.5, UI side).
+//! go-live switch and its live status (TASK.md 9.5a, ADR-0072).
 //!
 //! The list comes from the destination repository and is written back
 //! through it; Production never shows an ingest URL or anything from the
-//! credential store. The status is always "Offline" for now: no port
-//! reports a destination's connection state yet.
+//! credential store. While a stream runs, each channel it was started for
+//! reads its own status from the stream status port: connecting, live
+//! with the time and the bitrate, reconnecting with the attempt, failed
+//! with a short reason and a Retry (a Tab stop), stopped. A Retry
+//! connects that channel again and nothing else.
+//!
+//! The rows, with every text they show, are worked out when the list, a
+//! switch, a retry or the stream's statuses change, not while drawing.
 
 use std::fmt;
 
 use gpui::{
-    div, prelude::*, Context, Div, FontWeight, Hsla, Role, SharedString, Stateful, Toggled,
+    div, prelude::*, Context, Div, FocusHandle, FontWeight, Hsla, Role, SharedString, Stateful,
+    Toggled, Window,
 };
+use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{self, PlatformInfo};
 use openrecord_domain::stream::{Destination, DestinationState, Protocol};
 
 use super::layout::{header_meta, panel_header};
+use super::stream_status::link_line;
+use super::transport::reachable;
 use super::{ProductionEvent, ProductionView};
 use crate::components::{
     button, empty_state, ghost_button, glass_panel, platform_badge, status_dot, toggle, ButtonKind,
@@ -30,6 +40,11 @@ const ROW_HEIGHT: f32 = 44.0;
 const BADGE: f32 = 28.0;
 /// Most of the rail the channel list takes while a drawer is open.
 const SHARE_WITH_DRAWER: f32 = 0.45;
+
+/// The label of a failed channel's Retry.
+pub const RETRY: &str = "Retry";
+/// What a Retry in flight says.
+pub const RETRYING: &str = "Connecting again…";
 
 /// Shown for a channel the user left unnamed.
 const UNNAMED: &str = "Unnamed channel";
@@ -57,12 +72,11 @@ pub struct ChannelStatus {
 }
 
 /// The status of a channel whose connection state is `state`; `None`
-/// while no streaming service reports one, which reads as offline.
+/// while the stream reports none for it, which reads as offline.
 pub fn channel_status(state: Option<DestinationState>) -> ChannelStatus {
     let (label, tone) = match state {
-        None | Some(DestinationState::Idle | DestinationState::Stopped) => {
-            ("Offline", StatusTone::Neutral)
-        }
+        None | Some(DestinationState::Idle) => ("Offline", StatusTone::Neutral),
+        Some(DestinationState::Stopped) => ("Stopped", StatusTone::Neutral),
         Some(DestinationState::Connecting) => ("Connecting", StatusTone::Warning),
         Some(DestinationState::Live) => ("Live", StatusTone::Accent),
         Some(DestinationState::Reconnecting { .. }) => ("Reconnecting", StatusTone::Warning),
@@ -70,6 +84,15 @@ pub fn channel_status(state: Option<DestinationState>) -> ChannelStatus {
         Some(DestinationState::Failed) => ("Failed", StatusTone::Danger),
     };
     ChannelStatus { label, tone }
+}
+
+/// A channel's Retry, while its destination failed and the stream runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RetryControl {
+    /// Its accessible name, naming the channel.
+    pub label: SharedString,
+    /// A retry of it is in flight: the control waits.
+    pub pending: bool,
 }
 
 /// One row of the Channels panel, as displayed.
@@ -91,40 +114,74 @@ pub struct ChannelRow {
     pub pending: bool,
     /// Connection status.
     pub status: ChannelStatus,
+    /// Second line of the row: the status, then the platform and the
+    /// protocol, or what the stream reports (time live and bitrate, the
+    /// attempt, the failure).
+    pub detail: SharedString,
+    /// The full failure sentence, while it failed.
+    pub reason: Option<SharedString>,
+    /// Its Retry, while it failed and the stream runs.
+    pub retry: Option<RetryControl>,
+    /// The switch's accessible name.
+    pub switch_label: SharedString,
 }
 
 impl ChannelRow {
-    /// The row for `destination`.
+    /// The row for `destination`, with nothing from a stream.
+    #[cfg(test)]
     pub fn from_destination(destination: &Destination, pending: bool) -> Self {
-        let platform = platform::find(&destination.platform);
-        let channel = destination.channel.trim();
-        Self {
-            id: destination.id,
-            channel: if channel.is_empty() {
-                UNNAMED.into()
-            } else {
-                SharedString::from(channel.to_owned())
-            },
-            platform,
-            platform_name: platform.map_or(UNKNOWN_PLATFORM, |platform| platform.name),
-            protocol: protocol_label(destination.protocol),
-            enabled: destination.enabled,
-            pending,
-            status: channel_status(None),
-        }
+        Self::new(destination, pending, None, None)
     }
 
-    /// Second line of the row: status, platform and protocol.
-    pub fn detail(&self) -> String {
-        format!(
-            "{} · {} · {}",
-            self.status.label, self.platform_name, self.protocol
-        )
+    /// The row for `destination`, whose stream status is `live`; `retry`
+    /// says whether a failure can be retried now, and whether a retry of
+    /// it is in flight.
+    fn new(
+        destination: &Destination,
+        pending: bool,
+        live: Option<&DestinationStatus>,
+        retry: Option<bool>,
+    ) -> Self {
+        let platform = platform::find(&destination.platform);
+        let channel = destination.channel.trim();
+        let channel: SharedString = if channel.is_empty() {
+            UNNAMED.into()
+        } else {
+            SharedString::from(channel.to_owned())
+        };
+        let platform_name = platform.map_or(UNKNOWN_PLATFORM, |platform| platform.name);
+        let protocol = protocol_label(destination.protocol);
+        let status = channel_status(live.map(|live| live.status.state()));
+        let report = live.map(link_line);
+        let detail = report
+            .as_ref()
+            .and_then(|line| line.text.clone())
+            .unwrap_or_else(|| format!("{} · {platform_name} · {protocol}", status.label).into());
+        let failed = report.as_ref().is_some_and(|line| line.failed);
+        let retry = retry.filter(|_| failed).map(|pending| RetryControl {
+            label: format!("Retry {channel}").into(),
+            pending,
+        });
+        Self {
+            id: destination.id,
+            switch_label: format!("Go live on {channel}").into(),
+            channel,
+            platform,
+            platform_name,
+            protocol,
+            enabled: destination.enabled,
+            pending,
+            status,
+            detail,
+            reason: report.and_then(|line| line.reason),
+            retry,
+        }
     }
 }
 
 /// The channel list held by the view: the repository's last answer, plus
-/// the switches being saved.
+/// the switches being saved, the stream's statuses and the retries in
+/// flight.
 ///
 /// Reloads are numbered so a slow, older answer never replaces a newer
 /// one, and a channel whose switch is being saved keeps its local value
@@ -138,6 +195,16 @@ pub struct ChannelList {
     save_error: Option<SharedString>,
     issued: u64,
     applied: u64,
+    /// The stream's last statuses, one per destination it was started for.
+    live: Vec<DestinationStatus>,
+    /// Whether a failed destination can be retried: the stream runs.
+    retry_offered: bool,
+    /// Destinations whose retry is in flight.
+    retrying: Vec<DestinationId>,
+    /// The rows, kept up to date with everything above.
+    shown: Vec<ChannelRow>,
+    /// "2 of 3 on", kept up to date with the list.
+    meta: SharedString,
 }
 
 impl fmt::Debug for ChannelList {
@@ -147,19 +214,21 @@ impl fmt::Debug for ChannelList {
             .field("count", &self.destinations.len())
             .field("loaded", &self.loaded)
             .field("pending", &self.pending.len())
+            .field("live", &self.live.len())
+            .field("retrying", &self.retrying.len())
             .finish_non_exhaustive()
     }
 }
 
 impl ChannelList {
     /// The rows to display, in the user's order.
-    pub fn rows(&self) -> Vec<ChannelRow> {
-        self.destinations
-            .iter()
-            .map(|destination| {
-                ChannelRow::from_destination(destination, self.pending.contains(&destination.id))
-            })
-            .collect()
+    pub fn rows(&self) -> &[ChannelRow] {
+        &self.shown
+    }
+
+    /// "2 of 3 on", for the panel's header.
+    pub fn meta(&self) -> &SharedString {
+        &self.meta
     }
 
     /// How many channels are switched on.
@@ -175,6 +244,11 @@ impl ChannelList {
     /// Errors to show, most recent action first.
     pub fn errors(&self) -> impl Iterator<Item = &SharedString> {
         self.save_error.iter().chain(self.load_error.iter())
+    }
+
+    /// Whether a retry is in flight.
+    pub fn is_retrying(&self) -> bool {
+        !self.retrying.is_empty()
     }
 
     /// Number the next reload.
@@ -194,7 +268,7 @@ impl ChannelList {
             return false;
         }
         self.applied = sequence;
-        match result {
+        let changed = match result {
             Ok(mut fresh) => {
                 for destination in &mut fresh {
                     if self.pending.contains(&destination.id) {
@@ -218,7 +292,11 @@ impl ChannelList {
                 self.load_error = Some(message);
                 changed
             }
+        };
+        if changed {
+            self.reshow();
         }
+        changed
     }
 
     /// Flip the switch of `id` locally and return the record to save, or
@@ -229,9 +307,11 @@ impl ChannelList {
         }
         let destination = self.destinations.iter_mut().find(|d| d.id == id)?;
         destination.enabled = !destination.enabled;
+        let saved = destination.clone();
         self.pending.push(id);
         self.save_error = None;
-        Some(destination.clone())
+        self.reshow();
+        Some(saved)
     }
 
     /// The save of `id` completed with `result`. The caller reloads next.
@@ -250,6 +330,73 @@ impl ChannelList {
             }
             self.save_error = Some(format!("Not saved: {error}").into());
         }
+        self.reshow();
+    }
+
+    /// Show the stream's `statuses`; `retry_offered` while the stream
+    /// runs. Returns whether anything shown changed.
+    pub fn apply_live(&mut self, statuses: Vec<DestinationStatus>, retry_offered: bool) -> bool {
+        if statuses == self.live && retry_offered == self.retry_offered {
+            return false;
+        }
+        self.live = statuses;
+        self.retry_offered = retry_offered;
+        let before = self.shown.clone();
+        self.reshow();
+        before != self.shown
+    }
+
+    /// The destinations among `ids` whose Retry is shown and not already
+    /// in flight, now marked in flight.
+    pub fn begin_retry(&mut self, ids: &[DestinationId]) -> Vec<DestinationId> {
+        let ready: Vec<DestinationId> = self
+            .shown
+            .iter()
+            .filter(|row| ids.contains(&row.id))
+            .filter(|row| row.retry.as_ref().is_some_and(|retry| !retry.pending))
+            .map(|row| row.id)
+            .collect();
+        if !ready.is_empty() {
+            self.retrying.extend_from_slice(&ready);
+            self.reshow();
+        }
+        ready
+    }
+
+    /// The retries of `ids` returned; `statuses` were read after them.
+    pub fn finish_retry(
+        &mut self,
+        ids: &[DestinationId],
+        statuses: Vec<DestinationStatus>,
+        retry_offered: bool,
+    ) {
+        self.retrying.retain(|id| !ids.contains(id));
+        self.live = statuses;
+        self.retry_offered = retry_offered;
+        self.reshow();
+    }
+
+    fn reshow(&mut self) {
+        let live = &self.live;
+        let offered = self.retry_offered;
+        let retrying = &self.retrying;
+        self.shown = self
+            .destinations
+            .iter()
+            .map(|destination| {
+                let status = live
+                    .iter()
+                    .find(|status| status.destination == destination.id);
+                let retry = offered.then(|| retrying.contains(&destination.id));
+                ChannelRow::new(
+                    destination,
+                    self.pending.contains(&destination.id),
+                    status,
+                    retry,
+                )
+            })
+            .collect();
+        self.meta = format!("{} of {} on", self.enabled_count(), self.destinations.len()).into();
     }
 }
 
@@ -259,16 +406,14 @@ pub(super) fn render(
     view: &ProductionView,
     palette: &Palette,
     shares_rail: bool,
+    window: &Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let list = &view.channels;
     let rows = list.rows();
     let mut header = panel_header("Channels", palette);
     if !rows.is_empty() {
-        header = header.child(header_meta(
-            format!("{} of {} on", list.enabled_count(), rows.len()),
-            palette,
-        ));
+        header = header.child(header_meta(list.meta().clone(), palette));
     }
     header = header.child(
         ghost_button("channels-manage", false, false, palette)
@@ -312,8 +457,9 @@ pub(super) fn render(
         .gap(px(spacing::XS))
         .min_h(px(0.0))
         .overflow_y_scroll();
-    for row in &rows {
-        scroller = scroller.child(channel_row(row, palette, cx));
+    for row in rows {
+        let focus = view.channel_focus.get(&row.id);
+        scroller = scroller.child(channel_row(row, focus, palette, window, cx));
     }
     panel
         .child(caption(
@@ -346,7 +492,13 @@ fn empty(palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
     )
 }
 
-fn channel_row(row: &ChannelRow, palette: &Palette, cx: &mut Context<'_, ProductionView>) -> Div {
+fn channel_row(
+    row: &ChannelRow,
+    focus: Option<&FocusHandle>,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Div {
     let badge = match row.platform {
         Some(platform) => platform_badge(platform, BADGE),
         None => unknown_badge(palette),
@@ -382,14 +534,7 @@ fn channel_row(row: &ChannelRow, palette: &Palette, cx: &mut Context<'_, Product
                 .gap(px(6.0))
                 .min_w(px(0.0))
                 .child(status_dot(row.status.tone, palette))
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .truncate()
-                        .text_size(px(font_size::CAPTION))
-                        .text_color(palette.text_faint)
-                        .child(row.detail()),
-                ),
+                .child(status_text(row, palette)),
         );
 
     let base = div()
@@ -404,6 +549,12 @@ fn channel_row(row: &ChannelRow, palette: &Palette, cx: &mut Context<'_, Product
         .border_color(rim)
         .child(badge)
         .child(text)
+        .children(
+            row.retry
+                .as_ref()
+                .zip(focus)
+                .map(|(retry, focus)| retry_button(row.id, retry, focus, palette, window, cx)),
+        )
         .child(switch(row, palette, cx));
     let base = if row.enabled {
         base.bg(palette.raised)
@@ -424,7 +575,7 @@ fn switch(
 ) -> Stateful<Div> {
     let switch = toggle(("channel-switch", row.id.get()), row.enabled, palette)
         .role(Role::Switch)
-        .aria_label(format!("Go live on {}", row.channel))
+        .aria_label(row.switch_label.clone())
         .aria_toggled(Toggled::from(row.enabled));
     if row.pending {
         // Saving: no handler, so a second press cannot overtake the first.
@@ -432,6 +583,50 @@ fn switch(
     } else {
         let id = row.id;
         switch.on_click(cx.listener(move |view, _, _, cx| view.toggle_channel(id, cx)))
+    }
+}
+
+/// The row's second line: what the stream reports, read out as a status
+/// with the full failure sentence as its description.
+fn status_text(row: &ChannelRow, palette: &Palette) -> Stateful<Div> {
+    let text = div()
+        .id(("channel-status", row.id.get()))
+        .min_w(px(0.0))
+        .truncate()
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_faint)
+        .role(Role::Status)
+        .aria_label(row.detail.clone())
+        .child(row.detail.clone());
+    match &row.reason {
+        Some(reason) => text.aria_description(reason.clone()),
+        None => text,
+    }
+}
+
+/// Retry, on a channel that failed while the stream runs: it connects
+/// that channel again and nothing else. A Tab stop with the focus ring;
+/// a press keeps the focus where it is.
+fn retry_button(
+    id: DestinationId,
+    retry: &RetryControl,
+    focus: &FocusHandle,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let element = ghost_button(("channel-retry", id.get()), false, retry.pending, palette)
+        .role(Role::Button)
+        .aria_label(retry.label.clone())
+        .child(RETRY);
+    #[cfg(test)]
+    let element = element.debug_selector(move || format!("channel-retry-{}", id.get()));
+    let element = reachable(element, focus, radius::SM, palette, window);
+    if retry.pending {
+        // In flight: no handler, so a second press cannot start another.
+        element.aria_description(RETRYING)
+    } else {
+        element.on_click(cx.listener(move |view, _, _, cx| view.run_retry(&[id], cx)))
     }
 }
 
@@ -509,7 +704,7 @@ mod tests {
         assert_eq!(row.platform.map(|p| p.id), Some(platform::CUSTOM_ID));
         assert_eq!(row.platform_name, "Custom server");
         assert_eq!(row.channel, "studio-main");
-        assert_eq!(row.detail(), "Offline · Custom server · RTMPS");
+        assert_eq!(row.detail, "Offline · Custom server · RTMPS");
     }
 
     #[test]
@@ -520,7 +715,7 @@ mod tests {
         );
         assert!(row.platform.is_none());
         assert_eq!(row.platform_name, UNKNOWN_PLATFORM);
-        assert!(!row.detail().contains("no-such-platform"));
+        assert!(!row.detail.contains("no-such-platform"));
     }
 
     #[test]
@@ -553,6 +748,7 @@ mod tests {
         );
         assert_eq!(tone(Some(S::Stopping)), StatusTone::Neutral);
         assert_eq!(tone(Some(S::Stopped)), StatusTone::Neutral);
+        assert_eq!(channel_status(Some(S::Stopped)).label, "Stopped");
         assert_eq!(tone(Some(S::Failed)), StatusTone::Danger);
     }
 
@@ -563,7 +759,7 @@ mod tests {
             destination(1, PlatformId::custom(), "a", false),
             destination(2, PlatformId::custom(), "b", true),
         ]);
-        let channels: Vec<_> = list.rows().into_iter().map(|row| row.channel).collect();
+        let channels: Vec<_> = list.rows().iter().map(|row| row.channel.clone()).collect();
         assert_eq!(channels, ["c", "a", "b"]);
         assert_eq!(list.enabled_count(), 2);
     }
@@ -753,7 +949,7 @@ mod tests {
         let stored = services.destination_service.list().unwrap();
         assert_eq!(stored[0].channel, "After");
         assert!(!stored[0].enabled);
-        let rows = view.read_with(&cx, |view, _| view.channels.rows());
+        let rows = view.read_with(&cx, |view, _| view.channels.rows().to_vec());
         assert_eq!(rows[0].channel, "After");
         assert_eq!(
             view.read_with(&cx, |view, _| view.channels.errors().count()),

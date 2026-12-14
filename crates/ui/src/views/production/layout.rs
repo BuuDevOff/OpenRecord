@@ -109,7 +109,8 @@ impl Parts {
             layout,
             scenes: view.scenes.clone(),
             stage: workspace.stage_host.clone(),
-            right: (shown && !layout.collapsed.right_rail).then(|| right_rail(view, palette, cx)),
+            right: (shown && !layout.collapsed.right_rail)
+                .then(|| right_rail(view, palette, window, cx)),
             mixer: shown.then(|| mixer::render(view, palette, cx)),
             splitters: [part(Handle::Left), part(Handle::Right), part(Handle::Mixer)],
             palette: *palette,
@@ -220,6 +221,7 @@ fn gap(handle: Handle) -> AnyElement {
 fn right_rail(
     view: &ProductionView,
     palette: &Palette,
+    window: &Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
     let drawer = view.surfaces.drawer();
@@ -228,7 +230,13 @@ fn right_rail(
         .flex_col()
         .gap(px(spacing::M))
         .min_h(px(0.0))
-        .child(channels::render(view, palette, drawer.is_some(), cx));
+        .child(channels::render(
+            view,
+            palette,
+            drawer.is_some(),
+            window,
+            cx,
+        ));
     match drawer {
         Some(Drawer::Chat) => rail.child(drawers::chat(view, palette, cx)),
         Some(Drawer::Performance) => rail.child(drawers::performance(view, palette, cx)),

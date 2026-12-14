@@ -8,21 +8,26 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::{
-    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
+    px, size, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext,
     VisualTestContext, Window,
 };
 use openrecord_application::ports::live::{GoLive, LiveError, LiveStatus};
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
 };
+use openrecord_application::ports::streaming::{
+    DestinationStatus, LinkStatus, OutputCounters, StreamFailure, StreamStatusPort,
+};
 use openrecord_application::ports::virtual_camera::{
     SetupAvailability, SetupError, VirtualCameraSetup, VirtualCameraStatus,
 };
 use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::stream::Protocol;
 
 use super::controls::RecordAction;
+use super::sampling::SAMPLE_PERIOD;
 use super::ProductionView;
 use crate::services::UiServices;
 use crate::theme::{Appearance, ThemeSettings};
@@ -431,20 +436,33 @@ fn enter_on_the_camera_control_opens_the_setup_dialog_and_escape_gives_the_keys_
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
 }
 
-/// A Go Live control that answers at once and streams nothing.
+/// A Go Live control that answers at once and streams nothing. A retry
+/// is counted, and turns the destination to connecting in `stream`.
 struct FakeLive {
     status: Mutex<LiveStatus>,
     starts: AtomicUsize,
     stops: AtomicUsize,
+    retried: Mutex<Vec<DestinationId>>,
+    stream: Arc<FakeStream>,
 }
 
 impl FakeLive {
     fn ready() -> Arc<Self> {
+        Self::with(LiveStatus::Ready { problem: None })
+    }
+
+    fn with(status: LiveStatus) -> Arc<Self> {
         Arc::new(Self {
-            status: Mutex::new(LiveStatus::Ready { problem: None }),
+            status: Mutex::new(status),
             starts: AtomicUsize::new(0),
             stops: AtomicUsize::new(0),
+            retried: Mutex::new(Vec::new()),
+            stream: Arc::new(FakeStream::default()),
         })
+    }
+
+    fn retried(&self) -> Vec<DestinationId> {
+        self.retried.lock().expect("the retry lock").clone()
     }
 
     fn set(&self, status: LiveStatus) {
@@ -469,43 +487,110 @@ impl GoLive for FakeLive {
         Ok(())
     }
 
-    fn retry(&self, _destination: openrecord_domain::ids::DestinationId) -> Result<(), LiveError> {
-        Err(LiveError::NotLive)
+    fn retry(&self, destination: DestinationId) -> Result<(), LiveError> {
+        self.retried
+            .lock()
+            .expect("the retry lock")
+            .push(destination);
+        self.stream.set(destination, LinkStatus::Connecting, None);
+        Ok(())
+    }
+}
+
+/// The stream's status per destination, as a test sets it.
+#[derive(Default)]
+struct FakeStream {
+    statuses: Mutex<Vec<DestinationStatus>>,
+}
+
+impl FakeStream {
+    /// Show `status` for `destination`, live for `live_for` seconds.
+    fn set(&self, destination: DestinationId, status: LinkStatus, live_for: Option<u64>) {
+        let fresh = DestinationStatus {
+            destination,
+            status,
+            counters: OutputCounters::default(),
+            live_for: live_for.map(Duration::from_secs),
+        };
+        let mut statuses = self.statuses.lock().expect("the status lock");
+        match statuses
+            .iter_mut()
+            .find(|status| status.destination == destination)
+        {
+            Some(status) => *status = fresh,
+            None => statuses.push(fresh),
+        }
+    }
+}
+
+impl StreamStatusPort for FakeStream {
+    fn statuses(&self) -> Vec<DestinationStatus> {
+        self.statuses.lock().expect("the status lock").clone()
+    }
+
+    fn subscribe(&self) -> crossbeam_channel::Receiver<DestinationStatus> {
+        crossbeam_channel::never()
     }
 }
 
 /// The view over `live`, with one channel, switched on when `enabled`.
 fn open_live(live: &Arc<FakeLive>, enabled: bool) -> Opened {
+    open_channels(
+        live,
+        &FakeRecorder::with(FakeRecorder::ready()),
+        &[enabled],
+        (1440.0, 900.0),
+    )
+    .0
+}
+
+/// The view over `live`, its stream and `recorder`, with one channel
+/// per entry of `enabled`, named "Sample 1", "Sample 2" and so on, in a
+/// window `size` large. Returns the channels' identifiers too.
+fn open_channels(
+    live: &Arc<FakeLive>,
+    recorder: &Arc<FakeRecorder>,
+    enabled: &[bool],
+    (width, height): (f32, f32),
+) -> (Opened, Vec<DestinationId>) {
     let services = UiServices {
         live: Arc::clone(live) as Arc<dyn GoLive>,
+        stream_status: Arc::clone(&live.stream) as Arc<dyn StreamStatusPort>,
+        recorder: Arc::clone(recorder) as Arc<dyn Recorder>,
         ..UiServices::in_memory()
     };
-    services
-        .destination_service
-        .add(
-            &DestinationDraft {
-                platform: PlatformId::custom(),
-                channel: "Sample".to_owned(),
-                protocol: Protocol::Rtmp,
-                ingest_url: Some("rtmp://127.0.0.1/live".to_owned()),
-                enabled,
-            },
-            None,
-        )
-        .expect("the channel is added");
+    let ids = enabled
+        .iter()
+        .enumerate()
+        .map(|(index, enabled)| {
+            services
+                .destination_service
+                .add(
+                    &DestinationDraft {
+                        platform: PlatformId::custom(),
+                        channel: format!("Sample {}", index + 1),
+                        protocol: Protocol::Rtmp,
+                        ingest_url: Some("rtmp://127.0.0.1/live".to_owned()),
+                        enabled: *enabled,
+                    },
+                    None,
+                )
+                .expect("the channel is added")
+        })
+        .collect();
     let mut app = TestAppContext::single();
     app.set_global(services);
     app.set_global(Appearance {
         settings: ThemeSettings::default(),
     });
-    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let window = app.open_window(size(px(width), px(height)), |_, cx| ProductionView::new(cx));
     let view = window
         .root(&mut app)
         .expect("the window's root is the view");
     let mut cx = VisualTestContext::from_window(window.into(), &app);
     cx.run_until_parked();
     frames(&mut cx, 30);
-    Opened { cx, view }
+    (Opened { cx, view }, ids)
 }
 
 fn go_live_label(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> &'static str {
@@ -549,4 +634,387 @@ fn go_live_does_nothing_with_every_channel_off() {
             .clone()
     });
     assert_eq!(reason.as_deref(), Some("Turn on a channel first."));
+}
+
+// ----- the stream's status per channel (TASK.md 9.5a) ------------------------
+
+/// Let the sampler read the ports once more, then draw.
+fn sample(cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(SAMPLE_PERIOD);
+    cx.run_until_parked();
+    frames(cx, 2);
+}
+
+/// The accessibility tree of the last frame, as JSON.
+fn drawn(cx: &mut VisualTestContext) -> String {
+    cx.update(|window, _| window.debug_a11y_tree_json())
+        .expect("accessibility is on")
+}
+
+/// A selector made at run time, for `debug_bounds`.
+fn selector(text: String) -> &'static str {
+    Box::leak(text.into_boxed_str())
+}
+
+fn retry_of(id: DestinationId) -> &'static str {
+    selector(format!("channel-retry-{}", id.get()))
+}
+
+fn live_at(kbps: u32) -> LinkStatus {
+    LinkStatus::Live {
+        bitrate_kbps: kbps,
+        dropped_frames: 0,
+        congested: false,
+    }
+}
+
+fn row_detail(view: &Entity<ProductionView>, cx: &mut VisualTestContext, index: usize) -> String {
+    view.read_with(cx, |view, _| view.channels.rows()[index].detail.to_string())
+}
+
+fn shown_summary(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |view, _| {
+        view.live.summary().map(|summary| summary.label.to_string())
+    })
+}
+
+#[test]
+fn each_channel_draws_its_stream_status_and_the_bar_sums_them_up() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 2 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) =
+        open_channels(&live, &recorder, &[true, true, false], (1440.0, 900.0));
+    cx.simulate_accessibility_activation();
+    let (first, second) = (ids[0], ids[1]);
+    live.stream.set(second, live_at(6_150), Some(65));
+
+    let cases = [
+        (
+            LinkStatus::Connecting,
+            None,
+            "Connecting · Custom server · RTMP",
+            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+        ),
+        (
+            live_at(2_500),
+            Some(3_725),
+            "Live 1:02:05 · 2.5 Mbps",
+            "Live 1:02:05 · 8.7 Mbps, on 2 of 2 channels",
+        ),
+        (
+            LinkStatus::Reconnecting {
+                attempt: 3,
+                next_delay: Duration::from_secs(4),
+                reason: StreamFailure::ConnectionLost,
+            },
+            None,
+            "Reconnecting (attempt 3)",
+            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+        ),
+        (
+            LinkStatus::Failed {
+                reason: StreamFailure::ConnectionRefused,
+            },
+            None,
+            "Failed: Connection refused",
+            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+        ),
+        (
+            LinkStatus::Stopping,
+            None,
+            "Stopping · Custom server · RTMP",
+            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+        ),
+        (
+            LinkStatus::Stopped,
+            None,
+            "Stopped · Custom server · RTMP",
+            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+        ),
+    ];
+    for (status, live_for, row, summary) in cases {
+        live.stream.set(first, status, live_for);
+        sample(&mut cx);
+        assert_eq!(row_detail(&view, &mut cx, 0), row, "{status:?}");
+        assert_eq!(shown_summary(&view, &mut cx).as_deref(), Some(summary));
+        let tree = drawn(&mut cx);
+        assert!(tree.contains(&format!("\"{row}\"")), "{row:?} is not drawn");
+        assert!(
+            tree.contains(&format!("\"{summary}\"")),
+            "{summary:?} is not drawn"
+        );
+        let failed = matches!(status, LinkStatus::Failed { .. });
+        assert_eq!(
+            cx.debug_bounds(retry_of(first)).is_some(),
+            failed,
+            "Retry is drawn only while {status:?} is a failure"
+        );
+        if failed {
+            assert!(
+                tree.contains("Failed: the server refused the connection or could not be reached."),
+                "the full reason is the row's description"
+            );
+        }
+    }
+    // The channel switched off is not part of the stream.
+    assert_eq!(
+        row_detail(&view, &mut cx, 2),
+        "Offline · Custom server · RTMP"
+    );
+    assert!(cx.debug_bounds("live-summary").is_some());
+
+    // The stream ends: the summary goes, the rows keep their last state.
+    live.set(LiveStatus::Ready { problem: None });
+    live.stream.set(second, LinkStatus::Stopped, None);
+    sample(&mut cx);
+    assert_eq!(shown_summary(&view, &mut cx), None);
+    assert_eq!(cx.debug_bounds("live-summary"), None);
+    assert_eq!(
+        row_detail(&view, &mut cx, 1),
+        "Stopped · Custom server · RTMP"
+    );
+}
+
+#[test]
+fn the_bar_reads_connecting_reconnecting_and_failed_while_none_is_live() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 1 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) = open_channels(&live, &recorder, &[true], (1440.0, 900.0));
+    cx.simulate_accessibility_activation();
+    let id = ids[0];
+    for (status, text) in [
+        (LinkStatus::Connecting, "Connecting…"),
+        (
+            LinkStatus::Reconnecting {
+                attempt: 2,
+                next_delay: Duration::from_secs(2),
+                reason: StreamFailure::TimedOut,
+            },
+            "Reconnecting (attempt 2)",
+        ),
+        (
+            LinkStatus::Failed {
+                reason: StreamFailure::Rejected,
+            },
+            "Failed: Stream key rejected, on 1 channel",
+        ),
+    ] {
+        live.stream.set(id, status, None);
+        sample(&mut cx);
+        assert_eq!(shown_summary(&view, &mut cx).as_deref(), Some(text));
+        assert!(drawn(&mut cx).contains(&format!("\"{text}\"")), "{text:?}");
+        let failed = matches!(status, LinkStatus::Failed { .. });
+        assert_eq!(cx.debug_bounds("live-retry").is_some(), failed);
+    }
+}
+
+#[test]
+fn a_retry_connects_only_the_failed_channel_and_stops_nothing() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 2 });
+    let recorder = FakeRecorder::with(RecorderStatus::Recording {
+        path: PathBuf::from("Clip.mp4"),
+        recorded: Duration::from_secs(12),
+    });
+    let (Opened { mut cx, view }, ids) =
+        open_channels(&live, &recorder, &[true, true], (1440.0, 900.0));
+    let (healthy, failed) = (ids[0], ids[1]);
+    live.stream.set(healthy, live_at(6_000), Some(30));
+    live.stream.set(
+        failed,
+        LinkStatus::Failed {
+            reason: StreamFailure::Rejected,
+        },
+        None,
+    );
+    sample(&mut cx);
+    assert_eq!(row_detail(&view, &mut cx, 1), "Failed: Stream key rejected");
+    assert_eq!(cx.debug_bounds(retry_of(healthy)), None);
+
+    let retry = cx
+        .debug_bounds(retry_of(failed))
+        .expect("the failed channel offers Retry");
+    cx.simulate_click(retry.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(live.retried(), [failed]);
+    assert_eq!(
+        row_detail(&view, &mut cx, 1),
+        "Connecting · Custom server · RTMP"
+    );
+    assert_eq!(cx.debug_bounds(retry_of(failed)), None, "Retry is gone");
+    assert_eq!(row_detail(&view, &mut cx, 0), "Live 0:30 · 6.0 Mbps");
+    // Nothing else was asked of the stream or the recording.
+    assert_eq!(live.starts.load(Ordering::SeqCst), 0);
+    assert_eq!(live.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
+    assert_eq!(go_live_label(&view, &mut cx), "End Live");
+}
+
+#[test]
+fn the_bars_retry_connects_every_failed_channel_and_nothing_else() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 3 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view: _ }, ids) =
+        open_channels(&live, &recorder, &[true, true, true], (1440.0, 900.0));
+    live.stream.set(ids[0], live_at(6_000), Some(30));
+    for id in &ids[1..] {
+        live.stream.set(
+            *id,
+            LinkStatus::Failed {
+                reason: StreamFailure::TimedOut,
+            },
+            None,
+        );
+    }
+    sample(&mut cx);
+    let retry = cx
+        .debug_bounds("live-retry")
+        .expect("the bar offers Retry while a channel failed");
+    cx.simulate_click(retry.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(live.retried(), ids[1..]);
+    assert_eq!(cx.debug_bounds("live-retry"), None);
+    assert_eq!(live.stops.load(Ordering::SeqCst), 0);
+}
+
+#[test]
+fn tab_goes_from_go_live_to_the_bars_retry_then_record_and_between_channel_retries() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 2 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) =
+        open_channels(&live, &recorder, &[true, true], (1440.0, 900.0));
+    for id in &ids {
+        live.stream.set(
+            *id,
+            LinkStatus::Failed {
+                reason: StreamFailure::HostNotFound,
+            },
+            None,
+        );
+    }
+    sample(&mut cx);
+    let focused = |cx: &mut VisualTestContext, pick: &dyn Fn(&ProductionView) -> FocusHandle| {
+        cx.update(|window, cx| view.read_with(cx, |view, _| pick(view).is_focused(window)))
+    };
+
+    // The keyboard moves the focus to Go Live, then on.
+    press(&mut cx, "tab");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.transport.go_live.focus(window, cx));
+    });
+    frames(&mut cx, 1);
+    press(&mut cx, "tab");
+    frames(&mut cx, 1);
+    assert!(
+        focused(&mut cx, &|view| view.transport.retry.clone()),
+        "Tab goes from Go Live to the bar's Retry"
+    );
+    press(&mut cx, "tab");
+    frames(&mut cx, 1);
+    assert!(
+        focused(&mut cx, &|view| view.transport.record.clone()),
+        "then to Record"
+    );
+    press(&mut cx, "shift-tab");
+    press(&mut cx, "shift-tab");
+    frames(&mut cx, 1);
+    assert!(
+        focused(&mut cx, &|view| view.transport.go_live.clone()),
+        "Shift+Tab goes back"
+    );
+
+    // Each channel's Retry is a Tab stop, in the channels' order.
+    let first = ids[0];
+    let second = ids[1];
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.channel_focus[&first].focus(window, cx));
+    });
+    frames(&mut cx, 1);
+    press(&mut cx, "tab");
+    frames(&mut cx, 1);
+    assert!(
+        focused(&mut cx, &|view| view.channel_focus[&second].clone()),
+        "Tab goes from the first channel's Retry to the second's"
+    );
+    // Enter on it retries that channel alone.
+    press(&mut cx, "enter");
+    frames(&mut cx, 2);
+    assert_eq!(live.retried(), [second]);
+}
+
+#[test]
+fn go_live_says_to_turn_on_a_channel_even_where_streaming_is_unavailable() {
+    // The in-memory services: streaming is not available in this build.
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, view } = open(&recorder);
+    cx.simulate_accessibility_activation();
+    let reason = view.read_with(&cx, |view, _| {
+        view.live
+            .shown(view.channels.enabled_count())
+            .availability
+            .reason
+            .clone()
+    });
+    assert_eq!(reason.as_deref(), Some("Turn on a channel first."));
+    // On keyboard focus its tooltip says it at once.
+    press(&mut cx, "tab");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.transport.go_live.focus(window, cx));
+    });
+    frames(&mut cx, 2);
+    assert!(cx.debug_bounds("tooltip").is_some(), "the tooltip shows");
+    let tree = drawn(&mut cx);
+    assert!(tree.contains("Turn on a channel first."));
+    assert!(!tree.contains("Streaming is not available"));
+}
+
+#[test]
+fn the_bar_fits_with_a_stream_and_a_recording_running_down_to_the_smallest_window() {
+    // The window's smallest size (see the test above), the compact bar's
+    // widest window, the narrowest full bar, and the narrowest window with
+    // the summary's Retry.
+    for (width, without_retry) in [
+        (926.0, true),
+        (1_199.0, true),
+        (1_200.0, true),
+        (1_279.0, true),
+        (1_280.0, false),
+        (1_440.0, false),
+    ] {
+        let live = FakeLive::with(LiveStatus::Live { destinations: 2 });
+        let recorder = FakeRecorder::with(RecorderStatus::Recording {
+            path: PathBuf::from("Clip.mp4"),
+            recorded: Duration::from_secs(99 * 3_600 + 59 * 60 + 59),
+        });
+        let (Opened { mut cx, .. }, ids) =
+            open_channels(&live, &recorder, &[true, true], (width, 720.0));
+        // The widest summary: the longest time and two digits of megabits.
+        live.stream
+            .set(ids[0], live_at(50_000), Some(99 * 3_600 + 59 * 60 + 59));
+        live.stream.set(
+            ids[1],
+            LinkStatus::Failed {
+                reason: StreamFailure::Tls,
+            },
+            None,
+        );
+        sample(&mut cx);
+        let summary = cx
+            .debug_bounds("live-summary")
+            .expect("the summary is drawn");
+        let menu = cx
+            .debug_bounds("layout-menu-button")
+            .expect("the layout menu button is drawn");
+        assert!(f32::from(menu.right()) <= width, "{width}: {menu:?}");
+        let retry = cx.debug_bounds("live-retry");
+        assert_eq!(retry.is_none(), without_retry, "{width}: the bar's Retry");
+        if let Some(retry) = retry {
+            assert!(summary.right() <= retry.left(), "{summary:?} {retry:?}");
+        }
+        println!(
+            "{width} px window: summary {:.0} px wide, retry {:?} px, layout menu ends at {:.0} px",
+            f32::from(summary.size.width),
+            retry.map(|retry| f32::from(retry.size.width).round()),
+            f32::from(menu.right())
+        );
+    }
 }

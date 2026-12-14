@@ -116,7 +116,9 @@ pub struct GoLiveControl {
 
 impl GoLiveControl {
     /// The control for `status` (`None` before the first read), with
-    /// `pending` in flight and `channels_on` channels switched on.
+    /// `pending` in flight and `channels_on` channels switched on. It can
+    /// start only with a channel on; with every channel off its reason
+    /// says so, before the stream's own (checking, or not available).
     pub fn from_status(
         status: Option<&LiveStatus>,
         pending: Option<LiveAction>,
@@ -135,19 +137,24 @@ impl GoLiveControl {
             (_, Some(LiveAction::Stop)) | (Some(LiveStatus::Stopping), _) => {
                 control("Ending…", None, Availability::blocked(GO_LIVE_STOPPING))
             }
+            (Some(LiveStatus::Live { .. }), None) => {
+                control("End Live", Some(LiveAction::Stop), Availability::ready())
+            }
+            // With every channel off, that is the reason, whatever else
+            // stands in the way: it is the one the user can act on here.
+            (status, None) if channels_on == 0 => {
+                let mut off = control("Go Live", None, Availability::blocked(GO_LIVE_NO_CHANNEL));
+                if let Some(LiveStatus::Ready { problem }) = status {
+                    off.problem = problem.clone().map(SharedString::from);
+                }
+                off
+            }
             (None, None) => control("Go Live", None, Availability::blocked(GO_LIVE_CHECKING)),
             (Some(LiveStatus::Unavailable { reason }), None) => {
                 control("Go Live", None, Availability::blocked(reason.clone()))
             }
-            (Some(LiveStatus::Live { .. }), None) => {
-                control("End Live", Some(LiveAction::Stop), Availability::ready())
-            }
             (Some(LiveStatus::Ready { problem }), None) => {
-                let mut ready = if channels_on == 0 {
-                    control("Go Live", None, Availability::blocked(GO_LIVE_NO_CHANNEL))
-                } else {
-                    control("Go Live", Some(LiveAction::Start), Availability::ready())
-                };
+                let mut ready = control("Go Live", Some(LiveAction::Start), Availability::ready());
                 ready.problem = problem.clone().map(SharedString::from);
                 ready
             }
@@ -568,6 +575,12 @@ mod tests {
             reason(control(Some(&unavailable), None, 3)).as_deref(),
             Some("Streaming is not available in this build.")
         );
+        // Every channel off: that is what Go Live says, before the rest.
+        for status in [None, Some(&unavailable)] {
+            let off = control(status, None, 0);
+            assert_eq!(reason(off.clone()).as_deref(), Some(GO_LIVE_NO_CHANNEL));
+            assert!(off.is_blocked());
+        }
         let ready = live_ready(None);
         assert_eq!(
             reason(control(Some(&ready), None, 0)).as_deref(),
@@ -855,7 +868,7 @@ mod tests {
 
     #[test]
     fn the_status_line_names_the_hovered_controls_reason() {
-        let go_live = GoLiveControl::from_status(None, None, 0);
+        let go_live = GoLiveControl::from_status(None, None, 1);
         let record = RecordControl::from_status(None, None);
         let camera = VirtualCameraControl::from_status(
             Some(&VirtualCameraStatus::Unsupported {
