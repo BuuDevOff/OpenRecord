@@ -33,13 +33,17 @@ compositor (ADR-0002) and without blocking its thread.
 ## Decision
 
 1. **A use case in the application layer.** `ProgramPreviewService`
-   runs one worker thread while the preview stage is on screen. Each tick
-   (30 a second at most) it reads the scene service's revision, rebuilds
-   the render list when it changed, opens the inputs the list needs and
-   closes the others, takes the newest frame of every capture, composes,
-   and publishes the frame; a still scene is drawn once. The UI reads the
-   newest frame through the `ProgramPreview` port; it never waits on the
-   worker.
+   runs one worker thread while the preview stage is on screen. It wakes
+   at the frame rate (30 a second) and at once when the scenes change,
+   reads the scene service's revision, rebuilds the render list when it
+   changed, opens the inputs the list needs and closes the others, takes
+   the newest frame of every capture, composes, and publishes the frame
+   with the scenes, the revision and the source sizes it was drawn from
+   (`ProgramPreview::drawn`); a still scene is drawn once. It draws one
+   frame at a time: edits made while a frame is drawn are drawn together
+   in the next. The UI reads the newest frame through the
+   `ProgramPreview` port, and `ProgramPreview::subscribe` wakes it when
+   one is published; it never waits on the worker.
 2. **Inputs per source, shared by every layer that shows it.** A display
    source opens one capture session on its target, with its cursor
    setting, and keeps it while any visible layer uses it. A colour source
@@ -68,8 +72,9 @@ compositor (ADR-0002) and without blocking its thread.
    file dialog for images, a few colours, and "Fit to canvas" for every
    item but a group. Each choice is an undoable edit of the scene.
 7. **The stage drives the worker.** It starts the preview at the PC
-   canvas's size in physical pixels, polls the port about 30 times a
-   second on the background executor, and shows each new frame as a GPUI
+   canvas's size in physical pixels, reads the port on the background
+   executor as soon as a frame is published, and at least about 30 times
+   a second for its status, and shows each new frame as a GPUI
    `RenderImage`, dropping the previous one. It stops the preview, closing
    every capture, when the window is hidden or a redraw it asked for goes
    unanswered for half a second (the stage left the screen). A start

@@ -37,8 +37,11 @@ supersede an earlier one; we never edit history.
 | [0027](0027-record-control-from-the-app.md) | Record control from the app | proposed |
 | [0028](0028-program-preview-of-the-active-scene.md) | Program preview of the active scene | proposed |
 | [0029](0029-arranging-items-on-the-canvas.md) | Arranging items on the canvas | proposed |
+| [0030](0030-gpu-program-preview.md) | Program preview drawn on the GPU | proposed |
 | [0031](0031-recovery-at-startup-and-the-recovery-report.md) | Recovery at startup and the recovery report | proposed |
 | [0032](0032-keeping-the-blur-through-maximize-and-restore.md) | Keeping the blur through maximize and restore | proposed |
+| [0033](0033-virtual-camera-self-install.md) | The app installs its virtual camera component, and the user names the camera | proposed |
+| [0034](0034-preview-exposure.md) | Render only what can be seen (preview exposure) | proposed |
 | [0035](0035-automatic-releases-from-the-workspace-version.md) | Automatic releases from the workspace version | proposed |
 | [0036](0036-update-check-against-github-releases.md) | Update check against the GitHub releases | proposed |
 | [0040](0040-headless-ui-test-harness.md) | Headless UI tests on GPUI's test platform | proposed |

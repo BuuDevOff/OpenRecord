@@ -6,10 +6,11 @@
 //! are canvas pixels, x to the right and y down, as in the scene model.
 //!
 //! Every visible item has a *box*. For a source or a nested scene it is
-//! the rectangle its transform places: its bounds, or its content scaled.
-//! For a group it is the smallest rectangle, in the group's own axes,
-//! around the boxes of its members. A box's *frame* maps
-//! `[0, width] × [0, height]` to the canvas, so a rotated box stays a
+//! the rectangle its content is drawn into: the content scaled, or fitted
+//! into its bounds, which may leave part of the bounds empty or let the
+//! content overflow them. For a group it is the smallest rectangle, in the
+//! group's own axes, around the boxes of its members. A box's *frame*
+//! maps `[0, width] × [0, height]` to the canvas, so a rotated box stays a
 //! rectangle in its frame.
 
 mod edit;
@@ -63,6 +64,10 @@ pub struct Placed {
     pub frame: Affine2,
     /// Width and height of the box, in its own units.
     pub size: (f64, f64),
+    /// Where the item's position lies in the box, in the box's units: the
+    /// point its alignment pins and its rotation turns about. For a group,
+    /// the origin of the group's axes.
+    pub anchor: (f64, f64),
     /// For a group: the corner of its box in the group's own axes. For a
     /// box: `(0, 0)`.
     pub offset: (f64, f64),
@@ -97,23 +102,28 @@ impl Placed {
 
     /// This item with `transform` instead of its own, laid out again; its
     /// members, for a group, keep their places in the group. `None` when
-    /// `transform` flattens it.
+    /// `transform` flattens it or crops all of it.
     #[must_use]
     pub fn with_transform(&self, transform: Transform) -> Option<Self> {
-        let (frame, size) = if let (Shape::Box, Some(content)) = (self.shape, self.content) {
-            let size = box_size(&transform, extent(content.cropped));
-            (self.parent.compose(box_matrix(&transform, size)), size)
-        } else {
-            let frame = self
-                .parent
-                .compose(transform.group_matrix())
-                .compose(Affine2::translation(self.offset.0, self.offset.1));
-            (frame, self.size)
-        };
+        let (frame, size, anchor, content) =
+            if let (Shape::Box, Some(content)) = (self.shape, self.content) {
+                let cropped = transform.crop.apply(content.uncropped)?;
+                let (size, anchor) = drawn(&transform, extent(cropped));
+                let frame = self.parent.compose(box_matrix(&transform, anchor));
+                (frame, size, anchor, Some(Content { cropped, ..content }))
+            } else {
+                let frame = self
+                    .parent
+                    .compose(transform.group_matrix())
+                    .compose(Affine2::translation(self.offset.0, self.offset.1));
+                (frame, self.size, self.anchor, self.content)
+            };
         (usable(frame) && size.0 > 0.0 && size.1 > 0.0).then(|| Self {
             transform,
             frame,
             size,
+            anchor,
+            content,
             ..self.clone()
         })
     }
@@ -246,8 +256,8 @@ impl Walker<'_> {
         let Some(cropped) = item.transform.crop.apply(uncropped) else {
             return;
         };
-        let size = box_size(&item.transform, extent(cropped));
-        let frame = parent.compose(box_matrix(&item.transform, size));
+        let (size, anchor) = drawn(&item.transform, extent(cropped));
+        let frame = parent.compose(box_matrix(&item.transform, anchor));
         if !usable(frame) || size.0 <= 0.0 || size.1 <= 0.0 {
             return;
         }
@@ -260,6 +270,7 @@ impl Walker<'_> {
             parent,
             frame,
             size,
+            anchor,
             offset: (0.0, 0.0),
             content: Some(Content { uncropped, cropped }),
         });
@@ -300,6 +311,7 @@ impl Walker<'_> {
                 parent,
                 frame: matrix.compose(Affine2::translation(rect.x, rect.y)),
                 size: (rect.width, rect.height),
+                anchor: (-rect.x, -rect.y),
                 offset: (rect.x, rect.y),
                 content: None,
             },
@@ -307,28 +319,40 @@ impl Walker<'_> {
     }
 }
 
-/// Width and height of the box `transform` gives content `content`
-/// large.
-fn box_size(transform: &Transform, content: (f64, f64)) -> (f64, f64) {
+/// The box `transform` draws content `content` large into, as
+/// `Transform::matrix` places it: its width and height, and where the
+/// position lies in it. With bounds, the content is fitted into them and
+/// placed by their alignment, and the position is the bounds' anchor.
+fn drawn(transform: &Transform, content: (f64, f64)) -> ((f64, f64), (f64, f64)) {
+    let (ax, ay) = transform.alignment.fractions();
     match transform.bounds {
-        None => (
-            content.0 * f64::from(transform.scale.x).abs(),
-            content.1 * f64::from(transform.scale.y).abs(),
-        ),
-        Some(bounds) => (f64::from(bounds.size.x), f64::from(bounds.size.y)),
+        None => {
+            let size = (
+                content.0 * f64::from(transform.scale.x).abs(),
+                content.1 * f64::from(transform.scale.y).abs(),
+            );
+            (size, (ax * size.0, ay * size.1))
+        }
+        Some(bounds) => {
+            let outer = (f64::from(bounds.size.x), f64::from(bounds.size.y));
+            let (kx, ky) = bounds.fit.factors(content, outer);
+            let size = (content.0 * kx, content.1 * ky);
+            let (fx, fy) = bounds.align.fractions();
+            let offset = ((outer.0 - size.0) * fx, (outer.1 - size.1) * fy);
+            (size, (ax * outer.0 - offset.0, ay * outer.1 - offset.1))
+        }
     }
 }
 
-/// Map from the box of `transform`, `size` large, to the item's parent:
-/// its anchor at the position, turned about it.
-fn box_matrix(transform: &Transform, size: (f64, f64)) -> Affine2 {
-    let (ax, ay) = transform.alignment.fractions();
+/// Map from the box of `transform` to the item's parent: the box's point
+/// `anchor` at the position, turned about it.
+fn box_matrix(transform: &Transform, anchor: (f64, f64)) -> Affine2 {
     Affine2::translation(
         f64::from(transform.position.x),
         f64::from(transform.position.y),
     )
     .compose(Affine2::rotation_deg(f64::from(transform.rotation_deg)))
-    .compose(Affine2::translation(-ax * size.0, -ay * size.1))
+    .compose(Affine2::translation(-anchor.0, -anchor.1))
 }
 
 fn extent(size: Size) -> (f64, f64) {

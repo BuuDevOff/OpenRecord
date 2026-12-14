@@ -22,6 +22,8 @@ pub enum SettingsCategory {
     Video,
     /// Audio devices, tracks, routing and monitoring.
     Audio,
+    /// The virtual camera's name and its component (ADR-0033).
+    VirtualCamera,
     /// Keyboard shortcuts.
     Hotkeys,
     /// Threads, GPU and diagnostics.
@@ -34,7 +36,7 @@ pub enum SettingsCategory {
 
 impl SettingsCategory {
     /// Every category, in rail order.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::General,
         Self::Appearance,
         Self::Accounts,
@@ -44,6 +46,7 @@ impl SettingsCategory {
         Self::Recovery,
         Self::Video,
         Self::Audio,
+        Self::VirtualCamera,
         Self::Hotkeys,
         Self::Advanced,
         Self::Privacy,
@@ -68,6 +71,7 @@ impl SettingsCategory {
             Self::Recovery => "Recovery",
             Self::Video => "Video",
             Self::Audio => "Audio",
+            Self::VirtualCamera => "Virtual camera",
             Self::Hotkeys => "Hotkeys",
             Self::Advanced => "Advanced",
             Self::Privacy => "Privacy",
@@ -87,6 +91,7 @@ impl SettingsCategory {
             Self::Recovery => "Replay buffer, disk reserve and recovery journal.",
             Self::Video => "Canvases, resolutions, frame rates and color.",
             Self::Audio => "Devices, tracks, routing and monitoring.",
+            Self::VirtualCamera => "The webcam other apps can use, and its name.",
             Self::Hotkeys => "Global and in-app shortcuts.",
             Self::Advanced => "Threads, GPU and diagnostics.",
             Self::Privacy => "Telemetry and data retention.",
@@ -107,6 +112,7 @@ impl SettingsCategory {
             Self::Recovery => "recovery",
             Self::Video => "video",
             Self::Audio => "audio",
+            Self::VirtualCamera => "camera",
             Self::Hotkeys => "hotkeys",
             Self::Advanced => "advanced",
             Self::Privacy => "privacy",
@@ -154,7 +160,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn thirteen_categories_in_rail_order() {
+    fn fourteen_categories_in_rail_order() {
         let labels: Vec<&str> = SettingsCategory::ALL.iter().map(|c| c.label()).collect();
         assert_eq!(
             labels,
@@ -168,6 +174,7 @@ mod tests {
                 "Recovery",
                 "Video",
                 "Audio",
+                "Virtual camera",
                 "Hotkeys",
                 "Advanced",
                 "Privacy",

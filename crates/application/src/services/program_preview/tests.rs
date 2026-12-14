@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use crossbeam_channel::Sender;
+use futures::FutureExt;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::source::{CaptureTarget, SourceKind, SourceKindTag};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
@@ -206,6 +207,11 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_at(FrameRate { num: 200, den: 1 })
+}
+
+/// A preview of an empty active scene at `frame_rate`.
+fn fixture_at(frame_rate: FrameRate) -> Fixture {
     let scenes = Arc::new(SceneService::in_memory());
     let scene = scenes.add_scene(Some("Main")).unwrap();
     scenes.set_active(scene).unwrap();
@@ -221,7 +227,7 @@ fn fixture() -> Fixture {
             renderer: Arc::clone(&renderer) as Arc<dyn PreviewRenderer>,
         },
         PreviewConfig {
-            frame_rate: FrameRate { num: 200, den: 1 },
+            frame_rate,
             ..PreviewConfig::DEFAULT
         },
     );
@@ -274,6 +280,96 @@ fn the_sizes_sources_were_drawn_at_are_published_until_stop() {
     assert_eq!(f.preview.source_sizes().get(&source), Some(&size));
     f.preview.stop();
     assert!(f.preview.source_sizes().is_empty());
+}
+
+#[test]
+fn a_frame_tells_the_scenes_it_was_drawn_from() {
+    let f = fixture();
+    assert!(f.preview.drawn().is_none());
+    let (source, item) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    let revision = f.scenes.revision();
+    f.preview.start(192, 108);
+    wait_for("a frame", || f.preview.drawn().is_some());
+    let drawn = f.preview.drawn().unwrap();
+    assert_eq!(drawn.scene, Some(f.scene));
+    assert!(drawn.collection.item(f.scene, item).is_some());
+    assert!(drawn.revision >= revision);
+    assert!(drawn.sizes.contains_key(&source));
+    assert_eq!(drawn.sizes, f.preview.source_sizes());
+    assert_eq!(Some(&drawn.frame), f.preview.latest().as_ref());
+
+    // An edit is shown by a later frame, drawn from the edited scenes.
+    f.scenes.remove_items(f.scene, &[item]).unwrap();
+    let removed = f.scenes.revision();
+    wait_for("a frame of the edit", || {
+        f.preview
+            .drawn()
+            .is_some_and(|drawn| drawn.revision >= removed)
+    });
+    let drawn = f.preview.drawn().unwrap();
+    assert!(drawn.collection.item(f.scene, item).is_none());
+    f.preview.stop();
+    assert!(f.preview.drawn().is_none());
+}
+
+#[test]
+fn an_edit_is_drawn_at_once_not_at_the_next_tick() {
+    // One tick a second: only the edit can wake the thread sooner.
+    let f = fixture_at(FrameRate { num: 1, den: 1 });
+    let (source, _) = f
+        .scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for("a frame", || f.preview.latest().is_some());
+    let first = f.preview.latest().unwrap().sequence;
+    let edited = Instant::now();
+    f.scenes
+        .set_source_kind(
+            source,
+            SourceKind::Color {
+                rgba: 0xFF_00_00_FF,
+                size: Size::new(960, 540),
+            },
+            None,
+        )
+        .unwrap();
+    wait_for("a frame of the edit", || {
+        f.preview
+            .latest()
+            .is_some_and(|frame| frame.sequence > first)
+    });
+    let waited = edited.elapsed();
+    assert!(
+        waited < Duration::from_millis(500),
+        "drawn after {waited:?}"
+    );
+    f.preview.stop();
+}
+
+#[test]
+fn subscribers_wake_once_per_frame_published() {
+    let f = fixture();
+    let mut frames = f.preview.subscribe();
+    assert_eq!(frames.next().now_or_never(), None);
+    f.scenes
+        .add_source(f.scene, SourceKindTag::Color.default_kind(), None)
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for("a wake", || frames.next().now_or_never() == Some(true));
+    assert!(f.preview.latest().is_some());
+    // A still scene publishes nothing more.
+    std::thread::sleep(Duration::from_millis(60));
+    assert_eq!(frames.next().now_or_never(), None);
+    f.preview.stop();
+    // A subscription ends with the preview; the default one never wakes.
+    let Fixture { preview, .. } = f;
+    drop(preview);
+    assert_eq!(frames.next().now_or_never(), Some(false));
+    assert_eq!(FrameSubscription::never().next().now_or_never(), None);
 }
 
 #[test]

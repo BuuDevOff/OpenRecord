@@ -13,8 +13,10 @@
 //!   JSON file, written atomically (ADR-0014);
 //! - [`credentials`]: stream keys and tokens in the operating system's
 //!   credential store (ADR-0014);
-//! - [`preferences`]: the user's preferences (the window's appearance) in
-//!   a versioned JSON file, written atomically;
+//! - [`preferences`]: the user's preferences (the window's appearance and
+//!   the recordings folder) in a versioned JSON file, written atomically;
+//! - [`folder_check`]: whether a folder can take recordings, made when
+//!   missing and checked with a temporary file (ADR-0027);
 //! - [`scenes`]: the user's scene collection in a versioned JSON file,
 //!   with migrations, and the import and export of collection files
 //!   (ADR-0026);
@@ -29,6 +31,7 @@ pub mod audio_routing;
 mod claim;
 pub mod credentials;
 pub mod destinations;
+pub mod folder_check;
 pub mod paths;
 pub mod preferences;
 pub mod scenes;
@@ -40,6 +43,7 @@ pub use audio_routing::{
 };
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
+pub use folder_check::FsFolderCheck;
 pub use paths::config_dir;
 pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};
 pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};

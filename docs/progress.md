@@ -30,16 +30,79 @@ to an AV1 video track. An RTMP/RTMPS client publishes to several
 destinations with per-destination congestion control. The desktop app
 shows the Glass UI shell (Windows verified) with the Production
 workspace, the scenes rail and the settings pages, and draws the active
-scene's display, image and color sources in the PC preview (display
-capture on Windows only), where they can be selected, moved, resized
-and cropped. Its Record button records the primary display on Windows
-(video only, not the scene); it does not drive audio or streaming yet.
+scene's display, image and color sources in the PC preview, with
+Direct3D 11 on Windows (display capture on Windows only), where they
+can be selected, moved, resized and cropped. Its Record button records
+the primary display on Windows (video only, not the scene); it does not
+drive audio or streaming yet.
 At startup the app scans its recordings folder, reports recordings left
 by a crash, repairs them to a checked copy on request, and removes an
 original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-14 — The seven older feature branches merged into main
+
+- Task / milestone: no new `TASK.md` item. The branches' own items came
+  in with them (4.7a, 7.9h, 8.1d, 8.1e and the exposure items); notes
+  added to 4.7a, 7.9d, 7.9h, 8.1d, 11.7f, 11.8d and 13.2c.
+- Branch `v1/int`, from `main` at `3aee21f`. Merge commits:
+  `f4d83f8` (`feat/recordings-folder`), `1a6a090` (`fix/canvas-outline`),
+  `af7e136` (`feat/gpu-preview`), `1339ef4` (`feat/preview-exposure`),
+  `98a88fe` (`feat/vcam-self-install`). `feat/progress-treemap` and
+  `feat/ui-short-copy` were not merged: `git cherry` finds every one of
+  their commits already on `main` (same patch ids). Each merge was made
+  and then reviewed by a separate pass that read `git show
+  --remerge-diff` and compared every file with both parents; nothing
+  either side changed was dropped.
+- Conflicts and how they were resolved:
+  - `preferences.json`: `main` was at format 4. The recordings folder
+    makes it 5 and the virtual camera's name 6. Versions 1 to 5 still
+    read; new tests read a version 4 and a version 5 file, and the
+    version 3 files written by the recordings-folder and camera branches
+    (each kept its own field in its version 3), and rewrite them as 6.
+  - Recording: one `RecordingsFolderService` feeds the recorder, the
+    Recording page and the startup scan; `main`'s recovery wiring stays.
+    The transport bar keeps `main`'s cached controls, icons and Tab
+    stops; Show in folder is a Tab stop with the focus ring.
+  - `TASK.md`: the exposure branch's 13.2a to 13.2c became 13.2c to 13.2e
+    (`main` already used 13.2a and 13.2b). No other id changed.
+  - `production/mod.rs`, `services.rs`, ports, `Cargo.toml` and
+    `Cargo.lock`, ADR index, CHANGELOG, progress log: both sides kept;
+    `cargo metadata --locked` passes. The window backdrop code is
+    `main`'s, untouched.
+- Found and fixed on the merged tree:
+  - The preview stage now reads `drawn()` only; the render cost test's
+    fake answered `latest()` only (`a956fca`, `fdfb83d`).
+  - Closing the virtual camera setup dialog left the keyboard focus on
+    its name field, which is no longer drawn, so the Production shortcuts
+    did nothing. A headless test failed (Record start count 0, expected
+    1) before `051e6f4` and passes after it.
+  - Tests added by the review passes: Show in folder as a Tab stop
+    (`5dacd91`), a version 3 preferences file with a recordings folder
+    (`c56f490`), and a preview parity scene whose layers lie partly off
+    every canvas edge, which `main` now allows (`c46933b`): on the RTX
+    3090 Ti and WARP, CPU and GPU sources, outside the edge band max 0
+    over 2760438 samples, in the band max 0 over 4362; 7 passed.
+- Render cost: `ui_render_cost` gives the same figures at `3aee21f` and
+  after the first two merges (ProductionView 169 allocations, 47201
+  bytes per render; whole window 707). After the exposure merge,
+  ProductionView makes 170 and the window 708. The table in
+  `docs/benchmarks.md` (139) is older than `3aee21f`.
+- Gate on `fa837fd` (`gate.ps1`): fmt 0, clippy pedantic 0, `cargo test
+  --workspace` 1941 passed, 0 failed, 36 ignored, architecture check
+  passed (25 crates), cargo deny advisories, bans, licenses and sources
+  ok. The 5 new ignored tests are the branches' measurement and live
+  tests and one doc block; none was run.
+- Not verified: no app window was opened, so the recordings folder, the
+  GPU preview, exposure and the camera dialog were not looked at on the
+  merged tree; the camera install has never run for real (no
+  registration, no elevation); Linux and macOS only in CI.
+- Left open: the startup recovery scan reads the folder chosen at
+  startup, not one picked later in the session; the release installer
+  does not ship the camera DLL (an owner decision, ADR-0035); the camera
+  dialog's Install and Cancel are not Tab stops; Production shortcuts
+  such as Ctrl+Shift+R still act while the camera name field has focus.
 ### 2026-12-13 — The research, encoding and UI branches merged on one integration branch
 
 - Task / milestone: no new `TASK.md` item; the branches' own items are
@@ -1880,6 +1943,455 @@ original only after a confirmation that says when the copy is partial.
   area became a flex column; the preview area shrinks while the report is
   open and the Mobile tile's label clipped at one size (the stage's own
   layout); release builds, macOS and Linux were not run.
+### 2026-12-13 — Recordings folder in Settings, and Show in folder
+
+- Task / milestone: owner request of 2026-12-13; `TASK.md` 8.1b split
+  into 8.1b (rest), 8.1d (output directory) and 8.1e (show in folder);
+  ADR-0027, which already put the folder behind the `RecordingFolder`
+  port, so no new ADR.
+- Implementation (branch `feat/recordings-folder`, from `edbe5ee`):
+  - `8cc90da`: the rule in the application layer.
+    `RecordingsFolderService` resolves the debug override (debug builds
+    only), else the folder chosen in Settings, else the default, reads
+    the preference at every start, checks the folder through a new
+    `FolderCheck` port and never falls back; a folder problem fails the
+    start as `RecorderError::Folder` with one sentence and nothing
+    written. `current()` names the folder without touching the disk,
+    for the startup recovery scan. `PreferencesStore` gains the
+    recordings folder (absolute only); the JSON store moves to format
+    version 3 and reads versions 1 and 2 with the default folder.
+  - `9614c94`: `FsFolderCheck` in `crates/storage`: makes a missing
+    folder, then creates a uniquely named `.openrecord-write-check-…tmp`
+    file with `create_new` and deletes it; errors map to plain sentences
+    and a missing drive root reads as "not available".
+  - `7775a8b`: the Recording page of Settings (folder, the rule that
+    named it, Choose… through the system folder dialog, Use default,
+    Open folder); every port call and disk look on the background
+    executor.
+  - `87c87ac`: the composition root builds one service
+    (`apps/desktop/src/recording.rs`, `recordings_folder`) for the
+    recorder and the page; `OPENRECORD_RECORDINGS_DIR` keeps priority
+    in debug builds.
+  - `9160ca9`: Show in folder after a saved recording (until the next
+    start), through GPUI's `reveal_path` once the background executor
+    has found the file; "The last recording was moved or deleted."
+    otherwise. After a start that failed on the folder, the status area
+    offers Settings, which opens the Recording page.
+  - Logs name the rule ("custom folder", "default folder", "debug
+    override folder") and the outcome, never a path.
+- Verification (Windows 11):
+  - Gate at `9160ca9` plus these documents: `cargo fmt --all --
+    --check` clean; `cargo clippy --workspace --all-targets -- -D
+    warnings` clean; `cargo test --workspace` 1505 passed, 0 failed,
+    22 ignored (the UI crate has 312 tests; 48 tests added on the
+    branch, one of them Unix only); architecture check passed (24
+    crates); `cargo deny check` advisories, bans, licenses and sources
+    ok; `treemap --check` up to date. Two earlier workspace runs, made
+    while the machine was busy, each failed one timing test in code
+    this branch does not touch (`openrecord-virtual-camera`
+    `an_idle_worker_ticks`: 0 idle ticks in 100 ms; `recording_pipeline`
+    `an_idle_source_still_reaches_the_file_in_complete_fragments`: 2
+    frames presented instead of 30); both passed alone, and the third
+    full run (`--no-fail-fast`, so every test binary ran) passed. Every commit of the branch builds (`cargo check
+    --workspace --all-targets` at each).
+  - Unit tests added: resolution order (override, chosen, default, no
+    folder), the preference read at every start, no fallback, an
+    unreadable setting; choosing checks then keeps, a refused folder is
+    not kept, reset keeps no path and makes nothing; the folder check
+    against temp folders (writable and left with exactly its contents,
+    missing and made, a file in the way, a missing drive letter); the
+    preferences round trip, version 2 and 1 files, relative or empty
+    folders refused; the Settings page states and the status area's
+    follow-up states.
+  - Read-only folder: tested on Unix only (mode 0o555, skipped as
+    root). On Windows a folder's read-only attribute does not stop files
+    being created in it and the standard library cannot set an access
+    control list, so it is not covered there.
+  - Live check, own debug instance, scratch config folder whose
+    `preferences.json` (format 3) named a scratch recordings folder
+    under `%TEMP%`, no `OPENRECORD_*` debug variables; input posted to
+    the app's own window only:
+    - The startup log said `recordings folder folder="custom folder"`
+      before any click; no log line held a path.
+    - Record, about 3.5 s, Stop: `Open Record 2026-12-13 10-01-30.mp4`
+      (3,466,188 bytes, 105 frames, 0 lost, complete, NVENC H.264) and
+      its journal landed in the scratch folder, with no probe file left.
+      The status line read "Saved Open Record 2026-12-13 10-01-30.mp4"
+      followed by Show in folder (window 1440×900).
+    - Show in folder pressed once: with no Explorer window open before,
+      one new window opened on the scratch folder with that file
+      selected (read through `Shell.Application`), and it was closed.
+    - The Recording page showed the scratch path, "Chosen by you." and
+      the three buttons.
+    - With a file put in the folder's place, Record failed: "Could not
+      start recording: A file has the folder's name." with Settings
+      after it; nothing was written; the Settings link opened the
+      Recording page.
+    - The recording, its journal, the scratch folders and the captures
+      were deleted afterwards.
+- Not done:
+  - Stopped at the owner's request (windows were appearing on their
+    screen) before these live checks: Choose… (the system dialog),
+    Use default and Open folder were not pressed in the app; the moved
+    or deleted note and the narrow-window layout of the status line
+    were not checked on screen (unit tests only). The window was
+    minimised during the check, not by the script, and restored without
+    activation. When `WM_CLOSE` was posted at the end, the process was
+    already gone and its log has no exit line, so how it ended is not
+    known.
+  - Likely defect, not measured: the follow-up button is not shrunk
+    (Show in folder about 105 px, Settings about 65 px), and the status
+    line was about 288 px wide at a 1280 px window before it. So below
+    roughly 1320 px a long "Saved …" name or a folder failure sentence
+    is probably cut off with an ellipsis (the accessible name keeps the
+    whole text). At the default 1440×900 window both fitted whole.
+  - GPUI logs the path at error level if revealing or opening fails
+    inside the system call ("Revealing path … in explorer", "Opening …
+    with system"), and the log bridge forwards it. The app checks the
+    file or folder is there first, so this only remains for failures
+    inside the shell itself.
+  - Linux and macOS were not built locally (only the Windows target is
+    installed); CI builds and tests them.
+### 2026-12-13 — Canvas outline hugs the picture and moves with it (ADR-0028, ADR-0029)
+
+- Task / milestone: two bugs the owner found in the canvas arrangement
+  on `edbe5ee` (`TASK.md` 5.4b); ADR-0028 and ADR-0029 amended, both
+  still proposed. Branch `fix/canvas-outline`, from `edbe5ee`.
+- Diagnosis:
+  - "The size box must fit the image": the outline was the item's
+    bounds, and the preview fits the picture inside them. The owner's
+    image item had 1204.07 × 677.29 Contain bounds, centred, and its
+    file is 1374 × 1278 pixels, so Contain draws it 728.2 × 677.29 in
+    the middle of the bounds. At the 0.967 screen pixels per canvas
+    pixel of the owner's screenshot that is 704 × 655 inside 1164 × 655,
+    the 703 × 654 picture in a 1165 × 655 outline it shows: the black
+    bands lie inside the bounds but outside the drawn picture, which has
+    the whole file's aspect ratio. The file's pixels were not
+    inspected.
+  - "The size box moves faster than the item": the outline was laid out
+    from the scenes as they are now, and the picture is a frame drawn
+    earlier: the preview drew on a 30 fps tick and the stage read it on
+    its own 33 ms poll, so a drag step waited for both.
+- Implementation:
+  - `dd4a4c8`: `ProgramPreview::drawn` publishes each frame with the
+    scenes, the revision and the source sizes it was drawn from; the
+    stage times every drag (each pointer move until the first render
+    that shows it, for the picture and for the outline) and logs the
+    median, p95 and max at debug level, durations only.
+  - `6bc4715`: the box of an item is the rectangle its content is drawn
+    into, as `Transform::matrix` places it, for the outline, the
+    handles, hit-testing, snapping and Center. Resizing a bounded item
+    makes the new box its bounds, and the fit becomes Stretch when the
+    box no longer has the content's aspect ratio.
+  - `819eaf3`: the outlines are laid out from the scenes the frame on
+    screen was drawn from; presses, drags and keys still use the scenes
+    as they are now.
+  - `fc821e2`: the preview thread also wakes when the scenes change and
+    draws the edit as soon as the frame it is drawing is done (one
+    frame at a time, edits made meanwhile drawn together);
+    `ProgramPreview::subscribe` wakes the stage with each frame, and
+    the stage waits for that wake or its poll period.
+  - `3a8d808`: the first move of a drag after a frame is applied at
+    once instead of at the next frame; later moves still wait for the
+    next frame.
+  - `27a5993`: a test that the outlines come from the scenes a frame
+    was drawn from; `aa1ba22`: the preview's scene-change stream stays
+    ended once it ends.
+- Verification:
+  - Gate at `aa1ba22` (Windows 11): fmt and clippy `-D warnings`
+    clean; `cargo test --workspace` 1464 passed, 0 failed, 22 ignored;
+    architecture check passed (24 crates); `cargo deny check` ok. The
+    UI crate has 296 tests.
+  - New and changed tests:
+    - `arrange`: four tests rewritten for the drawn box (every content
+      variant at the root and inside a group turned 30° and scaled 1.5;
+      a contained and a covering picture's box and hit test; a bounded
+      resize that keeps the aspect and one that does not; filling the
+      canvas). On the old geometry they fail (24 passed, 4 failed); on
+      the new one all 28 pass.
+    - Program preview: each frame tells the scenes, revision and sizes
+      it was drawn from; with a 1 fps tick an edit is drawn in under
+      500 ms; subscribers wake once per frame published and see the
+      end of the preview. The 18 preview tests passed five runs in a
+      row.
+    - Stage: a frame keeps the layout of the scenes it was drawn from
+      after the scenes move on (it fails, 700 instead of 100, when the
+      layout is taken from the scenes as they are now); the drag timer
+      counts a move until the first frame that holds it and gives up
+      after 2 s.
+  - Not checked in the app: the box of an image in wide Contain bounds,
+    the click in the empty band beside it, and window captures during a
+    drag showing the box and the picture together. The owner asked to
+    stop launching app windows before these ran; they are covered by
+    the unit tests above only.
+  - Drag timings taken before that, in debug and release builds started
+    from scratch config folders (a 400 × 300 colour patch dragged
+    200 × 100 screen pixels), with mouse moves posted to the app's own
+    window: 20 moves 40 ms apart ("slow") or 100 moves 8 ms apart
+    ("fast"), on the 99 Hz display (10.1 ms a refresh). Each figure is
+    the time from a move to the stage's first render that shows it, as
+    the median of the per-drag medians, then the worst p95 and the
+    largest delay. The machine was shared with other sessions' builds
+    and app windows that could not be controlled, and some drags were
+    disturbed by input from outside and dropped (a move count other
+    than the one posted).
+    - First runs, one after the other, not checked per drag for
+      builds (another session's build was seen running from 08:52:05
+      UTC, during the last run):
+
+      | Build, time (UTC) | Slow: drags, median, p95, max (ms) | Fast: drags, median, p95, max (ms) |
+      |---|---|---|
+      | `dd4a4c8` debug (before), 08:41 | 6, 48.5, 103.0, 108.1 | 4, 62.6, 233.8, 273.5 |
+      | `dd4a4c8` release (before), 08:42 | 6, 46.0, 72.6, 82.8 | 6, 51.5, 77.7, 82.6 |
+      | `fc821e2` debug, 08:47 | 6, 31.8, 138.0, 181.1 | 6, 14.4, 18.1, 28.0 |
+      | `fc821e2` debug, 08:48 | 6, 14.9, 19.3, 28.1 | 6, 14.6, 36.8, 59.8 |
+      | `3a8d808` debug, 08:52 | 6, 18.6, 85.9, 117.7 | 6, 52.7, 108.6, 110.3 |
+
+      The per-drag medians of the slow drags at 08:47 were 47.3, 33.3,
+      30.3, 77.5, 29.5 and 17.3 ms; at 08:52 they were 6.8, 6.5 and
+      10.8 ms for the first three, then 26.4, 40.2 and 38.3 ms.
+
+    - One later round, 09:09 to 09:11 UTC, the builds run back to back,
+      with 2 to 4 build processes of other sessions running during
+      every drag:
+
+      | Build | Slow: drags, median, p95, max (ms) | Fast: drags, median, p95, max (ms) |
+      |---|---|---|
+      | `dd4a4c8` debug (before) | 2, 100.3, 422.9, 422.9 | 3, 154.3, 358.2, 358.4 |
+      | `fc821e2` debug | 2, 35.0, 69.4, 74.8 | 3, 51.7, 69.9, 83.7 |
+      | `3a8d808` debug | 2, 19.0, 40.7, 45.1 | 3, 16.3, 65.0, 77.2 |
+
+    - Before the fix the outline was timed apart from the picture: the
+      median of its per-drag medians was 3.0 to 6.3 ms (7.2 and 16.8 ms
+      under load) while the picture's was 46.0 to 62.6 ms, so the box
+      ran about 40 to 60 ms of motion ahead of the picture, as the owner
+      saw. After it, both are timed from the same frame and are equal by
+      construction.
+    - Reached: after the fix, the fast drags' median was about 15 ms
+      (1.5 refreshes) in three runs and about 52 ms in two (`3a8d808`
+      at 08:52 and `fc821e2` in the later round), which is no better
+      than the 46 to 63 ms before the fix in the first runs. Why some
+      runs stay near 52 ms is not established. It is not one refresh.
+      `3a8d808` has no run that shows it helps, and the release build
+      after the fix was not timed at all; the drags should be timed
+      again when the app may be launched.
+- Not done / limits:
+  - The timings end when the stage renders the frame that shows a move,
+    not when it reaches the screen: presenting it adds up to one more
+    refresh (10.1 ms at 99 Hz) and the desktop compositor's delay, the
+    same before and after the change. The delay cannot be zero: the
+    picture is a frame rendered after the edit.
+  - Two behaviours of a bounded resize are new and need the owner's
+    review with ADR-0029: the new box becomes the bounds, so on the
+    first resize of an item contained in wider bounds the saved bounds
+    shrink to the picture's box and the saved position moves to its
+    corner (the picture itself stays where it was); and a free-aspect
+    resize turns Contain or Cover into Stretch.
+  - Timed on Windows 11 only, with the CPU renderer: before the fix in
+    debug and release, after it in debug only. The Direct3D 11 renderer
+    (in progress on another branch) will change the draw time, so the
+    drag timings should be taken again with it. Linux and macOS were
+    not run locally.
+  - Shift, Alt and Ctrl were not pressed in the app (posted messages do
+    not change `GetKeyState`); free-aspect resizes and crops are
+    unit-tested only.
+
+### 2026-12-13 — Render only what can be seen: exposure tracking (ADR-0034, proposed)
+
+- Task / milestone: owner request of 2026-12-13: do not render the preview
+  when the scene cannot be seen, including a window on another screen that
+  sits under other windows. `TASK.md` 13.2a to 13.2c on the branch,
+  13.2c to 13.2e once merged; ADR-0034.
+- Implementation (branch `feat/preview-exposure`):
+  - `9dc2061`: the `ports::exposure` port. It holds `ExposureTracker`,
+    `ExposureWatch` (a client-area region in physical pixels, its newest
+    `Exposure`, a coalescing change stream), `UnknownExposure` and
+    `ManualExposureTracker`.
+  - `09435a1`: `SystemExposureTracker` in `openrecord-platform`.
+    - Pure modules for rectangle arithmetic, what covers, and when to
+      check.
+    - A Windows thread with out-of-context WinEvent hooks, and display
+      state and session notifications.
+    - Linux and macOS answer `Unknown`.
+  - `3ef3ebe`: the UI bridge `Exposed` (`crates/ui/src/exposure.rs`) and
+    the `UiServices::exposure` field, `Unknown` by default.
+  - `1c19b5a`: resource sampling in Production uses `Exposed` over the
+    whole tab.
+  - `e0796cc`: the desktop app wires `SystemExposureTracker`.
+  - `7fc4629`: the `exposure_probe` example, and a count of display state
+    reports in the tracker's stop log.
+  - `f0cbfab`: the bridge's watch and answer move into a GPUI-free part,
+    tested with `ManualExposureTracker`.
+  - `3148c71`: a reorder reported on the desktop window counts as a
+    change, whatever its object id (not verified live).
+- Verification:
+  - Gate at `3148c71` (Windows 11):
+    - fmt and clippy `-D warnings` are clean.
+    - `cargo test --workspace --no-fail-fast`: 1520 passed, 0 failed, 23
+      ignored. The UI crate has 305 tests.
+    - The architecture check passed (24 crates). `cargo deny check` is ok.
+    - In the first full run, one timing test failed under load:
+      `a_stalled_consumer_pushes_backpressure_to_the_capture_queue` in
+      `tests/pipeline.rs`, which this branch does not touch. It then
+      passed 5 times out of 5 on its own, and in the full rerun above.
+  - New tests:
+    - port: 11;
+    - platform: 39 (region, occlusion, schedule), with partial cover,
+      several windows, several displays and negative coordinates;
+    - UI bridge: 12. Six are for the logical to physical conversion. Six
+      use a manual tracker: the first layout watches the probe's region,
+      later layouts move it, a window without a native handle stays
+      Unknown, every change asks for a redraw (covered, then uncovered),
+      and dropping the bridge ends the watch. The GPUI glue is not tested:
+      the task applying changes, the notify and the observer.
+  - **Live check** on Windows 11, debug builds of the tracker as committed
+    in `7fc4629`. One instance of the app was started with a scratch
+    configuration folder. The probe example
+    watched the middle half of its client area (720×450 of 1440×900 px)
+    and covered it only with windows the probe created. Times are from
+    the probe's action to the change reaching the subscriber:
+    - Covered half: stayed Visible for 500 ms.
+    - Covered fully: Covered in 2.0 ms.
+    - Cover moved away: Visible in 1.8 ms.
+    - Covered again: Covered in 3.5 ms.
+    - Cover hidden: Visible in 2.0 ms.
+    - One window over the left half stayed Visible. A second window over
+      the right half gave Covered in 3.1 ms. Moving it away gave Visible
+      in 2.0 ms.
+    - Instance minimised: Minimized in 13.5 ms. Restored: Visible in
+      1.8 ms.
+    - The app's own tracker logged Minimized and Visible at the same
+      moments. So the Production tab's bridge watches its region in the
+      running app.
+    - Tracker log at stop: 45 checks, 10 changes, slowest check 1898 µs,
+      848 window events of which 98 were about top-level windows, and 1
+      display state report (the one Windows sends at registration).
+  - **Not detected:** a cover raised in Z order with `SetWindowPos`, not
+    moved, shown or activated. No event the tracker counted arrived. The
+    region stayed Visible until an unrelated event 2.3 s later. In two
+    diagnostic runs, a single check made 1.2 to 1.5 ms after the raise
+    answered Covered.
+    The answer is right; only the trigger is missing (ADR-0034, "What is
+    not detected"). The filter then dropped every event not about a whole
+    window, so a reorder reported on the desktop window would have been
+    ignored. `3148c71` now counts it. Open question for the next live run:
+    log the event and object ids received on the desktop window during
+    such a raise.
+  - A second run gave inconsistent results and is not used. Someone was
+    using the desktop at the time, and the instance was minimised and
+    closed outside the probe. In it one uncover took 195 ms, which cannot
+    be attributed. The claim that becoming visible is not delayed rests
+    on the first run and on the schedule's unit tests.
+  - Cost: the slowest check in the first run was 1898 µs (debug, 45
+    checks in the tracker's loop). That does not meet the target of well
+    under 1 ms, and no release figure was measured.
+- **Live checks not done.** The owner asked to stop opening windows on the
+  screen, so these were not run:
+  - the probe's `cost` mode, which times one check in debug and release;
+    the release cost is not measured;
+  - the committed version of the example: it was never run in its final
+    form. It now raises the instance to the top first, prints a single
+    check after the Z order step and reports changes that come after a
+    step. The steps and covers are those of the first run;
+  - sampling stopping while the Production tab is covered, and resuming
+    when it is uncovered;
+  - the reorder event now counted on the desktop window (`3148c71`);
+  - a display turned off and a locked session (never planned live; fakes
+    only).
+- **Not verified:** Linux and macOS compile only on CI; only the Windows
+  target is installed here.
+### 2026-12-13 — The virtual camera installs itself and takes the user's name (ADR-0033, proposed)
+
+- Task / milestone: owner request of 2026-12-13 (no script: the camera
+  installs itself on the first click of Virtual camera, under a name the
+  user chooses); `TASK.md` 7.9d reworded, 7.9h added; ADR-0033 amends
+  ADR-0016's installation.
+- Implementation:
+  - `dfc288e`: the application's `CameraName` (trimmed, 1 to 64
+    characters, no control or bidirectional formatting characters), the
+    `VirtualCameraSetup` port and `VirtualCameraService` (install and
+    start, rename with a restart, remove, start under the saved name);
+    preferences version 3 keep the name (version 6 once merged on
+    `v1/int`). `crates/virtual-camera/src/setup`
+    holds the platform-independent install and removal (command line,
+    SID rules, PE check, registry and file layout of the old
+    `install.ps1`, allow-list merge, exit codes) against a `Machine`
+    trait; `windows/setup.rs` implements it over the registry and the
+    file system and relaunches the app with `ShellExecuteExW` `runas`
+    (`--vcam-install <SID>`, `--vcam-uninstall`); `main` runs that step
+    before anything else. Pressing Virtual camera while it is not
+    installed opens a dialog above the control (name, "Windows will ask
+    for permission once.", Install and Cancel). `xtask camera-source`
+    builds the DLL with `+crt-static` and copies it next to the app;
+    `install.ps1` and `uninstall.ps1` are deleted, `status.ps1` stays
+    read-only.
+  - `0005c31`: Settings > Virtual camera: the name with Save (a
+    running camera restarts), the install state, and "Remove the camera
+    component" behind Keep or Remove.
+  - `eaea9fa`: tests that a start right after the install step reads the
+    installation again (the status may be cached for 1 s), and that the
+    real DLLs meet the component check.
+- Verification:
+  - Gate at `0005c31` (Windows 11): fmt and clippy `-D warnings`
+    clean; architecture check passed (24 crates); `cargo deny check`
+    ok; treemap regenerated and up to date. `cargo test --workspace
+    --no-fail-fast`: 1508 passed, 1 failed, 22 ignored. The failure is
+    the 60 fps pacing check of `virtual-camera-source`'s `in_process`
+    test (average spacing 492958 for an interval of 166666, in 100 ns
+    units) while the machine was loaded. Run alone afterwards it passed
+    6 times out of 7 (the failure: 379266), the last 5 in a row. The
+    source DLL is affected by this change only through
+    `crates/virtual-camera/src/shared/ids.rs`, compiled into it by
+    `#[path]`: `FRIENDLY_NAME` removed, `COMPONENT_FILE_NAME`,
+    `SOURCE_DESCRIPTION`, `CLASS_KEY` and `VENDOR_KEY` added, doc
+    comments; plus a doc comment in its `exports.rs`. None of it is on
+    the pacing path. An earlier fail-fast run stopped on `streaming::lane`'s
+    `a_waiting_worker_wakes_for_a_packet_and_for_the_close` (20 ms
+    sleeps), which then passed 3 times out of 3 alone. The UI crate has
+    304 tests, the application crate 241, storage 102, the virtual camera
+    crate 101 plus 4 in `tests/scripts.rs`, xtask 40; `eaea9fa` adds 2 to
+    the virtual camera crate (103 passed, clippy clean).
+  - `cargo run -p xtask -- camera-source` ran: a release build with
+    `+crt-static` in `target/camera-source`, copied into `target/debug`
+    (285184 bytes). With `OPENRECORD_STATIC_CAMERA_SOURCE_DLL` naming that
+    file and `OPENRECORD_DYNAMIC_CAMERA_SOURCE_DLL` a debug build of the
+    source, the component check accepted the first and refused the
+    second as needing the Visual C++ runtime; fed the debug build as the
+    static one, the test failed as expected.
+  - New tests: the setup logic against a fake registry and file system
+    (command lines, SIDs, exit codes, PE checks, install order and
+    values, allow-list merge, an identical DLL not rewritten, a DLL in
+    use, missing or invalid components writing nothing, unsupported PC,
+    ARM64, groups refused, removal order and completeness, no registry
+    path followed); `WindowsCameraSetup` with a fake launcher (exact
+    arguments, availability checked before any prompt, exit code
+    mapping); the camera name, the service, preferences version 3, the
+    control's Setup state, the dialog's and the page's copy and logic,
+    `xtask camera-source` destinations, and the scripts test
+    (`status.ps1` read-only, the two scripts gone).
+  - `status.ps1` parses in PowerShell 7 and Windows PowerShell 5.1.
+- Not done or not verified:
+  - No UI check was done live: at the coordinator's request no app
+    window was opened. The dialog (opening above the control, the
+    prefilled and selected name, Install dimmed without a DLL, Cancel
+    and Escape, "Installing…") and the Settings page (Save, Keep or
+    Remove) were checked by unit tests of their logic and copy only,
+    never on screen.
+  - Never run here, by rule: the elevated step, the permission prompt,
+    any write under HKLM or HKCU, any copy into Program Files, and any
+    camera creation (`MFCreateVirtualCamera`). `SystemMachine` and
+    `ShellLauncher` have never been exercised.
+  - For the owner to test (ADR-0033, "Owner's test plan"): the real
+    installation and removal, the prompt and a declined prompt, Frame
+    Server loading the installed DLL, applications listing the camera
+    under the chosen name, renaming a running camera, and a second
+    account.
+  - Linux and macOS: the `cfg(not(windows))` paths (`run_setup_step`,
+    `platform_camera_setup`, `loopback.rs`) were re-read, not compiled:
+    only the Windows target is installed here. CI builds them.
+  - Trust gap recorded in ADR-0033: the DLL next to a portable
+    executable is writable by the user, and the binaries are unsigned
+    (signing is an owner item).
 
 ### 2026-12-13 — Arranging items on the PC canvas (ADR-0029, proposed)
 
@@ -1975,6 +2487,101 @@ original only after a confirmation that says when the copy is partial.
     item drawn.
   - The outline follows the pointer at once and the picture one preview
     frame later.
+
+### 2026-12-13 — Program preview drawn on the GPU (ADR-0030, proposed)
+
+- Task / milestone: owner request of 2026-12-13 for a faster program
+  preview, phase 1; `TASK.md` 4.7a; ADR-0030.
+- Implementation (branch `feat/gpu-preview`, from `main` at `4a7c7b4`):
+  - `ec43e34`: `TimedPreviewRenderer` times each render and the age of
+    the capture it draws, and logs a summary at debug level every 5 s
+    without any source name; the app and the live harness use it.
+  - `af82614`: in `openrecord-gpu`, `LayerPipeline` (the layer shaders,
+    shared by `ComposeEngine` and the new `PreviewEngine`); a float
+    canvas at the preview's size, `to_bgra.hlsl` and a ring of three
+    staging textures read with `D3D11_MAP_FLAG_DO_NOT_WAIT`, the context
+    guard taken only per try. The area filter's limit applies to
+    area-filtered layers only.
+  - `1939a25`: `D3d11PreviewRenderer` behind the unchanged
+    `PreviewRenderer`: GPU frames of its device drawn in place, CPU
+    frames uploaded once and kept while the same buffer comes back,
+    textures no layer uses released; layers past the area limit drawn
+    bilinear.
+  - `843fc5f`: the desktop app draws the preview with Direct3D 11 on the
+    default adapter on Windows, created on the first frame; the CPU
+    renderer when the device cannot be created or is lost, and on other
+    systems.
+  - `014d453`: map and row-copy times in `PreviewStats`. `b36507d`: the
+    measurement tests and the live harness's GPU runs.
+  - The docs commit: ADR-0030, the benchmarks, this entry, `TASK.md`,
+    the changelog and the treemap.
+- Tests and actual results (Windows 11, NVIDIA GeForce RTX 3090 Ti and
+  WARP):
+  - `cargo test -p openrecord-compositor --test d3d11_preview_parity`:
+    7 passed, on WARP and the default adapter. Against
+    `CpuSceneCompositor::compose_rgb` (ADR-0017 tolerance: |Δ| ≤ 1
+    outside the edge band, ≤ 8 inside, at most 0.5 % of samples over 1,
+    mean ≤ 0.25): WARP bit-exact everywhere; the RTX 3090 Ti off by 1 on
+    at most 49 samples of a frame (21 at 1920×1080), never in the edge
+    band. Sizes: 640×360, 1280×720, 1920×1080, 2560×1440, 641×361,
+    1001×563 and 7×5, and 1×1, 2×1, 3×2 past the area limit. Against
+    `CpuPreviewRenderer` (stated tolerance: max ≤ 1 where both sample
+    alike, else mean ≤ 2 and at most 5 % of samples over 2): identical on
+    scenes both sample alike; on a fitted sawtooth display mean |Δ| 0.04
+    to 0.50, about 1 % of samples over 2 at most, where the CPU
+    renderer's four-tap shrink and the GPU's filter differ. Also: uploads
+    reused
+    while a CPU source does not change, the ring in order until it wraps,
+    bad sizes, foreign textures and missing sources refused.
+  - Timings, `docs/benchmarks.md` "Program preview on the GPU": before,
+    the CPU renderer drew a 1080p preview in 38.3 ms and the service
+    published 20 frames a second at 1920×1080. After, release: 2.0 ms
+    from a GPU texture (0.5 ms of GPU work), 4.9 ms from a read-back CPU
+    frame; 1277 frames a second pipelined, 432 blocking, over 10 s at
+    1080p (debug: 1292 and 448). Through the service, 30 frames a second
+    at every size up to 2560×1440, capture to published 20.9 ms at
+    1920×1080 against 69.9 ms with the CPU renderer in the same session.
+  - Zero copy outside the service: Windows capture textures of the
+    renderer's device drawn as they arrive, 48 to 49 frames a second,
+    arrival to published 4.6 ms at 1920×1080, no frame read back.
+  - Gate on the branch, docs included (Windows 11): `cargo fmt --all --
+    --check` clean; `cargo clippy --workspace --all-targets -- -D
+    warnings` clean; `cargo test --workspace` 1438 passed, 0 failed, 26
+    ignored (93 test binaries); `cargo run -p xtask --
+    check-architecture` passed (24 crates); `cargo deny check`
+    advisories, bans, licenses and sources ok; `cargo run -p xtask --
+    treemap --check` up to date.
+  - In the app: my own release instance, scratch configuration folder
+    (`OPENRECORD_CONFIG_DIR`) whose scene fits the primary display,
+    nothing clicked, closed with `WM_CLOSE`. The log said the preview
+    draws on the GPU (ready 51 to 140 ms after its first frame, 11
+    starts). At the stage's 613×344 preview, render averaged 3.7 to
+    7.4 ms per 5 s summary in two runs, against 3.8 to 12.9 ms for the
+    CPU renderer in two alternated runs (a temporary switch, not
+    committed); two earlier GPU runs averaged 12.5 to 55.9 ms, for a
+    reason I did not find. Uploading the 3440×1440 frame took 2.3 to
+    3.6 ms of each GPU render. In 3 of 19 closes the process ended with
+    an access violation after the preview had stopped, with either
+    renderer (1 of 8 with the CPU one); not investigated.
+- Platforms verified / not verified: Windows 11 only. Linux and macOS
+  keep the CPU renderer; they were not compiled here (only the Windows
+  target is installed), so their build is left to CI.
+- Known limitations / blockers:
+  - The preview's capture still reads every frame back: the service
+    accepts only CPU BGRA or RGBA frames
+    (`program_preview/inputs.rs`, `is_cpu_rgba`), and that file was out
+    of this change's scope. The renderer uploads those frames.
+  - What the preview shows is capped by the service's 30 fps tick, the
+    capture's minimum update interval (from the same frame rate), the
+    stage's 33 ms wait after each poll and its copy of every frame into
+    a new GPUI image, and the service's copy of each frame into a new
+    `Arc<[u8]>` (2.2 ms at 1080p).
+  - Phase 2 (in `stage/` and `program_preview*`): accept GPU frames and
+    open the preview's capture on the renderer's device; draw when a
+    frame arrives, at the source's rate; notify the stage instead of
+    polling; reuse frame buffers; show frame N − 1 through
+    `submit`/`read`.
+- Commit / PR: branch `feat/gpu-preview`, not merged, not pushed.
 
 ### 2026-12-13 — Record button records the primary display (ADR-0027, proposed)
 

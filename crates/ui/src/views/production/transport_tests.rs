@@ -14,6 +14,9 @@ use gpui::{
 use openrecord_application::ports::recorder::{
     RecordedFile, Recorder, RecorderError, RecorderStatus,
 };
+use openrecord_application::ports::virtual_camera::{
+    SetupAvailability, SetupError, VirtualCameraSetup, VirtualCameraStatus,
+};
 
 use super::controls::RecordAction;
 use super::ProductionView;
@@ -264,6 +267,55 @@ fn a_tooltip_in_the_bar_opens_above_its_control() {
 }
 
 #[test]
+fn show_in_folder_is_a_tab_stop_after_a_recording_and_goes_at_the_next_start() {
+    let recorder = FakeRecorder::with(RecorderStatus::Ready {
+        setup: "Primary display.".into(),
+        last: Some(RecordedFile {
+            path: PathBuf::from("Clip.mp4"),
+            recorded: Duration::from_secs(3),
+            bytes: 1,
+            frames: 90,
+            dropped: 0,
+            complete: true,
+        }),
+        problem: None,
+    });
+    let Opened { mut cx, view } = open(&recorder);
+    assert!(
+        cx.debug_bounds("show-in-folder").is_some(),
+        "Show in folder is drawn after a recording"
+    );
+
+    // Tab reaches it from Record, past the other controls of the bar.
+    focus_record(&view, &mut cx);
+    let on_follow_up = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            view.read_with(cx, |view, _| view.transport.follow_up.is_focused(window))
+        })
+    };
+    let mut reached = false;
+    for _ in 0..12 {
+        press(&mut cx, "tab");
+        frames(&mut cx, 1);
+        if on_follow_up(&mut cx) {
+            reached = true;
+            break;
+        }
+    }
+    assert!(reached, "Tab reaches Show in folder");
+
+    // The next start takes it away; the focus comes back to the view, so
+    // the Record shortcut still stops the recording.
+    cx.simulate_keystrokes(RECORD);
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(cx.debug_bounds("show-in-folder"), None);
+    cx.simulate_keystrokes(RECORD);
+    frames(&mut cx, 2);
+    assert_eq!(recorder.stops.load(Ordering::SeqCst), 1);
+}
+
+#[test]
 fn a_click_on_record_starts_once_and_leaves_the_focus_where_it_was() {
     let recorder = FakeRecorder::with(FakeRecorder::ready());
     let Opened { mut cx, view } = open(&recorder);
@@ -278,4 +330,99 @@ fn a_click_on_record_starts_once_and_leaves_the_focus_where_it_was() {
     assert!(!on_record, "the press keeps the focus off Record");
     let after = cx.update(|window, cx| window.focused(cx));
     assert_eq!(before, after);
+}
+
+/// A setup that could install, and counts the attempts instead.
+#[derive(Default)]
+struct CountingSetup {
+    installs: AtomicUsize,
+}
+
+impl VirtualCameraSetup for CountingSetup {
+    fn availability(&self) -> SetupAvailability {
+        SetupAvailability::Available
+    }
+
+    fn install(&self) -> Result<(), SetupError> {
+        self.installs.fetch_add(1, Ordering::SeqCst);
+        Err(SetupError::Declined)
+    }
+
+    fn uninstall(&self) -> Result<(), SetupError> {
+        Err(SetupError::Declined)
+    }
+}
+
+#[test]
+fn enter_on_the_camera_control_opens_the_setup_dialog_and_escape_gives_the_keys_back() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let setup = Arc::new(CountingSetup::default());
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        recorder: Arc::clone(&recorder) as Arc<dyn Recorder>,
+        camera_setup: Arc::clone(&setup) as Arc<dyn VirtualCameraSetup>,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1440.0), px(900.0)), |_, cx| ProductionView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frames(&mut cx, 30);
+    // The camera as a port reports it while its component is missing.
+    // Only activating the view reads the port, so this status stays.
+    view.update(&mut cx, |view, _| {
+        view.camera.status = Some(VirtualCameraStatus::NotInstalled {
+            reason: "The camera component is not installed.".into(),
+        });
+        view.camera.setup_offered = true;
+    });
+    frames(&mut cx, 1);
+
+    // The control is a Tab stop; Enter on it opens the dialog, and the
+    // dialog's name field takes the focus from it.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.transport.camera.focus(window, cx));
+    });
+    frames(&mut cx, 1);
+    press(&mut cx, "enter");
+    frames(&mut cx, 4);
+    let field_focused = cx.update(|window, cx| {
+        view.read_with(cx, |view, cx| {
+            view.camera_setup
+                .as_ref()
+                .map(|setup| setup.field_is_focused(window, cx))
+        })
+    });
+    assert_eq!(
+        field_focused,
+        Some(true),
+        "the dialog opens with its field focused"
+    );
+    assert_eq!(
+        setup.installs.load(Ordering::SeqCst),
+        0,
+        "opening asks nothing"
+    );
+
+    // Escape closes it without installing, and the view takes the focus
+    // back: the Record shortcut works again.
+    press(&mut cx, "escape");
+    frames(&mut cx, 4);
+    let open = view.read_with(&cx, |view, _| view.camera_setup.is_some());
+    assert!(!open, "Escape closes the dialog");
+    let on_view =
+        cx.update(|window, cx| view.read_with(cx, |view, _| view.focus.is_focused(window)));
+    assert!(
+        on_view,
+        "the view takes the focus back from the closed field"
+    );
+    assert_eq!(setup.installs.load(Ordering::SeqCst), 0);
+    cx.simulate_keystrokes(RECORD);
+    frames(&mut cx, 2);
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
 }

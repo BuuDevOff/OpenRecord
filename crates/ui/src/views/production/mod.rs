@@ -13,6 +13,7 @@
 
 mod actions;
 mod arrange;
+mod camera_setup;
 mod channels;
 mod controls;
 #[cfg(debug_assertions)]
@@ -41,7 +42,7 @@ use gpui::{
     Point, Render, SharedString, Subscription, Task, Window,
 };
 use openrecord_application::ports::resources::ResourceSnapshot;
-use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
+use openrecord_application::ports::virtual_camera::{SetupAvailability, VirtualCameraStatus};
 use openrecord_application::services::destinations::DestinationError;
 use openrecord_domain::ids::DestinationId;
 
@@ -49,6 +50,7 @@ use self::actions::{
     CloseDrawer, ToggleChat, ToggleMixer, TogglePerformance, TogglePreviewOnly, ToggleRecord,
     KEY_CONTEXT,
 };
+use self::camera_setup::CameraSetup;
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
 use self::light::PointerLight;
@@ -61,6 +63,7 @@ use self::surfaces::{Drawer, Surfaces};
 use self::transport::TransportFocus;
 use self::workspace::{StageHost, Workspace};
 use super::shell::Shell;
+use crate::exposure::Exposed;
 use crate::services::UiServices;
 use crate::theme::Appearance;
 
@@ -69,6 +72,8 @@ use crate::theme::Appearance;
 pub enum ProductionEvent {
     /// Show the settings where channels are added and edited.
     OpenDestinationSettings,
+    /// Show the settings where the recordings folder is chosen.
+    OpenRecordingSettings,
 }
 
 /// The virtual camera as the view knows it.
@@ -76,7 +81,10 @@ pub enum ProductionEvent {
 struct CameraState {
     /// Last status read from the port; `None` until the first answer.
     status: Option<VirtualCameraStatus>,
-    /// A start or stop in flight.
+    /// Whether the app can install what a camera not installed lacks
+    /// (ADR-0033), read with the status.
+    setup_offered: bool,
+    /// A start, a stop or an install in flight.
     pending: Option<CameraAction>,
     /// The last failure, shown until the next camera action.
     error: Option<SharedString>,
@@ -135,7 +143,17 @@ pub struct ProductionView {
     gate: SamplerGate,
     /// The sampling loop; dropping it cancels the loop.
     sampler: Option<Task<()>>,
+    /// Whether the tab can be seen at all (ADR-0034): sampling also stops
+    /// while other windows cover all of it.
+    exposed: Entity<Exposed>,
     camera: CameraState,
+    /// The virtual camera's setup dialog, when open (ADR-0033).
+    camera_setup: Option<CameraSetup>,
+    /// The dialog is reading what it opens with.
+    camera_setup_opening: bool,
+    /// The field of the dialog that just closed, until the next draw: if
+    /// it still holds the focus, the view takes it back.
+    closed_setup_field: Option<FocusHandle>,
     /// The Record control's recorder (ADR-0027).
     record: RecordState,
     /// The transport control under the pointer.
@@ -194,6 +212,9 @@ impl ProductionView {
             async {}
         })
         .detach();
+        // A change redraws the tab, which restarts sampling if it is seen.
+        let exposed = cx.new(Exposed::new);
+        let exposure = cx.observe(&exposed, |view: &mut Self, _, cx| view.request_redraw(cx));
         Self {
             focus: cx.focus_handle(),
             surfaces: Surfaces::default(),
@@ -204,13 +225,17 @@ impl ProductionView {
             readout: ResourceReadout::default(),
             gate: SamplerGate::default(),
             sampler: None,
+            exposed,
             camera: CameraState::default(),
+            camera_setup: None,
+            camera_setup_opening: false,
+            closed_setup_field: None,
             record: RecordState::default(),
             hint: None,
             transport: TransportFocus::new(cx),
             light: PointerLight::default(),
             window_wired: false,
-            subscriptions: vec![appearance],
+            subscriptions: vec![appearance, exposure],
             outside_stops: Vec::new(),
             #[cfg(debug_assertions)]
             seed_demo_channels: false,
@@ -301,9 +326,27 @@ impl ProductionView {
 
     /// Keyboard shortcuts follow the focus path, so the view takes focus
     /// whenever it is shown without holding it (on first show, and back
-    /// from a tab where a control took it). An open layout menu takes the
-    /// focus before it is first drawn, so it is left alone.
-    fn claim_focus(&self, window: &mut Window, cx: &mut Context<'_, Self>) {
+    /// from a tab where a control took it). A dialog that just opened
+    /// gets it first, for its field, and gives it back as it closes: the
+    /// field is no longer drawn, but it would keep the focus away from
+    /// the view's shortcuts. An open layout menu takes the focus before
+    /// it is first drawn, so it is left alone.
+    fn claim_focus(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        if let Some(focus) = self
+            .camera_setup
+            .as_mut()
+            .and_then(CameraSetup::take_pending_focus)
+        {
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+            return;
+        }
+        if let Some(field) = self.closed_setup_field.take() {
+            if field.is_focused(window) {
+                let focus = self.focus.clone();
+                window.defer(cx, move |window, cx| window.focus(&focus, cx));
+                return;
+            }
+        }
         if self.workspace.menu.is_none()
             && !self.focus.contains_focused(window, cx)
             && !self
@@ -328,8 +371,10 @@ impl ProductionView {
             let mut priming = true;
             loop {
                 let tick = cx.update(|window, cx| {
-                    let visible = window.is_visible();
-                    this.update(cx, |view, cx| (view.tick(visible, cx), view.record.actions))
+                    this.update(cx, |view, cx| {
+                        let visible = view.exposed.read(cx).shows(window);
+                        (view.tick(visible, cx), view.record.actions)
+                    })
                 });
                 let Ok(Ok((Tick::Sample, actions))) = tick else {
                     break;
@@ -435,14 +480,22 @@ impl ProductionView {
 
     fn refresh_camera(&self, cx: &mut Context<'_, Self>) {
         let actions = self.camera.actions;
-        let port = Arc::clone(&cx.global::<UiServices>().virtual_camera);
+        let service = cx.global::<UiServices>().camera();
         cx.spawn(async move |this, cx| {
-            let status = cx
+            let (status, offered) = cx
                 .background_executor()
-                .spawn(async move { port.status() })
+                .spawn(async move {
+                    let offered = !matches!(
+                        service.availability(),
+                        SetupAvailability::NotApplicable { .. }
+                    );
+                    (service.status(), offered)
+                })
                 .await;
             this.update(cx, |view, cx| {
-                if view.camera.apply_refresh(actions, status) {
+                let offered_changed = view.camera.setup_offered != offered;
+                view.camera.setup_offered = offered;
+                if view.camera.apply_refresh(actions, status) || offered_changed {
                     view.request_redraw(cx);
                 }
             })
@@ -451,28 +504,39 @@ impl ProductionView {
         .detach();
     }
 
-    fn run_camera(&mut self, action: CameraAction, cx: &mut Context<'_, Self>) {
+    /// Start (under the saved name) or stop the camera; `Setup` opens the
+    /// setup dialog instead.
+    fn run_camera(
+        &mut self,
+        action: CameraAction,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if action == CameraAction::Setup {
+            self.toggle_camera_setup(window, cx);
+            return;
+        }
         if !self.camera.begin(action) {
             return;
         }
         self.request_redraw(cx);
-        let port = Arc::clone(&cx.global::<UiServices>().virtual_camera);
+        let service = cx.global::<UiServices>().camera();
         cx.spawn(async move |this, cx| {
             let (result, status) = cx
                 .background_executor()
                 .spawn(async move {
                     let result = match action {
-                        CameraAction::Start => port.start(),
-                        CameraAction::Stop => port.stop(),
+                        CameraAction::Stop => service.stop(),
+                        CameraAction::Start | CameraAction::Setup => service.start(),
                     };
-                    (result.map_err(|error| error.to_string()), port.status())
+                    (result.map_err(|error| error.to_string()), service.status())
                 })
                 .await;
             this.update(cx, |view, cx| {
                 let error = result.err().map(|error| {
                     let verb = match action {
-                        CameraAction::Start => "start",
                         CameraAction::Stop => "stop",
+                        CameraAction::Start | CameraAction::Setup => "start",
                     };
                     SharedString::from(format!("Could not {verb} the virtual camera: {error}"))
                 });
@@ -534,7 +598,7 @@ impl Render for ProductionView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let _probe = crate::probe::enter(crate::probe::View::ProductionView);
         self.wire_window(window, cx);
-        if self.gate.rendered(window.is_visible()) {
+        if self.gate.rendered(self.exposed.read(cx).shows(window)) {
             self.activate(window, cx);
         }
         self.claim_focus(window, cx);
@@ -592,6 +656,7 @@ impl Render for ProductionView {
                 cx,
             ))
             .children(lit.then(|| light::tracker(cx.weak_entity())))
+            .child(Exposed::probe(&self.exposed))
     }
 }
 

@@ -1,4 +1,5 @@
-//! Identifiers shared by the app, the media source and the install scripts.
+//! Identifiers shared by the app, its install step (ADR-0033) and the
+//! media source.
 //!
 //! The CLSID and the ring name carry the protocol major version: an
 //! incompatible protocol gets a new CLSID, so an old installation reports
@@ -7,14 +8,18 @@
 /// Major version of the shared-memory protocol.
 pub const PROTOCOL_VERSION: u32 = 1;
 
-/// CLSID of the camera media source, as registry and scripts spell it.
+/// CLSID of the camera media source, as the registry spells it.
 pub const SOURCE_CLSID: &str = "{36B988F6-2197-4FB4-A70F-292EBA0CE1CE}";
 
 /// The same CLSID as a number, for `GUID::from_u128`.
 pub const SOURCE_CLSID_U128: u128 = 0x36B9_88F6_2197_4FB4_A70F_292E_BA0C_E1CE;
 
-/// Name given to the camera. Windows appends "Windows Virtual Camera".
-pub const FRIENDLY_NAME: &str = "Open Record";
+/// File name of the camera media source DLL, next to the app and once
+/// installed.
+pub const COMPONENT_FILE_NAME: &str = "openrecord_virtual_camera_source.dll";
+
+/// Description registered as the CLSID key's default value.
+pub const SOURCE_DESCRIPTION: &str = "Open Record virtual camera source";
 
 /// Card label the Linux instructions give v4l2loopback.
 pub const LINUX_CARD_LABEL: &str = "Open Record";
@@ -38,9 +43,16 @@ pub const TEST_RING_PREFIX: &str = "Local\\OpenRecord.VirtualCamera.test.";
 /// [`is_valid_test_ring_name`] are honoured.
 pub const TEST_RING_ATTRIBUTE_U128: u128 = 0x9C49_FFBD_DBF4_49DF_96A6_CD99_935D_6FD8;
 
+/// Registry key (under HKLM) of the source's CLSID.
+pub const CLASS_KEY: &str = "SOFTWARE\\Classes\\CLSID\\{36B988F6-2197-4FB4-A70F-292EBA0CE1CE}";
+
 /// Registry key (under HKLM) holding the COM registration of the source.
 pub const INPROC_SERVER_KEY: &str =
     "SOFTWARE\\Classes\\CLSID\\{36B988F6-2197-4FB4-A70F-292EBA0CE1CE}\\InprocServer32";
+
+/// Registry key (under HKLM) of Open Record, removed with the settings
+/// when nothing else is left in it.
+pub const VENDOR_KEY: &str = "SOFTWARE\\OpenRecord";
 
 /// Registry key (under HKLM) holding the installation settings.
 pub const SETTINGS_KEY: &str = "SOFTWARE\\OpenRecord\\VirtualCamera";
@@ -90,7 +102,12 @@ mod tests {
     #[test]
     fn the_clsid_string_and_number_agree() {
         assert_eq!(guid_string(SOURCE_CLSID_U128), SOURCE_CLSID);
-        assert!(INPROC_SERVER_KEY.contains(SOURCE_CLSID));
+        assert_eq!(
+            CLASS_KEY,
+            format!("SOFTWARE\\Classes\\CLSID\\{SOURCE_CLSID}")
+        );
+        assert_eq!(INPROC_SERVER_KEY, format!("{CLASS_KEY}\\InprocServer32"));
+        assert!(SETTINGS_KEY.starts_with(&format!("{VENDOR_KEY}\\")));
     }
 
     #[test]

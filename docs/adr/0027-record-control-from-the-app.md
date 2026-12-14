@@ -99,8 +99,13 @@ every failure as the recorder shows it.
 start reads "Could not start recording: " and the reason, so each reason
 is at most 31 characters:
 
-- no display, no Videos folder, a folder that cannot be made or written,
-  a full disk, every name for that second taken;
+- no display, every name for that second taken;
+- the recordings folder (`FolderProblem`): no Videos folder, an
+  unreadable folder setting, a folder that is not available (an
+  unplugged drive), a file with the folder's name, no permission, a
+  read-only folder, a full disk, a folder that cannot be made or
+  written. Such a start writes nothing anywhere, and the status area
+  offers a link to the Recording page of Settings;
 - a stage that fails to start (capture, canvas, encoder, muxer, threads);
 - a stop that fails ("Could not stop recording: A recording thread
   failed."), or a recording that stopped with an error or did not drain
@@ -181,8 +186,15 @@ recording path exists.
 - Pros: none for users.
 - Cons: hidden or arbitrary.
 
-A folder chosen in Settings (TASK.md, Settings → recording) can replace
-the default later behind the same `RecordingFolder` port.
+A folder chosen on the Recording page of Settings replaces the default
+behind the same `RecordingFolder` port (`TASK.md` 8.1d): the
+application's `RecordingsFolderService` takes the debug override, else
+the chosen folder (kept in the preferences, format 6), else this
+default, checks it at every start through the `FolderCheck` port
+(made if missing, a uniquely named probe file created and deleted) and
+never falls back to another folder. Logs name the rule, never the path.
+After a recording, Show in folder opens the file manager with the file
+selected (8.1e).
 
 ## Consequences
 
@@ -199,7 +211,7 @@ the default later behind the same `RecordingFolder` port.
   may not depend on it.
 - Not done: pause and resume, splitting, canvas and track selection
   (8.1b), recording the program (scene compositing into the encode
-  path), audio, a folder chosen in Settings, recovery at startup (8.6d),
+  path), audio, recovery at startup (8.6d),
   a launcher for macOS and Linux, and a Media Foundation encoder.
 
 ## Compliance and license notes

@@ -12,7 +12,8 @@ use std::time::{Duration, Instant};
 
 use super::super::sampling::Tick;
 
-/// Time between two polls of the preview: about 30 a second.
+/// Longest time between two polls of the preview: about 30 a second. A
+/// new frame wakes the stage sooner.
 pub const POLL_PERIOD: Duration = Duration::from_millis(33);
 /// How long a redraw request may go unanswered before the stage counts as
 /// hidden.
