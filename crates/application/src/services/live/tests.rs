@@ -287,9 +287,11 @@ fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on(
         }
     );
     assert_eq!(rig.live.retry(healthy), Err(LiveError::NotFailed));
-    assert_eq!(rig.launcher.capture.feed(30), 30);
-    wait_until("30 frames on the healthy channel", || {
-        rig.transport.received(healthy.get()).len() == 30
+    // 37 frames: the encoder's own keyframes fall every 15, so the frame
+    // after them is not one unless something asks for it.
+    assert_eq!(rig.launcher.capture.feed(37), 37);
+    wait_until("37 frames on the healthy channel", || {
+        rig.transport.received(healthy.get()).len() == 37
     });
 
     // Still no key: the retry reads it again and fails again.
@@ -312,13 +314,22 @@ fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on(
     wait_until("the retried channel to go live", || {
         matches!(status_of(&rig, keyless), LinkStatus::Live { .. })
     });
-    assert_eq!(rig.launcher.capture.feed(30), 30);
-    wait_until("60 frames on the healthy channel", || {
-        rig.transport.received(healthy.get()).len() == 60
+    // The first frame after it goes live finds it waiting for a keyframe,
+    // which the fan-out then asks of the encoder.
+    assert_eq!(rig.launcher.capture.feed(1), 1);
+    wait_until("38 frames on the healthy channel", || {
+        rig.transport.received(healthy.get()).len() == 38
     });
-    wait_until("the retried channel to receive frames", || {
-        !rig.transport.received(keyless.get()).is_empty()
+    assert_eq!(rig.launcher.capture.feed(29), 29);
+    wait_until("67 frames on the healthy channel", || {
+        rig.transport.received(healthy.get()).len() == 67
     });
+    // The encoder's own next keyframe is frame 45, which would leave the
+    // retried channel 22 frames: more means the asked keyframe came first.
+    wait_until(
+        "the retried channel to start before the encoder's keyframe",
+        || rig.transport.received(keyless.get()).len() > 22,
+    );
     let retried = rig.transport.received(keyless.get());
     assert!(retried[0].1, "the retried channel starts at a keyframe");
     assert_eq!(
@@ -336,5 +347,5 @@ fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on(
         report.state,
         openrecord_domain::recording::RecordingState::Stopped
     );
-    assert_eq!(rig.muxing.len(0), 60, "the recording kept every frame");
+    assert_eq!(rig.muxing.len(0), 67, "the recording kept every frame");
 }
