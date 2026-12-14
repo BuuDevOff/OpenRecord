@@ -234,6 +234,7 @@ mod tests {
         RecorderStatus::Recording {
             path: PathBuf::from("Clip.mp4"),
             recorded: Duration::from_secs(seconds),
+            note: None,
         }
     }
 

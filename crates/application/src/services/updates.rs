@@ -210,6 +210,7 @@ mod tests {
         RecorderStatus::Recording {
             path: PathBuf::from("rec.mkv"),
             recorded: Duration::from_secs(3),
+            note: None,
         }
     }
 

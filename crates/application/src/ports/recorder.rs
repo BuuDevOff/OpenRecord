@@ -57,6 +57,10 @@ pub enum RecorderStatus {
         path: PathBuf,
         /// Time recorded so far.
         recorded: Duration,
+        /// What the user should know about this recording, in one
+        /// sentence shown in place of the file name, such as why it
+        /// records no sound (ADR-0074). `None` when nothing is notable.
+        note: Option<String>,
     },
     /// Draining the pipeline and closing the file.
     Stopping {
@@ -118,6 +122,13 @@ pub enum LaunchError {
 pub trait LaunchedRecording: Send {
     /// Time recorded so far.
     fn recorded(&self) -> Duration;
+
+    /// What the user should know about this recording, in one sentence,
+    /// such as why it records no sound (ADR-0074); shown while it runs.
+    /// `None` by default.
+    fn note(&self) -> Option<String> {
+        None
+    }
 
     /// Stop it, drain the pipeline and close the file.
     ///

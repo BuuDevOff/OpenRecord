@@ -179,13 +179,25 @@ impl RecordControl {
                     (None, None) => setup.clone().into(),
                 }),
             },
-            (None, Some(RecorderStatus::Recording { path, recorded })) => Self {
+            (
+                None,
+                Some(RecorderStatus::Recording {
+                    path,
+                    recorded,
+                    note,
+                }),
+            ) => Self {
                 label: "Stop".into(),
                 elapsed: Some(elapsed(*recorded).into()),
                 name: "Stop recording",
                 action: Some(RecordAction::Stop),
                 reason: None,
-                idle: Some(format!("Recording to {}", file_name(path)).into()),
+                // A note, such as why there is no sound, matters more
+                // than the file's name (ADR-0074).
+                idle: Some(match note {
+                    Some(note) => note.clone().into(),
+                    None => format!("Recording to {}", file_name(path)).into(),
+                }),
             },
             (None, Some(RecorderStatus::Stopping { path })) => Self {
                 idle: Some(format!("Saving {}…", file_name(path)).into()),
@@ -521,6 +533,7 @@ mod tests {
         RecorderStatus::Recording {
             path: Path::new("Videos").join("Open Record").join("Clip.mp4"),
             recorded: Duration::from_millis(seconds * 1_000 + 700),
+            note: None,
         }
     }
 
@@ -603,6 +616,25 @@ mod tests {
         assert_eq!(control.name, "Stop recording");
         assert_eq!(control.hint(), RECORD_STOP);
         assert_eq!(control.idle.as_deref(), Some("Recording to Clip.mp4"));
+    }
+
+    #[test]
+    fn a_recording_without_sound_says_why_instead_of_its_name() {
+        let RecorderStatus::Recording { path, recorded, .. } = recording(4) else {
+            unreachable!();
+        };
+        let status = RecorderStatus::Recording {
+            path,
+            recorded,
+            note: Some("Recording without sound: audio did not start.".into()),
+        };
+        let control = RecordControl::from_status(Some(&status), None);
+        assert_eq!(control.action, Some(RecordAction::Stop));
+        assert_eq!(control.elapsed.as_deref(), Some("0:04"));
+        assert_eq!(
+            control.idle.as_deref(),
+            Some("Recording without sound: audio did not start.")
+        );
     }
 
     #[test]
@@ -939,6 +971,7 @@ mod tests {
                 Some(RecorderStatus::Recording {
                     path: PathBuf::from(LONGEST_NAME),
                     recorded: Duration::from_secs(3_725),
+                    note: None,
                 }),
                 None,
             ),

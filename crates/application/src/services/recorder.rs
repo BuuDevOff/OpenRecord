@@ -143,6 +143,7 @@ impl Recorder for RecorderService {
             State::Recording { path, run } => RecorderStatus::Recording {
                 path: path.clone(),
                 recorded: run.recorded(),
+                note: run.note(),
             },
             State::Stopping { path } => RecorderStatus::Stopping { path: path.clone() },
         }
@@ -271,11 +272,16 @@ mod tests {
     struct Run {
         path: PathBuf,
         stop: Result<bool, String>,
+        note: Option<String>,
     }
 
     impl LaunchedRecording for Run {
         fn recorded(&self) -> Duration {
             Duration::from_secs(3)
+        }
+
+        fn note(&self) -> Option<String> {
+            self.note.clone()
         }
 
         fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
@@ -299,6 +305,8 @@ mod tests {
         taken: HashSet<PathBuf>,
         fail: Option<String>,
         stop: Result<bool, String>,
+        /// The note of every recording.
+        note: Option<String>,
         /// When set, `launch` waits for a message before returning.
         gate: Option<Mutex<mpsc::Receiver<()>>>,
     }
@@ -312,6 +320,7 @@ mod tests {
                 taken: HashSet::new(),
                 fail: None,
                 stop: Ok(true),
+                note: None,
                 gate: None,
             }
         }
@@ -337,6 +346,7 @@ mod tests {
             Ok(Box::new(Run {
                 path: path.to_owned(),
                 stop: self.stop.clone(),
+                note: self.note.clone(),
             }))
         }
     }
@@ -379,6 +389,7 @@ mod tests {
             RecorderStatus::Recording {
                 path: path.clone(),
                 recorded: Duration::from_secs(3),
+                note: None,
             }
         );
         let file = recorder.stop().unwrap();
@@ -388,6 +399,23 @@ mod tests {
         };
         assert_eq!(last, Some(file));
         assert_eq!(problem, None);
+    }
+
+    #[test]
+    fn the_note_of_a_running_recording_is_in_its_status() {
+        let recorder = recorder(Launcher {
+            note: Some("Recording without sound: audio did not start.".into()),
+            ..Launcher::ready()
+        });
+        recorder.start().unwrap();
+        let RecorderStatus::Recording { note, .. } = recorder.status() else {
+            panic!("not recording");
+        };
+        assert_eq!(
+            note.as_deref(),
+            Some("Recording without sound: audio did not start.")
+        );
+        recorder.stop().unwrap();
     }
 
     #[test]

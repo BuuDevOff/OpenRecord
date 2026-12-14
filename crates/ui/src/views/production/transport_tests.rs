@@ -73,6 +73,7 @@ impl Recorder for FakeRecorder {
         self.set(RecorderStatus::Recording {
             path: path.clone(),
             recorded: Duration::ZERO,
+            note: None,
         });
         Ok(path)
     }
@@ -236,6 +237,7 @@ fn the_smallest_window_fits_the_bar_with_a_recording_running() {
     let recorder = FakeRecorder::with(RecorderStatus::Recording {
         path: PathBuf::from("Clip.mp4"),
         recorded: Duration::from_secs(99 * 3_600 + 59 * 60 + 59),
+        note: None,
     });
     let Opened { mut cx, .. } = open_at(&recorder, 926.0, 540.0);
     assert!(
