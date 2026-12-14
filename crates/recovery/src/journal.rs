@@ -21,7 +21,9 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use openrecord_application::ports::muxing::{Checkpoint, DataSync, MuxSummary, SyncWrite};
+use openrecord_application::ports::muxing::{
+    Checkpoint, Container, DataSync, MuxSummary, SyncWrite,
+};
 use openrecord_application::ports::recovery::RecoveryJournal;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -57,8 +59,34 @@ pub struct JournalHeader {
     pub session: u64,
     /// File name of the recording, relative to the journal's directory.
     pub media: String,
-    /// Container of the recording, such as `fmp4`.
+    /// Container of the recording, as [`journal_container`] names it:
+    /// `fmp4`, `mkv`, `webm`.
     pub container: String,
+}
+
+/// The name a journal header gives `container`. Recovery reads the
+/// recordings of fragmented MP4 (`fmp4`), Matroska (`mkv`) and WebM
+/// (`webm`) journals; classic MP4 (`mp4`) and MOV (`mov`) are named too,
+/// though `Recording::start` refuses them, so that a scan says why
+/// nothing of such a file can be recovered. Any other name is a container
+/// recovery does not handle.
+#[must_use]
+pub const fn journal_container(container: Container) -> &'static str {
+    match container {
+        Container::FMp4 => "fmp4",
+        Container::Mkv => "mkv",
+        Container::WebM => "webm",
+        Container::Mp4 => "mp4",
+        Container::Mov => "mov",
+    }
+}
+
+/// Whether a journal header's container is one [`journal_container`]
+/// names.
+pub(crate) fn known_container(name: &str) -> bool {
+    Container::ALL
+        .into_iter()
+        .any(|container| journal_container(container) == name)
 }
 
 /// A checkpoint or the final record, as read back.
@@ -678,14 +706,19 @@ pub(crate) fn sync_parent(_path: &Path) -> io::Result<()> {
 
 /// Create the journal of the recording at `media`, next to it, with
 /// `header`; the header record and the journal's name are durable when
-/// this returns. The journal reads the recording back to record its
-/// fragment checksums ([`JournalWriter::with_media`]); when the recording
-/// cannot be opened for reading, its records carry none.
+/// this returns. The journal of a fragmented MP4 reads the recording back
+/// to record its fragment checksums ([`JournalWriter::with_media`]); when
+/// the recording cannot be opened for reading, its records carry none,
+/// and neither do those of any other container (a Matroska cluster has no
+/// checksum in the journal).
 pub fn create_journal_file(
     media: &Path,
     header: &JournalHeader,
 ) -> io::Result<JournalWriter<File>> {
     let journal = JournalWriter::new(create_durable_file(&journal_path_for(media))?, header)?;
+    if header.container != journal_container(Container::FMp4) {
+        return Ok(journal);
+    }
     Ok(match File::open(media) {
         Ok(file) => journal.with_media(file),
         Err(error) => {

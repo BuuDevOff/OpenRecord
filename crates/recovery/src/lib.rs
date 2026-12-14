@@ -24,6 +24,15 @@
 //! - Progress of repairs and validations, cancellable from inside a
 //!   report (ADR-0073), and scans of subfolders down to a depth limit
 //!   that never follow links or junctions.
+//! - Matroska and WebM recordings (ADR-0073): the scan walks their
+//!   clusters without decoding, a complete cluster being the checkpoint;
+//!   the repaired copy ends at the last complete cluster, with its sizes
+//!   filled in, a `Duration`, a `SeekHead` and `Cues`, and the validation
+//!   rebuilds those bytes to compare. Checksums are not journaled for
+//!   them.
+//! - Classic MP4 and MOV files cut before their `moov` are reported as
+//!   not recoverable, with the reason ([`journal_container`] names their
+//!   journals; `Recording::start` refuses them).
 //!
 //! The desktop app scans its recordings folder with one [`FileRecovery`]
 //! at startup and shows the report, with a confirmation before any
@@ -44,7 +53,9 @@
 mod adapter;
 mod bmff;
 mod classify;
+mod ebml;
 mod journal;
+mod matroska;
 mod naming;
 mod progress;
 mod repair;
@@ -58,9 +69,9 @@ mod walk;
 
 pub use adapter::{FileRecovery, RecoveryConfig};
 pub use journal::{
-    crc32, create_durable_file, create_journal_file, create_recording_file, journal_path_for,
-    read_journal, FragmentChecksum, JournalCheckpoint, JournalHeader, JournalReadError,
-    JournalState, JournalWriter, RecordingFile, JOURNAL_EXTENSION, JOURNAL_VERSION,
-    OLDEST_JOURNAL_VERSION,
+    crc32, create_durable_file, create_journal_file, create_recording_file, journal_container,
+    journal_path_for, read_journal, FragmentChecksum, JournalCheckpoint, JournalHeader,
+    JournalReadError, JournalState, JournalWriter, RecordingFile, JOURNAL_EXTENSION,
+    JOURNAL_VERSION, OLDEST_JOURNAL_VERSION,
 };
 pub use space::{SpaceProbe, SystemSpace};

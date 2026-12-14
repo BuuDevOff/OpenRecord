@@ -14,13 +14,11 @@ use openrecord_application::ports::recovery::{
 };
 
 use crate::journal::{
-    read_journal, JournalCheckpoint, JournalReadError, JournalState, JOURNAL_VERSION,
+    known_container, read_journal, JournalCheckpoint, JournalReadError, JournalState,
+    JOURNAL_VERSION,
 };
 use crate::naming::names_media;
 use crate::walk::{HeaderFailure, Stop, Walk, WalkOutcome};
-
-/// The only container recovery handles.
-pub(crate) const FMP4: &str = "fmp4";
 
 /// What the scanner made of a journal.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,12 +77,14 @@ pub(crate) enum MediaRead {
     },
 }
 
-/// Whether the scanner must read the recording at all.
+/// Whether the scanner must read the recording at all. The file says
+/// what it is (an MP4 or a Matroska file); a journal naming a container
+/// recovery does not know is not followed.
 pub(crate) fn media_needed(in_progress: bool, journal: &JournalRead) -> bool {
     match journal {
         _ if in_progress => false,
         JournalRead::NewerVersion(_) => false,
-        JournalRead::Usable { state, .. } => state.header.container == FMP4,
+        JournalRead::Usable { state, .. } => known_container(&state.header.container),
         _ => true,
     }
 }
@@ -111,7 +111,7 @@ fn finding(journal: &JournalRead) -> JournalFinding {
         JournalRead::Corrupt => JournalFinding::Corrupt,
         JournalRead::NewerVersion(version) => JournalFinding::NewerVersion { version: *version },
         JournalRead::NamesOtherFile => JournalFinding::NamesOtherFile,
-        JournalRead::Usable { state, .. } if state.header.container != FMP4 => {
+        JournalRead::Usable { state, .. } if !known_container(&state.header.container) => {
             JournalFinding::UnsupportedContainer(state.header.container.clone())
         }
         JournalRead::Usable {
@@ -164,7 +164,7 @@ fn status(
     media: &MediaRead,
     scan: &mut SessionScan,
 ) -> SessionStatus {
-    use SessionStatus::{Clean, InProgress, NotARecording, Unrecoverable};
+    use SessionStatus::{Clean, InProgress, Unrecoverable};
     use UnrecoverableReason as Reason;
 
     if in_progress {
@@ -174,7 +174,7 @@ fn status(
         JournalRead::NewerVersion(version) => {
             return SessionStatus::NewerVersion { version: *version };
         }
-        JournalRead::Usable { state, .. } if state.header.container != FMP4 => {
+        JournalRead::Usable { state, .. } if !known_container(&state.header.container) => {
             return Unrecoverable(Reason::UnsupportedContainer);
         }
         JournalRead::Usable { state, .. } => Some(&**state),
@@ -211,16 +211,12 @@ fn status(
         }
         MediaRead::Read { len, walk } => (*len, walk),
     };
-    let walk = match walk {
-        WalkOutcome::Header(HeaderFailure::Incomplete) => {
-            return Unrecoverable(Reason::HeaderIncomplete);
-        }
-        WalkOutcome::Header(_) if !has_journal => return NotARecording,
-        WalkOutcome::Header(HeaderFailure::NotFragmented) => {
-            return Unrecoverable(Reason::NotFragmented);
-        }
-        WalkOutcome::Header(_) => return Unrecoverable(Reason::HeaderDamaged),
-        WalkOutcome::Walked(walk) => walk,
+    let finished_as_recorded = state
+        .and_then(|state| state.finalized)
+        .is_some_and(|finalized| finalized.committed.bytes_written == len);
+    let walk = match walked(walk, has_journal, finished_as_recorded) {
+        Ok(walk) => walk,
+        Err(status) => return status,
     };
     describe_walk(walk, len, scan);
     let recovered = walk.recovered();
@@ -232,7 +228,9 @@ fn status(
         match (journal, state.and_then(|state| state.finalized)) {
             (JournalRead::Missing, _) => Clean,
             (_, Some(finalized)) if matches_file(&finalized, len, &recovered) => {
-                if finalized.committed.duration != recovered.duration {
+                if finalized.committed.duration.abs_diff(recovered.duration)
+                    > walk.duration_tolerance()
+                {
                     scan.problems.push(RecoveryProblem::DurationDiffers {
                         journal: finalized.committed.duration,
                         file: recovered.duration,
@@ -279,6 +277,44 @@ fn journal_problem(journal: &JournalRead) -> Option<RecoveryProblem> {
 
 /// A final record matches a whole file when it counts the same bytes,
 /// fragments and samples.
+/// The walk of a recording, or the status of a file whose walk says it
+/// is not one or cannot be read: `has_journal` when a journal says it is
+/// a recording, `finished_as_recorded` when its final record has the
+/// file's length.
+fn walked(
+    walk: &WalkOutcome,
+    has_journal: bool,
+    finished_as_recorded: bool,
+) -> Result<&Walk, SessionStatus> {
+    use SessionStatus::{Clean, NotARecording, Unrecoverable};
+    use UnrecoverableReason as Reason;
+
+    match walk {
+        WalkOutcome::Header(HeaderFailure::Incomplete) => {
+            Err(Unrecoverable(Reason::HeaderIncomplete))
+        }
+        // A classic MP4 or MOV cut before its moov, journaled or not.
+        WalkOutcome::Header(HeaderFailure::MovieMissing) => {
+            Err(Unrecoverable(Reason::MovieMissing))
+        }
+        WalkOutcome::Header(_) if !has_journal => Err(NotARecording),
+        // A classic file finished as its journal recorded it is whole and
+        // needs nothing; recordings are never classic (ADR-0070).
+        WalkOutcome::Header(HeaderFailure::NotFragmented) if finished_as_recorded => Err(Clean),
+        WalkOutcome::Header(HeaderFailure::NotFragmented) => {
+            Err(Unrecoverable(Reason::NotFragmented))
+        }
+        WalkOutcome::Header(_) => Err(Unrecoverable(Reason::HeaderDamaged)),
+        // A Matroska file another application wrote, with no journal.
+        WalkOutcome::Walked(walk)
+            if !has_journal && walk.matroska().is_some_and(|layout| !layout.ours) =>
+        {
+            Err(NotARecording)
+        }
+        WalkOutcome::Walked(walk) => Ok(walk),
+    }
+}
+
 pub(crate) fn matches_file(finalized: &JournalCheckpoint, len: u64, recovered: &Content) -> bool {
     let committed = finalized.committed;
     committed.bytes_written == len

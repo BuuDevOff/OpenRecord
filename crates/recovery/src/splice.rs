@@ -16,10 +16,15 @@
 //! where fragments are left out, and its duration includes the jump.
 //! Sample data is never touched.
 //!
+//! A copy of a Matroska recording keeps every byte at its offset up to
+//! the end of its last complete cluster, with a few fields rewritten in
+//! place ([`Patch`], [`crate::matroska::plan`]), and its `Cues` after
+//! them ([`Plan::tail`]).
+//!
 //! The repair writes the bytes [`emit`] produces; the validation produces
 //! them again from its own walk of the recording and compares them with
 //! the copy, so the only bytes a copy may differ in from the recording are
-//! these two fields, holding exactly these values.
+//! these fields, holding exactly these values.
 
 use std::io::{self, Read, Seek, SeekFrom};
 
@@ -46,10 +51,30 @@ pub(crate) struct Part {
     pub at: u64,
 }
 
+/// Bytes of the copy that replace as many bytes copied from the
+/// recording.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Patch {
+    /// Its start in the copy.
+    pub at: u64,
+    pub bytes: Vec<u8>,
+}
+
+impl Patch {
+    fn end(&self) -> u64 {
+        self.at + self.bytes.len() as u64
+    }
+}
+
 /// Where each byte of a copy holding `target` comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Plan {
     pub parts: Vec<Part>,
+    /// Bytes rewritten in the parts copied as they are, in increasing
+    /// order, none overlapping another.
+    pub patches: Vec<Patch>,
+    /// Bytes added after the parts.
+    pub tail: Vec<u8>,
 }
 
 impl Plan {
@@ -58,12 +83,16 @@ impl Plan {
         self.parts
             .last()
             .map_or(0, |part| part.at + part.end - part.start)
+            + self.tail.len() as u64
     }
 
     /// The plan for a copy of `walk` holding `target`: a boundary of the
     /// part before any damage, or everything a salvaging walk kept.
     /// `None` when the walk holds no such content.
     pub(crate) fn for_target(walk: &Walk, target: &Content) -> Option<Self> {
+        if let Some(layout) = walk.matroska() {
+            return crate::matroska::plan(walk, layout, target);
+        }
         if let Some(boundary) = walk.boundary_at(target.bytes) {
             if walk.content(boundary) == *target {
                 return Some(Self {
@@ -73,6 +102,8 @@ impl Plan {
                         renumber_from: None,
                         at: 0,
                     }],
+                    patches: Vec::new(),
+                    tail: Vec::new(),
                 });
             }
         }
@@ -99,7 +130,11 @@ impl Plan {
             at += run.end - run.start;
             sequence += run.fragments;
         }
-        (at == target.bytes).then_some(Self { parts })
+        (at == target.bytes).then_some(Self {
+            parts,
+            patches: Vec::new(),
+            tail: Vec::new(),
+        })
     }
 }
 
@@ -125,7 +160,8 @@ pub(crate) fn emit<R: Read + Seek, E>(
     let mut buffer = vec![0_u8; CHUNK];
     for part in &plan.parts {
         let Some(first) = part.renumber_from else {
-            if !raw(source, part.start, part.end, &mut buffer, sink)? {
+            let patches = (part.at, &plan.patches[..]);
+            if !raw(source, (part.start, part.end), patches, &mut buffer, sink)? {
                 return Ok(());
             }
             continue;
@@ -140,21 +176,26 @@ pub(crate) fn emit<R: Read + Seek, E>(
                 return Ok(());
             }
             let mdat_start = at + moof.len() as u64;
-            if !raw(source, mdat_start, mdat_end, &mut buffer, sink)? {
+            if !raw(source, (mdat_start, mdat_end), (0, &[]), &mut buffer, sink)? {
                 return Ok(());
             }
             at = mdat_end;
             sequence += 1;
         }
     }
+    if !plan.tail.is_empty() {
+        sink(&plan.tail).map_err(EmitError::Sink)?;
+    }
     Ok(())
 }
 
-/// Give `source[start..end]` to `sink`. `false` when the sink stopped.
+/// Give `source[start..end]` to `sink`, with the `patches` that fall in
+/// it applied: the range starts at `at` in the copy. `false` when the
+/// sink stopped.
 fn raw<R: Read + Seek, E>(
     source: &mut R,
-    start: u64,
-    end: u64,
+    (start, end): (u64, u64),
+    (at, patches): (u64, &[Patch]),
     buffer: &mut [u8],
     sink: &mut dyn FnMut(&[u8]) -> Result<bool, E>,
 ) -> Result<bool, EmitError<E>> {
@@ -162,17 +203,40 @@ fn raw<R: Read + Seek, E>(
         .seek(SeekFrom::Start(start))
         .map_err(EmitError::Source)?;
     let mut left = end - start;
+    let mut copy_at = at;
     while left > 0 {
         let chunk = usize::try_from(left).map_or(buffer.len(), |left| left.min(buffer.len()));
         source
             .read_exact(&mut buffer[..chunk])
             .map_err(EmitError::Source)?;
+        overlay(&mut buffer[..chunk], copy_at, patches);
         if !sink(&buffer[..chunk]).map_err(EmitError::Sink)? {
             return Ok(false);
         }
         left -= chunk as u64;
+        copy_at += chunk as u64;
     }
     Ok(true)
+}
+
+/// Write over `chunk`, which starts at `at` in the copy, the parts of
+/// `patches` (sorted, not overlapping) that fall in it.
+fn overlay(chunk: &mut [u8], at: u64, patches: &[Patch]) {
+    let end = at + chunk.len() as u64;
+    let first = patches.partition_point(|patch| patch.end() <= at);
+    for patch in patches[first..].iter().take_while(|patch| patch.at < end) {
+        let from = patch.at.max(at);
+        let to = patch.end().min(end);
+        // Offsets into the chunk and the patch, both in memory.
+        let (Ok(into), Ok(out), Ok(count)) = (
+            usize::try_from(from - at),
+            usize::try_from(from - patch.at),
+            usize::try_from(to - from),
+        ) else {
+            continue;
+        };
+        chunk[into..into + count].copy_from_slice(&patch.bytes[out..out + count]);
+    }
 }
 
 fn changed() -> io::Error {
@@ -272,6 +336,33 @@ fn child_header_len(body: &[u8], offset: usize) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::bmff::tests::{bx, full};
+
+    #[test]
+    fn patches_land_on_their_bytes_across_chunks() {
+        let patches = [
+            Patch {
+                at: 2,
+                bytes: vec![b'a', b'b'],
+            },
+            Patch {
+                at: 7,
+                bytes: vec![b'c', b'd', b'e'],
+            },
+        ];
+        let source: Vec<u8> = (0..12).map(|byte| b'0' + byte).collect();
+        for chunk in 1..=12 {
+            let mut buffer = vec![0_u8; chunk];
+            let mut out = Vec::new();
+            let mut sink = |bytes: &[u8]| -> Result<bool, ()> {
+                out.extend_from_slice(bytes);
+                Ok(true)
+            };
+            let mut reader = std::io::Cursor::new(&source);
+            let raw = raw(&mut reader, (1, 11), (1, &patches), &mut buffer, &mut sink);
+            assert!(matches!(raw, Ok(true)));
+            assert_eq!(out, b"1ab456cde:", "chunks of {chunk}");
+        }
+    }
 
     #[test]
     fn the_sequence_number_and_explicit_base_offsets_are_rewritten() {

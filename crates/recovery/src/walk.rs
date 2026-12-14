@@ -23,7 +23,10 @@ use openrecord_application::ports::recovery::{
 };
 
 use crate::bmff::{children, read_body, read_header, BoxHeader, Fields, HeaderRead};
+use crate::ebml;
 use crate::journal::{find_checksum, FragmentChecksum};
+use crate::matroska;
+pub(crate) use crate::matroska::Layout;
 
 const MIB: u64 = 1 << 20;
 
@@ -47,7 +50,7 @@ pub(crate) enum Keep<'a> {
 }
 
 impl Keep<'_> {
-    fn keeps(self, end: u64) -> bool {
+    pub(crate) fn keeps(self, end: u64) -> bool {
         match self {
             Self::At(ends) => ends.contains(&end),
             #[cfg(test)]
@@ -73,6 +76,10 @@ pub(crate) struct WalkOptions<'a> {
     /// Past the first fragment that is not whole, look for whole fragments
     /// further on and keep them ([`Salvage`], ADR-0073).
     pub salvage: bool,
+    /// Note what a copy of a Matroska file needs from each cluster: its
+    /// cue point and an unknown size to fill in ([`Layout`]). MP4 walks
+    /// ignore it.
+    pub collect: bool,
 }
 
 impl<'a> WalkOptions<'a> {
@@ -83,6 +90,7 @@ impl<'a> WalkOptions<'a> {
             checksums: &[],
             progress: None,
             salvage: false,
+            collect: false,
         }
     }
 }
@@ -165,8 +173,12 @@ pub(crate) enum HeaderFailure {
     /// `ftyp` or `moov` is malformed, `moov` does not follow `ftyp`, or it
     /// declares more than [`MAX_TRACKS`] tracks.
     Damaged,
-    /// No `mvex`/`trex`, or samples in `moov`.
+    /// No `mvex`/`trex`, or samples in `moov`: a classic MP4 or MOV with
+    /// its `moov`.
     NotFragmented,
+    /// A classic MP4 or MOV whose `moov` was never written: `ftyp`, then
+    /// `mdat` (or padding) up to the end of the file or a box cut short.
+    MovieMissing,
 }
 
 /// Why the walk stopped.
@@ -221,7 +233,7 @@ pub(crate) struct Walk {
     pub init: Init,
     /// The init boundary first, then the kept ones, then the last one, in
     /// increasing order.
-    boundaries: Vec<Boundary>,
+    pub(crate) boundaries: Vec<Boundary>,
     pub stop: Stop,
     /// A valid `mfra` ends the file.
     pub has_index: bool,
@@ -230,9 +242,38 @@ pub(crate) struct Walk {
     /// Whole fragments found after the first one that is not, when a
     /// salvaging walk found any.
     pub salvage: Option<Box<Salvage>>,
+    /// The file's format, and for Matroska where its parts are.
+    pub format: Format,
+}
+
+/// The format of a walked file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Format {
+    /// Fragmented MP4: fragments are `moof` + `mdat` pairs.
+    Bmff,
+    /// Matroska or WebM: fragments are clusters (ADR-0073).
+    Matroska(Box<Layout>),
 }
 
 impl Walk {
+    /// Where the parts of a Matroska file are; `None` for an MP4.
+    pub(crate) fn matroska(&self) -> Option<&Layout> {
+        match &self.format {
+            Format::Bmff => None,
+            Format::Matroska(layout) => Some(layout),
+        }
+    }
+
+    /// How far a duration read from the file may be from the one the
+    /// writer counted: zero for MP4, whose samples carry their durations;
+    /// two ticks for Matroska, whose blocks carry rounded times and no
+    /// duration.
+    pub(crate) fn duration_tolerance(&self) -> Duration {
+        self.matroska().map_or(Duration::ZERO, |layout| {
+            Duration::from_nanos(layout.timestamp_scale.saturating_mul(2))
+        })
+    }
+
     /// What a repair keeps: the fragments before the first damage, and
     /// those a salvaging walk found after it. Its `bytes` is the length of
     /// the copy holding them.
@@ -379,6 +420,9 @@ pub(crate) fn walk_with<R: Read + Seek>(
     limits: &WalkLimits,
     options: WalkOptions<'_>,
 ) -> io::Result<WalkOutcome> {
+    if starts_with(source, len, &ebml::MAGIC)? {
+        return matroska::walk(source, len, limits, options);
+    }
     let init = match read_init(source, len, limits)? {
         Ok(init) => init,
         Err(failure) => return Ok(WalkOutcome::Header(failure)),
@@ -388,6 +432,7 @@ pub(crate) fn walk_with<R: Read + Seek>(
         checksums,
         progress,
         salvage,
+        collect: _,
     } = options;
     let mut state = State::new(&init, keep);
     let mut check = Check {
@@ -421,7 +466,20 @@ pub(crate) fn walk_with<R: Read + Seek>(
         notes: std::mem::take(&mut state.notes),
         more_notes: state.more_notes,
         salvage: salvaged.map(Box::new),
+        format: Format::Bmff,
     }))
+}
+
+/// Whether the file starts with `magic`.
+fn starts_with<R: Read + Seek>(source: &mut R, len: u64, magic: &[u8]) -> io::Result<bool> {
+    if len < magic.len() as u64 {
+        return Ok(false);
+    }
+    let mut head = [0_u8; 8];
+    let head = &mut head[..magic.len()];
+    source.seek(SeekFrom::Start(0))?;
+    source.read_exact(head)?;
+    Ok(head == magic)
 }
 
 /// A walk in progress over one file.
@@ -812,6 +870,11 @@ fn read_init<R: Read + Seek>(
     if ftyp.end > len {
         return Ok(Err(HeaderFailure::Incomplete));
     }
+    if let Some(first) = classic_layout(source, ftyp.end, len)? {
+        if let Some(failure) = classic_movie(source, (ftyp.end, first), len)? {
+            return Ok(Err(failure));
+        }
+    }
     let moov = match read_header(source, ftyp.end, len)? {
         HeaderRead::Box(header) if header.kind == *b"moov" => header,
         HeaderRead::Box(_) | HeaderRead::ZeroSize | HeaderRead::TooSmall => {
@@ -830,6 +893,75 @@ fn read_init<R: Read + Seek>(
         end: moov.end,
         tracks,
     }))
+}
+
+/// Top-level boxes a classic file may hold between `ftyp` and `moov`.
+const CLASSIC_BOXES: [[u8; 4]; 4] = [*b"mdat", *b"wide", *b"free", *b"skip"];
+
+/// Top-level boxes looked at past `ftyp` for the `moov` of a classic file.
+const MAX_CLASSIC_BOXES: usize = 64;
+
+/// Whether the box after `ftyp`, at `at`, is the sample data or padding a
+/// classic MP4 or MOV puts before its `moov` (ADR-0070). Only its type is
+/// read: the classic writer leaves the `mdat` size at 0 until it is
+/// finished.
+fn classic_layout<R: Read + Seek>(
+    source: &mut R,
+    at: u64,
+    len: u64,
+) -> io::Result<Option<[u8; 4]>> {
+    if len.saturating_sub(at) < 8 {
+        return Ok(None);
+    }
+    let mut head = [0_u8; 8];
+    source.seek(SeekFrom::Start(at))?;
+    source.read_exact(&mut head)?;
+    let kind = [head[4], head[5], head[6], head[7]];
+    Ok(CLASSIC_BOXES.contains(&kind).then_some(kind))
+}
+
+/// What a classic file starting at `at` past its `ftyp` lacks, once an
+/// `mdat` came before any `moov`: a `moov` found further on makes it a
+/// complete classic file ([`HeaderFailure::NotFragmented`]). Anything
+/// else leaves it without one ([`HeaderFailure::MovieMissing`]): a box
+/// cut short, a size that runs to the end of the file, the end of the
+/// file, or what is not a box header. The classic writer's `mdat` says 16
+/// bytes (its own header) until it is finished, so sample data follows it
+/// where the next box should be. `None` when padding alone comes before
+/// the `moov` or the end: that is for the fragmented reading to judge.
+/// `first` is the type of the box at `at`.
+fn classic_movie<R: Read + Seek>(
+    source: &mut R,
+    (mut at, first): (u64, [u8; 4]),
+    len: u64,
+) -> io::Result<Option<HeaderFailure>> {
+    let mut samples = first == *b"mdat";
+    for _ in 0..MAX_CLASSIC_BOXES {
+        if at == len {
+            break;
+        }
+        match read_header(source, at, len)? {
+            HeaderRead::Box(header) if header.kind == *b"moov" => {
+                return Ok(samples.then_some(if header.end > len {
+                    HeaderFailure::MovieMissing
+                } else {
+                    HeaderFailure::NotFragmented
+                }));
+            }
+            HeaderRead::Box(header)
+                if header.end <= len && header.kind.iter().all(u8::is_ascii_graphic) =>
+            {
+                samples |= header.kind == *b"mdat";
+                at = header.end;
+            }
+            HeaderRead::Box(header) if header.kind == *b"mdat" => {
+                samples = true;
+                break;
+            }
+            _ => break,
+        }
+    }
+    Ok(samples.then_some(HeaderFailure::MovieMissing))
 }
 
 /// Defaults of one `trex`.

@@ -25,7 +25,7 @@ use crate::classify::{
     JournalRead, MediaRead,
 };
 use crate::journal::{journal_path_for, FragmentChecksum, JOURNAL_EXTENSION};
-use crate::naming::{is_mp4, media_of_journal, output_of, partial_of};
+use crate::naming::{is_media, media_of_journal, output_of, partial_of};
 use crate::walk::{walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
 
 /// What a scan may read.
@@ -73,12 +73,12 @@ fn sort_names(names: &BTreeSet<String>) -> Listing {
     }
     // Shorter names first, so that a copy of a copy is linked to a copy
     // that is a recording of its own.
-    let mut mp4s: Vec<&String> = names
+    let mut media: Vec<&String> = names
         .iter()
-        .filter(|name| is_mp4(name) && !listing.sessions.contains_key(name.as_str()))
+        .filter(|name| is_media(name) && !listing.sessions.contains_key(name.as_str()))
         .collect();
-    mp4s.sort_by_key(|name| (name.len(), name.as_str()));
-    for name in mp4s {
+    media.sort_by_key(|name| (name.len(), name.as_str()));
+    for name in media {
         let copy_of_session =
             output_of(name).is_some_and(|(source, _)| listing.sessions.contains_key(&source));
         if !copy_of_session {
@@ -480,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn journals_and_lone_mp4_files_are_recordings() {
+    fn journals_and_lone_media_files_are_recordings() {
         let found = listing(&[
             "a.mp4",
             "a.mp4.orjournal",
@@ -488,6 +488,9 @@ mod tests {
             "gone.mp4.orjournal",
             "notes.txt",
             "c.mkv",
+            "d.webm",
+            "e.MOV",
+            "f.avi",
             "noext.orjournal",
         ]);
         assert_eq!(
@@ -495,6 +498,9 @@ mod tests {
             vec![
                 ("a.mp4", true),
                 ("b.MP4", false),
+                ("c.mkv", false),
+                ("d.webm", false),
+                ("e.MOV", false),
                 ("gone.mp4", true),
                 ("noext", true)
             ]
@@ -514,7 +520,7 @@ mod tests {
             "noext.orjournal",
             "noext.recovered",
             "lost.recovered.mp4.orpartial",
-            "lost.recovered.mkv",
+            "lost.recovered.avi",
             "a.recovered.recovered.mp4",
             "solo.recovered.mp4",
             "solo.recovered.recovered.mp4",
@@ -556,7 +562,7 @@ mod tests {
         // empty or unfinished, ignored otherwise.
         assert_eq!(
             found.orphans,
-            vec!["lost.recovered.mkv", "lost.recovered.mp4.orpartial"]
+            vec!["lost.recovered.avi", "lost.recovered.mp4.orpartial"]
         );
     }
 

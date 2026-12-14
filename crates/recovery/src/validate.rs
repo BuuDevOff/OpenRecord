@@ -205,7 +205,8 @@ fn read_up_to(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
 }
 
 /// Open `path` read only and walk it, keeping the boundaries at `keep` and
-/// checking `checksums`; the recording (`salvage`) past damage too.
+/// checking `checksums`; the recording (`salvage`) past damage too, noting
+/// what a Matroska copy of it needs.
 fn open_and_walk(
     path: &Path,
     limits: &WalkLimits,
@@ -220,6 +221,7 @@ fn open_and_walk(
         let options = WalkOptions {
             checksums,
             salvage,
+            collect: salvage,
             progress: Some(&mut progress),
             ..WalkOptions::keep(Keep::At(keep))
         };
@@ -228,6 +230,7 @@ fn open_and_walk(
         let options = WalkOptions {
             checksums,
             salvage,
+            collect: salvage,
             ..WalkOptions::keep(Keep::At(keep))
         };
         walk_with(&mut file, fingerprint.len, limits, options)
@@ -314,11 +317,16 @@ fn walk_both(
             Some(&mut *meter),
         )?)
     };
-    let copy_len = copy.as_ref().map(|(_, fingerprint, _)| fingerprint.len);
+    // The recording's boundary the copy should end at: its length, or for
+    // Matroska the end of its last cluster, which keeps its offset.
+    let copy_end = copy.as_ref().map(|(_, fingerprint, walk)| match walk {
+        WalkOutcome::Walked(walk) if walk.matroska().is_some() => walk.last().end,
+        _ => fingerprint.len,
+    });
     let original = open_and_walk(
         &session.media,
         limits,
-        (copy_len.as_slice(), checksums, true),
+        (copy_end.as_slice(), checksums, true),
         Some(meter),
     )?;
     Ok((copy, original))
@@ -482,6 +490,9 @@ fn validate_copy(
             .push(ValidationMismatch::HeaderUnusable);
         return None;
     };
+    if copy.matroska().is_some() {
+        return validate_matroska_copy(original, copy, validation);
+    }
     let found = copy.content(copy.last());
     if !ends_with_a_fragment(copy) {
         validation.mismatches.push(ValidationMismatch::NotWhole {
@@ -518,6 +529,50 @@ fn validate_copy(
             .push(ValidationMismatch::NotABoundary { len: copy.len }),
     }
     validation.expected = expected;
+    validation.found = Some(found);
+    plan
+}
+
+/// A repaired copy of a Matroska recording: whole, its clusters ending at
+/// a boundary of the recording past at least one cluster, and holding
+/// what the recording holds up to there. Its bytes past the clusters are
+/// the `Cues`, which the plan gives and the byte comparison checks.
+fn validate_matroska_copy(
+    original: &WalkOutcome,
+    copy: &Walk,
+    validation: &mut Validation,
+) -> Option<Plan> {
+    let found = copy.content(copy.last());
+    if copy.stop != Stop::EndOfFile {
+        validation.mismatches.push(ValidationMismatch::NotWhole {
+            stop: copy.stop.reason(),
+        });
+    }
+    let boundary = match original {
+        WalkOutcome::Walked(original) => original
+            .boundary_at(found.bytes)
+            .filter(|boundary| boundary.fragments > 0)
+            .map(|boundary| (original, boundary)),
+        WalkOutcome::Header(_) => None,
+    };
+    let Some((original, boundary)) = boundary else {
+        validation
+            .mismatches
+            .push(ValidationMismatch::NotABoundary { len: copy.len });
+        validation.found = Some(found);
+        return None;
+    };
+    validation.complete = boundary.end == original.last().end;
+    let expected = original.content(boundary);
+    validation.mismatches.extend(compare(&expected, &found));
+    let plan = Plan::for_target(original, &expected);
+    if plan.is_none() {
+        // No copy of that boundary can be made: nothing to compare with.
+        validation
+            .mismatches
+            .push(ValidationMismatch::NotABoundary { len: copy.len });
+    }
+    validation.expected = Some(expected);
     validation.found = Some(found);
     plan
 }

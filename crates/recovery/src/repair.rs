@@ -233,7 +233,7 @@ pub(crate) fn repair(
                 name: display_name(&directory),
                 kind: error.kind(),
             })?;
-    let needed = target.bytes.saturating_add(settings.margin);
+    let needed = plan.len().saturating_add(settings.margin);
     if available < needed {
         return Err(RecoveryError::InsufficientSpace { needed, available });
     }
@@ -255,7 +255,12 @@ pub(crate) fn repair(
     // 6. Synced, and walked again.
     copy.sync_all()
         .map_err(|error| RecoveryError::io(&partial, &error))?;
-    let whole = holds_exactly(&mut copy, target, &settings.limits.walk, &mut meter);
+    let whole = holds_exactly(
+        &mut copy,
+        (target, plan.len()),
+        &settings.limits.walk,
+        &mut meter,
+    );
     if !whole.map_err(|error| stopped(&meter, &partial, &error))? {
         return Err(RecoveryError::CopyCheckFailed {
             name: display_name(&output),
@@ -267,7 +272,7 @@ pub(crate) fn repair(
     // 7. Published under the reserved name.
     fs::rename(&partial, &output).map_err(|error| RecoveryError::io(&output, &error))?;
     cleanup.forget(&partial);
-    cleanup.expect_len(&output, Some(target.bytes));
+    cleanup.expect_len(&output, Some(plan.len()));
     sync_parent(&output).map_err(|error| RecoveryError::io(&directory, &error))?;
     cleanup.disarm();
     meter.finish();
@@ -297,6 +302,7 @@ fn plan(
     let options = WalkOptions {
         checksums,
         salvage: true,
+        collect: true,
         progress: Some(&mut progress),
         ..WalkOptions::keep(Keep::At(&keep))
     };
@@ -306,16 +312,17 @@ fn plan(
     })
 }
 
-/// Whether the file is exactly `target`: whole, ending at its last
-/// fragment, with no index.
+/// Whether the file, `copy_len` bytes long, is exactly `target`: whole,
+/// ending at its last fragment, with no index; or, for Matroska, whole
+/// up to its last cluster, followed by nothing but its `Cues`.
 fn holds_exactly(
     file: &mut File,
-    target: &Content,
+    (target, copy_len): (&Content, u64),
     limits: &WalkLimits,
     meter: &mut Meter<'_>,
 ) -> io::Result<bool> {
     let len = file.metadata()?.len();
-    if len != target.bytes {
+    if len != copy_len {
         return Ok(false);
     }
     // The copy holds no gap of its own: what the recording left out is
@@ -326,16 +333,21 @@ fn holds_exactly(
     };
     meter.pass();
     let mut progress = meter.walk_progress();
+    // The end of the clusters kept is a boundary: a Matroska cluster of
+    // unknown size the copy could not fill in ends there.
+    let keep = [target.bytes];
     let options = WalkOptions {
         progress: Some(&mut progress),
-        ..WalkOptions::keep(Keep::At(&[]))
+        ..WalkOptions::keep(Keep::At(&keep))
     };
     Ok(match walk_with(file, len, limits, options)? {
         WalkOutcome::Walked(found) => {
-            found.stop == Stop::EndOfFile
-                && !found.has_index
-                && found.last().end == len
-                && found.content(found.last()) == expected
+            let ends_right = if found.matroska().is_some() {
+                found.last().end == target.bytes
+            } else {
+                !found.has_index && found.last().end == len
+            };
+            found.stop == Stop::EndOfFile && ends_right && found.content(found.last()) == expected
         }
         WalkOutcome::Header(_) => false,
     })

@@ -588,7 +588,8 @@ fn empty_missing_and_foreign_files() {
     )
     .unwrap();
     fs::write(dir.join("notes.txt"), b"ignored").unwrap();
-    fs::write(dir.join("clip.mkv"), b"ignored").unwrap();
+    fs::write(dir.join("clip.avi"), b"ignored").unwrap();
+    fs::write(dir.join("clip.mkv"), b"not Matroska either").unwrap();
     fs::create_dir(dir.join("folder.mp4")).unwrap();
 
     let found = scan(&dir);
@@ -597,6 +598,7 @@ fn empty_missing_and_foreign_files() {
         [
             "alone.mp4",
             "classic.mp4",
+            "clip.mkv",
             "garbage.mp4",
             "gone.mp4",
             "journaled.mp4",
@@ -615,6 +617,7 @@ fn empty_missing_and_foreign_files() {
     );
     assert_eq!(session(&found, "gone.mp4").fingerprints.media, None);
     assert_eq!(status("garbage.mp4"), SessionStatus::NotARecording);
+    assert_eq!(status("clip.mkv"), SessionStatus::NotARecording);
     assert_eq!(status("classic.mp4"), SessionStatus::NotARecording);
     assert_eq!(
         status("journaled.mp4"),

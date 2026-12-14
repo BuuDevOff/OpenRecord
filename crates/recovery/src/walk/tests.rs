@@ -721,10 +721,17 @@ fn bad_init_segments_are_classified() {
         header(&[ftyp(), bx(*b"free", &[]), good[ftyp().len()..].to_vec()].concat()),
         Some(HeaderFailure::Damaged)
     );
-    // A classic MP4: mdat before moov.
+    // A classic MP4: mdat before moov, finished or cut before its moov
+    // is whole.
+    let classic = [ftyp(), mdat(10), good[ftyp().len()..].to_vec()].concat();
+    assert_eq!(header(&classic), Some(HeaderFailure::NotFragmented));
     assert_eq!(
-        header(&[ftyp(), mdat(10), good[ftyp().len()..].to_vec()].concat()),
-        Some(HeaderFailure::Damaged)
+        header(&classic[..classic.len() - 1]),
+        Some(HeaderFailure::MovieMissing)
+    );
+    assert_eq!(
+        header(&classic[..ftyp().len() + 12]),
+        Some(HeaderFailure::MovieMissing)
     );
     assert_eq!(
         header(&[ftyp(), moov(&[trak(&VIDEO)], None)].concat()),

@@ -157,7 +157,7 @@ fn row_2_a_journal_from_a_newer_version_is_left_alone() {
 #[test]
 fn row_3_another_container_is_not_handled() {
     let mut out = Vec::new();
-    JournalWriter::new(&mut out, &header("mkv")).unwrap();
+    JournalWriter::new(&mut out, &header("avi")).unwrap();
     let read = interpret_journal(&out, "clip.mp4");
     assert!(!media_needed(false, &read));
     let scan = run(read, MediaRead::NotRead);
@@ -167,7 +167,7 @@ fn row_3_another_container_is_not_handled() {
     );
     assert_eq!(
         scan.journal_finding,
-        JournalFinding::UnsupportedContainer("mkv".into())
+        JournalFinding::UnsupportedContainer("avi".into())
     );
 }
 

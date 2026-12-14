@@ -75,12 +75,14 @@ pub enum TrackKind {
 /// What one track holds in a recording, or in part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackContent {
-    /// Track identifier in the file.
+    /// Track identifier in the file: the MP4 track ID, or the Matroska
+    /// track number.
     pub track_id: u32,
     /// What the track carries.
     pub kind: TrackKind,
     /// Four-character code of the track's sample entry (`av01`, `avc1`,
-    /// `Opus`…), as a label only.
+    /// `Opus`…), as a label only. A Matroska codec ID is shown as the
+    /// same code (`V_AV1` as `av01`, `A_AAC` as `mp4a`).
     pub codec: String,
     /// Complete samples.
     pub samples: u64,
@@ -90,13 +92,15 @@ pub struct TrackContent {
 
 /// What a recording holds up to a fragment boundary, or what a copy of
 /// it holds when damaged fragments in the middle are left out
-/// (ADR-0073).
+/// (ADR-0073). In a Matroska or WebM file a fragment is a cluster.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Content {
     /// Bytes from the start of the file: the header and the fragments.
     /// With fragments left out, the bytes of the copy that holds the rest.
+    /// For Matroska, the recording's bytes up to the end of its last
+    /// cluster: a repaired copy adds its `Cues` after them.
     pub bytes: u64,
-    /// Complete fragments.
+    /// Complete fragments (Matroska clusters).
     pub fragments: u64,
     /// Samples of all tracks together.
     pub samples: u64,
@@ -164,6 +168,10 @@ pub enum UnrecoverableReason {
     HeaderDamaged,
     /// The file is an MP4 without fragments, or with samples in its header.
     NotFragmented,
+    /// The file is a classic MP4 or MOV whose `moov`, the index written
+    /// when it is finished, is missing: its samples cannot be found
+    /// (ADR-0070).
+    MovieMissing,
     /// The header is complete but no fragment is.
     NoCompleteFragment,
     /// The journal describes a container recovery does not handle.
@@ -179,6 +187,10 @@ impl fmt::Display for UnrecoverableReason {
             Self::HeaderIncomplete => "the file ends before its header was completely written",
             Self::HeaderDamaged => "the file header is damaged",
             Self::NotFragmented => "the file is not a fragmented recording",
+            Self::MovieMissing => {
+                "the file is a classic MP4 or MOV whose index is written only when it \
+                 is finished, and that index was never written"
+            }
             Self::NoCompleteFragment => "no fragment was completely written",
             Self::UnsupportedContainer => "the recording uses a format recovery does not handle",
         })
@@ -208,7 +220,8 @@ pub enum SessionStatus {
     },
     /// The caller is recording to this file right now; it was not read.
     InProgress,
-    /// An MP4 that Open Record did not write; it is ignored.
+    /// An MP4 or Matroska file that Open Record did not write, as far as
+    /// it tells without a journal; it is ignored.
     NotARecording,
 }
 
