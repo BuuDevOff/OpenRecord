@@ -526,8 +526,11 @@ block buffer per chain and both chains' processing during the fade.
     chain now fades in over the old one, a node's first chain over the
     dry signal, and a removed chain fades out (see Transport). A chain
     for another channel count (its node changed layout) is still
-    switched between two blocks. Every effect of a rebuilt chain
-    restarts from its reset state: a
+    switched between two blocks. The fade waits only for the latency
+    an effect reports: a fully wet delay reports none, so its first echo
+    starts mid-wave during the fade, an edge scaled by the fade's share
+    at that moment. Every effect of a rebuilt chain restarts from its
+    reset state: a
     suppressor relearns its floor, and a reverb tail or a delay line
     fades out with the old chain rather than going on. During the fade
     the two chains' outputs can partly cancel (their latencies differ),
