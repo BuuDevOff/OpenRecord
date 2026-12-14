@@ -122,6 +122,13 @@ impl CodecTrack {
         }
     }
 
+    /// The configuration record of the sample entry (`av1C` with the
+    /// sequence header once [`CodecTrack::take_config`] has run, `avcC`,
+    /// `hvcC`): Matroska's `CodecPrivate` for the same codecs.
+    pub(crate) fn record(&self, track: &VideoTrackConfig) -> Vec<u8> {
+        self.sample_entry(track).config
+    }
+
     /// Keep what the sample entry needs from the stream's first keyframe
     /// `packet`: the sequence header OBU for AV1. H.264 and HEVC carry
     /// theirs in the record.

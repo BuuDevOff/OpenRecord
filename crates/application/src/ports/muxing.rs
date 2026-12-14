@@ -24,9 +24,11 @@ pub enum Container {
     /// Fragmented MP4: what was written before a crash stays readable,
     /// fragment by fragment (ADR-0010, ADR-0013).
     FMp4,
-    /// Matroska.
+    /// Matroska. Written in clusters: what was written before a crash
+    /// stays readable up to the last complete cluster (ADR-0070).
     Mkv,
-    /// WebM.
+    /// WebM: Matroska restricted to AV1, VP8 and VP9 video and Opus and
+    /// Vorbis audio (ADR-0070).
     WebM,
     /// QuickTime, with moov at the end. Not crash-safe, as
     /// [`Container::Mp4`] (ADR-0070).

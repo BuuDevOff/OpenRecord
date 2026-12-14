@@ -5,8 +5,9 @@
 //! or HEVC (ADR-0018). A second writer puts AAC audio tracks next to the
 //! video track or alone (ADR-0022, ADR-0053). A third writes classic MP4
 //! and QuickTime files, with the `moov` at the end, which are not
-//! crash-safe: recordings keep fragmented MP4 (ADR-0070). Matroska and
-//! WebM come later.
+//! crash-safe: recordings keep fragmented MP4 (ADR-0070). A fourth writes
+//! Matroska and WebM, whose complete clusters stay readable when writing
+//! stops (ADR-0070).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -17,9 +18,11 @@ mod av1;
 mod avc;
 mod boxes;
 mod classic;
+mod ebml;
 mod fmp4;
 mod fmp4_multitrack;
 mod hevc;
+mod matroska;
 mod sample_table;
 mod scan;
 
@@ -32,6 +35,7 @@ use openrecord_application::ports::muxing::{
 pub use classic::{ClassicFlavor, ClassicMp4Writer};
 pub use fmp4::Fmp4Writer;
 pub use fmp4_multitrack::{Fmp4MultitrackWriter, MAX_TRACKS};
+pub use matroska::{MatroskaFlavor, MatroskaWriter};
 pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 
 /// [`MuxingPort`] for the containers this crate writes:
@@ -45,6 +49,13 @@ pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 ///   player can read it. The sink must be an empty file not opened for
 ///   appending, or another sink that can rewrite
 ///   ([`SyncWrite::can_rewrite`]).
+/// - [`Container::Mkv`] and [`Container::WebM`]: Matroska and WebM
+///   (ADR-0070) with at most one video track and up to 32 audio tracks,
+///   in clusters that start at video keyframes. A file whose writing stops
+///   keeps every complete cluster. Any sink works; one that can rewrite
+///   also gets the sizes, the `Cues` and the `Duration` at
+///   [`ContainerWriter::finish`]. WebM refuses codecs other than AV1, VP8,
+///   VP9 and Opus.
 ///
 /// [`SyncWrite::can_rewrite`]: openrecord_application::ports::muxing::SyncWrite::can_rewrite
 #[derive(Debug, Clone, Copy)]
@@ -58,7 +69,8 @@ impl Muxer {
     /// about two seconds plus the encoder delay. The recording canvas
     /// repeats frames while the source is idle, which keeps frames
     /// continuous for on-change sources too (ADR-0012). Classic MP4 and
-    /// MOV use the same duration for their chunks.
+    /// MOV use the same duration for their chunks, Matroska and WebM as the
+    /// longest cluster before one is cut between keyframes.
     pub const DEFAULT_MAX_FRAGMENT: Duration = Duration::from_secs(2);
 
     /// A muxer whose fragments last at most `max_fragment_duration`.
@@ -78,7 +90,13 @@ impl Default for Muxer {
 
 impl MuxingPort for Muxer {
     fn supported_containers(&self) -> Vec<Container> {
-        vec![Container::FMp4, Container::Mp4, Container::Mov]
+        vec![
+            Container::FMp4,
+            Container::Mp4,
+            Container::Mov,
+            Container::Mkv,
+            Container::WebM,
+        ]
     }
 
     fn open(
@@ -92,9 +110,17 @@ impl MuxingPort for Muxer {
             Container::Mp4 => Some(ClassicFlavor::Mp4),
             Container::Mov => Some(ClassicFlavor::QuickTime),
             Container::Mkv | Container::WebM => {
-                return Err(MuxError::Unsupported(format!(
-                    "{container:?} is not implemented yet"
-                )));
+                let flavor = if container == Container::Mkv {
+                    MatroskaFlavor::Matroska
+                } else {
+                    MatroskaFlavor::WebM
+                };
+                return Ok(Box::new(MatroskaWriter::new(
+                    sink,
+                    flavor,
+                    tracks,
+                    self.max_fragment_duration,
+                )?));
             }
         };
         if let Some(flavor) = classic {
@@ -234,7 +260,13 @@ mod tests {
         let muxer = Muxer::default();
         assert_eq!(
             muxer.supported_containers(),
-            [Container::FMp4, Container::Mp4, Container::Mov]
+            [
+                Container::FMp4,
+                Container::Mp4,
+                Container::Mov,
+                Container::Mkv,
+                Container::WebM
+            ]
         );
         for container in [Container::Mp4, Container::Mov] {
             let opened = muxer
@@ -255,15 +287,34 @@ mod tests {
                 Err(MuxError::Unsupported(_))
             ));
         }
+    }
+
+    #[test]
+    fn mkv_and_webm_open_the_matroska_writer_on_any_sink() {
+        let muxer = Muxer::default();
         for container in [Container::Mkv, Container::WebM] {
-            assert!(matches!(
-                muxer.open(
-                    container,
-                    vec![TrackConfig::Video(video())],
-                    Box::new(Vec::<u8>::new())
-                ),
-                Err(MuxError::Unsupported(_))
-            ));
+            for sink in [
+                Box::new(Vec::<u8>::new()) as MuxSink,
+                Box::new(Shared::default()),
+            ] {
+                let opened = muxer
+                    .open(container, vec![TrackConfig::Video(video())], sink)
+                    .unwrap();
+                assert!(format!("{opened:?}").contains("MatroskaWriter"));
+            }
         }
+        let mut h264 = video();
+        h264.codec = VideoCodec::H264;
+        let refused = muxer
+            .open(
+                Container::WebM,
+                vec![TrackConfig::Video(h264)],
+                Box::new(Vec::<u8>::new()),
+            )
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("WebM holds AV1, VP8 or VP9"),
+            "{refused}"
+        );
     }
 }
