@@ -976,7 +976,7 @@ mod tests {
         ui.finish(Ok(()), with_step(&whole, 0, RecoveryStep::Kept));
         let kept = row(&ui, 0);
         assert_eq!((kept.action, kept.alternative), (None, None));
-        assert!(kept.details.is_empty());
+        assert_eq!(kept.details, Vec::<String>::new());
         assert_eq!(
             ui.notice().map(|notice| notice.text),
             Some("Recovery is done. The recordings are kept as they are.".into())

@@ -261,7 +261,7 @@ fn the_report_is_used_from_the_keyboard_alone() {
 #[test]
 fn a_whole_recording_is_kept_as_it_is_from_the_keyboard() {
     let mut rig = open();
-    rig.view.update(&mut rig.cx, |view, cx| view.toggle(cx));
+    rig.view.update(&mut rig.cx, RecoveryView::toggle);
     frame(&mut rig.cx);
     let row = rig
         .view
@@ -288,5 +288,5 @@ fn a_whole_recording_is_kept_as_it_is_from_the_keyboard() {
         .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(2));
     assert_eq!(row.state, "Kept as it is. It is a finished recording now.");
     assert_eq!((row.action, row.alternative), (None, None));
-    assert!(row.details.is_empty());
+    assert_eq!(row.details, Vec::<String>::new());
 }
