@@ -20,6 +20,7 @@ use openrecord_domain::audio_routing::{
     NodeRef, RoutingDocument, Strip, TapPoint,
 };
 
+use super::effects::{Stop, BAD_NAME};
 use super::fader;
 use super::panel::{MixerPanel, METER_PERIOD};
 use crate::services::{AudioServices, UiServices};
@@ -856,4 +857,115 @@ fn a_lookahead_drag_is_sent_once_when_released_outside_its_slider() {
     assert!((lookahead(chain_of(&rig, master)) - before).abs() < f32::EPSILON);
     rig.routing.undo().expect("the add");
     assert!(!rig.routing.can_undo());
+}
+
+/// The names of the saved effect presets, from the routing.
+fn preset_names(rig: &Rig) -> Vec<String> {
+    rig.routing
+        .effect_presets()
+        .into_iter()
+        .map(|preset| preset.name)
+        .collect()
+}
+
+/// Whether `stop` of the open editor has the focus.
+fn editor_focused(rig: &mut Rig, stop: Stop) -> bool {
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        panel.read_with(cx, |panel, _| {
+            panel
+                .effects
+                .as_ref()
+                .and_then(|editor| editor.focus.get(&stop))
+                .is_some_and(|focus| focus.is_focused(window))
+        })
+    })
+}
+
+#[test]
+fn an_effect_preset_is_saved_applied_to_another_strip_and_deleted_in_two_presses() {
+    let mut rig = open(default_document());
+    let master = master_with(&mut rig, "effect-kind-1");
+    let compressor = chain_of(&rig, master).expect("a compressor");
+
+    // The presets open under the heading, with none saved yet.
+    click(&mut rig, "effect-presets");
+    assert!(rig.cx.debug_bounds("effect-preset-list").is_some());
+    let listed = rig.panel.read_with(&rig.cx, |panel, _| {
+        panel.effects.as_ref().and_then(|e| e.presets.clone())
+    });
+    assert_eq!(listed, Some(Vec::new()));
+
+    // Save as preset offers the strip's name, selected; Enter saves it.
+    click(&mut rig, "effect-preset-save-start");
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_some());
+    press(&mut rig.cx, "enter");
+    frames(&mut rig.cx, 2);
+    assert_eq!(preset_names(&rig), ["Master effects"]);
+    assert_eq!(rig.routing.effect_presets()[0].chain, compressor);
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_none());
+    assert!(rig.cx.debug_bounds("effect-preset-apply-0").is_some());
+
+    // Applied to Desktop Audio: its chain at once, one undo step.
+    let input = NodeRef::Input(rig.routing.document().inputs[0].id);
+    assert_eq!(index_of(&rig, input), 0);
+    click(&mut rig, "mixer-effects-0");
+    click(&mut rig, "effect-presets");
+    click(&mut rig, "effect-preset-apply-0");
+    assert_eq!(chain_of(&rig, input), Some(compressor.clone()));
+    rig.routing.undo().expect("the apply");
+    assert!(no_effects(&rig, input));
+    assert_eq!(chain_of(&rig, master), Some(compressor));
+
+    // Delete asks first; the second press deletes.
+    rig.panel.update(&mut rig.cx, MixerPanel::reload);
+    frames(&mut rig.cx, 2);
+    click(&mut rig, "effect-preset-delete-0");
+    assert_eq!(preset_names(&rig), ["Master effects"]);
+    click(&mut rig, "effect-preset-delete-0");
+    assert_eq!(preset_names(&rig), Vec::<String>::new());
+    assert!(rig.cx.debug_bounds("effect-preset-apply-0").is_none());
+    assert!(editor_focused(&mut rig, Stop::SaveStart));
+}
+
+#[test]
+fn a_preset_needs_a_name_and_effects_to_save() {
+    let mut rig = open(default_document());
+    // Desktop Audio has no effects: Save as preset does nothing.
+    click(&mut rig, "mixer-effects-0");
+    click(&mut rig, "effect-presets");
+    click(&mut rig, "effect-preset-save-start");
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_none());
+    click(&mut rig, "effect-close");
+
+    // A blank name keeps the field open with the reason, and saves
+    // nothing; typing clears the reason; Escape closes the field and
+    // gives the focus back to Save as preset.
+    master_with(&mut rig, "effect-kind-1");
+    click(&mut rig, "effect-presets");
+    // Opening the presets closed the list of effects to add.
+    assert!(rig.cx.debug_bounds("effect-kind-1").is_none());
+    click(&mut rig, "effect-preset-save-start");
+    press(&mut rig.cx, "backspace");
+    press(&mut rig.cx, "enter");
+    frames(&mut rig.cx, 2);
+    assert_eq!(preset_names(&rig), Vec::<String>::new());
+    let error = |rig: &Rig| {
+        rig.panel.read_with(&rig.cx, |panel, _| {
+            panel
+                .effects
+                .as_ref()
+                .and_then(|e| e.naming.as_ref())
+                .and_then(|field| field.error.clone())
+        })
+    };
+    assert_eq!(error(&rig).as_deref(), Some(BAD_NAME));
+    rig.cx.simulate_input("Voice");
+    frames(&mut rig.cx, 1);
+    assert_eq!(error(&rig), None);
+    press(&mut rig.cx, "escape");
+    frames(&mut rig.cx, 2);
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_none());
+    assert_eq!(preset_names(&rig), Vec::<String>::new());
+    assert!(editor_focused(&mut rig, Stop::SaveStart));
 }

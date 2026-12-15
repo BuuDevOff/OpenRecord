@@ -7,7 +7,9 @@
 //! or a gate's mode, are choices whose options carry the effect they make
 //! ([`choices`]). The editor ([`EffectsEditor`]) keeps the chain as shown,
 //! its Tab stops and where its controls were laid out; the edits it makes
-//! go to the routing in order ([`EffectQueue`]).
+//! go to the routing in order ([`EffectQueue`]), with the effect presets
+//! applied, saved and deleted ([`Job`]). The presets are listed by name
+//! ([`PresetRow`]).
 //!
 //! As for the strips ([`super::rows`]), every text is built when the
 //! chain is read or changes, never while drawing.
@@ -16,12 +18,13 @@ use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
-use gpui::{App, Bounds, FocusHandle, Pixels, SharedString};
+use gpui::{App, Bounds, Entity, FocusHandle, Pixels, SharedString, Subscription};
 use openrecord_application::services::audio_routing::EditGesture;
 use openrecord_domain::audio_routing::limits::MAX_CHAIN_EFFECTS;
 use openrecord_domain::audio_routing::{
-    CompressorSettings, Detector, Effect, EffectChain, EffectError, EffectKind, EffectSlot, EqBand,
-    FilterKind, GateMode, GateSettings, NodeRef, Parameter, ParameterId, Scale, Unit, EQ_BANDS,
+    CompressorSettings, Detector, Effect, EffectChain, EffectError, EffectKind, EffectPreset,
+    EffectPresetId, EffectSlot, EqBand, FilterKind, GateMode, GateSettings, NodeRef, Parameter,
+    ParameterId, Scale, Unit, EQ_BANDS,
 };
 
 /// The title of `effect`: its kind, or "Expander" for a gate in expander
@@ -418,45 +421,115 @@ impl EffectEdit {
     }
 }
 
-/// The effect edits on their way to the routing, in order, one with the
-/// service at a time. A value edit of the gesture of the last one waiting,
-/// on the same slot, replaces it: the latest value wins, as on the strips.
+/// What the editor sends to the routing, in order: a change of the
+/// chain, or an effect preset to apply, save or delete. Saving reads the
+/// chain the routing holds, so it waits for the changes before it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Job {
+    /// A change of the chain.
+    Edit(EffectEdit),
+    /// The preset's chain in place of the node's.
+    Apply(EffectPresetId),
+    /// The node's chain saved under this name.
+    Save(String),
+    /// The preset deleted.
+    Delete(EffectPresetId),
+}
+
+/// The jobs of the editor on their way to the routing, in order, one with
+/// the service at a time. A value edit of the gesture of the last one
+/// waiting, on the same slot, replaces it: the latest value wins, as on
+/// the strips.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(super) struct EffectQueue {
-    /// An edit is with the service.
+    /// A job is with the service.
     pub(super) in_flight: bool,
-    pending: VecDeque<(NodeRef, EffectEdit, Option<EditGesture>)>,
+    pending: VecDeque<(NodeRef, Job, Option<EditGesture>)>,
 }
 
 impl EffectQueue {
-    /// Whether an edit is in flight or waiting.
+    /// Whether a job is in flight or waiting.
     pub(super) fn busy(&self) -> bool {
         self.in_flight || !self.pending.is_empty()
     }
 
-    /// Queue `edit` of the chain of `node`, under `gesture`.
-    pub(super) fn push(&mut self, node: NodeRef, edit: EffectEdit, gesture: Option<EditGesture>) {
-        if gesture.is_some() {
-            if let Some(last) = self.pending.back_mut() {
-                if last.0 == node && last.2 == gesture && edit.replaces(&last.1) {
-                    *last = (node, edit, gesture);
+    /// Queue `job` for the chain of `node`, under `gesture`.
+    pub(super) fn push(&mut self, node: NodeRef, job: Job, gesture: Option<EditGesture>) {
+        if let (Some(_), Job::Edit(edit)) = (gesture, &job) {
+            if let Some((last_node, Job::Edit(last), last_gesture)) = self.pending.back_mut() {
+                if *last_node == node && *last_gesture == gesture && edit.replaces(last) {
+                    *last = *edit;
                     return;
                 }
             }
         }
-        self.pending.push_back((node, edit, gesture));
+        self.pending.push_back((node, job, gesture));
     }
 
-    /// The next edit to send.
-    pub(super) fn next(&mut self) -> Option<(NodeRef, EffectEdit, Option<EditGesture>)> {
+    /// The next job to send.
+    pub(super) fn next(&mut self) -> Option<(NodeRef, Job, Option<EditGesture>)> {
         self.pending.pop_front()
     }
 
-    /// Drop every waiting edit, after one failed.
+    /// Drop every waiting job, after one failed.
     pub(super) fn clear(&mut self) {
         *self = Self::default();
     }
 }
+
+/// A saved effect preset as the editor lists it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct PresetRow {
+    pub(super) id: EffectPresetId,
+    /// Its name.
+    pub(super) name: SharedString,
+    /// Its chain, shown at once when it is applied.
+    pub(super) chain: EffectChain,
+    /// What a screen reader says of its Apply button.
+    pub(super) apply_spoken: SharedString,
+    /// Of its Delete button.
+    pub(super) delete_spoken: SharedString,
+    /// Of its Delete button once pressed, waiting for a second press.
+    pub(super) confirm_spoken: SharedString,
+}
+
+/// The rows of `presets`, in the user's order.
+pub(super) fn preset_rows(presets: &[EffectPreset]) -> Vec<PresetRow> {
+    presets
+        .iter()
+        .map(|preset| PresetRow {
+            id: preset.id,
+            name: preset.name.clone().into(),
+            chain: preset.chain.clone(),
+            apply_spoken: format!("Apply the preset {}", preset.name).into(),
+            delete_spoken: format!("Delete the preset {}", preset.name).into(),
+            confirm_spoken: format!("Press again to delete the preset {}", preset.name).into(),
+        })
+        .collect()
+}
+
+/// The field a new preset is named in, while it is shown.
+pub(super) struct PresetField {
+    pub(super) input: Entity<crate::components::TextInput>,
+    /// Why the name typed was refused, until it changes.
+    pub(super) error: Option<SharedString>,
+    pub(super) _subscriptions: Vec<Subscription>,
+}
+
+impl std::fmt::Debug for PresetField {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PresetField")
+            .field("error", &self.error)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What the presets say when there are none.
+pub(super) const NO_PRESETS: &str =
+    "No saved presets. Save the effects of a strip to apply them to another.";
+
+/// Why a name is refused.
+pub(super) const BAD_NAME: &str = "Name the preset with 1 to 64 characters.";
 
 /// The value control `control` stands for, as a parameter: a slot's mix
 /// is a share from 0 to 1.
@@ -493,6 +566,18 @@ pub(super) enum Stop {
     Control(Control),
     /// Option `2` of choice `1` of slot `0`.
     Choice(usize, usize, usize),
+    /// The button that shows the effect presets.
+    Presets,
+    /// The button that starts naming a new preset.
+    SaveStart,
+    /// The button that saves the preset named.
+    Save,
+    /// The button that stops naming it.
+    SaveCancel,
+    /// The button that applies preset `0` of the list.
+    Apply(usize),
+    /// The button that deletes preset `0` of the list.
+    Delete(usize),
 }
 
 /// Where a control was laid out in the last frame, for a press: a press
@@ -517,6 +602,16 @@ pub(super) struct EffectsEditor {
     pub(super) choices: Vec<Vec<ChoiceRow>>,
     /// Whether the list of effects to add is open.
     pub(super) adding: bool,
+    /// Whether the effect presets are shown.
+    pub(super) presets_open: bool,
+    /// The saved effect presets; `None` until read.
+    pub(super) presets: Option<Vec<PresetRow>>,
+    /// The field a new preset is being named in.
+    pub(super) naming: Option<PresetField>,
+    /// The preset whose Delete button was pressed once.
+    pub(super) deleting: Option<EffectPresetId>,
+    /// The name a new preset is offered, such as "Mic effects".
+    pub(super) preset_name: SharedString,
     /// The control the last value edits came from, and their gesture.
     pub(super) gesture: Option<(Control, EditGesture)>,
     /// A value of a parameter that rebuilds the effect, shown and sent
@@ -539,6 +634,11 @@ impl EffectsEditor {
             rows: Vec::new(),
             choices: Vec::new(),
             adding: false,
+            presets_open: false,
+            presets: None,
+            naming: None,
+            deleting: None,
+            preset_name: SharedString::default(),
             gesture: None,
             deferred: None,
             focus: HashMap::new(),
@@ -553,6 +653,7 @@ impl EffectsEditor {
     pub(super) fn rename(&mut self, name: &str) {
         self.heading = format!("Effects of {name}").into();
         self.empty = format!("{name} has no effects. Add one to process its sound.").into();
+        self.preset_name = format!("{name} effects").into();
     }
 
     /// Show `chain`, and rebuild what depends on it.
@@ -569,6 +670,17 @@ impl EffectsEditor {
         self.chain = chain;
     }
 
+    /// List `presets`, and forget a Delete pressed on one that is gone.
+    pub(super) fn set_presets(&mut self, presets: &[EffectPreset]) {
+        if self
+            .deleting
+            .is_some_and(|id| !presets.iter().any(|p| p.id == id))
+        {
+            self.deleting = None;
+        }
+        self.presets = Some(preset_rows(presets));
+    }
+
     /// Whether the chain holds as many effects as it may.
     pub(super) fn full(&self) -> bool {
         self.chain.slots.len() >= MAX_CHAIN_EFFECTS
@@ -576,9 +688,20 @@ impl EffectsEditor {
 
     /// Every Tab stop of what is shown, in Tab order.
     pub(super) fn stops(&self) -> Vec<Stop> {
-        let mut stops = vec![Stop::Add, Stop::Close];
+        let mut stops = vec![Stop::Add, Stop::Presets, Stop::Close];
         if self.adding {
             stops.extend(KINDS.iter().map(|&kind| Stop::Kind(kind)));
+        }
+        if self.presets_open {
+            if self.naming.is_some() {
+                stops.extend([Stop::Save, Stop::SaveCancel]);
+            } else {
+                stops.push(Stop::SaveStart);
+            }
+            let count = self.presets.as_ref().map_or(0, Vec::len);
+            for index in 0..count {
+                stops.extend([Stop::Apply(index), Stop::Delete(index)]);
+            }
         }
         for (slot, row) in self.rows.iter().enumerate() {
             stops.extend([
@@ -819,16 +942,19 @@ mod tests {
             in_flight: true,
             ..EffectQueue::default()
         };
-        queue.push(node(), set(0, 2.0), drag);
-        queue.push(node(), set(0, 3.0), drag);
+        queue.push(node(), Job::Edit(set(0, 2.0)), drag);
+        queue.push(node(), Job::Edit(set(0, 3.0)), drag);
         // Another slot, a move, then the same slot again: nothing folds
         // across the move.
-        queue.push(node(), set(1, 5.0), drag);
-        queue.push(node(), EffectEdit::Move { from: 0, to: 1 }, None);
-        queue.push(node(), set(0, 4.0), drag);
-        queue.push(node(), set(0, 6.0), Some(EditGesture(2)));
+        queue.push(node(), Job::Edit(set(1, 5.0)), drag);
+        queue.push(node(), Job::Edit(EffectEdit::Move { from: 0, to: 1 }), None);
+        queue.push(node(), Job::Edit(set(0, 4.0)), drag);
+        queue.push(node(), Job::Edit(set(0, 6.0)), Some(EditGesture(2)));
         let order: Vec<EffectEdit> = std::iter::from_fn(|| queue.next())
-            .map(|(_, edit, _)| edit)
+            .map(|(_, job, _)| match job {
+                Job::Edit(edit) => edit,
+                other => panic!("an edit, not {other:?}"),
+            })
             .collect();
         assert_eq!(
             order,
@@ -843,8 +969,8 @@ mod tests {
         // Bypass toggles never fold, even under a gesture.
         let mut queue = EffectQueue::default();
         let bypass = |bypass| EffectEdit::Bypass { index: 0, bypass };
-        queue.push(node(), bypass(true), drag);
-        queue.push(node(), bypass(false), drag);
+        queue.push(node(), Job::Edit(bypass(true)), drag);
+        queue.push(node(), Job::Edit(bypass(false)), drag);
         assert!(queue.busy());
         assert_eq!(std::iter::from_fn(|| queue.next()).count(), 2);
         queue.clear();
@@ -994,13 +1120,33 @@ mod tests {
             EffectChain::of(&[Effect::default_of(EffectKind::Compressor)]),
         );
         let stops = editor.stops();
-        assert_eq!(stops[..2], [Stop::Add, Stop::Close]);
-        assert_eq!(stops[2], Stop::Bypass(0));
+        assert_eq!(stops[..3], [Stop::Add, Stop::Presets, Stop::Close]);
+        assert_eq!(stops[3], Stop::Bypass(0));
         assert!(stops.contains(&Stop::Choice(0, 0, 1)));
         assert!(stops.contains(&Stop::Control(Control::Parameter(0, ParameterId::Makeup))));
         let unique: std::collections::HashSet<Stop> = stops.iter().copied().collect();
         assert_eq!(unique.len(), stops.len());
         editor.adding = true;
         assert!(editor.stops().contains(&Stop::Kind(EffectKind::Denoise)));
+
+        // The presets follow the effects to add, Apply then Delete per row.
+        editor.adding = false;
+        editor.presets_open = true;
+        let voice = EffectPreset {
+            id: EffectPresetId::from_raw(4),
+            name: "Voice".into(),
+            chain: EffectChain::of(&[Effect::default_of(EffectKind::Eq)]),
+        };
+        editor.set_presets(std::slice::from_ref(&voice));
+        assert_eq!(
+            editor.stops()[3..6],
+            [Stop::SaveStart, Stop::Apply(0), Stop::Delete(0)]
+        );
+        assert_eq!(editor.presets.as_ref().expect("read")[0].name, "Voice");
+        // A Delete pressed on a preset that went away is forgotten.
+        editor.deleting = Some(voice.id);
+        editor.set_presets(&[]);
+        assert_eq!(editor.deleting, None);
+        assert_eq!(editor.stops()[3..5], [Stop::SaveStart, Stop::Bypass(0)]);
     }
 }

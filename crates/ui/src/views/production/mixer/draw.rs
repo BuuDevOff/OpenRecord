@@ -732,6 +732,9 @@ fn strip(
 impl Render for MixerPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let _probe = probe::enter(probe::View::MixerPanel);
+        if let Some(focus) = self.pending_focus.take() {
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
         let palette = cx.global::<Appearance>().settings.palette();
         let keyboard = window.last_input_was_keyboard();
         let root = div()

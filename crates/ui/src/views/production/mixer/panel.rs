@@ -20,7 +20,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{Context, SharedString, Task, Window};
+use gpui::{Context, FocusHandle, SharedString, Task, Window};
 use openrecord_application::ports::audio_engine::{AudioMeterSource, MeterReading};
 use openrecord_application::services::audio_routing::{
     AudioRoutingError, AudioRoutingService, EditGesture,
@@ -67,6 +67,10 @@ pub struct MixerPanel {
     pub(super) effects: Option<EffectsEditor>,
     /// The effect edits on their way to the routing.
     pub(super) effect_edits: EffectQueue,
+    /// What takes the focus once the next frame is drawn: a field shown
+    /// by this event is not drawn yet, and Production claims the focus
+    /// on a press before the panel's own claim.
+    pub(super) pending_focus: Option<FocusHandle>,
 }
 
 impl std::fmt::Debug for MixerPanel {
@@ -100,6 +104,7 @@ impl MixerPanel {
             document: None,
             effects: None,
             effect_edits: EffectQueue::default(),
+            pending_focus: None,
         };
         panel.reload(cx);
         panel

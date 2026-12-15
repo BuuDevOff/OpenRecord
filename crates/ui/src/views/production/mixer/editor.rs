@@ -7,16 +7,57 @@
 //! one undo step ([`EditGesture`]); a parameter that rebuilds the effect
 //! in the engine, such as a limiter's lookahead, is shown while it moves
 //! and sent once, when the pointer or the key is released.
+//!
+//! The effect presets travel the same queue: applying one shows its chain
+//! at once and is one undo step; saving one reads the chain the routing
+//! holds, so it goes after the changes before it; deleting one takes two
+//! presses. Saving and deleting are not undoable, as for the routing
+//! presets.
 
-use gpui::{Context, Window};
+use gpui::{AppContext as _, Context, Focusable as _, Window};
 use openrecord_application::services::audio_routing::{AudioRoutingService, EditGesture};
-use openrecord_domain::audio_routing::{Effect, EffectKind, EffectSlot, NodeRef, RoutingDocument};
+use openrecord_domain::audio_routing::limits::is_valid_name;
+use openrecord_domain::audio_routing::{
+    Effect, EffectKind, EffectPreset, EffectSlot, NodeRef, RoutingDocument,
+};
 
-use super::effects::{Control, EffectEdit, EffectsEditor, Stop};
+use super::effects::{Control, EffectEdit, EffectsEditor, Job, PresetField, Stop, BAD_NAME};
 use super::panel::MixerPanel;
+use crate::components::{FieldState, TextInput, TextInputEvent};
+
+/// Room for a preset name in its field: more than the 64 characters a
+/// name may have, so a longer paste is reported rather than cut.
+const NAME_FIELD_BYTES: usize = 1024;
+
+/// Send `job` for the chain of `node` to `routing`: the presets as they
+/// are after a save or a delete, or the sentence to show.
+fn send(
+    routing: &AudioRoutingService,
+    node: NodeRef,
+    job: Job,
+    gesture: Option<EditGesture>,
+) -> Result<Option<Vec<EffectPreset>>, String> {
+    match job {
+        Job::Edit(edit) => send_edit(routing, node, edit, gesture)
+            .map(|()| None)
+            .map_err(|error| format!("The effect change was not applied: {error}")),
+        Job::Apply(id) => routing
+            .apply_effect_preset(id, node)
+            .map(|_| None)
+            .map_err(|error| format!("The preset was not applied: {error}")),
+        Job::Save(name) => routing
+            .save_effect_preset(node, &name)
+            .map(|_| Some(routing.effect_presets()))
+            .map_err(|error| format!("The preset was not saved: {error}")),
+        Job::Delete(id) => routing
+            .delete_effect_preset(id)
+            .map(|()| Some(routing.effect_presets()))
+            .map_err(|error| format!("The preset was not deleted: {error}")),
+    }
+}
 
 /// Send `edit` of the chain of `node` to `routing`.
-fn send(
+fn send_edit(
     routing: &AudioRoutingService,
     node: NodeRef,
     edit: EffectEdit,
@@ -116,8 +157,21 @@ impl MixerPanel {
         }
         editor.show(chain);
         editor.keep_stops(cx);
-        let node = editor.node;
-        self.effect_edits.push(node, edit, gesture);
+        self.queue_effect_job(Job::Edit(edit), gesture, cx);
+    }
+
+    /// Queue `job` for the open editor's node, and send it when nothing
+    /// is with the service.
+    fn queue_effect_job(
+        &mut self,
+        job: Job,
+        gesture: Option<EditGesture>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(node) = self.effects.as_ref().map(|editor| editor.node) else {
+            return;
+        };
+        self.effect_edits.push(node, job, gesture);
         self.error = None;
         if !self.effect_edits.in_flight {
             self.send_effect_edit(cx);
@@ -125,12 +179,12 @@ impl MixerPanel {
         cx.notify();
     }
 
-    /// Send the next waiting effect edit.
+    /// Send the next waiting effect job.
     fn send_effect_edit(&mut self, cx: &mut Context<'_, Self>) {
         let Some(routing) = self.routing.clone() else {
             return;
         };
-        let Some((node, edit, gesture)) = self.effect_edits.next() else {
+        let Some((node, job, gesture)) = self.effect_edits.next() else {
             self.effect_edits.in_flight = false;
             return;
         };
@@ -138,7 +192,7 @@ impl MixerPanel {
         cx.spawn(async move |this, cx| {
             let result = cx
                 .background_executor()
-                .spawn(async move { send(&routing, node, edit, gesture) })
+                .spawn(async move { send(&routing, node, job, gesture) })
                 .await;
             this.update(cx, |panel, cx| panel.effect_edit_done(result, cx))
                 .ok();
@@ -146,16 +200,208 @@ impl MixerPanel {
         .detach();
     }
 
-    fn effect_edit_done(&mut self, result: Result<(), String>, cx: &mut Context<'_, Self>) {
-        if let Err(error) = result {
-            self.error = Some(format!("The effect change was not applied: {error}").into());
-            self.effect_edits.clear();
-            // Show what the routing holds.
-            self.reload(cx);
+    fn effect_edit_done(
+        &mut self,
+        result: Result<Option<Vec<EffectPreset>>, String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        match result {
+            Err(error) => {
+                self.error = Some(error.into());
+                self.effect_edits.clear();
+                // Show what the routing holds.
+                self.reload(cx);
+                self.load_presets(cx);
+                cx.notify();
+            }
+            Ok(presets) => {
+                if let Some(presets) = presets {
+                    self.show_presets(&presets, cx);
+                }
+                self.send_effect_edit(cx);
+            }
+        }
+    }
+
+    /// List `presets` in the open editor.
+    fn show_presets(&mut self, presets: &[EffectPreset], cx: &mut Context<'_, Self>) {
+        if let Some(editor) = self.effects.as_mut() {
+            editor.set_presets(presets);
+            editor.keep_stops(cx);
+            cx.notify();
+        }
+    }
+
+    /// Read the effect presets again, on the background executor.
+    fn load_presets(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(routing) = self.routing.clone() else {
+            return;
+        };
+        cx.spawn(async move |this, cx| {
+            let presets = cx
+                .background_executor()
+                .spawn(async move { routing.effect_presets() })
+                .await;
+            this.update(cx, |panel, cx| panel.show_presets(&presets, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// Show the effect presets, or hide them. The list of effects to add
+    /// closes: one list at a time.
+    pub(super) fn toggle_presets(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(editor) = self.effects.as_mut() else {
+            return;
+        };
+        editor.presets_open = !editor.presets_open;
+        editor.adding = false;
+        editor.naming = None;
+        editor.deleting = None;
+        let read = editor.presets_open && editor.presets.is_none();
+        editor.keep_stops(cx);
+        if read {
+            self.load_presets(cx);
+        }
+        cx.notify();
+    }
+
+    /// Show the field a new preset is named in, its offered name
+    /// selected, and focus it.
+    pub(super) fn start_naming(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let Some(editor) = self.effects.as_ref() else {
+            return;
+        };
+        if editor.chain.is_empty() {
+            return;
+        }
+        let offered = editor.preset_name.clone();
+        let input = cx.new(|cx| {
+            TextInput::plain("Preset name", "Preset name", NAME_FIELD_BYTES, cx)
+                .with_text(&offered)
+                .with_all_selected()
+        });
+        let events =
+            cx.subscribe_in(
+                &input,
+                window,
+                |panel, _, event: &TextInputEvent, _, cx| match event {
+                    TextInputEvent::Submitted => panel.save_preset(cx),
+                    TextInputEvent::Cancelled => panel.stop_naming(cx),
+                    TextInputEvent::Changed => panel.clear_name_error(cx),
+                },
+            );
+        let focus = input.read(cx).focus_handle(cx);
+        if let Some(editor) = self.effects.as_mut() {
+            editor.deleting = None;
+            editor.naming = Some(PresetField {
+                input,
+                error: None,
+                _subscriptions: vec![events],
+            });
+            editor.keep_stops(cx);
+        }
+        self.pending_focus = Some(focus);
+        cx.notify();
+    }
+
+    /// Hide the name field without saving, and focus the button that
+    /// shows it.
+    pub(super) fn stop_naming(&mut self, cx: &mut Context<'_, Self>) {
+        if let Some(editor) = self.effects.as_mut() {
+            editor.naming = None;
+            editor.keep_stops(cx);
+        }
+        self.focus_effect_after_frame(Stop::SaveStart, cx);
+        cx.notify();
+    }
+
+    fn clear_name_error(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(field) = self
+            .effects
+            .as_mut()
+            .and_then(|editor| editor.naming.as_mut())
+        else {
+            return;
+        };
+        if field.error.take().is_some() {
+            let input = field.input.clone();
+            input.update(cx, |input, cx| input.set_state(FieldState::Normal, cx));
+            cx.notify();
+        }
+    }
+
+    /// Save the chain of the open editor's node under the name typed. A
+    /// name the routing would refuse keeps the field open, with the
+    /// reason.
+    pub(super) fn save_preset(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(field) = self
+            .effects
+            .as_mut()
+            .and_then(|editor| editor.naming.as_mut())
+        else {
+            return;
+        };
+        let name = field.input.read(cx).text().trim().to_owned();
+        if !is_valid_name(&name) {
+            field.error = Some(BAD_NAME.into());
+            let input = field.input.clone();
+            input.update(cx, |input, cx| input.set_state(FieldState::Invalid, cx));
             cx.notify();
             return;
         }
-        self.send_effect_edit(cx);
+        self.stop_naming(cx);
+        self.queue_effect_job(Job::Save(name), None, cx);
+    }
+
+    /// Put the chain of preset `index` in place of the open node's, shown
+    /// at once.
+    pub(super) fn apply_preset(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(editor) = self.effects.as_mut() else {
+            return;
+        };
+        let Some(row) = editor
+            .presets
+            .as_ref()
+            .and_then(|presets| presets.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        editor.deleting = None;
+        editor.gesture = None;
+        editor.deferred = None;
+        editor.show(row.chain);
+        editor.keep_stops(cx);
+        self.queue_effect_job(Job::Apply(row.id), None, cx);
+    }
+
+    /// Delete preset `index` on a second press of its Delete button; the
+    /// first one only asks.
+    pub(super) fn delete_preset(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(editor) = self.effects.as_mut() else {
+            return;
+        };
+        let Some(presets) = editor.presets.as_mut() else {
+            return;
+        };
+        let Some(id) = presets.get(index).map(|row| row.id) else {
+            return;
+        };
+        if editor.deleting != Some(id) {
+            editor.deleting = Some(id);
+            cx.notify();
+            return;
+        }
+        editor.deleting = None;
+        presets.remove(index);
+        let left = presets.len();
+        editor.keep_stops(cx);
+        // The focus goes to the row that took its place, or back to Save.
+        if index >= left {
+            self.focus_effect_after_frame(Stop::SaveStart, cx);
+        }
+        self.queue_effect_job(Job::Delete(id), None, cx);
     }
 
     /// The gesture of an edit of `control`: the one its last edits belong
@@ -266,10 +512,14 @@ impl MixerPanel {
         }
     }
 
-    /// Open or close the list of effects to add.
+    /// Open or close the list of effects to add. The presets close: one
+    /// list at a time.
     pub(super) fn toggle_adding(&mut self, cx: &mut Context<'_, Self>) {
         if let Some(editor) = self.effects.as_mut() {
             editor.adding = !editor.adding;
+            editor.presets_open = false;
+            editor.naming = None;
+            editor.deleting = None;
             editor.keep_stops(cx);
             cx.notify();
         }
@@ -342,6 +592,19 @@ impl MixerPanel {
         {
             let focus = focus.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+    }
+
+    /// Focus `stop` of the editor once the next frame is drawn, for a
+    /// stop this event shows again.
+    fn focus_effect_after_frame(&mut self, stop: Stop, cx: &mut Context<'_, Self>) {
+        if let Some(focus) = self
+            .effects
+            .as_ref()
+            .and_then(|editor| editor.focus.get(&stop))
+        {
+            self.pending_focus = Some(focus.clone());
+            cx.notify();
         }
     }
 }

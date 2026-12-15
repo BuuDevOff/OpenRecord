@@ -2,7 +2,8 @@
 //!
 //! The editor floats over what is above the mixer, opaque, as a menu
 //! does, since the mixer dock is often too short for it: a heading
-//! with the buttons that add an effect and close the editor, then one
+//! with the buttons that add an effect, show the effect presets and close
+//! the editor; the effects to add or the presets when shown; then one
 //! card per effect in processing order, with its bypass, the buttons that
 //! move it and take it out, its choices as rows of buttons and a slider
 //! per value. Every control is a Tab stop with the shared focus ring, and
@@ -16,7 +17,9 @@ use gpui::{
 };
 
 use super::draw::{keep_focus, pan_position, reachable, NoPreview, PAN_KNOB};
-use super::effects::{kind_title, Control, EffectRow, EffectsEditor, Stop, Track, KINDS};
+use super::effects::{
+    kind_title, Control, EffectRow, EffectsEditor, PresetRow, Stop, Track, KINDS, NO_PRESETS,
+};
 use super::panel::MixerPanel;
 use crate::components::{ghost_button, menu_fill};
 use crate::theme::Palette;
@@ -34,6 +37,8 @@ const LABEL: f32 = 92.0;
 const READOUT: f32 = 60.0;
 /// Height of a slider.
 const SLIDER_HEIGHT: f32 = 14.0;
+/// Width of the field a new preset is named in.
+const NAME_FIELD: f32 = 260.0;
 /// Thickness of a slider's slot.
 const SLOT: f32 = 4.0;
 
@@ -518,6 +523,13 @@ fn editor_header(
             }
         }))
         .child("Add effect");
+    let presets = text_button("effect-presets", editor.presets_open, false, palette)
+        .debug_selector(|| "effect-presets".to_owned())
+        .role(Role::Button)
+        .aria_label("Effect presets")
+        .aria_expanded(editor.presets_open)
+        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.toggle_presets(cx)))
+        .child("Presets");
     let close = text_button("effect-close", false, false, palette)
         .debug_selector(|| "effect-close".to_owned())
         .role(Role::Button)
@@ -549,6 +561,14 @@ fn editor_header(
             window,
         ))
         .child(stop_of(
+            keep_focus(presets),
+            editor,
+            Stop::Presets,
+            keyboard,
+            palette,
+            window,
+        ))
+        .child(stop_of(
             keep_focus(close),
             editor,
             Stop::Close,
@@ -556,6 +576,187 @@ fn editor_header(
             palette,
             window,
         ))
+}
+
+/// A caption line of the presets.
+fn caption(text: gpui::SharedString, color: gpui::Hsla) -> Div {
+    div()
+        .flex_none()
+        .text_size(px(font_size::CAPTION))
+        .line_height(px(line_height::CAPTION))
+        .text_color(color)
+        .child(text)
+}
+
+/// The row that saves the chain as a preset: its button, or the name
+/// field with Save and Cancel while a name is typed.
+fn save_row(
+    editor: &EffectsEditor,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let row = div().flex().flex_none().items_center().gap(px(spacing::XS));
+    let Some(field) = editor.naming.as_ref() else {
+        let empty = editor.chain.is_empty();
+        let start = text_button("effect-preset-save-start", false, empty, palette)
+            .debug_selector(|| "effect-preset-save-start".to_owned())
+            .role(Role::Button)
+            .aria_label(if empty {
+                "Save as a preset: add an effect first"
+            } else {
+                "Save these effects as a preset"
+            })
+            .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
+                if !empty {
+                    panel.start_naming(window, cx);
+                }
+            }))
+            .child("Save as preset");
+        return row.child(stop_of(
+            keep_focus(start),
+            editor,
+            Stop::SaveStart,
+            keyboard,
+            palette,
+            window,
+        ));
+    };
+    let save = text_button("effect-preset-save", false, false, palette)
+        .debug_selector(|| "effect-preset-save".to_owned())
+        .role(Role::Button)
+        .aria_label("Save the preset")
+        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.save_preset(cx)))
+        .child("Save");
+    let cancel = text_button("effect-preset-cancel", false, false, palette)
+        .debug_selector(|| "effect-preset-cancel".to_owned())
+        .role(Role::Button)
+        .aria_label("Cancel the new preset")
+        .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.stop_naming(cx)))
+        .child("Cancel");
+    row.child(
+        div()
+            .id("effect-preset-name")
+            .debug_selector(|| "effect-preset-name".to_owned())
+            .flex_none()
+            .w(px(NAME_FIELD))
+            .child(field.input.clone()),
+    )
+    .child(stop_of(save, editor, Stop::Save, keyboard, palette, window))
+    .child(stop_of(
+        cancel,
+        editor,
+        Stop::SaveCancel,
+        keyboard,
+        palette,
+        window,
+    ))
+    .children(
+        field
+            .error
+            .clone()
+            .map(|error| caption(error, palette.error_text)),
+    )
+}
+
+/// The row of preset `index`: its name, Apply and Delete.
+#[allow(clippy::too_many_arguments)]
+fn preset_row(
+    editor: &EffectsEditor,
+    index: usize,
+    row: &PresetRow,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let asking = editor.deleting == Some(row.id);
+    let apply = text_button(("effect-preset-apply", index), false, false, palette)
+        .debug_selector(move || format!("effect-preset-apply-{index}"))
+        .role(Role::Button)
+        .aria_label(row.apply_spoken.clone())
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.apply_preset(index, cx)))
+        .child("Apply");
+    let delete = text_button(("effect-preset-delete", index), asking, false, palette)
+        .debug_selector(move || format!("effect-preset-delete-{index}"))
+        .role(Role::Button)
+        .aria_label(if asking {
+            row.confirm_spoken.clone()
+        } else {
+            row.delete_spoken.clone()
+        })
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.delete_preset(index, cx);
+        }))
+        .child(if asking { "Confirm delete" } else { "Delete" });
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::XS))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(font_size::CAPTION))
+                .line_height(px(line_height::CAPTION))
+                .text_color(palette.text)
+                .child(row.name.clone()),
+        )
+        .child(stop_of(
+            keep_focus(apply),
+            editor,
+            Stop::Apply(index),
+            keyboard,
+            palette,
+            window,
+        ))
+        .child(stop_of(
+            keep_focus(delete),
+            editor,
+            Stop::Delete(index),
+            keyboard,
+            palette,
+            window,
+        ))
+}
+
+/// The effect presets: the row that saves one, then the saved ones.
+fn presets_section(
+    editor: &EffectsEditor,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Stateful<Div> {
+    let save = save_row(editor, keyboard, palette, window, cx);
+    let list: Vec<Div> = match editor.presets.as_ref() {
+        None => vec![caption("Reading the presets…".into(), palette.text_muted)],
+        Some(rows) if rows.is_empty() => vec![caption(NO_PRESETS.into(), palette.text_muted)],
+        Some(rows) => rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| preset_row(editor, index, row, keyboard, palette, window, cx))
+            .collect(),
+    };
+    div()
+        .id("effect-preset-list")
+        .debug_selector(|| "effect-preset-list".to_owned())
+        .role(Role::Group)
+        .aria_label("Effect presets")
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(spacing::XS))
+        .p(px(spacing::XS))
+        .rounded(px(radius::SM))
+        .bg(palette.well)
+        .border_1()
+        .border_color(palette.border)
+        .child(save)
+        .children(list)
 }
 
 /// The effects editor of `editor`'s node.
@@ -589,6 +790,9 @@ pub(super) fn editor(
                 }),
             )
         });
+    let presets = editor
+        .presets_open
+        .then(|| presets_section(editor, keyboard, palette, window, cx));
     let empty = editor.rows.is_empty().then(|| {
         div()
             .flex_none()
@@ -625,6 +829,7 @@ pub(super) fn editor(
         .overflow_y_scroll()
         .child(header)
         .children(kinds)
+        .children(presets)
         .children(empty)
         .children(cards)
 }
