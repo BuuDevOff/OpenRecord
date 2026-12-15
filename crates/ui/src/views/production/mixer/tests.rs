@@ -733,7 +733,7 @@ fn master_with(rig: &mut Rig, kind: &'static str) -> NodeRef {
 }
 
 #[test]
-fn the_effects_editor_opens_beside_its_strip_and_adds_an_effect() {
+fn the_effects_editor_floats_over_the_preview_and_adds_an_effect() {
     let mut rig = open(default_document());
     assert!(
         rig.cx.debug_bounds("effect-editor").is_none(),
