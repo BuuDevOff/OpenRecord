@@ -1,31 +1,40 @@
-//! The video side of the Windows launcher (ADR-0027): the primary display
-//! through Windows.Graphics.Capture, encoded by NVENC H.264 on an NVIDIA
-//! GPU or by rav1e otherwise. [`super::launch::AvLauncher`] writes it
-//! into a fragmented MP4 with its recovery journal, next to the audio
-//! tracks (ADR-0074).
+//! The Windows launchers (ADR-0027, ADR-0072, ADR-0074): the primary
+//! display through Windows.Graphics.Capture, encoded by NVENC H.264 on an
+//! NVIDIA GPU or by rav1e otherwise. [`WgcVideo`] is the video side
+//! [`super::launch::AvLauncher`] writes into a fragmented MP4 with its
+//! recovery journal, next to the audio tracks; [`WindowsProgram`] is the
+//! program pipeline Go Live streams from. Each opens its own capture and
+//! encoder.
 //!
 //! The two assemblies are those of the live tests
 //! `tests/tests/gpu_recording_live.rs` (GPU) and
-//! `tests/tests/wgc_recording_live.rs` (CPU). Which one a recording uses is
-//! decided once, by [`VideoSide::setup`], and every launch uses it.
+//! `tests/tests/wgc_recording_live.rs` (CPU). Which one each uses is
+//! decided once, by its first setup, and every launch uses it.
 
 use std::sync::{Arc, OnceLock};
 
 use futures::executor::block_on;
-use openrecord_application::ports::capture::VideoCapturePort;
+use openrecord_application::ports::capture::{VideoCapturePort, VideoCaptureSourceDescriptor};
 use openrecord_application::ports::compositor::FrameConverter;
 use openrecord_application::ports::encoding::{EncodingPort, VideoCodec};
 use openrecord_application::ports::recorder::LaunchError;
+use openrecord_application::services::program_output::{
+    ProgramLauncher, ProgramPipeline, ProgramRate,
+};
+use openrecord_application::services::recording::RecordingError;
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_compositor::{CpuConverter, D3d11Compositor};
 use openrecord_encoding::Rav1eBackend;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
-use openrecord_media_core::MediaClock;
+use openrecord_media_core::{MediaClock, SystemMediaClock};
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
 use super::launch::{VideoParts, VideoSide};
-use super::plan::{plan, VideoPath, CAPTURE_UNSUPPORTED, NO_CANVAS, NO_DISPLAY};
+use super::plan::{
+    failed_stage, plan, program_plan, start_failure, VideoPath, CAPTURE_UNSUPPORTED, NO_CANVAS,
+    NO_DISPLAY,
+};
 
 /// Which encoders the launcher may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,39 +137,123 @@ impl VideoSide for WgcVideo {
             .prepared()
             .as_ref()
             .map_err(|reason| LaunchError::Failed(reason.clone()))?;
-        let canvas = prepared.path.canvas();
-        let (capture, encoding, converter): (
-            WindowsCapturePort,
-            Box<dyn EncodingPort>,
-            Result<Box<dyn FrameConverter>, _>,
-        ) = match &prepared.device {
-            Some(device) => (
-                WindowsCapturePort::with_gpu(Arc::clone(clock), Arc::clone(device)),
-                Box::new(NvencBackend::new(Arc::clone(device))),
-                D3d11Compositor::new(Arc::clone(device), canvas)
-                    .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
-            ),
-            None => (
-                WindowsCapturePort::new(Arc::clone(clock)),
-                Box::new(Rav1eBackend),
-                CpuConverter::new(canvas)
-                    .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
-            ),
-        };
-        let converter = converter.map_err(|error| {
-            warn!(%error, "the canvas could not be prepared");
-            LaunchError::Failed(NO_CANVAS.into())
-        })?;
-        // Displays are listed primary first.
-        let source = block_on(capture.enumerate())
-            .ok()
-            .and_then(|sources| sources.into_iter().next())
-            .ok_or_else(|| LaunchError::Failed(NO_DISPLAY.into()))?;
+        let parts =
+            assemble(prepared, clock).map_err(|reason| LaunchError::Failed(reason.into()))?;
         Ok(VideoParts {
-            plan: plan(prepared.path, session, source),
-            capture: Box::new(capture),
-            encoding,
-            converter,
+            plan: plan(prepared.path, session, parts.source),
+            capture: Box::new(parts.capture),
+            encoding: parts.encoding,
+            converter: parts.converter,
         })
+    }
+}
+
+/// The capture, encoder and canvas of `prepared`, stamped on `clock`, and
+/// the display they capture.
+struct Assembly {
+    capture: WindowsCapturePort,
+    encoding: Box<dyn EncodingPort>,
+    converter: Box<dyn FrameConverter>,
+    source: VideoCaptureSourceDescriptor,
+}
+
+/// Assemble the capture, encoder and canvas of `prepared` and find the
+/// primary display; the sentence to show when it fails.
+fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly, &'static str> {
+    let canvas = prepared.path.canvas();
+    let (capture, encoding, converter): (
+        WindowsCapturePort,
+        Box<dyn EncodingPort>,
+        Result<Box<dyn FrameConverter>, _>,
+    ) = match &prepared.device {
+        Some(device) => (
+            WindowsCapturePort::with_gpu(Arc::clone(clock), Arc::clone(device)),
+            Box::new(NvencBackend::new(Arc::clone(device))),
+            D3d11Compositor::new(Arc::clone(device), canvas)
+                .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
+        ),
+        None => (
+            WindowsCapturePort::new(Arc::clone(clock)),
+            Box::new(Rav1eBackend),
+            CpuConverter::new(canvas)
+                .map(|converter| Box::new(converter) as Box<dyn FrameConverter>),
+        ),
+    };
+    let converter = converter.map_err(|error| {
+        warn!(%error, "the canvas could not be prepared");
+        NO_CANVAS
+    })?;
+    // Displays are listed primary first.
+    let source = block_on(capture.enumerate())
+        .ok()
+        .and_then(|sources| sources.into_iter().next())
+        .ok_or(NO_DISPLAY)?;
+    Ok(Assembly {
+        capture,
+        encoding,
+        converter,
+        source,
+    })
+}
+
+/// The Windows [`ProgramLauncher`] Go Live streams from: the primary
+/// display, its canvas and its encoder, with a clock of its own.
+#[derive(Debug)]
+pub struct WindowsProgram {
+    choice: EncoderChoice,
+    prepared: OnceLock<Result<Prepared, String>>,
+}
+
+impl WindowsProgram {
+    /// A program that may use the encoders of `choice`. Nothing is probed
+    /// until the first setup or launch.
+    #[must_use]
+    pub fn new(choice: EncoderChoice) -> Self {
+        Self {
+            choice,
+            prepared: OnceLock::new(),
+        }
+    }
+
+    fn prepared(&self) -> &Result<Prepared, String> {
+        self.prepared.get_or_init(|| prepare(self.choice))
+    }
+}
+
+impl ProgramLauncher for WindowsProgram {
+    fn setup(&self) -> Result<String, String> {
+        self.prepared()
+            .as_ref()
+            .map(|prepared| prepared.path.setup().to_owned())
+            .map_err(Clone::clone)
+    }
+
+    fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
+        let prepared = self.prepared().as_ref().map_err(Clone::clone)?;
+        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+        let parts = assemble(prepared, &clock).map_err(str::to_owned)?;
+        block_on(ProgramPipeline::start(
+            program_plan(prepared.path, rate, parts.source),
+            clock,
+            &parts.capture,
+            parts.encoding.as_ref(),
+            parts.converter,
+        ))
+        .map_err(|error| {
+            log_start_failure(&error);
+            start_failure(&error).to_owned()
+        })
+    }
+}
+
+/// Log why the program pipeline did not start. Encoder errors name the
+/// driver's status, which helps; the others may name a display, so only
+/// the stage is logged.
+fn log_start_failure(error: &RecordingError) {
+    let stage = failed_stage(error);
+    if let RecordingError::Encoder(encoder) = error {
+        warn!(stage, error = %encoder, "the program could not start");
+    } else {
+        warn!(stage, "the program could not start");
     }
 }

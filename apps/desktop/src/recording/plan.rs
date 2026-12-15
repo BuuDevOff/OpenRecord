@@ -1,7 +1,8 @@
-//! The pure parts of the Windows launcher (ADR-0027): the two video
-//! paths and their settings, the recording plan, what a stopped recording
-//! reports, and the sentences shown when something fails. No call here
-//! touches the system.
+//! The pure parts of the Windows launchers (ADR-0027, ADR-0072): the two
+//! video paths and their settings for a recording or a stream, the
+//! recording plan and the program plan Go Live streams from, what a
+//! stopped recording reports, and the sentences shown when something
+//! fails. No call here touches the system.
 
 use std::io;
 use std::path::PathBuf;
@@ -15,7 +16,9 @@ use openrecord_application::ports::encoding::{
 };
 use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::recorder::{LaunchError, RecordedFile};
+use openrecord_application::ports::streaming::NalFraming;
 use openrecord_application::services::mux_loop::{MuxLoopExit, SyncPolicy};
+use openrecord_application::services::program_output::{ProgramPlan, ProgramRate};
 use openrecord_application::services::recording::{
     RecordingError, RecordingPlan, RecordingReport, DEFAULT_REPEAT_AFTER,
 };
@@ -40,6 +43,13 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
 const NVENC_QUALITY: u8 = 23;
 /// rav1e constant quality, as in the live recording of `TASK.md` 8.1a.
 const RAV1E_QUALITY: u8 = 40;
+/// NVENC's video bitrate for a stream at 1920×1080 and 30 fps, when no
+/// destination's platform documents a lower limit (ADR-0072).
+const NVENC_STREAM_KBPS: u32 = 6_000;
+/// rav1e's average bitrate for a stream at 640×360 and 30 fps.
+const RAV1E_STREAM_KBPS: u32 = 1_000;
+/// NVENC's rate-control buffer for a stream: one second of video.
+const STREAM_BUFFER_MS: u32 = 1_000;
 
 /// Why nothing can be recorded on this Windows build.
 pub const CAPTURE_UNSUPPORTED: &str = "Display capture needs a newer Windows.";
@@ -155,26 +165,43 @@ impl VideoPath {
         }
     }
 
-    /// The encoder backend and its settings.
+    /// How the encoder's rate is controlled for the output that starts
+    /// the pipeline: constant quality for a recording, as recordings always
+    /// had; for a stream, NVENC's constant bitrate or rav1e's average
+    /// bitrate (it has no constant-bitrate mode), at most `max_kbps`.
     #[must_use]
-    pub fn encoder(self) -> (BackendId, VideoEncoderConfig) {
-        let (backend, codec, rate_control, preset) = match self {
-            Self::NvencH264 => (
-                NVENC_BACKEND_ID,
-                VideoCodec::H264,
-                RateControlMode::ConstantQuality {
-                    quality: NVENC_QUALITY,
-                },
-                QualityPreset::Balanced,
-            ),
-            Self::SoftwareAv1 => (
-                RAV1E_BACKEND_ID,
-                VideoCodec::Av1,
-                RateControlMode::ConstantQuality {
-                    quality: RAV1E_QUALITY,
-                },
-                QualityPreset::UltraFast,
-            ),
+    pub fn rate_control(self, rate: ProgramRate) -> RateControlMode {
+        match (self, rate) {
+            (Self::NvencH264, ProgramRate::Recording) => RateControlMode::ConstantQuality {
+                quality: NVENC_QUALITY,
+            },
+            (Self::SoftwareAv1, ProgramRate::Recording) => RateControlMode::ConstantQuality {
+                quality: RAV1E_QUALITY,
+            },
+            (Self::NvencH264, ProgramRate::Stream { max_kbps }) => {
+                RateControlMode::ConstantBitrate {
+                    bitrate_kbps: max_kbps
+                        .map_or(NVENC_STREAM_KBPS, |max| max.min(NVENC_STREAM_KBPS)),
+                    buffer_ms: STREAM_BUFFER_MS,
+                }
+            }
+            (Self::SoftwareAv1, ProgramRate::Stream { max_kbps }) => {
+                let kbps = max_kbps.map_or(RAV1E_STREAM_KBPS, |max| max.min(RAV1E_STREAM_KBPS));
+                RateControlMode::VariableBitrate {
+                    average_kbps: kbps,
+                    max_kbps: kbps,
+                }
+            }
+        }
+    }
+
+    /// The encoder backend and its settings for `rate`.
+    #[must_use]
+    pub fn encoder(self, rate: ProgramRate) -> (BackendId, VideoEncoderConfig) {
+        let rate_control = self.rate_control(rate);
+        let (backend, codec, preset) = match self {
+            Self::NvencH264 => (NVENC_BACKEND_ID, VideoCodec::H264, QualityPreset::Balanced),
+            Self::SoftwareAv1 => (RAV1E_BACKEND_ID, VideoCodec::Av1, QualityPreset::UltraFast),
         };
         let canvas = self.canvas();
         let config = VideoEncoderConfig {
@@ -201,7 +228,7 @@ impl VideoPath {
 /// canvas, fragmented MP4, every fragment synced and journaled.
 #[must_use]
 pub fn plan(path: VideoPath, id: u64, source: VideoCaptureSourceDescriptor) -> RecordingPlan {
-    let (encoder_backend, encoder) = path.encoder();
+    let (encoder_backend, encoder) = path.encoder(ProgramRate::Recording);
     RecordingPlan {
         id: RecordingSessionId::from_raw(id),
         // Logged by the pipeline: a fixed word, never the file name.
@@ -217,6 +244,36 @@ pub fn plan(path: VideoPath, id: u64, source: VideoCaptureSourceDescriptor) -> R
         repeat_after: Some(DEFAULT_REPEAT_AFTER),
         sync_policy: SyncPolicy::EveryCheckpoint,
         container: Container::FMp4,
+        packet_queue_capacity: PACKET_QUEUE,
+        drain_timeout: DRAIN_TIMEOUT,
+    }
+}
+
+/// How the encoder delimits NAL units: NVENC writes 4-byte lengths and
+/// an `avcC` that says so. AV1 has no NAL units: its OBUs carry their own
+/// sizes and the value is not read.
+const NAL_FRAMING: NalFraming = NalFraming::LengthPrefixed;
+
+/// The program plan of `source` along `path`, its encoder suited to
+/// `rate`: a constant 30 fps canvas whose packets go to the stream.
+#[must_use]
+pub fn program_plan(
+    path: VideoPath,
+    rate: ProgramRate,
+    source: VideoCaptureSourceDescriptor,
+) -> ProgramPlan {
+    let (encoder_backend, encoder) = path.encoder(rate);
+    ProgramPlan {
+        source,
+        capture: VideoCaptureConfig {
+            frame_rate: FRAME_RATE,
+            frame_queue_capacity: CAPTURE_QUEUE,
+            ..VideoCaptureConfig::default()
+        },
+        encoder_backend,
+        encoder,
+        repeat_after: Some(DEFAULT_REPEAT_AFTER),
+        nal_framing: NAL_FRAMING,
         packet_queue_capacity: PACKET_QUEUE,
         drain_timeout: DRAIN_TIMEOUT,
     }
@@ -410,23 +467,93 @@ mod tests {
     fn each_path_reads_the_canvas_its_converter_draws() {
         for path in [VideoPath::NvencH264, VideoPath::SoftwareAv1] {
             let canvas = path.canvas();
-            let (_, encoder) = path.encoder();
+            let (_, encoder) = path.encoder(ProgramRate::Recording);
             assert_eq!((encoder.width, encoder.height), path.size());
             assert_eq!(encoder.input_pixel_format, canvas.pixel_format);
             assert_eq!(encoder.color_space, canvas.color_space);
             assert_eq!(encoder.frame_rate, FRAME_RATE);
             assert_eq!(encoder.gop.max_b_frames, 0);
         }
-        let (backend, nvenc) = VideoPath::NvencH264.encoder();
+        let (backend, nvenc) = VideoPath::NvencH264.encoder(ProgramRate::Recording);
         assert_eq!(backend.as_str(), NVENC_BACKEND_ID);
         assert_eq!(nvenc.codec, VideoCodec::H264);
         assert_eq!((nvenc.width, nvenc.height), (1920, 1080));
         assert_eq!(nvenc.input_pixel_format, PixelFormat::Nv12);
-        let (backend, rav1e) = VideoPath::SoftwareAv1.encoder();
+        let (backend, rav1e) = VideoPath::SoftwareAv1.encoder(ProgramRate::Recording);
         assert_eq!(backend.as_str(), RAV1E_BACKEND_ID);
         assert_eq!(rav1e.codec, VideoCodec::Av1);
         assert_eq!(rav1e.input_pixel_format, PixelFormat::I420);
     }
+
+    #[test]
+    fn the_plan_paces_the_canvas_and_frames_nal_units_as_nvenc_does() {
+        let plan = program_plan(VideoPath::NvencH264, ProgramRate::Recording, display());
+        assert_eq!(plan.repeat_after, Some(DEFAULT_REPEAT_AFTER));
+        assert_eq!(plan.capture.frame_rate, FRAME_RATE);
+        assert_eq!(plan.source.id.as_str(), "windows.display:test");
+        assert_eq!(plan.nal_framing, NalFraming::LengthPrefixed);
+        assert_eq!(plan.packet_queue_capacity, PACKET_QUEUE);
+        assert_eq!(plan.drain_timeout, DRAIN_TIMEOUT);
+    }
+
+    #[test]
+    fn a_recording_keeps_constant_quality_and_a_stream_gets_a_bounded_bitrate() {
+        let quality = |path: VideoPath| path.encoder(ProgramRate::Recording).1.rate_control;
+        assert_eq!(
+            quality(VideoPath::NvencH264),
+            RateControlMode::ConstantQuality { quality: 23 }
+        );
+        assert_eq!(
+            quality(VideoPath::SoftwareAv1),
+            RateControlMode::ConstantQuality { quality: 40 }
+        );
+        let stream = |path: VideoPath, max_kbps| {
+            path.encoder(ProgramRate::Stream { max_kbps })
+                .1
+                .rate_control
+        };
+        assert_eq!(
+            stream(VideoPath::NvencH264, None),
+            RateControlMode::ConstantBitrate {
+                bitrate_kbps: 6_000,
+                buffer_ms: 1_000
+            }
+        );
+        // A platform documenting less lowers it; more does not raise it.
+        assert_eq!(
+            stream(VideoPath::NvencH264, Some(4_500)),
+            RateControlMode::ConstantBitrate {
+                bitrate_kbps: 4_500,
+                buffer_ms: 1_000
+            }
+        );
+        assert_eq!(
+            stream(VideoPath::NvencH264, Some(50_000)),
+            RateControlMode::ConstantBitrate {
+                bitrate_kbps: 6_000,
+                buffer_ms: 1_000
+            }
+        );
+        // rav1e refuses constant bitrate: a capped average instead.
+        assert_eq!(
+            stream(VideoPath::SoftwareAv1, Some(800)),
+            RateControlMode::VariableBitrate {
+                average_kbps: 800,
+                max_kbps: 800
+            }
+        );
+        assert_eq!(
+            stream(VideoPath::SoftwareAv1, None),
+            RateControlMode::VariableBitrate {
+                average_kbps: 1_000,
+                max_kbps: 1_000
+            }
+        );
+    }
+
+    /// The software path's stream settings are the ones Go Live opens
+    /// rav1e with when no NVIDIA GPU is found: it must take them, encode
+    /// with them, and give the stream its `av1C` record.
 
     #[test]
     fn the_plan_journals_every_fragment_and_keeps_the_title_neutral() {

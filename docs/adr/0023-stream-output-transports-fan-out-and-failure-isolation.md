@@ -796,6 +796,74 @@ failed, 7 ignored):
 - Sessions longer than 4.66 hours beyond the extended-timestamp unit and
   loopback tests; real-network congestion and loss.
 
+## Amendment 2026-12-14: going live from the app
+
+Proposed with the rest of this ADR. It changes the reconnect budget and
+the abort order above, and says what the app may show; ADR-0072 is not
+needed, because the service and the status model are decided above.
+
+- **One way to go live.** A stream starts with
+  `StreamingService::start(DestinationService::resolve_enabled(), layout)`,
+  through the one shared `DestinationService`
+  (`UiServices::destination_service`), which reads each enabled
+  destination's URL and key under its lock. "Per destination" means one
+  worker, one queue and one status per enabled destination, and one
+  failing destination never stops the others. The set is fixed when the
+  stream starts: nothing adds or removes a destination in a running
+  session. Production's channel switch changes `enabled` for the next
+  stream only.
+- **The attempt count no longer restarts after every Live.** A new
+  `StreamingConfig::stable_after` (60 s by default) is how long a
+  connection must stay live before its loss starts the count again at 1.
+  A connection lost sooner goes through the domain command
+  `ConnectionLostEarly { after_attempt }`: the count goes on from the
+  attempt that made the connection, and the destination fails once
+  `ReconnectPolicy::max_attempts` (10) runs out. Before this, a server
+  that accepted the publish and then dropped it was retried forever.
+  What remains: a server that drops each connection just after 60 s is
+  still retried with no end, at most once per about 61 s. Zero restores
+  the old behaviour.
+- **Abort order.** `StreamSession::abort` raises every abort signal
+  before it closes the lanes. A worker idle on its queue could otherwise
+  see its lane closed first, take it for a graceful stop and send
+  `FCUnpublish` before the abort cut the connection; the in-process test
+  below caught that once.
+- **What the app may show.** For each destination: the channel name and
+  platform from the destination list; the `LinkStatus` (Connecting;
+  Live with bitrate, dropped frames and the congestion flag;
+  Reconnecting with the attempt, the delay and the reason; Stopping;
+  Stopped; Failed with the reason); the `OutputCounters`; and the
+  attempt budget from `StreamingService::config()`. A reason is shown
+  only as the fixed `StreamFailure` text. The app never shows, logs or
+  copies the server URL, its path or the key, and has no error text
+  from a socket, a TLS library or a server to show. It reads
+  `statuses()` when it draws and drains `subscribe()` without waiting,
+  and it never waits on a session from the UI thread: `stop` can take
+  the 2 s drain, so it runs off the UI thread.
+- **Not decided here:** the UI binding (TASK.md 9.4a and 9.5a), canvas
+  assignment and per-destination encoder profiles.
+
+Verification of the amendment (Windows 11, loopback only):
+
+- `cargo test -p openrecord-domain --lib stream`: 10 passed, one new
+  (`early_drops_keep_counting_until_the_budget_runs_out`).
+- `cargo test -p openrecord-application --lib services::streaming`: 37
+  passed, two new: a scripted server that accepts and drops reports
+  Connecting, Live, Reconnecting 1, 2 and 3, each followed by Live, then
+  Failed(ConnectionLost) after 4 connections; a connection live for
+  longer than `stable_after` (20 ms there) starts the count again at 1.
+  With the early-drop rule disabled on purpose, the first test failed
+  (the destination was still live after 10 s).
+- `cargo test -p openrecord-streaming --test going_live`, three times,
+  3 passed each run, against the in-process RTMP server: a refusing and
+  a live destination report exactly Connecting, Reconnecting 1 and 2,
+  Failed(ConnectionRefused), and Connecting, Live, Stopping, Stopped; the
+  stop delivered all 40 frames and 40 audio packets, then `FCUnpublish`
+  and `deleteStream`, in 1.8 to 2.0 ms; an abort while one send was
+  blocked returned in 3.2 to 8.4 ms with no unpublish; a server that
+  closes every connection after 10 media messages accepted exactly 3
+  connections, and the destination failed with ConnectionLost.
+
 ## Compliance and license notes
 
 New normal dependencies of `openrecord-streaming`: rustls 0.23 (Apache-2.0

@@ -4214,7 +4214,10 @@ dependencies = [
 name = "openrecord-streaming"
 version = "0.0.0"
 dependencies = [
+ "async-trait",
  "bytes",
+ "crossbeam-channel",
+ "futures",
  "openrecord-application",
  "openrecord-domain",
  "openrecord-encoding",
@@ -4267,6 +4270,7 @@ dependencies = [
 name = "openrecord-ui"
 version = "0.0.0"
 dependencies = [
+ "crossbeam-channel",
  "gpui",
  "gpui_platform",
  "image",

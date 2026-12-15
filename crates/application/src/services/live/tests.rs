@@ -1,0 +1,351 @@
+//! The Go Live service over fake ports and in-memory destinations. The
+//! transport is a fake: nothing here opens a socket.
+
+use std::sync::Arc;
+
+use openrecord_domain::ids::DestinationId;
+use openrecord_domain::stream::Protocol;
+
+use super::*;
+use crate::in_memory::{InMemoryCredentialStore, InMemoryDestinationRepository};
+use crate::ports::destinations::Secret;
+use crate::ports::live::GoLive;
+use crate::ports::muxing::Container;
+use crate::ports::muxing::MuxingPort;
+use crate::ports::streaming::{LinkStatus, StreamStatusPort};
+use crate::services::destinations::{DestinationDraft, StreamKeyChange};
+use crate::services::mux_loop::SyncPolicy;
+use crate::services::program_output::fakes::{
+    streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport,
+};
+use crate::services::program_output::{ProgramLauncher, ProgramRate, RecordingTarget};
+use crate::services::recording::RecordingOutput;
+
+fn draft(platform: &str, url: Option<&str>) -> DestinationDraft {
+    DestinationDraft {
+        platform: PlatformId::new(platform),
+        channel: "test_channel".into(),
+        protocol: Protocol::Rtmp,
+        ingest_url: url.map(str::to_owned),
+        enabled: true,
+    }
+}
+
+fn resolved(platform: &str) -> ResolvedTarget {
+    let id = DestinationId::from_raw(1);
+    (
+        id,
+        Ok(PublishTarget {
+            destination: id,
+            platform: PlatformId::new(platform),
+            protocol: Protocol::Rtmp,
+            server_url: "rtmp://127.0.0.1/live".into(),
+            stream_key: None,
+        }),
+    )
+}
+
+struct Rig {
+    launcher: Arc<FakeLauncher>,
+    outputs: Arc<ProgramOutputs>,
+    muxing: Arc<KeepingMuxing>,
+    destinations: Arc<DestinationService>,
+    transport: Arc<LaneTransport>,
+    streaming: Arc<StreamingService>,
+    live: LiveService,
+}
+
+fn rig(launcher: FakeLauncher) -> Rig {
+    let launcher = Arc::new(launcher);
+    let muxing = Arc::new(KeepingMuxing::default());
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
+        Arc::clone(&muxing) as Arc<dyn MuxingPort>,
+    ));
+    let destinations = Arc::new(DestinationService::new(
+        Arc::new(InMemoryDestinationRepository::default()),
+        Arc::new(InMemoryCredentialStore::default()),
+    ));
+    let transport = Arc::new(LaneTransport::default());
+    let streaming = Arc::new(streaming(Arc::clone(&transport)));
+    let live = LiveService::new(
+        Arc::clone(&outputs),
+        Arc::clone(&streaming),
+        Arc::clone(&destinations),
+    );
+    Rig {
+        launcher,
+        outputs,
+        muxing,
+        destinations,
+        transport,
+        streaming,
+        live,
+    }
+}
+
+#[test]
+fn every_platform_takes_h264_and_only_a_custom_server_takes_more() {
+    for platform in ["twitch", "youtube", "kick", "custom"] {
+        assert!(platform_takes(&PlatformId::new(platform), VideoCodec::H264));
+    }
+    for codec in [VideoCodec::Av1, VideoCodec::Hevc] {
+        assert!(platform_takes(&PlatformId::custom(), codec));
+        for platform in ["twitch", "youtube", "kick"] {
+            assert!(
+                !platform_takes(&PlatformId::new(platform), codec),
+                "{platform}"
+            );
+        }
+    }
+    assert!(!platform_takes(
+        &PlatformId::new("not-in-catalog"),
+        VideoCodec::Av1
+    ));
+}
+
+#[test]
+fn the_stream_bitrate_is_the_lowest_documented_limit() {
+    // Twitch documents 6000 kbps, Kick 8000; a custom server nothing.
+    assert_eq!(
+        bitrate_cap(&[resolved("kick"), resolved("twitch"), resolved("custom")]),
+        Some(6_000)
+    );
+    assert_eq!(bitrate_cap(&[resolved("custom")]), None);
+    let unresolved = (
+        DestinationId::from_raw(2),
+        Err(crate::services::destinations::DestinationError::IngestUrlRequired),
+    );
+    assert_eq!(bitrate_cap(&[unresolved, resolved("kick")]), Some(8_000));
+}
+
+#[test]
+fn going_live_with_no_channel_on_says_so_and_starts_nothing() {
+    let rig = rig(FakeLauncher::new(VideoCodec::H264));
+    assert_eq!(rig.live.status(), LiveStatus::Ready { problem: None });
+    assert_eq!(rig.live.start(), Err(LiveError::NoDestination));
+    assert_eq!(
+        rig.live.status(),
+        LiveStatus::Ready {
+            problem: Some("Could not go live: Turn on a channel first.".into())
+        }
+    );
+    assert_eq!(rig.launcher.launches(), Vec::<ProgramRate>::new());
+    assert_eq!(rig.live.stop(), Err(LiveError::NotLive));
+}
+
+#[test]
+fn nothing_to_capture_makes_go_live_unavailable() {
+    let rig = rig(FakeLauncher::unavailable("No display to stream."));
+    assert_eq!(
+        rig.live.status(),
+        LiveStatus::Unavailable {
+            reason: "No display to stream.".into()
+        }
+    );
+    assert_eq!(
+        rig.live.start(),
+        Err(LiveError::Unavailable("No display to stream.".into()))
+    );
+}
+
+#[test]
+fn going_live_streams_to_every_enabled_destination_until_stopped() {
+    let rig = rig(FakeLauncher::new(VideoCodec::H264));
+    let first = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/first")),
+            Some(Secret::new("key-one")),
+        )
+        .unwrap();
+    let second = rig
+        .destinations
+        .add(&draft("twitch", None), Some(Secret::new("key-two")))
+        .unwrap();
+    let off = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/off")),
+            Some(Secret::new("key-three")),
+        )
+        .unwrap();
+    rig.destinations.set_enabled(off, false).unwrap();
+
+    assert_eq!(rig.live.start(), Ok(2));
+    assert_eq!(rig.live.status(), LiveStatus::Live { destinations: 2 });
+    assert_eq!(rig.live.start(), Err(LiveError::Busy));
+    // Twitch documents 6000 kbps: the pipeline started for the stream
+    // encodes at that constant bitrate.
+    assert_eq!(
+        rig.launcher.launches(),
+        [ProgramRate::Stream {
+            max_kbps: Some(6_000)
+        }]
+    );
+    wait_until("both destinations to go live", || {
+        rig.streaming
+            .statuses()
+            .iter()
+            .all(|status| matches!(status.status, LinkStatus::Live { .. }))
+    });
+    assert_eq!(rig.launcher.capture.feed(30), 30);
+    wait_until("30 frames on each destination", || {
+        [first, second]
+            .iter()
+            .all(|id| rig.transport.received(id.get()).len() == 30)
+    });
+    assert_eq!(rig.transport.connects(off.get()), 0);
+
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert_eq!(rig.live.status(), LiveStatus::Ready { problem: None });
+    assert!(rig
+        .streaming
+        .statuses()
+        .iter()
+        .all(|status| status.status == LinkStatus::Stopped));
+    // The pipeline stopped with the stream: its capture is closed.
+    assert_eq!(rig.launcher.capture.feed(1), 0);
+}
+
+#[test]
+fn av1_goes_only_to_a_custom_server() {
+    let rig = rig(FakeLauncher::new(VideoCodec::Av1));
+    let custom = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("key-one")),
+        )
+        .unwrap();
+    let twitch = rig
+        .destinations
+        .add(&draft("twitch", None), Some(Secret::new("key-two")))
+        .unwrap();
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_until("the custom server to go live", || {
+        rig.streaming.statuses().iter().any(|status| {
+            status.destination == custom && matches!(status.status, LinkStatus::Live { .. })
+        })
+    });
+    let refused = rig
+        .streaming
+        .statuses()
+        .into_iter()
+        .find(|status| status.destination == twitch)
+        .unwrap();
+    assert_eq!(
+        refused.status,
+        LinkStatus::Failed {
+            reason: StreamFailure::UnsupportedCodec
+        }
+    );
+    assert_eq!(rig.transport.connects(twitch.get()), 0, "no network I/O");
+    assert_eq!(rig.transport.connects(custom.get()), 1);
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+fn status_of(rig: &Rig, id: DestinationId) -> LinkStatus {
+    rig.streaming
+        .statuses()
+        .into_iter()
+        .find(|status| status.destination == id)
+        .map(|status| status.status)
+        .expect("the destination has a status")
+}
+
+#[test]
+fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on() {
+    let rig = rig(FakeLauncher::new(VideoCodec::H264));
+    let healthy = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("key-one")),
+        )
+        .unwrap();
+    // No key yet: it fails as the stream starts.
+    let keyless = rig.destinations.add(&draft("twitch", None), None).unwrap();
+    rig.outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .expect("the recording starts");
+    assert_eq!(rig.live.start(), Ok(2));
+    wait_until("the healthy channel to go live", || {
+        matches!(status_of(&rig, healthy), LinkStatus::Live { .. })
+    });
+    assert_eq!(
+        status_of(&rig, keyless),
+        LinkStatus::Failed {
+            reason: StreamFailure::NotConfigured
+        }
+    );
+    assert_eq!(rig.live.retry(healthy), Err(LiveError::NotFailed));
+    // 37 frames: the encoder's own keyframes fall every 15, so the frame
+    // after them is not one unless something asks for it.
+    assert_eq!(rig.launcher.capture.feed(37), 37);
+    wait_until("37 frames on the healthy channel", || {
+        rig.transport.received(healthy.get()).len() == 37
+    });
+
+    // Still no key: the retry reads it again and fails again.
+    assert_eq!(rig.live.retry(keyless), Ok(()));
+    assert_eq!(
+        status_of(&rig, keyless),
+        LinkStatus::Failed {
+            reason: StreamFailure::NotConfigured
+        }
+    );
+    // The key is set in Settings; the next retry connects.
+    rig.destinations
+        .edit(
+            keyless,
+            &draft("twitch", None),
+            StreamKeyChange::Replace(Secret::new("key-two")),
+        )
+        .unwrap();
+    assert_eq!(rig.live.retry(keyless), Ok(()));
+    wait_until("the retried channel to go live", || {
+        matches!(status_of(&rig, keyless), LinkStatus::Live { .. })
+    });
+    // The first frame after it goes live finds it waiting for a keyframe,
+    // which the fan-out then asks of the encoder.
+    assert_eq!(rig.launcher.capture.feed(1), 1);
+    wait_until("38 frames on the healthy channel", || {
+        rig.transport.received(healthy.get()).len() == 38
+    });
+    assert_eq!(rig.launcher.capture.feed(29), 29);
+    wait_until("67 frames on the healthy channel", || {
+        rig.transport.received(healthy.get()).len() == 67
+    });
+    // The encoder's own next keyframe is frame 45, which would leave the
+    // retried channel 22 frames: more means the asked keyframe came first.
+    wait_until(
+        "the retried channel to start before the encoder's keyframe",
+        || rig.transport.received(keyless.get()).len() > 22,
+    );
+    let retried = rig.transport.received(keyless.get());
+    assert!(retried[0].1, "the retried channel starts at a keyframe");
+    assert_eq!(
+        rig.transport.connects(healthy.get()),
+        1,
+        "never reconnected"
+    );
+    assert_eq!(rig.transport.connects(keyless.get()), 1);
+    assert!(rig.outputs.is_recording(), "the recording runs on");
+
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert_eq!(rig.live.retry(keyless), Err(LiveError::NotLive));
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(
+        report.state,
+        openrecord_domain::recording::RecordingState::Stopped
+    );
+    assert_eq!(rig.muxing.len(0), 67, "the recording kept every frame");
+}

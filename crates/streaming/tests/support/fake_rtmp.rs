@@ -54,8 +54,12 @@ pub struct Behavior {
     pub ping_after_publish: bool,
     /// Half-close after this many audio and video messages.
     pub close_after_media: Option<usize>,
-    /// Stop reading after `NetStream.Publish.Start` until released.
+    /// Stop reading after `NetStream.Publish.Start` until released, then
+    /// close the connection.
     pub stall_after_publish: bool,
+    /// With `stall_after_publish`: read again once released instead of
+    /// closing, as a slow link that recovers.
+    pub resume_after_stall: bool,
     /// Complete the handshake, then never answer.
     pub silent_after_handshake: bool,
     /// S0 version byte.
@@ -79,6 +83,7 @@ impl Default for Behavior {
             ping_after_publish: false,
             close_after_media: None,
             stall_after_publish: false,
+            resume_after_stall: false,
             silent_after_handshake: false,
             version: 3,
         }
@@ -692,13 +697,17 @@ fn run(conn: &mut Conn<'_>, behavior: &Behavior) -> Result<(), End> {
     let mut publishing = false;
     // Transaction id of the client's `FCPublish`, for a late `_error`.
     let mut fc_publish_txn = None;
+    let mut stalled = false;
     loop {
-        if publishing && behavior.stall_after_publish {
+        if publishing && behavior.stall_after_publish && !stalled {
             while !conn.shared.release.load(Ordering::SeqCst) && !conn.shared.stopped() {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            conn.close_politely();
-            return Ok(());
+            if !behavior.resume_after_stall {
+                conn.close_politely();
+                return Ok(());
+            }
+            stalled = true;
         }
         let message = conn.read_message()?;
         conn.shared.update(|s| s.messages.push(message.clone()));

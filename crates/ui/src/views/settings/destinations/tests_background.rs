@@ -356,3 +356,156 @@ fn a_destination_whose_platform_left_the_catalog_cannot_be_saved_from_the_form()
     assert!(!recorder.take().contains(&"upsert"));
     assert_eq!(recorder.destinations.list().unwrap(), vec![retired]);
 }
+
+/// What a stream started now would publish to: every enabled
+/// destination's URL and key, read by the shared service under its lock.
+fn stream_targets(cx: &mut VisualTestContext) -> Vec<(DestinationId, String, Option<String>)> {
+    let service = cx.update(|_, cx| Arc::clone(&cx.global::<UiServices>().destination_service));
+    service
+        .resolve_enabled()
+        .expect("the destinations are read")
+        .into_iter()
+        .map(|(id, target)| {
+            let target = target.expect("the destination resolves");
+            assert_eq!(target.destination, id);
+            let key = target
+                .stream_key
+                .as_ref()
+                .map(|key| key.expose().to_owned());
+            (id, target.server_url, key)
+        })
+        .collect()
+}
+
+/// Replace the whole text of a form field through the keyboard's input
+/// path.
+fn retype(
+    cx: &mut VisualTestContext,
+    view: &Entity<SettingsView>,
+    field: impl Fn(&super::Form) -> Entity<crate::components::TextInput>,
+    text: &str,
+) {
+    let input = view.read_with(cx, |view, _| match &view.destinations.flow {
+        Flow::Form(form) => field(form),
+        _ => panic!("the form is open"),
+    });
+    cx.update(|window, cx| {
+        input.update(cx, |input, cx| {
+            let length = input.text().encode_utf16().count();
+            input.replace_text_in_range(Some(0..length), text, window, cx);
+        });
+    });
+}
+
+#[test]
+fn add_edit_and_remove_reach_the_stream_start_through_the_service() {
+    const NEW_KEY: &str = "live_1111_NEVER_SHOWN";
+    let recorder = Arc::new(Recorder::default());
+    let (mut cx, view) = open(&recorder);
+    assert_eq!(stream_targets(&mut cx), []);
+
+    // Add: the key is stored with the destination, and a stream started
+    // now would publish to the typed server with the typed key.
+    fill_add_form(&mut cx, &view, KEY);
+    recorder.take();
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    let calls = recorder.take();
+    let store = calls.iter().position(|call| *call == "store");
+    let upsert = calls.iter().position(|call| *call == "upsert");
+    assert!(store.is_some() && store < upsert, "{calls:?}");
+    let id = listed(&cx, &view)[0].id;
+    assert_eq!(
+        stream_targets(&mut cx),
+        [(
+            id,
+            "rtmps://backup.example.invalid/app".to_owned(),
+            Some(KEY.to_owned())
+        )]
+    );
+
+    // Edit: a new server and a new key replace the old ones.
+    view.update(&mut cx, |view, cx| view.open_edit(id, cx));
+    frame(&mut cx);
+    retype(
+        &mut cx,
+        &view,
+        |form| form.url.clone(),
+        "rtmps://edited.example.invalid/live2",
+    );
+    retype(&mut cx, &view, |form| form.key.clone(), NEW_KEY);
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    assert!(!form_open(&cx, &view));
+    assert_eq!(
+        stream_targets(&mut cx),
+        [(
+            id,
+            "rtmps://edited.example.invalid/live2".to_owned(),
+            Some(NEW_KEY.to_owned())
+        )]
+    );
+
+    // Switched off: no longer part of a stream, key kept.
+    view.update(&mut cx, |view, cx| view.toggle_destination(id, cx));
+    frame(&mut cx);
+    assert_eq!(stream_targets(&mut cx), []);
+    let stream_key = CredentialKey {
+        destination: id,
+        kind: CredentialKind::StreamKey,
+    };
+    assert_eq!(
+        recorder
+            .credentials
+            .load(stream_key)
+            .unwrap()
+            .map(|key| key.expose().to_owned()),
+        Some(NEW_KEY.to_owned())
+    );
+
+    // Remove: the secret goes before the destination.
+    recorder.take();
+    view.update(&mut cx, |view, cx| view.remove_destination(id, cx));
+    frame(&mut cx);
+    let calls = recorder.take();
+    let delete = calls.iter().position(|call| *call == "delete");
+    let remove = calls.iter().position(|call| *call == "remove");
+    assert!(delete.is_some() && delete < remove, "{calls:?}");
+    assert_eq!(recorder.credentials.load(stream_key).unwrap(), None);
+    assert_eq!(
+        recorder.destinations.list().unwrap(),
+        Vec::<Destination>::new()
+    );
+    assert_eq!(stream_targets(&mut cx), []);
+}
+
+#[test]
+fn a_failed_add_takes_its_stored_key_back() {
+    let recorder = Arc::new(Recorder {
+        fail_upsert: true,
+        ..Recorder::default()
+    });
+    let (mut cx, view) = open(&recorder);
+    fill_add_form(&mut cx, &view, KEY);
+    recorder.take();
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+
+    let calls = recorder.take();
+    let writes: Vec<&str> = calls
+        .iter()
+        .copied()
+        .filter(|call| matches!(*call, "store" | "upsert"))
+        .collect();
+    assert_eq!(writes, ["store", "upsert"], "{calls:?}");
+    let upsert = calls.iter().position(|call| *call == "upsert").unwrap();
+    assert_eq!(calls.get(upsert + 1), Some(&"delete"), "{calls:?}");
+    // Identifiers start at 1: the key the add stored there is gone.
+    let stream_key = CredentialKey {
+        destination: DestinationId::from_raw(1),
+        kind: CredentialKind::StreamKey,
+    };
+    assert_eq!(recorder.credentials.load(stream_key).unwrap(), None);
+    assert!(form_open(&cx, &view));
+    assert_eq!(stream_targets(&mut cx), []);
+}

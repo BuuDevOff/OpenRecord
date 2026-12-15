@@ -389,6 +389,15 @@ impl PacketQueue {
         self.clear_tracking();
     }
 
+    /// Carry the first `carried` audio tracks from now on, discarding what
+    /// is queued: the destination connects again, maybe over another
+    /// protocol.
+    pub(crate) fn carry_audio(&mut self, carried: usize) {
+        self.go_offline();
+        self.carried_audio = carried.min(self.layout_audio);
+        self.queued_dts = vec![VecDeque::new(); 1 + self.carried_audio];
+    }
+
     /// Accept nothing more; the worker drains what is queued.
     pub(crate) fn close(&mut self) {
         self.closed = true;

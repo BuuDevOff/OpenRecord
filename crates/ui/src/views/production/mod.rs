@@ -22,18 +22,21 @@ mod drawers;
 pub(super) mod hotkeys;
 mod layout;
 mod light;
+mod live;
 mod mixer;
 mod readout;
 mod record;
 mod sampling;
 mod scenes;
 mod stage;
+mod stream_status;
 mod surfaces;
 mod transport;
 #[cfg(test)]
 mod transport_tests;
 mod workspace;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -54,6 +57,7 @@ use self::camera_setup::CameraSetup;
 use self::channels::ChannelList;
 use self::controls::{CameraAction, Hint};
 use self::light::PointerLight;
+use self::live::LiveState;
 use self::mixer::MixerPanel;
 use self::readout::ResourceReadout;
 use self::record::RecordState;
@@ -142,6 +146,8 @@ pub struct ProductionView {
     /// preview only and saved layouts (ADR-0041).
     workspace: Workspace,
     channels: ChannelList,
+    /// The Tab stop of each channel's Retry, made as the list loads.
+    channel_focus: HashMap<DestinationId, FocusHandle>,
     readout: ResourceReadout,
     gate: SamplerGate,
     /// The sampling loop; dropping it cancels the loop.
@@ -159,6 +165,8 @@ pub struct ProductionView {
     closed_setup_field: Option<FocusHandle>,
     /// The Record control's recorder (ADR-0027).
     record: RecordState,
+    /// The Go Live control's stream (ADR-0072).
+    live: LiveState,
     /// The transport control under the pointer.
     hint: Option<Hint>,
     /// The transport bar's Tab stops.
@@ -228,6 +236,7 @@ impl ProductionView {
             mixer,
             workspace,
             channels: ChannelList::default(),
+            channel_focus: HashMap::new(),
             readout: ResourceReadout::default(),
             gate: SamplerGate::default(),
             sampler: None,
@@ -237,6 +246,7 @@ impl ProductionView {
             camera_setup_opening: false,
             closed_setup_field: None,
             record: RecordState::default(),
+            live: LiveState::default(),
             hint: None,
             transport: TransportFocus::new(cx),
             light: PointerLight::default(),
@@ -382,12 +392,15 @@ impl ProductionView {
     }
 
     /// The sampling loop: each tick samples the resources and reads the
-    /// recorder's status (the time recorded, ADR-0027) on the background
+    /// recorder's status (the time recorded, ADR-0027), the stream's
+    /// (ADR-0072) and each destination's (TASK.md 9.5a) on the background
     /// executor.
     fn spawn_sampler(window: &Window, cx: &mut Context<'_, Self>) -> Task<()> {
         let services = cx.global::<UiServices>();
         let monitor = Arc::clone(&services.resources);
         let recorder = Arc::clone(&services.recorder);
+        let live = Arc::clone(&services.live);
+        let stream = Arc::clone(&services.stream_status);
         cx.spawn_in(window, async move |this, cx| {
             // The first sample after a (re)start only primes the monitor.
             let mut priming = true;
@@ -395,21 +408,40 @@ impl ProductionView {
                 let tick = cx.update(|window, cx| {
                     this.update(cx, |view, cx| {
                         let visible = view.exposed.read(cx).shows(window);
-                        (view.tick(visible, cx), view.record.actions)
+                        (
+                            view.tick(visible, cx),
+                            view.record.actions,
+                            view.live.actions,
+                        )
                     })
                 });
-                let Ok(Ok((Tick::Sample, actions))) = tick else {
+                let Ok(Ok((Tick::Sample, actions, live_actions))) = tick else {
                     break;
                 };
                 let monitor = Arc::clone(&monitor);
                 let recorder = Arc::clone(&recorder);
-                let (snapshot, record) = cx
+                let live = Arc::clone(&live);
+                let stream = Arc::clone(&stream);
+                let (snapshot, record, status, statuses) = cx
                     .background_executor()
-                    .spawn(async move { (monitor.sample(), recorder.status()) })
+                    .spawn(async move {
+                        (
+                            monitor.sample(),
+                            recorder.status(),
+                            live.status(),
+                            stream.statuses(),
+                        )
+                    })
                     .await;
                 let applied = this.update(cx, |view, cx| {
                     view.apply_snapshot(&snapshot, priming, cx);
-                    if view.record.apply_refresh(actions, record) {
+                    let record = view.record.apply_refresh(actions, record);
+                    // Read before a start, stop or retry returned: the
+                    // read made after it is newer.
+                    let current = view.live.is_current(live_actions);
+                    let stream = view.live.apply_refresh(live_actions, status);
+                    let destinations = current && view.show_destinations(statuses);
+                    if record || stream || destinations {
                         view.request_redraw(cx);
                     }
                 });
@@ -466,12 +498,26 @@ impl ProductionView {
                 .await;
             this.update(cx, |view, cx| {
                 if view.channels.apply_reload(sequence, result) {
+                    view.sync_channel_focus(cx);
                     view.request_redraw(cx);
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// A Tab stop for every channel's Retry, made once per channel, and
+    /// none for a channel that is gone.
+    fn sync_channel_focus(&mut self, cx: &mut Context<'_, Self>) {
+        let rows = self.channels.rows();
+        self.channel_focus
+            .retain(|id, _| rows.iter().any(|row| row.id == *id));
+        for row in rows {
+            self.channel_focus
+                .entry(row.id)
+                .or_insert_with(|| cx.focus_handle().tab_stop(true));
+        }
     }
 
     fn toggle_channel(&mut self, id: DestinationId, cx: &mut Context<'_, Self>) {

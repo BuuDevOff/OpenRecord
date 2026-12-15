@@ -80,6 +80,8 @@ gpui = { version = "0.3.0", default-features = false, features = [
 # This crate again, with its render counters on, so that its own tests can
 # read them (`tests/headless_smoke.rs`).
 openrecord-ui = { path = ".", features = ["render-probe"] }
+# The receiver a fake stream status port returns (`StreamStatusPort`).
+crossbeam-channel.workspace = true
 
 [lints]
 workspace = true

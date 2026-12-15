@@ -1,0 +1,286 @@
+//! The Go Live control's state in the view, its start and stop, and the
+//! retry of a channel that failed (ADR-0072).
+//!
+//! The status, and the stream's status per destination (TASK.md 9.5a),
+//! are read with each resource sample, beside the recorder's (see
+//! [`super::sampling`]); the first read probes the hardware, on the
+//! background executor like every call of the port. Start, stop and
+//! retry block (opening the encoder, connecting, draining the
+//! destinations, reading a key) and run there too; the control is
+//! disabled until they return. Stopping asks nothing.
+//!
+//! The control, and the summary beside it, are worked out when the
+//! status, the statuses or the action in flight change, for both "some
+//! channel on" and "every channel off", not on every frame: the
+//! Production view renders with every preview frame.
+
+use std::sync::Arc;
+
+use gpui::Context;
+use openrecord_application::ports::live::LiveStatus;
+use openrecord_application::ports::streaming::DestinationStatus;
+use openrecord_domain::ids::DestinationId;
+
+use super::controls::{GoLiveControl, LiveAction};
+use super::stream_status::{summary, LiveSummary};
+use super::ProductionView;
+use crate::services::UiServices;
+
+/// The Go Live control as the view knows it.
+#[derive(Debug)]
+pub(super) struct LiveState {
+    /// Last status read; `None` until the first answer.
+    status: Option<LiveStatus>,
+    /// A start or stop in flight.
+    pending: Option<LiveAction>,
+    /// Bumped when a start or stop is issued and when it completes. A
+    /// status read remembers this count, so a read made before or during a
+    /// start or stop never replaces the status read after it.
+    pub actions: u64,
+    /// The control with some channel on.
+    shown_on: GoLiveControl,
+    /// The control with every channel off.
+    shown_off: GoLiveControl,
+    /// The stream summed up from the last statuses, while it runs.
+    summary: Option<LiveSummary>,
+}
+
+impl Default for LiveState {
+    fn default() -> Self {
+        Self {
+            status: None,
+            pending: None,
+            actions: 0,
+            shown_on: GoLiveControl::from_status(None, None, 1),
+            shown_off: GoLiveControl::from_status(None, None, 0),
+            summary: None,
+        }
+    }
+}
+
+impl LiveState {
+    /// Begin `action`. Returns `false` when a start or stop is already in
+    /// flight.
+    pub fn begin(&mut self, action: LiveAction) -> bool {
+        if self.pending.is_some() {
+            return false;
+        }
+        self.actions += 1;
+        self.pending = Some(action);
+        self.reshow();
+        true
+    }
+
+    /// The start or stop in flight returned; `status` was read after it,
+    /// and holds the failure's sentence if it failed.
+    pub fn finish(&mut self, status: LiveStatus) {
+        self.actions += 1;
+        self.pending = None;
+        self.status = Some(status);
+        self.reshow();
+    }
+
+    /// Apply `status`, read when the count was `actions`. Returns whether
+    /// what is shown changed.
+    pub fn apply_refresh(&mut self, actions: u64, status: LiveStatus) -> bool {
+        if actions != self.actions || self.status.as_ref() == Some(&status) {
+            return false;
+        }
+        self.status = Some(status);
+        self.reshow();
+        true
+    }
+
+    /// Whether a read made when the count was `actions` is still current.
+    pub fn is_current(&self, actions: u64) -> bool {
+        actions == self.actions
+    }
+
+    /// A retry was issued or returned: reads made before it are stale.
+    pub fn touch(&mut self) {
+        self.actions += 1;
+    }
+
+    /// A retry returned; `status` was read after it.
+    pub fn finish_retry(&mut self, status: LiveStatus) {
+        self.touch();
+        if self.pending.is_none() && self.status.as_ref() != Some(&status) {
+            self.status = Some(status);
+            self.reshow();
+        }
+    }
+
+    /// Sum up `statuses`. Returns whether the summary changed.
+    pub fn apply_destinations(&mut self, statuses: &[DestinationStatus]) -> bool {
+        let fresh = summary(statuses);
+        if fresh == self.summary {
+            return false;
+        }
+        self.summary = fresh;
+        true
+    }
+
+    /// Whether the stream runs with nothing in flight, so a failed
+    /// channel can be retried.
+    pub fn retry_offered(&self) -> bool {
+        self.pending.is_none() && matches!(self.status, Some(LiveStatus::Live { .. }))
+    }
+
+    /// The summary beside Go Live, while the stream runs or ends.
+    pub fn summary(&self) -> Option<&LiveSummary> {
+        let running = matches!(
+            self.status,
+            Some(LiveStatus::Live { .. } | LiveStatus::Stopping)
+        ) || self.pending == Some(LiveAction::Stop);
+        self.summary.as_ref().filter(|_| running)
+    }
+
+    /// The failed channels the summary's Retry connects again, when it is
+    /// offered.
+    pub fn retry_all(&self) -> Option<&[DestinationId]> {
+        self.summary()
+            .filter(|summary| !summary.failed.is_empty() && self.retry_offered())
+            .map(|summary| summary.failed.as_slice())
+    }
+
+    /// The control, with `channels_on` channels switched on.
+    pub fn shown(&self, channels_on: usize) -> &GoLiveControl {
+        if channels_on == 0 {
+            &self.shown_off
+        } else {
+            &self.shown_on
+        }
+    }
+
+    fn reshow(&mut self) {
+        self.shown_on = GoLiveControl::from_status(self.status.as_ref(), self.pending, 1);
+        self.shown_off = GoLiveControl::from_status(self.status.as_ref(), self.pending, 0);
+    }
+}
+
+impl ProductionView {
+    /// Go live or end the stream on the background executor.
+    pub(super) fn run_live(&mut self, action: LiveAction, cx: &mut Context<'_, Self>) {
+        if !self.live.begin(action) {
+            return;
+        }
+        // While the stream ends, no row offers Retry.
+        let offered = self.live.retry_offered();
+        self.channels.set_retry_offered(offered);
+        self.request_redraw(cx);
+        let services = cx.global::<UiServices>();
+        let live = Arc::clone(&services.live);
+        let stream = Arc::clone(&services.stream_status);
+        cx.spawn(async move |this, cx| {
+            let (status, statuses) = cx
+                .background_executor()
+                .spawn(async move {
+                    // A failed start or stop leaves its sentence in the
+                    // status read just after.
+                    let result = match action {
+                        LiveAction::Start => live.start().map(|_| ()),
+                        LiveAction::Stop => live.stop(),
+                    };
+                    if let Err(error) = result {
+                        tracing::info!(%error, "go live: the start or stop did not complete");
+                    }
+                    (live.status(), stream.statuses())
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.live.finish(status);
+                view.show_destinations(statuses);
+                view.request_redraw(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Connect the failed channels among `ids` again, on the background
+    /// executor; the others, and a recording, go on untouched.
+    pub(super) fn run_retry(&mut self, ids: &[DestinationId], cx: &mut Context<'_, Self>) {
+        if !self.live.retry_offered() {
+            return;
+        }
+        let ready = self.channels.begin_retry(ids);
+        if ready.is_empty() {
+            return;
+        }
+        self.live.touch();
+        self.request_redraw(cx);
+        let services = cx.global::<UiServices>();
+        let live = Arc::clone(&services.live);
+        let stream = Arc::clone(&services.stream_status);
+        let retried = ready.clone();
+        cx.spawn(async move |this, cx| {
+            let (status, statuses) = cx
+                .background_executor()
+                .spawn(async move {
+                    for id in &retried {
+                        // A refusal shows in the channel's status.
+                        if let Err(error) = live.retry(*id) {
+                            tracing::info!(%error, destination = id.get(), "go live: retry");
+                        }
+                    }
+                    (live.status(), stream.statuses())
+                })
+                .await;
+            this.update(cx, |view, cx| {
+                view.live.finish_retry(status);
+                view.live.apply_destinations(&statuses);
+                let offered = view.live.retry_offered();
+                view.channels.finish_retry(&ready, statuses, offered);
+                view.request_redraw(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Show `statuses` in the summary and on the channels' rows. Returns
+    /// whether anything shown changed.
+    pub(super) fn show_destinations(&mut self, statuses: Vec<DestinationStatus>) -> bool {
+        let summary = self.live.apply_destinations(&statuses);
+        let offered = self.live.retry_offered();
+        let rows = self.channels.apply_live(statuses, offered);
+        summary || rows
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ready() -> LiveStatus {
+        LiveStatus::Ready { problem: None }
+    }
+
+    #[test]
+    fn a_read_applies_a_new_status_once() {
+        let mut live = LiveState::default();
+        assert!(live.shown(2).is_blocked(), "checking first");
+        assert!(live.apply_refresh(0, ready()));
+        assert!(!live.apply_refresh(0, ready()));
+        assert_eq!(live.shown(2).action, Some(LiveAction::Start));
+        assert_eq!(live.shown(0).action, None);
+    }
+
+    #[test]
+    fn one_start_or_stop_at_a_time_and_older_reads_are_ignored() {
+        let mut live = LiveState::default();
+        assert!(live.apply_refresh(0, ready()));
+        let before = live.actions;
+        assert!(live.begin(LiveAction::Start));
+        assert!(!live.begin(LiveAction::Stop));
+        assert_eq!(live.shown(2).label, "Starting…");
+        // A read started before the press does not undo it.
+        assert!(!live.apply_refresh(before, ready()));
+        live.finish(LiveStatus::Live { destinations: 2 });
+        assert_eq!(live.shown(2).label, "End Live");
+        assert_eq!(live.shown(0).action, Some(LiveAction::Stop));
+        assert!(live.begin(LiveAction::Stop));
+        live.finish(ready());
+        assert_eq!(live.shown(2).label, "Go Live");
+    }
+}

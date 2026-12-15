@@ -11,6 +11,7 @@ pub mod encoding;
 pub mod exposure;
 pub mod global_hotkeys;
 pub mod keep_awake;
+pub mod live;
 pub mod muxing;
 pub mod notifications;
 pub mod platform;

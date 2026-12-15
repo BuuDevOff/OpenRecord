@@ -9,13 +9,15 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    InMemoryWorkspaceStore, NoAudioMeters, UnavailableCameraSetup, UnavailableProgramPreview,
-    UnavailableRecorder, UnavailableRecordingsFolder, UnavailableResourceMonitor,
-    UnavailableSceneFiles, UnavailableStartupRecovery, UnavailableVirtualCamera,
+    InMemoryWorkspaceStore, NoAudioMeters, NoStreamStatus, UnavailableCameraSetup, UnavailableLive,
+    UnavailableProgramPreview, UnavailableRecorder, UnavailableRecordingsFolder,
+    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableStartupRecovery,
+    UnavailableVirtualCamera,
 };
 use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
+use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
 use openrecord_application::ports::recorder::Recorder;
@@ -23,6 +25,7 @@ use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
 use openrecord_application::ports::resources::ResourceMonitor;
 use openrecord_application::ports::scenes::SceneCollectionFiles;
 use openrecord_application::ports::startup_recovery::StartupRecovery;
+use openrecord_application::ports::streaming::StreamStatusPort;
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraSetup};
 use openrecord_application::ports::window_backdrop::{ToolkitBackdrop, WindowBackdrop};
@@ -199,6 +202,13 @@ pub struct UiServices {
     /// The Record control (ADR-0027). Its start and stop block, so the
     /// views call them on the background executor.
     pub recorder: Arc<dyn Recorder>,
+    /// The Go Live control (ADR-0072). Its start and stop block, so the
+    /// views call them on the background executor.
+    pub live: Arc<dyn GoLive>,
+    /// The stream's status per destination (ADR-0023), for the Channels
+    /// panel and the summary beside Go Live (`TASK.md` 9.5a). Reading it
+    /// never waits on a destination.
+    pub stream_status: Arc<dyn StreamStatusPort>,
     /// The recovery report of interrupted recordings (ADR-0025). Its scan,
     /// repair and removal block, so the views call them on the background
     /// executor.
@@ -257,6 +267,10 @@ impl UiServices {
             recorder: Arc::new(UnavailableRecorder::new(
                 "Recording is not available in this build.",
             )),
+            live: Arc::new(UnavailableLive::new(
+                "Streaming is not available in this build.",
+            )),
+            stream_status: Arc::new(NoStreamStatus),
             recovery: Arc::new(UnavailableStartupRecovery::new(
                 "Recovery is not available in this build.",
             )),

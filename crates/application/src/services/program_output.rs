@@ -1,0 +1,1236 @@
+//! The program output: one capture, one canvas and one video encoder
+//! shared by the recording and the stream (ADR-0072, after ADR-0061).
+//!
+//! [`ProgramPipeline`] runs the chain of a recording (ADR-0011, ADR-0012)
+//! up to the encoder, then hands every packet to a fan-out thread. The
+//! fan-out offers the packet to the stream first, through
+//! [`StreamSink::push`], which never waits (ADR-0023), then sends it to
+//! the recording's muxer through a bounded queue, blocking as a recording
+//! always did. Nothing on the recording's side therefore waits on the
+//! network: a stalled, congested or failed destination drops its own
+//! packets in its own lane, and the recording still gets every packet.
+//! The reverse is not true: a muxer that stalls (a slow disk) holds the
+//! fan-out, and the stream with it, as it held the encoder before.
+//!
+//! [`ProgramOutputs`] keeps at most one pipeline and attaches a recording
+//! and a stream to it, in either order. The first output starts the
+//! pipeline; the last one to stop stops it. An output that joins a
+//! running pipeline asks the encoder for a keyframe and starts there: a
+//! recording discards the packets before it (counted, not lost) and its
+//! timestamps start at zero; a stream's lanes wait for a keyframe on
+//! their own.
+
+use std::fmt;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use crossbeam_channel::{bounded, select, Receiver, Sender};
+use openrecord_domain::ids::{DestinationId, RecordingSessionId};
+use openrecord_domain::recording::{RecordingCommand, RecordingSession, RecordingState};
+use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, Timestamp};
+use thiserror::Error;
+use tracing::{info, warn};
+
+use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
+use crate::ports::capture::{
+    CaptureEvent, CapturedVideoFrame, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
+    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
+};
+use crate::ports::compositor::FrameConverter;
+use crate::ports::encoding::{
+    BackendId, EncodedPacket, EncoderError, EncodingPort, RateControlMode, VideoCodec,
+    VideoEncoder, VideoEncoderConfig,
+};
+use crate::ports::muxing::VideoTrackConfig;
+use crate::ports::muxing::{check_codecs, Codec, Container, MuxingPort, TrackConfig};
+use crate::ports::streaming::{NalFraming, StreamLayout, StreamPacket, VideoTrackInfo};
+use crate::services::canvas_loop::{
+    CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMode,
+};
+use crate::services::destinations::{DestinationError, PublishTarget};
+use crate::services::encode_loop::{
+    spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeSession,
+};
+use crate::services::mux_loop::{
+    spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
+};
+use crate::services::recording::{
+    RecordingError, RecordingOutput, CANVAS_QUEUE_CAPACITY, RECORDING_TIMESCALE,
+};
+use crate::services::streaming::{
+    RetryError, StreamReport, StreamSession, StreamSink, StreamingError, TargetGate,
+};
+
+/// Name of the fan-out thread.
+pub const FANOUT_THREAD: &str = "openrecord-fanout";
+
+/// Name of a recording's mux thread.
+pub const MUX_THREAD: &str = "openrecord-mux";
+
+/// Everything needed to start the program pipeline.
+#[derive(Debug, Clone)]
+pub struct ProgramPlan {
+    /// Source to capture.
+    pub source: VideoCaptureSourceDescriptor,
+    /// Capture settings.
+    pub capture: VideoCaptureConfig,
+    /// Encoder backend to use.
+    pub encoder_backend: BackendId,
+    /// Encoder settings; size, pixel format and color space must match
+    /// the converter's canvas. Its frame rate is the canvas rate.
+    pub encoder: VideoEncoderConfig,
+    /// See `RecordingPlan::repeat_after`.
+    pub repeat_after: Option<Duration>,
+    /// How the encoder delimits H.264 and HEVC NAL units, which says what
+    /// the length size of its `avcC` or `hvcC` means to a stream.
+    pub nal_framing: NalFraming,
+    /// Capacity of the queue between the encoder and the fan-out, and of
+    /// the queue between the fan-out and a recording's muxer.
+    pub packet_queue_capacity: usize,
+    /// How long a stop waits for the pipeline to drain before cancelling
+    /// it.
+    pub drain_timeout: Duration,
+}
+
+impl ProgramPlan {
+    /// Check that the plan is consistent with the converter's canvas.
+    fn validate(&self, converter: &dyn FrameConverter) -> Result<(), RecordingError> {
+        let canvas = converter.canvas();
+        let encoder = &self.encoder;
+        if (canvas.width, canvas.height) != (encoder.width, encoder.height)
+            || canvas.pixel_format != encoder.input_pixel_format
+            || canvas.color_space != encoder.color_space
+        {
+            return Err(RecordingError::InvalidPlan(format!(
+                "canvas {}x{} {:?} does not match encoder input {}x{} {:?}",
+                canvas.width,
+                canvas.height,
+                canvas.pixel_format,
+                encoder.width,
+                encoder.height,
+                encoder.input_pixel_format
+            )));
+        }
+        if self.packet_queue_capacity == 0 {
+            return Err(RecordingError::InvalidPlan(
+                "packet queue capacity must be at least 1".into(),
+            ));
+        }
+        if !encoder.frame_rate.is_valid() {
+            return Err(RecordingError::InvalidPlan(
+                "the canvas frame rate is not valid".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The encoded video every output of the pipeline receives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProgramVideo {
+    /// Codec of every packet.
+    pub codec: VideoCodec,
+    /// Coded width in pixels.
+    pub width: u32,
+    /// Coded height in pixels.
+    pub height: u32,
+    /// The canvas rate.
+    pub frame_rate: FrameRate,
+    /// Color description of the coded pictures.
+    pub color_space: ColorSpace,
+    /// The encoder's codec configuration record (`avcC`, `hvcC`, `av1C`).
+    pub codec_config: Option<Bytes>,
+    /// See [`ProgramPlan::nal_framing`].
+    pub nal_framing: NalFraming,
+    /// The target bitrate, for constant and variable bitrate encoders.
+    pub bitrate_kbps: Option<u32>,
+}
+
+impl ProgramVideo {
+    fn of(plan: &ProgramPlan, codec_config: Option<Bytes>) -> Self {
+        let bitrate_kbps = match plan.encoder.rate_control {
+            RateControlMode::ConstantBitrate { bitrate_kbps, .. } => Some(bitrate_kbps),
+            RateControlMode::VariableBitrate { average_kbps, .. } => Some(average_kbps),
+            RateControlMode::ConstantQuality { .. }
+            | RateControlMode::ConstantQuantization { .. } => None,
+        };
+        Self {
+            codec: plan.encoder.codec,
+            width: plan.encoder.width,
+            height: plan.encoder.height,
+            frame_rate: plan.encoder.frame_rate,
+            color_space: plan.encoder.color_space,
+            codec_config,
+            nal_framing: plan.nal_framing,
+            bitrate_kbps,
+        }
+    }
+
+    /// The stream layout of this video: video only, because the app has
+    /// no audio engine running yet (ADR-0072).
+    #[must_use]
+    pub fn stream_layout(&self) -> StreamLayout {
+        StreamLayout {
+            video: VideoTrackInfo {
+                codec: self.codec,
+                width: self.width,
+                height: self.height,
+                frame_rate: self.frame_rate,
+                bitrate_kbps: self.bitrate_kbps,
+                decoder_config: self.codec_config.clone().unwrap_or_default(),
+                nal_framing: self.nal_framing,
+            },
+            audio: Vec::new(),
+        }
+    }
+
+    /// The video track of a recording of this video.
+    #[must_use]
+    pub fn track(&self) -> VideoTrackConfig {
+        VideoTrackConfig {
+            codec: self.codec,
+            width: self.width,
+            height: self.height,
+            frame_rate: self.frame_rate,
+            timescale: RECORDING_TIMESCALE,
+            codec_config: self.codec_config.clone(),
+            color_space: self.color_space,
+        }
+    }
+}
+
+/// The encoder, making the next frame a keyframe when an output asked.
+struct OnRequest {
+    encoder: Box<dyn VideoEncoder + Send>,
+    wanted: Arc<AtomicBool>,
+    requests: Arc<AtomicU64>,
+}
+
+impl EncodeSession for OnRequest {
+    type Input = CapturedVideoFrame;
+
+    fn feed(&mut self, input: &CapturedVideoFrame) -> Result<(), EncoderError> {
+        if self.wanted.swap(false, Ordering::AcqRel) {
+            self.encoder.request_keyframe();
+            self.requests.fetch_add(1, Ordering::Relaxed);
+        }
+        VideoEncoder::feed(self.encoder.as_mut(), &input.frame)
+    }
+
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        VideoEncoder::drain(self.encoder.as_mut(), out)
+    }
+
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        VideoEncoder::flush(self.encoder.as_mut(), out)
+    }
+
+    fn input_pts(&self, input: &CapturedVideoFrame) -> Option<Timestamp> {
+        Some(input.frame.pts())
+    }
+}
+
+/// What a recording branch did, shared between the fan-out and the
+/// recording that owns the branch.
+#[derive(Debug, Default)]
+struct BranchCounters {
+    /// Packets discarded before the first keyframe: the recording joined
+    /// a running pipeline.
+    skipped: AtomicU64,
+    /// Packets handed to the muxer.
+    sent: AtomicU64,
+    /// The muxer went away before the branch was detached.
+    lost_muxer: AtomicBool,
+}
+
+/// The recording side of the fan-out.
+struct RecordBranch {
+    sender: Sender<EncodedPacket>,
+    /// Decode time of the first packet sent, subtracted from every packet.
+    origin: Option<Timestamp>,
+    counters: Arc<BranchCounters>,
+}
+
+impl RecordBranch {
+    /// The packet to send for `packet`, once a keyframe has started the
+    /// branch; its timestamps start at zero.
+    fn take(&mut self, packet: &EncodedPacket) -> Option<EncodedPacket> {
+        let origin = match self.origin {
+            Some(origin) => origin,
+            None if packet.is_keyframe => *self.origin.insert(packet.dts),
+            None => {
+                self.counters.skipped.fetch_add(1, Ordering::Relaxed);
+                return None;
+            }
+        };
+        Some(rebased(packet, origin))
+    }
+}
+
+/// `packet` with `origin` taken off both timestamps.
+fn rebased(packet: &EncodedPacket, origin: Timestamp) -> EncodedPacket {
+    let shift = |at: Timestamp| {
+        let origin = if origin.time_base_hz == at.time_base_hz {
+            Some(origin)
+        } else {
+            origin.rescale(at.time_base_hz).ok()
+        };
+        origin.map_or(at, |origin| {
+            Timestamp::new(at.ticks.saturating_sub(origin.ticks), at.time_base_hz)
+        })
+    };
+    EncodedPacket {
+        pts: shift(packet.pts),
+        dts: shift(packet.dts),
+        ..packet.clone()
+    }
+}
+
+/// The outputs the fan-out serves.
+#[derive(Default)]
+struct Branches {
+    recording: Option<RecordBranch>,
+    stream: Option<StreamSink>,
+    /// The fan-out ended: nothing can join any more.
+    closed: bool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // Every critical section leaves a valid value before anything that
+    // can panic, so a poisoned lock still holds one.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the fan-out did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FanOutReport {
+    /// Packets received from the encoder.
+    pub packets: u64,
+    /// Packets offered to a stream.
+    pub streamed: u64,
+    /// Packets handed to a recording's muxer.
+    pub recorded: u64,
+    /// Whether the fan-out was cancelled rather than reaching the end of
+    /// the encoder's packets.
+    pub cancelled: bool,
+}
+
+/// Offer every packet to the stream, then send it to the recording.
+fn run_fanout(
+    input: &Receiver<EncodedPacket>,
+    branches: &Mutex<Branches>,
+    keyframe: &AtomicBool,
+    cancel: &CancellationToken,
+) -> FanOutReport {
+    let mut report = FanOutReport::default();
+    loop {
+        let packet = select! {
+            recv(input) -> message => match message {
+                Ok(packet) => packet,
+                Err(_) => break,
+            },
+            recv(cancel.receiver()) -> _ => {
+                report.cancelled = true;
+                break;
+            }
+        };
+        report.packets += 1;
+        let record = {
+            let mut branches = lock(branches);
+            if let Some(sink) = &branches.stream {
+                // Never waits: each destination queues or drops it alone.
+                sink.push(StreamPacket::video(packet.clone()));
+                report.streamed += 1;
+                if sink.wants_keyframe() {
+                    keyframe.store(true, Ordering::Release);
+                }
+            }
+            branches.recording.as_mut().and_then(|branch| {
+                branch
+                    .take(&packet)
+                    .map(|packet| (branch.sender.clone(), Arc::clone(&branch.counters), packet))
+            })
+        };
+        // Sent without the lock, so detaching never waits on the muxer.
+        let Some((sender, counters, packet)) = record else {
+            continue;
+        };
+        select! {
+            send(sender, packet) -> sent => {
+                if sent.is_ok() {
+                    counters.sent.fetch_add(1, Ordering::Relaxed);
+                    report.recorded += 1;
+                } else {
+                    counters.lost_muxer.store(true, Ordering::Release);
+                    warn!("the recording's muxer stopped; the other outputs go on");
+                    let mut branches = lock(branches);
+                    if branches
+                        .recording
+                        .as_ref()
+                        .is_some_and(|branch| Arc::ptr_eq(&branch.counters, &counters))
+                    {
+                        branches.recording = None;
+                    }
+                }
+            }
+            recv(cancel.receiver()) -> _ => {
+                report.cancelled = true;
+                break;
+            }
+        }
+    }
+    let mut branches = lock(branches);
+    // Closing the recording's queue lets its muxer finish.
+    branches.recording = None;
+    branches.stream = None;
+    branches.closed = true;
+    report
+}
+
+/// What a stopped pipeline did.
+#[derive(Debug)]
+pub struct PipelineReport {
+    /// Whether the capture stopped without an error.
+    pub capture_stopped: bool,
+    /// Capture counters.
+    pub capture: VideoCaptureMetricsSnapshot,
+    /// Capture lifecycle events, such as a lost source.
+    pub events: Vec<CaptureEvent>,
+    /// What the canvas loop did.
+    pub canvas: CanvasLoopReport,
+    /// What the encode loop did.
+    pub encode: EncodeLoopReport,
+    /// What the fan-out did.
+    pub fanout: FanOutReport,
+    /// Keyframes asked of the encoder by joining outputs and by
+    /// destinations that went live or cleared their queue.
+    pub keyframe_requests: u64,
+}
+
+impl PipelineReport {
+    /// Whether every stage drained to its end.
+    #[must_use]
+    pub fn healthy(&self) -> bool {
+        self.capture_stopped
+            && matches!(self.canvas.exit, CanvasLoopExit::InputClosed)
+            && matches!(self.encode.exit, EncodeLoopExit::InputClosed)
+            && !self.fanout.cancelled
+    }
+}
+
+/// A running capture, canvas, encoder and fan-out; see the module
+/// documentation.
+pub struct ProgramPipeline {
+    clock: Arc<dyn MediaClock>,
+    capture: Box<dyn VideoCaptureSession>,
+    events: Receiver<CaptureEvent>,
+    canvas: JoinHandle<CanvasLoopReport>,
+    encode: JoinHandle<EncodeLoopReport>,
+    fanout: JoinHandle<FanOutReport>,
+    branches: Arc<Mutex<Branches>>,
+    keyframe: Arc<AtomicBool>,
+    keyframe_requests: Arc<AtomicU64>,
+    canceller: Canceller,
+    video: ProgramVideo,
+    packet_queue_capacity: usize,
+    drain_timeout: Duration,
+}
+
+impl fmt::Debug for ProgramPipeline {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProgramPipeline")
+            .field("video", &self.video)
+            .field("running", &self.is_running())
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProgramPipeline {
+    /// Open the encoder and the capture of `plan`, start the canvas, the
+    /// encoder and the fan-out, then start capturing. No output is
+    /// attached yet: packets go nowhere until one is.
+    ///
+    /// Fails with [`RecordingError::InvalidPlan`] before anything opens
+    /// when the plan does not match the converter, and before the capture
+    /// opens when the converter's storage is not the encoder's.
+    #[allow(clippy::too_many_lines)]
+    pub async fn start(
+        plan: ProgramPlan,
+        clock: Arc<dyn MediaClock>,
+        capture_port: &dyn VideoCapturePort,
+        encoding_port: &dyn EncodingPort,
+        converter: Box<dyn FrameConverter>,
+    ) -> Result<Self, RecordingError> {
+        plan.validate(converter.as_ref())?;
+        let encoder = encoding_port
+            .open_video_encoder(&plan.encoder_backend, plan.encoder.clone())
+            .await?;
+        let (produced, accepted) = (converter.output_storage(), encoder.input_storage());
+        if produced != accepted {
+            return Err(RecordingError::InvalidPlan(format!(
+                "the converter produces {produced:?} frames but the encoder takes {accepted:?} frames"
+            )));
+        }
+        let video = ProgramVideo::of(&plan, encoder.codec_config());
+        let VideoCaptureOpenResult {
+            session: mut capture,
+            frames,
+            events,
+        } = capture_port
+            .open(&plan.source, plan.capture.clone())
+            .await?;
+
+        let thread_error = |error: std::io::Error| RecordingError::Thread(error.to_string());
+        let (canvas_tx, canvas_rx) = bounded(CANVAS_QUEUE_CAPACITY);
+        let (packets_tx, packets_rx) = bounded(plan.packet_queue_capacity);
+        let (canceller, token) = cancellation_pair();
+        let canvas = CanvasLoop {
+            converter,
+            pacing: PacingConfig {
+                rate: plan.encoder.frame_rate,
+                repeat_after: plan.repeat_after,
+                mode: PacingMode::for_latency(plan.encoder.latency),
+            },
+            clock: Arc::clone(&clock),
+            input: frames,
+            output: canvas_tx,
+            cancel: token.clone(),
+        }
+        .spawn("openrecord-canvas")
+        .map_err(thread_error)?;
+        let keyframe = Arc::new(AtomicBool::new(false));
+        let keyframe_requests = Arc::new(AtomicU64::new(0));
+        let session = OnRequest {
+            encoder,
+            wanted: Arc::clone(&keyframe),
+            requests: Arc::clone(&keyframe_requests),
+        };
+        let encode = spawn_encode_loop_with(
+            "openrecord-encode",
+            session,
+            canvas_rx,
+            packets_tx,
+            token.clone(),
+            EncodeLoopOptions {
+                frame_budget: plan.encoder.frame_rate.frame_duration(),
+            },
+        );
+        let encode = match encode {
+            Ok(encode) => encode,
+            Err(error) => {
+                canceller.cancel();
+                let _ = canvas.join();
+                return Err(thread_error(error));
+            }
+        };
+        let branches = Arc::new(Mutex::new(Branches::default()));
+        let fanout = {
+            let branches = Arc::clone(&branches);
+            let keyframe = Arc::clone(&keyframe);
+            let token = token.clone();
+            std::thread::Builder::new()
+                .name(FANOUT_THREAD.into())
+                .spawn(move || run_fanout(&packets_rx, &branches, &keyframe, &token))
+        };
+        let fanout = match fanout {
+            Ok(fanout) => fanout,
+            Err(error) => {
+                canceller.cancel();
+                let _ = canvas.join();
+                let _ = encode.join();
+                return Err(thread_error(error));
+            }
+        };
+        if let Err(error) = capture.start() {
+            canceller.cancel();
+            let _ = canvas.join();
+            let _ = encode.join();
+            let _ = fanout.join();
+            return Err(error.into());
+        }
+        info!(codec = ?video.codec, "program pipeline started");
+        Ok(Self {
+            clock,
+            capture,
+            events,
+            canvas,
+            encode,
+            fanout,
+            branches,
+            keyframe,
+            keyframe_requests,
+            canceller,
+            video,
+            packet_queue_capacity: plan.packet_queue_capacity,
+            drain_timeout: plan.drain_timeout,
+        })
+    }
+
+    /// The encoded video every output receives.
+    #[must_use]
+    pub fn video(&self) -> &ProgramVideo {
+        &self.video
+    }
+
+    /// The media clock the capture stamps frames on.
+    #[must_use]
+    pub fn clock(&self) -> &Arc<dyn MediaClock> {
+        &self.clock
+    }
+
+    /// Whether packets still flow to the outputs.
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        !self.fanout.is_finished()
+    }
+
+    /// Capture counters so far.
+    #[must_use]
+    pub fn capture_metrics(&self) -> VideoCaptureMetricsSnapshot {
+        self.capture.metrics()
+    }
+
+    /// Attach a recording branch; it starts at the next keyframe, which
+    /// is asked for at once. `false` when the fan-out has ended.
+    fn attach_recording(&self, branch: RecordBranch) -> bool {
+        let mut branches = lock(&self.branches);
+        if branches.closed {
+            return false;
+        }
+        branches.recording = Some(branch);
+        self.keyframe.store(true, Ordering::Release);
+        true
+    }
+
+    /// Detach the recording at the current packet: its muxer gets what
+    /// was sent so far, then the end of its queue.
+    fn detach_recording(&self) {
+        lock(&self.branches).recording = None;
+    }
+
+    /// Offer every later packet to `sink`, starting with a keyframe asked
+    /// for at once. `false` when the fan-out has ended.
+    fn attach_stream(&self, sink: StreamSink) -> bool {
+        let mut branches = lock(&self.branches);
+        if branches.closed {
+            return false;
+        }
+        branches.stream = Some(sink);
+        self.keyframe.store(true, Ordering::Release);
+        true
+    }
+
+    /// Stop offering packets to the stream.
+    fn detach_stream(&self) {
+        lock(&self.branches).stream = None;
+    }
+
+    /// Stop capturing and let every stage drain: the canvas presents what
+    /// is pending, the encoder flushes, and the fan-out delivers the tail
+    /// to the outputs still attached, then closes them. Past the drain
+    /// timeout the pipeline is cancelled. Blocks: call it off the UI
+    /// thread.
+    #[must_use]
+    pub fn stop(mut self) -> PipelineReport {
+        let stopped = self.capture.stop();
+        let capture = self.capture.metrics();
+        drop(self.capture);
+        let deadline = Instant::now() + self.drain_timeout;
+        let mut cancelled = false;
+        while !(self.canvas.is_finished() && self.encode.is_finished() && self.fanout.is_finished())
+        {
+            if Instant::now() >= deadline {
+                warn!("the program pipeline did not drain in time, cancelling");
+                self.canceller.cancel();
+                cancelled = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let failed = |stage: &str| warn!(stage, "a program pipeline thread panicked");
+        let canvas = self.canvas.join().unwrap_or_else(|_| {
+            failed("canvas");
+            CanvasLoopReport {
+                pacing: crate::services::canvas_loop::PacingStats::default(),
+                exit: CanvasLoopExit::Cancelled,
+            }
+        });
+        let encode = self.encode.join().unwrap_or_else(|_| {
+            failed("encode");
+            EncodeLoopReport {
+                frames_encoded: 0,
+                frames_skipped_busy: 0,
+                packets_forwarded: 0,
+                feed_to_packet: crate::services::encode_loop::LatencyHistogram::default(),
+                frames_over_budget: 0,
+                exit: EncodeLoopExit::Cancelled,
+            }
+        });
+        let mut fanout = self.fanout.join().unwrap_or_else(|_| {
+            failed("fan-out");
+            // The branches stay attached after a panic: close them here.
+            let mut branches = lock(&self.branches);
+            branches.recording = None;
+            branches.stream = None;
+            branches.closed = true;
+            FanOutReport {
+                cancelled: true,
+                ..FanOutReport::default()
+            }
+        });
+        fanout.cancelled |= cancelled;
+        let report = PipelineReport {
+            capture_stopped: stopped.is_ok(),
+            capture,
+            events: self.events.try_iter().collect(),
+            canvas,
+            encode,
+            fanout,
+            keyframe_requests: self.keyframe_requests.load(Ordering::Relaxed),
+        };
+        info!(
+            healthy = report.healthy(),
+            packets = report.fanout.packets,
+            "program pipeline stopped"
+        );
+        report
+    }
+}
+
+/// Opens the program pipeline: which source, converter and encoder this
+/// build uses, decided by the composition root.
+pub trait ProgramLauncher: Send + Sync {
+    /// What the pipeline captures, or why nothing can be. May probe the
+    /// hardware, so it is called once and remembered by the caller.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing can be captured, in one sentence for the user.
+    fn setup(&self) -> Result<String, String>;
+
+    /// Start a pipeline whose encoder suits `rate`. Blocks while the
+    /// capture and the encoder open.
+    ///
+    /// # Errors
+    ///
+    /// Why it did not start, in one sentence for the user.
+    fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String>;
+}
+
+/// What the encoder's rate control is chosen for: the output that starts
+/// the pipeline. An output that joins later takes the encoder as it is
+/// (ADR-0072).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProgramRate {
+    /// A recording starts it: constant quality, as recordings always had.
+    Recording,
+    /// A stream starts it: constant bitrate, at most `max_kbps` when
+    /// every destination's platform documents a limit.
+    Stream {
+        /// The lowest documented bitrate limit of the destinations.
+        max_kbps: Option<u32>,
+    },
+}
+
+/// Why an output could not start or stop. No variant carries a path, a
+/// URL or a key.
+#[derive(Debug, Error)]
+pub enum OutputError {
+    /// Nothing can be captured on this system.
+    #[error("{0}")]
+    Unavailable(String),
+    /// The pipeline did not start, in one sentence for the user.
+    #[error("{0}")]
+    Launch(String),
+    /// A recording already runs.
+    #[error("a recording is already running")]
+    AlreadyRecording,
+    /// No recording runs.
+    #[error("nothing is being recorded")]
+    NotRecording,
+    /// A stream already runs.
+    #[error("a stream is already running")]
+    AlreadyStreaming,
+    /// No stream runs.
+    #[error("no stream is running")]
+    NotStreaming,
+    /// The pipeline ended before the output could join it.
+    #[error("the program pipeline ended")]
+    PipelineEnded,
+    /// The recording's container or muxer could not start.
+    #[error(transparent)]
+    Recording(#[from] RecordingError),
+    /// The stream could not start.
+    #[error(transparent)]
+    Streaming(#[from] StreamingError),
+    /// A destination of the stream could not be connected again.
+    #[error(transparent)]
+    Retry(#[from] RetryError),
+}
+
+/// Where and how a recording is written.
+#[derive(Debug)]
+pub struct RecordingTarget {
+    /// Container to write.
+    pub container: Container,
+    /// When written fragments are pushed to stable storage (ADR-0013).
+    pub sync_policy: SyncPolicy,
+    /// The file and its journal.
+    pub output: RecordingOutput,
+}
+
+/// The time a recording has run, readable without any lock.
+#[derive(Clone)]
+pub struct RecordingClock {
+    clock: Arc<dyn MediaClock>,
+    started: Timestamp,
+}
+
+impl fmt::Debug for RecordingClock {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RecordingClock")
+            .field("started", &self.started)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RecordingClock {
+    /// Time recorded so far.
+    #[must_use]
+    pub fn recorded(&self) -> Duration {
+        let now = self.clock.now();
+        match (now.as_nanos(), self.started.as_nanos()) {
+            (Ok(now), Ok(started)) => {
+                Duration::from_nanos(u64::try_from(now.saturating_sub(started)).unwrap_or(0))
+            }
+            _ => Duration::ZERO,
+        }
+    }
+}
+
+/// What a recording on the program pipeline did.
+#[derive(Debug)]
+pub struct ProgramRecordingReport {
+    /// `Stopped`, or `Failed`.
+    pub state: RecordingState,
+    /// Time recorded, on the media clock.
+    pub recorded: Duration,
+    /// What its muxer did.
+    pub mux: MuxLoopReport,
+    /// Packets discarded before its first keyframe, when it joined a
+    /// running pipeline: the time it took to start, not a loss.
+    pub joined_after: u64,
+    /// Packets the fan-out handed to its muxer.
+    pub sent: u64,
+    /// Frames dropped at the capture while it ran.
+    pub capture_dropped: u64,
+    /// The pipeline's report, when the pipeline stopped with the
+    /// recording (no stream was running) or had ended on its own under
+    /// it, an encoder or capture failure, which cut the recording short.
+    pub pipeline: Option<PipelineReport>,
+}
+
+/// A recording attached to the pipeline.
+struct AttachedRecording {
+    session: RecordingSession,
+    clock: Arc<dyn MediaClock>,
+    mux: JoinHandle<MuxLoopReport>,
+    /// Cancels the muxer when it does not finish in time.
+    canceller: Canceller,
+    counters: Arc<BranchCounters>,
+    capture_dropped_at_start: u64,
+    drain_timeout: Duration,
+    /// The report of the pipeline it ran on, when that pipeline ended on
+    /// its own and a stream start replaced it before the recording
+    /// stopped.
+    ended: Option<PipelineReport>,
+}
+
+impl AttachedRecording {
+    /// Wait for the muxer, whose queue has been closed, and report.
+    fn finish(
+        mut self,
+        capture_dropped_now: u64,
+        pipeline: Option<PipelineReport>,
+    ) -> Result<ProgramRecordingReport, RecordingError> {
+        let deadline = Instant::now() + self.drain_timeout;
+        while !self.mux.is_finished() {
+            if Instant::now() >= deadline {
+                warn!("the recording's muxer did not finish in time, cancelling");
+                self.canceller.cancel();
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mux = self
+            .mux
+            .join()
+            .map_err(|_| RecordingError::Thread("mux thread panicked".into()))?;
+        let healthy = matches!(mux.exit, MuxLoopExit::Finished(_))
+            && !self.counters.lost_muxer.load(Ordering::Acquire)
+            && pipeline.as_ref().is_none_or(PipelineReport::healthy);
+        let now = self.clock.now();
+        self.session.apply(RecordingCommand::Stop, now)?;
+        let command = if healthy {
+            RecordingCommand::Finalized
+        } else {
+            RecordingCommand::Fail
+        };
+        self.session.apply(command, now)?;
+        Ok(ProgramRecordingReport {
+            state: self.session.state(),
+            recorded: self.session.recorded_duration(now)?,
+            mux,
+            joined_after: self.counters.skipped.load(Ordering::Relaxed),
+            sent: self.counters.sent.load(Ordering::Relaxed),
+            capture_dropped: capture_dropped_now.saturating_sub(self.capture_dropped_at_start),
+            pipeline,
+        })
+    }
+}
+
+#[derive(Default)]
+struct Outputs {
+    pipeline: Option<ProgramPipeline>,
+    recording: Option<AttachedRecording>,
+    stream: Option<StreamSession>,
+    /// Identifier of the last recording, for its lifecycle.
+    recordings: u64,
+}
+
+/// One program pipeline shared by a recording and a stream; see the
+/// module documentation. One start or stop runs at a time: each holds the
+/// service's lock while the pipeline opens or drains, so call them off the
+/// UI thread.
+pub struct ProgramOutputs {
+    launcher: Arc<dyn ProgramLauncher>,
+    muxing: Arc<dyn MuxingPort>,
+    outputs: Mutex<Outputs>,
+}
+
+impl fmt::Debug for ProgramOutputs {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProgramOutputs").finish_non_exhaustive()
+    }
+}
+
+impl ProgramOutputs {
+    /// Outputs over the pipelines `launcher` opens; recordings are written
+    /// by `muxing`.
+    #[must_use]
+    pub fn new(launcher: Arc<dyn ProgramLauncher>, muxing: Arc<dyn MuxingPort>) -> Self {
+        Self {
+            launcher,
+            muxing,
+            outputs: Mutex::new(Outputs::default()),
+        }
+    }
+
+    /// What the pipeline captures, or why nothing can be.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing can be captured, in one sentence.
+    pub fn setup(&self) -> Result<String, String> {
+        self.launcher.setup()
+    }
+
+    /// Whether a recording is attached.
+    #[must_use]
+    pub fn is_recording(&self) -> bool {
+        lock(&self.outputs).recording.is_some()
+    }
+
+    /// Whether a stream is attached.
+    #[must_use]
+    pub fn is_streaming(&self) -> bool {
+        lock(&self.outputs).stream.is_some()
+    }
+
+    /// The running pipeline, started for `rate` when there is none or the
+    /// last one ended on its own.
+    fn pipeline<'a>(
+        &self,
+        outputs: &'a mut Outputs,
+        rate: ProgramRate,
+    ) -> Result<&'a ProgramPipeline, OutputError> {
+        if outputs
+            .pipeline
+            .as_ref()
+            .is_some_and(|pipeline| !pipeline.is_running())
+        {
+            if let Some(ended) = outputs.pipeline.take() {
+                warn!("the program pipeline had ended on its own; starting it again");
+                let report = ended.stop();
+                // A recording still attached was cut short there: its
+                // stop reports how.
+                if let Some(recording) = outputs.recording.as_mut() {
+                    recording.ended.get_or_insert(report);
+                }
+            }
+        }
+        if outputs.pipeline.is_none() {
+            self.launcher.setup().map_err(OutputError::Unavailable)?;
+            outputs.pipeline = Some(self.launcher.launch(rate).map_err(OutputError::Launch)?);
+        }
+        outputs.pipeline.as_ref().ok_or(OutputError::PipelineEnded)
+    }
+
+    /// Stop the pipeline when no output is left on it.
+    fn stop_idle_pipeline(outputs: &mut Outputs) -> Option<PipelineReport> {
+        if outputs.recording.is_some() || outputs.stream.is_some() {
+            return None;
+        }
+        outputs.pipeline.take().map(ProgramPipeline::stop)
+    }
+
+    /// Start recording into `target`, starting the pipeline when no
+    /// stream runs. The file starts at the next keyframe.
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::AlreadyRecording`]; why the pipeline did not start;
+    /// [`OutputError::Recording`] when the container does not take the
+    /// codec or the muxer did not start. A pipeline started for this
+    /// recording is stopped again on failure.
+    pub fn start_recording(&self, target: RecordingTarget) -> Result<RecordingClock, OutputError> {
+        let mut outputs = lock(&self.outputs);
+        if outputs.recording.is_some() {
+            return Err(OutputError::AlreadyRecording);
+        }
+        let attached = self.attach_recording(&mut outputs, target);
+        if attached.is_err() {
+            if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+                info!(
+                    healthy = report.healthy(),
+                    "the pipeline started for it stopped"
+                );
+            }
+        }
+        attached
+    }
+
+    fn attach_recording(
+        &self,
+        outputs: &mut Outputs,
+        target: RecordingTarget,
+    ) -> Result<RecordingClock, OutputError> {
+        let RecordingTarget {
+            container,
+            sync_policy,
+            output,
+        } = target;
+        outputs.recordings += 1;
+        let id = RecordingSessionId::from_raw(outputs.recordings);
+        let pipeline = self.pipeline(outputs, ProgramRate::Recording)?;
+        let video = pipeline.video();
+        check_codecs(container, std::iter::once(Codec::Video(video.codec)))
+            .map_err(|refused| RecordingError::InvalidPlan(refused.to_string()))?;
+        let clock = Arc::clone(pipeline.clock());
+        let mut session = RecordingSession::new(id, "recording");
+        session
+            .apply(RecordingCommand::Start, clock.now())
+            .map_err(RecordingError::from)?;
+        let RecordingOutput { sink, journal } = output;
+        let writer = self
+            .muxing
+            .open(container, vec![TrackConfig::Video(video.track())], sink)
+            .map_err(RecordingError::from)?;
+        let (sender, packets) = bounded(pipeline.packet_queue_capacity);
+        let (canceller, token) = cancellation_pair();
+        let mux = spawn_mux_loop(
+            MUX_THREAD,
+            writer,
+            0,
+            packets,
+            Durability {
+                policy: sync_policy,
+                journal,
+            },
+            token,
+        )
+        .map_err(|error| RecordingError::Thread(error.to_string()))?;
+        let counters = Arc::new(BranchCounters::default());
+        let branch = RecordBranch {
+            sender,
+            origin: None,
+            counters: Arc::clone(&counters),
+        };
+        let capture_dropped_at_start = pipeline.capture_metrics().frames_dropped;
+        if !pipeline.attach_recording(branch) {
+            // The queue's sender is gone with the branch: the muxer ends.
+            canceller.cancel();
+            let _ = mux.join();
+            return Err(OutputError::PipelineEnded);
+        }
+        let started = clock.now();
+        session
+            .apply(RecordingCommand::Started, started)
+            .map_err(RecordingError::from)?;
+        let drain_timeout = pipeline.drain_timeout;
+        info!(id = id.get(), "recording attached to the program pipeline");
+        outputs.recording = Some(AttachedRecording {
+            session,
+            clock: Arc::clone(&clock),
+            mux,
+            canceller,
+            counters,
+            capture_dropped_at_start,
+            drain_timeout,
+            ended: None,
+        });
+        Ok(RecordingClock { clock, started })
+    }
+
+    /// Stop the recording. With no stream running the whole pipeline
+    /// stops and drains into the file; otherwise the recording is
+    /// detached at the current packet and the stream goes on. A pipeline
+    /// that ended on its own under the recording fails it, whether or not
+    /// a stream was attached too.
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::NotRecording`], or a muxer thread that panicked.
+    pub fn stop_recording(&self) -> Result<ProgramRecordingReport, OutputError> {
+        let mut outputs = lock(&self.outputs);
+        let mut recording = outputs.recording.take().ok_or(OutputError::NotRecording)?;
+        let ended_on_its_own = outputs
+            .pipeline
+            .as_ref()
+            .is_some_and(|pipeline| !pipeline.is_running());
+        let pipeline = if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+            Some(report)
+        } else if ended_on_its_own {
+            // A stream is attached to it too; it gets nothing more either.
+            outputs.pipeline.take().map(ProgramPipeline::stop)
+        } else {
+            if let Some(pipeline) = &outputs.pipeline {
+                pipeline.detach_recording();
+            }
+            recording.ended.take()
+        };
+        let dropped_now = pipeline.as_ref().map_or_else(
+            || {
+                outputs
+                    .pipeline
+                    .as_ref()
+                    .map_or(0, |pipeline| pipeline.capture_metrics().frames_dropped)
+            },
+            |report| report.capture.frames_dropped,
+        );
+        let report = recording.finish(dropped_now, pipeline)?;
+        info!(
+            state = ?report.state,
+            sent = report.sent,
+            joined_after = report.joined_after,
+            "recording stopped"
+        );
+        Ok(report)
+    }
+
+    /// Go live: start the pipeline when no recording runs (its encoder
+    /// then suits a stream, `max_kbps` at most), start the stream with
+    /// `start` over the pipeline's layout, and offer it every later
+    /// packet, from a keyframe asked for at once.
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::AlreadyStreaming`]; why the pipeline did not start;
+    /// [`OutputError::Streaming`] when `start` failed. A pipeline started
+    /// for this stream is stopped again on failure.
+    pub fn start_stream(
+        &self,
+        max_kbps: Option<u32>,
+        start: impl FnOnce(StreamLayout) -> Result<StreamSession, StreamingError>,
+    ) -> Result<ProgramVideo, OutputError> {
+        let mut outputs = lock(&self.outputs);
+        if outputs.stream.is_some() {
+            return Err(OutputError::AlreadyStreaming);
+        }
+        let attached = self.attach_stream(&mut outputs, max_kbps, start);
+        if attached.is_err() {
+            if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+                info!(
+                    healthy = report.healthy(),
+                    "the pipeline started for it stopped"
+                );
+            }
+        }
+        attached
+    }
+
+    fn attach_stream(
+        &self,
+        outputs: &mut Outputs,
+        max_kbps: Option<u32>,
+        start: impl FnOnce(StreamLayout) -> Result<StreamSession, StreamingError>,
+    ) -> Result<ProgramVideo, OutputError> {
+        let pipeline = self.pipeline(outputs, ProgramRate::Stream { max_kbps })?;
+        let video = pipeline.video().clone();
+        let session = start(video.stream_layout())?;
+        if !pipeline.attach_stream(session.sink()) {
+            let _ = session.abort();
+            return Err(OutputError::PipelineEnded);
+        }
+        info!(
+            destinations = session.destinations().len(),
+            "stream attached to the program pipeline"
+        );
+        outputs.stream = Some(session);
+        Ok(video)
+    }
+
+    /// Connect `destination` of the running stream again after it failed
+    /// (see [`StreamSession::retry`]), with `resolved` read again and
+    /// `gate` applied again. The pipeline, the recording and the other
+    /// destinations go on untouched.
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::NotStreaming`], or why the session refused.
+    pub fn retry_stream(
+        &self,
+        destination: DestinationId,
+        resolved: Result<PublishTarget, DestinationError>,
+        gate: &TargetGate<'_>,
+    ) -> Result<(), OutputError> {
+        let mut outputs = lock(&self.outputs);
+        let session = outputs.stream.as_mut().ok_or(OutputError::NotStreaming)?;
+        session.retry(destination, resolved, gate)?;
+        Ok(())
+    }
+
+    /// End the stream. Without a recording the pipeline stops first, so
+    /// the stream gets the encoder's tail; otherwise the stream is
+    /// detached at the current packet and the recording goes on. Then
+    /// the destinations send what is queued and unpublish, within the
+    /// streaming service's drain time.
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::NotStreaming`].
+    pub fn stop_stream(&self) -> Result<StreamReport, OutputError> {
+        let mut outputs = lock(&self.outputs);
+        let session = outputs.stream.take().ok_or(OutputError::NotStreaming)?;
+        match Self::stop_idle_pipeline(&mut outputs) {
+            Some(report) => info!(healthy = report.healthy(), "the program pipeline stopped"),
+            None => {
+                if let Some(pipeline) = &outputs.pipeline {
+                    pipeline.detach_stream();
+                }
+            }
+        }
+        drop(outputs);
+        let report = session.stop();
+        info!("stream stopped");
+        Ok(report)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fakes;
+#[cfg(test)]
+mod tests;

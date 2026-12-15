@@ -6,11 +6,18 @@
 //!
 //! Every control is a Tab stop with the shared focus ring. A press keeps
 //! the focus where it is, as the layout buttons do. The disabled outputs
-//! (Go Live, Replay, Screenshot) say why in a tooltip, on hover after the
-//! delay and at once on keyboard focus, as well as in the status line.
+//! (Go Live while it cannot start, Replay, Screenshot) say why in a
+//! tooltip, on hover after the delay and at once on keyboard focus, as
+//! well as in the status line. Go Live starts and ends the stream
+//! (ADR-0072).
+//! While the stream runs, a summary of its channels follows Go Live
+//! (connecting, live with the time and the bitrate, reconnecting with the
+//! attempt, failed with a short reason), and a Retry while a channel
+//! failed.
 //! Drawing the bar builds no text: labels, hints and shortcuts are static
-//! or kept by the view, and the timer's text is made once a second while
-//! a recording runs (see [`super::record`]).
+//! or kept by the view, and the timer's and the summary's texts are made
+//! once a second, when a sample changes them (see [`super::record`] and
+//! [`super::live`]).
 
 use std::sync::{Arc, LazyLock};
 
@@ -20,16 +27,18 @@ use gpui::{
 };
 
 use super::actions::{CHAT, PERFORMANCE, RECORD};
+use super::channels::{RETRY, RETRYING};
 use super::controls::{
-    self, Availability, Hint, RecordControl, RecordFollowUp, StatusLine, VirtualCameraControl,
-    PIPELINE_WIRED, REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
+    Availability, Hint, LiveAction, RecordControl, RecordFollowUp, StatusLine,
+    VirtualCameraControl, REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
+use super::stream_status::LiveSummary;
 use super::surfaces::Drawer;
 use super::workspace::LayoutBar;
 use super::{camera_setup, ProductionView};
 use crate::components::{
     button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button, stat,
-    tooltip, ButtonKind, IconName,
+    status_dot, tooltip, ButtonKind, IconName,
 };
 use crate::theme::Palette;
 use crate::tokens::{control, font_size, icon_size, line_height, px, radius, spacing};
@@ -41,6 +50,8 @@ const PERCENT_SLOT: f32 = 36.0;
 /// Width of a byte figure in the compact readout. The widest one,
 /// "1023 MiB", measured 46 px in Segoe UI at 11 px.
 const BYTES_SLOT: f32 = 56.0;
+/// The accessible name of the summary's Retry.
+const RETRY_ALL: &str = "Retry the channels that failed";
 /// Diameter of the red dot that leads the recording timer.
 const TIMER_DOT: f32 = 6.0;
 
@@ -54,6 +65,17 @@ const COMPACT_BELOW: f32 = 1200.0;
 static TABULAR: LazyLock<FontFeatures> =
     LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
 
+/// From this window width the bar shows the stream summary's Retry. A
+/// full bar 1200 px wide, recording for 99:59:59 beside the widest
+/// summary, overflowed by 1 px with it (headless test, GPUI's test
+/// fonts); every failed channel's row has its own Retry.
+const RETRY_FROM: f32 = 1280.0;
+
+/// Whether a window `width` wide has room for the summary's Retry.
+pub(super) fn has_room_for_retry(width: Pixels) -> bool {
+    width >= px(RETRY_FROM)
+}
+
 /// Whether a window `width` wide gets the compact transport bar.
 pub(super) fn is_compact(width: Pixels) -> bool {
     width < px(COMPACT_BELOW)
@@ -62,6 +84,8 @@ pub(super) fn is_compact(width: Pixels) -> bool {
 /// The focus handles of the bar's controls, each a Tab stop.
 pub(super) struct TransportFocus {
     pub(super) go_live: FocusHandle,
+    /// The stream summary's Retry, while a channel failed.
+    pub(super) retry: FocusHandle,
     pub(super) record: FocusHandle,
     pub(super) camera: FocusHandle,
     pub(super) replay: FocusHandle,
@@ -77,6 +101,7 @@ impl TransportFocus {
         let stop = || cx.focus_handle().tab_stop(true);
         Self {
             go_live: stop(),
+            retry: stop(),
             record: stop(),
             camera: stop(),
             replay: stop(),
@@ -96,7 +121,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Div {
-    let go_live = controls::go_live(PIPELINE_WIRED, view.channels.enabled_count());
+    let go_live = view.live.shown(view.channels.enabled_count());
     let record = &view.record.shown;
     let camera = VirtualCameraControl::from_status(
         view.camera.status.as_ref(),
@@ -106,7 +131,7 @@ pub(super) fn render(
     let line = StatusLine {
         hovered: view.hint,
         camera_error: view.camera.error.as_ref(),
-        go_live: &go_live,
+        go_live,
         record,
         record_note: view.record.note(),
         follow_up: view.record.follow_up(),
@@ -118,13 +143,31 @@ pub(super) fn render(
     });
     let focus = &view.transport;
 
-    let go_live_button = output_button(&GO_LIVE, &go_live, &focus.go_live, palette, window, cx);
+    let go_live_button = output_button(
+        &GO_LIVE,
+        Pressed {
+            label: go_live.label,
+            availability: &go_live.availability,
+            action: go_live.action,
+        },
+        &focus.go_live,
+        palette,
+        window,
+        cx,
+    );
     let replay = Availability::blocked(REPLAY_UNWIRED);
-    let replay_button = output_button(&REPLAY, &replay, &focus.replay, palette, window, cx);
+    let replay_button = output_button(
+        &REPLAY,
+        Pressed::disabled(REPLAY.label, &replay),
+        &focus.replay,
+        palette,
+        window,
+        cx,
+    );
     let screenshot = Availability::blocked(SCREENSHOT_UNWIRED);
     let screenshot_button = output_button(
         &SCREENSHOT,
-        &screenshot,
+        Pressed::disabled(SCREENSHOT.label, &screenshot),
         &focus.screenshot,
         palette,
         window,
@@ -137,6 +180,20 @@ pub(super) fn render(
         .items_center()
         .gap(px(spacing::S))
         .child(go_live_button)
+        .children(
+            view.live
+                .summary()
+                .map(|summary| live_chip(summary, palette)),
+        )
+        .children(
+            view.live
+                .retry_all()
+                // Not when every failed channel was switched off: no row
+                // offers Retry, so the bar's would connect nothing.
+                .filter(|_| view.channels.offers_retry())
+                .filter(|_| has_room_for_retry(window.viewport_size().width))
+                .map(|_| retry_all_button(view, palette, window, cx)),
+        )
         .child(record_button(record, &focus.record, palette, window, cx))
         .children(
             record
@@ -156,19 +213,7 @@ pub(super) fn render(
         .child(replay_button)
         .child(screenshot_button)
         .child(hairline(palette))
-        .child(
-            div()
-                .id("transport-status")
-                .flex_1()
-                .min_w(px(0.0))
-                .truncate()
-                .text_size(px(font_size::CAPTION))
-                .text_color(palette.text_muted)
-                .role(Role::Status)
-                .aria_label(status.clone())
-                .child(status)
-                .debug_selector(|| "transport-status".to_owned()),
-        )
+        .child(status_line(status, palette))
         .children(follow_up)
         .child(readout_button(view, palette, compact, window, cx))
         .child(chat_button(view, palette, window, cx))
@@ -181,11 +226,27 @@ pub(super) fn render(
         )
 }
 
+/// The status line: it takes what the controls leave, down to an
+/// ellipsis, and keeps its sentence in its accessible name.
+fn status_line(status: SharedString, palette: &Palette) -> Stateful<Div> {
+    div()
+        .id("transport-status")
+        .flex_1()
+        .min_w(px(0.0))
+        .truncate()
+        .text_size(px(font_size::CAPTION))
+        .text_color(palette.text_muted)
+        .role(Role::Status)
+        .aria_label(status.clone())
+        .child(status)
+        .debug_selector(|| "transport-status".to_owned())
+}
+
 /// `element` as a Tab stop of the bar: it tracks `focus`, keeps the focus
 /// where it is when the pointer presses it, and draws the focus ring
 /// (around corners of `corner` px) while the keyboard moved the focus to
 /// it.
-fn reachable(
+pub(super) fn reachable(
     element: Stateful<Div>,
     focus: &FocusHandle,
     corner: f32,
@@ -207,7 +268,7 @@ fn reachable(
     }
 }
 
-/// An output control with no action yet: its look.
+/// An output control: its look.
 struct Output {
     id: &'static str,
     /// The box around the control that follows the pointer for the
@@ -255,34 +316,66 @@ const SCREENSHOT: Output = Output {
     tooltip_key: "screenshot-tip",
 };
 
+/// What an output control shows now and what a press does.
+#[derive(Clone, Copy)]
+struct Pressed<'a> {
+    /// Its label now: Go Live reads "End Live" while live.
+    label: &'static str,
+    /// Why it is disabled, if it is.
+    availability: &'a Availability,
+    /// What a press does: only Go Live has an action.
+    action: Option<LiveAction>,
+}
+
+impl<'a> Pressed<'a> {
+    /// A control with no action yet.
+    fn disabled(label: &'static str, availability: &'a Availability) -> Self {
+        Self {
+            label,
+            availability,
+            action: None,
+        }
+    }
+}
+
 /// An output control: its icon leading its label, or its icon alone.
-/// While it is disabled a tooltip says why, naming the control; it has no
-/// action yet either way.
+/// While it is disabled a tooltip says why, naming the control.
 fn output_button(
     output: &Output,
-    availability: &Availability,
+    pressed: Pressed<'_>,
     focus: &FocusHandle,
     palette: &Palette,
     window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
 ) -> Stateful<Div> {
     let hint = output.hint;
-    let disabled = availability.is_blocked();
+    let availability = pressed.availability;
+    let disabled = pressed.action.is_none();
     let element = if output.icon_only {
         icon_only_button(output.id, output.glyph, output.kind, disabled, palette)
     } else {
+        let glyph = match pressed.action {
+            Some(LiveAction::Stop) => IconName::Stop,
+            _ => output.glyph,
+        };
         labelled(
-            button(output.id, output.label, output.kind, disabled, palette),
-            output.glyph,
+            button(output.id, pressed.label, output.kind, disabled, palette),
+            glyph,
             output.kind,
             palette,
         )
     }
     .role(Role::Button)
-    .aria_label(output.label);
+    .aria_label(pressed.label);
     #[cfg(test)]
     let element = element.debug_selector(|| output.id.to_owned());
     let element = reachable(element, focus, radius::MD, palette, window);
+    let element = match pressed.action {
+        Some(action) => {
+            element.on_click(cx.listener(move |view, _, _, cx| view.run_live(action, cx)))
+        }
+        None => element,
+    };
     let element = match &availability.reason {
         Some(reason) => {
             let element = element.aria_description(reason.clone());
@@ -399,6 +492,72 @@ fn timer(elapsed: &SharedString, palette: &Palette) -> Stateful<Div> {
     #[cfg(test)]
     let chip = chip.debug_selector(|| "record-timer".to_owned());
     chip
+}
+
+/// The stream summed up beside Go Live while it runs (`TASK.md` 9.5a):
+/// a dot in the colour of the most telling state and its text, read out
+/// as a status with the channels counted. Where the bar is short of
+/// room it gives way first, with the status line, down to an ellipsis;
+/// its text stays in its accessible name and each channel's row.
+fn live_chip(summary: &LiveSummary, palette: &Palette) -> Stateful<Div> {
+    let chip = div()
+        .id("live-summary")
+        .flex()
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .items_center()
+        .gap(px(spacing::XS + 2.0))
+        .h(px(control::SM))
+        .px(px(spacing::S))
+        .rounded(px(radius::SM))
+        .bg(palette.well)
+        .border_1()
+        .border_color(palette.control_border)
+        .role(Role::Status)
+        .aria_label(summary.label.clone())
+        .child(status_dot(summary.tone, palette))
+        .child(
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(font_size::LABEL))
+                .line_height(px(line_height::LABEL))
+                .text_color(palette.text)
+                .font_features(TABULAR.clone())
+                .child(summary.text.clone()),
+        );
+    #[cfg(test)]
+    let chip = chip.debug_selector(|| "live-summary".to_owned());
+    chip
+}
+
+/// Retry beside the summary while a channel failed: it connects every
+/// failed channel again, and nothing else. A quiet button, a Tab stop.
+/// A bar narrower than [`RETRY_FROM`] leaves it out: each failed
+/// channel's row has its own.
+fn retry_all_button(
+    view: &ProductionView,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let pending = view.channels.is_retrying();
+    let element = ghost_button("live-retry", false, pending, palette)
+        .role(Role::Button)
+        .aria_label(RETRY_ALL)
+        .child(RETRY)
+        .debug_selector(|| "live-retry".to_owned());
+    let element = reachable(element, &view.transport.retry, radius::SM, palette, window);
+    if pending {
+        element.aria_description(RETRYING)
+    } else {
+        element.on_click(cx.listener(|view, _, _, cx| {
+            if let Some(failed) = view.live.retry_all().map(<[_]>::to_vec) {
+                view.run_retry(&failed, cx);
+            }
+        }))
+    }
 }
 
 /// What the status area offers after the recorder's sentence: "Show in

@@ -1,7 +1,7 @@
 //! In-memory stand-ins for the destination, credential, preferences,
-//! audio routing, audio preset, audio meter, resource, virtual camera and its setup, program
-//! preview, recorder, recovery report, recordings folder and scene
-//! collection ports.
+//! audio routing, audio preset, audio meter, resource, virtual camera and
+//! its setup, program preview, recorder, Go Live, recovery report,
+//! recordings folder and scene collection ports.
 //!
 //! The composition root uses them until the real adapters are wired, and
 //! tests use them everywhere. They keep nothing on disk: the in-memory
@@ -22,6 +22,7 @@ use crate::errors::ApplicationError;
 use crate::ports::audio_engine::{AudioMeterSource, MeterReading};
 use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
+use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_recordings_folder, AppearancePreferences, PreferencesStore,
 };
@@ -35,6 +36,7 @@ use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, Scen
 use crate::ports::startup_recovery::{
     ConfirmedRemoval, RecordingKey, RecoveryActionError, RecoveryStatus, StartupRecovery,
 };
+use crate::ports::streaming::{DestinationStatus, StreamStatusPort};
 use crate::ports::virtual_camera::{
     CameraName, SetupAvailability, SetupError, VirtualCameraPort, VirtualCameraSetup,
     VirtualCameraStatus,
@@ -457,6 +459,57 @@ impl Recorder for UnavailableRecorder {
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
         Err(RecorderError::NotRecording)
+    }
+}
+
+/// A Go Live control that this build does not have.
+#[derive(Debug, Clone)]
+pub struct UnavailableLive {
+    reason: String,
+}
+
+impl UnavailableLive {
+    /// A control reporting `reason` as why nothing can be streamed.
+    #[must_use]
+    pub fn new(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+        }
+    }
+}
+
+impl GoLive for UnavailableLive {
+    fn status(&self) -> LiveStatus {
+        LiveStatus::Unavailable {
+            reason: self.reason.clone(),
+        }
+    }
+
+    fn start(&self) -> Result<usize, LiveError> {
+        Err(LiveError::Unavailable(self.reason.clone()))
+    }
+
+    fn stop(&self) -> Result<(), LiveError> {
+        Err(LiveError::NotLive)
+    }
+
+    fn retry(&self, _destination: DestinationId) -> Result<(), LiveError> {
+        Err(LiveError::NotLive)
+    }
+}
+
+/// The status of a build that never streams: no destination, and no
+/// update ever.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoStreamStatus;
+
+impl StreamStatusPort for NoStreamStatus {
+    fn statuses(&self) -> Vec<DestinationStatus> {
+        Vec::new()
+    }
+
+    fn subscribe(&self) -> crossbeam_channel::Receiver<DestinationStatus> {
+        crossbeam_channel::never()
     }
 }
 

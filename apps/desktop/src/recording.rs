@@ -1,13 +1,18 @@
-//! What the Record control records with, and where the files go
-//! (ADR-0027, ADR-0074).
+//! What the Record and Go Live controls capture, and where the files go
+//! (ADR-0027, ADR-0072, ADR-0074).
 //!
-//! - On Windows, [`launcher`] records the primary display: NVENC H.264 at
+//! - On Windows, [`program`] captures the primary display: NVENC H.264 at
 //!   1920×1080 when an NVIDIA GPU offers it, rav1e AV1 at 640×360
-//!   otherwise, 30 fps, with the tracks the audio routing records in AAC
-//!   next to it, into a fragmented MP4 with its recovery journal next to
-//!   it. Without sound, the recording still starts and says why.
-//! - Elsewhere it reports that recording is not available on this system
-//!   yet.
+//!   otherwise, 30 fps. Record writes it with the tracks the audio
+//!   routing records in AAC next to it into a fragmented MP4 with its
+//!   recovery journal; without sound the recording still starts and says
+//!   why. Go Live captures and encodes it on the program pipeline
+//!   ([`program`]) and sends the packets to every enabled destination,
+//!   video only. Recording and streaming at the same time run two
+//!   captures and two encoders until the recording's tracks can ride the
+//!   program pipeline.
+//! - Elsewhere it reports that recording and streaming are not available
+//!   on this system yet.
 //!
 //! [`recordings_folder`] builds the one recordings folder the recorder,
 //! the Recording page of Settings and the startup recovery scanner share
@@ -29,13 +34,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use openrecord_application::ports::live::{GoLive, LiveError};
 use openrecord_application::ports::preferences::PreferencesStore;
 #[cfg(not(windows))]
 use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
 use openrecord_application::ports::recorder::{Recorder, RecorderError, RecordingLauncher};
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
+use openrecord_application::services::program_output::ProgramOutputs;
+#[cfg(not(windows))]
+use openrecord_application::services::program_output::{
+    ProgramLauncher, ProgramPipeline, ProgramRate,
+};
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_media_core::MediaClock;
+use openrecord_muxing::Muxer;
 use openrecord_storage::FsFolderCheck;
 
 /// How often a stop at exit asks again while a start or stop is in flight.
@@ -113,7 +125,25 @@ pub fn launcher(
     ))
 }
 
-/// The launcher of this system.
+/// What Go Live streams from: the program pipeline's capture and encoder,
+/// and the outputs on it.
+pub struct Program {
+    /// The shared capture and encoder, and the outputs on it.
+    pub outputs: Arc<ProgramOutputs>,
+}
+
+/// The program of this system. Nothing is probed until the first status,
+/// start or stop.
+#[cfg(windows)]
+#[must_use]
+pub fn program() -> Program {
+    let windows = Arc::new(windows::WindowsProgram::new(windows::EncoderChoice::Auto));
+    Program {
+        outputs: Arc::new(ProgramOutputs::new(windows, Arc::new(Muxer::default()))),
+    }
+}
+
+/// The launcher of this system, which says recording is not available.
 #[cfg(not(windows))]
 #[must_use]
 pub fn launcher(
@@ -121,6 +151,18 @@ pub fn launcher(
     _sound: Arc<crate::sound::AppAudio>,
 ) -> Arc<dyn RecordingLauncher> {
     Arc::new(Unavailable)
+}
+
+/// The program of this system.
+#[cfg(not(windows))]
+#[must_use]
+pub fn program() -> Program {
+    Program {
+        outputs: Arc::new(ProgramOutputs::new(
+            Arc::new(Unavailable),
+            Arc::new(Muxer::default()),
+        )),
+    }
 }
 
 /// Why nothing is recorded on this system.
@@ -131,6 +173,17 @@ pub const NOT_ON_THIS_SYSTEM: &str = "Recording is not available on this system 
 #[cfg(not(windows))]
 #[derive(Debug)]
 struct Unavailable;
+
+#[cfg(not(windows))]
+impl ProgramLauncher for Unavailable {
+    fn setup(&self) -> Result<String, String> {
+        Err(NOT_ON_THIS_SYSTEM.to_owned())
+    }
+
+    fn launch(&self, _rate: ProgramRate) -> Result<ProgramPipeline, String> {
+        Err(NOT_ON_THIS_SYSTEM.to_owned())
+    }
+}
 
 #[cfg(not(windows))]
 impl RecordingLauncher for Unavailable {
@@ -165,6 +218,29 @@ pub fn stop_on_exit(recorder: &dyn Recorder, wait: Duration) -> bool {
             }
             Err(error) => {
                 tracing::warn!(%error, "the recording could not be stopped as the window closed");
+                return false;
+            }
+        }
+    }
+}
+
+/// End the stream still running after the window closed, so every
+/// destination is unpublished rather than dropped. A start or stop in
+/// flight is waited for, up to `wait`. Returns whether a stream was ended.
+pub fn stop_live_on_exit(live: &dyn GoLive, wait: Duration) -> bool {
+    let deadline = Instant::now() + wait;
+    loop {
+        match live.stop() {
+            Ok(()) => {
+                tracing::info!("the stream was ended as the window closed");
+                return true;
+            }
+            Err(LiveError::NotLive | LiveError::Unavailable(_)) => return false,
+            Err(LiveError::Busy) if Instant::now() < deadline => {
+                std::thread::sleep(BUSY_RETRY);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the stream could not be ended as the window closed");
                 return false;
             }
         }
@@ -250,6 +326,65 @@ mod tests {
             assert!(!stop_on_exit(&recorder, Duration::from_secs(10)));
             assert_eq!(recorder.stops.load(Ordering::SeqCst), 1);
         }
+    }
+
+    /// A Go Live control whose stops answer in turn, then report busy.
+    struct ScriptedLive {
+        answers: Mutex<Vec<Result<(), LiveError>>>,
+        stops: AtomicUsize,
+    }
+
+    impl GoLive for ScriptedLive {
+        fn status(&self) -> openrecord_application::ports::live::LiveStatus {
+            openrecord_application::ports::live::LiveStatus::Starting
+        }
+
+        fn start(&self) -> Result<usize, LiveError> {
+            Err(LiveError::Busy)
+        }
+
+        fn stop(&self) -> Result<(), LiveError> {
+            self.stops.fetch_add(1, Ordering::SeqCst);
+            self.answers
+                .lock()
+                .unwrap()
+                .pop()
+                .unwrap_or(Err(LiveError::Busy))
+        }
+
+        fn retry(
+            &self,
+            _destination: openrecord_domain::ids::DestinationId,
+        ) -> Result<(), LiveError> {
+            Err(LiveError::NotLive)
+        }
+    }
+
+    fn scripted_live(mut answers: Vec<Result<(), LiveError>>) -> ScriptedLive {
+        answers.reverse();
+        ScriptedLive {
+            answers: Mutex::new(answers),
+            stops: AtomicUsize::new(0),
+        }
+    }
+
+    #[test]
+    fn closing_the_window_waits_for_a_start_then_ends_the_stream() {
+        let live = scripted_live(vec![Err(LiveError::Busy), Ok(())]);
+        assert!(stop_live_on_exit(&live, Duration::from_secs(10)));
+        assert_eq!(live.stops.load(Ordering::SeqCst), 2);
+        for answer in [
+            LiveError::NotLive,
+            LiveError::Unavailable("Not here.".into()),
+            LiveError::Failed("The stream could not start.".into()),
+        ] {
+            let live = scripted_live(vec![Err(answer)]);
+            assert!(!stop_live_on_exit(&live, Duration::from_secs(10)));
+            assert_eq!(live.stops.load(Ordering::SeqCst), 1);
+        }
+        let live = scripted_live(Vec::new());
+        assert!(!stop_live_on_exit(&live, Duration::from_millis(120)));
+        assert!(live.stops.load(Ordering::SeqCst) >= 2);
     }
 
     #[test]

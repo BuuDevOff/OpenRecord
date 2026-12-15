@@ -1,0 +1,524 @@
+//! The program outputs over fake ports: one capture and one encoder for
+//! a recording and a stream in either order, a recording that joins a
+//! stream at a keyframe, and a stalled destination that never costs the
+//! recording a frame (TASK.md 9.7a).
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use openrecord_domain::ids::DestinationId;
+use openrecord_domain::platform::PlatformId;
+use openrecord_domain::recording::RecordingState;
+use openrecord_domain::stream::Protocol;
+
+use super::fakes::{streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport, GOP};
+use super::*;
+use crate::ports::destinations::Secret;
+use crate::ports::encoding::VideoCodec;
+use crate::ports::streaming::{LinkStatus, StreamFailure, StreamStatusPort};
+use crate::services::destinations::{PublishTarget, ResolvedTarget};
+use crate::services::streaming::StreamingService;
+
+const HEALTHY: u64 = 1;
+const STALLED: u64 = 2;
+const REFUSING: u64 = 3;
+
+fn target(destination: u64) -> ResolvedTarget {
+    let id = DestinationId::from_raw(destination);
+    (
+        id,
+        Ok(PublishTarget {
+            destination: id,
+            platform: PlatformId::custom(),
+            protocol: Protocol::Rtmp,
+            server_url: "rtmp://127.0.0.1/live".into(),
+            stream_key: Some(Secret::new("test-key")),
+        }),
+    )
+}
+
+struct Rig {
+    launcher: Arc<FakeLauncher>,
+    muxing: Arc<KeepingMuxing>,
+    outputs: ProgramOutputs,
+    transport: Arc<LaneTransport>,
+    service: Arc<StreamingService>,
+}
+
+impl Rig {
+    fn new(transport: LaneTransport) -> Self {
+        let launcher = Arc::new(FakeLauncher::new(VideoCodec::H264));
+        let muxing = Arc::new(KeepingMuxing::default());
+        let outputs = ProgramOutputs::new(
+            Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
+            Arc::clone(&muxing) as Arc<dyn MuxingPort>,
+        );
+        let transport = Arc::new(transport);
+        let service = Arc::new(streaming(Arc::clone(&transport)));
+        Self {
+            launcher,
+            muxing,
+            outputs,
+            transport,
+            service,
+        }
+    }
+
+    fn record(&self) -> RecordingClock {
+        self.outputs
+            .start_recording(RecordingTarget {
+                container: Container::FMp4,
+                sync_policy: SyncPolicy::Never,
+                output: RecordingOutput {
+                    sink: Box::new(Vec::<u8>::new()),
+                    journal: None,
+                },
+            })
+            .expect("the recording starts")
+    }
+
+    fn go_live(&self, destinations: &[u64], max_kbps: Option<u32>) -> ProgramVideo {
+        let resolved = destinations.iter().map(|&id| target(id)).collect();
+        let service = &self.service;
+        self.outputs
+            .start_stream(max_kbps, |layout| service.start(resolved, layout))
+            .expect("the stream starts")
+    }
+
+    fn feed(&self, frames: i64) {
+        assert_eq!(self.launcher.capture.feed(frames), frames);
+    }
+
+    fn status(&self, destination: u64) -> LinkStatus {
+        self.service
+            .statuses()
+            .into_iter()
+            .find(|status| status.destination.get() == destination)
+            .map(|status| status.status)
+            .expect("the destination has a status")
+    }
+
+    fn wait_live(&self, destinations: &[u64]) {
+        wait_until("the destinations to go live", || {
+            destinations
+                .iter()
+                .all(|&id| matches!(self.status(id), LinkStatus::Live { .. }))
+        });
+    }
+}
+
+/// `count` packets with decode times `first..`, a keyframe first.
+fn contiguous(file: &[(i64, bool)], first: i64, count: usize) {
+    assert_eq!(file.len(), count, "packets in the file");
+    assert!(file[0].1, "the file starts with a keyframe");
+    for (offset, (dts, _)) in file.iter().enumerate() {
+        assert_eq!(*dts, first + i64::try_from(offset).unwrap(), "{file:?}");
+    }
+}
+
+#[test]
+fn a_recording_then_a_stream_share_one_capture_and_one_encoder() {
+    let rig = Rig::new(LaneTransport::default());
+    let recording = rig.record();
+    rig.feed(30);
+    wait_until("30 recorded packets", || rig.muxing.len(0) == 30);
+
+    let video = rig.go_live(&[HEALTHY], Some(4_500));
+    // The encoder was opened for the recording: constant quality, so the
+    // stream carries no bitrate.
+    assert_eq!(video.bitrate_kbps, None);
+    assert_eq!(video.codec, VideoCodec::H264);
+    rig.wait_live(&[HEALTHY]);
+    rig.feed(60);
+    wait_until("90 recorded packets", || rig.muxing.len(0) == 90);
+    wait_until("60 streamed packets", || {
+        rig.transport.received(HEALTHY).len() == 60
+    });
+    let stream = rig.outputs.stop_stream().expect("the stream stops");
+    assert_eq!(stream.destinations[0].status, LinkStatus::Stopped);
+    assert!(rig.outputs.is_recording(), "the recording goes on");
+
+    rig.feed(30);
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert!(recording.recorded() > Duration::ZERO);
+
+    assert_eq!(rig.launcher.launches(), [ProgramRate::Recording]);
+    assert_eq!(rig.launcher.capture.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.launcher.encoding.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(report.state, RecordingState::Stopped);
+    assert_eq!(report.joined_after, 0);
+    assert_eq!(report.sent, 120);
+    contiguous(&rig.muxing.file(0), 0, 120);
+    let pipeline = report
+        .pipeline
+        .expect("the pipeline stopped with the recording");
+    assert!(pipeline.healthy(), "{pipeline:?}");
+    assert_eq!(pipeline.encode.packets_forwarded, 120);
+    assert_eq!(pipeline.fanout.packets, 120);
+    assert_eq!(pipeline.fanout.streamed, 60);
+
+    // The stream joined at frame 30 with a keyframe it asked for: the
+    // scheduled one (30 is a multiple of the GOP) or the requested one.
+    let streamed = rig.transport.received(HEALTHY);
+    assert_eq!(streamed.first(), Some(&(30, true)));
+    assert_eq!(streamed.last().map(|packet| packet.0), Some(89));
+}
+
+#[test]
+fn a_recording_that_joins_a_stream_starts_at_a_keyframe_from_zero() {
+    let rig = Rig::new(LaneTransport::default());
+    let video = rig.go_live(&[HEALTHY], Some(4_500));
+    assert_eq!(video.bitrate_kbps, Some(4_500));
+    let layout = video.stream_layout();
+    assert!(layout.audio.is_empty(), "video only");
+    assert_eq!(&layout.video.decoder_config[..], super::fakes::AVCC);
+    rig.wait_live(&[HEALTHY]);
+    // Not a multiple of the GOP: the next scheduled keyframe is 8 frames
+    // away, so the recording's must be the one it asked for.
+    rig.feed(22);
+    wait_until("22 streamed packets", || {
+        rig.transport.received(HEALTHY).len() == 22
+    });
+
+    rig.record();
+    rig.feed(40);
+    wait_until("40 recorded packets", || rig.muxing.len(0) == 40);
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert!(report.pipeline.is_none(), "the stream keeps the pipeline");
+    assert_eq!(report.state, RecordingState::Stopped);
+    assert_eq!(report.joined_after, 0);
+    // Frame 22 became a keyframe on request, and the file starts at 0.
+    contiguous(&rig.muxing.file(0), 0, 40);
+    let streamed = rig.transport.received(HEALTHY);
+    assert_eq!(streamed[22], (22, true), "the requested keyframe");
+
+    rig.feed(10);
+    wait_until("72 streamed packets", || {
+        rig.transport.received(HEALTHY).len() == 72
+    });
+    rig.outputs.stop_stream().expect("the stream stops");
+    assert_eq!(
+        rig.launcher.launches(),
+        [ProgramRate::Stream {
+            max_kbps: Some(4_500)
+        }]
+    );
+    assert_eq!(rig.launcher.capture.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.launcher.encoding.opens.load(Ordering::SeqCst), 1);
+    assert!(!rig.outputs.is_streaming());
+}
+
+#[test]
+fn a_stalled_destination_never_costs_the_recording_a_frame() {
+    let rig = Rig::new(LaneTransport {
+        stalled: HashSet::from([STALLED]),
+        refusing: HashSet::from([REFUSING]),
+        ..LaneTransport::default()
+    });
+    rig.go_live(&[HEALTHY, STALLED, REFUSING], None);
+    rig.record();
+    rig.wait_live(&[HEALTHY, STALLED]);
+
+    // Ten seconds of video, as fast as the recording takes it. The
+    // stalled destination's first send never returns meanwhile.
+    let started = Instant::now();
+    rig.feed(300);
+    wait_until("300 recorded packets", || rig.muxing.len(0) == 300);
+    let fed_in = started.elapsed();
+    wait_until("300 healthy packets", || {
+        rig.transport.received(HEALTHY).len() == 300
+    });
+    let stalled = rig
+        .service
+        .statuses()
+        .into_iter()
+        .find(|status| status.destination.get() == STALLED)
+        .expect("a status");
+    println!(
+        "300 frames recorded in {fed_in:?} while one destination stalled: {:?}",
+        stalled.counters
+    );
+    assert!(stalled.counters.dropped_gop > 0, "{:?}", stalled.counters);
+    assert!(stalled.counters.congestion_events > 0);
+    // The fake encoder, like NVENC without B-frames, marks no frame
+    // disposable: congestion drops whole groups of pictures.
+    assert_eq!(stalled.counters.dropped_disposable, 0);
+    assert_eq!(rig.transport.received(STALLED).len(), 0);
+    wait_until("the refusing destination to fail", || {
+        matches!(
+            rig.status(REFUSING),
+            LinkStatus::Failed {
+                reason: StreamFailure::ConnectionRefused
+            }
+        )
+    });
+
+    // Released, it sends what its lane kept, then resumes at a keyframe.
+    rig.transport.release();
+    rig.feed(60);
+    wait_until("360 recorded packets", || rig.muxing.len(0) == 360);
+    wait_until("the stalled destination to resume", || {
+        rig.transport
+            .received(STALLED)
+            .iter()
+            .any(|&(dts, keyframe)| keyframe && dts >= 300)
+    });
+    let recording = rig.outputs.stop_recording().expect("the recording stops");
+    let stopping = Instant::now();
+    let report = rig.outputs.stop_stream().expect("the stream stops");
+    let stop_took = stopping.elapsed();
+    println!("the stream stopped in {stop_took:?}");
+
+    // The recording: every frame, from 0, none skipped.
+    assert_eq!(recording.state, RecordingState::Stopped);
+    assert_eq!(recording.sent, 360);
+    contiguous(&rig.muxing.file(0), 0, 360);
+    // The healthy destination: every frame too.
+    let healthy = rig.transport.received(HEALTHY);
+    assert_eq!(healthy.len(), 360);
+    assert!(healthy
+        .iter()
+        .enumerate()
+        .all(|(index, &(dts, _))| dts == i64::try_from(index).unwrap()));
+    let status = |id: u64| {
+        report
+            .destinations
+            .iter()
+            .find(|status| status.destination.get() == id)
+            .copied()
+            .expect("a status")
+    };
+    assert_eq!(status(HEALTHY).status, LinkStatus::Stopped);
+    assert_eq!(status(HEALTHY).counters.dropped_frames(), 0);
+    assert_eq!(status(HEALTHY).counters.video_frames_sent, 360);
+    // The stalled one recovered and ended cleanly.
+    assert_eq!(status(STALLED).status, LinkStatus::Stopped);
+    let resumed = rig.transport.received(STALLED);
+    let first_after = resumed
+        .iter()
+        .position(|&(dts, _)| dts >= 300)
+        .expect("frames after the release");
+    assert!(resumed[first_after].1, "it resumed on a keyframe");
+    assert_eq!(rig.transport.connects(STALLED), 1, "no reconnect");
+    assert_eq!(
+        status(REFUSING).status,
+        LinkStatus::Failed {
+            reason: StreamFailure::ConnectionRefused
+        }
+    );
+    assert!(stop_took < Duration::from_secs(2), "{stop_took:?}");
+    assert_eq!(rig.launcher.capture.opens.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.launcher.encoding.opens.load(Ordering::SeqCst), 1);
+    let _ = GOP;
+}
+
+#[test]
+fn ending_a_stream_still_stalled_takes_at_most_the_drain_time() {
+    let rig = Rig::new(LaneTransport {
+        stalled: HashSet::from([STALLED]),
+        ..LaneTransport::default()
+    });
+    rig.go_live(&[HEALTHY, STALLED], None);
+    rig.record();
+    rig.wait_live(&[HEALTHY, STALLED]);
+    rig.feed(90);
+    wait_until("90 recorded packets", || rig.muxing.len(0) == 90);
+    wait_until("90 healthy packets", || {
+        rig.transport.received(HEALTHY).len() == 90
+    });
+
+    let stopping = Instant::now();
+    let report = rig.outputs.stop_stream().expect("the stream stops");
+    let stop_took = stopping.elapsed();
+    println!("stopped with one destination stalled in {stop_took:?}");
+    // Two seconds to drain (StreamingConfig::DEFAULT), then the stalled
+    // send is interrupted.
+    assert!(stop_took >= Duration::from_secs(2), "{stop_took:?}");
+    assert!(stop_took < Duration::from_millis(2_500), "{stop_took:?}");
+    assert_eq!(report.destinations[0].status, LinkStatus::Stopped);
+    assert_eq!(report.destinations[0].counters.video_frames_sent, 90);
+
+    // The recording did not notice.
+    rig.feed(30);
+    let recording = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(recording.state, RecordingState::Stopped);
+    contiguous(&rig.muxing.file(0), 0, 120);
+}
+
+#[test]
+fn a_second_recording_or_stream_is_refused_and_a_failed_start_stops_the_pipeline() {
+    let rig = Rig::new(LaneTransport::default());
+    rig.record();
+    assert!(matches!(
+        rig.outputs.start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        }),
+        Err(OutputError::AlreadyRecording)
+    ));
+    rig.outputs.stop_recording().expect("the recording stops");
+    assert!(matches!(
+        rig.outputs.stop_recording(),
+        Err(OutputError::NotRecording)
+    ));
+    assert!(matches!(
+        rig.outputs.stop_stream(),
+        Err(OutputError::NotStreaming)
+    ));
+
+    // A stream that cannot start leaves no pipeline behind.
+    let failed = rig.outputs.start_stream(None, |_| {
+        Err(StreamingError::DuplicateDestination(
+            DestinationId::from_raw(1),
+        ))
+    });
+    assert!(
+        matches!(failed, Err(OutputError::Streaming(_))),
+        "{failed:?}"
+    );
+    assert_eq!(rig.launcher.launches().len(), 2);
+    // The capture of the failed start was closed: feeding sends nothing.
+    assert_eq!(rig.launcher.capture.feed(1), 0);
+
+    // A container that does not take the codec is refused before the
+    // file is opened, and the pipeline started for it stops again.
+    let refused = rig.outputs.start_recording(RecordingTarget {
+        container: Container::WebM,
+        sync_policy: SyncPolicy::Never,
+        output: RecordingOutput {
+            sink: Box::new(Vec::<u8>::new()),
+            journal: None,
+        },
+    });
+    assert!(
+        matches!(
+            refused,
+            Err(OutputError::Recording(RecordingError::InvalidPlan(_)))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(rig.muxing.opened(), 1);
+    assert_eq!(rig.launcher.capture.feed(1), 0);
+}
+
+#[test]
+fn nothing_starts_when_the_launcher_has_nothing_to_capture() {
+    let launcher = Arc::new(FakeLauncher::unavailable("No display."));
+    let outputs = ProgramOutputs::new(
+        Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
+        Arc::new(KeepingMuxing::default()),
+    );
+    let refused = outputs.start_stream(None, |_| unreachable!("no layout without a pipeline"));
+    assert!(
+        matches!(&refused, Err(OutputError::Unavailable(reason)) if reason == "No display."),
+        "{refused:?}"
+    );
+    assert_eq!(launcher.launches(), Vec::<ProgramRate>::new());
+}
+
+#[test]
+fn a_recording_joining_late_skips_to_the_next_keyframe_and_rebases() {
+    let origin = Timestamp::new(300, 30);
+    let packet = EncodedPacket {
+        video_codec: Some(VideoCodec::H264),
+        framing: crate::ports::encoding::PacketFraming::LengthPrefixed4,
+        data: Bytes::from_static(b"x"),
+        pts: Timestamp::new(302, 30),
+        dts: Timestamp::new(301, 30),
+        is_keyframe: false,
+    };
+    let rebased = rebased(&packet, origin);
+    assert_eq!(rebased.pts, Timestamp::new(2, 30));
+    assert_eq!(rebased.dts, Timestamp::new(1, 30));
+    // Another time base: the origin is rescaled to the packet's.
+    let rebased = super::rebased(&packet, Timestamp::new(10_000_000_000, 1_000_000_000));
+    assert_eq!(rebased.dts, Timestamp::new(1, 30));
+
+    let (sender, packets) = bounded(4);
+    let mut branch = RecordBranch {
+        sender,
+        origin: None,
+        counters: Arc::default(),
+    };
+    assert!(branch.take(&packet).is_none(), "not a keyframe");
+    let key = EncodedPacket {
+        is_keyframe: true,
+        pts: Timestamp::new(303, 30),
+        dts: Timestamp::new(303, 30),
+        ..packet.clone()
+    };
+    let first = branch.take(&key).expect("a keyframe starts the branch");
+    assert_eq!(first.dts, Timestamp::new(0, 30));
+    let next = EncodedPacket {
+        pts: Timestamp::new(304, 30),
+        dts: Timestamp::new(304, 30),
+        ..packet
+    };
+    assert_eq!(
+        branch.take(&next).expect("then every packet").dts,
+        Timestamp::new(1, 30)
+    );
+    assert_eq!(branch.counters.skipped.load(Ordering::Relaxed), 1);
+    drop(packets);
+}
+
+/// Wait until the pipeline has ended on its own.
+fn wait_pipeline_ended(rig: &Rig) {
+    wait_until("the pipeline to end on its own", || {
+        lock(&rig.outputs.outputs)
+            .pipeline
+            .as_ref()
+            .is_some_and(|pipeline| !pipeline.is_running())
+    });
+}
+
+#[test]
+fn a_recording_cut_short_by_the_encoder_fails_while_a_stream_runs() {
+    let rig = Rig::new(LaneTransport::default());
+    *rig.launcher.encoding.fail_after.lock().unwrap() = Some(40);
+    rig.go_live(&[HEALTHY], None);
+    rig.record();
+    rig.wait_live(&[HEALTHY]);
+    rig.feed(30);
+    wait_until("30 recorded packets", || rig.muxing.len(0) == 30);
+    // The encoder fails at frame 40: the pipeline ends under both outputs,
+    // and the capture's queue closes once the canvas has stopped.
+    let _ = rig.launcher.capture.feed(30);
+    wait_pipeline_ended(&rig);
+
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Failed, "{report:?}");
+    assert_eq!(report.sent, 40);
+    let pipeline = report.pipeline.expect("the ended pipeline's report");
+    assert!(matches!(
+        pipeline.encode.exit,
+        EncodeLoopExit::Failed(EncoderError::DeviceLost)
+    ));
+    assert!(rig.outputs.is_streaming(), "the stream is still attached");
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
+fn a_recording_whose_pipeline_ended_and_was_replaced_still_fails() {
+    let rig = Rig::new(LaneTransport::default());
+    *rig.launcher.encoding.fail_after.lock().unwrap() = Some(20);
+    rig.record();
+    let _ = rig.launcher.capture.feed(30);
+    wait_pipeline_ended(&rig);
+
+    // Going live replaces the ended pipeline with a new one.
+    *rig.launcher.encoding.fail_after.lock().unwrap() = None;
+    rig.go_live(&[HEALTHY], None);
+    assert_eq!(rig.launcher.launches().len(), 2);
+
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Failed, "{report:?}");
+    assert_eq!(report.sent, 20);
+    assert!(report.pipeline.is_some(), "the ended pipeline's report");
+    rig.outputs.stop_stream().expect("the stream stops");
+}

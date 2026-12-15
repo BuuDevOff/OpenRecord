@@ -719,6 +719,10 @@ pub struct DestinationStatus {
     pub status: LinkStatus,
     /// Its counters.
     pub counters: OutputCounters,
+    /// How long its current connection has been publishing, read when
+    /// the status was taken; `None` unless [`LinkStatus::Live`]. A
+    /// reconnection starts it again.
+    pub live_for: Option<Duration>,
 }
 
 /// Read side of the stream output, for the UI. Never blocks on a worker.
