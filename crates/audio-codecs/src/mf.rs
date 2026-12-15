@@ -92,7 +92,9 @@ impl Drop for MfRuntime {
     }
 }
 
-/// This thread's membership of the MTA, released when the thread ends.
+/// This thread's membership of the MTA, released on drop: when the
+/// thread ends for the one `ensure_mta` keeps, at the end of `in_mta` for
+/// its own.
 struct ComScope;
 
 impl Drop for ComScope {
@@ -128,8 +130,19 @@ fn ensure_mta() -> Result<(), HRESULT> {
 
 /// Run `body` in the MTA: here when this thread can join it, on a
 /// short-lived helper thread otherwise (a UI thread, for instance).
+///
+/// The thread leaves the MTA again when `body` returns, unless it had
+/// joined before: a thread that is not in an apartment yet, such as the
+/// main thread before the window toolkit starts, must stay free to become
+/// single-threaded. Kept there, it would fail `OleInitialize` with
+/// `RPC_E_CHANGED_MODE`, and the application would not start. The objects
+/// `body` creates stay valid: the `MfRuntime` they hold keeps the MTA up.
 fn in_mta<T: Send>(body: impl FnOnce() -> T + Send) -> T {
-    if ensure_mta().is_ok() {
+    // SAFETY: no reserved pointer; a success (S_OK or S_FALSE) is
+    // balanced by the `ComScope` dropped below, on this thread.
+    let joined = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+    if joined.is_ok() {
+        let _scope = ComScope;
         return body();
     }
     std::thread::scope(|scope| {
@@ -880,7 +893,26 @@ fn measure_delay(config: AudioEncoderConfig) -> Result<u32, EncoderError> {
 
 #[cfg(test)]
 mod tests {
+    use windows::Win32::System::Com::COINIT_APARTMENTTHREADED;
+
     use super::*;
+
+    #[test]
+    fn probing_the_encoder_leaves_the_thread_free_for_a_window() {
+        // On a thread in no apartment yet, as the main thread is before the
+        // window toolkit starts: after the probe, the thread can still
+        // become single-threaded, as `OleInitialize` makes it.
+        std::thread::spawn(|| {
+            let _ = encoder_available();
+            // SAFETY: no reserved pointer; balanced below on success.
+            let single = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            assert!(single.is_ok(), "the thread stayed in the MTA: {single:?}");
+            // SAFETY: balances the successful call above.
+            unsafe { CoUninitialize() };
+        })
+        .join()
+        .expect("the probe thread");
+    }
 
     #[test]
     fn media_foundation_times_are_hundreds_of_nanoseconds() {
