@@ -48,10 +48,13 @@ the app:
 cargo run -p xtask -- camera-source
 ```
 
-This builds `openrecord-virtual-camera-source` in its own target folder,
-`target\camera-source`, which keeps the flag away from the rest of the
-build cache, and copies `openrecord_virtual_camera_source.dll` into
-`target\debug` and `target\release`, whichever exist. For an executable
+This builds `openrecord-virtual-camera-source` in its own folder,
+`camera-source` inside cargo's build folder, which keeps the flag away
+from the rest of the build cache, and copies
+`openrecord_virtual_camera_source.dll` into that build folder's `debug`
+and `release`, whichever exist. The build folder is the one cargo uses:
+`target` by default, or the one `CARGO_TARGET_DIR` or a
+`.cargo/config.toml` names. For an executable
 somewhere else:
 
 ```powershell

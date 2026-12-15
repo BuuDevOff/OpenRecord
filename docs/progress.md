@@ -44,6 +44,24 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-15 — The camera component found by builds outside `target`
+
+- Task / milestone: none ticked; a fix to the developer command of
+  ADR-0033 (proposed).
+- The owner's release build reported "This build of Open Record has no
+  camera component": the DLL had not been built for it, and
+  `cargo run -p xtask -- camera-source` refused, since it looked for
+  `<repository>/target` while this worktree builds into a folder a
+  `.cargo/config.toml` names. The command now asks `cargo metadata` for
+  the build folder, builds the component in its `camera-source`
+  folder and copies it into its `debug` and `release`.
+- Evidence: `xtask` tests (41 passed): the build folder is read from
+  `cargo metadata`'s output, refused when absent or unreadable, and is
+  the folder the test itself was built in; run on this machine, the
+  command copied the DLL next to the release `openrecord.exe`.
+- Not verified: the installation itself (the owner clicks Install;
+  Windows asks for permission), and the camera in another app.
+
 ### 2026-12-15 — Effect presets in the effects editor
 
 - Task / milestone: 6.7e ticked (the presets in the editor); 6.7f

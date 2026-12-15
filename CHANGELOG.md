@@ -468,6 +468,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- `cargo run -p xtask -- camera-source` put the camera component in
+  `target` even when cargo builds elsewhere (`CARGO_TARGET_DIR` or a
+  `.cargo/config.toml`), so the app it was built for said it had no
+  camera component. It now uses cargo's own build folder.
 - Ctrl+Z and Ctrl+Y typed in a text field of the mixer undid the last
   routing edit; they now stay in the field.
 - The app no longer aborts at startup with "unable to initialize Windows

@@ -26,7 +26,8 @@ commands:
   treemap             write docs/progress/treemap.svg from TASK.md
   treemap --check     fail if docs/progress/treemap.svg is out of date
   camera-source       build the Windows camera component (static C runtime) and
-                      copy it into target/debug and target/release, next to the app
+                      copy it into the debug and release build folders, next to
+                      the app
   camera-source --next-to <executable or folder>
                       the same, copied next to that executable instead";
 

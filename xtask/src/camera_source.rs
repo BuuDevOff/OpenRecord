@@ -3,9 +3,11 @@
 //! redistributable, and put it next to the app, where the app's own
 //! installation looks for it (ADR-0033).
 //!
-//! The build uses a target directory of its own, `target/camera-source`,
-//! which keeps the `+crt-static` flag away from the rest of the
-//! workspace's build cache.
+//! The build uses a target directory of its own, `camera-source` in the
+//! workspace's build folder, which keeps the `+crt-static` flag away from
+//! the rest of the build cache. The build folder is the one cargo uses
+//! (`cargo metadata`), so `CARGO_TARGET_DIR` and a `build.target-dir` in a
+//! `.cargo/config.toml` are followed.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -14,27 +16,34 @@ use std::process::{Command, ExitCode};
 const PACKAGE: &str = "openrecord-virtual-camera-source";
 /// Must match `ids::COMPONENT_FILE_NAME` in `crates/virtual-camera`.
 pub const DLL: &str = "openrecord_virtual_camera_source.dll";
-const TARGET_DIR: [&str; 2] = ["target", "camera-source"];
+/// The component's own build folder, inside the workspace's.
+const OWN_DIR: &str = "camera-source";
 const FLAGS: &str = "-C target-feature=+crt-static";
 
 /// Build the component and copy it next to `next_to` (an executable or a
-/// folder), or by default into `target/debug` and `target/release`.
+/// folder), or by default into the `debug` and `release` folders of the
+/// workspace's build folder.
 pub fn run(root: &Path, next_to: Option<&Path>) -> ExitCode {
     if !cfg!(windows) {
         eprintln!("error: the camera component is a Windows DLL; build it on Windows");
         return ExitCode::FAILURE;
     }
-    let destinations = match destinations(root, next_to) {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let workspace_build = match build_folder(root, &cargo) {
+        Ok(folder) => folder,
+        Err(error) => {
+            eprintln!("error: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let destinations = match destinations(&workspace_build, next_to) {
         Ok(destinations) => destinations,
         Err(error) => {
             eprintln!("error: {error}");
             return ExitCode::FAILURE;
         }
     };
-    let target_dir = TARGET_DIR
-        .iter()
-        .fold(root.to_path_buf(), |path, part| path.join(part));
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let target_dir = workspace_build.join(OWN_DIR);
     let status = Command::new(cargo)
         .current_dir(root)
         .args(["build", "-p", PACKAGE, "--release", "--target-dir"])
@@ -69,9 +78,32 @@ pub fn run(root: &Path, next_to: Option<&Path>) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// The workspace's build folder, as cargo resolves it.
+fn build_folder(root: &Path, cargo: &std::ffi::OsStr) -> Result<PathBuf, String> {
+    let output = Command::new(cargo)
+        .current_dir(root)
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .output()
+        .map_err(|error| format!("cannot run cargo metadata: {error}"))?;
+    if !output.status.success() {
+        return Err(format!("cargo metadata failed ({})", output.status));
+    }
+    target_directory(&output.stdout)
+}
+
+/// The `target_directory` of `cargo metadata`'s output.
+fn target_directory(metadata: &[u8]) -> Result<PathBuf, String> {
+    let metadata: serde_json::Value = serde_json::from_slice(metadata)
+        .map_err(|error| format!("cargo metadata gave unreadable output: {error}"))?;
+    metadata["target_directory"]
+        .as_str()
+        .map(PathBuf::from)
+        .ok_or_else(|| "cargo metadata gave no target_directory".to_owned())
+}
+
 /// The folders the DLL goes to: the folder `next_to` names or holds, or
-/// whichever of `target/debug` and `target/release` exist.
-fn destinations(root: &Path, next_to: Option<&Path>) -> Result<Vec<PathBuf>, String> {
+/// whichever of `debug` and `release` exist in `build`.
+fn destinations(build: &Path, next_to: Option<&Path>) -> Result<Vec<PathBuf>, String> {
     if let Some(path) = next_to {
         let dir = if path.is_dir() {
             path.to_path_buf()
@@ -86,15 +118,15 @@ fn destinations(root: &Path, next_to: Option<&Path>) -> Result<Vec<PathBuf>, Str
     }
     let dirs: Vec<PathBuf> = ["debug", "release"]
         .iter()
-        .map(|profile| root.join("target").join(profile))
+        .map(|profile| build.join(profile))
         .filter(|dir| dir.is_dir())
         .collect();
     if dirs.is_empty() {
-        return Err(
-            "neither target/debug nor target/release exists: build Open Record first, \
-             or pass --next-to <executable or folder>"
-                .to_owned(),
-        );
+        return Err(format!(
+            "neither debug nor release exists in {}: build Open Record first, \
+             or pass --next-to <executable or folder>",
+            build.display()
+        ));
     }
     Ok(dirs)
 }
@@ -140,16 +172,38 @@ mod tests {
     }
 
     #[test]
+    fn the_build_folder_is_the_one_cargo_reports() {
+        let metadata = br#"{"packages":[],"target_directory":"D:\\builds\\or"}"#;
+        assert_eq!(
+            target_directory(metadata).unwrap(),
+            PathBuf::from("D:\\builds\\or")
+        );
+        assert!(target_directory(b"{}").is_err());
+        assert!(target_directory(b"not json").is_err());
+        // The workspace's own: the folder this test was built in holds it.
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let build = build_folder(root, &cargo).unwrap();
+        let test_exe = std::env::current_exe().unwrap();
+        assert!(
+            test_exe.starts_with(&build),
+            "{} in {}",
+            test_exe.display(),
+            build.display()
+        );
+    }
+
+    #[test]
     fn by_default_the_dll_goes_into_the_built_profiles() {
         let scratch = Scratch::new("profiles");
         assert!(destinations(&scratch.0, None).is_err());
-        let debug = scratch.0.join("target").join("debug");
+        let debug = scratch.0.join("debug");
         fs::create_dir_all(&debug).unwrap();
         assert_eq!(
             destinations(&scratch.0, None).unwrap(),
             std::slice::from_ref(&debug)
         );
-        let release = scratch.0.join("target").join("release");
+        let release = scratch.0.join("release");
         fs::create_dir_all(&release).unwrap();
         assert_eq!(destinations(&scratch.0, None).unwrap(), [debug, release]);
     }
