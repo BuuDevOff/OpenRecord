@@ -258,6 +258,12 @@ fn a_stalled_destination_never_costs_the_recording_a_frame() {
     rig.transport.release();
     rig.feed(60);
     wait_until("360 recorded packets", || rig.muxing.len(0) == 360);
+    // Every frame reaches the healthy destination before the stream
+    // stops: a stop drains for a bounded time, which a loaded machine can
+    // use up, and what is checked here is the lanes, not the drain.
+    wait_until("360 healthy packets", || {
+        rig.transport.received(HEALTHY).len() == 360
+    });
     wait_until("the stalled destination to resume", || {
         rig.transport
             .received(STALLED)
