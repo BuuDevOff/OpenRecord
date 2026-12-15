@@ -167,8 +167,9 @@ fn every_kind_of_damage_is_repaired_to_its_last_complete_fragment() {
     blank.extend([0_u8; 2048]);
     fs::write(dir.join("blank.mp4"), &blank).unwrap();
     fs::write(dir.join("blank.mp4.orjournal"), &recording.journal).unwrap();
+    // The last fragment: nothing whole follows it to be salvaged.
     let mut flipped = recording.media.clone();
-    let (start, _) = recording.moof(6);
+    let (start, _) = recording.moof(15);
     flipped[start + 95] ^= 0x01;
     fs::write(dir.join("flipped.mp4"), &flipped).unwrap();
 
@@ -177,7 +178,7 @@ fn every_kind_of_damage_is_repaired_to_its_last_complete_fragment() {
     let (_canceller, cancel) = token();
     let expected = [
         ("blank.mp4", len, &blank),
-        ("flipped.mp4", boundary(5), &flipped),
+        ("flipped.mp4", boundary(14), &flipped),
         ("mdat-header.mp4", boundary(11), &recording.media),
         ("moof-header.mp4", boundary(2), &recording.media),
         ("payload.mp4", boundary(4), &recording.media),
@@ -274,7 +275,7 @@ fn recordings_with_nothing_to_repair_are_refused_untouched() {
     clip("done.mp4", End::Finalized).write(&dir, "done.mp4");
     let recording = clip("newer.mp4", End::Finalized);
     fs::write(dir.join("newer.mp4"), &recording.media[..300]).unwrap();
-    fs::write(dir.join("newer.mp4.orjournal"), raw_header(2, "newer.mp4")).unwrap();
+    fs::write(dir.join("newer.mp4.orjournal"), raw_header(3, "newer.mp4")).unwrap();
     fs::write(dir.join("empty.mp4"), b"").unwrap();
     fs::write(dir.join("empty.mp4.orjournal"), raw_header(1, "empty.mp4")).unwrap();
     fs::write(dir.join("foreign.mp4"), b"not a recording").unwrap();
@@ -287,7 +288,7 @@ fn recordings_with_nothing_to_repair_are_refused_untouched() {
     let (_canceller, cancel) = token();
     for (name, status) in [
         ("done.mp4", SessionStatus::Clean),
-        ("newer.mp4", SessionStatus::NewerVersion { version: 2 }),
+        ("newer.mp4", SessionStatus::NewerVersion { version: 3 }),
         (
             "empty.mp4",
             SessionStatus::Unrecoverable(
@@ -751,7 +752,7 @@ fn a_recording_or_journal_changed_since_the_scan_is_not_validated() {
         let output = recovery
             .repair(&session, RepairExtent::AllComplete, &cancel)
             .unwrap();
-        fs::write(dir.join("clip.mp4.orjournal"), raw_header(2, "clip.mp4")).unwrap();
+        fs::write(dir.join("clip.mp4.orjournal"), raw_header(3, "clip.mp4")).unwrap();
         let before = snapshot(&dir);
         assert_eq!(
             recovery.validate(&session, &output.output, &cancel),
@@ -764,7 +765,7 @@ fn a_recording_or_journal_changed_since_the_scan_is_not_validated() {
         let found = scan_with(&recovery, &dir);
         assert_eq!(
             session_status(&found, "clip.mp4"),
-            SessionStatus::NewerVersion { version: 2 },
+            SessionStatus::NewerVersion { version: 3 },
             "{test}"
         );
     }
@@ -894,7 +895,7 @@ fn sessions_without_anything_to_keep_cannot_be_validated_or_discarded() {
     fs::write(dir.join("empty.mp4.orjournal"), raw_header(1, "empty.mp4")).unwrap();
     let newer = clip("newer.mp4", End::Finalized);
     fs::write(dir.join("newer.mp4"), &newer.media).unwrap();
-    fs::write(dir.join("newer.mp4.orjournal"), raw_header(2, "newer.mp4")).unwrap();
+    fs::write(dir.join("newer.mp4.orjournal"), raw_header(3, "newer.mp4")).unwrap();
     let recovery = recovery();
     let found = scan_with(&recovery, &dir);
     let before = snapshot(&dir);
@@ -925,4 +926,31 @@ fn sessions_without_anything_to_keep_cannot_be_validated_or_discarded() {
         );
     }
     assert_same(&before, &snapshot(&dir));
+}
+
+#[test]
+fn a_copy_made_before_a_restart_is_checked_and_lets_the_original_go() {
+    // The repair was made by an instance that is gone, as after a restart.
+    let dir = repair_cut("restart_copy", &recovery()).dir;
+    let later = recovery();
+    let found = scan_with(&later, &dir);
+    let session = session(&found, "clip.mp4").clone();
+    assert_eq!(session.outputs, vec![dir.join("clip.recovered.mp4")]);
+    let (_canceller, cancel) = token();
+    let before = snapshot(&dir);
+    let validation = later
+        .validate(&session, &session.outputs[0], &cancel)
+        .unwrap();
+    assert_same(&before, &snapshot(&dir));
+    // The recording has not changed since: the copy holds all of its
+    // complete part, so the report needs no second copy.
+    assert!(validation.passed && validation.complete, "{validation}");
+    let discarded = later.discard(&session, &validation).unwrap();
+    assert_eq!(
+        discarded,
+        Discarded {
+            removed: vec![dir.join("clip.mp4.orjournal"), dir.join("clip.mp4")],
+            kept: vec![dir.join("clip.recovered.mp4")],
+        }
+    );
 }

@@ -6,7 +6,14 @@
 //! what can be done: repair it to a copy, then remove the original, only
 //! after a question that names the file and says plainly when the copy is
 //! partial. The report docks above the tab instead of floating, so it
-//! never covers the program preview.
+//! never covers the program preview. Check again scans the folder anew,
+//! while recording too: the files being recorded are left alone.
+//!
+//! Every control is a Tab stop with the focus ring: Review, Check again
+//! and Hide, each row's buttons (Keep as is after the repair of a whole
+//! recording), then Keep and Remove original. The
+//! question takes the focus to Keep; when it goes, the focus goes back to
+//! its row's button.
 //!
 //! Every port call runs on the background executor. The status is read
 //! every [`POLL`] until the startup scan is over, then after each step;
@@ -15,11 +22,15 @@
 
 mod model;
 mod report;
+#[cfg(test)]
+mod tests;
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use gpui::{div, prelude::*, Context, Render, Subscription, Task, Window};
+use gpui::{
+    div, prelude::*, App, Context, FocusHandle, KeyDownEvent, Render, Subscription, Task, Window,
+};
 use openrecord_application::ports::startup_recovery::{
     ConfirmedRemoval, RecordingKey, StartupRecovery,
 };
@@ -34,13 +45,44 @@ const POLL: Duration = Duration::from_millis(500);
 
 /// A step the user started.
 enum Step {
+    Scan,
     Repair(RecordingKey),
     Remove(ConfirmedRemoval),
+    Keep(RecordingKey),
+}
+
+/// The Tab stops of the notice and the report.
+struct Stops {
+    review: FocusHandle,
+    rescan: FocusHandle,
+    hide: FocusHandle,
+    /// One per row's button, by the row's place in the list.
+    rows: Vec<FocusHandle>,
+    /// One per row's second button, Keep as is, likewise.
+    alternatives: Vec<FocusHandle>,
+    keep: FocusHandle,
+    remove: FocusHandle,
+}
+
+impl Stops {
+    fn new(cx: &App) -> Self {
+        let stop = || cx.focus_handle().tab_stop(true);
+        Self {
+            review: stop(),
+            rescan: stop(),
+            hide: stop(),
+            rows: Vec::new(),
+            alternatives: Vec::new(),
+            keep: stop(),
+            remove: stop(),
+        }
+    }
 }
 
 /// The notice and the report it opens.
 pub struct RecoveryView {
     ui: RecoveryUi,
+    stops: Stops,
     /// Reads the status until the startup scan is over.
     _watch: Option<Task<()>>,
     /// Escape, before anything else sees it, while the report is open.
@@ -68,15 +110,19 @@ impl RecoveryView {
         // The focus stays where the tab puts it (Production keeps it for
         // its shortcuts), so Escape is caught before any view sees it.
         let this = cx.weak_entity();
-        let escape = cx.intercept_keystrokes(move |event, _window, cx| {
+        let escape = cx.intercept_keystrokes(move |event, window, cx| {
             let keystroke = &event.keystroke;
             if keystroke.key != "escape" || keystroke.modifiers.modified() {
                 return;
             }
             let handled = this
                 .update(cx, |view, cx| {
+                    let asked = view.ui.confirming.as_ref().map(|asked| asked.key);
                     let handled = view.ui.escape();
                     if handled {
+                        if let Some(key) = asked {
+                            view.focus_row(key, window, cx);
+                        }
                         cx.notify();
                     }
                     handled
@@ -110,6 +156,7 @@ impl RecoveryView {
         });
         Self {
             ui: RecoveryUi::default(),
+            stops: Stops::new(cx),
             _watch: watch,
             _escape: escape,
         }
@@ -134,23 +181,76 @@ impl RecoveryView {
         }
     }
 
-    fn ask_removal(&mut self, key: RecordingKey, cx: &mut Context<'_, Self>) {
+    fn keep_as_is(&mut self, key: RecordingKey, cx: &mut Context<'_, Self>) {
+        let Some(recovery) = port(cx) else {
+            return;
+        };
+        if self.ui.begin_keep(key) {
+            Self::run(recovery, Step::Keep(key), cx);
+        }
+    }
+
+    fn rescan(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(recovery) = port(cx) else {
+            return;
+        };
+        if self.ui.begin_rescan() {
+            Self::run(recovery, Step::Scan, cx);
+        }
+    }
+
+    /// The Tab stop of the button of the row of `key`, while it is listed.
+    fn row_stop(&self, key: RecordingKey) -> Option<FocusHandle> {
+        let place = self
+            .ui
+            .list()?
+            .recordings
+            .iter()
+            .position(|item| item.key == key)?;
+        self.stops.rows.get(place).cloned()
+    }
+
+    /// Move the focus to the button of the row of `key`.
+    fn focus_row(&self, key: RecordingKey, window: &mut Window, cx: &mut App) {
+        if let Some(stop) = self.row_stop(key) {
+            window.focus(&stop, cx);
+        }
+    }
+
+    /// Give every row of the list its Tab stops.
+    fn grow_row_stops(&mut self, cx: &App) {
+        let count = self.ui.list().map_or(0, |list| list.recordings.len());
+        for stops in [&mut self.stops.rows, &mut self.stops.alternatives] {
+            while stops.len() < count {
+                stops.push(cx.focus_handle().tab_stop(true));
+            }
+        }
+    }
+
+    fn ask_removal(&mut self, key: RecordingKey, window: &mut Window, cx: &mut Context<'_, Self>) {
         if self.ui.ask_removal(key) {
+            // Keep is the safe answer, so the keyboard lands there.
+            window.focus(&self.stops.keep, cx);
             cx.notify();
         }
     }
 
-    fn keep(&mut self, cx: &mut Context<'_, Self>) {
+    fn keep(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
+        let asked = self.ui.confirming.as_ref().map(|asked| asked.key);
         if self.ui.keep() {
+            if let Some(key) = asked {
+                self.focus_row(key, window, cx);
+            }
             cx.notify();
         }
     }
 
-    fn confirm_removal(&mut self, cx: &mut Context<'_, Self>) {
+    fn confirm_removal(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
         let Some(recovery) = port(cx) else {
             return;
         };
         if let Some(removal) = self.ui.confirm_removal() {
+            self.focus_row(removal.key, window, cx);
             Self::run(recovery, Step::Remove(removal), cx);
         }
     }
@@ -164,8 +264,10 @@ impl RecoveryView {
                 .background_executor()
                 .spawn(async move {
                     let result = match &step {
+                        Step::Scan => recovery.scan(),
                         Step::Repair(key) => recovery.repair(*key),
                         Step::Remove(removal) => recovery.remove_original(removal),
+                        Step::Keep(key) => recovery.keep_as_is(*key),
                     };
                     (result, recovery.status())
                 })
@@ -181,19 +283,44 @@ impl RecoveryView {
 }
 
 impl Render for RecoveryView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let _probe = crate::probe::enter(crate::probe::View::RecoveryView);
         let root = div().flex_none().flex().flex_col();
         let Some(notice) = self.ui.notice() else {
             return root;
         };
+        self.grow_row_stops(cx);
         let palette = cx.global::<Appearance>().settings.palette();
+        let ring = report::Ring {
+            keyboard: window.last_input_was_keyboard(),
+            window,
+            palette: &palette,
+        };
         let root = root
             .gap(px(spacing::S))
             .pb(px(spacing::S))
-            .child(self.notice_strip(&notice, &palette, cx));
+            // Tab and Shift+Tab move through the window's tab stops from
+            // here too: the notice sits above the tab, outside the views
+            // that handle them.
+            .on_key_down(|event: &KeyDownEvent, window, cx| {
+                let modifiers = event.keystroke.modifiers;
+                if event.keystroke.key != "tab"
+                    || modifiers.control
+                    || modifiers.alt
+                    || modifiers.platform
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                if modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+            })
+            .child(self.notice_strip(&notice, &ring, cx));
         if self.ui.open && notice.review {
-            root.child(self.report(&palette, cx))
+            root.child(self.report(&ring, cx))
         } else {
             root
         }

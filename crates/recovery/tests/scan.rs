@@ -264,7 +264,7 @@ fn a_recording_cut_anywhere_keeps_every_complete_fragment() {
 }
 
 #[test]
-fn blank_space_and_a_flipped_sample_size_stop_the_walk() {
+fn blank_space_stops_the_walk_and_a_flipped_sample_size_leaves_out_its_fragment() {
     let dir = fresh_dir("blank_and_flipped");
     let recording = clip("blank.mp4", End::Finalized);
     let mut blank = recording.media.clone();
@@ -323,36 +323,51 @@ fn blank_space_and_a_flipped_sample_size_stop_the_walk() {
     );
     assert_eq!(lone.fingerprints.journal, None);
 
+    // Fragment 3 is left out and fragments 4 to 15 are kept (ADR-0073).
     let flipped = session(&found, "flipped.mp4");
-    let prefix = flipped_recording.checkpoints[2];
     assert_eq!(flipped.status, SessionStatus::Recoverable);
-    assert_content(flipped.recoverable.as_ref().unwrap(), &prefix);
-    let after = flipped_recording.media.len() as u64 - prefix.bytes_written;
+    let recovered = flipped.recoverable.as_ref().unwrap();
+    let fragment_three = flipped_recording.checkpoints[3].bytes_written
+        - flipped_recording.checkpoints[2].bytes_written;
     assert_eq!(
-        flipped.stop,
-        Some(StopReason::Damaged {
-            fragment: 3,
-            defect: Defect::DataLayout
-        })
+        (
+            recovered.bytes,
+            recovered.fragments,
+            recovered.samples,
+            recovered.duration,
+            recovered.left_out
+        ),
+        (
+            flipped_recording.media.len() as u64 - fragment_three,
+            14,
+            42,
+            last.duration,
+            Duration::from_millis(100)
+        )
     );
+    assert_eq!(flipped.stop, Some(StopReason::EndOfFile));
     // The final record says the whole file was synced: the disk lost or
     // changed data after the recording was finished.
     assert_eq!(
         flipped.problems,
         vec![
-            RecoveryProblem::Damaged {
+            RecoveryProblem::LeftOut {
                 fragment: 3,
-                defect: Defect::DataLayout,
-                bytes: after
+                fragments: 1,
+                found: StopReason::Damaged {
+                    fragment: 3,
+                    defect: Defect::DataLayout
+                },
+                bytes: fragment_three,
+                duration: Duration::from_millis(100),
+                resumes_on_keyframe: Some(false),
             },
             RecoveryProblem::JournalAheadOfFile
         ]
     );
     assert_eq!(flipped.confirmed, None);
-    assert_eq!(
-        flipped.lost.unwrap().at_least,
-        Some(between(last.duration, prefix.duration))
-    );
+    // Nothing is lost at the end.
+    assert_eq!(flipped.lost, None);
 }
 
 #[test]
@@ -377,7 +392,7 @@ fn broken_and_newer_journals_are_reported() {
     damaged[record_start + 10] ^= 0x01;
     write("damaged.mp4", &recording.media[..cut], damaged);
 
-    write("newer.mp4", &recording.media, raw_header(2, "newer.mp4"));
+    write("newer.mp4", &recording.media, raw_header(3, "newer.mp4"));
     write(
         "version0.mp4",
         &recording.media,
@@ -457,10 +472,10 @@ fn broken_and_newer_journals_are_reported() {
     // A newer journal is left alone, and its recording is not even
     // opened.
     let newer = session(&found, "newer.mp4");
-    assert_eq!(newer.status, SessionStatus::NewerVersion { version: 2 });
+    assert_eq!(newer.status, SessionStatus::NewerVersion { version: 3 });
     assert_eq!(
         newer.journal_finding,
-        JournalFinding::NewerVersion { version: 2 }
+        JournalFinding::NewerVersion { version: 3 }
     );
     assert_eq!(newer.fingerprints.media, None);
     assert!(newer.fingerprints.journal.is_some());
@@ -480,21 +495,21 @@ fn a_newer_journal_with_unknown_fields_and_records_is_left_alone() {
     let headers = [
         (
             "future_journal_added",
-            "{\"type\":\"header\",\"version\":2,\"session\":9,\"media\":\"future.mp4\",\
+            "{\"type\":\"header\",\"version\":3,\"session\":9,\"media\":\"future.mp4\",\
              \"container\":\"fmp4\",\"tracks\":[\"av01\",\"Opus\"]}",
         ),
         (
             "future_journal_dropped",
-            "{\"type\":\"header\",\"version\":2,\"media\":\"future.mp4\"}",
+            "{\"type\":\"header\",\"version\":3,\"media\":\"future.mp4\"}",
         ),
         (
             "future_journal_renamed",
-            "{\"type\":\"header\",\"version\":3,\"session_id\":\"9\",\
+            "{\"type\":\"header\",\"version\":4,\"session_id\":\"9\",\
              \"file\":\"future.mp4\",\"container\":{\"kind\":\"fmp4\"}}",
         ),
         (
             "future_journal_retyped",
-            "{\"type\":\"start\",\"version\":2}",
+            "{\"type\":\"start\",\"version\":3}",
         ),
     ];
     for (test, header) in headers {
@@ -506,9 +521,9 @@ fn a_newer_journal_with_unknown_fields_and_records_is_left_alone() {
         let found = scan(&dir);
         let future = session(&found, "future.mp4");
         let version = if test == "future_journal_renamed" {
-            3
+            4
         } else {
-            2
+            3
         };
         assert_eq!(
             future.status,
@@ -573,7 +588,8 @@ fn empty_missing_and_foreign_files() {
     )
     .unwrap();
     fs::write(dir.join("notes.txt"), b"ignored").unwrap();
-    fs::write(dir.join("clip.mkv"), b"ignored").unwrap();
+    fs::write(dir.join("clip.avi"), b"ignored").unwrap();
+    fs::write(dir.join("clip.mkv"), b"not Matroska either").unwrap();
     fs::create_dir(dir.join("folder.mp4")).unwrap();
 
     let found = scan(&dir);
@@ -582,6 +598,7 @@ fn empty_missing_and_foreign_files() {
         [
             "alone.mp4",
             "classic.mp4",
+            "clip.mkv",
             "garbage.mp4",
             "gone.mp4",
             "journaled.mp4",
@@ -600,6 +617,7 @@ fn empty_missing_and_foreign_files() {
     );
     assert_eq!(session(&found, "gone.mp4").fingerprints.media, None);
     assert_eq!(status("garbage.mp4"), SessionStatus::NotARecording);
+    assert_eq!(status("clip.mkv"), SessionStatus::NotARecording);
     assert_eq!(status("classic.mp4"), SessionStatus::NotARecording);
     assert_eq!(
         status("journaled.mp4"),
@@ -758,4 +776,118 @@ fn a_locked_recording_does_not_fail_the_scan() {
         [RecoveryProblem::MediaUnreadable { .. }]
     ));
     assert_eq!(session(&found, "free.mp4").status, SessionStatus::Clean);
+}
+
+/// The scanned sessions by path relative to `dir`, `/` separated.
+fn relative_names(scan: &RecoveryScan, dir: &std::path::Path) -> Vec<String> {
+    scan.sessions
+        .iter()
+        .map(|session| {
+            let relative = session.media.strip_prefix(dir).unwrap();
+            relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .collect()
+}
+
+/// Recordings in subfolders are found down to the depth limit, in folder
+/// order, depth first; a file being recorded in a subfolder is not read;
+/// links back up the tree (a junction, and a directory symbolic link when
+/// the system allows one) are never followed, so the loops they make do
+/// not repeat a recording or run forever; nothing is changed.
+#[test]
+fn subfolders_are_scanned_to_the_depth_limit_without_following_links() {
+    use openrecord_recovery::RecoveryConfig;
+    use support::{folder_link, snapshot_tree, FolderLink};
+
+    let dir = fresh_dir("tree");
+    let deep = ["a", "a/b", "a/b/c", "a/b/c/d"];
+    for folder in deep {
+        fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    fs::create_dir_all(dir.join("z")).unwrap();
+    clip("top.mp4", End::Finalized).write(&dir, "top.mp4");
+    clip("one.mp4", End::Cancelled).write(&dir.join("a"), "one.mp4");
+    clip("live.mp4", End::Cancelled).write(&dir.join("a"), "live.mp4");
+    clip("two.mp4", End::Finalized).write(&dir.join("a/b"), "two.mp4");
+    clip("three.mp4", End::Finalized).write(&dir.join("a/b/c"), "three.mp4");
+    clip("four.mp4", End::Finalized).write(&dir.join("a/b/c/d"), "four.mp4");
+    clip("zed.mp4", End::Finalized).write(&dir.join("z"), "zed.mp4");
+
+    // Loops: from deep inside back to the top, and from a/ to a/b.
+    let mut made = Vec::new();
+    for (target, link, junction) in [
+        (dir.clone(), dir.join("a/b/c/up-junction"), true),
+        (dir.join("a/b"), dir.join("a/again-junction"), true),
+        (dir.clone(), dir.join("a/b/up-symlink"), false),
+    ] {
+        if let Some(kind) = folder_link(&target, &link, junction) {
+            made.push(kind);
+        }
+    }
+    println!("folder links made: {made:?}");
+    if cfg!(windows) {
+        assert!(
+            made.contains(&FolderLink::Junction),
+            "a junction needs no privilege on Windows"
+        );
+    }
+
+    let before = snapshot_tree(&dir);
+    let scan_with = |max_depth, max_folders| {
+        FileRecovery::new(RecoveryConfig {
+            recent_window: Duration::ZERO,
+            max_depth,
+            max_folders,
+            ..RecoveryConfig::default()
+        })
+        .scan(&dir, &[dir.join("a").join("LIVE.mp4")])
+        .unwrap()
+    };
+    let found = scan_with(3, 1_000);
+    assert_eq!(
+        relative_names(&found, &dir),
+        [
+            "top.mp4",
+            "a/live.mp4",
+            "a/one.mp4",
+            "a/b/two.mp4",
+            "a/b/c/three.mp4",
+            "z/zed.mp4"
+        ]
+    );
+    assert_eq!(found.unreadable_folders, Vec::<PathBuf>::new());
+    assert_eq!(
+        session(&found, "live.mp4").status,
+        SessionStatus::InProgress
+    );
+    assert_eq!(
+        session(&found, "live.mp4").fingerprints,
+        Fingerprints::default()
+    );
+    assert_eq!(session(&found, "one.mp4").status, SessionStatus::Whole);
+    assert_eq!(session(&found, "three.mp4").status, SessionStatus::Clean);
+    // The same file name in the top folder is not the one being recorded.
+    assert_eq!(relative_names(&scan_with(0, 1_000), &dir), ["top.mp4"]);
+    assert_eq!(
+        relative_names(&scan_with(9, 1_000), &dir),
+        [
+            "top.mp4",
+            "a/live.mp4",
+            "a/one.mp4",
+            "a/b/two.mp4",
+            "a/b/c/three.mp4",
+            "a/b/c/d/four.mp4",
+            "z/zed.mp4"
+        ]
+    );
+    // At most two folders: the top one and `a`.
+    assert_eq!(
+        relative_names(&scan_with(9, 2), &dir),
+        ["top.mp4", "a/live.mp4", "a/one.mp4"]
+    );
+    support::assert_same(&before, &snapshot_tree(&dir));
 }

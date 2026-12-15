@@ -17,8 +17,9 @@ use std::sync::Arc;
 
 use crate::cancellation::CancellationToken;
 use crate::ports::recovery::{
-    display_name, plain_bytes, plain_duration, Content, Discarded, LostTail, RecoveryError,
-    RecoveryPort, RecoveryScan, RepairExtent, RepairOutput, SessionScan, SessionStatus, Validation,
+    display_name, plain_bytes, plain_duration, Content, Discarded, LostTail, ProgressReport,
+    RecoveryError, RecoveryPort, RecoveryProgress, RecoveryScan, RepairExtent, RepairOutput,
+    SessionScan, SessionStatus, Validation,
 };
 
 /// Scans, repairs, validates and, on request, discards.
@@ -60,18 +61,35 @@ impl RecoveryService {
         extent: RepairExtent,
         cancel: &CancellationToken,
     ) -> Vec<RepairResult> {
+        self.repair_reporting(sessions, extent, cancel, &|_, _| {})
+    }
+
+    /// [`RecoveryService::repair`], telling `progress` how far the repair
+    /// and then the validation of each session got, with the index of the
+    /// session in `sessions` (ADR-0073). Reports come on the calling
+    /// thread; cancelling `cancel` from inside one stops the step at its
+    /// next chunk, and the sessions not started yet.
+    pub fn repair_reporting(
+        &self,
+        sessions: &[&SessionScan],
+        extent: RepairExtent,
+        cancel: &CancellationToken,
+        progress: &dyn Fn(usize, RecoveryProgress),
+    ) -> Vec<RepairResult> {
         sessions
             .iter()
-            .map(|session| {
+            .enumerate()
+            .map(|(index, session)| {
+                let report = |step: RecoveryProgress| progress(index, step);
                 let repair = if cancel.is_cancelled() {
                     Err(RecoveryError::Cancelled)
                 } else {
-                    self.port.repair(session, extent, cancel)
+                    self.port.repair_reporting(session, extent, cancel, &report)
                 };
-                let validation = repair
-                    .as_ref()
-                    .ok()
-                    .map(|output| self.port.validate(session, &output.output, cancel));
+                let validation = repair.as_ref().ok().map(|output| {
+                    self.port
+                        .validate_reporting(session, &output.output, cancel, &report)
+                });
                 RepairResult {
                     media: session.media.clone(),
                     repair,
@@ -90,6 +108,18 @@ impl RecoveryService {
         cancel: &CancellationToken,
     ) -> Result<Validation, RecoveryError> {
         self.port.validate(session, output, cancel)
+    }
+
+    /// [`RecoveryService::validate`], telling `progress` how far it got.
+    pub fn validate_reporting(
+        &self,
+        session: &SessionScan,
+        output: &Path,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<Validation, RecoveryError> {
+        self.port
+            .validate_reporting(session, output, cancel, progress)
     }
 
     /// Check that a `Whole` recording can be kept as it is. A passing
@@ -360,11 +390,12 @@ fn plural<'a>(count: usize, one: &'a str, many: &'a str) -> &'a str {
     }
 }
 
-/// `1 min 05 s in 33 fragments, 12.3 MB`.
+/// `1 min 05 s in 33 fragments, 12.3 MB`: the media time held, without
+/// what damaged fragments left out.
 fn amount(content: &Content) -> String {
     format!(
         "{} in {} {}, {}",
-        plain_duration(content.duration),
+        plain_duration(content.held()),
         content.fragments,
         if content.fragments == 1 {
             "fragment"
@@ -426,14 +457,15 @@ mod tests {
     use super::*;
     use crate::cancellation::cancellation_pair;
     use crate::ports::recovery::{
-        Fingerprints, JournalFinding, LostBasis, RecoveryProblem, StopReason, TrackContent,
-        TrackKind, UnrecoverableReason, ValidationMismatch,
+        Fingerprints, JournalFinding, LostBasis, RecoveryPhase, RecoveryProblem, StopReason,
+        TrackContent, TrackKind, UnrecoverableReason, ValidationMismatch,
     };
 
     const DIR: &str = "/home/someone/Private Videos";
 
     fn content(fragments: u64) -> Content {
         Content {
+            left_out: Duration::ZERO,
             bytes: 10_000 * fragments,
             fragments,
             samples: 30 * fragments,
@@ -554,6 +586,26 @@ mod tests {
             })
         }
 
+        fn repair_reporting(
+            &self,
+            session: &SessionScan,
+            extent: RepairExtent,
+            cancel: &CancellationToken,
+            progress: ProgressReport<'_>,
+        ) -> Result<RepairOutput, RecoveryError> {
+            for done in [0, 50, 100] {
+                progress(RecoveryProgress {
+                    phase: RecoveryPhase::Repair,
+                    done,
+                    total: 100,
+                });
+            }
+            if cancel.is_cancelled() {
+                return Err(RecoveryError::Cancelled);
+            }
+            self.repair(session, extent, cancel)
+        }
+
         fn discard(
             &self,
             session: &SessionScan,
@@ -663,6 +715,58 @@ mod tests {
     }
 
     #[test]
+    fn progress_names_the_session_and_a_cancel_from_it_stops_the_rest() {
+        let (service, port) = service(FakePort::default());
+        let a = session("a.mp4", SessionStatus::Recoverable, true);
+        let b = session("b.mp4", SessionStatus::Recoverable, true);
+        let c = session("c.mp4", SessionStatus::Recoverable, true);
+        let (_canceller, cancel) = cancellation_pair();
+        let seen = Mutex::new(Vec::new());
+        let results = service.repair_reporting(
+            &[&a, &b],
+            RepairExtent::AllComplete,
+            &cancel,
+            &|index, progress| seen.lock().unwrap().push((index, progress.done)),
+        );
+        assert!(results.iter().all(RepairResult::succeeded));
+        // The fake reports its repairs only; its validations report
+        // nothing, as an adapter without progress does.
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [(0, 0), (0, 50), (0, 100), (1, 0), (1, 50), (1, 100)]
+        );
+
+        // Cancelled from inside a report of the first session: it stops,
+        // and the others are not started.
+        let (canceller, cancel) = cancellation_pair();
+        let canceller = Mutex::new(Some(canceller));
+        let results = service.repair_reporting(
+            &[&c, &a],
+            RepairExtent::AllComplete,
+            &cancel,
+            &|_, progress| {
+                if progress.done >= 50 {
+                    if let Some(canceller) = canceller.lock().unwrap().take() {
+                        canceller.cancel();
+                    }
+                }
+            },
+        );
+        assert_eq!(results[0].repair, Err(RecoveryError::Cancelled));
+        assert_eq!(results[1].repair, Err(RecoveryError::Cancelled));
+        assert!(!port.calls().iter().any(|call| call.ends_with("c.mp4")));
+        assert_eq!(
+            RecoveryProgress {
+                phase: RecoveryPhase::Repair,
+                done: 1,
+                total: 3
+            }
+            .per_mille(),
+            333
+        );
+    }
+
+    #[test]
     fn a_cancelled_repair_starts_nothing_more() {
         let (service, port) = service(FakePort::default());
         let a = session("a.mp4", SessionStatus::Recoverable, true);
@@ -678,6 +782,7 @@ mod tests {
             directory: PathBuf::from(DIR),
             sessions,
             orphan_leftovers: vec![Path::new(DIR).join("gone.recovered.mp4.orpartial")],
+            unreadable_folders: Vec::new(),
         }
     }
 

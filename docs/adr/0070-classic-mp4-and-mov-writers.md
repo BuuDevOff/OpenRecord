@@ -150,8 +150,10 @@ reports nothing committed until `finish` (a journal must not promise
 bytes a recovery cannot read), and `MuxSummary::fragments` is 0.
 **Recordings keep fragmented MP4 as their default.** This is said on
 `Container::Mp4` and `Container::Mov`, on `Muxer` and on the writer.
-`Recording::start` has no check that refuses a classic container; the
-recording plan of the desktop application always asks for `FMp4`.
+`Recording::start` refuses a classic container before it creates
+anything, with the reason (ADR-0073); the recording plan of the desktop
+application asks for `FMp4`. A classic file cut before its `moov` is
+reported by the recovery scan as not recoverable, with the reason.
 
 ### `MatroskaWriter` (second part)
 
@@ -418,12 +420,12 @@ conversion keeps one variant. The owner may prefer the typed variant.
   fragment, and Media Foundation placed the first picture of NVENC H.264
   and HEVC with 2 B-frames at 0 there (the presentation times carry the
   delay), unlike the classic MP4 and MOV files above.
-- **Recovery and recordings.** `crates/recovery` classifies files by
-  walking MP4 fragments: it cannot classify or repair a Matroska file
-  yet. `Recording::start` does not refuse `Mkv`; the desktop recording
-  plan always asks for `FMp4`. Before recordings offer Matroska, recovery
-  must learn it (a cut file needs no repair beyond dropping a partial last
-  block, but the journal's checkpoints count clusters as fragments).
+- **Recovery and recordings.** `crates/recovery` classifies and repairs
+  Matroska and WebM files too (ADR-0073): a complete cluster is the
+  checkpoint, and the repaired copy ends at the last one with its sizes,
+  `Duration`, `SeekHead` and `Cues`. `Recording::start` accepts `Mkv`
+  and `WebM` and refuses `Mp4` and `Mov`; the desktop recording plan
+  asks for `FMp4`.
 - A file opened for appending says it can rewrite but cannot (first
   part): the Matroska writer then fails when it closes the first cluster,
   and the 8 bytes of that failed rewrite end up at the end of the file,

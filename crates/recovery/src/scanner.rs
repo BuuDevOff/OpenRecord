@@ -2,6 +2,13 @@
 //!
 //! The scanner only ever opens files with `File::open`, reads them and
 //! closes them: it never writes, renames or deletes anything.
+//!
+//! Subfolders are scanned too, down to a depth limit and up to a number of
+//! folders (ADR-0073). A folder is entered only when its directory entry
+//! says it is a directory: symbolic links and junctions are neither files
+//! nor directories to `DirEntry::file_type` (on Windows, every name
+//! surrogate reparse point counts as a link), so they are never followed
+//! and a link loop cannot make the scan run forever.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fs::{self, File};
@@ -10,15 +17,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use openrecord_application::ports::recovery::{
-    display_name, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan,
+    display_name, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan, SessionScan,
 };
 
 use crate::classify::{
-    classify, interpret_journal, journal_boundaries, media_needed, Inputs, JournalRead, MediaRead,
+    classify, interpret_journal, journal_boundaries, matches_file, media_needed, Inputs,
+    JournalRead, MediaRead,
 };
-use crate::journal::JOURNAL_EXTENSION;
-use crate::naming::{is_mp4, media_of_journal, output_of, partial_of};
-use crate::walk::{walk, Keep, WalkLimits};
+use crate::journal::{journal_path_for, FragmentChecksum, JOURNAL_EXTENSION};
+use crate::naming::{is_media, media_of_journal, output_of, partial_of};
+use crate::walk::{walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
 
 /// What a scan may read.
 #[derive(Debug, Clone, Copy)]
@@ -30,6 +38,16 @@ pub(crate) struct Limits {
     pub max_journal: u64,
     /// Caps of the box walker.
     pub walk: WalkLimits,
+    /// Check each fragment against the checksum its journal recorded,
+    /// reading it whole, where the journal has one.
+    pub verify_checksums: bool,
+    /// Levels of subfolders scanned below the directory; 0 scans the
+    /// directory alone.
+    pub max_depth: u32,
+    /// Most folders scanned, the directory included.
+    pub max_folders: usize,
+    /// Progress reports per repair or validation, at most (and the last).
+    pub progress_steps: u32,
 }
 
 /// The files of one directory, sorted into recordings, their repaired
@@ -55,12 +73,12 @@ fn sort_names(names: &BTreeSet<String>) -> Listing {
     }
     // Shorter names first, so that a copy of a copy is linked to a copy
     // that is a recording of its own.
-    let mut mp4s: Vec<&String> = names
+    let mut media: Vec<&String> = names
         .iter()
-        .filter(|name| is_mp4(name) && !listing.sessions.contains_key(name.as_str()))
+        .filter(|name| is_media(name) && !listing.sessions.contains_key(name.as_str()))
         .collect();
-    mp4s.sort_by_key(|name| (name.len(), name.as_str()));
-    for name in mp4s {
+    media.sort_by_key(|name| (name.len(), name.as_str()));
+    for name in media {
         let copy_of_session =
             output_of(name).is_some_and(|(source, _)| listing.sessions.contains_key(&source));
         if !copy_of_session {
@@ -88,76 +106,140 @@ fn sort_names(names: &BTreeSet<String>) -> Listing {
     listing
 }
 
-/// Scan `directory`. `now` is the time the recent window is measured
-/// from.
+/// Scan `directory` and its subfolders. `now` is the time the recent
+/// window is measured from.
 pub(crate) fn scan(
     limits: &Limits,
     directory: &Path,
     in_progress: &[PathBuf],
     now: SystemTime,
 ) -> Result<RecoveryScan, RecoveryError> {
-    let unreadable = |error: io::Error| RecoveryError::DirectoryUnreadable {
+    let entries = fs::read_dir(directory).map_err(|error| RecoveryError::DirectoryUnreadable {
         name: display_name(directory),
         kind: error.kind(),
+    })?;
+    let mut found = RecoveryScan {
+        directory: directory.to_path_buf(),
+        ..RecoveryScan::default()
     };
-    let mut names = BTreeSet::new();
-    for entry in fs::read_dir(directory).map_err(unreadable)? {
-        // One entry that cannot be listed does not fail the scan.
-        let Ok(entry) = entry else { continue };
-        let is_file = entry.file_type().is_ok_and(|kind| kind.is_file());
-        if let (true, Ok(name)) = (is_file, entry.file_name().into_string()) {
-            names.insert(name);
-        }
-    }
-    let mut listing = sort_names(&names);
-    let recording = recording_now(directory, in_progress);
+    let mut folders = 1;
+    let mut walk = FolderWalk {
+        limits,
+        in_progress,
+        now,
+        found: &mut found,
+        folders: &mut folders,
+    };
+    walk.folder(directory, entries, 0);
+    Ok(found)
+}
 
-    // An empty file named like a copy of a recording that is gone is the
-    // leftover of a repair, not a recording.
-    listing.sessions.retain(|media, &mut has_journal| {
-        let leftover = !has_journal
-            && output_of(media).is_some()
-            && file_len(&directory.join(media)) == Some(0);
-        if leftover {
-            listing.orphans.push(media.clone());
-            if let Some(copies) = listing.linked.remove(media) {
-                listing.orphans.extend(copies);
+/// One scan going through a tree of folders.
+struct FolderWalk<'a> {
+    limits: &'a Limits,
+    in_progress: &'a [PathBuf],
+    now: SystemTime,
+    found: &'a mut RecoveryScan,
+    /// Folders entered so far, the scanned directory included.
+    folders: &'a mut usize,
+}
+
+impl FolderWalk<'_> {
+    /// Scan the folder `directory` listed by `entries`, `depth` levels
+    /// below the scanned directory, then its subfolders.
+    fn folder(&mut self, directory: &Path, entries: fs::ReadDir, depth: u32) {
+        let mut names = BTreeSet::new();
+        let mut subfolders = BTreeSet::new();
+        for entry in entries {
+            // One entry that cannot be listed does not fail the scan.
+            let Ok(entry) = entry else { continue };
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            // A link (or a junction) is neither a file nor a directory here.
+            if kind.is_file() {
+                names.insert(name);
+            } else if kind.is_dir() && depth < self.limits.max_depth {
+                subfolders.insert(name);
             }
         }
-        !leftover
-    });
-    listing.orphans.sort();
-
-    let mut orphan_leftovers = Vec::new();
-    let mut linked = listing.linked;
-    for name in listing.orphans {
-        // An empty copy, or an unfinished one, of no recording.
-        if partial_of(&name).is_some() || file_len(&directory.join(&name)) == Some(0) {
-            orphan_leftovers.push(directory.join(name));
+        self.files(directory, &names);
+        for name in subfolders {
+            if *self.folders >= self.limits.max_folders {
+                return;
+            }
+            let path = directory.join(name);
+            // Checked again without following anything: the entry may
+            // have been replaced by a link since it was listed.
+            let still_a_folder = fs::symlink_metadata(&path)
+                .is_ok_and(|metadata| metadata.file_type().is_dir() && !is_link(&metadata));
+            if !still_a_folder {
+                continue;
+            }
+            match fs::read_dir(&path) {
+                Ok(entries) => {
+                    *self.folders += 1;
+                    self.folder(&path, entries, depth + 1);
+                }
+                Err(_) => self.found.unreadable_folders.push(path),
+            }
         }
     }
-    let sessions = listing
-        .sessions
-        .into_iter()
-        .map(|(media, has_journal)| {
+
+    /// The recordings, copies and leftovers among the files `names` of
+    /// `directory`.
+    fn files(&mut self, directory: &Path, names: &BTreeSet<String>) {
+        let limits = self.limits;
+        let mut listing = sort_names(names);
+        let recording = recording_now(directory, self.in_progress);
+
+        // An empty file named like a copy of a recording that is gone is
+        // the leftover of a repair, not a recording.
+        listing.sessions.retain(|media, &mut has_journal| {
+            let leftover = !has_journal
+                && output_of(media).is_some()
+                && file_len(&directory.join(media)) == Some(0);
+            if leftover {
+                listing.orphans.push(media.clone());
+                if let Some(copies) = listing.linked.remove(media) {
+                    listing.orphans.extend(copies);
+                }
+            }
+            !leftover
+        });
+        listing.orphans.sort();
+
+        let mut linked = listing.linked;
+        for name in listing.orphans {
+            // An empty copy, or an unfinished one, of no recording.
+            if partial_of(&name).is_some() || file_len(&directory.join(&name)) == Some(0) {
+                self.found.orphan_leftovers.push(directory.join(name));
+            }
+        }
+        for (media, has_journal) in listing.sessions {
             let copies = linked.remove(&media).unwrap_or_default();
             let in_progress = recording.contains(&media.to_ascii_lowercase());
-            read_session(
+            self.found.sessions.push(read_session(
                 limits,
                 directory,
                 &media,
                 has_journal,
                 in_progress,
                 &copies,
-                now,
-            )
-        })
-        .collect();
-    Ok(RecoveryScan {
-        directory: directory.to_path_buf(),
-        sessions,
-        orphan_leftovers,
-    })
+                self.now,
+            ));
+        }
+    }
+}
+
+/// Whether `metadata`, read without following links, is a link: a
+/// symbolic link, or on Windows any name surrogate reparse point (a
+/// junction among them), which the standard library reports as a link.
+fn is_link(metadata: &fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
 }
 
 /// The file names, in ASCII lower case, of the recordings the caller is
@@ -228,11 +310,47 @@ fn read_journal_file(path: &Path, media: &str, max: u64) -> (JournalRead, Option
     (interpret_journal(&data, media), Some(fingerprint))
 }
 
-/// Open and walk a recording, keeping the boundaries at `keep`.
+/// The checksums a walk of a recording with this journal checks: the
+/// journal's, when it is usable and checks are on.
+fn journal_checksums<'a>(limits: &Limits, journal: &'a JournalRead) -> &'a [FragmentChecksum] {
+    match journal {
+        JournalRead::Usable { state, .. } if limits.verify_checksums => &state.checksums,
+        _ => &[],
+    }
+}
+
+/// The checksums the scan of `session` checked, read again from its
+/// journal for a repair or a validation, which must walk the recording as
+/// the scan did. Refused when the journal is no longer the one the scan
+/// read.
+pub(crate) fn session_checksums(
+    limits: &Limits,
+    session: &SessionScan,
+) -> Result<Vec<FragmentChecksum>, RecoveryError> {
+    let Some(scanned) = session.fingerprints.journal else {
+        return Ok(Vec::new());
+    };
+    if !limits.verify_checksums {
+        return Ok(Vec::new());
+    }
+    let path = journal_path_for(&session.media);
+    let media = session.media_name();
+    let (read, fingerprint) = read_journal_file(&path, &media, limits.max_journal);
+    if fingerprint != Some(scanned) {
+        return Err(RecoveryError::ChangedSinceScan {
+            name: display_name(&path),
+        });
+    }
+    Ok(journal_checksums(limits, &read).to_vec())
+}
+
+/// Open and walk a recording, keeping the boundaries at `keep` and
+/// checking `checksums`.
 fn read_media(
     path: &Path,
     limits: &WalkLimits,
     keep: &[u64],
+    checksums: &[FragmentChecksum],
 ) -> (MediaRead, Option<FileFingerprint>) {
     let mut file = match File::open(path) {
         Ok(file) => file,
@@ -245,7 +363,12 @@ fn read_media(
         Ok(fingerprint) => fingerprint,
         Err(error) => return (MediaRead::Unreadable(error.kind()), None),
     };
-    match walk(&mut file, fingerprint.len, limits, Keep::At(keep)) {
+    let options = WalkOptions {
+        checksums,
+        salvage: true,
+        ..WalkOptions::keep(Keep::At(keep))
+    };
+    match walk_with(&mut file, fingerprint.len, limits, options) {
         Ok(walk) => (
             MediaRead::Read {
                 len: fingerprint.len,
@@ -289,7 +412,37 @@ fn read_session(
     };
     let media_read = if media_needed(in_progress, &journal) {
         let keep = journal_boundaries(&journal);
-        let (read, fingerprint) = read_media(&media_path, &limits.walk, &keep);
+        let checksums = journal_checksums(limits, &journal);
+        // A recording stopped cleanly that still matches its final record
+        // is clean and not checked further (ADR-0025): its fragments are
+        // read whole only when it does not match. Every other recording
+        // is checked against its journal's checksums as it is walked.
+        let finalized = match &journal {
+            JournalRead::Usable { state, .. } => state.finalized,
+            _ => None,
+        };
+        let first = if finalized.is_some() {
+            &[][..]
+        } else {
+            checksums
+        };
+        let (mut read, mut fingerprint) = read_media(&media_path, &limits.walk, &keep, first);
+        let clean = match (&read, finalized) {
+            (
+                MediaRead::Read {
+                    len,
+                    walk: WalkOutcome::Walked(walk),
+                },
+                Some(finalized),
+            ) => {
+                walk.stop == Stop::EndOfFile
+                    && matches_file(&finalized, *len, &walk.content(walk.last()))
+            }
+            _ => false,
+        };
+        if first.is_empty() && !checksums.is_empty() && !clean {
+            (read, fingerprint) = read_media(&media_path, &limits.walk, &keep, checksums);
+        }
         fingerprints.media = fingerprint;
         read
     } else {
@@ -327,7 +480,7 @@ mod tests {
     }
 
     #[test]
-    fn journals_and_lone_mp4_files_are_recordings() {
+    fn journals_and_lone_media_files_are_recordings() {
         let found = listing(&[
             "a.mp4",
             "a.mp4.orjournal",
@@ -335,6 +488,9 @@ mod tests {
             "gone.mp4.orjournal",
             "notes.txt",
             "c.mkv",
+            "d.webm",
+            "e.MOV",
+            "f.avi",
             "noext.orjournal",
         ]);
         assert_eq!(
@@ -342,6 +498,9 @@ mod tests {
             vec![
                 ("a.mp4", true),
                 ("b.MP4", false),
+                ("c.mkv", false),
+                ("d.webm", false),
+                ("e.MOV", false),
                 ("gone.mp4", true),
                 ("noext", true)
             ]
@@ -361,7 +520,7 @@ mod tests {
             "noext.orjournal",
             "noext.recovered",
             "lost.recovered.mp4.orpartial",
-            "lost.recovered.mkv",
+            "lost.recovered.avi",
             "a.recovered.recovered.mp4",
             "solo.recovered.mp4",
             "solo.recovered.recovered.mp4",
@@ -403,7 +562,7 @@ mod tests {
         // empty or unfinished, ignored otherwise.
         assert_eq!(
             found.orphans,
-            vec!["lost.recovered.mkv", "lost.recovered.mp4.orpartial"]
+            vec!["lost.recovered.avi", "lost.recovered.mp4.orpartial"]
         );
     }
 

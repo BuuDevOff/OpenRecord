@@ -142,14 +142,14 @@ fn row_1_a_recording_in_progress_is_not_read() {
 
 #[test]
 fn row_2_a_journal_from_a_newer_version_is_left_alone() {
-    let read = interpret_journal(&raw_header(2, "clip.mp4"), "clip.mp4");
-    assert_eq!(read, JournalRead::NewerVersion(2));
+    let read = interpret_journal(&raw_header(3, "clip.mp4"), "clip.mp4");
+    assert_eq!(read, JournalRead::NewerVersion(3));
     assert!(!media_needed(false, &read));
     let scan = run(read, MediaRead::NotRead);
-    assert_eq!(scan.status, SessionStatus::NewerVersion { version: 2 });
+    assert_eq!(scan.status, SessionStatus::NewerVersion { version: 3 });
     assert_eq!(
         scan.journal_finding,
-        JournalFinding::NewerVersion { version: 2 }
+        JournalFinding::NewerVersion { version: 3 }
     );
     assert_eq!(scan.problems, vec![]);
 }
@@ -157,7 +157,7 @@ fn row_2_a_journal_from_a_newer_version_is_left_alone() {
 #[test]
 fn row_3_another_container_is_not_handled() {
     let mut out = Vec::new();
-    JournalWriter::new(&mut out, &header("mkv")).unwrap();
+    JournalWriter::new(&mut out, &header("avi")).unwrap();
     let read = interpret_journal(&out, "clip.mp4");
     assert!(!media_needed(false, &read));
     let scan = run(read, MediaRead::NotRead);
@@ -167,7 +167,7 @@ fn row_3_another_container_is_not_handled() {
     );
     assert_eq!(
         scan.journal_finding,
-        JournalFinding::UnsupportedContainer("mkv".into())
+        JournalFinding::UnsupportedContainer("avi".into())
     );
 }
 

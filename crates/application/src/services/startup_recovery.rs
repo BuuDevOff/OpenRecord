@@ -4,7 +4,12 @@
 //! [`RecoveryService`], keeps the recordings that need attention, repairs
 //! the one the user picks and keeps the passing validation of its copy,
 //! and removes an original only when the user confirmed it after that
-//! repair. It never removes anything on its own.
+//! repair. A copy an earlier session made (the app restarted before the
+//! original was removed) is checked first, and used when it holds all of
+//! the complete part, so a second copy is not written. A whole recording
+//! the user keeps as it is is checked in place,
+//! then only its journal is removed. It never removes anything on its
+//! own.
 //!
 //! The outputs being recorded ([`ActiveOutputs`]) are passed to every scan
 //! as in progress, read just before it. If one starts or ends while the
@@ -256,11 +261,12 @@ impl StartupRecovery for StartupRecoveryService {
             if !entry.report.scan.status.is_repairable() {
                 return Err(RecoveryActionError::NotRepairable);
             }
-            if !matches!(
-                entry.step,
-                RecoveryStep::Found | RecoveryStep::RepairFailed { .. }
-            ) {
-                return Err(RecoveryActionError::AlreadyRepaired);
+            match entry.step {
+                RecoveryStep::Found
+                | RecoveryStep::RepairFailed { .. }
+                | RecoveryStep::KeepFailed { .. } => {}
+                RecoveryStep::Kept => return Err(RecoveryActionError::AlreadyKept),
+                _ => return Err(RecoveryActionError::AlreadyRepaired),
             }
             if self.in_progress(&entry.report.scan.media) {
                 return Err(RecoveryActionError::InProgress);
@@ -270,12 +276,16 @@ impl StartupRecovery for StartupRecoveryService {
             state.busy = true;
             session
         };
-        let (_canceller, cancel) = cancellation_pair();
-        let result = self
-            .recovery
-            .repair(&[&session], RepairExtent::AllComplete, &cancel)
-            .pop();
-        let (step, validation) = repaired(&session, result);
+        let (step, validation) = if let Some((copy, validation)) = self.earlier_copy(&session) {
+            (RecoveryStep::Repaired(copy), Some(validation))
+        } else {
+            let (_canceller, cancel) = cancellation_pair();
+            let result = self
+                .recovery
+                .repair(&[&session], RepairExtent::AllComplete, &cancel)
+                .pop();
+            repaired(&session, result)
+        };
         let mut state = self.lock();
         state.busy = false;
         if let Ok(entry) = state.entry_mut(key) {
@@ -346,6 +356,123 @@ impl StartupRecovery for StartupRecoveryService {
             }
         }
         Ok(())
+    }
+
+    fn keep_as_is(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        let session = {
+            let mut state = self.lock();
+            if state.busy {
+                return Err(RecoveryActionError::Busy);
+            }
+            let entry = state.entry_mut(key)?;
+            if entry.report.scan.status != SessionStatus::Whole {
+                return Err(RecoveryActionError::NotWhole);
+            }
+            match entry.step {
+                RecoveryStep::Found
+                | RecoveryStep::RepairFailed { .. }
+                | RecoveryStep::KeepFailed { .. } => {}
+                RecoveryStep::Kept => return Err(RecoveryActionError::AlreadyKept),
+                _ => return Err(RecoveryActionError::AlreadyRepaired),
+            }
+            if self.in_progress(&entry.report.scan.media) {
+                return Err(RecoveryActionError::InProgress);
+            }
+            entry.step = RecoveryStep::Keeping;
+            let session = entry.report.scan.clone();
+            state.busy = true;
+            session
+        };
+        let step = self.keep(&session);
+        let mut state = self.lock();
+        state.busy = false;
+        if let Ok(entry) = state.entry_mut(key) {
+            entry.step = step;
+        }
+        Ok(())
+    }
+}
+
+impl StartupRecoveryService {
+    /// The first copy an earlier session made of `session`, in the scan's
+    /// order, that passes its check and holds all of the complete part,
+    /// with that validation. Any such copy holds the same fragments.
+    fn earlier_copy(&self, session: &SessionScan) -> Option<(RepairedCopy, Validation)> {
+        let (_canceller, cancel) = cancellation_pair();
+        for output in &session.outputs {
+            match self.recovery.validate(session, output, &cancel) {
+                Ok(validation) if validation.passed && validation.complete => {
+                    let Some(held) = validation.found.clone() else {
+                        continue;
+                    };
+                    let earlier = RepairOutput {
+                        media: session.media.clone(),
+                        output: output.clone(),
+                        content: held,
+                        extent: RepairExtent::AllComplete,
+                        removed_leftovers: Vec::new(),
+                    };
+                    let copy = copy_of(session, &earlier, &validation);
+                    info!(
+                        partial = copy.is_partial(),
+                        "an earlier copy passed its check; no new copy was written"
+                    );
+                    return Some((copy, validation));
+                }
+                Ok(validation) => info!(
+                    passed = validation.passed,
+                    "an earlier copy does not hold all of the complete part; writing a new one"
+                ),
+                Err(error) => warn!(
+                    error = error_kind(&error),
+                    io = ?io_kind(&error),
+                    "an earlier copy could not be checked; writing a new one"
+                ),
+            }
+        }
+        None
+    }
+
+    /// Check the whole recording of `session` in place, then remove its
+    /// journal only. The step it ends on.
+    fn keep(&self, session: &SessionScan) -> RecoveryStep {
+        let failed = |reason: String| RecoveryStep::KeepFailed { reason };
+        let (_canceller, cancel) = cancellation_pair();
+        let validation = match self.recovery.keep_as_is(session, &cancel) {
+            Ok(validation) if validation.passed && validation.in_place => validation,
+            Ok(validation) => {
+                warn!(
+                    mismatches = validation.mismatches.len(),
+                    "a whole recording failed its check in place"
+                );
+                return failed("it does not read as complete any more".to_owned());
+            }
+            Err(error) => {
+                warn!(
+                    error = error_kind(&error),
+                    io = ?io_kind(&error),
+                    "a whole recording could not be checked in place"
+                );
+                return failed(error.to_string());
+            }
+        };
+        match self.recovery.discard(session, &validation) {
+            Ok(discarded) => {
+                info!(
+                    removed = discarded.removed.len(),
+                    "a whole recording was kept as it is; its journal was removed"
+                );
+                RecoveryStep::Kept
+            }
+            Err(error) => {
+                warn!(
+                    error = error_kind(&error),
+                    io = ?io_kind(&error),
+                    "the journal of a whole recording was not removed"
+                );
+                failed(error.to_string())
+            }
+        }
     }
 }
 
@@ -462,18 +589,26 @@ fn repaired(
 
 /// What the checked copy `output` of `session` holds, and what it lacks.
 /// A copy is partial when it holds less than the recording: always for an
-/// interrupted (`Recoverable`) recording, whose cut end is never copied,
-/// and when it holds only part of the complete fragments.
+/// interrupted (`Recoverable`) recording, whose cut end or damaged
+/// fragments are never copied, and when it holds only part of the
+/// complete fragments. Damaged fragments left out in the middle are not
+/// counted as kept (ADR-0073).
 fn copy_of(session: &SessionScan, output: &RepairOutput, validation: &Validation) -> RepairedCopy {
     let held = validation.found.as_ref().unwrap_or(&output.content);
-    let kept = held.duration;
+    let left_out = validation
+        .expected
+        .as_ref()
+        .map_or(output.content.left_out, |expected| expected.left_out);
+    let kept = held.duration.saturating_sub(left_out);
     let partial = !validation.complete || session.status == SessionStatus::Recoverable;
     let missing = partial.then(|| {
         let recoverable = session
             .recoverable
             .as_ref()
-            .map_or(kept, |content| content.duration);
-        let unkept = recoverable.saturating_sub(kept);
+            .map_or(held.duration, |content| content.duration);
+        let unkept = recoverable
+            .saturating_sub(held.duration)
+            .saturating_add(left_out);
         let tail = session.lost.as_ref().and_then(|lost| lost.at_least);
         let at_least = if unkept.is_zero() {
             tail

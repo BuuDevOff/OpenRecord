@@ -46,6 +46,16 @@ impl Container {
             Self::WebM => "webm",
         }
     }
+
+    /// Whether what was written before a crash can be recovered: true for
+    /// fragmented MP4 (up to its last complete fragment) and for Matroska
+    /// and WebM (up to their last complete cluster). A classic MP4 or MOV
+    /// file is unreadable until its `moov` is written at the end, so a
+    /// recording never uses one (ADR-0070).
+    #[must_use]
+    pub const fn survives_a_crash(self) -> bool {
+        matches!(self, Self::FMp4 | Self::Mkv | Self::WebM)
+    }
 }
 
 impl fmt::Display for Container {

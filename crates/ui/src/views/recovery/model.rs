@@ -22,6 +22,8 @@ pub(super) struct RecoveryUi {
     /// The recording whose repair or removal this view started and that
     /// has not returned yet.
     pub pending: Option<RecordingKey>,
+    /// A new scan of the folder this view started has not returned yet.
+    pub rescanning: bool,
     /// Whether the report is open under the notice.
     pub open: bool,
     /// The notice was hidden until Open Record starts again.
@@ -51,6 +53,8 @@ pub(super) enum RowAction {
     Repair(&'static str),
     /// Ask before removing the original.
     Remove,
+    /// Keep a whole recording as it is: check it, then remove its journal.
+    Keep,
     /// A step of this row runs; the button says which and does nothing.
     Working(&'static str),
 }
@@ -66,7 +70,10 @@ pub(super) struct Row {
     /// What the scan found, one sentence each; none once it is removed.
     pub details: Vec<String>,
     pub action: Option<RowAction>,
-    /// Whether the button can be used now: not while another step runs.
+    /// A second button: keeping a whole recording as it is instead of
+    /// copying it.
+    pub alternative: Option<RowAction>,
+    /// Whether the buttons can be used now: not while another step runs.
     pub enabled: bool,
     /// The removal question, while it is asked.
     pub question: Option<String>,
@@ -103,9 +110,33 @@ impl RecoveryUi {
         }
     }
 
-    /// Whether a repair or a removal runs.
+    /// Whether a scan, a repair or a removal runs.
     pub fn busy(&self) -> bool {
-        self.pending.is_some() || self.list().is_some_and(RecoveryList::busy)
+        self.rescanning || self.pending.is_some() || self.list().is_some_and(RecoveryList::busy)
+    }
+
+    /// Whether the folder can be checked again now: a scan finished or
+    /// failed, and no step runs.
+    pub fn can_rescan(&self) -> bool {
+        !self.busy()
+            && matches!(
+                self.status,
+                Some(RecoveryStatus::Scanned(_) | RecoveryStatus::ScanFailed { .. })
+            )
+    }
+
+    /// Begin checking the folder again. The list stays shown until the
+    /// scan returns, with new keys; a question asked goes away. Returns
+    /// `false` when it cannot run now.
+    pub fn begin_rescan(&mut self) -> bool {
+        if !self.can_rescan() {
+            return false;
+        }
+        self.rescanning = true;
+        self.confirming = None;
+        self.refusal = None;
+        self.actions += 1;
+        true
     }
 
     /// Apply `status`, read when the count was `actions`. Returns whether
@@ -127,15 +158,30 @@ impl RecoveryUi {
         let Some(item) = self.item_mut(key) else {
             return false;
         };
-        if !item.repairable
-            || !matches!(
-                item.step,
-                RecoveryStep::Found | RecoveryStep::RepairFailed { .. }
-            )
-        {
+        if !item.repairable || !open_to_choice(&item.step) {
             return false;
         }
         item.step = RecoveryStep::Repairing;
+        self.pending = Some(key);
+        self.confirming = None;
+        self.refusal = None;
+        self.actions += 1;
+        true
+    }
+
+    /// Begin keeping the whole recording `key` as it is. Returns `false`
+    /// when it cannot be kept now.
+    pub fn begin_keep(&mut self, key: RecordingKey) -> bool {
+        if self.busy() {
+            return false;
+        }
+        let Some(item) = self.item_mut(key) else {
+            return false;
+        };
+        if !keeps_as_is(item) {
+            return false;
+        }
+        item.step = RecoveryStep::Keeping;
         self.pending = Some(key);
         self.confirming = None;
         self.refusal = None;
@@ -187,6 +233,7 @@ impl RecoveryUi {
     pub fn finish(&mut self, result: Result<(), RecoveryActionError>, status: RecoveryStatus) {
         self.actions += 1;
         self.pending = None;
+        self.rescanning = false;
         self.status = Some(status);
         self.refusal = result
             .err()
@@ -236,12 +283,20 @@ impl RecoveryUi {
                 let open = list
                     .recordings
                     .iter()
-                    .filter(|item| !matches!(item.step, RecoveryStep::Removed { .. }))
+                    .filter(|item| !settled_step(&item.step))
                     .count();
+                let copied = list
+                    .recordings
+                    .iter()
+                    .any(|item| matches!(item.step, RecoveryStep::Removed { .. }));
                 let (tone, text) = match open {
-                    0 => (
+                    0 if copied => (
                         StatusTone::Neutral,
                         "Recovery is done. The repaired copies are kept.".to_owned(),
+                    ),
+                    0 => (
+                        StatusTone::Neutral,
+                        "Recovery is done. The recordings are kept as they are.".to_owned(),
                     ),
                     1 => (
                         StatusTone::Warning,
@@ -278,24 +333,44 @@ impl RecoveryUi {
                     .filter(|asked| asked.key == item.key)
                     .and_then(|_| checked_copy(&item.step))
                     .map(|copy| question(&item.name, copy));
-                let removed = matches!(item.step, RecoveryStep::Removed { .. });
                 Row {
                     key: item.key,
                     name: item.name.clone(),
                     tone,
                     state,
-                    details: if removed {
+                    details: if settled_step(&item.step) {
                         Vec::new()
                     } else {
                         item.details.clone()
                     },
                     action,
+                    alternative: keeps_as_is(item).then_some(RowAction::Keep),
                     enabled,
                     question,
                 }
             })
             .collect()
     }
+}
+
+/// Whether the user can still choose what to do with a recording: nothing
+/// was done, or the last step failed and left it as it was.
+fn open_to_choice(step: &RecoveryStep) -> bool {
+    matches!(
+        step,
+        RecoveryStep::Found | RecoveryStep::RepairFailed { .. } | RecoveryStep::KeepFailed { .. }
+    )
+}
+
+/// Whether `item` is a whole recording that can be kept as it is now.
+fn keeps_as_is(item: &RecoveryItem) -> bool {
+    item.status == SessionStatus::Whole && open_to_choice(&item.step)
+}
+
+/// Whether nothing is left to do for a recording: its original was
+/// removed, or it was kept as it is.
+fn settled_step(step: &RecoveryStep) -> bool {
+    matches!(step, RecoveryStep::Removed { .. } | RecoveryStep::Kept)
 }
 
 /// The checked copy of a recording whose original may be removed.
@@ -348,6 +423,22 @@ fn describe(item: &RecoveryItem) -> (StatusTone, String, Option<RowAction>) {
         RecoveryStep::Removed { copy } => (
             StatusTone::Neutral,
             format!("The original was removed. Its copy \"{copy}\" is kept."),
+            None,
+        ),
+        RecoveryStep::Keeping => (
+            StatusTone::Accent,
+            "Checking that it is complete, then keeping it as it is…".to_owned(),
+            Some(RowAction::Working("Keeping…")),
+        ),
+        RecoveryStep::KeepFailed { reason } => (
+            StatusTone::Danger,
+            format!("Could not keep it as it is: {reason}. Nothing was changed."),
+            item.repairable
+                .then_some(RowAction::Repair("Repair to a copy")),
+        ),
+        RecoveryStep::Kept => (
+            StatusTone::Neutral,
+            "Kept as it is. It is a finished recording now.".to_owned(),
             None,
         ),
     }
@@ -760,6 +851,67 @@ mod tests {
     }
 
     #[test]
+    fn checking_again_blocks_other_steps_and_shows_the_new_list() {
+        let mut ui = RecoveryUi::default();
+        // Not before the first scan has finished.
+        assert!(!ui.can_rescan());
+        ui.apply_refresh(ui.actions, RecoveryStatus::Scanning);
+        assert!(!ui.begin_rescan());
+        ui.apply_refresh(ui.actions, scanned());
+        ui.toggle();
+        let repaired = with_step(&scanned(), 0, RecoveryStep::Repaired(full()));
+        ui.apply_refresh(ui.actions, repaired);
+        assert!(ui.ask_removal(key(0)));
+
+        let before = ui.actions;
+        assert!(ui.begin_rescan());
+        assert!(ui.busy());
+        assert_eq!(ui.confirming, None, "the question goes away");
+        assert!(!ui.begin_rescan());
+        assert!(!ui.begin_repair(key(1)));
+        assert!(!ui.ask_removal(key(0)));
+        assert!(!row(&ui, 0).enabled);
+        // A read made before the scan began is dropped.
+        assert!(!ui.apply_refresh(before, scanned()));
+
+        // The new scan finds one recording, under a new key.
+        let newer = RecoveryStatus::Scanned(RecoveryList {
+            recordings: vec![RecoveryItem {
+                key: RecordingKey { scan: 2, index: 0 },
+                ..item(0, "later.mp4", SessionStatus::Recoverable)
+            }],
+            leftovers: 0,
+        });
+        ui.finish(Ok(()), newer);
+        assert!(!ui.rescanning);
+        assert!(!ui.busy());
+        assert!(ui.open, "the report stays open");
+        let rows = ui.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "later.mp4");
+        assert!(rows[0].enabled);
+        assert!(
+            !ui.begin_repair(key(0)),
+            "keys of the earlier scan are gone"
+        );
+        assert!(ui.begin_repair(RecordingKey { scan: 2, index: 0 }));
+    }
+
+    #[test]
+    fn a_failed_scan_can_be_checked_again_and_a_refused_one_says_why() {
+        let mut ui = shown(RecoveryStatus::ScanFailed {
+            reason: "the folder could not be read".into(),
+        });
+        assert!(ui.begin_rescan());
+        ui.finish(Err(RecoveryActionError::Busy), scanned());
+        assert_eq!(
+            ui.refusal.as_deref(),
+            Some("Nothing was done: another recovery step is still running.")
+        );
+        assert!(ui.can_rescan());
+    }
+
+    #[test]
     fn when_every_original_is_removed_the_notice_says_recovery_is_done() {
         let removed = RecoveryStep::Removed {
             copy: "cut.recovered.mp4".into(),
@@ -778,6 +930,56 @@ mod tests {
                 text: "Recovery is done. The repaired copies are kept.".into(),
                 review: true,
             })
+        );
+    }
+
+    #[test]
+    fn a_whole_recording_offers_keep_as_is_until_one_choice_is_made() {
+        let whole = RecoveryStatus::Scanned(RecoveryList {
+            recordings: vec![item(0, "whole.mp4", SessionStatus::Whole)],
+            leftovers: 0,
+        });
+        let mut ui = shown(whole.clone());
+        let offered = row(&ui, 0);
+        assert_eq!(offered.action, Some(RowAction::Repair("Repair to a copy")));
+        assert_eq!(offered.alternative, Some(RowAction::Keep));
+        // Not for a recording that is not whole.
+        assert!(!shown(scanned()).begin_keep(key(0)));
+        assert!(ui.begin_keep(key(0)));
+        let keeping = row(&ui, 0);
+        assert_eq!(keeping.action, Some(RowAction::Working("Keeping…")));
+        assert_eq!(keeping.alternative, None);
+        assert!(!keeping.enabled);
+        assert!(!ui.begin_repair(key(0)));
+        // Refused, then failed: the choice is open again.
+        ui.finish(
+            Err(RecoveryActionError::Busy),
+            with_step(&whole, 0, RecoveryStep::Found),
+        );
+        assert_eq!(
+            ui.refusal.as_deref(),
+            Some("Nothing was done: another recovery step is still running.")
+        );
+        let failed = RecoveryStep::KeepFailed {
+            reason: "it does not read as complete any more".into(),
+        };
+        ui.finish(Ok(()), with_step(&whole, 0, failed));
+        let row_failed = row(&ui, 0);
+        assert_eq!(row_failed.tone, StatusTone::Danger);
+        assert_eq!(
+            row_failed.state,
+            "Could not keep it as it is: it does not read as complete any more. Nothing was \
+             changed."
+        );
+        assert_eq!(row_failed.alternative, Some(RowAction::Keep));
+        // Kept: nothing left to do, and the notice says so.
+        ui.finish(Ok(()), with_step(&whole, 0, RecoveryStep::Kept));
+        let kept = row(&ui, 0);
+        assert_eq!((kept.action, kept.alternative), (None, None));
+        assert!(kept.details.is_empty());
+        assert_eq!(
+            ui.notice().map(|notice| notice.text),
+            Some("Recovery is done. The recordings are kept as they are.".into())
         );
     }
 }

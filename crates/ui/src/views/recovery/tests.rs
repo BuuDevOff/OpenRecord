@@ -1,0 +1,292 @@
+//! The recovery report from the keyboard alone, in a headless window
+//! (ADR-0040): a fake port lists an interrupted recording, an empty one
+//! and a whole one, and counts what it is asked to do. Nothing touches
+//! the disk.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use gpui::{
+    px, size, Entity, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext, VisualTestContext,
+    Window,
+};
+use openrecord_application::ports::recovery::{SessionStatus, UnrecoverableReason};
+use openrecord_application::ports::startup_recovery::{
+    ConfirmedRemoval, RecordingKey, RecoveryActionError, RecoveryItem, RecoveryList,
+    RecoveryStatus, RecoveryStep, RepairedCopy, StartupRecovery,
+};
+
+use super::model::RowAction;
+use super::RecoveryView;
+use crate::services::UiServices;
+use crate::theme::{Appearance, ThemeSettings};
+
+const CUT: RecordingKey = RecordingKey { scan: 1, index: 0 };
+
+/// A recovery port that answers from memory.
+struct FakeRecovery {
+    status: Mutex<RecoveryStatus>,
+    scans: AtomicUsize,
+    repairs: AtomicUsize,
+    removals: AtomicUsize,
+    keeps: AtomicUsize,
+}
+
+impl FakeRecovery {
+    fn new() -> Self {
+        let item = |index, name: &str, status: SessionStatus| RecoveryItem {
+            key: RecordingKey { scan: 1, index },
+            name: name.into(),
+            status,
+            details: Vec::new(),
+            repairable: status.is_repairable(),
+            step: RecoveryStep::Found,
+        };
+        Self {
+            status: Mutex::new(RecoveryStatus::Scanned(RecoveryList {
+                recordings: vec![
+                    item(0, "cut.mp4", SessionStatus::Recoverable),
+                    item(
+                        1,
+                        "empty.mp4",
+                        SessionStatus::Unrecoverable(UnrecoverableReason::Empty),
+                    ),
+                    item(2, "whole.mp4", SessionStatus::Whole),
+                ],
+                leftovers: 0,
+            })),
+            scans: AtomicUsize::new(0),
+            repairs: AtomicUsize::new(0),
+            removals: AtomicUsize::new(0),
+            keeps: AtomicUsize::new(0),
+        }
+    }
+
+    fn set_step(&self, key: RecordingKey, step: RecoveryStep) {
+        let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+        if let RecoveryStatus::Scanned(list) = &mut *status {
+            if let Some(item) = list.recordings.iter_mut().find(|item| item.key == key) {
+                item.step = step;
+            }
+        }
+    }
+}
+
+impl StartupRecovery for FakeRecovery {
+    fn status(&self) -> RecoveryStatus {
+        self.status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn scan(&self) -> Result<(), RecoveryActionError> {
+        self.scans.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn repair(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        self.repairs.fetch_add(1, Ordering::SeqCst);
+        self.set_step(
+            key,
+            RecoveryStep::Repaired(RepairedCopy {
+                name: "cut.recovered.mp4".into(),
+                kept: Duration::from_secs(4),
+                missing: None,
+            }),
+        );
+        Ok(())
+    }
+
+    fn keep_as_is(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        self.keeps.fetch_add(1, Ordering::SeqCst);
+        self.set_step(key, RecoveryStep::Kept);
+        Ok(())
+    }
+
+    fn remove_original(&self, removal: &ConfirmedRemoval) -> Result<(), RecoveryActionError> {
+        self.removals.fetch_add(1, Ordering::SeqCst);
+        self.set_step(
+            removal.key,
+            RecoveryStep::Removed {
+                copy: removal.copy.clone(),
+            },
+        );
+        Ok(())
+    }
+}
+
+struct Rig {
+    cx: VisualTestContext,
+    view: Entity<RecoveryView>,
+    port: Arc<FakeRecovery>,
+}
+
+fn open() -> Rig {
+    let port = Arc::new(FakeRecovery::new());
+    let mut app = TestAppContext::single();
+    app.set_global(UiServices {
+        recovery: Arc::clone(&port) as Arc<dyn StartupRecovery>,
+        ..UiServices::in_memory()
+    });
+    app.set_global(Appearance {
+        settings: ThemeSettings::default(),
+    });
+    let window = app.open_window(size(px(1200.0), px(800.0)), |_, cx| RecoveryView::new(cx));
+    let view = window
+        .root(&mut app)
+        .expect("the window's root is the view");
+    let mut cx = VisualTestContext::from_window(window.into(), &app);
+    cx.run_until_parked();
+    frame(&mut cx);
+    Rig { cx, view, port }
+}
+
+fn frame(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.update(Window::simulate_next_frame);
+    cx.run_until_parked();
+}
+
+/// Press and release `key`, then draw a frame.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("a key name");
+    cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(KeyUpEvent { keystroke });
+    frame(cx);
+}
+
+/// Which Tab stop of the view has the focus, by name.
+fn focused(rig: &mut Rig) -> Option<&'static str> {
+    let view = rig.view.clone();
+    rig.cx.update(|window, cx| {
+        view.read_with(cx, |view, _| {
+            let stops = &view.stops;
+            let first_row = stops.rows.first();
+            [
+                ("review", Some(&stops.review)),
+                ("rescan", Some(&stops.rescan)),
+                ("hide", Some(&stops.hide)),
+                ("row", first_row),
+                ("keep", Some(&stops.keep)),
+                ("remove", Some(&stops.remove)),
+            ]
+            .into_iter()
+            .find(|(_, stop)| stop.is_some_and(|stop| stop.is_focused(window)))
+            .map(|(name, _)| name)
+        })
+    })
+}
+
+#[test]
+fn the_report_is_used_from_the_keyboard_alone() {
+    let mut rig = open();
+    let view = rig.view.clone();
+    rig.cx.update(|window, cx| {
+        let review = view.read_with(cx, |view, _| view.stops.review.clone());
+        window.focus(&review, cx);
+    });
+    frame(&mut rig.cx);
+    assert_eq!(focused(&mut rig), Some("review"));
+
+    // Enter opens the report; Tab walks Check again, Hide, then the
+    // interrupted recording's button. The empty one has none.
+    press(&mut rig.cx, "enter");
+    assert!(rig.view.read_with(&rig.cx, |view, _| view.ui.open));
+    press(&mut rig.cx, "tab");
+    assert_eq!(focused(&mut rig), Some("rescan"));
+    press(&mut rig.cx, "tab");
+    assert_eq!(focused(&mut rig), Some("hide"));
+    press(&mut rig.cx, "tab");
+    assert_eq!(focused(&mut rig), Some("row"));
+    press(&mut rig.cx, "shift-tab");
+    assert_eq!(focused(&mut rig), Some("hide"));
+    press(&mut rig.cx, "tab");
+
+    // Repair from the keyboard; the focus stays on the row, whose button
+    // now offers to remove the original.
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.port.repairs.load(Ordering::SeqCst), 1);
+    assert_eq!(focused(&mut rig), Some("row"));
+
+    // The question takes the focus to Keep; Escape drops it and gives the
+    // focus back to the row.
+    press(&mut rig.cx, "enter");
+    assert_eq!(focused(&mut rig), Some("keep"));
+    press(&mut rig.cx, "escape");
+    assert_eq!(focused(&mut rig), Some("row"));
+    let asked = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.confirming.clone());
+    assert_eq!(asked, None);
+    assert!(rig.view.read_with(&rig.cx, |view, _| view.ui.open));
+
+    // Keep from the keyboard keeps the original, back on the row.
+    press(&mut rig.cx, "enter");
+    press(&mut rig.cx, "enter");
+    assert_eq!(focused(&mut rig), Some("row"));
+    assert_eq!(rig.port.removals.load(Ordering::SeqCst), 0);
+
+    // Tab from Keep reaches Remove original, which removes it.
+    press(&mut rig.cx, "enter");
+    assert_eq!(focused(&mut rig), Some("keep"));
+    press(&mut rig.cx, "tab");
+    assert_eq!(focused(&mut rig), Some("remove"));
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.port.removals.load(Ordering::SeqCst), 1);
+    let status = rig.port.status();
+    let RecoveryStatus::Scanned(list) = status else {
+        panic!("a list");
+    };
+    assert!(matches!(
+        list.recordings[usize::try_from(CUT.index).expect("an index")].step,
+        RecoveryStep::Removed { .. }
+    ));
+
+    // Check again scans the folder anew.
+    rig.cx.update(|window, cx| {
+        let rescan = view.read_with(cx, |view, _| view.stops.rescan.clone());
+        window.focus(&rescan, cx);
+    });
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.port.scans.load(Ordering::SeqCst), 1);
+    assert!(!rig.view.read_with(&rig.cx, |view, _| view.ui.rescanning));
+}
+
+#[test]
+fn a_whole_recording_is_kept_as_it_is_from_the_keyboard() {
+    let mut rig = open();
+    rig.view.update(&mut rig.cx, |view, cx| view.toggle(cx));
+    frame(&mut rig.cx);
+    let row = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(2));
+    assert_eq!(row.action, Some(RowAction::Repair("Repair to a copy")));
+    assert_eq!(row.alternative, Some(RowAction::Keep));
+    let (repair, keep) = rig.view.read_with(&rig.cx, |view, _| {
+        (
+            view.stops.rows[2].clone(),
+            view.stops.alternatives[2].clone(),
+        )
+    });
+    // Tab goes from its Repair to its Keep as is.
+    rig.cx.update(|window, cx| window.focus(&repair, cx));
+    frame(&mut rig.cx);
+    press(&mut rig.cx, "tab");
+    let on_keep = rig.cx.update(|window, _| keep.is_focused(window));
+    assert!(on_keep, "Tab reaches Keep as is");
+    press(&mut rig.cx, "enter");
+    assert_eq!(rig.port.keeps.load(Ordering::SeqCst), 1);
+    assert_eq!(rig.port.repairs.load(Ordering::SeqCst), 0);
+    let row = rig
+        .view
+        .read_with(&rig.cx, |view, _| view.ui.rows().swap_remove(2));
+    assert_eq!(row.state, "Kept as it is. It is a finished recording now.");
+    assert_eq!((row.action, row.alternative), (None, None));
+    assert!(row.details.is_empty());
+}

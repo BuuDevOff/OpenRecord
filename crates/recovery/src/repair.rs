@@ -2,9 +2,11 @@
 //!
 //! A repaired copy is a byte-identical prefix of the recording: `ftyp` and
 //! `moov` as they are, then the complete fragments up to the chosen
-//! boundary. Nothing is rewritten and no `mfra` is added, so the copy stays
+//! boundary. When damaged fragments in the middle are left out, the whole
+//! fragments after them follow with their sequence numbers renumbered
+//! ([`crate::splice`], ADR-0073). No `mfra` is added, so the copy stays
 //! valid for any codec and any number of tracks, and its validation is an
-//! exact comparison.
+//! exact comparison with the bytes the recording gives.
 //!
 //! The recording and its journal are only ever opened for reading. The
 //! copy is published without replacing anything:
@@ -24,23 +26,32 @@
 //!    directory is synced.
 //!
 //! Every error and every cancellation removes the files of steps 4 and 5.
+//!
+//! Progress counts the bytes of the recording walked in step 1, then the
+//! bytes of the copy written in step 5 and walked in step 6 (ADR-0073).
 
 use std::collections::BTreeSet;
 use std::fs::{self, File};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::recovery::{
-    display_name, Content, RecoveryError, RepairExtent, RepairOutput, SessionScan,
+    display_name, Content, ProgressReport, RecoveryError, RecoveryPhase, RepairExtent,
+    RepairOutput, SessionScan,
 };
 
 use crate::journal::sync_parent;
+use crate::journal::FragmentChecksum;
 use crate::naming::{
     media_of_journal, output_name, output_of, partial_name, partial_of, MAX_OUTPUTS,
 };
+use crate::progress::Meter;
+use crate::scanner::{session_checksums, Limits};
 use crate::space::SpaceProbe;
-use crate::walk::{walk, Keep, Stop, WalkLimits, WalkOutcome};
+use crate::splice::{emit, EmitError, Plan};
+use crate::walk::{walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
 
 /// Bytes copied or compared per read.
 pub(crate) const CHUNK: usize = 1 << 20;
@@ -48,10 +59,12 @@ pub(crate) const CHUNK: usize = 1 << 20;
 /// What a repair needs besides the session.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RepairSettings<'a> {
-    pub limits: WalkLimits,
+    pub limits: Limits,
     /// Free space required on top of the copy.
     pub margin: u64,
     pub space: &'a dyn SpaceProbe,
+    /// Progress reports per repair, at most (and the last).
+    pub progress_steps: u32,
 }
 
 /// The directory and the file name of a recording.
@@ -68,6 +81,15 @@ pub(crate) fn split_media(media: &Path) -> Result<(PathBuf, String), RecoveryErr
         _ => PathBuf::from("."),
     };
     Ok((directory, name.to_owned()))
+}
+
+/// The error for a pass over `path` that failed with `error`: cancelled
+/// when the work was, else the I/O error.
+pub(crate) fn stopped(meter: &Meter<'_>, path: &Path, error: &io::Error) -> RecoveryError {
+    match meter.check() {
+        Err(cancelled) => cancelled,
+        Ok(()) => RecoveryError::io(path, error),
+    }
 }
 
 pub(crate) fn cancelled(cancel: &CancellationToken) -> Result<(), RecoveryError> {
@@ -143,6 +165,7 @@ pub(crate) fn repair(
     session: &SessionScan,
     extent: RepairExtent,
     cancel: &CancellationToken,
+    progress: ProgressReport<'_>,
 ) -> Result<RepairOutput, RecoveryError> {
     let name = session.media_name();
     if !session.status.is_repairable() {
@@ -168,16 +191,35 @@ pub(crate) fn repair(
     };
     let (directory, media_name) = split_media(&session.media)?;
     cancelled(cancel)?;
+    // The recording is walked as the scan walked it: against the same
+    // journal's checksums.
+    let checksums = session_checksums(&settings.limits, session)?;
 
     // 1. One handle on the recording, read only, for the check and the
     //    copy.
     let media = &session.media;
     let mut original = File::open(media).map_err(|error| RecoveryError::io(media, &error))?;
-    if !holds(&mut original, target, &settings.limits)
+    let media_len = original
+        .metadata()
         .map_err(|error| RecoveryError::io(media, &error))?
-    {
+        .len();
+    let mut meter = Meter::new(
+        RecoveryPhase::Repair,
+        media_len.saturating_add(target.bytes.saturating_mul(2)),
+        settings.progress_steps,
+        progress,
+        cancel,
+    );
+    let planned = plan(
+        &mut original,
+        target,
+        &settings.limits.walk,
+        &checksums,
+        &mut meter,
+    );
+    let Some(plan) = planned.map_err(|error| stopped(&meter, media, &error))? else {
         return Err(RecoveryError::ChangedSinceScan { name });
-    }
+    };
 
     // 2. Unfinished files of an earlier repair.
     let removed_leftovers = remove_leftovers(&directory, &media_name)?;
@@ -191,7 +233,7 @@ pub(crate) fn repair(
                 name: display_name(&directory),
                 kind: error.kind(),
             })?;
-    let needed = target.bytes.saturating_add(settings.margin);
+    let needed = plan.len().saturating_add(settings.margin);
     if available < needed {
         return Err(RecoveryError::InsufficientSpace { needed, available });
     }
@@ -200,22 +242,26 @@ pub(crate) fn repair(
     // checks for cancellation before its first chunk.
     let mut cleanup = Cleanup::default();
     let (output, partial, mut copy) = reserve(&directory, &media_name, &mut cleanup)?;
-    copy_prefix(
+    copy_planned(
         &mut original,
         media,
-        &mut copy,
-        &partial,
-        target.bytes,
-        cancel,
+        &plan,
+        &settings.limits.walk,
+        (&mut copy, &partial),
+        &mut meter,
     )?;
     drop(original);
 
     // 6. Synced, and walked again.
     copy.sync_all()
         .map_err(|error| RecoveryError::io(&partial, &error))?;
-    if !holds_exactly(&mut copy, target, &settings.limits)
-        .map_err(|error| RecoveryError::io(&partial, &error))?
-    {
+    let whole = holds_exactly(
+        &mut copy,
+        (target, plan.len()),
+        &settings.limits.walk,
+        &mut meter,
+    );
+    if !whole.map_err(|error| stopped(&meter, &partial, &error))? {
         return Err(RecoveryError::CopyCheckFailed {
             name: display_name(&output),
         });
@@ -226,9 +272,10 @@ pub(crate) fn repair(
     // 7. Published under the reserved name.
     fs::rename(&partial, &output).map_err(|error| RecoveryError::io(&output, &error))?;
     cleanup.forget(&partial);
-    cleanup.expect_len(&output, Some(target.bytes));
+    cleanup.expect_len(&output, Some(plan.len()));
     sync_parent(&output).map_err(|error| RecoveryError::io(&directory, &error))?;
     cleanup.disarm();
+    meter.finish();
     Ok(RepairOutput {
         media: session.media.clone(),
         output,
@@ -238,35 +285,69 @@ pub(crate) fn repair(
     })
 }
 
-/// Whether the file has a fragment boundary at `target.bytes` holding
-/// exactly `target`.
-fn holds(file: &mut File, target: &Content, limits: &WalkLimits) -> io::Result<bool> {
-    let len = file.metadata()?.len();
-    Ok(match walk(file, len, limits, Keep::At(&[target.bytes]))? {
-        WalkOutcome::Walked(found) => found
-            .boundary_at(target.bytes)
-            .is_some_and(|boundary| found.content(boundary) == *target),
-        WalkOutcome::Header(_) => false,
-    })
-}
-
-/// Whether the file is exactly `target`: whole, ending at its last
-/// fragment, with no index.
-pub(crate) fn holds_exactly(
+/// How to copy `target` from the file: `None` unless it still has a
+/// fragment boundary at `target.bytes` holding exactly `target`, or, past
+/// damage, still holds the fragments the scan kept after it.
+fn plan(
     file: &mut File,
     target: &Content,
     limits: &WalkLimits,
+    checksums: &[FragmentChecksum],
+    meter: &mut Meter<'_>,
+) -> io::Result<Option<Plan>> {
+    let len = file.metadata()?.len();
+    let keep = [target.bytes];
+    meter.pass();
+    let mut progress = meter.walk_progress();
+    let options = WalkOptions {
+        checksums,
+        salvage: true,
+        collect: true,
+        progress: Some(&mut progress),
+        ..WalkOptions::keep(Keep::At(&keep))
+    };
+    Ok(match walk_with(file, len, limits, options)? {
+        WalkOutcome::Walked(found) => Plan::for_target(&found, target),
+        WalkOutcome::Header(_) => None,
+    })
+}
+
+/// Whether the file, `copy_len` bytes long, is exactly `target`: whole,
+/// ending at its last fragment, with no index; or, for Matroska, whole
+/// up to its last cluster, followed by nothing but its `Cues`.
+fn holds_exactly(
+    file: &mut File,
+    (target, copy_len): (&Content, u64),
+    limits: &WalkLimits,
+    meter: &mut Meter<'_>,
 ) -> io::Result<bool> {
     let len = file.metadata()?.len();
-    if len != target.bytes {
+    if len != copy_len {
         return Ok(false);
     }
-    Ok(match walk(file, len, limits, Keep::At(&[]))? {
+    // The copy holds no gap of its own: what the recording left out is
+    // not part of what the copy holds.
+    let expected = Content {
+        left_out: Duration::ZERO,
+        ..target.clone()
+    };
+    meter.pass();
+    let mut progress = meter.walk_progress();
+    // The end of the clusters kept is a boundary: a Matroska cluster of
+    // unknown size the copy could not fill in ends there.
+    let keep = [target.bytes];
+    let options = WalkOptions {
+        progress: Some(&mut progress),
+        ..WalkOptions::keep(Keep::At(&keep))
+    };
+    Ok(match walk_with(file, len, limits, options)? {
         WalkOutcome::Walked(found) => {
-            found.stop == Stop::EndOfFile
-                && !found.has_index
-                && found.last().end == len
-                && found.content(found.last()) == *target
+            let ends_right = if found.matroska().is_some() {
+                found.last().end == target.bytes
+            } else {
+                !found.has_index && found.last().end == len
+            };
+            found.stop == Stop::EndOfFile && ends_right && found.content(found.last()) == expected
         }
         WalkOutcome::Header(_) => false,
     })
@@ -356,39 +437,45 @@ fn reserve(
     })
 }
 
-/// Copy the first `len` bytes of `source` to `target`.
-fn copy_prefix(
+/// Write the bytes of the copy `plan` describes, read from `source`, to
+/// `target`.
+fn copy_planned(
     source: &mut File,
     source_path: &Path,
-    target: &mut File,
-    target_path: &Path,
-    len: u64,
-    cancel: &CancellationToken,
+    plan: &Plan,
+    limits: &WalkLimits,
+    target: (&mut File, &Path),
+    meter: &mut Meter<'_>,
 ) -> Result<(), RecoveryError> {
-    source
-        .seek(SeekFrom::Start(0))
-        .map_err(|error| RecoveryError::io(source_path, &error))?;
-    let mut buffer = vec![0_u8; CHUNK];
-    let mut left = len;
-    while left > 0 {
-        cancelled(cancel)?;
-        let chunk = usize::try_from(left).map_or(CHUNK, |left| left.min(CHUNK));
-        match source.read_exact(&mut buffer[..chunk]) {
-            Ok(()) => {}
-            // The recording is shorter than when it was checked.
-            Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {
-                return Err(RecoveryError::ChangedSinceScan {
-                    name: display_name(source_path),
-                });
-            }
-            Err(error) => return Err(RecoveryError::io(source_path, &error)),
-        }
+    let (target, target_path) = target;
+    meter.pass();
+    let mut written = 0_u64;
+    let mut write = |bytes: &[u8]| -> Result<bool, RecoveryError> {
+        meter.check()?;
         target
-            .write_all(&buffer[..chunk])
+            .write_all(bytes)
             .map_err(|error| RecoveryError::io(target_path, &error))?;
-        left -= chunk as u64;
+        written += bytes.len() as u64;
+        meter.at(written);
+        Ok(true)
+    };
+    match emit(source, plan, limits, &mut write) {
+        Ok(()) => Ok(()),
+        Err(EmitError::Sink(error)) => Err(error),
+        // The recording is shorter, or holds other fragments, than when
+        // it was checked.
+        Err(EmitError::Source(error))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::InvalidData
+            ) =>
+        {
+            Err(RecoveryError::ChangedSinceScan {
+                name: display_name(source_path),
+            })
+        }
+        Err(EmitError::Source(error)) => Err(RecoveryError::io(source_path, &error)),
     }
-    Ok(())
 }
 
 #[cfg(test)]

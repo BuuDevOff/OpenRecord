@@ -495,6 +495,10 @@ impl StartupRecovery for UnavailableStartupRecovery {
     fn remove_original(&self, _removal: &ConfirmedRemoval) -> Result<(), RecoveryActionError> {
         Err(RecoveryActionError::Unavailable(self.reason.clone()))
     }
+
+    fn keep_as_is(&self, _key: RecordingKey) -> Result<(), RecoveryActionError> {
+        Err(RecoveryActionError::Unavailable(self.reason.clone()))
+    }
 }
 
 /// A recordings folder that this build does not have: nothing names a

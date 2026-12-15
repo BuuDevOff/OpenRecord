@@ -15,12 +15,18 @@
 //! ISO/IEC 14496-12 itself was not consulted: they are unverified against
 //! the standard.
 
-use std::io::{self, Read, Seek};
+use std::io::{self, Read, Seek, SeekFrom};
 use std::time::Duration;
 
-use openrecord_application::ports::recovery::{Content, Defect, TrackContent, TrackKind};
+use openrecord_application::ports::recovery::{
+    Content, Defect, StopReason, TrackContent, TrackKind,
+};
 
 use crate::bmff::{children, read_body, read_header, BoxHeader, Fields, HeaderRead};
+use crate::ebml;
+use crate::journal::{find_checksum, FragmentChecksum};
+use crate::matroska;
+pub(crate) use crate::matroska::Layout;
 
 const MIB: u64 = 1 << 20;
 
@@ -44,7 +50,7 @@ pub(crate) enum Keep<'a> {
 }
 
 impl Keep<'_> {
-    fn keeps(self, end: u64) -> bool {
+    pub(crate) fn keeps(self, end: u64) -> bool {
         match self {
             Self::At(ends) => ends.contains(&end),
             #[cfg(test)]
@@ -52,6 +58,50 @@ impl Keep<'_> {
         }
     }
 }
+
+/// Reports how far a walk got, as an offset in the file, and says whether
+/// to go on: `false` stops the walk with [`cancelled_error`].
+pub(crate) type Progress<'a> = &'a mut dyn FnMut(u64) -> bool;
+
+/// What a walk checks, keeps and reports besides the structure.
+pub(crate) struct WalkOptions<'a> {
+    /// The boundaries to keep.
+    pub keep: Keep<'a>,
+    /// Content checksums from the journal, by fragment. A fragment whose
+    /// checksum is here is read whole and must match it
+    /// ([`Defect::Checksum`]); the others are checked by structure only.
+    pub checksums: &'a [FragmentChecksum],
+    /// Told the offsets the walk reaches.
+    pub progress: Option<Progress<'a>>,
+    /// Past the first fragment that is not whole, look for whole fragments
+    /// further on and keep them ([`Salvage`], ADR-0073).
+    pub salvage: bool,
+    /// Note what a copy of a Matroska file needs from each cluster: its
+    /// cue point and an unknown size to fill in ([`Layout`]). MP4 walks
+    /// ignore it.
+    pub collect: bool,
+}
+
+impl<'a> WalkOptions<'a> {
+    /// Keep `keep`, check structure only, report nothing.
+    pub(crate) fn keep(keep: Keep<'a>) -> Self {
+        Self {
+            keep,
+            checksums: &[],
+            progress: None,
+            salvage: false,
+            collect: false,
+        }
+    }
+}
+
+/// The error of a walk its progress callback stopped.
+pub(crate) fn cancelled_error() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "the walk was cancelled")
+}
+
+/// Bytes read per read while a fragment's checksum is computed.
+const CHECKSUM_CHUNK: usize = 1 << 20;
 
 /// Caps on what the walker reads into memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +138,8 @@ pub(crate) struct Track {
     /// (ADR-0022). The writer counts an audio track's duration from
     /// there, and so does the walker; 0 for video and without an edit.
     pub presentation_start: u64,
+    /// The `trex` default sample flags.
+    pub default_flags: u32,
 }
 
 /// The init segment: `ftyp` and `moov`.
@@ -126,8 +178,12 @@ pub(crate) enum HeaderFailure {
     /// `ftyp` or `moov` is malformed, `moov` does not follow `ftyp`, or it
     /// declares more than [`MAX_TRACKS`] tracks.
     Damaged,
-    /// No `mvex`/`trex`, or samples in `moov`.
+    /// No `mvex`/`trex`, or samples in `moov`: a classic MP4 or MOV with
+    /// its `moov`.
     NotFragmented,
+    /// A classic MP4 or MOV whose `moov` was never written: `ftyp`, then
+    /// `mdat` (or padding) up to the end of the file or a box cut short.
+    MovieMissing,
 }
 
 /// Why the walk stopped.
@@ -144,6 +200,21 @@ pub(crate) enum Stop {
         defect: Defect,
     },
     Unwritten,
+}
+
+impl Stop {
+    /// The reason a scan reports for this stop.
+    pub(crate) fn reason(&self) -> StopReason {
+        match self {
+            Self::EndOfFile => StopReason::EndOfFile,
+            Self::Cut { .. } => StopReason::Cut,
+            Self::Damaged { fragment, defect } => StopReason::Damaged {
+                fragment: *fragment,
+                defect: *defect,
+            },
+            Self::Unwritten => StopReason::Unwritten,
+        }
+    }
 }
 
 /// A track fragment whose decode time is not where the track's previous
@@ -167,15 +238,79 @@ pub(crate) struct Walk {
     pub init: Init,
     /// The init boundary first, then the kept ones, then the last one, in
     /// increasing order.
-    boundaries: Vec<Boundary>,
+    pub(crate) boundaries: Vec<Boundary>,
     pub stop: Stop,
     /// A valid `mfra` ends the file.
     pub has_index: bool,
     pub notes: Vec<TimelineNote>,
     pub more_notes: u64,
+    /// Whole fragments found after the first one that is not, when a
+    /// salvaging walk found any.
+    pub salvage: Option<Box<Salvage>>,
+    /// The file's format, and for Matroska where its parts are.
+    pub format: Format,
+}
+
+/// The format of a walked file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Format {
+    /// Fragmented MP4: fragments are `moof` + `mdat` pairs.
+    Bmff,
+    /// Matroska or WebM: fragments are clusters (ADR-0073).
+    Matroska(Box<Layout>),
 }
 
 impl Walk {
+    /// Where the parts of a Matroska file are; `None` for an MP4.
+    pub(crate) fn matroska(&self) -> Option<&Layout> {
+        match &self.format {
+            Format::Bmff => None,
+            Format::Matroska(layout) => Some(layout),
+        }
+    }
+
+    /// How far a duration read from the file may be from the one the
+    /// writer counted: zero for MP4, whose samples carry their durations;
+    /// two ticks for Matroska, whose blocks carry rounded times and no
+    /// duration.
+    pub(crate) fn duration_tolerance(&self) -> Duration {
+        self.matroska().map_or(Duration::ZERO, |layout| {
+            Duration::from_nanos(layout.timestamp_scale.saturating_mul(2))
+        })
+    }
+
+    /// What a repair keeps: the fragments before the first damage, and
+    /// those a salvaging walk found after it. Its `bytes` is the length of
+    /// the copy holding them.
+    pub(crate) fn recovered(&self) -> Content {
+        match &self.salvage {
+            None => self.content(self.last()),
+            Some(salvage) => {
+                let mut content = self.content(&salvage.end);
+                content.bytes = salvage.copy_len;
+                content.left_out = salvage
+                    .gaps
+                    .iter()
+                    .fold(Duration::ZERO, |sum, gap| sum.saturating_add(gap.duration));
+                content
+            }
+        }
+    }
+
+    /// Why the walk ended: after the last fragment kept.
+    pub(crate) fn final_stop(&self) -> &Stop {
+        self.salvage
+            .as_ref()
+            .map_or(&self.stop, |salvage| &salvage.stop)
+    }
+
+    /// The offset in the file just past the last fragment kept.
+    pub(crate) fn kept_end(&self) -> u64 {
+        self.salvage
+            .as_ref()
+            .map_or(self.last().end, |salvage| salvage.end.end)
+    }
+
     /// Every kept boundary, the end of the init segment first.
     #[cfg(test)]
     pub(crate) fn boundaries(&self) -> &[Boundary] {
@@ -219,6 +354,7 @@ impl Walk {
         Content {
             bytes: boundary.end,
             fragments: boundary.fragments,
+            left_out: Duration::ZERO,
             samples: tracks
                 .iter()
                 .fold(0_u64, |sum, track| sum.saturating_add(track.samples)),
@@ -270,67 +406,224 @@ pub(crate) fn fourcc_label(code: [u8; 4]) -> String {
 }
 
 /// Walk the `len` first bytes of `source`, keeping the boundaries `keep`
-/// names. Only I/O errors are errors; every malformed input is an outcome.
+/// names, checking structure only. Only I/O errors are errors; every
+/// malformed input is an outcome.
+#[cfg(test)]
 pub(crate) fn walk<R: Read + Seek>(
     source: &mut R,
     len: u64,
     limits: &WalkLimits,
     keep: Keep<'_>,
 ) -> io::Result<WalkOutcome> {
+    walk_with(source, len, limits, WalkOptions::keep(keep))
+}
+
+/// Walk the `len` first bytes of `source` as `options` say: keeping
+/// boundaries, checking checksums, salvaging past damage, reporting
+/// progress. A progress callback that returns `false` ends the walk with
+/// [`cancelled_error`].
+pub(crate) fn walk_with<R: Read + Seek>(
+    source: &mut R,
+    len: u64,
+    limits: &WalkLimits,
+    options: WalkOptions<'_>,
+) -> io::Result<WalkOutcome> {
+    if starts_with(source, len, &ebml::MAGIC)? {
+        return matroska::walk(source, len, limits, options);
+    }
     let init = match read_init(source, len, limits)? {
         Ok(init) => init,
         Err(failure) => return Ok(WalkOutcome::Header(failure)),
     };
+    let WalkOptions {
+        keep,
+        checksums,
+        progress,
+        salvage,
+        collect: _,
+    } = options;
     let mut state = State::new(&init, keep);
-    let mut at = init.end;
-    let mut has_index = false;
-    let stop = loop {
-        if at == len {
-            break Stop::EndOfFile;
-        }
-        let next = state.fragments + 1;
-        let header = match read_header(source, at, len)? {
-            HeaderRead::Box(header) => header,
-            HeaderRead::Cut => break Stop::Cut { cut_fragment: None },
-            HeaderRead::Unwritten => break Stop::Unwritten,
-            HeaderRead::ZeroSize | HeaderRead::TooSmall => {
-                break damaged(next, Defect::BoxSize);
-            }
-        };
-        match &header.kind {
-            b"moof" => match read_fragment(source, len, limits, &init, &mut state, &header)? {
-                Ok(end) => at = end,
-                Err(stop) => break stop,
-            },
-            b"mfra" => {
-                if let Err(stop) = read_index(source, len, limits, &header, next)? {
-                    break stop;
-                }
-                has_index = true;
-                break Stop::EndOfFile;
-            }
-            _ => break damaged(next, Defect::UnexpectedBox),
-        }
+    let mut check = Check {
+        checksums,
+        progress,
+        buffer: Vec::new(),
     };
-    state.keep_last();
+    check.reached(init.end)?;
+    let mut walker = Walker {
+        source,
+        len,
+        limits,
+        init: &init,
+        state: &mut state,
+        check: &mut check,
+    };
+    let (stop, has_index) = walker.fragments(init.end)?;
+    walker.state.keep_last();
+    let boundaries = std::mem::take(&mut walker.state.boundaries);
+    let salvaged = if salvage && stop != Stop::EndOfFile {
+        walker.salvage(&stop)?
+    } else {
+        None
+    };
     Ok(WalkOutcome::Walked(Walk {
         len,
-        init,
-        boundaries: state.boundaries,
+        init: init.clone(),
+        boundaries,
         stop,
         has_index,
-        notes: state.notes,
+        notes: std::mem::take(&mut state.notes),
         more_notes: state.more_notes,
+        salvage: salvaged.map(Box::new),
+        format: Format::Bmff,
     }))
+}
+
+/// Whether the file starts with `magic`.
+fn starts_with<R: Read + Seek>(source: &mut R, len: u64, magic: &[u8]) -> io::Result<bool> {
+    if len < magic.len() as u64 {
+        return Ok(false);
+    }
+    let mut head = [0_u8; 8];
+    let head = &mut head[..magic.len()];
+    source.seek(SeekFrom::Start(0))?;
+    source.read_exact(head)?;
+    Ok(head == magic)
+}
+
+/// A walk in progress over one file.
+struct Walker<'w, 'k, 'c, R> {
+    source: &'w mut R,
+    len: u64,
+    limits: &'w WalkLimits,
+    init: &'w Init,
+    state: &'w mut State<'k>,
+    check: &'w mut Check<'c>,
+}
+
+impl<R: Read + Seek> Walker<'_, '_, '_, R> {
+    /// Walk box by box from `at` until something is not a whole fragment.
+    /// Returns why, and whether a valid index ended the file.
+    fn fragments(&mut self, mut at: u64) -> io::Result<(Stop, bool)> {
+        loop {
+            if at == self.len {
+                return Ok((Stop::EndOfFile, false));
+            }
+            let next = self.state.next_sequence;
+            let header = match read_header(self.source, at, self.len)? {
+                HeaderRead::Box(header) => header,
+                HeaderRead::Cut => return Ok((Stop::Cut { cut_fragment: None }, false)),
+                HeaderRead::Unwritten => return Ok((Stop::Unwritten, false)),
+                HeaderRead::ZeroSize | HeaderRead::TooSmall => {
+                    return Ok((damaged(next, Defect::BoxSize), false));
+                }
+            };
+            match &header.kind {
+                b"moof" => match self.fragment(&header)? {
+                    Ok(fragment) => {
+                        at = fragment.end;
+                        self.check.reached(at)?;
+                    }
+                    Err(stop) => return Ok((stop, false)),
+                },
+                b"mfra" => {
+                    if let Err(stop) =
+                        read_index(self.source, self.len, self.limits, &header, next)?
+                    {
+                        return Ok((stop, false));
+                    }
+                    return Ok((Stop::EndOfFile, true));
+                }
+                _ => return Ok((damaged(next, Defect::UnexpectedBox), false)),
+            }
+        }
+    }
+
+    /// Read the fragment whose `moof` is `moof`.
+    fn fragment(&mut self, moof: &BoxHeader) -> io::Result<Result<Fragment, Stop>> {
+        read_fragment(
+            self.source,
+            self.len,
+            self.limits,
+            self.init,
+            self.state,
+            self.check,
+            moof,
+        )
+    }
 }
 
 fn damaged(fragment: u64, defect: Defect) -> Stop {
     Stop::Damaged { fragment, defect }
 }
 
+/// The content checks and the progress of a walk.
+struct Check<'a> {
+    checksums: &'a [FragmentChecksum],
+    progress: Option<Progress<'a>>,
+    /// Reused for every fragment read whole; allocated at the first.
+    buffer: Vec<u8>,
+}
+
+impl Check<'_> {
+    /// Report `offset`; an error when the callback says to stop.
+    fn reached(&mut self, offset: u64) -> io::Result<()> {
+        let go_on = self
+            .progress
+            .as_mut()
+            .is_none_or(|progress| progress(offset));
+        if go_on {
+            Ok(())
+        } else {
+            Err(cancelled_error())
+        }
+    }
+
+    /// Whether the fragment `sequence`, from `start` to `end`, matches the
+    /// checksum the journal recorded for it. A fragment without one
+    /// matches: it is not checked.
+    fn matches<R: Read + Seek>(
+        &mut self,
+        source: &mut R,
+        sequence: u64,
+        start: u64,
+        end: u64,
+    ) -> io::Result<bool> {
+        let Some(expected) = find_checksum(self.checksums, sequence).copied() else {
+            return Ok(true);
+        };
+        if (expected.start, expected.end) != (start, end) {
+            return Ok(false);
+        }
+        if self.buffer.is_empty() {
+            self.buffer = vec![0; CHECKSUM_CHUNK];
+        }
+        source.seek(SeekFrom::Start(start))?;
+        let mut hasher = crc32fast::Hasher::new();
+        let mut at = start;
+        while at < end {
+            let chunk =
+                usize::try_from(end - at).map_or(CHECKSUM_CHUNK, |left| left.min(CHECKSUM_CHUNK));
+            source.read_exact(&mut self.buffer[..chunk])?;
+            hasher.update(&self.buffer[..chunk]);
+            at += chunk as u64;
+            self.reached(at)?;
+        }
+        Ok(hasher.finalize() == expected.crc32)
+    }
+}
+
 /// Running totals of a walk.
 struct State<'k> {
+    /// Fragments kept.
     fragments: u64,
+    /// The sequence number the next fragment must have.
+    next_sequence: u64,
+    /// The timescale of each track.
+    timescales: Vec<u32>,
+    /// Per track: its next fragment resumes after a gap, so its jump is
+    /// the gap's, not a timeline note. A track the first fragment after a
+    /// gap does not hold resumes in a later one.
+    resuming: Vec<bool>,
     /// End of the last validated fragment, or of the init segment.
     end: u64,
     totals: Vec<TrackTotals>,
@@ -347,6 +640,9 @@ impl<'k> State<'k> {
     fn new(init: &Init, keep: Keep<'k>) -> Self {
         let mut state = Self {
             fragments: 0,
+            next_sequence: 1,
+            timescales: init.tracks.iter().map(|track| track.timescale).collect(),
+            resuming: vec![false; init.tracks.len()],
             end: init.end,
             totals: vec![TrackTotals::default(); init.tracks.len()],
             seen: vec![false; init.tracks.len()],
@@ -376,9 +672,11 @@ impl<'k> State<'k> {
     }
 
     /// Add a validated fragment ending at `end`. Nothing changes when it
-    /// fails.
-    fn apply(&mut self, trafs: &[TrafSum], end: u64) -> Result<(), Defect> {
-        let fragment = self.fragments + 1;
+    /// fails. Returns how far the fragment jumps forward in time from where
+    /// its tracks ended (the longest jump of its tracks).
+    fn apply(&mut self, trafs: &[TrafSum], end: u64) -> Result<Duration, Defect> {
+        let fragment = self.next_sequence;
+        let mut jump = Duration::ZERO;
         let mut totals = self.totals.clone();
         let mut seen = self.seen.clone();
         let mut notes = Vec::new();
@@ -386,7 +684,11 @@ impl<'k> State<'k> {
             let track = &mut totals[traf.track];
             let start = match traf.base_time {
                 Some(time) => {
-                    if seen[traf.track] && time != track.end_ticks {
+                    if time > track.end_ticks {
+                        let ticks = time - track.end_ticks;
+                        jump = jump.max(ticks_to_duration(ticks, self.timescales[traf.track]));
+                    }
+                    if seen[traf.track] && time != track.end_ticks && !self.resuming[traf.track] {
                         notes.push(TimelineNote {
                             track: traf.track,
                             fragment,
@@ -407,7 +709,11 @@ impl<'k> State<'k> {
                 .ok_or(Defect::MalformedHeader)?;
             seen[traf.track] = true;
         }
-        self.fragments = fragment;
+        self.fragments += 1;
+        self.next_sequence = fragment + 1;
+        for traf in trafs {
+            self.resuming[traf.track] = false;
+        }
         self.end = end;
         self.totals = totals;
         self.seen = seen;
@@ -421,25 +727,38 @@ impl<'k> State<'k> {
         if self.keep.keeps(end) {
             self.boundaries.push(self.boundary());
         }
-        Ok(())
+        Ok(jump)
     }
 
     fn sequence(&self) -> Option<u32> {
-        u32::try_from(self.fragments + 1).ok()
+        u32::try_from(self.next_sequence).ok()
     }
 }
 
-/// Read the `moof` at `moof` and the `mdat` after it. `Ok(end)` when the
-/// fragment is whole and sound, else why the walk stops.
+/// A whole fragment the walk took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Fragment {
+    /// Offset just past its `mdat`.
+    end: u64,
+    /// How far it jumps forward in time from where its tracks ended.
+    jump: Duration,
+    /// Whether its first video sample is a sync sample, when it holds
+    /// video and the flags tell.
+    starts_on_sync: Option<bool>,
+}
+
+/// Read the `moof` at `moof` and the `mdat` after it. A [`Fragment`] when
+/// it is whole and sound, else why the walk stops.
 fn read_fragment<R: Read + Seek>(
     source: &mut R,
     len: u64,
     limits: &WalkLimits,
     init: &Init,
     state: &mut State<'_>,
+    check: &mut Check<'_>,
     moof: &BoxHeader,
-) -> io::Result<Result<u64, Stop>> {
-    let next = state.fragments + 1;
+) -> io::Result<Result<Fragment, Stop>> {
+    let next = state.next_sequence;
     if moof.body_len() > limits.fragment_header {
         return Ok(Err(damaged(next, Defect::TooLarge)));
     }
@@ -477,8 +796,19 @@ fn read_fragment<R: Read + Seek>(
             cut_fragment: Some(ticks),
         }));
     };
+    if !check.matches(source, u64::from(sequence), moof.start, mdat.end)? {
+        return Ok(Err(damaged(next, Defect::Checksum)));
+    }
+    let starts_on_sync = trafs
+        .iter()
+        .find(|traf| init.tracks[traf.track].kind == TrackKind::Video)
+        .and_then(|traf| traf.first_sync);
     Ok(match state.apply(&trafs, mdat.end) {
-        Ok(()) => Ok(mdat.end),
+        Ok(jump) => Ok(Fragment {
+            end: mdat.end,
+            jump,
+            starts_on_sync,
+        }),
         Err(defect) => Err(damaged(next, defect)),
     })
 }
@@ -548,6 +878,11 @@ fn read_init<R: Read + Seek>(
     if ftyp.end > len {
         return Ok(Err(HeaderFailure::Incomplete));
     }
+    if let Some(first) = classic_layout(source, ftyp.end, len)? {
+        if let Some(failure) = classic_movie(source, (ftyp.end, first), len)? {
+            return Ok(Err(failure));
+        }
+    }
     let moov = match read_header(source, ftyp.end, len)? {
         HeaderRead::Box(header) if header.kind == *b"moov" => header,
         HeaderRead::Box(_) | HeaderRead::ZeroSize | HeaderRead::TooSmall => {
@@ -568,11 +903,81 @@ fn read_init<R: Read + Seek>(
     }))
 }
 
+/// Top-level boxes a classic file may hold between `ftyp` and `moov`.
+const CLASSIC_BOXES: [[u8; 4]; 4] = [*b"mdat", *b"wide", *b"free", *b"skip"];
+
+/// Top-level boxes looked at past `ftyp` for the `moov` of a classic file.
+const MAX_CLASSIC_BOXES: usize = 64;
+
+/// Whether the box after `ftyp`, at `at`, is the sample data or padding a
+/// classic MP4 or MOV puts before its `moov` (ADR-0070). Only its type is
+/// read: the classic writer leaves the `mdat` size at 0 until it is
+/// finished.
+fn classic_layout<R: Read + Seek>(
+    source: &mut R,
+    at: u64,
+    len: u64,
+) -> io::Result<Option<[u8; 4]>> {
+    if len.saturating_sub(at) < 8 {
+        return Ok(None);
+    }
+    let mut head = [0_u8; 8];
+    source.seek(SeekFrom::Start(at))?;
+    source.read_exact(&mut head)?;
+    let kind = [head[4], head[5], head[6], head[7]];
+    Ok(CLASSIC_BOXES.contains(&kind).then_some(kind))
+}
+
+/// What a classic file starting at `at` past its `ftyp` lacks, once an
+/// `mdat` came before any `moov`: a `moov` found further on makes it a
+/// complete classic file ([`HeaderFailure::NotFragmented`]). Anything
+/// else leaves it without one ([`HeaderFailure::MovieMissing`]): a box
+/// cut short, a size that runs to the end of the file, the end of the
+/// file, or what is not a box header. The classic writer's `mdat` says 16
+/// bytes (its own header) until it is finished, so sample data follows it
+/// where the next box should be. `None` when padding alone comes before
+/// the `moov` or the end: that is for the fragmented reading to judge.
+/// `first` is the type of the box at `at`.
+fn classic_movie<R: Read + Seek>(
+    source: &mut R,
+    (mut at, first): (u64, [u8; 4]),
+    len: u64,
+) -> io::Result<Option<HeaderFailure>> {
+    let mut samples = first == *b"mdat";
+    for _ in 0..MAX_CLASSIC_BOXES {
+        if at == len {
+            break;
+        }
+        match read_header(source, at, len)? {
+            HeaderRead::Box(header) if header.kind == *b"moov" => {
+                return Ok(samples.then_some(if header.end > len {
+                    HeaderFailure::MovieMissing
+                } else {
+                    HeaderFailure::NotFragmented
+                }));
+            }
+            HeaderRead::Box(header)
+                if header.end <= len && header.kind.iter().all(u8::is_ascii_graphic) =>
+            {
+                samples |= header.kind == *b"mdat";
+                at = header.end;
+            }
+            HeaderRead::Box(header) if header.kind == *b"mdat" => {
+                samples = true;
+                break;
+            }
+            _ => break,
+        }
+    }
+    Ok(samples.then_some(HeaderFailure::MovieMissing))
+}
+
 /// Defaults of one `trex`.
 struct Trex {
     track_id: u32,
     default_duration: u32,
     default_size: u32,
+    default_flags: u32,
 }
 
 fn parse_moov(body: &[u8]) -> HeaderResult<Vec<Track>> {
@@ -616,6 +1021,7 @@ fn parse_moov(body: &[u8]) -> HeaderResult<Vec<Track>> {
         };
         track.default_duration = defaults.default_duration;
         track.default_size = defaults.default_size;
+        track.default_flags = defaults.default_flags;
     }
     Ok(tracks)
 }
@@ -637,11 +1043,12 @@ fn parse_mvex(body: &[u8]) -> HeaderResult<Vec<Trex>> {
             fields.skip(4)?; // default_sample_description_index
             let default_duration = fields.u32()?;
             let default_size = fields.u32()?;
-            fields.skip(4)?; // default_sample_flags
+            let default_flags = fields.u32()?;
             Some(Trex {
                 track_id,
                 default_duration,
                 default_size,
+                default_flags,
             })
         })();
         trex.push(parsed.ok_or(HeaderFailure::Damaged)?);
@@ -698,6 +1105,7 @@ fn parse_trak(body: &[u8]) -> HeaderResult<Track> {
         default_duration: 0,
         default_size: 0,
         presentation_start,
+        default_flags: 0,
     })
 }
 
@@ -813,6 +1221,9 @@ const TFHD_KNOWN: u32 = TFHD_BASE_DATA_OFFSET
     | TFHD_DURATION_IS_EMPTY
     | TFHD_DEFAULT_BASE_IS_MOOF;
 
+/// `sample_is_non_sync_sample` in sample flags.
+const SAMPLE_IS_NON_SYNC: u32 = 0x0001_0000;
+
 const TRUN_DATA_OFFSET: u32 = 0x001;
 const TRUN_FIRST_SAMPLE_FLAGS: u32 = 0x004;
 const TRUN_DURATION: u32 = 0x100;
@@ -836,6 +1247,8 @@ struct TrafSum {
     samples: u64,
     /// Sum of the sample durations, in ticks.
     duration: u64,
+    /// Whether its first sample is a sync sample, when it has samples.
+    first_sync: Option<bool>,
 }
 
 /// Check a `moof` body. With `payload`, the byte range of the following
@@ -900,6 +1313,7 @@ struct Tfhd {
     base: u64,
     default_duration: u32,
     default_size: u32,
+    default_flags: Option<u32>,
 }
 
 /// Check a `traf` and append the byte ranges of its runs to `runs`.
@@ -925,6 +1339,7 @@ fn parse_traf(
         base_time: None,
         samples: 0,
         duration: 0,
+        first_sync: None,
     };
     let mut next_run = tfhd.base;
     for child in kids {
@@ -940,6 +1355,13 @@ fn parse_traf(
                 let run = parse_trun(child.body, &tfhd, next_run)?;
                 if run.end > run.start {
                     runs.push((run.start, run.end));
+                }
+                if sum.samples == 0 && run.samples > 0 {
+                    let flags = run
+                        .first_flags
+                        .or(tfhd.default_flags)
+                        .unwrap_or(tracks[tfhd.track].default_flags);
+                    sum.first_sync = Some(flags & SAMPLE_IS_NON_SYNC == 0);
                 }
                 next_run = run.end;
                 sum.samples = sum
@@ -994,9 +1416,11 @@ fn parse_tfhd(
     } else {
         fields.u32().ok_or(malformed)?
     };
-    if flags & TFHD_DEFAULT_FLAGS != 0 {
-        fields.skip(4).ok_or(malformed)?;
-    }
+    let default_flags = if flags & TFHD_DEFAULT_FLAGS == 0 {
+        None
+    } else {
+        Some(fields.u32().ok_or(malformed)?)
+    };
     if fields.remaining() != 0 {
         return Err(malformed);
     }
@@ -1011,6 +1435,7 @@ fn parse_tfhd(
         base,
         default_duration,
         default_size,
+        default_flags,
     })
 }
 
@@ -1033,6 +1458,8 @@ struct Run {
     end: u64,
     samples: u64,
     duration: u64,
+    /// The flags of its first sample, when the `trun` gives them.
+    first_flags: Option<u32>,
 }
 
 fn parse_trun(body: &[u8], tfhd: &Tfhd, next_run: u64) -> Result<Run, Defect> {
@@ -1048,9 +1475,11 @@ fn parse_trun(body: &[u8], tfhd: &Tfhd, next_run: u64) -> Result<Run, Defect> {
     } else {
         Some(fields.i32().ok_or(malformed)?)
     };
-    if flags & TRUN_FIRST_SAMPLE_FLAGS != 0 {
-        fields.skip(4).ok_or(malformed)?;
-    }
+    let mut first_flags = if flags & TRUN_FIRST_SAMPLE_FLAGS == 0 {
+        None
+    } else {
+        Some(fields.u32().ok_or(malformed)?)
+    };
     let per_sample_fields = [
         TRUN_DURATION,
         TRUN_SIZE,
@@ -1079,7 +1508,8 @@ fn parse_trun(body: &[u8], tfhd: &Tfhd, next_run: u64) -> Result<Run, Defect> {
                 size += u64::from(fields.u32().ok_or(malformed)?);
             }
             if flags & TRUN_FLAGS != 0 {
-                fields.skip(4).ok_or(malformed)?;
+                let sample_flags = fields.u32().ok_or(malformed)?;
+                first_flags.get_or_insert(sample_flags);
             }
             if flags & TRUN_COMPOSITION_OFFSET != 0 {
                 fields.skip(4).ok_or(malformed)?;
@@ -1105,6 +1535,7 @@ fn parse_trun(body: &[u8], tfhd: &Tfhd, next_run: u64) -> Result<Run, Defect> {
         end,
         samples: u64::from(count),
         duration,
+        first_flags,
     })
 }
 
@@ -1125,6 +1556,10 @@ fn check_layout(runs: &mut [(u64, u64)], start: u64, end: u64) -> Result<(), Def
         Err(Defect::DataLayout)
     }
 }
+
+mod salvage;
+
+pub(crate) use salvage::Salvage;
 
 #[cfg(test)]
 mod tests;

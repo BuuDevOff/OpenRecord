@@ -41,7 +41,8 @@ port returns is plain data, and files are named by file name only.
 `FileRecovery` for the whole process and gives it to the service, so the
 validation made by a repair is the one a later removal is checked
 against (ADR-0025). A restart forgets every validation: the next session
-must repair again before it can remove anything.
+must check a copy again, an earlier one or a new one, before it can
+remove anything.
 
 **Keys per scan.** Each listed recording has a `RecordingKey { scan,
 index }`. A new scan gives new keys, so an action meant for an earlier
@@ -108,12 +109,27 @@ or a file name, since the folder holds the account name and file names
 are user content. `RecoveryError`'s text names files, so it is never
 logged.
 
-**Left out for now.** Keyboard focus and Tab order inside the report
-(Production keeps the focus for its shortcuts, so only Escape is caught,
-by a keystroke interceptor); a rescan control; "keep as is" for a whole
-recording and "dismiss" for an unrecoverable one, so both come back at
-every start; a confirmed-only repair (every repair copies every complete
-fragment); progress for long repairs.
+**Added since (8.6f).** Check again scans the folder anew. Every control
+of the notice and the report is a
+Tab stop with a focus ring, and the notice turns Tab and Shift+Tab into
+the next and previous stop, since no view above it does; the removal
+question takes the focus on Keep and gives it back to the row's button.
+A whole recording also offers "Keep as is": the port's
+`keep_as_is(key)` validates the recording in place, then discards, which
+for an in-place validation removes the journal only; the recording is
+never touched, and a failed check changes nothing (`KeepFailed`). A
+repair first checks the copies earlier sessions made, in the scan's
+order, and uses the first that passes and holds all of the complete
+part, so a restart no longer writes a second copy of the same fragments.
+Its validation is made by this session's adapter, so the removal rule
+above is unchanged.
+
+**Left out for now.** "Dismiss" for an unrecoverable recording, so it
+comes back at every start: keeping the choice across restarts needs a
+file of its own, a new on-disk format for the owner to approve; a
+confirmed-only repair (every repair copies every complete fragment);
+progress for long repairs, which now also covers reading each earlier
+copy in full before a new one is written.
 
 ## Options considered
 
@@ -142,8 +158,7 @@ fragment); progress for long repairs.
 - Pros: calm and non-blocking; never covers the preview; the same place
   on every tab; no focus trap.
 - Cons: the tab shrinks while the report is open (the list scrolls past
-  240 px to limit it); keyboard access to the report's buttons is not
-  there yet.
+  240 px to limit it).
 
 ## Consequences
 
@@ -152,12 +167,13 @@ fragment); progress for long repairs.
   told about, after a validation made in this session.
 - A copy of an interrupted recording is always called partial, even when
   it holds every complete fragment; the question says how much is lost.
-- A whole recording (killed at a fragment boundary) can only be cleared
-  by repairing it to a copy and removing the original, which needs free
-  space for a second copy of the file.
+- A whole recording (killed at a fragment boundary) can be kept as it
+  is, which needs no free space; repairing it to a copy still needs room
+  for a second copy of the file.
 - Hiding the notice after a repair, or quitting, forgets the validation:
-  the next session repairs again and makes another copy
-  (`…recovered-2.mp4`), which the report lists as an earlier copy.
+  the next session checks the earlier copy again before anything can be
+  removed, and writes another (`…recovered-2.mp4`) only when no earlier
+  copy passes with all of the complete part.
 - Escape is taken by the report while it is open, before any other view
   sees it.
 - The list shows no scrollbar: past 240 px, the last lines of the list

@@ -46,7 +46,7 @@ use openrecord_application::ports::encoding::{
     EncodingPort, GopConfig, LatencyMode, PacketFraming, QualityPreset, RateControlMode,
     VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
-use openrecord_application::ports::muxing::Container;
+use openrecord_application::ports::muxing::{Container, MuxSummary};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_plan::build_plan;
 use openrecord_application::services::encode_loop::EncodeLoopExit;
@@ -76,7 +76,8 @@ use openrecord_media_core::{
 };
 use openrecord_muxing::{scan_fragmented_mp4, Muxer};
 use openrecord_recovery::{
-    create_journal_file, create_recording_file, journal_path_for, read_journal, JournalHeader,
+    crc32, create_journal_file, create_recording_file, journal_path_for, read_journal,
+    JournalHeader, JournalState,
 };
 use openrecord_tests::fmp4;
 
@@ -699,6 +700,7 @@ fn check_recording(recorded: &Recorded) -> usize {
     let finalized = journal.finalized.expect("a final journal record");
     assert!(finalized.durable);
     assert_eq!(finalized.committed, summary);
+    check_journal_checksums(&journal, &recorded.data, &summary);
     let scan = scan_fragmented_mp4(&recorded.data).unwrap();
     assert_eq!(scan.readable_len, summary.bytes_written);
     assert_eq!(scan.samples, summary.samples);
@@ -719,6 +721,25 @@ fn check_recording(recorded: &Recorded) -> usize {
         partial.fragments
     );
     frames
+}
+
+/// Version 2 of the journal (ADR-0073): one checksum per fragment, read
+/// back from the file on the durability thread, each matching the bytes
+/// it covers, contiguous up to the end of the file.
+fn check_journal_checksums(journal: &JournalState, data: &[u8], summary: &MuxSummary) {
+    assert_eq!(journal.version, 2);
+    assert_eq!(journal.checksums.len() as u64, summary.fragments);
+    let mut fragment_end = None;
+    for (index, checksum) in journal.checksums.iter().enumerate() {
+        assert_eq!(checksum.fragment, index as u64 + 1);
+        assert!(fragment_end.is_none_or(|end| checksum.start == end));
+        fragment_end = Some(checksum.end);
+        let bytes =
+            &data[usize::try_from(checksum.start).unwrap()..usize::try_from(checksum.end).unwrap()];
+        assert_eq!(&bytes[4..8], b"moof");
+        assert_eq!(crc32(bytes), checksum.crc32, "fragment {}", index + 1);
+    }
+    assert_eq!(fragment_end, Some(summary.bytes_written));
 }
 
 /// The first channel of a track as recorded: packets in order, priming

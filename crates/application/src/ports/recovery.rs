@@ -75,12 +75,14 @@ pub enum TrackKind {
 /// What one track holds in a recording, or in part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TrackContent {
-    /// Track identifier in the file.
+    /// Track identifier in the file: the MP4 track ID, or the Matroska
+    /// track number.
     pub track_id: u32,
     /// What the track carries.
     pub kind: TrackKind,
     /// Four-character code of the track's sample entry (`av01`, `avc1`,
-    /// `Opus`…), as a label only.
+    /// `Opus`…), as a label only. A Matroska codec ID is shown as the
+    /// same code (`V_AV1` as `av01`, `A_AAC` as `mp4a`).
     pub codec: String,
     /// Complete samples.
     pub samples: u64,
@@ -88,19 +90,36 @@ pub struct TrackContent {
     pub duration: Duration,
 }
 
-/// What a recording holds up to a fragment boundary.
+/// What a recording holds up to a fragment boundary, or what a copy of
+/// it holds when damaged fragments in the middle are left out
+/// (ADR-0073). In a Matroska or WebM file a fragment is a cluster.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Content {
     /// Bytes from the start of the file: the header and the fragments.
+    /// With fragments left out, the bytes of the copy that holds the rest.
+    /// For Matroska, the recording's bytes up to the end of its last
+    /// cluster: a repaired copy adds its `Cues` after them.
     pub bytes: u64,
-    /// Complete fragments.
+    /// Complete fragments (Matroska clusters).
     pub fragments: u64,
     /// Samples of all tracks together.
     pub samples: u64,
-    /// Duration of the longest track.
+    /// Duration of the longest track: where its timeline ends, gaps
+    /// included.
     pub duration: Duration,
+    /// The part of `duration` left out: the time the timeline jumps over
+    /// where damaged fragments were left out. Zero when nothing is.
+    pub left_out: Duration,
     /// Each track, in the order the file declares them.
     pub tracks: Vec<TrackContent>,
+}
+
+impl Content {
+    /// The media time it holds: its duration without what is left out.
+    #[must_use]
+    pub fn held(&self) -> Duration {
+        self.duration.saturating_sub(self.left_out)
+    }
 }
 
 /// What the journal next to a recording says, if anything.
@@ -149,6 +168,10 @@ pub enum UnrecoverableReason {
     HeaderDamaged,
     /// The file is an MP4 without fragments, or with samples in its header.
     NotFragmented,
+    /// The file is a classic MP4 or MOV whose `moov`, the index written
+    /// when it is finished, is missing: its samples cannot be found
+    /// (ADR-0070).
+    MovieMissing,
     /// The header is complete but no fragment is.
     NoCompleteFragment,
     /// The journal describes a container recovery does not handle.
@@ -164,6 +187,10 @@ impl fmt::Display for UnrecoverableReason {
             Self::HeaderIncomplete => "the file ends before its header was completely written",
             Self::HeaderDamaged => "the file header is damaged",
             Self::NotFragmented => "the file is not a fragmented recording",
+            Self::MovieMissing => {
+                "the file is a classic MP4 or MOV whose index is written only when it \
+                 is finished, and that index was never written"
+            }
             Self::NoCompleteFragment => "no fragment was completely written",
             Self::UnsupportedContainer => "the recording uses a format recovery does not handle",
         })
@@ -193,7 +220,8 @@ pub enum SessionStatus {
     },
     /// The caller is recording to this file right now; it was not read.
     InProgress,
-    /// An MP4 that Open Record did not write; it is ignored.
+    /// An MP4 or Matroska file that Open Record did not write, as far as
+    /// it tells without a journal; it is ignored.
     NotARecording,
 }
 
@@ -243,6 +271,9 @@ pub enum Defect {
     DataLayout,
     /// The fragment index at the end of the file is malformed.
     Index,
+    /// The fragment's bytes do not match the checksum its journal recorded
+    /// when it was written (ADR-0073).
+    Checksum,
 }
 
 impl fmt::Display for Defect {
@@ -256,6 +287,7 @@ impl fmt::Display for Defect {
             Self::MalformedHeader => "its header is malformed",
             Self::DataLayout => "its sample data does not match its header",
             Self::Index => "the fragment index is malformed",
+            Self::Checksum => "its content does not match the checksum its journal recorded",
         })
     }
 }
@@ -297,7 +329,7 @@ pub enum LostBasis {
 /// reached the file at all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LostTail {
-    /// Bytes after the recoverable prefix.
+    /// Bytes after the last fragment that can be kept.
     pub bytes_after_prefix: u64,
     /// At least this much media time is lost, when something tells.
     pub at_least: Option<Duration>,
@@ -313,6 +345,24 @@ pub enum RecoveryProblem {
     Truncated {
         /// Bytes after the last complete fragment.
         bytes: u64,
+    },
+    /// Damaged or missing fragments in the middle of the file are left
+    /// out; the complete fragments after them are kept (ADR-0073).
+    LeftOut {
+        /// The first fragment left out, counted from 1 as the recording
+        /// numbered them.
+        fragment: u64,
+        /// How many fragments are left out, by their numbers.
+        fragments: u64,
+        /// What was found where fragment `fragment` should start.
+        found: StopReason,
+        /// Bytes left out.
+        bytes: u64,
+        /// How far the timeline jumps over them.
+        duration: Duration,
+        /// Whether the picture after them starts on a keyframe, when the
+        /// file says.
+        resumes_on_keyframe: Option<bool>,
     },
     /// A fragment is damaged; it and everything after it are not used.
     Damaged {
@@ -430,6 +480,20 @@ impl fmt::Display for RecoveryProblem {
                  cannot be used.",
                 plain_bytes(*bytes)
             ),
+            Self::LeftOut {
+                fragment,
+                fragments,
+                found,
+                bytes,
+                duration,
+                resumes_on_keyframe,
+            } => left_out(
+                f,
+                (*fragment, *fragments, *found),
+                *bytes,
+                *duration,
+                *resumes_on_keyframe,
+            ),
             Self::TimelineGap {
                 track_id,
                 fragment,
@@ -480,6 +544,68 @@ impl fmt::Display for RecoveryProblem {
             ),
             Self::MediaUnreadable { kind } => write!(f, "The file could not be read ({kind})."),
         }
+    }
+}
+
+/// The sentences of [`RecoveryProblem::LeftOut`].
+fn left_out(
+    f: &mut fmt::Formatter<'_>,
+    which: (u64, u64, StopReason),
+    bytes: u64,
+    duration: Duration,
+    resumes_on_keyframe: Option<bool>,
+) -> fmt::Result {
+    let (_, fragments, _) = which;
+    left_out_which(f, which)?;
+    // Several fragments are "they"; one fragment, or bytes between two
+    // whole fragments that hide none, are "it".
+    let several = fragments > 1;
+    write!(
+        f,
+        " {} {} out ({}), and the complete fragments after {} are kept",
+        if several { "They are" } else { "It is" },
+        if several { "all left" } else { "left" },
+        plain_bytes(bytes),
+        if several { "them" } else { "it" },
+    )?;
+    if duration.is_zero() {
+        f.write_str(".")?;
+    } else {
+        write!(
+            f,
+            "; the recording jumps {} there.",
+            plain_duration(duration)
+        )?;
+    }
+    if resumes_on_keyframe == Some(false) {
+        f.write_str(
+            " The picture after the jump does not start on a keyframe and may show damage \
+             until the next one.",
+        )?;
+    }
+    Ok(())
+}
+
+/// The first sentence of [`RecoveryProblem::LeftOut`]: which fragments,
+/// and what was found instead. No fragment at all when the bytes left out
+/// sit between two whole fragments numbered one after the other.
+fn left_out_which(
+    f: &mut fmt::Formatter<'_>,
+    (fragment, fragments, found): (u64, u64, StopReason),
+) -> fmt::Result {
+    match fragments {
+        0 => write!(f, "Data before fragment {fragment}")?,
+        1 => write!(f, "Fragment {fragment}")?,
+        _ => write!(f, "Fragments {fragment} to {}", fragment + fragments - 1)?,
+    }
+    let verb = if fragments > 1 { "are" } else { "is" };
+    match found {
+        StopReason::Damaged { defect, .. } => write!(f, " {verb} damaged ({defect})."),
+        StopReason::Unwritten => write!(f, " {verb} blank: never written to the disk."),
+        StopReason::Cut | StopReason::EndOfFile => write!(
+            f,
+            " {verb} damaged: a box size runs past the end of the file."
+        ),
     }
 }
 
@@ -539,7 +665,9 @@ pub struct SessionScan {
     pub recoverable: Option<Content>,
     /// The part of `recoverable` the journal confirms as synced to disk.
     pub confirmed: Option<Content>,
-    /// Why the check stopped where it did.
+    /// Why the check stopped where it did: after the last fragment it
+    /// kept. Damage it went past to keep fragments after it is in
+    /// `problems`, as [`RecoveryProblem::LeftOut`] (ADR-0073).
     pub stop: Option<StopReason>,
     /// What is known to be lost at the end.
     pub lost: Option<LostTail>,
@@ -562,16 +690,20 @@ impl SessionScan {
     }
 }
 
-/// Everything a scan of one directory found.
+/// Everything a scan of one directory, and of its subfolders, found.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RecoveryScan {
     /// The directory scanned.
     pub directory: PathBuf,
-    /// Recordings, sorted by file name.
+    /// Recordings: those of the directory first, sorted by file name, then
+    /// those of each subfolder, folders in name order, depth first.
     pub sessions: Vec<SessionScan>,
     /// Unfinished repair files that belong to no recording. They are
     /// reported, never deleted.
     pub orphan_leftovers: Vec<PathBuf>,
+    /// Subfolders that could not be listed, and so were not scanned. The
+    /// rest of the scan went on without them.
+    pub unreadable_folders: Vec<PathBuf>,
 }
 
 /// How much of a recording a repair copies.
@@ -923,14 +1055,60 @@ impl RecoveryError {
     }
 }
 
+/// Which long step of recovery a [`RecoveryProgress`] is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RecoveryPhase {
+    /// Writing a repaired copy: reading the recording, copying it, and
+    /// reading the copy back.
+    Repair,
+    /// Checking a copy, or a recording in place, against the recording.
+    Validation,
+}
+
+/// How far a repair or a validation of one recording got, in bytes of
+/// work: every byte read or written counts once per pass over it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecoveryProgress {
+    /// The step reporting.
+    pub phase: RecoveryPhase,
+    /// Bytes of work done, never more than `total`.
+    pub done: u64,
+    /// Bytes of work in all.
+    pub total: u64,
+}
+
+impl RecoveryProgress {
+    /// Done, in thousandths of the total; 1 000 when there is nothing to do.
+    #[must_use]
+    pub fn per_mille(self) -> u64 {
+        if self.total == 0 {
+            return 1_000;
+        }
+        u64::try_from(u128::from(self.done.min(self.total)) * 1_000 / u128::from(self.total))
+            .unwrap_or(1_000)
+    }
+}
+
+/// Told how far a repair or a validation got, on the thread doing it.
+/// Within one call of the port, `done` never goes down, reports come at
+/// most about once per hundredth of the work, and the last report of a
+/// step that completes has `done == total`. To stop, cancel the
+/// [`CancellationToken`] given with the call, from inside the callback if
+/// need be: the step stops at its next chunk.
+pub type ProgressReport<'a> = &'a dyn Fn(RecoveryProgress);
+
+/// A [`ProgressReport`] that ignores the reports.
+pub fn no_progress(_: RecoveryProgress) {}
+
 /// Finds and checks recordings left behind by a crash.
 ///
 /// Blocking: call it from a background thread, never from the UI thread.
 pub trait RecoveryPort: Send + Sync {
-    /// Look at every recording in `directory` (not its subdirectories).
-    /// The files in `in_progress` are being recorded right now: they are
-    /// reported as such and not read. A scan never creates, renames or
-    /// writes any file.
+    /// Look at every recording in `directory` and in its subfolders, down
+    /// to the adapter's depth limit, never following a symbolic link or a
+    /// junction. The files in `in_progress` are being recorded right now:
+    /// they are reported as such and not read. A scan never creates,
+    /// renames or writes any file.
     fn scan(
         &self,
         directory: &Path,
@@ -966,6 +1144,32 @@ pub trait RecoveryPort: Send + Sync {
         output: &Path,
         cancel: &CancellationToken,
     ) -> Result<Validation, RecoveryError>;
+
+    /// [`RecoveryPort::repair`], telling `progress` how far it got. An
+    /// adapter that does not report progress repairs without reports.
+    fn repair_reporting(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<RepairOutput, RecoveryError> {
+        let _ = progress;
+        self.repair(session, extent, cancel)
+    }
+
+    /// [`RecoveryPort::validate`], telling `progress` how far it got. An
+    /// adapter that does not report progress validates without reports.
+    fn validate_reporting(
+        &self,
+        session: &SessionScan,
+        output: &Path,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<Validation, RecoveryError> {
+        let _ = progress;
+        self.validate(session, output, cancel)
+    }
 
     /// Remove the recording of `session` and its journal, or only the
     /// journal when `validation` checked the recording in place, and keep
@@ -1048,6 +1252,66 @@ pub fn plain_duration(duration: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fragments_left_out_read_plainly() {
+        let one = RecoveryProblem::LeftOut {
+            fragment: 6,
+            fragments: 1,
+            found: StopReason::Damaged {
+                fragment: 6,
+                defect: Defect::Checksum,
+            },
+            bytes: 2_000,
+            duration: Duration::from_millis(100),
+            resumes_on_keyframe: Some(false),
+        };
+        assert_eq!(
+            one.to_string(),
+            "Fragment 6 is damaged (its content does not match the checksum its journal \
+             recorded). It is left out (2.0 KB), and the complete fragments after it are kept; \
+             the recording jumps 0.1 s there. The picture after the jump does not start on a \
+             keyframe and may show damage until the next one."
+        );
+        let several = RecoveryProblem::LeftOut {
+            fragment: 1,
+            fragments: 3,
+            found: StopReason::Unwritten,
+            bytes: 999,
+            duration: Duration::ZERO,
+            resumes_on_keyframe: Some(true),
+        };
+        assert_eq!(
+            several.to_string(),
+            "Fragments 1 to 3 are blank: never written to the disk. They are all left out \
+             (999 bytes), and the complete fragments after them are kept."
+        );
+        let between = RecoveryProblem::LeftOut {
+            fragment: 6,
+            fragments: 0,
+            found: StopReason::Damaged {
+                fragment: 6,
+                defect: Defect::UnexpectedBox,
+            },
+            bytes: 28,
+            duration: Duration::ZERO,
+            resumes_on_keyframe: Some(true),
+        };
+        assert_eq!(
+            between.to_string(),
+            format!(
+                "Data before fragment 6 is damaged ({}). It is left out (28 bytes), and the \
+                 complete fragments after it are kept.",
+                Defect::UnexpectedBox
+            )
+        );
+        let content = Content {
+            duration: Duration::from_millis(1_500),
+            left_out: Duration::from_millis(200),
+            ..Content::default()
+        };
+        assert_eq!(content.held(), Duration::from_millis(1_300));
+    }
 
     #[test]
     fn byte_counts_read_plainly() {
@@ -1200,6 +1464,7 @@ mod tests {
 
     fn content(fragments: u64, seconds: u64) -> Content {
         Content {
+            left_out: Duration::ZERO,
             bytes: 1_000 * fragments,
             fragments,
             samples: 30 * fragments,

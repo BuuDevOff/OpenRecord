@@ -95,9 +95,20 @@ pub(crate) fn media_of_journal(name: &str) -> Option<&str> {
         .filter(|media| !media.is_empty())
 }
 
-/// Whether a file name ends in `.mp4`, in any case.
-pub(crate) fn is_mp4(name: &str) -> bool {
-    matches!(split_extension(name), (_, Some(extension)) if extension.eq_ignore_ascii_case("mp4"))
+/// Extensions of the files a scan reads without a journal: MP4 and
+/// Matroska recordings, WebM, and classic MOV files, for which it says
+/// nothing can be recovered.
+const MEDIA_EXTENSIONS: [&str; 4] = ["mp4", "mkv", "webm", "mov"];
+
+/// Whether a file name ends in `.mp4`, `.mkv`, `.webm` or `.mov`, in any
+/// case.
+pub(crate) fn is_media(name: &str) -> bool {
+    matches!(
+        split_extension(name),
+        (_, Some(extension)) if MEDIA_EXTENSIONS
+            .iter()
+            .any(|known| extension.eq_ignore_ascii_case(known))
+    )
 }
 
 /// Whether the media name written in a journal header designates the
@@ -181,11 +192,12 @@ mod tests {
         assert_eq!(media_of_journal("été.mp4.orjournal"), Some("été.mp4"));
         assert_eq!(media_of_journal(".orjournal"), None);
         assert_eq!(media_of_journal("clip.mp4"), None);
-        assert!(is_mp4("clip.mp4"));
-        assert!(is_mp4("CLIP.Mp4"));
-        assert!(!is_mp4("clip.mp4.orjournal"));
-        assert!(!is_mp4(".mp4"));
-        assert!(!is_mp4("clip.mkv"));
+        for media in ["clip.mp4", "CLIP.Mp4", "clip.mkv", "clip.WebM", "clip.mov"] {
+            assert!(is_media(media), "{media}");
+        }
+        for other in ["clip.mp4.orjournal", ".mp4", "clip.avi", "clip.mka", "clip"] {
+            assert!(!is_media(other), "{other}");
+        }
     }
 
     #[test]

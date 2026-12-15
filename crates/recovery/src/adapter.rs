@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 
 use openrecord_application::cancellation::CancellationToken;
 use openrecord_application::ports::recovery::{
-    Discarded, RecoveryError, RecoveryPort, RecoveryScan, RepairExtent, RepairOutput, SessionScan,
-    Validation,
+    no_progress, Discarded, ProgressReport, RecoveryError, RecoveryPort, RecoveryScan,
+    RepairExtent, RepairOutput, SessionScan, Validation,
 };
 
 use crate::repair::{repair, RepairSettings};
@@ -34,9 +34,25 @@ pub struct RecoveryConfig {
     pub max_fragment_header: u64,
     /// Largest `mfra` box read. Default: 16 MiB.
     pub max_index: u64,
+    /// Read each fragment whole and check it against the checksum its
+    /// journal recorded (version 2 journals, ADR-0073), in every recording
+    /// not stopped cleanly. Off, fragments are checked by structure only.
+    /// Default: on.
+    pub verify_checksums: bool,
     /// Free space a repair leaves on the volume after its copy. Default:
     /// 256 MiB.
     pub free_space_margin: u64,
+    /// Levels of subfolders a scan looks into below the folder it is
+    /// given; 0 scans that folder alone. Links and junctions are never
+    /// followed. Default: 3.
+    pub max_depth: u32,
+    /// Most folders one scan lists, the folder it is given included; the
+    /// rest are left out. Default: 1 000.
+    pub max_folders: usize,
+    /// Progress reports one repair or one validation makes at most,
+    /// besides its first and last: one per this fraction of its work.
+    /// Default: 100.
+    pub progress_steps: u32,
 }
 
 impl Default for RecoveryConfig {
@@ -47,12 +63,28 @@ impl Default for RecoveryConfig {
             max_init_box: 16 * MIB,
             max_fragment_header: 16 * MIB,
             max_index: 16 * MIB,
+            verify_checksums: true,
             free_space_margin: 256 * MIB,
+            max_depth: 3,
+            max_folders: 1_000,
+            progress_steps: 100,
         }
     }
 }
 
 impl RecoveryConfig {
+    fn limits(&self) -> Limits {
+        Limits {
+            recent_window: self.recent_window,
+            max_journal: self.max_journal,
+            walk: self.walk_limits(),
+            verify_checksums: self.verify_checksums,
+            max_depth: self.max_depth,
+            max_folders: self.max_folders,
+            progress_steps: self.progress_steps,
+        }
+    }
+
     fn walk_limits(&self) -> WalkLimits {
         WalkLimits {
             init_box: self.max_init_box,
@@ -110,13 +142,12 @@ impl RecoveryPort for FileRecovery {
         directory: &Path,
         in_progress: &[PathBuf],
     ) -> Result<RecoveryScan, RecoveryError> {
-        let config = &self.config;
-        let limits = Limits {
-            recent_window: config.recent_window,
-            max_journal: config.max_journal,
-            walk: config.walk_limits(),
-        };
-        scan(&limits, directory, in_progress, SystemTime::now())
+        scan(
+            &self.config.limits(),
+            directory,
+            in_progress,
+            SystemTime::now(),
+        )
     }
 
     fn repair(
@@ -125,12 +156,7 @@ impl RecoveryPort for FileRecovery {
         extent: RepairExtent,
         cancel: &CancellationToken,
     ) -> Result<RepairOutput, RecoveryError> {
-        let settings = RepairSettings {
-            limits: self.config.walk_limits(),
-            margin: self.config.free_space_margin,
-            space: &*self.space,
-        };
-        repair(&settings, session, extent, cancel)
+        self.repair_reporting(session, extent, cancel, &no_progress)
     }
 
     fn validate(
@@ -139,12 +165,38 @@ impl RecoveryPort for FileRecovery {
         output: &Path,
         cancel: &CancellationToken,
     ) -> Result<Validation, RecoveryError> {
+        self.validate_reporting(session, output, cancel, &no_progress)
+    }
+
+    fn repair_reporting(
+        &self,
+        session: &SessionScan,
+        extent: RepairExtent,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<RepairOutput, RecoveryError> {
+        let settings = RepairSettings {
+            limits: self.config.limits(),
+            margin: self.config.free_space_margin,
+            space: &*self.space,
+            progress_steps: self.config.progress_steps,
+        };
+        repair(&settings, session, extent, cancel, progress)
+    }
+
+    fn validate_reporting(
+        &self,
+        session: &SessionScan,
+        output: &Path,
+        cancel: &CancellationToken,
+        progress: ProgressReport<'_>,
+    ) -> Result<Validation, RecoveryError> {
         validate(
-            &self.config.walk_limits(),
+            &self.config.limits(),
             &self.validated,
             session,
             output,
-            cancel,
+            (cancel, progress),
         )
     }
 
