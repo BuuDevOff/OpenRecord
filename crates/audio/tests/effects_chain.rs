@@ -1060,7 +1060,7 @@ fn a_replacing_chain_fades_in_over_the_one_it_replaces() {
         .all(|(a, b)| a.to_bits() == b.to_bits()));
     // No click: the fade steps no further than the louder tone does.
     let tone = largest_step(&old_alone);
-    let fade = largest_step(&output[switch - 1..switch + hold + length + 1]);
+    let fade = largest_step(&output[switch - 1..=switch + hold + length]);
     println!(
         "EQ replaced by a limiter: {hold} samples of the EQ, then a {length}-sample fade; largest \
          step {fade:.5} (the EQ's tone {tone:.5}); bit-exact on both sides"

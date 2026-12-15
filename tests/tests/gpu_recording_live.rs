@@ -97,7 +97,7 @@ struct Settings {
 
 impl Settings {
     fn from_env() -> Self {
-        let size = std::env::var("OPENRECORD_BENCH_SIZE")
+        let size: (u32, u32) = std::env::var("OPENRECORD_BENCH_SIZE")
             .ok()
             .and_then(|text| {
                 let (width, height) = text.split_once('x')?;
@@ -483,10 +483,10 @@ fn run(path: VideoPath, from: Source, settings: Settings, index: u64, seconds: u
         float(busy_after - busy_before) / float((total_after - total_before).max(1)) * 100.0;
     let file_seconds = summary.duration.as_secs_f64();
     let kbps = float(summary.bytes_written) * 8.0 / file_seconds / 1000.0;
-    let encoded = report.encode.frames_encoded;
+    let frames_encoded = report.encode.frames_encoded;
     let duplicated = pacing.repeats;
     let skipped = pacing.slots_skipped + report.encode.frames_skipped_busy;
-    let share = |count: u64| float(count) / float(encoded.max(1)) * 100.0;
+    let share = |count: u64| float(count) / float(frames_encoded.max(1)) * 100.0;
     println!(
         "\n== {label} run {} ==\nsource {} {:?}; canvas {}x{} at {} fps, {} {} kb/s; {} s \
          recorded ({:.2} s in the file), stop drained in {drain:?}",
@@ -548,7 +548,7 @@ fn run(path: VideoPath, from: Source, settings: Settings, index: u64, seconds: u
         summary.bytes_written, summary.fragments, summary.samples, settings.bitrate_kbps
     );
     println!(
-        "OBS columns: {encoded} encoded, {duplicated} duplicated ({:.2} %), {skipped} skipped \
+        "OBS columns: {frames_encoded} encoded, {duplicated} duplicated ({:.2} %), {skipped} skipped \
          ({:.2} %), {:.1} MB",
         share(duplicated),
         share(skipped),
@@ -556,7 +556,7 @@ fn run(path: VideoPath, from: Source, settings: Settings, index: u64, seconds: u
     );
     println!(
         "BENCH {label} run={} size={}x{} rc={} kbps_target={} fps_captured={:.1} \
-         fps_encoded={:.1} encoded={encoded} dropped={} repeats={duplicated} slots_skipped={} superseded={} \
+         fps_encoded={:.1} encoded={frames_encoded} dropped={} repeats={duplicated} slots_skipped={} superseded={} \
          late={} busy={} latency_mean_ms={:.2} latency_p95_ms={:.2} \
          process_cpu_pct={process_percent:.0} system_cpu_pct={system_percent:.1} gpu_sm_mean={} \
          gpu_enc_mean={} kbps={kbps:.0} bytes={}",

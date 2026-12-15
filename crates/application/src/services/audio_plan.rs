@@ -21,7 +21,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use openrecord_domain::audio_routing::{
-    BusKind, Connection, DestinationMix, InputKind, MixRef, NodeRef, ProcessorKind,
+    BusKind, Connection, DestinationMix, InputKind, MixRef, NodeRef, Processor, ProcessorKind,
     RoutingDocument, TapPoint, ValidatedRouting,
 };
 use openrecord_domain::ids::DestinationId;
@@ -127,6 +127,29 @@ fn connection_plan(connection: &Connection) -> ConnectionPlan {
     }
 }
 
+/// The node of `processor`: no strip, so unity, unmuted and centred.
+fn processor_plan(processor: &Processor) -> NodePlan {
+    let (kind, gain) = match &processor.kind {
+        ProcessorKind::Gain { gain } => (NodeKind::Gain, *gain),
+        ProcessorKind::Balance { balance } => (NodeKind::Balance(*balance), 1.0),
+        ProcessorKind::ChannelMap(map) => (
+            NodeKind::ChannelMap {
+                output: map.output,
+                routes: map.routes.clone(),
+            },
+            1.0,
+        ),
+    };
+    NodePlan {
+        key: NodeKey::Processor(processor.id),
+        kind,
+        layout: processor.layout,
+        gain,
+        muted: false,
+        pan: 0.0,
+    }
+}
+
 /// The plan of `routing`.
 #[must_use]
 pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
@@ -164,27 +187,7 @@ pub fn build_plan(routing: &ValidatedRouting) -> MixPlan {
             pan: stereo_pan(track.layout, track.strip.pan),
         });
     }
-    for processor in &document.processors {
-        let (kind, gain) = match &processor.kind {
-            ProcessorKind::Gain { gain } => (NodeKind::Gain, *gain),
-            ProcessorKind::Balance { balance } => (NodeKind::Balance(*balance), 1.0),
-            ProcessorKind::ChannelMap(map) => (
-                NodeKind::ChannelMap {
-                    output: map.output,
-                    routes: map.routes.clone(),
-                },
-                1.0,
-            ),
-        };
-        nodes.push(NodePlan {
-            key: NodeKey::Processor(processor.id),
-            kind,
-            layout: processor.layout,
-            gain,
-            muted: false,
-            pan: 0.0,
-        });
-    }
+    nodes.extend(document.processors.iter().map(processor_plan));
     let mut connections: Vec<ConnectionPlan> =
         document.connections.iter().map(connection_plan).collect();
     apply_solo(document, &mut connections);

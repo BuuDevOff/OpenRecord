@@ -52,7 +52,7 @@ fn from_hundredths(at: i16) -> f32 {
 /// centre, 1 at the right end.
 #[must_use]
 pub fn position(pan: f32) -> f32 {
-    (snap(pan) + 1.0) / 2.0
+    f32::midpoint(snap(pan), 1.0)
 }
 
 /// The pan at `position` across the control (0 at the left end, 1 at the

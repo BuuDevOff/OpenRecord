@@ -269,6 +269,40 @@ impl Frame<'_> {
         }
     }
 
+    /// Mix into `pre` the connections into `key` that the plan dropped
+    /// since the last block, fading out, while their source still has the
+    /// same channels.
+    fn add_ghosts(
+        &mut self,
+        key: NodeKey,
+        in_channels: usize,
+        incoming: &[ConnectionPlan],
+        pre: &mut Block,
+    ) {
+        // Removed connections into this node whose source remains alike.
+        let ghosts: Vec<(ConnId, f64)> = self
+            .previous_conns
+            .iter()
+            .filter(|(p, _)| p.to == key && p.to_channels == in_channels)
+            .filter(|(p, _)| !incoming.iter().any(|c| conn_id_in(self.plan, c) == *p))
+            .cloned()
+            .collect();
+        for (cid, g0) in ghosts {
+            let Some(from) = self.plan.node(cid.from) else {
+                continue;
+            };
+            let channels = match cid.tap {
+                TapPoint::PreFader => from.layout,
+                TapPoint::PostFader => from.output_layout(),
+            };
+            if usize::from(channels.channel_count()) != cid.from_channels {
+                continue;
+            }
+            let source = self.signal(cid.from, cid.tap);
+            Self::add(pre, &source, &cid, g0, 0.0);
+        }
+    }
+
     fn post_of(&mut self, key: NodeKey) {
         if self.post.contains_key(&key) {
             return;
@@ -304,28 +338,7 @@ impl Frame<'_> {
             Self::add(&mut pre, &source, &cid, g0, g1);
             self.conn_gains.push((cid, g1));
         }
-        // Removed connections into this node whose source remains alike.
-        let ghosts: Vec<(ConnId, f64)> = self
-            .previous_conns
-            .iter()
-            .filter(|(p, _)| p.to == key && p.to_channels == in_channels)
-            .filter(|(p, _)| !incoming.iter().any(|c| conn_id_in(self.plan, c) == *p))
-            .cloned()
-            .collect();
-        for (cid, g0) in ghosts {
-            let Some(from) = self.plan.node(cid.from) else {
-                continue;
-            };
-            let channels = match cid.tap {
-                TapPoint::PreFader => from.layout,
-                TapPoint::PostFader => from.output_layout(),
-            };
-            if usize::from(channels.channel_count()) != cid.from_channels {
-                continue;
-            }
-            let source = self.signal(cid.from, cid.tap);
-            Self::add(&mut pre, &source, &cid, g0, 0.0);
-        }
+        self.add_ghosts(key, in_channels, &incoming, &mut pre);
 
         let previous = self.previous_nodes.iter().find(|(p, _, _)| *p == id);
         let f1 = target(node.gain, node.muted);

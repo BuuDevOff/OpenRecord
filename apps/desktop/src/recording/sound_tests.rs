@@ -468,6 +468,7 @@ fn saved_routing(
             .save(&AudioRoutingState {
                 document,
                 presets: Vec::new(),
+                effect_presets: Vec::new(),
             })
             .unwrap();
     }

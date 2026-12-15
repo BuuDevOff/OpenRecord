@@ -368,7 +368,7 @@ impl GraphCompiler {
             };
             build.nodes.insert(own, slots);
             build.targets.push((slots.fader, fader_target));
-            let pan = match slots.aux {
+            let pan_slot = match slots.aux {
                 Some(aux) if node.pannable() => {
                     build.targets.push((aux, node.pan));
                     Some(aux)
@@ -502,7 +502,7 @@ impl GraphCompiler {
                 pre: offset_u32(pre)?,
                 post: offset_u32(post)?,
                 fader: slots.fader,
-                pan,
+                pan: pan_slot,
                 meter,
                 connections: (offset_u32(first)?, offset_u32(last)?),
                 master: node.kind == NodeKind::Bus(BusKind::Master),

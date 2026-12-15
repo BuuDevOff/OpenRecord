@@ -655,6 +655,7 @@ mod tests {
             Some(routing(AudioRoutingState {
                 document,
                 presets: Vec::new(),
+                effect_presets: Vec::new(),
             })),
             encoders(Some("test.aac")),
         )

@@ -15,7 +15,7 @@ use gpui::{
 };
 
 use super::draw::{keep_focus, pan_position, reachable, NoPreview, PAN_KNOB};
-use super::effects::{kind_title, Control, EffectRow, EffectsEditor, Stop, KINDS};
+use super::effects::{kind_title, Control, EffectRow, EffectsEditor, Stop, Track, KINDS};
 use super::panel::MixerPanel;
 use crate::components::ghost_button;
 use crate::theme::Palette;
@@ -134,53 +134,16 @@ struct SliderTexts {
     position: f32,
 }
 
-/// One slider of the editor: `control`, numbered `number` among the
-/// controls for its element id, with its label and readout.
-#[allow(clippy::too_many_arguments)]
-fn slider(
-    editor: &EffectsEditor,
+/// The pointer and keys of the slider of `control`: a press sets it and
+/// takes the focus, a drag moves it, a release sends a value held back,
+/// a double click resets it. `pressed` is where it was laid out.
+fn slider_events(
+    element: Stateful<Div>,
     control: Control,
-    number: usize,
-    texts: SliderTexts,
-    bypassed: bool,
-    keyboard: bool,
-    palette: &Palette,
-    window: &Window,
+    pressed: Option<Track>,
     cx: &mut Context<'_, MixerPanel>,
-) -> Div {
-    let Some(parameter) = editor.parameter(control) else {
-        return div();
-    };
-    let position = texts.position;
-    let track = editor.tracks.get(&control).cloned();
-    let pressed = track.clone();
-    let mut element = div()
-        .id(("effect-control", number))
-        .debug_selector(move || format!("effect-control-{number}"))
-        .relative()
-        .flex_1()
-        .min_w(px(0.0))
-        .h(px(SLIDER_HEIGHT))
-        .rounded(px(radius::SM))
-        .cursor_pointer()
-        .role(Role::Slider)
-        .aria_label(texts.spoken)
-        .aria_value(texts.readout.clone())
-        .aria_numeric_value(f64::from(parameter.value))
-        .aria_min_numeric_value(f64::from(*parameter.range.start()))
-        .aria_max_numeric_value(f64::from(*parameter.range.end()));
-    if let Some(track) = track {
-        element = element.child(
-            canvas(
-                move |laid_out, _, _| track.set(Some(laid_out)),
-                |_, (), _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        );
-    }
-    let element = element
-        .child(slider_parts(position, bypassed, palette))
+) -> Stateful<Div> {
+    element
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |panel, event: &MouseDownEvent, window, cx| {
@@ -234,7 +197,60 @@ fn slider(
                 cx.stop_propagation();
             }
         }))
-        .on_key_up(cx.listener(|panel, _: &KeyUpEvent, _, cx| panel.release_effect(cx)));
+        .on_key_up(cx.listener(|panel, _: &KeyUpEvent, _, cx| panel.release_effect(cx)))
+}
+
+/// One slider of the editor: `control`, numbered `number` among the
+/// controls for its element id, with its label and readout.
+#[allow(clippy::too_many_arguments)]
+fn slider(
+    editor: &EffectsEditor,
+    control: Control,
+    number: usize,
+    texts: SliderTexts,
+    bypassed: bool,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let Some(parameter) = editor.parameter(control) else {
+        return div();
+    };
+    let position = texts.position;
+    let track = editor.tracks.get(&control).cloned();
+    let pressed = track.clone();
+    let mut element = div()
+        .id(("effect-control", number))
+        .debug_selector(move || format!("effect-control-{number}"))
+        .relative()
+        .flex_1()
+        .min_w(px(0.0))
+        .h(px(SLIDER_HEIGHT))
+        .rounded(px(radius::SM))
+        .cursor_pointer()
+        .role(Role::Slider)
+        .aria_label(texts.spoken)
+        .aria_value(texts.readout.clone())
+        .aria_numeric_value(f64::from(parameter.value))
+        .aria_min_numeric_value(f64::from(*parameter.range.start()))
+        .aria_max_numeric_value(f64::from(*parameter.range.end()));
+    if let Some(track) = track {
+        element = element.child(
+            canvas(
+                move |laid_out, _, _| track.set(Some(laid_out)),
+                |_, (), _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
+    }
+    let element = slider_events(
+        element.child(slider_parts(position, bypassed, palette)),
+        control,
+        pressed,
+        cx,
+    );
     div()
         .flex()
         .flex_none()
@@ -474,14 +490,15 @@ fn slot_card(
         )
 }
 
-/// The effects editor of `editor`'s node.
-pub(super) fn editor(
+/// The heading of the editor, with the buttons that add an effect and
+/// close the editor.
+fn editor_header(
     editor: &EffectsEditor,
     keyboard: bool,
     palette: &Palette,
     window: &Window,
     cx: &mut Context<'_, MixerPanel>,
-) -> Stateful<Div> {
+) -> Div {
     let full = editor.full();
     let add = text_button("effect-add", editor.adding, full, palette)
         .debug_selector(|| "effect-add".to_owned())
@@ -504,7 +521,7 @@ pub(super) fn editor(
         .aria_label("Close the effects")
         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.close_effects(cx)))
         .child("Close");
-    let header = div()
+    div()
         .flex()
         .flex_none()
         .items_center()
@@ -535,7 +552,18 @@ pub(super) fn editor(
             keyboard,
             palette,
             window,
-        ));
+        ))
+}
+
+/// The effects editor of `editor`'s node.
+pub(super) fn editor(
+    editor: &EffectsEditor,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Stateful<Div> {
+    let header = editor_header(editor, keyboard, palette, window, cx);
     let kinds =
         editor.adding.then(|| {
             div().flex().flex_none().flex_wrap().gap(px(2.0)).children(

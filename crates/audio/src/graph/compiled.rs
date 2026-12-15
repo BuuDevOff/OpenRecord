@@ -176,6 +176,28 @@ fn run_insert(inserts: &mut [Option<Insert>], link: u32, pre: &mut [f32], channe
     }
 }
 
+/// Pan a stereo node's post-fader signal by the value of parameter slot
+/// `pan`, ramped over the block from where the last block left it. Real
+/// time: no allocation, lock or blocking call.
+fn apply_pan(post: &mut [f32], pan: u32, params: &ParamBank, current: &mut [f32]) {
+    let p0 = current.get(pan as usize).copied().unwrap_or(0.0);
+    let p1 = params.get(pan);
+    if let Some(c) = current.get_mut(pan as usize) {
+        *c = p1;
+    }
+    // Centred is unity on both sides: the signal is left exactly as the
+    // fader made it.
+    #[allow(clippy::float_cmp)]
+    if (p0 != 0.0 || p1 != 0.0) && post.len() >= 2 * B {
+        let (left, right) = post.split_at_mut(B);
+        for n in 0..B {
+            let pan = ramp_at(p0, p1, n, B);
+            left[n] *= 1.0 - pan.max(0.0);
+            right[n] *= 1.0 + pan.min(0.0);
+        }
+    }
+}
+
 impl CompiledGraph {
     /// Assemble a graph. `fresh` lists parameter slots that are new in
     /// this graph and the value their ramp starts from.
@@ -391,22 +413,7 @@ impl CompiledGraph {
                         scale_ramp(out, input, f0, f1);
                     }
                     if let Some(pan) = node.pan {
-                        let p0 = current.get(pan as usize).copied().unwrap_or(0.0);
-                        let p1 = params.get(pan);
-                        if let Some(c) = current.get_mut(pan as usize) {
-                            *c = p1;
-                        }
-                        // Centred is unity on both sides: the signal is
-                        // left exactly as the fader made it.
-                        #[allow(clippy::float_cmp)]
-                        if (p0 != 0.0 || p1 != 0.0) && post.len() >= 2 * B {
-                            let (left, right) = post.split_at_mut(B);
-                            for n in 0..B {
-                                let pan = ramp_at(p0, p1, n, B);
-                                left[n] *= 1.0 - pan.max(0.0);
-                                right[n] *= 1.0 + pan.min(0.0);
-                            }
-                        }
+                        apply_pan(post, pan, params, current);
                     }
                 }
                 NodeOp::Balance { aux } => {

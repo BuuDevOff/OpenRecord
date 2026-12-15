@@ -521,6 +521,74 @@ pub(super) fn small_button(
         .line_height(px(line_height::CAPTION))
 }
 
+/// The clipping indicator and the effects button of strip `index`, side
+/// by side under its mute and solo buttons.
+fn clip_and_effects(
+    index: usize,
+    row: &StripRow,
+    open: bool,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let toggled = |on: bool| {
+        if on {
+            Toggled::True
+        } else {
+            Toggled::False
+        }
+    };
+    let effects = small_button(("mixer-effects", index), open, palette)
+        .debug_selector(move || format!("mixer-effects-{index}"))
+        .role(Role::Button)
+        .aria_label(row.texts.effects.clone())
+        .aria_expanded(open)
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.toggle_effects(index, cx);
+        }))
+        .child("FX");
+    let clipped = row.shown.clipped;
+    let clip = small_button(("mixer-clip", index), false, palette)
+        .debug_selector(move || format!("mixer-clip-{index}"))
+        .role(Role::Button)
+        .aria_label(row.texts.clip.clone())
+        .aria_toggled(toggled(clipped))
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.clear_clip(index, cx);
+        }))
+        .child(
+            div()
+                .size(px(8.0))
+                .rounded_full()
+                .bg(if clipped {
+                    palette.shared.meter_clip
+                } else {
+                    palette.well
+                })
+                .border_1()
+                .border_color(palette.control_border),
+        );
+    div()
+        .flex()
+        .flex_none()
+        .gap(px(COLUMN - 2.0 * control::SM))
+        .child(reachable(
+            keep_focus(clip),
+            &row.focus.clip,
+            keyboard,
+            palette,
+            window,
+        ))
+        .child(reachable(
+            keep_focus(effects),
+            &row.focus.effects,
+            keyboard,
+            palette,
+            window,
+        ))
+}
+
 /// The readout and the mute, solo, clipping and effects buttons of strip
 /// `index`, in a column beside its fader. `open` says whether its effects
 /// editor is open.
@@ -558,36 +626,6 @@ fn controls(
             panel.toggle_solo(index, cx);
         }))
         .child("S");
-    let effects = small_button(("mixer-effects", index), open, palette)
-        .debug_selector(move || format!("mixer-effects-{index}"))
-        .role(Role::Button)
-        .aria_label(row.texts.effects.clone())
-        .aria_expanded(open)
-        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
-            panel.toggle_effects(index, cx);
-        }))
-        .child("FX");
-    let clipped = row.shown.clipped;
-    let clip = small_button(("mixer-clip", index), false, palette)
-        .debug_selector(move || format!("mixer-clip-{index}"))
-        .role(Role::Button)
-        .aria_label(row.texts.clip.clone())
-        .aria_toggled(toggled(clipped))
-        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
-            panel.clear_clip(index, cx);
-        }))
-        .child(
-            div()
-                .size(px(8.0))
-                .rounded_full()
-                .bg(if clipped {
-                    palette.shared.meter_clip
-                } else {
-                    palette.well
-                })
-                .border_1()
-                .border_color(palette.control_border),
-        );
     div()
         .flex()
         .flex_col()
@@ -623,26 +661,9 @@ fn controls(
                     window,
                 )),
         )
-        .child(
-            div()
-                .flex()
-                .flex_none()
-                .gap(px(COLUMN - 2.0 * control::SM))
-                .child(reachable(
-                    keep_focus(clip),
-                    &row.focus.clip,
-                    keyboard,
-                    palette,
-                    window,
-                ))
-                .child(reachable(
-                    keep_focus(effects),
-                    &row.focus.effects,
-                    keyboard,
-                    palette,
-                    window,
-                )),
-        )
+        .child(clip_and_effects(
+            index, row, open, keyboard, palette, window, cx,
+        ))
 }
 
 /// Strip `index`: its name over its meter, its fader and its controls.

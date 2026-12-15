@@ -176,6 +176,7 @@ fn the_mixer_draws_moving_meters_with_the_same_allocations_every_frame() {
             Arc::new(InMemoryAudioRoutingRepository::with(AudioRoutingState {
                 document,
                 presets: Vec::new(),
+                effect_presets: Vec::new(),
             })),
             Arc::new(UnavailablePresetCodec),
         )

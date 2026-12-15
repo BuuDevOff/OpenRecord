@@ -711,7 +711,7 @@ mod tests {
 
     use super::*;
 
-    fn text(value: SharedString) -> String {
+    fn text(value: &SharedString) -> String {
         value.to_string()
     }
 
@@ -732,7 +732,7 @@ mod tests {
             (Unit::Share, 0.35, "35 %"),
         ];
         for (unit, value, expected) in cases {
-            assert_eq!(text(readout(unit, value)), expected, "{unit:?} {value}");
+            assert_eq!(text(&readout(unit, value)), expected, "{unit:?} {value}");
         }
     }
 
@@ -774,32 +774,22 @@ mod tests {
         chain.slots[3].mix = 0.5;
         let rows = rows(&chain);
 
-        let titles: Vec<String> = rows.iter().map(|row| text(row.title.clone())).collect();
+        let titles: Vec<String> = rows.iter().map(|row| text(&row.title)).collect();
         assert_eq!(titles, ["EQ", "Compressor", "Expander", "Compressor"]);
-        let names: Vec<String> = rows[0]
-            .parameters
-            .iter()
-            .map(|p| text(p.name.clone()))
-            .collect();
+        let names: Vec<String> = rows[0].parameters.iter().map(|p| text(&p.name)).collect();
         assert_eq!(names, ["Band 2 frequency", "Band 2 Q", "Band 2 gain"]);
-        assert_eq!(text(rows[0].parameters[0].readout.clone()), "3.00 kHz");
-        assert_eq!(
-            text(rows[0].parameters[0].spoken.clone()),
-            "EQ band 2 frequency"
-        );
+        assert_eq!(text(&rows[0].parameters[0].readout), "3.00 kHz");
+        assert_eq!(text(&rows[0].parameters[0].spoken), "EQ band 2 frequency");
 
         assert!(rows[1].bypass);
-        assert_eq!(text(rows[1].bypass_spoken.clone()), "Bypass Compressor 1");
+        assert_eq!(text(&rows[1].bypass_spoken), "Bypass Compressor 1");
+        assert_eq!(text(&rows[3].mix_spoken), "Wet and dry mix of Compressor 2");
+        assert_eq!(text(&rows[3].mix_readout), "50 %");
         assert_eq!(
-            text(rows[3].mix_spoken.clone()),
-            "Wet and dry mix of Compressor 2"
-        );
-        assert_eq!(text(rows[3].mix_readout.clone()), "50 %");
-        assert_eq!(
-            text(rows[3].parameters[0].spoken.clone()),
+            text(&rows[3].parameters[0].spoken),
             "Compressor 2 threshold"
         );
-        assert_eq!(text(rows[2].bypass_spoken.clone()), "Bypass Expander");
+        assert_eq!(text(&rows[2].bypass_spoken), "Bypass Expander");
         // Every control sits where its value is.
         for row in &rows {
             for control in &row.parameters {
@@ -825,8 +815,10 @@ mod tests {
             effect: compressor(ratio),
         };
         let drag = Some(EditGesture(1));
-        let mut queue = EffectQueue::default();
-        queue.in_flight = true;
+        let mut queue = EffectQueue {
+            in_flight: true,
+            ..EffectQueue::default()
+        };
         queue.push(node(), set(0, 2.0), drag);
         queue.push(node(), set(0, 3.0), drag);
         // Another slot, a move, then the same slot again: nothing folds
@@ -835,11 +827,11 @@ mod tests {
         queue.push(node(), EffectEdit::Move { from: 0, to: 1 }, None);
         queue.push(node(), set(0, 4.0), drag);
         queue.push(node(), set(0, 6.0), Some(EditGesture(2)));
-        let sent: Vec<EffectEdit> = std::iter::from_fn(|| queue.next())
+        let order: Vec<EffectEdit> = std::iter::from_fn(|| queue.next())
             .map(|(_, edit, _)| edit)
             .collect();
         assert_eq!(
-            sent,
+            order,
             [
                 set(0, 3.0),
                 set(1, 5.0),
@@ -867,7 +859,7 @@ mod tests {
             Effect::default_of(EffectKind::Limiter),
         ]);
         let mut editor = EffectsEditor::new(node(), "Mic", chain.clone());
-        assert_eq!(text(editor.heading.clone()), "Effects of Mic");
+        assert_eq!(text(&editor.heading), "Effects of Mic");
         assert_eq!(editor.rows.len(), 3);
 
         // The far end of the threshold is 0 dB; a reset goes back to the
@@ -937,7 +929,7 @@ mod tests {
         // An EQ with no band offers its first band, off.
         let bands = &editor.choices[0];
         assert_eq!(bands.len(), 1);
-        assert_eq!(text(bands[0].name.clone()), "Band 1");
+        assert_eq!(text(&bands[0].name), "Band 1");
         let labels: Vec<&str> = bands[0].options.iter().map(|o| o.label).collect();
         assert_eq!(
             labels,
@@ -952,7 +944,7 @@ mod tests {
         );
         assert!(bands[0].options[0].selected);
         assert_eq!(
-            text(bands[0].options[5].spoken.clone()),
+            text(&bands[0].options[5].spoken),
             "EQ band 1 response: Bell"
         );
         // The current option makes no edit.
@@ -964,10 +956,7 @@ mod tests {
         let mut chain = editor.chain.clone();
         edit.apply(&mut chain).expect("in range");
         editor.show(chain);
-        let names: Vec<String> = editor.choices[0]
-            .iter()
-            .map(|c| text(c.name.clone()))
-            .collect();
+        let names: Vec<String> = editor.choices[0].iter().map(|c| text(&c.name)).collect();
         assert_eq!(names, ["Band 1", "Band 2"]);
         assert!(editor.choices[0][0].options[5].selected);
         let ids: Vec<ParameterId> = editor.rows[0]
@@ -983,17 +972,14 @@ mod tests {
                 ParameterId::EqGain(0)
             ]
         );
-        assert_eq!(
-            text(editor.rows[0].parameters[0].readout.clone()),
-            "1.00 kHz"
-        );
+        assert_eq!(text(&editor.rows[0].parameters[0].readout), "1.00 kHz");
 
         // A gate becomes an expander, which has a ratio and a new title.
         let edit = editor.choose(1, 0, 1).expect("an expander");
         let mut chain = editor.chain.clone();
         edit.apply(&mut chain).expect("in range");
         editor.show(chain);
-        assert_eq!(text(editor.rows[1].title.clone()), "Expander");
+        assert_eq!(text(&editor.rows[1].title), "Expander");
         assert!(editor.rows[1]
             .parameters
             .iter()

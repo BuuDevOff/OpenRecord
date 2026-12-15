@@ -1840,7 +1840,7 @@ mod tests {
             v.as_object_mut().unwrap().remove("effect_presets");
         });
         let read = decode(&bytes).unwrap();
-        assert!(read.effect_presets.is_empty());
+        assert_eq!(read.effect_presets, Vec::new());
         assert_eq!(read.document, state.document);
     }
 
