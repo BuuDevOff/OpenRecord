@@ -79,7 +79,9 @@ On Windows 11, from a source build of `main`:
 - **Recovery at startup.** The app scans its recordings folder at start; a
   report lists recordings left by a crash, repairs one to a checked copy on
   request, and removes an original only after a confirmation that says when
-  the copy is partial.
+  the copy is partial. It keeps the whole fragments after a damaged one,
+  checks each fragment against its checksum in the journal, repairs Matroska
+  and WebM files too, and works from the keyboard.
 - **Destinations.** Settings > Destinations adds, edits, switches and removes
   streaming destinations from a catalog of 23 platforms plus a custom server,
   with a masked stream key kept in the operating system's credential store

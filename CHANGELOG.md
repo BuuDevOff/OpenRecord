@@ -44,8 +44,16 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   clusters. Each takes one video track and up to 32 audio tracks. A codec
   and container matrix refuses a codec a format does not take before
   anything is written, with the reason; `docs/formats.md` lists what goes
-  where. Classic MP4 and MOV are not crash-safe, and recovery reads
-  fragmented MP4 only, so recordings still use fragmented MP4.
+  where. Classic MP4 and MOV are not crash-safe, so a recording refuses
+  them; recordings still use fragmented MP4.
+- Smart Recovery (ADR-0073, ADR-0031, proposed): the whole fragments
+  after a damaged one are kept, with each gap reported; the recovery
+  journal (version 2) holds a CRC-32 per fragment, so a changed byte is
+  found; repairs and validations show their progress; subfolders of the
+  recordings folder are scanned without following links; Matroska and
+  WebM recordings are repaired too. The report works from the keyboard,
+  has Check again, keeps a whole recording as it is, and reuses a copy
+  an earlier session made.
 
 - Production workspace layout (ADR-0041, proposed): splitters beside the
   rails and above the mixer, by pointer or keyboard; buttons that show or

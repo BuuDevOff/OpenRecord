@@ -43,6 +43,42 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-15 — Recovery past damage, journal version 2, Matroska recovery and report follow-ups
+
+- Task / milestone: 8.6e and 8.6f ticked, 8.6g opened (dismiss, a
+  confirmed-only repair); 7.5j narrowed. ADR-0073 (proposed) added to
+  the ADR index; ADR-0025, ADR-0031 and ADR-0070 revised. The recovery
+  journal goes from version 1 to 2 (version 1 still read).
+- Branch `v1/recovery` (30 commits, `37d0864` to `51504a8`), merged into
+  the `main` line at `f7f0aa9`. Two conflicts: a walked track keeps both
+  the `trex` default flags and the presentation start of an audio
+  track's edit list (`e22eac0`), and a Matroska track starts its
+  presentation at 0 (no edit list; its codec delay stays in its timing).
+- What the branch's own review fixed, each with a test: time not
+  confirmed counted only on the time held (`14e68fc`, `ce27241`); each
+  track resumes after a gap without a timeline note of its own
+  (`f525096`); a Matroska original could never be removed after its copy
+  passed (`a7b103e`); block times checked for overflow and the walk
+  bounded at about a million entries (`a7b103e`, `bed989e`); Tab did
+  nothing from the recovery notice (`dda2cd2`); earlier copies checked
+  in the scan's order (`cbb85d3`).
+- Evidence (tests, on the merged tree): a changed sample byte in
+  fragment 6 of a crashed recording is left out and the copy validates;
+  hand-built salvage with a video and an audio track; the multitrack
+  pipeline's version 2 journal has one contiguous checksum per fragment
+  matching its bytes; an MKV with rav1e AV1 and an AAC tone, cut at
+  every cluster, in a block header and mid-cluster, is repaired,
+  validated and decoded by Media Foundation to the pictures of the fMP4
+  control and the 440 Hz tone; the report walked from the keyboard
+  alone; a copy made before a restart checked by a new adapter instance.
+- Gate at `6881b60` (the merge plus a clippy fix to the recovery report
+  tests): fmt 0, clippy pedantic 0, `cargo test --workspace` 2231
+  passed, 0 failed, 38 ignored, architecture check passed (25 crates),
+  cargo deny ok.
+- Not verified: how players treat a gap, Check again in the app while
+  recording, recordings written as Matroska by the app (it still writes
+  fragmented MP4), Linux and macOS.
+
 ### 2026-12-15 — Audio in the app, mixer strips, effects editor and presets
 
 - Task / milestone: 6.1r, 6.5a and 6.7d ticked; 6.7e opened for the
