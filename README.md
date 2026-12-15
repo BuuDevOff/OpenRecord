@@ -81,8 +81,9 @@ On Windows 11, from a source build of `main`:
 - **Mixer and effects.** One strip per input, bus and track with a fader,
   mute, solo, pan, a stereo meter with peak hold and a clipping indicator;
   the FX button edits the strip's effect chain (EQ, compressor, limiter, gate
-  and expander, delay, reverb, noise suppression) with undo. Checked with
-  headless tests, not yet looked at on screen.
+  and expander, delay, reverb, noise suppression) with undo, and saves,
+  applies and deletes effect presets. Checked with headless tests, not yet
+  looked at on screen.
 - **Recovery at startup.** The app scans its recordings folder at start; a
   report lists recordings left by a crash, repairs one to a checked copy on
   request, and removes an original only after a confirmation that says when
@@ -109,7 +110,7 @@ On Windows 11, from a source build of `main`:
 - **Audio in the app.** Recording with sound is covered by tests with
   simulated devices; no recording with sound has been made from the app's
   window yet, no microphone has been opened, the stream has no sound, and
-  effect presets have no screen yet.
+  effect presets cannot be renamed, exported or imported from the app.
 - **Recording the scene.** Record captures the display, not the composed
   scene; no pause, splitting, or choice of encoder.
 - **More sources and canvases.** Window, camera and text sources are not drawn;

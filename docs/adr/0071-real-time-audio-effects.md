@@ -760,6 +760,16 @@ values tuned on real microphones, which no test here has.
     editor floats over the preview and adds an effect; a slider drag
     is one undo step; a lookahead drag released outside its slider is
     sent once.
+- The presets in the editor (6.7e), `crates/ui/src/views/production/
+  mixer/tests.rs` (headless GPUI): a preset saved from Master with
+  Enter under the name offered, applied to Desktop Audio as one undo
+  step, deleted on the second press of Delete; blank and 65-character
+  names refused with the reason and nothing saved; Save and Cancel by
+  pointer; Ctrl+Z typed in the name field leaves the routing's undo
+  alone; a delete the routing refuses shows the reason and the list is
+  read again. Saving reads the applied routing, which is the draft
+  unless the routing has issues. Not looked at on screen; no rename
+  from the editor.
 - Measured (`cargo test -p openrecord-audio --test effects --
   --nocapture`, debug build, Windows 11): EQ worst error 2.89e-7 dB
   over the 185 points; EQ bands in series 8.75e-8 dB; compressor curve

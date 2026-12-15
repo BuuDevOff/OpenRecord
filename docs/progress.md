@@ -44,6 +44,37 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-15 — Effect presets in the effects editor
+
+- Task / milestone: 6.7e ticked (the presets in the editor); 6.7f
+  opened (rename in the editor, export and import as files, factory
+  presets). ADR-0071 (proposed) gains its Verification lines.
+- Commits: `a724c43` (the Presets button, Save as preset with its name
+  field, Apply and Delete), `9bb7ba0` (Ctrl+Z and Ctrl+Y typed in a
+  mixer text field no longer reach the routing's undo), `61a8ede` (the
+  program pipeline tests fed at a capture's pace).
+- Evidence (headless GPUI, `crates/ui/src/views/production/mixer/
+  tests.rs`): a preset saved from Master with Enter under the name
+  offered, applied to Desktop Audio as one undo step and undone,
+  deleted on the second press; blank and 65-character names refused
+  with the reason, nothing saved; Save and Cancel by pointer; Escape
+  closes the field with the focus back on Save as preset; Ctrl+Z typed
+  in the field leaves the chain and the undo history alone (this test
+  failed before `9bb7ba0`: the add was undone); a delete the routing
+  refuses shows the reason and the list is read again.
+- Test pacing: the stalled-destination test from v1/live failed again
+  in the workspace gate, by timeout this time. Four program pipeline
+  tests fed bursts beyond the 700 ms a lane queues before it drops, so
+  a lane starved of CPU dropped frames the test required. Fed ten
+  frames at a time, they passed 30 runs out of 30 with ten application
+  suites of 64 threads at once. That load still makes other timing
+  tests of the crate fail now and then (recording audio, the encode
+  loop, streaming rejections); none has failed in a gate.
+- Gate at `61a8ede`: fmt 0, clippy pedantic 0, `cargo test --workspace`
+  2285 passed, 0 failed, 38 ignored, architecture check passed (25
+  crates), cargo deny ok.
+- Not verified: the editor on screen; renaming a preset from the app.
+
 ### 2026-12-15 — Go Live in the app, merged with audio in the app
 
 - Task / milestone: 9.4a, 9.5a and 9.7a ticked; 9.4b (stream profiles

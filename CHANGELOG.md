@@ -36,7 +36,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   parameter and the wet/dry mix; a slider drag is one undo step.
 - Effect presets (ADR-0071, proposed): a node's chain saved under a
   name, renamed, deleted and applied to any node as one undoable edit,
-  kept in `audio-routing.json` (format 3). No screen lists them yet.
+  kept in `audio-routing.json` (format 3). The effects editor's Presets
+  button lists them, saves the strip's chain under a name, applies one
+  to the strip (one undo step) and deletes one after a second press;
+  renaming has no screen yet.
 - Audio in the app (ADR-0074, proposed): the app runs the real-time
   audio engine with the saved routing (Desktop Audio by default, through
   WASAPI loopback), and the Record button records the routed tracks in
@@ -465,6 +468,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- Ctrl+Z and Ctrl+Y typed in a text field of the mixer undid the last
+  routing edit; they now stay in the field.
 - The app no longer aborts at startup with "unable to initialize Windows
   OLE": the AAC encoder probe left the main thread in COM's
   multithreaded apartment before the window toolkit started.
