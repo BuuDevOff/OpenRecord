@@ -68,10 +68,14 @@ const WARN_STEPS: u16 = 192;
 /// Steps of the meter drawn in the clipping colour: full scale.
 const CLIP_STEPS: u16 = super::meter::STEPS;
 
+/// Where the mixer's keys apply: in the mixer, but not in a text field,
+/// whose undo and redo are its own.
+const EDIT_PREDICATE: &str = "Mixer && !TextInput";
+
 /// The mixer's key bindings: undo and redo, as in the scenes rail.
 pub fn bind_keys(cx: &mut gpui::App) {
     use super::super::scenes::keys::{REDO_KEYS, UNDO_KEYS};
-    let context = Some(KEY_CONTEXT);
+    let context = Some(EDIT_PREDICATE);
     let mut bindings = Vec::with_capacity(UNDO_KEYS.len() + REDO_KEYS.len());
     bindings.extend(
         UNDO_KEYS

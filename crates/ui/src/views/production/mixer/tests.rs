@@ -969,3 +969,67 @@ fn a_preset_needs_a_name_and_effects_to_save() {
     assert_eq!(preset_names(&rig), Vec::<String>::new());
     assert!(editor_focused(&mut rig, Stop::SaveStart));
 }
+
+#[test]
+fn undo_keys_typed_in_the_preset_name_stay_in_the_field() {
+    let mut rig = open(default_document());
+    let master = master_with(&mut rig, "effect-kind-1");
+    let added = chain_of(&rig, master);
+    click(&mut rig, "effect-presets");
+    click(&mut rig, "effect-preset-save-start");
+    rig.cx
+        .simulate_keystrokes(super::super::scenes::keys::UNDO_KEYS[0]);
+    frames(&mut rig.cx, 2);
+    // The add is still there to undo, and the chain kept it.
+    assert_eq!(chain_of(&rig, master), added);
+    assert!(rig.routing.can_undo());
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_some());
+}
+
+#[test]
+fn save_and_cancel_by_pointer_and_a_name_too_long() {
+    let mut rig = open(default_document());
+    master_with(&mut rig, "effect-kind-1");
+    click(&mut rig, "effect-presets");
+
+    // Cancel by pointer closes the field and saves nothing.
+    click(&mut rig, "effect-preset-save-start");
+    click(&mut rig, "effect-preset-cancel");
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_none());
+    assert_eq!(preset_names(&rig), Vec::<String>::new());
+
+    // 65 characters are refused; Save by pointer saves a name typed.
+    click(&mut rig, "effect-preset-save-start");
+    rig.cx.simulate_input(&"a".repeat(65));
+    click(&mut rig, "effect-preset-save");
+    assert_eq!(preset_names(&rig), Vec::<String>::new());
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_some());
+    press(&mut rig.cx, "backspace");
+    click(&mut rig, "effect-preset-save");
+    assert_eq!(preset_names(&rig), ["a".repeat(64)]);
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_none());
+}
+
+#[test]
+fn a_preset_the_routing_refuses_says_why_and_lists_what_is_left() {
+    let mut rig = open(default_document());
+    master_with(&mut rig, "effect-kind-1");
+    click(&mut rig, "effect-presets");
+    click(&mut rig, "effect-preset-save-start");
+    press(&mut rig.cx, "enter");
+    frames(&mut rig.cx, 2);
+    // Deleted behind the editor's back, then deleted again from it.
+    let id = rig.routing.effect_presets()[0].id;
+    rig.routing.delete_effect_preset(id).expect("deleted");
+    click(&mut rig, "effect-preset-delete-0");
+    click(&mut rig, "effect-preset-delete-0");
+    let (error, listed) = rig.panel.read_with(&rig.cx, |panel, _| {
+        (
+            panel.error.clone(),
+            panel.effects.as_ref().and_then(|e| e.presets.clone()),
+        )
+    });
+    let error = error.expect("the reason is shown");
+    assert!(error.starts_with("The preset was not deleted"), "{error}");
+    assert_eq!(listed, Some(Vec::new()));
+}

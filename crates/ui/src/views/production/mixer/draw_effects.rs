@@ -643,9 +643,18 @@ fn save_row(
             .w(px(NAME_FIELD))
             .child(field.input.clone()),
     )
-    .child(stop_of(save, editor, Stop::Save, keyboard, palette, window))
+    // A press keeps the focus in the field: a refused name stays there
+    // to be corrected.
     .child(stop_of(
-        cancel,
+        keep_focus(save),
+        editor,
+        Stop::Save,
+        keyboard,
+        palette,
+        window,
+    ))
+    .child(stop_of(
+        keep_focus(cancel),
         editor,
         Stop::SaveCancel,
         keyboard,
