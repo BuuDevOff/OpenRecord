@@ -18,8 +18,25 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   and noise suppression, in chains of up to 16 on any mixer node, with
   per-effect bypass and wet/dry, click-free parameter changes and no
   allocation on the audio thread. The chains are saved with the audio
-  routing and edited with undo through the routing service; there is no
-  effects UI yet.
+  routing and edited with undo through the routing service. A chain that
+  replaces another, a node's first chain and a removed chain crossfade
+  over 20 ms, and a NaN or infinite sample becomes silence before the
+  first effect.
+- Effects editor in the mixer: the FX button of a strip opens an editor
+  over the preview to add, bypass, move and remove effects and set each
+  parameter and the wet/dry mix; a slider drag is one undo step.
+- Effect presets (ADR-0071, proposed): a node's chain saved under a
+  name, renamed, deleted and applied to any node as one undoable edit,
+  kept in `audio-routing.json` (format 3). No screen lists them yet.
+- Audio in the app (ADR-0074, proposed): the app runs the real-time
+  audio engine with the saved routing (Desktop Audio by default, through
+  WASAPI loopback), and the Record button records the routed tracks in
+  AAC next to the picture; when it cannot, the recording has the picture
+  only and the status line says why. Smart Recovery keeps every audio
+  track.
+- Mixer strips: one per input, bus and track, with a fader, mute, solo,
+  a pan on stereo strips, a stereo meter with peak hold and a clipping
+  indicator, all from the keyboard, with undo.
 
 - More file formats (ADR-0070, proposed): classic MP4 and QuickTime MOV
   with the index at the end, and Matroska (.mkv) and WebM (.webm) written
@@ -431,6 +448,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- The app no longer aborts at startup with "unable to initialize Windows
+  OLE": the AAC encoder probe left the main thread in COM's
+  multithreaded apartment before the window toolkit started.
+- Smart Recovery counted every AAC track one encoder priming too long,
+  so a finished recording with sound did not match its journal.
 - Canvas: the outline and handles of an item with bounds hug the
   picture drawn inside them, so a picture contained in wider bounds no
   longer shows empty bands inside its outline; clicks, snapping and

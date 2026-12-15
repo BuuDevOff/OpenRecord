@@ -734,6 +734,32 @@ values tuned on real microphones, which no test here has.
   chains on the Master bus, an input strip and a track that comes and
   goes, 1,000 chain edits and 10 Master chain replacements while armed:
   0 allocations, 0 deallocations, no garbage leaked.
+- Fades, non-finite input, presets and the editor (6.7d):
+  - `crates/audio/tests/effects_chain.rs`: a replacing chain plays
+    the old one for its latency, then the output equals the linear
+    blend of the old and new outputs over 20 ms; a NaN or infinite
+    sample gives exactly the output of silence in its place; an effect
+    that overflows is silenced before the next one;
+  - `crates/audio/tests/effects_engine.rs`: a node's first chain fades
+    in over the dry signal and a removed one fades out to it, both
+    against the exact linear blend (a delay's first echo starts
+    mid-wave, so a step bound alone was not enough);
+  - presets: the domain refuses identifier 0, an empty name or chain
+    and values out of range; the service saves from the applied chain,
+    applies to another node as one undo step, renames, deletes and
+    refuses with nothing changed, and bounds the list at 64; storage
+    round-trips them bit for bit, and repeated identifiers, invalid
+    names, empty chains and a 65th preset make the file corrupt;
+  - `crates/domain/src/audio_routing/effect_params.rs`: every parameter
+    of every effect is listed in range, both ends of every range set
+    and checked, and control positions follow the scale and stay in
+    range;
+  - `crates/ui/src/views/production/mixer/effects.rs` and `tests.rs`
+    (headless GPUI): readouts, keys, rows and tab order; the send
+    queue folds the values of one gesture and keeps moves in order; the
+    editor floats over the preview and adds an effect; a slider drag
+    is one undo step; a lookahead drag released outside its slider is
+    sent once.
 - Measured (`cargo test -p openrecord-audio --test effects --
   --nocapture`, debug build, Windows 11): EQ worst error 2.89e-7 dB
   over the 185 points; EQ bands in series 8.75e-8 dB; compressor curve

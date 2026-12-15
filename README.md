@@ -94,9 +94,11 @@ On Windows 11, from a source build of `main`:
 
 - **Going live.** The RTMP/RTMPS client and multi-destination fan-out exist
   and are tested against local servers only; Go Live in the app is disabled.
-- **Audio in the app.** The real-time audio engine, routing graph and
-  multitrack AAC output and the audio effects are tested on their own, but the
-  app does not run them: recordings have no sound, and there is no mixer or microphone.
+- **Audio in the app.** The app runs the audio engine and records Desktop
+  Audio (WASAPI loopback) in AAC next to the picture, and the mixer edits its
+  strips and effects; this is covered by tests with simulated devices, but no
+  recording with sound has been made from the app's window yet, and no
+  microphone has been opened. Effect presets have no screen yet.
 - **Recording the scene.** Record captures the display, not the composed
   scene; no pause, splitting, or choice of encoder.
 - **More sources and canvases.** Window, camera and text sources are not drawn;
@@ -132,7 +134,7 @@ Where Open Record is heading; these are aims, not features of today's build:
 
 | OS | App run and checked | CI: build, clippy, tests | Notes |
 |----|---------------------|--------------------------|-------|
-| Windows 11 | yes (one machine, NVIDIA RTX 3090 Ti) | yes | Display capture (Windows.Graphics.Capture) and NVENC in the app; WASAPI audio and AAC tested outside it |
+| Windows 11 | yes (one machine, NVIDIA RTX 3090 Ti) | yes | Display capture (Windows.Graphics.Capture) and NVENC in the app; the app starts WASAPI loopback, AAC recording with sound tested with simulated devices |
 | Linux | no | yes (`ubuntu-latest`) | No window opened yet; display capture and recording not wired |
 | macOS | no | yes (`macos-latest`) | No window opened yet; display capture and recording not wired |
 

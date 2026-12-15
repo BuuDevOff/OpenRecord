@@ -33,13 +33,66 @@ workspace, the scenes rail and the settings pages, and draws the active
 scene's display, image and color sources in the PC preview, with
 Direct3D 11 on Windows (display capture on Windows only), where they
 can be selected, moved, resized and cropped. Its Record button records
-the primary display on Windows (video only, not the scene); it does not
-drive audio or streaming yet.
+the primary display on Windows (not the scene) with the tracks of the
+audio routing in AAC, Desktop Audio by default; it does not drive
+streaming yet. The Production mixer shows a strip per input, bus and
+track, with meters, and edits each node's effect chain.
 At startup the app scans its recordings folder, reports recordings left
 by a crash, repairs them to a checked copy on request, and removes an
 original only after a confirmation that says when the copy is partial.
 
 ## Entries
+
+### 2026-12-15 — Audio in the app, mixer strips, effects editor and presets
+
+- Task / milestone: 6.1r, 6.5a and 6.7d ticked; 6.7e opened for the
+  presets screen, preset files and factory presets. ADR-0074 (proposed)
+  added to the ADR index; ADR-0071 and ADR-0074 Verification updated.
+  `audio-routing.json` goes to format 3 (strip pan, effect presets).
+- Branch `v1/mixer`, from `main` at `ce4f120`, fast-forwarded into
+  `main` at `2643f56` after CI run 49433041524 (check, fmt and clippy
+  on Windows, Linux and macOS: success):
+  - `8d0d3fc` to `150cc78`: the app runs the audio engine with the saved
+    routing and the Record button records the routed tracks in AAC;
+    without an engine, an encoder or open tracks the recording has the
+    picture only and the status line says why. Recovery counted every
+    AAC track one priming too long (`e22eac0`).
+  - `8bae8ea` to `2531ff4`: mixer strips with fader, mute, solo, pan,
+    stereo meters, peak hold and clipping indicator; the pan runs in
+    the engine after the fader.
+  - `c7b2bed` to `9bc14dc`: non-finite input silenced before the first
+    effect; replaced, first and removed chains crossfade over 20 ms.
+  - `96da9c7` to `7327379`: effect presets in the domain, the service
+    and the file; parameters listed with their control positions; the
+    effects editor, opened by a strip's FX button.
+- Found while building the release binary for a test, after the
+  merge's branch was gated in pieces without the app being run:
+  - clippy (pedantic) failed in code written while compiling was
+    paused (`e24c3d9`);
+  - 3 mixer tests failed: in the bottom dock the editor was cut off and
+    its sliders took no press, and the FX button pushed the clipping
+    indicator under the pan, which took its clicks. The editor now
+    floats over the preview and FX sits on the strip's name line
+    (`7327379`);
+  - the release build aborted at startup with "unable to initialize
+    Windows OLE" (0x80010106): the AAC encoder probe kept the main
+    thread in the MTA before GPUI called `OleInitialize`. `2643f56`
+    leaves the thread as it found it; its test fails with 0x80010106
+    without the fix.
+- Measured on this machine (Windows 11, debug build): `cargo test
+  --workspace` 2166 passed, 0 failed, 38 ignored at `7327379`; the
+  recovery, fade, preset and editor tests named in TASK 6.1r, 6.5a and
+  6.7d pass. Before the OLE fix the release build was run once: the
+  engine started on WASAPI (30 ms) and opened loopback of the default
+  render endpoint at 48 kHz, 2 channels.
+- Gate at `ef662d3` (the merged code plus a test renamed): fmt 0,
+  clippy pedantic 0, `cargo test --workspace` 2167 passed, 0 failed,
+  38 ignored, architecture check passed (25 crates), cargo deny ok.
+- Not verified: the app after the OLE fix (not run here, to open no
+  window on the owner's screen), a recording with sound made from the
+  window, real devices beyond that start, any microphone (6.2b), the
+  mixer and editor looked at on screen, and builds on Linux and macOS
+  beyond CI's check and clippy.
 
 ### 2026-12-14 — Audio effects and effect chains
 

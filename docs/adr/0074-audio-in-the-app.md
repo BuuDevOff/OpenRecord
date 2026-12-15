@@ -366,5 +366,17 @@ plan has always done.
 - `apps/desktop/src/sound.rs`: the mixer's meters are empty before the
   engine runs and the engine's afterwards, and a strip edit reaches the
   running engine as one parameter update.
-- Not verified here: the real WASAPI devices and the real program
-  window (no live test is run), and builds for other platforms.
+- `crates/audio-codecs/src/mf.rs`: probing the AAC encoder on a thread
+  in no apartment leaves it free to become single-threaded. The app
+  probes on its main thread before the window toolkit starts; until
+  `2643f56` the probe kept that thread in the MTA, `OleInitialize`
+  failed with `RPC_E_CHANGED_MODE` (0x80010106) and the release build
+  aborted before showing a window. The test fails with that code
+  without the fix.
+- Run once on Windows 11 (release build, before that fix), to find the
+  abort: the engine started on WASAPI with a 30 ms latency and opened
+  loopback of the default render endpoint at 48 kHz, 2 channels; the
+  window did not open. Not run since the fix.
+- Not verified here: the real WASAPI devices beyond that start, a
+  recording with sound from the app's window, and builds for other
+  platforms.
