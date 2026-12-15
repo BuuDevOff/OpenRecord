@@ -34,14 +34,48 @@ scene's display, image and color sources in the PC preview, with
 Direct3D 11 on Windows (display capture on Windows only), where they
 can be selected, moved, resized and cropped. Its Record button records
 the primary display on Windows (not the scene) with the tracks of the
-audio routing in AAC, Desktop Audio by default; it does not drive
-streaming yet. The Production mixer shows a strip per input, bus and
-track, with meters, and edits each node's effect chain.
+audio routing in AAC, Desktop Audio by default; Go Live streams the
+primary display, video only, to every enabled destination. The
+Production mixer shows a strip per input, bus and track, with meters,
+and edits each node's effect chain.
 At startup the app scans its recordings folder, reports recordings left
 by a crash, repairs them to a checked copy on request, and removes an
 original only after a confirmation that says when the copy is partial.
 
 ## Entries
+
+### 2026-12-15 — Go Live in the app, merged with audio in the app
+
+- Task / milestone: 9.4a, 9.5a and 9.7a ticked; 9.4b (stream profiles
+  and audio) and 9.6c (Record and Go Live on one pipeline with the audio
+  tracks) opened. ADR-0072 (proposed) added to the ADR index, with a
+  section on how it was merged with ADR-0074.
+- Branch `v1/live` (29 commits, `93e02bc` to `e7c4cd0`), merged into the
+  `main` line at `7435326`. v1/live recorded on the program pipeline,
+  video only; `main` had given Record the routed audio tracks through a
+  pipeline of its own. The merge keeps Record on that pipeline with its
+  sound and Go Live on `ProgramOutputs`, and removes `WindowsLauncher`
+  from the app. The two Windows video sides now share one assembly of
+  the capture, encoder and canvas; at exit the stream ends first.
+- Evidence (tests on the merged tree): the streaming crate's in-process
+  RTMP servers give exact status sequences, a stop that delivers every
+  queued frame, an abort that never unpublishes, and bounded retries;
+  `live_pipeline` records on the program pipeline while streaming to a
+  healthy, a throttled and a refusing loopback server, the recording and
+  the healthy server keeping every frame; a retried channel starts at a
+  keyframe it asked for; headless windows drive the Channels panel and
+  the Go Live control through every state.
+- The first gate on the merge failed one test in 2280: the stalled
+  destination test stopped the stream before the healthy lane had its
+  last frames, so a loaded machine could cut them from the drain (1 in
+  3 runs of the application suite). `afe63b1` waits for the lane first;
+  8 runs passed.
+- Gate at `afe63b1`: fmt 0, clippy pedantic 0, `cargo test --workspace`
+  2280 passed, 0 failed, 38 ignored, architecture check passed (25
+  crates), cargo deny ok.
+- Not verified: any real platform, the stream from the app's window,
+  the panel on screen, and the cost of two captures and two encoders
+  when recording and streaming together.
 
 ### 2026-12-15 — Recovery past damage, journal version 2, Matroska recovery and report follow-ups
 

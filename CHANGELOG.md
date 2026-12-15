@@ -22,6 +22,15 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   replaces another, a node's first chain and a removed chain crossfade
   over 20 ms, and a NaN or infinite sample becomes silence before the
   first effect.
+- Go Live (ADR-0072, proposed): the Go Live control streams the primary
+  display, video only, to every enabled destination over RTMP or RTMPS,
+  H.264 to every platform and AV1 only to a custom server, at the lowest
+  bitrate the destinations' platforms document. The Channels panel shows
+  each channel's status (connecting, live with its time and bitrate,
+  reconnecting, failed with the reason) and retries a failed channel
+  alone. A stalled destination never costs the recording a frame.
+  Recording and streaming at the same time run two captures and two
+  encoders for now.
 - Effects editor in the mixer: the FX button of a strip opens an editor
   over the preview to add, bypass, move and remove effects and set each
   parameter and the wet/dry mix; a slider drag is one undo step.

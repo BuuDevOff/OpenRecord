@@ -31,8 +31,8 @@ Electron, no Tauri, no web shell.
 ## Status
 
 **Pre-alpha: usable on Windows for the features below, not yet stable.** The
-app opens, arranges scenes, records the screen to MP4 and recovers recordings
-left by a crash. Settings files and interfaces can still change, and there
+app opens, arranges scenes, records the screen with its sound to MP4, streams
+it to RTMP destinations and recovers recordings left by a crash. Settings files and interfaces can still change, and there
 are no releases or installers yet: build from source.
 Do not rely on it for recordings you cannot afford to lose.
 
@@ -71,11 +71,18 @@ On Windows 11, from a source build of `main`:
 - **Arranging sources on the canvas.** Click to select, drag to move, eight
   resize handles, snapping with guides, arrow-key nudges, one undo step per
   drag, and Fit, Stretch, Center and Reset in the item menu.
-- **Recording to MP4.** The Record button records the primary display, video
-  only, at 30 fps into a fragmented MP4 in the folder chosen in Settings >
-  Recording (`Videos\Open Record` by default), with the NVIDIA hardware
-  encoder (NVENC H.264, 1920×1080) when an NVIDIA GPU offers it, otherwise
-  software AV1 at 640×360. Show in folder opens the saved file's folder.
+- **Recording to MP4.** The Record button records the primary display at
+  30 fps into a fragmented MP4 in the folder chosen in Settings > Recording
+  (`Videos\Open Record` by default), with the NVIDIA hardware encoder (NVENC
+  H.264, 1920×1080) when an NVIDIA GPU offers it, otherwise software AV1 at
+  640×360, and the tracks of the audio routing in AAC beside it (Desktop Audio
+  by default). Without sound it still records and says why. Show in folder
+  opens the saved file's folder.
+- **Mixer and effects.** One strip per input, bus and track with a fader,
+  mute, solo, pan, a stereo meter with peak hold and a clipping indicator;
+  the FX button edits the strip's effect chain (EQ, compressor, limiter, gate
+  and expander, delay, reverb, noise suppression) with undo. Checked with
+  headless tests, not yet looked at on screen.
 - **Recovery at startup.** The app scans its recordings folder at start; a
   report lists recordings left by a crash, repairs one to a checked copy on
   request, and removes an original only after a confirmation that says when
@@ -94,13 +101,15 @@ On Windows 11, from a source build of `main`:
 
 ### Not there yet
 
-- **Going live.** The RTMP/RTMPS client and multi-destination fan-out exist
-  and are tested against local servers only; Go Live in the app is disabled.
-- **Audio in the app.** The app runs the audio engine and records Desktop
-  Audio (WASAPI loopback) in AAC next to the picture, and the mixer edits its
-  strips and effects; this is covered by tests with simulated devices, but no
-  recording with sound has been made from the app's window yet, and no
-  microphone has been opened. Effect presets have no screen yet.
+- **Going live.** Go Live streams the primary display, video only, to every
+  enabled destination over RTMP or RTMPS, with each channel's status and a
+  Retry for a failed one. Tested against local servers only; no real platform
+  has been tried. Recording and streaming at the same time use two captures
+  and two encoders.
+- **Audio in the app.** Recording with sound is covered by tests with
+  simulated devices; no recording with sound has been made from the app's
+  window yet, no microphone has been opened, the stream has no sound, and
+  effect presets have no screen yet.
 - **Recording the scene.** Record captures the display, not the composed
   scene; no pause, splitting, or choice of encoder.
 - **More sources and canvases.** Window, camera and text sources are not drawn;

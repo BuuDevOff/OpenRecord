@@ -58,6 +58,7 @@ supersede an earlier one; we never edit history.
 | [0065](0065-platform-integration-ports.md) | Platform integration ports | proposed |
 | [0070](0070-classic-mp4-and-mov-writers.md) | Classic MP4, MOV, Matroska and WebM writers, and the codec and container matrix | proposed |
 | [0071](0071-real-time-audio-effects.md) | Real-time audio effects and effect chains | proposed |
+| [0072](0072-go-live-on-the-program-shared-with-the-recording.md) | Go Live on the program shared with the recording | proposed |
 | [0073](0073-salvage-progress-and-fragment-checksums.md) | Salvage past damage, recovery progress and fragment checksums | proposed |
 | [0074](0074-audio-in-the-app.md) | Audio in the app | proposed |
 
