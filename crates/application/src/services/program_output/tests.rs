@@ -90,6 +90,25 @@ impl Rig {
         assert_eq!(self.launcher.capture.feed(frames), frames);
     }
 
+    /// Feed `frames` ten at a time (a third of a second), each ten once
+    /// `healthy` has every frame fed so far. A capture delivers at its
+    /// frame rate; a burst of more than 700 ms of video
+    /// (`CongestionPolicy::DEFAULT`) to a lane starved of CPU by a loaded
+    /// machine is congestion, and the lane drops frames, as it should.
+    fn feed_paced(&self, frames: i64, healthy: u64) {
+        let start = i64::try_from(self.transport.received(healthy).len()).unwrap();
+        let mut fed = 0;
+        while fed < frames {
+            let step = (frames - fed).min(10);
+            self.feed(step);
+            fed += step;
+            let want = usize::try_from(start + fed).unwrap();
+            wait_until("the healthy lane to keep up", || {
+                self.transport.received(healthy).len() >= want
+            });
+        }
+    }
+
     fn status(&self, destination: u64) -> LinkStatus {
         self.service
             .statuses()
@@ -130,7 +149,7 @@ fn a_recording_then_a_stream_share_one_capture_and_one_encoder() {
     assert_eq!(video.bitrate_kbps, None);
     assert_eq!(video.codec, VideoCodec::H264);
     rig.wait_live(&[HEALTHY]);
-    rig.feed(60);
+    rig.feed_paced(60, HEALTHY);
     wait_until("90 recorded packets", || rig.muxing.len(0) == 90);
     wait_until("60 streamed packets", || {
         rig.transport.received(HEALTHY).len() == 60
@@ -176,13 +195,13 @@ fn a_recording_that_joins_a_stream_starts_at_a_keyframe_from_zero() {
     rig.wait_live(&[HEALTHY]);
     // Not a multiple of the GOP: the next scheduled keyframe is 8 frames
     // away, so the recording's must be the one it asked for.
-    rig.feed(22);
+    rig.feed_paced(22, HEALTHY);
     wait_until("22 streamed packets", || {
         rig.transport.received(HEALTHY).len() == 22
     });
 
     rig.record();
-    rig.feed(40);
+    rig.feed_paced(40, HEALTHY);
     wait_until("40 recorded packets", || rig.muxing.len(0) == 40);
     let report = rig.outputs.stop_recording().expect("the recording stops");
     assert!(report.pipeline.is_none(), "the stream keeps the pipeline");
@@ -220,10 +239,10 @@ fn a_stalled_destination_never_costs_the_recording_a_frame() {
     rig.record();
     rig.wait_live(&[HEALTHY, STALLED]);
 
-    // Ten seconds of video, as fast as the recording takes it. The
-    // stalled destination's first send never returns meanwhile.
+    // Ten seconds of video, a second at a time. The stalled
+    // destination's first send never returns meanwhile.
     let started = Instant::now();
-    rig.feed(300);
+    rig.feed_paced(300, HEALTHY);
     wait_until("300 recorded packets", || rig.muxing.len(0) == 300);
     let fed_in = started.elapsed();
     wait_until("300 healthy packets", || {
@@ -256,7 +275,7 @@ fn a_stalled_destination_never_costs_the_recording_a_frame() {
 
     // Released, it sends what its lane kept, then resumes at a keyframe.
     rig.transport.release();
-    rig.feed(60);
+    rig.feed_paced(60, HEALTHY);
     wait_until("360 recorded packets", || rig.muxing.len(0) == 360);
     // Every frame reaches the healthy destination before the stream
     // stops: a stop drains for a bounded time, which a loaded machine can
@@ -328,7 +347,7 @@ fn ending_a_stream_still_stalled_takes_at_most_the_drain_time() {
     rig.go_live(&[HEALTHY, STALLED], None);
     rig.record();
     rig.wait_live(&[HEALTHY, STALLED]);
-    rig.feed(90);
+    rig.feed_paced(90, HEALTHY);
     wait_until("90 recorded packets", || rig.muxing.len(0) == 90);
     wait_until("90 healthy packets", || {
         rig.transport.received(HEALTHY).len() == 90
