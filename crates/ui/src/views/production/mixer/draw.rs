@@ -3,17 +3,17 @@
 //! Each strip is a column of glass: its name, the stereo meter with its
 //! hold marks beside the fader, the fader's readout, the mute, solo,
 //! clipping and effects buttons, and under them the pan of a stereo
-//! strip. With the effects of a strip open, that strip stands beside its
-//! effects editor ([`super::draw_effects`]) in place of the others. Every
+//! strip. The effects editor of a strip ([`super::draw_effects`]) floats
+//! over what is above the mixer. Every
 //! control is a Tab stop with the shared
 //! focus ring. Drawing formats nothing and builds the same elements
 //! whatever the meters read: the texts come from the strip
 //! ([`super::rows::StripTexts`]) and the element ids are numbered.
 
 use gpui::{
-    actions, canvas, div, prelude::*, relative, ClickEvent, Context, Div, DragMoveEvent,
-    FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, Render, Role,
-    SharedString, Stateful, Toggled, Window,
+    actions, anchored, canvas, deferred, div, point, prelude::*, relative, Anchor, ClickEvent,
+    Context, Div, DragMoveEvent, FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton,
+    MouseDownEvent, Render, Role, SharedString, Stateful, Toggled, Window,
 };
 
 use super::fader;
@@ -58,6 +58,10 @@ const PAN_HEIGHT: f32 = 14.0;
 pub(super) const PAN_KNOB: f32 = 10.0;
 /// Width of the pan's readout, enough for "R100".
 const PAN_READOUT: f32 = 30.0;
+/// Gap between the mixer and the effects editor floating over it.
+const EDITOR_OFFSET: f32 = 6.0;
+/// Room the effects editor keeps from the window's edges.
+const EDITOR_MARGIN: f32 = 8.0;
 /// Steps of the meter from which it is drawn in the warning colour:
 /// -12 dBFS.
 const WARN_STEPS: u16 = 192;
@@ -521,9 +525,10 @@ pub(super) fn small_button(
         .line_height(px(line_height::CAPTION))
 }
 
-/// The clipping indicator and the effects button of strip `index`, side
-/// by side under its mute and solo buttons.
-fn clip_and_effects(
+/// The effects button of strip `index`, beside its name: as high as a
+/// line of text, so that it takes nothing from the fader. `open` says
+/// whether the strip's effects editor is open.
+fn effects_button(
     index: usize,
     row: &StripRow,
     open: bool,
@@ -531,15 +536,13 @@ fn clip_and_effects(
     palette: &Palette,
     window: &Window,
     cx: &mut Context<'_, MixerPanel>,
-) -> Div {
-    let toggled = |on: bool| {
-        if on {
-            Toggled::True
-        } else {
-            Toggled::False
-        }
-    };
-    let effects = small_button(("mixer-effects", index), open, palette)
+) -> Stateful<Div> {
+    let button = ghost_button(("mixer-effects", index), open, false, palette)
+        .flex_none()
+        .h(px(line_height::CAPTION))
+        .px(px(4.0))
+        .text_size(px(font_size::CAPTION))
+        .line_height(px(line_height::CAPTION))
         .debug_selector(move || format!("mixer-effects-{index}"))
         .role(Role::Button)
         .aria_label(row.texts.effects.clone())
@@ -548,12 +551,34 @@ fn clip_and_effects(
             panel.toggle_effects(index, cx);
         }))
         .child("FX");
+    reachable(
+        keep_focus(button),
+        &row.focus.effects,
+        keyboard,
+        palette,
+        window,
+    )
+}
+
+/// The clipping indicator of strip `index`, which a press puts out.
+fn clip_button(
+    index: usize,
+    row: &StripRow,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Stateful<Div> {
     let clipped = row.shown.clipped;
     let clip = small_button(("mixer-clip", index), false, palette)
         .debug_selector(move || format!("mixer-clip-{index}"))
         .role(Role::Button)
         .aria_label(row.texts.clip.clone())
-        .aria_toggled(toggled(clipped))
+        .aria_toggled(if clipped {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
             panel.clear_clip(index, cx);
         }))
@@ -569,33 +594,14 @@ fn clip_and_effects(
                 .border_1()
                 .border_color(palette.control_border),
         );
-    div()
-        .flex()
-        .flex_none()
-        .gap(px(COLUMN - 2.0 * control::SM))
-        .child(reachable(
-            keep_focus(clip),
-            &row.focus.clip,
-            keyboard,
-            palette,
-            window,
-        ))
-        .child(reachable(
-            keep_focus(effects),
-            &row.focus.effects,
-            keyboard,
-            palette,
-            window,
-        ))
+    reachable(keep_focus(clip), &row.focus.clip, keyboard, palette, window).w_full()
 }
 
-/// The readout and the mute, solo, clipping and effects buttons of strip
-/// `index`, in a column beside its fader. `open` says whether its effects
-/// editor is open.
+/// The readout and the mute, solo and clipping buttons of strip `index`,
+/// in a column beside its fader.
 fn controls(
     index: usize,
     row: &StripRow,
-    open: bool,
     keyboard: bool,
     palette: &Palette,
     window: &Window,
@@ -661,9 +667,7 @@ fn controls(
                     window,
                 )),
         )
-        .child(clip_and_effects(
-            index, row, open, keyboard, palette, window, cx,
-        ))
+        .child(clip_button(index, row, keyboard, palette, window, cx))
 }
 
 /// Strip `index`: its name over its meter, its fader and its controls.
@@ -707,7 +711,10 @@ fn strip(
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(palette.text)
                         .child(row.name.clone()),
-                ),
+                )
+                .child(effects_button(
+                    index, row, open, keyboard, palette, window, cx,
+                )),
         )
         .child(
             div()
@@ -717,7 +724,7 @@ fn strip(
                 .gap(px(spacing::XS))
                 .child(meter(&row.shown, palette))
                 .child(fader(index, row, keyboard, palette, window, cx))
-                .child(controls(index, row, open, keyboard, palette, window, cx)),
+                .child(controls(index, row, keyboard, palette, window, cx)),
         )
         .child(pan_row(index, row, keyboard, palette, window, cx))
 }
@@ -728,6 +735,7 @@ impl Render for MixerPanel {
         let palette = cx.global::<Appearance>().settings.palette();
         let keyboard = window.last_input_was_keyboard();
         let root = div()
+            .relative()
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(|panel, _: &Undo, _, cx| panel.history(false, cx)))
             .on_action(cx.listener(|panel, _: &Redo, _, cx| panel.history(true, cx)))
@@ -756,13 +764,26 @@ impl Render for MixerPanel {
             .strips
             .iter()
             .enumerate()
-            .filter(|(_, row)| open.is_none_or(|node| node == row.node))
-            .map(|(index, row)| strip(index, row, open.is_some(), keyboard, &palette, window, cx))
+            .map(|(index, row)| {
+                let edited = open == Some(row.node);
+                strip(index, row, edited, keyboard, &palette, window, cx)
+            })
             .collect();
-        let editor = self
-            .effects
-            .as_ref()
-            .map(|editor| super::draw_effects::editor(editor, keyboard, &palette, window, cx));
+        // The effects editor floats over what is above the mixer, from its
+        // top left corner.
+        let editor = self.effects.as_ref().map(|editor| {
+            let editor = super::draw_effects::editor(editor, keyboard, &palette, window, cx);
+            div().absolute().top_0().left_0().child(
+                deferred(
+                    anchored()
+                        .anchor(Anchor::BottomLeft)
+                        .offset(point(px(0.0), px(-EDITOR_OFFSET)))
+                        .snap_to_window_with_margin(px(EDITOR_MARGIN))
+                        .child(editor),
+                )
+                .with_priority(1),
+            )
+        });
         root.children(error.map(|error| {
             div()
                 .id("mixer-error")
@@ -781,9 +802,9 @@ impl Render for MixerPanel {
                 .min_h(px(0.0))
                 .gap(px(spacing::S))
                 .overflow_x_scroll()
-                .children(strips)
-                .children(editor),
+                .children(strips),
         )
+        .children(editor)
     }
 }
 

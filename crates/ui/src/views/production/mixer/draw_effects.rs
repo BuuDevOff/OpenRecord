@@ -1,6 +1,7 @@
 //! How the effects editor is drawn (TASK.md 6.7d, ADR-0071).
 //!
-//! The editor stands beside the strip whose effects it edits: a heading
+//! The editor floats over what is above the mixer, opaque, as a menu
+//! does, since the mixer dock is often too short for it: a heading
 //! with the buttons that add an effect and close the editor, then one
 //! card per effect in processing order, with its bypass, the buttons that
 //! move it and take it out, its choices as rows of buttons and a slider
@@ -9,20 +10,22 @@
 //! ([`super::effects`]).
 
 use gpui::{
-    canvas, div, prelude::*, relative, ClickEvent, Context, Div, DragMoveEvent, FontWeight,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Role, Stateful, Toggled,
-    Window,
+    canvas, div, prelude::*, relative, BoxShadow, ClickEvent, Context, Div, DragMoveEvent,
+    FontWeight, KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseUpEvent, Role,
+    Stateful, Toggled, Window,
 };
 
 use super::draw::{keep_focus, pan_position, reachable, NoPreview, PAN_KNOB};
 use super::effects::{kind_title, Control, EffectRow, EffectsEditor, Stop, Track, KINDS};
 use super::panel::MixerPanel;
-use crate::components::ghost_button;
+use crate::components::{ghost_button, menu_fill};
 use crate::theme::Palette;
 use crate::tokens::{font_size, line_height, px, radius, spacing};
 
-/// Smallest width of the editor beside its strip.
-const MIN_WIDTH: f32 = 320.0;
+/// Width of the editor: three sliders side by side.
+const WIDTH: f32 = 760.0;
+/// Height of the editor, floating over what is above the mixer.
+const HEIGHT: f32 = 380.0;
 /// Width of one slider with its label and readout.
 const SLIDER_WIDTH: f32 = 236.0;
 /// Width of a slider's or a choice's label.
@@ -603,18 +606,22 @@ pub(super) fn editor(
     div()
         .id("effect-editor")
         .debug_selector(|| "effect-editor".to_owned())
+        .role(Role::Group)
+        .aria_label(editor.heading.clone())
+        .occlude()
         .flex()
         .flex_col()
-        .flex_1()
-        .min_w(px(MIN_WIDTH))
-        .h_full()
-        .min_h(px(0.0))
+        .w(px(WIDTH))
+        .h(px(HEIGHT))
         .gap(px(spacing::XS))
         .p(px(spacing::XS))
         .rounded(px(radius::MD))
-        .bg(palette.raised)
+        .bg(menu_fill(palette))
         .border_1()
         .border_color(palette.border)
+        .shadow(vec![
+            BoxShadow::new(px(0.0), px(8.0), palette.shared.drop).blur_radius(px(24.0))
+        ])
         .overflow_y_scroll()
         .child(header)
         .children(kinds)

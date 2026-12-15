@@ -409,17 +409,13 @@ fn the_pan_of_a_stereo_strip_takes_the_keyboard_and_a_press_and_reaches_the_plan
     let index = index_of(&rig, master);
     assert_eq!(index, 1);
 
-    // After the clipping indicator and the effects button, Tab reaches
-    // the pan.
+    // After the clipping indicator, Tab reaches the pan.
     let panel = rig.panel.clone();
     rig.cx.update(|window, cx| {
         let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.clip.clone());
         window.focus(&focus, cx);
     });
     frames(&mut rig.cx, 1);
-    press(&mut rig.cx, "tab");
-    frames(&mut rig.cx, 1);
-    assert_eq!(focused(&mut rig, index), Some("effects"));
     press(&mut rig.cx, "tab");
     frames(&mut rig.cx, 1);
     assert_eq!(focused(&mut rig, index), Some("pan"));
@@ -749,9 +745,11 @@ fn the_effects_editor_opens_beside_its_strip_and_adds_an_effect() {
         .read_with(&rig.cx, |panel, _| panel.effects.as_ref().map(|e| e.node));
     assert_eq!(open, Some(master));
     assert!(rig.cx.debug_bounds("effect-editor").is_some());
-    // The edited strip stays; the others make room.
-    assert!(rig.cx.debug_bounds("mixer-fader-1").is_some());
-    assert!(rig.cx.debug_bounds("mixer-fader-0").is_none());
+    // It floats over the preview, above the strips, which all stay.
+    let editor = rig.cx.debug_bounds("effect-editor").expect("the editor");
+    let fader = rig.cx.debug_bounds("mixer-fader-1").expect("the fader");
+    assert!(editor.bottom() <= fader.top());
+    assert!(rig.cx.debug_bounds("mixer-fader-0").is_some());
     assert_eq!(
         chain_of(&rig, master),
         Some(EffectChain::of(&[Effect::default_of(
@@ -769,12 +767,15 @@ fn the_effects_editor_opens_beside_its_strip_and_adds_an_effect() {
     }
     assert!(!rig.routing.can_undo());
 
-    // Closing shows every strip again.
+    // Close takes it away; so does the strip's effects button.
     rig.panel.update(&mut rig.cx, MixerPanel::reload);
     frames(&mut rig.cx, 2);
     click(&mut rig, "effect-close");
     assert!(rig.cx.debug_bounds("effect-editor").is_none());
-    assert!(rig.cx.debug_bounds("mixer-fader-0").is_some());
+    click(&mut rig, "mixer-effects-1");
+    assert!(rig.cx.debug_bounds("effect-editor").is_some());
+    click(&mut rig, "mixer-effects-1");
+    assert!(rig.cx.debug_bounds("effect-editor").is_none());
 }
 
 #[test]
