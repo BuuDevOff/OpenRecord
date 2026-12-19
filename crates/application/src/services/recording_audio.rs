@@ -33,8 +33,11 @@ use crate::ports::encoding::{
     AudioCodec, AudioEncoderConfig, BackendId, EncodedPacket, EncoderError,
 };
 use crate::ports::muxing::AudioTrackConfig;
-use crate::services::audio_encode_hub::AudioEncodeHub;
-use crate::services::encode_loop::{EncodeLoopReport, EncodeSession};
+use crate::services::audio_encode_hub::{
+    AudioEncodeHub, AudioStreamHandle, AudioStreamKey, AudioSubscription, Delivery,
+};
+use crate::services::encode_loop::{EncodeLoopExit, EncodeLoopReport, EncodeSession};
+use crate::services::recording::RecordingError;
 
 /// Samples per channel of an AAC-LC packet.
 pub const AAC_FRAME_SAMPLES: u32 = 1024;
@@ -438,6 +441,168 @@ impl<S> OriginProbe<S> {
         pts.rescale(self.rate.num)
             .ok()
             .map(|at| Timestamp::new(at.ticks + i64::from(self.rate.den), self.rate.num))
+    }
+}
+
+impl AudioRecordingReport {
+    /// Whether the audio is whole: every track reached the video's end
+    /// (not cut short by the grace period or a closed tap), or there was
+    /// no video at all; and every encoder drained its input.
+    #[must_use]
+    pub fn healthy(&self) -> bool {
+        let gate = match self.gate.exit {
+            AudioGateExit::Ended => self.tracks.iter().all(|track| track.gate.reached_end),
+            AudioGateExit::NoVideo => true,
+            AudioGateExit::VideoStopped | AudioGateExit::Cancelled => false,
+        };
+        gate && self.tracks.iter().all(|track| {
+            track
+                .encode
+                .as_ref()
+                .is_some_and(|report| matches!(report.exit, EncodeLoopExit::InputClosed))
+        })
+    }
+}
+
+/// The audio tracks of an output, opened but not yet running: each
+/// track's tap and its shared encoder.
+pub(crate) struct OpenedAudio {
+    taps: Vec<Receiver<CapturedAudioFrame>>,
+    inputs: Vec<Sender<CapturedAudioFrame>>,
+    subscriptions: Vec<AudioSubscription>,
+    names: Vec<String>,
+    hold_blocks: usize,
+    end_grace: Duration,
+}
+
+impl OpenedAudio {
+    /// Open each track of `audio`: its tap and its encoder, subscribed
+    /// under `owner` so that an output shares an encoder only with
+    /// outputs of the same owner with exactly the same track and
+    /// settings. A failure releases what was opened: dropping the encoder
+    /// inputs ends their streams.
+    pub(crate) async fn open(owner: &str, audio: &RecordingAudio) -> Result<Self, RecordingError> {
+        let mut opened = Self {
+            taps: Vec::new(),
+            inputs: Vec::new(),
+            subscriptions: Vec::new(),
+            names: Vec::new(),
+            hold_blocks: audio.plan.hold_blocks,
+            end_grace: audio.plan.end_grace,
+        };
+        for (index, track) in audio.plan.tracks.iter().enumerate() {
+            let stream = audio
+                .engine
+                .open_tap(track.tap, audio.plan.tap)
+                .map_err(|error| RecordingError::Audio(format!("tap {}: {error}", track.tap)))?;
+            if stream.sample_rate != track.encoder.sample_rate
+                || stream.layout.channel_count() != track.encoder.channels
+            {
+                return Err(RecordingError::Audio(format!(
+                    "tap {} delivers {} Hz {:?}, track {} is encoded at {} Hz with {} channels",
+                    track.tap,
+                    stream.sample_rate,
+                    stream.layout,
+                    track.name,
+                    track.encoder.sample_rate,
+                    track.encoder.channels
+                )));
+            }
+            let (input, frames) = crossbeam_channel::bounded(audio.plan.encoder_queue_blocks);
+            let key = AudioStreamKey::new(
+                format!("{owner}-track-{}", index + 1),
+                audio.plan.backend.clone(),
+                &track.encoder,
+            );
+            let subscription = audio
+                .hub
+                .subscribe(
+                    key,
+                    Delivery::Reliable,
+                    audio.plan.packet_queue_capacity,
+                    move || Ok(frames),
+                )
+                .await?;
+            opened.taps.push(stream.frames);
+            opened.inputs.push(input);
+            opened.subscriptions.push(subscription);
+            opened.names.push(track.name.clone());
+        }
+        Ok(opened)
+    }
+
+    /// Each track's codec configuration record and encoder delay, in
+    /// plan order.
+    pub(crate) fn codec_configs(&self) -> Vec<(Option<bytes::Bytes>, u32)> {
+        self.subscriptions
+            .iter()
+            .map(|subscription| {
+                (
+                    subscription.codec_config.clone(),
+                    subscription.delay_samples,
+                )
+            })
+            .collect()
+    }
+
+    /// Start the gate, trimming every track to the video's timeline read
+    /// from `events`. Returns the running side and each track's encoded
+    /// packets, in plan order.
+    pub(crate) fn spawn(
+        self,
+        events: TimelineReceiver,
+        cancel: CancellationToken,
+    ) -> std::io::Result<(AudioRuntime, Vec<Receiver<EncodedPacket>>)> {
+        let mut packets = Vec::with_capacity(self.subscriptions.len());
+        let mut tracks = Vec::with_capacity(self.subscriptions.len());
+        for (subscription, name) in self.subscriptions.into_iter().zip(self.names) {
+            packets.push(subscription.packets);
+            tracks.push((name, subscription.handle));
+        }
+        let gate = AudioGate {
+            taps: self.taps,
+            outputs: self.inputs,
+            events,
+            hold_blocks: self.hold_blocks,
+            end_grace: self.end_grace,
+            cancel,
+        }
+        .spawn("openrecord-audio-gate")?;
+        Ok((AudioRuntime { gate, tracks }, packets))
+    }
+}
+
+/// The audio threads of a running output.
+#[derive(Debug)]
+pub(crate) struct AudioRuntime {
+    gate: JoinHandle<AudioGateReport>,
+    tracks: Vec<(String, AudioStreamHandle)>,
+}
+
+impl AudioRuntime {
+    /// Whether the gate has stopped.
+    pub(crate) fn is_finished(&self) -> bool {
+        self.gate.is_finished()
+    }
+
+    /// Wait for the gate and report every track.
+    pub(crate) fn finish(self) -> Result<AudioRecordingReport, RecordingError> {
+        let gate = self
+            .gate
+            .join()
+            .map_err(|_| RecordingError::Thread("audio gate thread panicked".into()))?;
+        let tracks = self
+            .tracks
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, handle))| AudioTrackReport {
+                name,
+                gate: gate.tracks.get(index).copied().unwrap_or_default(),
+                packets: handle.stream_packets(),
+                encode: handle.encode_report(),
+            })
+            .collect();
+        Ok(AudioRecordingReport { gate, tracks })
     }
 }
 
