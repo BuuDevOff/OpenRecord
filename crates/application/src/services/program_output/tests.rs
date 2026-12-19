@@ -12,7 +12,10 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::recording::RecordingState;
 use openrecord_domain::stream::Protocol;
 
-use super::fakes::{streaming, wait_until, FakeLauncher, KeepingMuxing, LaneTransport, GOP};
+use super::fakes::{
+    streaming, wait_until, AudioSeen, FakeAudio, FakeEngine, FakeLauncher, KeepingMuxing,
+    LaneTransport, AUDIO_BLOCK, GOP,
+};
 use super::*;
 use crate::ports::destinations::Secret;
 use crate::ports::encoding::VideoCodec;
@@ -40,6 +43,7 @@ fn target(destination: u64) -> ResolvedTarget {
 
 struct Rig {
     launcher: Arc<FakeLauncher>,
+    engine: Arc<FakeEngine>,
     muxing: Arc<KeepingMuxing>,
     outputs: ProgramOutputs,
     transport: Arc<LaneTransport>,
@@ -48,7 +52,33 @@ struct Rig {
 
 impl Rig {
     fn new(transport: LaneTransport) -> Self {
-        let launcher = Arc::new(FakeLauncher::new(VideoCodec::H264));
+        Self::over(
+            transport,
+            FakeLauncher::new(VideoCodec::H264),
+            Arc::default(),
+        )
+    }
+
+    /// A rig whose pipelines encode `tracks` audio tracks, the first
+    /// `recorded` recorded and `streamed` streamed.
+    fn with_audio(
+        transport: LaneTransport,
+        tracks: usize,
+        recorded: usize,
+        streamed: Option<usize>,
+    ) -> Self {
+        let engine = Arc::new(FakeEngine::default());
+        let launcher = FakeLauncher::with_audio(FakeAudio {
+            engine: Arc::clone(&engine),
+            tracks,
+            recorded,
+            streamed,
+        });
+        Self::over(transport, launcher, engine)
+    }
+
+    fn over(transport: LaneTransport, launcher: FakeLauncher, engine: Arc<FakeEngine>) -> Self {
+        let launcher = Arc::new(launcher);
         let muxing = Arc::new(KeepingMuxing::default());
         let outputs = ProgramOutputs::new(
             Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
@@ -58,6 +88,7 @@ impl Rig {
         let service = Arc::new(streaming(Arc::clone(&transport)));
         Self {
             launcher,
+            engine,
             muxing,
             outputs,
             transport,
@@ -109,6 +140,30 @@ impl Rig {
         }
     }
 
+    /// Feed `frames` frames ten at a time, each ten with the audio that
+    /// covers them fed first, and, with `healthy`, once that destination
+    /// has every frame fed so far.
+    fn feed_av(&self, frames: i64, healthy: Option<u64>) {
+        let start = self.launcher.capture.next_index();
+        let healthy_start = healthy.map_or(0, |id| {
+            i64::try_from(self.transport.received(id).len()).unwrap()
+        });
+        let mut fed = 0;
+        while fed < frames {
+            let step = (frames - fed).min(10);
+            self.engine
+                .feed_until((start + fed + step) * SAMPLES_PER_FRAME);
+            self.feed(step);
+            fed += step;
+            if let Some(id) = healthy {
+                let want = usize::try_from(healthy_start + fed).unwrap();
+                wait_until("the healthy lane to keep up", || {
+                    self.transport.received(id).len() >= want
+                });
+            }
+        }
+    }
+
     fn status(&self, destination: u64) -> LinkStatus {
         self.service
             .statuses()
@@ -128,6 +183,21 @@ impl Rig {
 }
 
 /// `count` packets with decode times `first..`, a keyframe first.
+/// Engine samples in one frame at 30 fps.
+const SAMPLES_PER_FRAME: i64 = 1_600;
+
+/// Check that `packets` follow each other without gap or overlap, from
+/// `first`, and end at `end`: the gate cuts blocks where the video was,
+/// so a packet may carry part of one.
+fn seamless(packets: &[AudioSeen], first: i64, end: i64) {
+    assert_eq!(packets.first().map(|packet| packet.pts), Some(first));
+    for pair in packets.windows(2) {
+        assert_eq!(pair[1].pts, pair[0].pts + pair[0].samples, "{pair:?}");
+    }
+    let last = packets.last().expect("packets");
+    assert_eq!(last.pts + last.samples, end);
+}
+
 fn contiguous(file: &[(i64, bool)], first: i64, count: usize) {
     assert_eq!(file.len(), count, "packets in the file");
     assert!(file[0].1, "the file starts with a keyframe");
@@ -467,6 +537,7 @@ fn a_recording_joining_late_skips_to_the_next_keyframe_and_rebases() {
     let (sender, packets) = bounded(4);
     let mut branch = RecordBranch {
         sender,
+        audio: Vec::new(),
         origin: None,
         counters: Arc::default(),
     };
@@ -545,5 +616,99 @@ fn a_recording_whose_pipeline_ended_and_was_replaced_still_fails() {
     assert_eq!(report.state, RecordingState::Failed, "{report:?}");
     assert_eq!(report.sent, 20);
     assert!(report.pipeline.is_some(), "the ended pipeline's report");
+    rig.outputs.stop_stream().expect("the stream stops");
+}
+
+#[test]
+fn a_recording_on_the_pipeline_holds_its_audio_tracks_cut_to_its_video() {
+    let rig = Rig::with_audio(LaneTransport::default(), 2, 2, Some(0));
+    rig.record();
+    assert_eq!(rig.engine.taps(), 2, "one tap per track");
+    rig.feed_av(60, None);
+    wait_until("60 recorded packets", || rig.muxing.len(0) == 60);
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Stopped);
+    let pipeline = report.pipeline.expect("the pipeline stopped with it");
+    assert!(pipeline.healthy(), "{pipeline:?}");
+
+    // The file: the video and two audio tracks, each cut to the video's
+    // two seconds, 96,000 samples from zero.
+    let tracks = rig.muxing.tracks(0);
+    assert_eq!(tracks.len(), 3);
+    assert!(matches!(tracks[1], TrackConfig::Audio(_)));
+    let audio = pipeline.audio.expect("the audio report");
+    assert_eq!(audio.gate.origin, Some(0));
+    assert_eq!(audio.gate.end, Some(60 * SAMPLES_PER_FRAME));
+    for track in &audio.tracks {
+        assert!(track.gate.reached_end, "{track:?}");
+        assert_eq!(
+            track.gate.samples_forwarded,
+            u64::try_from(60 * SAMPLES_PER_FRAME).unwrap()
+        );
+    }
+    let written = rig.muxing.audio(0);
+    for track in [1, 2] {
+        let packets: Vec<AudioSeen> = written
+            .iter()
+            .copied()
+            .filter(|packet| packet.track == track)
+            .collect();
+        seamless(&packets, 0, 60 * SAMPLES_PER_FRAME);
+    }
+    assert_eq!(report.audio_sent, u64::try_from(written.len()).unwrap());
+    // One encoder per track, opened once.
+    assert_eq!(audio.tracks.len(), 2);
+}
+
+#[test]
+fn the_stream_carries_its_track_from_its_first_keyframe() {
+    let rig = Rig::with_audio(LaneTransport::default(), 2, 2, Some(1));
+    let service = &rig.service;
+    let audio_tracks = std::cell::Cell::new(None);
+    rig.outputs
+        .start_stream(None, |layout| {
+            audio_tracks.set(Some(layout.audio.len()));
+            service.start(vec![target(HEALTHY)], layout)
+        })
+        .expect("the stream starts");
+    assert_eq!(audio_tracks.get(), Some(1), "the layout declares one track");
+    rig.wait_live(&[HEALTHY]);
+    rig.feed_av(60, Some(HEALTHY));
+    // Without a recording the pipeline stops first: the stream gets the
+    // tail of the video and of the audio.
+    rig.outputs.stop_stream().expect("the stream stops");
+    let audio = rig.transport.received_audio(HEALTHY);
+    // A packet that reached the lane before the first keyframe is
+    // dropped there, as a stream must start on one: the stream's audio
+    // starts within its first frame and runs to the video's end.
+    let first = audio.first().expect("audio was streamed").pts;
+    assert!((0..SAMPLES_PER_FRAME).contains(&first), "{first}");
+    seamless(&audio, first, 60 * SAMPLES_PER_FRAME);
+    assert_eq!(rig.transport.received(HEALTHY).len(), 60);
+}
+
+#[test]
+fn a_recording_joining_a_stream_starts_its_audio_with_its_first_keyframe() {
+    let rig = Rig::with_audio(LaneTransport::default(), 1, 1, Some(0));
+    rig.go_live(&[HEALTHY], None);
+    rig.wait_live(&[HEALTHY]);
+    rig.feed_av(22, Some(HEALTHY));
+    rig.record();
+    rig.feed_av(40, Some(HEALTHY));
+    wait_until("the recording's first packets", || rig.muxing.len(0) > 0);
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Stopped);
+    let video = rig.muxing.file(0);
+    assert_eq!(video.first(), Some(&(0, true)), "rebased to its keyframe");
+    let audio = rig.muxing.audio(0);
+    assert!(!audio.is_empty(), "the audio track is written");
+    // On the same timeline as its video: from zero, within one block,
+    // then without a gap.
+    let first = audio[0].pts;
+    assert!((0..AUDIO_BLOCK).contains(&first), "{first}");
+    for pair in audio.windows(2) {
+        assert_eq!(pair[1].pts, pair[0].pts + pair[0].samples, "{pair:?}");
+    }
+    assert_eq!(report.audio_sent, u64::try_from(audio.len()).unwrap());
     rig.outputs.stop_stream().expect("the stream stops");
 }

@@ -2,7 +2,9 @@
 //! outputs and of the Go Live service: frames fed by hand, a pass-through
 //! canvas, an encoder that makes a keyframe every [`GOP`] frames or on
 //! request, a muxer that keeps what it wrote, and a stream transport whose
-//! destinations are healthy, stalled until released, or refusing.
+//! destinations are healthy, stalled until released, or refusing. With
+//! audio, an engine whose taps the test feeds by hand and an encoder that
+//! makes one packet per block it is given (ADR-0075).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicUsize, Ordering};
@@ -13,15 +15,24 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use crossbeam_channel::{bounded, Sender};
 use futures::executor::block_on;
+use openrecord_domain::ids::AudioTrackId;
 use openrecord_domain::stream::{Protocol, ReconnectPolicy};
-use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, SystemMediaClock, VideoFrame};
+use openrecord_media_core::{
+    AudioFrame, ChannelLayout, ColorSpace, FrameRate, PixelFormat, SampleFormat, SystemMediaClock,
+    Timestamp, VideoFrame,
+};
 
-use super::{ProgramLauncher, ProgramPipeline, ProgramPlan, ProgramRate};
+use super::{ProgramAudio, ProgramLauncher, ProgramPipeline, ProgramPlan, ProgramRate};
 use crate::errors::ApplicationError;
+use crate::ports::audio::{AudioDeviceError, AudioEndpointInfo};
+use crate::ports::audio_engine::{
+    AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
+    MeterReading, MixPlan, TapConfig, TapId,
+};
 use crate::ports::capture::{
-    CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
-    VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort,
-    VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+    CaptureError, CaptureSourceId, CapturedAudioFrame, CapturedVideoFrame, PermissionKind,
+    PermissionState, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
+    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use crate::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
 use crate::ports::encoding::{
@@ -87,6 +98,11 @@ pub(crate) struct ManualCapture {
 }
 
 impl ManualCapture {
+    /// The index the next frame fed gets.
+    pub(crate) fn next_index(&self) -> i64 {
+        self.next.load(Ordering::SeqCst)
+    }
+
     /// Send `count` frames on the 30 fps grid, each blocking while the
     /// pipeline is full. Returns how many were sent before the capture
     /// closed.
@@ -298,26 +314,236 @@ impl EncodingPort for FakeEncoding {
     async fn open_audio_encoder(
         &self,
         _backend: &BackendId,
-        _config: AudioEncoderConfig,
+        config: AudioEncoderConfig,
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
-        Err(EncoderError::UnsupportedConfig("no audio".into()))
+        Ok(Box::new(EchoAudio {
+            config,
+            pending: Vec::new(),
+        }))
+    }
+}
+
+/// One packet per block it is given, presented at the block's time.
+#[derive(Debug)]
+struct EchoAudio {
+    config: AudioEncoderConfig,
+    pending: Vec<EncodedPacket>,
+}
+
+impl AudioEncoder for EchoAudio {
+    fn feed(&mut self, frame: &AudioFrame) -> Result<(), EncoderError> {
+        self.pending.push(EncodedPacket {
+            video_codec: None,
+            framing: PacketFraming::Raw,
+            data: Bytes::from(frame.samples_per_channel.to_le_bytes().to_vec()),
+            pts: frame.pts,
+            dts: frame.pts,
+            is_keyframe: true,
+        });
+        Ok(())
+    }
+
+    fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        out.append(&mut self.pending);
+        Ok(())
+    }
+
+    fn flush(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(), EncoderError> {
+        self.drain(out)
+    }
+
+    fn config(&self) -> &AudioEncoderConfig {
+        &self.config
+    }
+
+    fn codec_config(&self) -> Option<Bytes> {
+        Some(Bytes::from_static(&[0x11, 0x90]))
+    }
+
+    fn delay_samples(&self) -> u32 {
+        0
+    }
+}
+
+/// Samples per channel of each block the fake taps deliver: 10 ms.
+pub(crate) const AUDIO_BLOCK: i64 = 480;
+
+/// An engine whose taps deliver the blocks the test feeds, stereo at
+/// 48 kHz, stamped from zero.
+#[derive(Debug, Default)]
+pub(crate) struct FakeEngine {
+    taps: Mutex<Vec<Sender<CapturedAudioFrame>>>,
+    /// Samples fed to every tap so far.
+    fed: AtomicI64,
+}
+
+impl FakeEngine {
+    /// Feed every open tap blocks until `samples` per channel are fed.
+    pub(crate) fn feed_until(&self, samples: i64) {
+        let taps = self.taps.lock().unwrap();
+        while self.fed.load(Ordering::SeqCst) < samples {
+            let at = self.fed.fetch_add(AUDIO_BLOCK, Ordering::SeqCst);
+            let pts = Timestamp::new(at, 48_000);
+            let frame = CapturedAudioFrame {
+                frame: AudioFrame {
+                    format: SampleFormat::F32Interleaved,
+                    layout: ChannelLayout::Stereo,
+                    sample_rate: 48_000,
+                    samples_per_channel: u32::try_from(AUDIO_BLOCK).unwrap(),
+                    data: Arc::from(vec![0_u8; usize::try_from(AUDIO_BLOCK).unwrap() * 8]),
+                    pts,
+                },
+                source: CaptureSourceId::new("fake-tap"),
+                capture_pts: pts,
+                dropped_since_last: 0,
+            };
+            for tap in taps.iter() {
+                let _ = tap.send(frame.clone());
+            }
+        }
+    }
+
+    /// Taps opened so far.
+    pub(crate) fn taps(&self) -> usize {
+        self.taps.lock().unwrap().len()
+    }
+}
+
+#[derive(Debug)]
+struct Silent;
+
+impl AudioMeterSource for Silent {
+    fn read(&self, out: &mut Vec<MeterReading>) {
+        out.clear();
+    }
+}
+
+impl AudioEnginePort for FakeEngine {
+    fn apply(&self, _plan: MixPlan) -> Result<(), AudioEngineError> {
+        Ok(())
+    }
+
+    fn open_tap(&self, tap: TapId, _config: TapConfig) -> Result<AudioTapStream, AudioEngineError> {
+        let (sender, frames) = bounded(4_096);
+        self.taps.lock().unwrap().push(sender);
+        Ok(AudioTapStream {
+            tap,
+            sample_rate: 48_000,
+            layout: ChannelLayout::Stereo,
+            frames,
+        })
+    }
+
+    fn meters(&self) -> Arc<dyn AudioMeterSource> {
+        Arc::new(Silent)
+    }
+
+    fn metrics(&self) -> AudioEngineMetrics {
+        AudioEngineMetrics::default()
+    }
+
+    fn endpoints(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
+        Ok(Vec::new())
+    }
+}
+
+/// The audio a [`FakeLauncher`] gives each pipeline: `tracks` stereo
+/// AAC tracks at 160 kbps, the first `recorded` recorded, `streamed`
+/// streamed.
+#[derive(Debug)]
+pub(crate) struct FakeAudio {
+    pub(crate) engine: Arc<FakeEngine>,
+    pub(crate) tracks: usize,
+    pub(crate) recorded: usize,
+    pub(crate) streamed: Option<usize>,
+}
+
+impl FakeAudio {
+    fn program(&self, encoding: &Arc<FakeEncoding>) -> ProgramAudio {
+        use crate::services::audio_encode_hub::AudioEncodeHub;
+        use crate::services::recording_audio::{
+            AudioRecordingPlan, AudioTrackPlan, RecordingAudio, AAC_FRAME_SAMPLES,
+        };
+        let tracks = (1..=self.tracks)
+            .map(|number| AudioTrackPlan {
+                tap: TapId::Track(AudioTrackId::from_raw(u64::try_from(number).unwrap())),
+                name: format!("Track {number}"),
+                language: *b"und",
+                default: number == 1,
+                encoder: AudioEncoderConfig {
+                    codec: AudioCodec::Aac,
+                    sample_rate: 48_000,
+                    channels: 2,
+                    bitrate_kbps: 160,
+                },
+                frame_samples: AAC_FRAME_SAMPLES,
+            })
+            .collect();
+        ProgramAudio {
+            audio: RecordingAudio {
+                plan: AudioRecordingPlan::new(BackendId::new("fake"), tracks),
+                engine: Arc::clone(&self.engine) as Arc<dyn AudioEnginePort>,
+                hub: Arc::new(AudioEncodeHub::new(
+                    Arc::clone(encoding) as Arc<dyn EncodingPort>
+                )),
+            },
+            recorded: self.recorded,
+            streamed: self.streamed,
+        }
     }
 }
 
 /// What one fake file holds: `(dts ticks, keyframe)` per packet.
 pub(crate) type Written = Arc<Mutex<Vec<(i64, bool)>>>;
 
+/// One audio packet as a fake output saw it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct AudioSeen {
+    /// The track, in the container's numbering.
+    pub(crate) track: TrackIndex,
+    /// Presentation time, in samples.
+    pub(crate) pts: i64,
+    /// Samples per channel it carries.
+    pub(crate) samples: i64,
+}
+
+impl AudioSeen {
+    fn of(track: TrackIndex, packet: &EncodedPacket) -> Self {
+        let samples = packet
+            .data
+            .get(..4)
+            .and_then(|bytes| bytes.try_into().ok())
+            .map_or(0, |bytes| i64::from(u32::from_le_bytes(bytes)));
+        Self {
+            track,
+            pts: packet.pts.ticks,
+            samples,
+        }
+    }
+}
+
+/// What the audio tracks of one fake file hold, in the order written.
+pub(crate) type AudioWritten = Arc<Mutex<Vec<AudioSeen>>>;
+
 #[derive(Debug)]
 struct KeepingWriter {
     written: Written,
+    audio: AudioWritten,
 }
 
 impl ContainerWriter for KeepingWriter {
-    fn write_packet(&mut self, _track: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError> {
-        self.written
-            .lock()
-            .unwrap()
-            .push((packet.dts.ticks, packet.is_keyframe));
+    fn write_packet(&mut self, track: TrackIndex, packet: &EncodedPacket) -> Result<(), MuxError> {
+        if track == 0 {
+            self.written
+                .lock()
+                .unwrap()
+                .push((packet.dts.ticks, packet.is_keyframe));
+        } else {
+            self.audio
+                .lock()
+                .unwrap()
+                .push(AudioSeen::of(track, packet));
+        }
         Ok(())
     }
 
@@ -342,9 +568,21 @@ impl ContainerWriter for KeepingWriter {
 #[derive(Debug, Default)]
 pub(crate) struct KeepingMuxing {
     files: Mutex<Vec<Written>>,
+    audio: Mutex<Vec<AudioWritten>>,
+    tracks: Mutex<Vec<Vec<TrackConfig>>>,
 }
 
 impl KeepingMuxing {
+    /// The audio packets file `index` received so far.
+    pub(crate) fn audio(&self, index: usize) -> Vec<AudioSeen> {
+        self.audio.lock().unwrap()[index].lock().unwrap().clone()
+    }
+
+    /// The tracks file `index` was opened with.
+    pub(crate) fn tracks(&self, index: usize) -> Vec<TrackConfig> {
+        self.tracks.lock().unwrap()[index].clone()
+    }
+
     /// What file `index` (from 0, in opening order) received so far.
     pub(crate) fn file(&self, index: usize) -> Vec<(i64, bool)> {
         self.files.lock().unwrap()[index].lock().unwrap().clone()
@@ -373,12 +611,15 @@ impl MuxingPort for KeepingMuxing {
     fn open(
         &self,
         _container: Container,
-        _tracks: Vec<TrackConfig>,
+        tracks: Vec<TrackConfig>,
         _sink: MuxSink,
     ) -> Result<Box<dyn ContainerWriter>, MuxError> {
         let written = Written::default();
+        let audio = AudioWritten::default();
         self.files.lock().unwrap().push(Arc::clone(&written));
-        Ok(Box::new(KeepingWriter { written }))
+        self.audio.lock().unwrap().push(Arc::clone(&audio));
+        self.tracks.lock().unwrap().push(tracks);
+        Ok(Box::new(KeepingWriter { written, audio }))
     }
 }
 
@@ -392,6 +633,8 @@ pub(crate) struct FakeLauncher {
     setup: Result<String, String>,
     /// The rate of every launch, in order.
     pub(crate) rates: Mutex<Vec<ProgramRate>>,
+    /// The audio of every pipeline launched, if any.
+    pub(crate) audio: Option<FakeAudio>,
 }
 
 impl FakeLauncher {
@@ -403,6 +646,15 @@ impl FakeLauncher {
             codec,
             setup: Ok("Test pattern.".into()),
             rates: Mutex::default(),
+            audio: None,
+        }
+    }
+
+    /// A launcher encoding H.264 with the audio of `audio`.
+    pub(crate) fn with_audio(audio: FakeAudio) -> Self {
+        Self {
+            audio: Some(audio),
+            ..Self::new(VideoCodec::H264)
         }
     }
 
@@ -463,8 +715,13 @@ impl ProgramLauncher for FakeLauncher {
             packet_queue_capacity: 8,
             drain_timeout: Duration::from_secs(5),
         };
-        block_on(ProgramPipeline::start(
+        let audio = self
+            .audio
+            .as_ref()
+            .map(|audio| audio.program(&self.encoding));
+        block_on(ProgramPipeline::start_with_audio(
             plan,
+            audio,
             Arc::new(SystemMediaClock::new()),
             self.capture.as_ref(),
             self.encoding.as_ref(),
@@ -488,9 +745,21 @@ pub(crate) struct LaneTransport {
     pub(crate) released: Arc<AtomicBool>,
     pub(crate) connects: Mutex<HashMap<u64, usize>>,
     pub(crate) received: Received,
+    /// The audio packets of each destination.
+    pub(crate) received_audio: Arc<Mutex<HashMap<u64, Vec<AudioSeen>>>>,
 }
 
 impl LaneTransport {
+    /// The audio `destination` received so far.
+    pub(crate) fn received_audio(&self, destination: u64) -> Vec<AudioSeen> {
+        self.received_audio
+            .lock()
+            .unwrap()
+            .get(&destination)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Let stalled destinations send again.
     pub(crate) fn release(&self) {
         self.released.store(true, Ordering::SeqCst);
@@ -550,6 +819,7 @@ impl PublishTransport for LaneTransport {
             released: Arc::clone(&self.released),
             abort: abort.clone(),
             received: Arc::clone(&self.received),
+            received_audio: Arc::clone(&self.received_audio),
         }))
     }
 }
@@ -561,6 +831,7 @@ struct LaneConnection {
     released: Arc<AtomicBool>,
     abort: AbortSignal,
     received: Received,
+    received_audio: Arc<Mutex<HashMap<u64, Vec<AudioSeen>>>>,
 }
 
 impl PublishConnection for LaneConnection {
@@ -573,12 +844,21 @@ impl PublishConnection for LaneConnection {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
-        self.received
-            .lock()
-            .unwrap()
-            .entry(self.destination)
-            .or_default()
-            .push((packet.packet.dts.ticks, packet.packet.is_keyframe));
+        if packet.track == crate::ports::streaming::Track::Video {
+            self.received
+                .lock()
+                .unwrap()
+                .entry(self.destination)
+                .or_default()
+                .push((packet.packet.dts.ticks, packet.packet.is_keyframe));
+        } else {
+            self.received_audio
+                .lock()
+                .unwrap()
+                .entry(self.destination)
+                .or_default()
+                .push(AudioSeen::of(0, &packet.packet));
+        }
         Ok(())
     }
 

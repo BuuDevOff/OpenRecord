@@ -19,6 +19,13 @@
 //! recording discards the packets before it (counted, not lost) and its
 //! timestamps start at zero; a stream's lanes wait for a keyframe on
 //! their own.
+//!
+//! With [`ProgramAudio`] the pipeline also encodes audio tracks (ADR-0075):
+//! each track reads its engine tap, is trimmed to the pipeline's video by
+//! the gate of ADR-0022 and is encoded once, through the shared encoder
+//! hub. The fan-out offers the stream's track to the stream and sends the
+//! recorded tracks to the recording's muxer, from the recording's first
+//! keyframe on, on the same timeline as its video.
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -27,7 +34,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use crossbeam_channel::{bounded, select, Receiver, Sender};
+use crossbeam_channel::{bounded, select, Receiver, Select, Sender};
 use openrecord_domain::ids::{DestinationId, RecordingSessionId};
 use openrecord_domain::recording::{RecordingCommand, RecordingSession, RecordingState};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, Timestamp};
@@ -44,9 +51,12 @@ use crate::ports::encoding::{
     BackendId, EncodedPacket, EncoderError, EncodingPort, RateControlMode, VideoCodec,
     VideoEncoder, VideoEncoderConfig,
 };
-use crate::ports::muxing::VideoTrackConfig;
-use crate::ports::muxing::{check_codecs, Codec, Container, MuxingPort, TrackConfig};
-use crate::ports::streaming::{NalFraming, StreamLayout, StreamPacket, VideoTrackInfo};
+use crate::ports::muxing::{
+    check_codecs, AudioTrackConfig, Codec, Container, MuxingPort, TrackConfig, VideoTrackConfig,
+};
+use crate::ports::streaming::{
+    AudioTrackInfo, NalFraming, StreamLayout, StreamPacket, VideoTrackInfo,
+};
 use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMode,
 };
@@ -54,11 +64,15 @@ use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
     spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeSession,
 };
+use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
 use crate::services::mux_loop::{
     spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
 use crate::services::recording::{
     RecordingError, RecordingOutput, CANVAS_QUEUE_CAPACITY, RECORDING_TIMESCALE,
+};
+use crate::services::recording_audio::{
+    timeline, AudioRecordingReport, AudioRuntime, OpenedAudio, OriginProbe, RecordingAudio,
 };
 use crate::services::streaming::{
     RetryError, StreamReport, StreamSession, StreamSink, StreamingError, TargetGate,
@@ -128,6 +142,60 @@ impl ProgramPlan {
     }
 }
 
+/// The audio tracks of the program pipeline (ADR-0075).
+pub struct ProgramAudio {
+    /// Every track the pipeline encodes, with the engine and the encoder
+    /// hub. The first [`recorded`](Self::recorded) are written to a
+    /// recording, in this order.
+    pub audio: RecordingAudio,
+    /// How many tracks, from the first, a recording holds.
+    pub recorded: usize,
+    /// The track the stream carries, if any.
+    pub streamed: Option<usize>,
+}
+
+impl fmt::Debug for ProgramAudio {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProgramAudio")
+            .field("audio", &self.audio)
+            .field("recorded", &self.recorded)
+            .field("streamed", &self.streamed)
+            .finish()
+    }
+}
+
+impl ProgramAudio {
+    fn validate(&self) -> Result<(), RecordingError> {
+        self.audio
+            .plan
+            .validate()
+            .map_err(RecordingError::InvalidPlan)?;
+        let tracks = self.audio.plan.tracks.len();
+        if self.recorded > tracks {
+            return Err(RecordingError::InvalidPlan(format!(
+                "{} recorded tracks of {tracks}",
+                self.recorded
+            )));
+        }
+        if self.streamed.is_some_and(|index| index >= tracks) {
+            return Err(RecordingError::InvalidPlan(
+                "the streamed track is not one of the tracks".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The encoded audio of the pipeline: what a recording's container and a
+/// stream's layout declare.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProgramSound {
+    /// The recorded tracks, in file order after the video.
+    pub recorded: Vec<AudioTrackConfig>,
+    /// The streamed track.
+    pub streamed: Option<AudioTrackInfo>,
+}
+
 /// The encoded video every output of the pipeline receives.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProgramVideo {
@@ -169,8 +237,7 @@ impl ProgramVideo {
         }
     }
 
-    /// The stream layout of this video: video only, because the app has
-    /// no audio engine running yet (ADR-0072).
+    /// The stream layout of this video alone.
     #[must_use]
     pub fn stream_layout(&self) -> StreamLayout {
         StreamLayout {
@@ -242,6 +309,10 @@ struct BranchCounters {
     skipped: AtomicU64,
     /// Packets handed to the muxer.
     sent: AtomicU64,
+    /// Audio packets handed to the muxer.
+    audio_sent: AtomicU64,
+    /// Audio packets presented before the branch's first keyframe.
+    audio_before_start: AtomicU64,
     /// The muxer went away before the branch was detached.
     lost_muxer: AtomicBool,
 }
@@ -249,6 +320,8 @@ struct BranchCounters {
 /// The recording side of the fan-out.
 struct RecordBranch {
     sender: Sender<EncodedPacket>,
+    /// The muxer's queue of each recorded audio track.
+    audio: Vec<Sender<EncodedPacket>>,
     /// Decode time of the first packet sent, subtracted from every packet.
     origin: Option<Timestamp>,
     counters: Arc<BranchCounters>,
@@ -266,6 +339,25 @@ impl RecordBranch {
                 return None;
             }
         };
+        Some(rebased(packet, origin))
+    }
+
+    /// The packet to send for audio `packet`: none before the branch's
+    /// first keyframe, nor one presented before it; on the video's
+    /// timeline from zero.
+    fn take_audio(&self, packet: &EncodedPacket) -> Option<EncodedPacket> {
+        let origin = self.origin?;
+        let origin_here = if origin.time_base_hz == packet.pts.time_base_hz {
+            origin
+        } else {
+            origin.rescale(packet.pts.time_base_hz).ok()?
+        };
+        if packet.pts.ticks < origin_here.ticks {
+            self.counters
+                .audio_before_start
+                .fetch_add(1, Ordering::Relaxed);
+            return None;
+        }
         Some(rebased(packet, origin))
     }
 }
@@ -313,56 +405,115 @@ pub struct FanOutReport {
     pub streamed: u64,
     /// Packets handed to a recording's muxer.
     pub recorded: u64,
+    /// Audio packets received from the encoders.
+    pub audio_packets: u64,
+    /// Audio packets offered to a stream.
+    pub audio_streamed: u64,
+    /// Audio packets handed to a recording's muxer.
+    pub audio_recorded: u64,
     /// Whether the fan-out was cancelled rather than reaching the end of
     /// the encoder's packets.
     pub cancelled: bool,
 }
 
-/// Offer every packet to the stream, then send it to the recording.
+/// Which audio track goes where.
+#[derive(Debug, Clone, Copy, Default)]
+struct AudioRoutes {
+    /// Tracks below this index are recorded.
+    recorded: usize,
+    /// The track the stream carries.
+    streamed: Option<usize>,
+}
+
+/// Where the fan-out's next item comes from.
+#[derive(Debug, Clone, Copy)]
+enum Source {
+    Video,
+    Audio(usize),
+}
+
+/// What to send to a recording's muxer, outside the branches' lock.
+type Delivery = (
+    Sender<EncodedPacket>,
+    Arc<BranchCounters>,
+    EncodedPacket,
+    bool,
+);
+
+/// Offer every packet to the stream, then send it to the recording: the
+/// video from the encoder, and each audio track's packets (ADR-0075).
+/// Ends when the video and every audio track have closed.
 fn run_fanout(
     input: &Receiver<EncodedPacket>,
+    audio: Vec<Receiver<EncodedPacket>>,
+    routes: AudioRoutes,
     branches: &Mutex<Branches>,
     keyframe: &AtomicBool,
     cancel: &CancellationToken,
 ) -> FanOutReport {
     let mut report = FanOutReport::default();
+    let mut video_open = true;
+    let mut audio: Vec<Option<Receiver<EncodedPacket>>> = audio.into_iter().map(Some).collect();
+    let mut sources = Vec::with_capacity(audio.len() + 1);
     loop {
-        let packet = select! {
-            recv(input) -> message => match message {
-                Ok(packet) => packet,
-                Err(_) => break,
-            },
-            recv(cancel.receiver()) -> _ => {
-                report.cancelled = true;
-                break;
+        if !video_open && audio.iter().all(Option::is_none) {
+            break;
+        }
+        sources.clear();
+        let mut select = Select::new();
+        if video_open {
+            select.recv(input);
+            sources.push(Source::Video);
+        }
+        for (index, packets) in audio.iter().enumerate() {
+            if let Some(packets) = packets {
+                select.recv(packets);
+                sources.push(Source::Audio(index));
             }
-        };
-        report.packets += 1;
-        let record = {
-            let mut branches = lock(branches);
-            if let Some(sink) = &branches.stream {
-                // Never waits: each destination queues or drops it alone.
-                sink.push(StreamPacket::video(packet.clone()));
-                report.streamed += 1;
-                if sink.wants_keyframe() {
-                    keyframe.store(true, Ordering::Release);
+        }
+        let cancelled = select.recv(cancel.receiver());
+        let operation = select.select();
+        let index = operation.index();
+        if index == cancelled {
+            let _ = operation.recv(cancel.receiver());
+            report.cancelled = true;
+            break;
+        }
+        let delivery = match sources[index] {
+            Source::Video => {
+                let received = operation.recv(input);
+                video_open = received.is_ok();
+                received
+                    .ok()
+                    .and_then(|packet| fan_video(&packet, branches, keyframe, &mut report))
+            }
+            Source::Audio(track) => {
+                let Some(packets) = audio[track].as_ref() else {
+                    continue;
+                };
+                let received = operation.recv(packets);
+                if received.is_err() {
+                    audio[track] = None;
                 }
+                received
+                    .ok()
+                    .and_then(|packet| fan_audio(track, &packet, routes, branches, &mut report))
             }
-            branches.recording.as_mut().and_then(|branch| {
-                branch
-                    .take(&packet)
-                    .map(|packet| (branch.sender.clone(), Arc::clone(&branch.counters), packet))
-            })
         };
         // Sent without the lock, so detaching never waits on the muxer.
-        let Some((sender, counters, packet)) = record else {
+        let Some((sender, counters, packet, is_audio)) = delivery else {
             continue;
         };
         select! {
             send(sender, packet) -> sent => {
                 if sent.is_ok() {
-                    counters.sent.fetch_add(1, Ordering::Relaxed);
-                    report.recorded += 1;
+                    if is_audio {
+                        counters.audio_sent.fetch_add(1, Ordering::Relaxed);
+                        report.audio_recorded += 1;
+                    } else {
+                        counters.sent.fetch_add(1, Ordering::Relaxed);
+                        report.recorded += 1;
+                    }
                 } else {
                     counters.lost_muxer.store(true, Ordering::Release);
                     warn!("the recording's muxer stopped; the other outputs go on");
@@ -383,11 +534,68 @@ fn run_fanout(
         }
     }
     let mut branches = lock(branches);
-    // Closing the recording's queue lets its muxer finish.
+    // Closing the recording's queues lets its muxer finish.
     branches.recording = None;
     branches.stream = None;
     branches.closed = true;
     report
+}
+
+/// Offer video `packet` to the stream; what to send to the recording.
+fn fan_video(
+    packet: &EncodedPacket,
+    branches: &Mutex<Branches>,
+    keyframe: &AtomicBool,
+    report: &mut FanOutReport,
+) -> Option<Delivery> {
+    report.packets += 1;
+    let mut branches = lock(branches);
+    if let Some(sink) = &branches.stream {
+        // Never waits: each destination queues or drops it alone.
+        sink.push(StreamPacket::video(packet.clone()));
+        report.streamed += 1;
+        if sink.wants_keyframe() {
+            keyframe.store(true, Ordering::Release);
+        }
+    }
+    branches.recording.as_mut().and_then(|branch| {
+        branch.take(packet).map(|packet| {
+            (
+                branch.sender.clone(),
+                Arc::clone(&branch.counters),
+                packet,
+                false,
+            )
+        })
+    })
+}
+
+/// Offer audio `packet` of `track` to the stream when it carries that
+/// track; what to send to the recording when it records it.
+fn fan_audio(
+    track: usize,
+    packet: &EncodedPacket,
+    routes: AudioRoutes,
+    branches: &Mutex<Branches>,
+    report: &mut FanOutReport,
+) -> Option<Delivery> {
+    report.audio_packets += 1;
+    let branches = lock(branches);
+    if routes.streamed == Some(track) {
+        if let Some(sink) = &branches.stream {
+            sink.push(StreamPacket::audio(0, packet.clone()));
+            report.audio_streamed += 1;
+        }
+    }
+    if track >= routes.recorded {
+        return None;
+    }
+    branches.recording.as_ref().and_then(|branch| {
+        let sender = branch.audio.get(track)?.clone();
+        branch
+            .take_audio(packet)
+            .map(|packet| (sender, Arc::clone(&branch.counters), packet, true))
+    })
 }
 
 /// What a stopped pipeline did.
@@ -408,6 +616,8 @@ pub struct PipelineReport {
     /// Keyframes asked of the encoder by joining outputs and by
     /// destinations that went live or cleared their queue.
     pub keyframe_requests: u64,
+    /// What the audio tracks did; `None` without audio.
+    pub audio: Option<AudioRecordingReport>,
 }
 
 impl PipelineReport {
@@ -418,6 +628,10 @@ impl PipelineReport {
             && matches!(self.canvas.exit, CanvasLoopExit::InputClosed)
             && matches!(self.encode.exit, EncodeLoopExit::InputClosed)
             && !self.fanout.cancelled
+            && self
+                .audio
+                .as_ref()
+                .is_none_or(AudioRecordingReport::healthy)
     }
 }
 
@@ -435,6 +649,8 @@ pub struct ProgramPipeline {
     keyframe_requests: Arc<AtomicU64>,
     canceller: Canceller,
     video: ProgramVideo,
+    sound: ProgramSound,
+    audio: Option<AudioRuntime>,
     packet_queue_capacity: usize,
     drain_timeout: Duration,
 }
@@ -456,7 +672,6 @@ impl ProgramPipeline {
     /// Fails with [`RecordingError::InvalidPlan`] before anything opens
     /// when the plan does not match the converter, and before the capture
     /// opens when the converter's storage is not the encoder's.
-    #[allow(clippy::too_many_lines)]
     pub async fn start(
         plan: ProgramPlan,
         clock: Arc<dyn MediaClock>,
@@ -464,7 +679,31 @@ impl ProgramPipeline {
         encoding_port: &dyn EncodingPort,
         converter: Box<dyn FrameConverter>,
     ) -> Result<Self, RecordingError> {
+        Self::start_with_audio(plan, None, clock, capture_port, encoding_port, converter).await
+    }
+
+    /// [`ProgramPipeline::start`] with the audio tracks of `audio`
+    /// (ADR-0075): each reads its engine tap, is trimmed to the
+    /// pipeline's video and is encoded once. The engine must stamp its
+    /// blocks on `clock`.
+    ///
+    /// # Errors
+    ///
+    /// As [`ProgramPipeline::start`], and [`RecordingError::Audio`] when a
+    /// tap or an audio encoder does not open.
+    #[allow(clippy::too_many_lines)]
+    pub async fn start_with_audio(
+        plan: ProgramPlan,
+        audio: Option<ProgramAudio>,
+        clock: Arc<dyn MediaClock>,
+        capture_port: &dyn VideoCapturePort,
+        encoding_port: &dyn EncodingPort,
+        converter: Box<dyn FrameConverter>,
+    ) -> Result<Self, RecordingError> {
         plan.validate(converter.as_ref())?;
+        if let Some(audio) = &audio {
+            audio.validate()?;
+        }
         let encoder = encoding_port
             .open_video_encoder(&plan.encoder_backend, plan.encoder.clone())
             .await?;
@@ -475,6 +714,39 @@ impl ProgramPipeline {
             )));
         }
         let video = ProgramVideo::of(&plan, encoder.codec_config());
+        let mut routes = AudioRoutes::default();
+        let mut sound = ProgramSound::default();
+        let opened = match &audio {
+            Some(program) => {
+                let opened = OpenedAudio::open("program", &program.audio).await?;
+                let configs = opened.codec_configs();
+                let plan = &program.audio.plan;
+                sound.recorded = configs
+                    .iter()
+                    .take(program.recorded)
+                    .enumerate()
+                    .map(|(index, (config, delay))| {
+                        plan.container_track(index, config.clone(), *delay)
+                    })
+                    .collect();
+                sound.streamed = program.streamed.map(|index| {
+                    let encoder = &plan.tracks[index].encoder;
+                    AudioTrackInfo {
+                        codec: encoder.codec,
+                        sample_rate: encoder.sample_rate,
+                        channels: encoder.channels,
+                        bitrate_kbps: encoder.bitrate_kbps,
+                        decoder_config: configs[index].0.clone().unwrap_or_default(),
+                    }
+                });
+                routes = AudioRoutes {
+                    recorded: program.recorded,
+                    streamed: program.streamed,
+                };
+                Some(opened)
+            }
+            None => None,
+        };
         let VideoCaptureOpenResult {
             session: mut capture,
             frames,
@@ -503,11 +775,18 @@ impl ProgramPipeline {
         .map_err(thread_error)?;
         let keyframe = Arc::new(AtomicBool::new(false));
         let keyframe_requests = Arc::new(AtomicU64::new(0));
-        let session = OnRequest {
-            encoder,
-            wanted: Arc::clone(&keyframe),
-            requests: Arc::clone(&keyframe_requests),
-        };
+        // The probe tells the audio gate where the video starts and ends;
+        // without audio nobody listens.
+        let (timeline_tx, timeline_rx) = timeline();
+        let session = OriginProbe::new(
+            OnRequest {
+                encoder,
+                wanted: Arc::clone(&keyframe),
+                requests: Arc::clone(&keyframe_requests),
+            },
+            plan.encoder.frame_rate,
+            timeline_tx,
+        );
         let encode = spawn_encode_loop_with(
             "openrecord-encode",
             session,
@@ -526,6 +805,18 @@ impl ProgramPipeline {
                 return Err(thread_error(error));
             }
         };
+        let (audio_runtime, audio_packets) = match opened {
+            Some(opened) => match opened.spawn(timeline_rx, token.clone()) {
+                Ok((runtime, packets)) => (Some(runtime), packets),
+                Err(error) => {
+                    canceller.cancel();
+                    let _ = canvas.join();
+                    let _ = encode.join();
+                    return Err(thread_error(error));
+                }
+            },
+            None => (None, Vec::new()),
+        };
         let branches = Arc::new(Mutex::new(Branches::default()));
         let fanout = {
             let branches = Arc::clone(&branches);
@@ -533,7 +824,16 @@ impl ProgramPipeline {
             let token = token.clone();
             std::thread::Builder::new()
                 .name(FANOUT_THREAD.into())
-                .spawn(move || run_fanout(&packets_rx, &branches, &keyframe, &token))
+                .spawn(move || {
+                    run_fanout(
+                        &packets_rx,
+                        audio_packets,
+                        routes,
+                        &branches,
+                        &keyframe,
+                        &token,
+                    )
+                })
         };
         let fanout = match fanout {
             Ok(fanout) => fanout,
@@ -541,6 +841,9 @@ impl ProgramPipeline {
                 canceller.cancel();
                 let _ = canvas.join();
                 let _ = encode.join();
+                if let Some(audio) = audio_runtime {
+                    let _ = audio.finish();
+                }
                 return Err(thread_error(error));
             }
         };
@@ -549,9 +852,16 @@ impl ProgramPipeline {
             let _ = canvas.join();
             let _ = encode.join();
             let _ = fanout.join();
+            if let Some(audio) = audio_runtime {
+                let _ = audio.finish();
+            }
             return Err(error.into());
         }
-        info!(codec = ?video.codec, "program pipeline started");
+        info!(
+            codec = ?video.codec,
+            audio_tracks = audio.as_ref().map_or(0, |audio| audio.audio.plan.tracks.len()),
+            "program pipeline started"
+        );
         Ok(Self {
             clock,
             capture,
@@ -564,6 +874,8 @@ impl ProgramPipeline {
             keyframe_requests,
             canceller,
             video,
+            sound,
+            audio: audio_runtime,
             packet_queue_capacity: plan.packet_queue_capacity,
             drain_timeout: plan.drain_timeout,
         })
@@ -573,6 +885,21 @@ impl ProgramPipeline {
     #[must_use]
     pub fn video(&self) -> &ProgramVideo {
         &self.video
+    }
+
+    /// The encoded audio: the recorded tracks and the streamed one.
+    #[must_use]
+    pub fn sound(&self) -> &ProgramSound {
+        &self.sound
+    }
+
+    /// What a stream of this pipeline carries: the video and, when the
+    /// pipeline has one, the streamed audio track.
+    #[must_use]
+    pub fn stream_layout(&self) -> StreamLayout {
+        let mut layout = self.video.stream_layout();
+        layout.audio.extend(self.sound.streamed.clone());
+        layout
     }
 
     /// The media clock the capture stamps frames on.
@@ -640,7 +967,12 @@ impl ProgramPipeline {
         drop(self.capture);
         let deadline = Instant::now() + self.drain_timeout;
         let mut cancelled = false;
-        while !(self.canvas.is_finished() && self.encode.is_finished() && self.fanout.is_finished())
+        let audio_finished =
+            |audio: &Option<AudioRuntime>| audio.as_ref().is_none_or(AudioRuntime::is_finished);
+        while !(self.canvas.is_finished()
+            && self.encode.is_finished()
+            && self.fanout.is_finished()
+            && audio_finished(&self.audio))
         {
             if Instant::now() >= deadline {
                 warn!("the program pipeline did not drain in time, cancelling");
@@ -682,6 +1014,9 @@ impl ProgramPipeline {
             }
         });
         fanout.cancelled |= cancelled;
+        let audio = self
+            .audio
+            .and_then(|audio| audio.finish().inspect_err(|_| failed("audio gate")).ok());
         let report = PipelineReport {
             capture_stopped: stopped.is_ok(),
             capture,
@@ -690,6 +1025,7 @@ impl ProgramPipeline {
             encode,
             fanout,
             keyframe_requests: self.keyframe_requests.load(Ordering::Relaxed),
+            audio,
         };
         info!(
             healthy = report.healthy(),
@@ -825,6 +1161,10 @@ pub struct ProgramRecordingReport {
     pub joined_after: u64,
     /// Packets the fan-out handed to its muxer.
     pub sent: u64,
+    /// Audio packets the fan-out handed to its muxer.
+    pub audio_sent: u64,
+    /// Audio packets presented before its first keyframe, not recorded.
+    pub audio_before_start: u64,
     /// Frames dropped at the capture while it ran.
     pub capture_dropped: u64,
     /// The pipeline's report, when the pipeline stopped with the
@@ -886,6 +1226,8 @@ impl AttachedRecording {
             mux,
             joined_after: self.counters.skipped.load(Ordering::Relaxed),
             sent: self.counters.sent.load(Ordering::Relaxed),
+            audio_sent: self.counters.audio_sent.load(Ordering::Relaxed),
+            audio_before_start: self.counters.audio_before_start.load(Ordering::Relaxed),
             capture_dropped: capture_dropped_now.saturating_sub(self.capture_dropped_at_start),
             pipeline,
         })
@@ -1027,35 +1369,49 @@ impl ProgramOutputs {
         let id = RecordingSessionId::from_raw(outputs.recordings);
         let pipeline = self.pipeline(outputs, ProgramRate::Recording)?;
         let video = pipeline.video();
-        check_codecs(container, std::iter::once(Codec::Video(video.codec)))
-            .map_err(|refused| RecordingError::InvalidPlan(refused.to_string()))?;
+        let sound = pipeline.sound();
+        check_codecs(
+            container,
+            std::iter::once(Codec::Video(video.codec))
+                .chain(sound.recorded.iter().map(|track| Codec::Audio(track.codec))),
+        )
+        .map_err(|refused| RecordingError::InvalidPlan(refused.to_string()))?;
         let clock = Arc::clone(pipeline.clock());
         let mut session = RecordingSession::new(id, "recording");
         session
             .apply(RecordingCommand::Start, clock.now())
             .map_err(RecordingError::from)?;
         let RecordingOutput { sink, journal } = output;
+        let tracks = std::iter::once(TrackConfig::Video(video.track()))
+            .chain(sound.recorded.iter().cloned().map(TrackConfig::Audio))
+            .collect();
         let writer = self
             .muxing
-            .open(container, vec![TrackConfig::Video(video.track())], sink)
+            .open(container, tracks, sink)
             .map_err(RecordingError::from)?;
         let (sender, packets) = bounded(pipeline.packet_queue_capacity);
         let (canceller, token) = cancellation_pair();
-        let mux = spawn_mux_loop(
-            MUX_THREAD,
-            writer,
-            0,
-            packets,
-            Durability {
-                policy: sync_policy,
-                journal,
-            },
-            token,
-        )
+        let durability = Durability {
+            policy: sync_policy,
+            journal,
+        };
+        let mut audio_senders = Vec::with_capacity(sound.recorded.len());
+        let mux = if sound.recorded.is_empty() {
+            spawn_mux_loop(MUX_THREAD, writer, 0, packets, durability, token)
+        } else {
+            let mut inputs = vec![(0, packets)];
+            for index in 0..sound.recorded.len() {
+                let (sender, packets) = bounded(pipeline.packet_queue_capacity);
+                audio_senders.push(sender);
+                inputs.push((index + 1, packets));
+            }
+            spawn_multitrack_mux_loop(MUX_THREAD, writer, inputs, durability, token)
+        }
         .map_err(|error| RecordingError::Thread(error.to_string()))?;
         let counters = Arc::new(BranchCounters::default());
         let branch = RecordBranch {
             sender,
+            audio: audio_senders,
             origin: None,
             counters: Arc::clone(&counters),
         };
@@ -1170,7 +1526,7 @@ impl ProgramOutputs {
     ) -> Result<ProgramVideo, OutputError> {
         let pipeline = self.pipeline(outputs, ProgramRate::Stream { max_kbps })?;
         let video = pipeline.video().clone();
-        let session = start(video.stream_layout())?;
+        let session = start(pipeline.stream_layout())?;
         if !pipeline.attach_stream(session.sink()) {
             let _ = session.abort();
             return Err(OutputError::PipelineEnded);
