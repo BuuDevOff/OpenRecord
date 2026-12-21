@@ -28,6 +28,7 @@ pub mod recording_audio;
 pub mod recording_library;
 pub mod recordings_folder;
 pub mod recovery;
+pub mod remux;
 pub mod replay_buffer;
 pub mod scene;
 pub mod screenshot;

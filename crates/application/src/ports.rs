@@ -24,6 +24,7 @@ pub mod program;
 pub mod recorder;
 pub mod recordings_folder;
 pub mod recovery;
+pub mod remux;
 pub mod resources;
 pub mod scenes;
 pub mod screenshot;
