@@ -114,7 +114,8 @@ impl DesktopDuplicator {
             .map_err(|error| classify(&error))?;
         let started = Instant::now();
         let image = current.copy(&texture).map_err(|error| classify(&error))?;
-        self.stats.record_readback(started.elapsed());
+        self.stats
+            .record_readback(started.elapsed(), image.data.len() as u64);
         Ok(Acquired::Frame(VideoFrame::Cpu {
             format: PixelFormat::Bgra8,
             width: image.width,

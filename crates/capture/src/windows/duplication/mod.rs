@@ -38,6 +38,7 @@ use openrecord_application::ports::capture::{
     VideoSourceKind,
 };
 use openrecord_application::ApplicationError;
+use openrecord_gpu::{TransferCounters, TransferStats};
 use openrecord_media_core::{FrameRate, MediaClock};
 use tracing::info;
 
@@ -300,6 +301,7 @@ pub struct DuplicationStats {
     frames_read: AtomicU64,
     readback_nanos_total: AtomicU64,
     readback_nanos_max: AtomicU64,
+    transfers: TransferCounters,
 }
 
 impl DuplicationStats {
@@ -353,7 +355,15 @@ impl DuplicationStats {
         Duration::from_nanos(self.readback_nanos_max.load(Ordering::Relaxed))
     }
 
-    fn record_readback(&self, elapsed: Duration) {
+    /// What the duplication moved (ADR-0128): one readback per desktop
+    /// image, with its bytes (row padding included) and the time it took.
+    /// The duplication has no zero-copy path, so this is its whole cost.
+    pub fn transfers(&self) -> TransferStats {
+        self.transfers.snapshot()
+    }
+
+    fn record_readback(&self, elapsed: Duration, bytes: u64) {
+        self.transfers.record_readback(bytes, elapsed);
         let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         self.frames_read.fetch_add(1, Ordering::Relaxed);
         self.readback_nanos_total
@@ -438,6 +448,23 @@ impl Drop for DxgiDuplicationSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn readbacks_count_as_the_duplication_cost() {
+        let stats = DuplicationStats::default();
+        assert!(stats.transfers().is_zero_copy());
+        stats.record_readback(Duration::from_millis(4), 1920 * 4 * 1080);
+        stats.record_readback(Duration::from_millis(6), 1920 * 4 * 1080);
+        let transfers = stats.transfers();
+        assert_eq!(transfers.readbacks, 2);
+        assert_eq!(transfers.readback_bytes, 2 * 1920 * 4 * 1080);
+        assert_eq!(transfers.readback_time, Duration::from_millis(10));
+        assert_eq!(
+            transfers.per_frame(stats.frames_read()).unwrap().cpu_time,
+            Duration::from_millis(5)
+        );
+        assert_eq!(stats.mean_readback(), Some(Duration::from_millis(5)));
+    }
 
     #[test]
     fn first_open_failures_map_to_port_errors() {
