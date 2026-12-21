@@ -27,8 +27,9 @@ use std::time::{Duration, Instant};
 
 use openrecord_application::ports::audio::{AudioDeviceBackend, RealtimeThreads};
 use openrecord_application::ports::audio_engine::{
-    AudioEnginePort, AudioMeterSource, MeterReading,
+    AudioEnginePort, AudioMeterSource, MeterReading, MeterTarget,
 };
+use openrecord_application::ports::audio_meters::{AudioMeterLevels, MeterLevels};
 use openrecord_application::ports::encoding::{BackendId, EncodingPort};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_plan::build_plan;
@@ -404,6 +405,26 @@ impl AppAudio {
         })
     }
 
+    /// The engine's live meter levels for the mixer (TASK.md 6.1q, 6.5):
+    /// falling peak, peak hold, RMS and clip latch per channel, run by the
+    /// engine in sample time. Empty while the engine starts or when there
+    /// is none, the running engine's once it runs. A read never waits for
+    /// the start.
+    #[must_use]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the mixer's AudioServices takes these levels in a later change"
+        )
+    )]
+    pub fn meter_levels(&self) -> Arc<dyn AudioMeterLevels> {
+        Arc::new(EngineMeterLevels {
+            shared: Arc::clone(&self.shared),
+            engine: OnceLock::new(),
+        })
+    }
+
     /// Stop the engine and every device stream, after waiting for a start
     /// in flight. Later recordings have no sound. Returns whether an
     /// engine was running.
@@ -461,6 +482,61 @@ impl AudioMeterSource for EngineMeters {
         if let Slot::Running(engine) = &*slot {
             let meters = self.engine.get_or_init(|| engine.meters());
             meters.read(out);
+        }
+    }
+}
+
+/// The live meter levels of the engine once it runs; see
+/// [`AppAudio::meter_levels`].
+struct EngineMeterLevels {
+    shared: Arc<Shared>,
+    /// The running engine's levels, from the first call that found it.
+    engine: OnceLock<Arc<dyn AudioMeterLevels>>,
+}
+
+impl EngineMeterLevels {
+    /// The running engine's levels, without waiting for a start.
+    fn attached(&self) -> Option<&Arc<dyn AudioMeterLevels>> {
+        if let Some(levels) = self.engine.get() {
+            return Some(levels);
+        }
+        // The start thread holds the slot only to set it: never wait.
+        let slot = match self.shared.slot.try_lock() {
+            Ok(slot) => slot,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        match &*slot {
+            Slot::Running(engine) => Some(self.engine.get_or_init(|| engine.meter_levels())),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for EngineMeterLevels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EngineMeterLevels")
+            .field("attached", &self.engine.get().is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AudioMeterLevels for EngineMeterLevels {
+    fn levels(&self, out: &mut Vec<MeterLevels>) {
+        match self.attached() {
+            Some(levels) => levels.levels(out),
+            None => out.clear(),
+        }
+    }
+
+    fn clear_clip(&self, target: MeterTarget) -> bool {
+        self.attached()
+            .is_some_and(|levels| levels.clear_clip(target))
+    }
+
+    fn clear_all_clips(&self) {
+        if let Some(levels) = self.attached() {
+            levels.clear_all_clips();
         }
     }
 }
@@ -646,6 +722,46 @@ mod tests {
         };
         routing.set_strip(master, quieter, None).unwrap();
         assert_eq!(engine.metrics().graph.parameter_updates, updates + 1);
+        drop(engine);
+        assert!(audio.stop());
+    }
+
+    #[test]
+    fn the_mixer_reads_no_levels_before_the_engine_runs_then_its_own() {
+        let mut levels = Vec::new();
+        let starting = AppAudio::still_starting(encoders(None));
+        starting.meter_levels().levels(&mut levels);
+        assert_eq!(levels.len(), 0, "no engine yet, no levels");
+        assert!(!starting.meter_levels().clear_clip(MeterTarget::Master));
+        let none = AppAudio::unavailable(NoSound::NoDevices, encoders(None));
+        none.meter_levels().levels(&mut levels);
+        assert_eq!(levels.len(), 0);
+
+        let backend = devices();
+        let routing = routing(AudioRoutingState::default());
+        let audio = AppAudio::start(
+            parts(&backend, AudioEngineConfig::default()),
+            Some(Arc::clone(&routing)),
+            encoders(None),
+        );
+        // Asked before the start ends: the same source attaches later.
+        let meters = audio.meter_levels();
+        let engine = audio.engine(Duration::from_secs(10)).unwrap();
+        wait_for_streams(&backend, 1);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            meters.levels(&mut levels);
+            if levels.iter().any(|l| l.blocks > 0) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the levels never moved");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let input = SourceKey(routing.document().inputs[0].id.get());
+        let targets: Vec<MeterTarget> = levels.iter().map(|l| l.target).collect();
+        assert!(targets.contains(&MeterTarget::Master), "{targets:?}");
+        assert!(targets.contains(&MeterTarget::Source(input)), "{targets:?}");
+        assert!(meters.clear_clip(MeterTarget::Master));
         drop(engine);
         assert!(audio.stop());
     }
