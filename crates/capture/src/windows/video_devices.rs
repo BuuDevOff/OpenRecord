@@ -98,7 +98,7 @@ impl VideoDeviceCatalog for MediaFoundationVideoDevices {
                     activate,
                     &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,
                 )
-                .is_some_and(|link| link == id.as_str())
+                .is_some_and(|link| link.eq_ignore_ascii_case(id.as_str()))
             })
             .ok_or(VideoDeviceError::NotFound)?;
         // SAFETY: a valid activation object from `MFEnumDeviceSources`;
