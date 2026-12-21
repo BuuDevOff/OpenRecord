@@ -31,6 +31,7 @@ use windows::Win32::System::Performance::QueryPerformanceFrequency;
 
 use super::pump::{AcquireError, Acquired, Duplicator, ReopenError};
 use super::DuplicationStats;
+use crate::windows::qpc_nanos;
 
 /// One live duplication and the device it copies frames with.
 struct Duplication {
@@ -49,6 +50,9 @@ pub(super) struct DesktopDuplicator {
     /// (ADR-0007), as for WGC.
     qpc_offset_nanos: i64,
     qpc_frequency: i64,
+    /// The previous frame's time; at first, the open time. The first image
+    /// of a new duplication may carry the time the desktop last changed,
+    /// long before the session existed: it is stamped at the open time.
     last_pts: i64,
     stats: Arc<DuplicationStats>,
     current: Option<Duplication>,
@@ -69,7 +73,7 @@ impl DesktopDuplicator {
             device_name,
             qpc_offset_nanos,
             qpc_frequency: frequency.max(1),
-            last_pts: i64::MIN,
+            last_pts: qpc_nanos().saturating_add(qpc_offset_nanos),
             stats,
             current: None,
             warned_rotation: false,
@@ -447,6 +451,7 @@ mod tests {
             .next()
             .expect("a display");
         let stats = Arc::new(DuplicationStats::default());
+        let opened_at = qpc_nanos();
         let mut duplicator = DesktopDuplicator::new(primary.device_name, 0, Arc::clone(&stats));
         assert!(matches!(
             duplicator.acquire(Duration::from_millis(1)),
@@ -454,6 +459,11 @@ mod tests {
         ));
         duplicator.reopen().expect("duplicate the primary display");
         let before = first_frame(&mut duplicator);
+        println!(
+            "first image stamped {} ns after the duplicator was created (never before it)",
+            before.pts().ticks - opened_at
+        );
+        assert!(before.pts().ticks >= opened_at);
         for _ in 0..3 {
             duplicator.release();
             duplicator.reopen().expect("re-create the duplication");
@@ -480,6 +490,9 @@ mod tests {
         let mut duplicator =
             DesktopDuplicator::new(String::new(), 1_000, Arc::new(DuplicationStats::default()));
         duplicator.qpc_frequency = 10_000_000;
+        duplicator.last_pts = 2_500;
+        // Before the open time: stamped at the open time.
+        assert_eq!(duplicator.pts(1).as_nanos().unwrap(), 2_500);
         assert_eq!(duplicator.pts(20).as_nanos().unwrap(), 3_000);
         assert_eq!(duplicator.pts(30).as_nanos().unwrap(), 4_000);
         // An earlier count (a pointer update stamped before the last
