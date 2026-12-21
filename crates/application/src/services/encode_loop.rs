@@ -127,6 +127,19 @@ impl LatencyHistogram {
         self.counts.iter().sum()
     }
 
+    /// Samples per bucket, in the order of [`LATENCY_BUCKETS_MICROS`],
+    /// then the bucket of everything slower; for merging histograms.
+    #[must_use]
+    pub fn bucket_counts(&self) -> [u64; LATENCY_BUCKETS_MICROS.len() + 1] {
+        self.counts
+    }
+
+    /// Sum of the samples.
+    #[must_use]
+    pub fn sum(&self) -> Duration {
+        Duration::from_nanos(self.total_nanos)
+    }
+
     /// Mean of the samples.
     #[must_use]
     pub fn mean(&self) -> Option<Duration> {
@@ -757,5 +770,12 @@ mod tests {
         // Past the last bound: the largest sample.
         histogram.record(Duration::from_secs(2));
         assert_eq!(histogram.quantile(1000), Some(Duration::from_secs(2)));
+        // The buckets and the sum, for merging.
+        let buckets = histogram.bucket_counts();
+        assert_eq!(buckets[0], 1);
+        assert_eq!(buckets[3], 8);
+        assert_eq!(buckets[LATENCY_BUCKETS_MICROS.len()], 1);
+        assert_eq!(buckets.iter().sum::<u64>(), histogram.count());
+        assert_eq!(histogram.sum(), Duration::from_micros(2_042_100));
     }
 }
