@@ -15,7 +15,7 @@
 use std::sync::{Arc, OnceLock};
 
 use gpui::{
-    div, img, prelude::*, App, Div, FontWeight, Hsla, Image, MouseButton, Stateful, Window,
+    div, img, prelude::*, App, Div, FontWeight, Hsla, Image, MouseButton, Role, Stateful, Window,
     WindowControlArea,
 };
 
@@ -151,9 +151,9 @@ fn drag_area(id: &'static str) -> Stateful<Div> {
 fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
     let font = icon_font(cx);
     let maximize = if window.is_maximized() {
-        RESTORE
+        (RESTORE, "Restore")
     } else {
-        MAXIMIZE
+        (MAXIMIZE, "Maximize")
     };
     let close_hover = with_alpha(tokens::CLOSE_RED, 1.0);
     let white = with_alpha(tokens::WHITE, 1.0);
@@ -163,7 +163,7 @@ fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
         .flex()
         .child(window_button(
             ("minimize", WindowControlArea::Min),
-            MINIMIZE,
+            (MINIMIZE, "Minimize"),
             font,
             (palette.raised, palette.text),
             palette,
@@ -177,24 +177,27 @@ fn window_buttons(palette: &Palette, window: &Window, cx: &App) -> Div {
         ))
         .child(window_button(
             ("close", WindowControlArea::Close),
-            CLOSE,
+            (CLOSE, "Close"),
             font,
             (close_hover, white),
             palette,
         ))
 }
 
-/// One window button: `glyph` in the icon font, `hover` its background
-/// and glyph colours under the pointer.
+/// One window button: `glyph` in the icon font, named `label` for
+/// screen readers (the glyph is a private-use character that reads as
+/// nothing), `hover` its background and glyph colours under the pointer.
 fn window_button(
     (id, area): (&'static str, WindowControlArea),
-    glyph: &'static str,
+    (glyph, label): (&'static str, &'static str),
     font: &'static str,
     (hover_bg, hover_text): (Hsla, Hsla),
     palette: &Palette,
 ) -> Stateful<Div> {
     div()
         .id(id)
+        .role(Role::Button)
+        .aria_label(label)
         .window_control_area(area)
         .occlude()
         .w(px(BUTTON_WIDTH))
@@ -226,4 +229,43 @@ fn icon_font(cx: &App) -> &'static str {
             "Segoe MDL2 Assets"
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{size, Context, Render, TestAppContext, VisualTestContext};
+
+    use super::*;
+    use crate::theme::ThemeSettings;
+
+    /// The three window buttons alone.
+    struct Buttons;
+
+    impl Render for Buttons {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+            let palette = ThemeSettings::default().palette();
+            div()
+                .h(px(HEIGHT))
+                .child(window_buttons(&palette, window, cx))
+        }
+    }
+
+    #[test]
+    fn the_window_buttons_are_named_for_screen_readers() {
+        let mut app = TestAppContext::single();
+        let window = app.open_window(size(px(480.0), px(120.0)), |_, _| Buttons);
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.simulate_accessibility_activation();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let tree = cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("a screen reader is attached");
+        for name in ["Minimize", "Maximize", "Close"] {
+            assert!(
+                tree.contains(&format!("\"label\": \"{name}\"")),
+                "{name} is not named: {tree}"
+            );
+        }
+    }
 }
