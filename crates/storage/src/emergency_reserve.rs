@@ -530,4 +530,112 @@ mod tests {
         drop(monitor);
         assert_eq!(reserves_in(dir.path()), Vec::<String>::new());
     }
+
+    /// A recorder that records nothing, for the watch around it.
+    #[derive(Debug, Default)]
+    struct Idle {
+        running: std::sync::Mutex<bool>,
+    }
+
+    impl openrecord_application::ports::recorder::Recorder for Idle {
+        fn status(&self) -> openrecord_application::ports::recorder::RecorderStatus {
+            openrecord_application::ports::recorder::RecorderStatus::Starting
+        }
+
+        fn start(&self) -> Result<PathBuf, openrecord_application::ports::recorder::RecorderError> {
+            *self.running.lock().unwrap() = true;
+            Ok(PathBuf::from("take.mp4"))
+        }
+
+        fn stop(
+            &self,
+        ) -> Result<
+            openrecord_application::ports::recorder::RecordedFile,
+            openrecord_application::ports::recorder::RecorderError,
+        > {
+            *self.running.lock().unwrap() = false;
+            Ok(openrecord_application::ports::recorder::RecordedFile {
+                path: PathBuf::from("take.mp4"),
+                recorded: std::time::Duration::from_secs(1),
+                bytes: 0,
+                frames: 0,
+                dropped: 0,
+                complete: true,
+            })
+        }
+    }
+
+    /// The recordings folder `0`.
+    struct Folder(PathBuf);
+
+    impl openrecord_application::ports::recorder::RecordingFolder for Folder {
+        fn directory(&self) -> Result<PathBuf, String> {
+            Ok(self.0.clone())
+        }
+
+        fn local_time(&self) -> openrecord_application::ports::recorder::LocalTime {
+            openrecord_application::ports::recorder::LocalTime {
+                year: 2026,
+                month: 12,
+                day: 21,
+                hour: 12,
+                minute: 0,
+                second: 0,
+            }
+        }
+    }
+
+    /// The thresholds `low_floor` and `critical_floor`, whatever the rate.
+    fn floors(low_floor: u64, critical_floor: u64) -> DiskSpaceSettings {
+        DiskSpaceSettings {
+            thresholds: openrecord_application::ports::volume_space::SpaceThresholds {
+                low_floor,
+                low_seconds: 1,
+                critical_floor,
+                critical_seconds: 0,
+            },
+            reserve_bytes: MIB,
+        }
+    }
+
+    #[test]
+    fn the_record_control_reads_the_real_disk_and_holds_a_real_reserve() {
+        use openrecord_application::ports::recorder::{Recorder, RecorderError, RecorderStatus};
+        use openrecord_application::services::recorder_space::{SpaceWatchedRecorder, DISK_FULL};
+
+        let dir = TempDir::new("record-space");
+        let watched = |settings| {
+            let monitor = DiskSpaceMonitor::new(
+                Arc::new(crate::FsVolumeSpace),
+                Arc::new(FsEmergencyReserve),
+                settings,
+            )
+            .unwrap();
+            SpaceWatchedRecorder::new(
+                Arc::new(Idle::default()),
+                Arc::new(Folder(dir.path().to_path_buf())),
+                monitor,
+            )
+        };
+
+        // Every real disk is below a critical level this high.
+        let full = watched(floors(u64::MAX, u64::MAX - 1));
+        assert_eq!(
+            full.start(),
+            Err(RecorderError::Folder(DISK_FULL.to_owned()))
+        );
+        assert_eq!(reserves_in(dir.path()), Vec::<String>::new());
+
+        // And above a critical level of one byte: the start holds a real
+        // 1 MiB reserve in the folder until the stop.
+        let room = watched(floors(2, 1));
+        room.start().expect("it starts");
+        let held = reserves_in(dir.path());
+        assert_eq!(held.len(), 1, "{held:?}");
+        let size = fs::metadata(dir.path().join(&held[0])).unwrap().len();
+        assert_eq!(size, MIB);
+        assert!(matches!(room.status(), RecorderStatus::Starting));
+        room.stop().expect("it stops");
+        assert_eq!(reserves_in(dir.path()), Vec::<String>::new());
+    }
 }
