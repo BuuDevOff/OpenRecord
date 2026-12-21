@@ -231,6 +231,11 @@ struct FakeEncoder {
     switches: Arc<Mutex<Vec<Switched>>>,
     /// Whether it refuses to switch its rate, as rav1e does.
     refuses_switch: bool,
+    /// The frame whose packet repeats the time of the one before it, as
+    /// a broken encoder or rebase does.
+    repeat_time_at: Option<i64>,
+    /// Time of the last packet it made.
+    last_time: Option<Timestamp>,
 }
 
 /// A rate switch a fake encoder made: before frame `frame`, to `mode`.
@@ -247,6 +252,11 @@ impl VideoEncoder for FakeEncoder {
             return Err(EncoderError::DeviceLost);
         }
         let keyframe = self.frames % GOP == 0 || self.requested;
+        let time = match self.last_time {
+            Some(last) if self.repeat_time_at == Some(self.frames) => last,
+            _ => frame.pts(),
+        };
+        self.last_time = Some(time);
         self.requested = false;
         self.frames += 1;
         let data = if keyframe {
@@ -262,8 +272,8 @@ impl VideoEncoder for FakeEncoder {
                 PacketFraming::LengthPrefixed4
             },
             data,
-            pts: frame.pts(),
-            dts: frame.pts(),
+            pts: time,
+            dts: time,
             is_keyframe: keyframe,
         });
         Ok(())
@@ -318,6 +328,9 @@ pub(crate) struct FakeEncoding {
     pub(crate) switches: Arc<Mutex<Vec<Switched>>>,
     /// Whether the encoders opened from now on refuse to switch.
     pub(crate) refuse_switch: AtomicBool,
+    /// The frame whose packet the encoders opened from now on stamp with
+    /// the previous packet's time; `None`, the default, never.
+    pub(crate) repeat_time_at: Mutex<Option<i64>>,
 }
 
 impl FakeEncoding {
@@ -347,6 +360,8 @@ impl EncodingPort for FakeEncoding {
             fail_after: *self.fail_after.lock().unwrap(),
             switches: Arc::clone(&self.switches),
             refuses_switch: self.refuse_switch.load(Ordering::SeqCst),
+            repeat_time_at: *self.repeat_time_at.lock().unwrap(),
+            last_time: None,
         }))
     }
 

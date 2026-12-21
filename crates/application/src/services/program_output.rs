@@ -65,9 +65,12 @@ use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
     spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeSession,
 };
-use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
+use crate::services::multitrack_mux::spawn_guarded_multitrack_mux_loop;
+use crate::services::mux_loop::timestamp_guard::{
+    TimestampGuard, TimestampReport, TimestampReportHandle,
+};
 use crate::services::mux_loop::{
-    spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
+    spawn_guarded_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
 use crate::services::pause::{PauseError, PauseTimeline, PausedSession, PausedSpan};
 use crate::services::recording::{
@@ -1295,6 +1298,8 @@ pub struct RecordingClock {
     /// whether it ended on its own ([`RecordingClock::ended`]).
     counters: Arc<BranchCounters>,
     branches: Arc<Mutex<Branches>>,
+    /// What its muxer's timestamp guard left out or reported (ADR-0100).
+    timestamps: TimestampReportHandle,
 }
 
 impl fmt::Debug for RecordingClock {
@@ -1334,6 +1339,15 @@ impl RecordingClock {
         }
         Duration::from_nanos(u64::try_from(now - started - cut).unwrap_or(0))
     }
+
+    /// What the timestamp guard before its muxer has left out of the file
+    /// or reported so far (ADR-0100), read without any lock the pipeline
+    /// waits on. Brought up to date at each anomaly; a recording whose
+    /// packets are all in order reads a clean report.
+    #[must_use]
+    pub fn timestamps(&self) -> TimestampReport {
+        self.timestamps.get()
+    }
 }
 
 /// What a recording on the program pipeline did.
@@ -1358,6 +1372,10 @@ pub struct ProgramRecordingReport {
     pub capture_dropped: u64,
     /// The spans cut out by its pauses, oldest first.
     pub pauses: Vec<PausedSpan>,
+    /// Packets its timestamp guard left out of the file and anomalies it
+    /// reported (ADR-0100). A packet left out does not fail the
+    /// recording.
+    pub timestamps: TimestampReport,
     /// The pipeline's report, when the pipeline stopped with the
     /// recording (no stream was running) or had ended on its own under
     /// it, an encoder or capture failure, which cut the recording short.
@@ -1371,6 +1389,8 @@ struct AttachedRecording {
     mux: JoinHandle<MuxLoopReport>,
     /// Cancels the muxer when it does not finish in time.
     canceller: Canceller,
+    /// Its muxer's timestamp guard.
+    timestamps: TimestampReportHandle,
     counters: Arc<BranchCounters>,
     capture_dropped_at_start: u64,
     drain_timeout: Duration,
@@ -1424,6 +1444,7 @@ impl AttachedRecording {
             audio_before_start: self.counters.audio_before_start.load(Ordering::Relaxed),
             capture_dropped: capture_dropped_now.saturating_sub(self.capture_dropped_at_start),
             pauses: self.pause.spans().split_off(self.earlier_pauses),
+            timestamps: self.timestamps.get(),
             pipeline,
         })
     }
@@ -1724,8 +1745,10 @@ impl ProgramOutputs {
             journal,
         };
         let mut audio_senders = Vec::with_capacity(sound.recorded.len());
+        let guard = TimestampGuard::default();
+        let timestamps = guard.handle();
         let mux = if sound.recorded.is_empty() {
-            spawn_mux_loop(MUX_THREAD, writer, 0, packets, durability, token)
+            spawn_guarded_mux_loop(MUX_THREAD, writer, 0, packets, durability, token, guard)
         } else {
             let mut inputs = vec![(0, packets)];
             for index in 0..sound.recorded.len() {
@@ -1733,7 +1756,7 @@ impl ProgramOutputs {
                 audio_senders.push(sender);
                 inputs.push((index + 1, packets));
             }
-            spawn_multitrack_mux_loop(MUX_THREAD, writer, inputs, durability, token)
+            spawn_guarded_multitrack_mux_loop(MUX_THREAD, writer, inputs, durability, token, guard)
         }
         .map_err(|error| RecordingError::Thread(error.to_string()))?;
         let counters = Arc::new(BranchCounters::default());
@@ -1765,6 +1788,7 @@ impl ProgramOutputs {
             clock: Arc::clone(&clock),
             mux,
             canceller,
+            timestamps: timestamps.clone(),
             counters,
             capture_dropped_at_start,
             drain_timeout,
@@ -1779,6 +1803,7 @@ impl ProgramOutputs {
             earlier_pauses,
             counters: outputs_counters,
             branches: outputs_branches,
+            timestamps,
         })
     }
 
@@ -1823,6 +1848,7 @@ impl ProgramOutputs {
             state = ?report.state,
             sent = report.sent,
             joined_after = report.joined_after,
+            timestamps_rejected = report.timestamps.rejected(),
             "recording stopped"
         );
         Ok(report)
@@ -1994,3 +2020,5 @@ pub(crate) mod fakes;
 mod replay_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timestamps_tests;
