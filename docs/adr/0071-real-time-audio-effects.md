@@ -601,8 +601,7 @@ values tuned on real microphones, which no test here has.
     passes transients (a click, a hard-gated tone's edges), and holds
     the bins a sound opened for about 50 ms after it, so the noise just
     after a word is reduced less (21.1 dB instead of 30 at 100 ms);
-  - effect presets cannot be exported or imported as files; the four
-    factory presets (6.7f) are fixed chains that were not tuned on real
+  - the four factory presets (6.7f) are fixed chains that were not tuned on real
     voices; no sidechain input, no true-peak limiting;
   - only sample rates and blocks generated in tests and the simulated
     devices of the engine tests were exercised; no effect has processed
@@ -777,6 +776,13 @@ values tuned on real microphones, which no test here has.
   factory preset is well formed, named once and ends on the limiter;
   `effect_presets.rs`: a factory preset applies as one undoable edit
   and is not stored with the user's presets.
+- Effect preset files (6.7g): `crates/storage/src/audio_routing.rs`, a
+  file round trip and its replacement, and garbage, a routing preset, a
+  newer version, an empty chain and a file over 1 MiB refused with the
+  reason and left byte for byte; `effect_presets.rs`, an import under a
+  free identifier and refused imports that store nothing; the mixer's
+  headless tests with GPUI's simulated dialogs, an export to the file
+  picked and an import. No real file dialog was opened.
 - Measured (`cargo test -p openrecord-audio --test effects --
   --nocapture`, debug build, Windows 11): EQ worst error 2.89e-7 dB
   over the 185 points; EQ bands in series 8.75e-8 dB; compressor curve

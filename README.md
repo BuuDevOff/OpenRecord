@@ -109,8 +109,7 @@ On Windows 11, from a source build of `main`:
   and two encoders.
 - **Audio in the app.** Recording with sound is covered by tests with
   simulated devices; no recording with sound has been made from the app's
-  window yet, no microphone has been opened, no stream with sound has been sent, and
-  effect presets cannot be exported or imported as files yet.
+  window yet, no microphone has been opened, no stream with sound has been sent.
 - **Recording the scene.** Record captures the display, not the composed
   scene; no pause, splitting, or choice of encoder.
 - **More sources and canvases.** Window, camera and text sources are not drawn;

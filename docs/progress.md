@@ -44,6 +44,22 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — Effect presets exported and imported as files
+
+- Task / milestone: 6.7g ticked.
+- Commits: `6bcb826` (the `EffectPresetFiles` port, the JSON adapter,
+  the routing service's import), `7c79b3e` (Export… and Import… in the
+  effects editor, wired in the desktop app).
+- Evidence: storage tests (a round trip and a replaced export; garbage,
+  a routing preset, a newer version, an empty chain and a file over
+  1 MiB refused with the reason and left byte for byte); the service
+  test (an import under a free identifier; an unnamed, empty and
+  out-of-range preset refused, nothing stored); headless GPUI tests (50
+  mixer tests) with simulated dialogs: an export written to the file
+  picked in the folder the port suggests, another preset imported, a
+  refused file adding nothing and saying why, the file name offered.
+- Not verified: the system file dialogs themselves, on any system.
+
 ### 2026-12-21 — Go Live's sound on the app's audio engine, and the release files of `18c9f89`
 
 - Task / milestone: none ticked; 9.4b progress (ADR-0075, proposed).

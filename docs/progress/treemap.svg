@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960.00" height="760.00" viewBox="0 0 960.00 760.00" role="img" aria-labelledby="treemap-title treemap-desc" font-family="'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
-<title id="treemap-title">Open Record progress: 183 of 393 checklist items done (46.5 %)</title>
+<title id="treemap-title">Open Record progress: 184 of 393 checklist items done (46.8 %)</title>
 <desc id="treemap-desc">Treemap of TASK.md. Each tile is a section, sized by its checklist items (sub-items included) and coloured by the share of them checked.</desc>
 <rect width="960.00" height="760.00" rx="12" fill="#0A080A"/>
 <text x="24.00" y="46" font-size="22" font-weight="700" fill="#F4F1FA">Open Record progress</text>
-<text x="24.00" y="74" font-size="14" fill="#A39CB4">183 of 393 checklist items done · 46.5 %</text>
+<text x="24.00" y="74" font-size="14" fill="#A39CB4">184 of 393 checklist items done · 46.8 %</text>
 <defs><linearGradient id="treemap-ramp"><stop offset="0" stop-color="#2B2833"/><stop offset="0.5" stop-color="#7C3AED"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
 <text x="936.00" y="34" font-size="11" fill="#A39CB4" text-anchor="end">Completion</text>
 <rect x="736.00" y="44" width="200" height="10" rx="3" fill="url(#treemap-ramp)" stroke="#FFFFFF" stroke-opacity="0.14"/>
@@ -72,12 +72,12 @@
 </g>
 </g>
 <g>
-<title>6. Professional audio engine: 25 of 54 items done (46 %)</title>
+<title>6. Professional audio engine: 26 of 54 items done (48 %)</title>
 <clipPath id="tile-6"><rect x="26.00" y="431.52" width="265.19" height="286.48"/></clipPath>
-<rect x="26.00" y="431.52" width="265.19" height="286.48" rx="6" fill="#7639DF" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<rect x="26.00" y="431.52" width="265.19" height="286.48" rx="6" fill="#7939E6" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-6)" fill="#FFFFFF">
 <text x="36.00" y="455.52" font-size="14.00" font-weight="600">6. Professional audio engine</text>
-<text x="36.00" y="473.52" font-size="12.00" fill-opacity="0.85">25/54 · 46 %</text>
+<text x="36.00" y="473.52" font-size="12.00" fill-opacity="0.85">26/54 · 48 %</text>
 </g>
 </g>
 <g>

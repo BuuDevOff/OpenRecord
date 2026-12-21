@@ -13,6 +13,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Effect presets can be exported to a file and imported from one
+  (`openrecord.effect-preset` JSON) from the effects editor.
 - Effect presets can be renamed from the effects editor, and four built-in
   presets (Voice, Voice in a noisy room, Even levels, No clipping) can be
   applied to any mixer strip as one undo step.
