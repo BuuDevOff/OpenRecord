@@ -2,6 +2,8 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use async_trait::async_trait;
+use crossbeam_channel::bounded;
 use futures::executor::block_on;
 use openrecord_domain::ids::SceneId;
 use openrecord_domain::source::{CaptureTarget, SourceKind, SourceKindTag};
@@ -296,6 +298,174 @@ fn the_pass_through_hands_on_frames_of_the_canvas_only() {
         pts: Timestamp::from_nanos(5),
     };
     assert!(frames.convert(&wrong).is_err());
+}
+
+/// One display whose capture delivers its first frame `delay` after it
+/// opens, or never.
+struct LateDisplay {
+    delay: Option<Duration>,
+    /// Keeps the frame senders alive, so the captures do not end.
+    senders: Mutex<Vec<crossbeam_channel::Sender<CapturedVideoFrame>>>,
+}
+
+#[derive(Debug)]
+struct IdleSession(VideoCaptureSourceDescriptor);
+
+impl VideoCaptureSession for IdleSession {
+    fn start(&mut self) -> Result<(), CaptureError> {
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), CaptureError> {
+        Ok(())
+    }
+
+    fn descriptor(&self) -> &VideoCaptureSourceDescriptor {
+        &self.0
+    }
+
+    fn metrics(&self) -> VideoCaptureMetricsSnapshot {
+        VideoCaptureMetricsSnapshot::default()
+    }
+}
+
+fn display_descriptor() -> VideoCaptureSourceDescriptor {
+    VideoCaptureSourceDescriptor {
+        id: CaptureSourceId::new("display:one"),
+        kind: VideoSourceKind::Display,
+        display_name: "One".into(),
+        native_resolution: Some((64, 36)),
+        max_frame_rate: None,
+        supports_hdr: false,
+        has_audio: false,
+    }
+}
+
+#[async_trait]
+impl VideoCapturePort for LateDisplay {
+    async fn enumerate(&self) -> Result<Vec<VideoCaptureSourceDescriptor>, ApplicationError> {
+        Ok(vec![display_descriptor()])
+    }
+
+    async fn permission_state(
+        &self,
+        _kind: PermissionKind,
+    ) -> Result<PermissionState, ApplicationError> {
+        Ok(PermissionState::Granted)
+    }
+
+    async fn open(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        let (frames_tx, frames) = bounded(config.frame_queue_capacity);
+        let (_events_tx, events) = bounded(1);
+        if let Some(delay) = self.delay {
+            let sender = frames_tx.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(delay);
+                let frame = VideoFrame::Cpu {
+                    format: PixelFormat::Bgra8,
+                    width: 64,
+                    height: 36,
+                    stride: 64 * 4,
+                    data: Arc::from(vec![0x40_u8; 64 * 36 * 4]),
+                    color_space: ColorSpace::SRGB,
+                    pts: Timestamp::from_nanos(1),
+                };
+                let _ = sender.send(CapturedVideoFrame {
+                    frame,
+                    source: CaptureSourceId::new("display:one"),
+                    capture_pts: Timestamp::from_nanos(1),
+                    dropped_since_last: 0,
+                });
+            });
+        }
+        self.senders.lock().unwrap().push(frames_tx);
+        Ok(VideoCaptureOpenResult {
+            session: Box::new(IdleSession(source.clone())),
+            frames,
+            events,
+        })
+    }
+}
+
+/// A canvas over an active scene showing the display of `capture`.
+fn display_fixture(capture: LateDisplay) -> Fixture {
+    let f = fixture();
+    let canvas = ProgramCanvas {
+        ports: CanvasPorts {
+            capture: Some(Arc::new(capture)),
+            ..f.canvas.ports.clone()
+        },
+        ..ProgramCanvas::clone(&f.canvas)
+    };
+    f.scenes
+        .add_source(
+            f.scene,
+            SourceKind::Display {
+                target: Some(CaptureTarget {
+                    key: "display:one".into(),
+                    label: "One".into(),
+                }),
+                cursor: true,
+            },
+            None,
+        )
+        .unwrap();
+    Fixture {
+        canvas: Arc::new(canvas),
+        ..f
+    }
+}
+
+#[test]
+fn the_first_frame_waits_for_a_source_still_opening() {
+    let f = display_fixture(LateDisplay {
+        delay: Some(Duration::from_millis(300)),
+        senders: Mutex::default(),
+    });
+    let mut opened = open(&f, FrameRate { num: 100, den: 1 }, 64);
+    let started = Instant::now();
+    opened.session.start().unwrap();
+    let first = opened
+        .frames
+        .recv_timeout(Duration::from_secs(3))
+        .expect("a first frame");
+    let waited = started.elapsed();
+    opened.session.stop().unwrap();
+    // The first frame composed is the first delivered, and it shows the
+    // display.
+    let composed = f.composed.lock().unwrap().clone();
+    assert_eq!(composed[0].0, 1, "{composed:?}");
+    assert_eq!(composed[0].2, first.capture_pts);
+    assert!(waited >= Duration::from_millis(250), "{waited:?}");
+    assert_eq!(f.canvas.shown().waiting, 0);
+}
+
+#[test]
+fn a_source_that_never_delivers_holds_the_first_frame_no_longer_than_the_bound() {
+    let f = display_fixture(LateDisplay {
+        delay: None,
+        senders: Mutex::default(),
+    });
+    let mut opened = open(&f, FrameRate { num: 100, den: 1 }, 64);
+    let started = Instant::now();
+    opened.session.start().unwrap();
+    opened
+        .frames
+        .recv_timeout(FIRST_FRAME_WAIT + Duration::from_secs(1))
+        .expect("a frame once the wait is over");
+    let waited = started.elapsed();
+    opened.session.stop().unwrap();
+    assert!(
+        (FIRST_FRAME_WAIT..FIRST_FRAME_WAIT + Duration::from_millis(500)).contains(&waited),
+        "{waited:?}"
+    );
+    let shown = f.canvas.shown();
+    assert_eq!((shown.layers, shown.waiting), (0, 1), "{shown:?}");
+    assert_eq!(shown.not_drawn, Vec::new());
 }
 
 /// Record over the canvas: the fake encoder and muxer of the program

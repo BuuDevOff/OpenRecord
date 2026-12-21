@@ -384,7 +384,7 @@ impl Inner {
                             });
                         scene = built;
                         frames = sources;
-                        not_drawn = reasons(inputs, skipped);
+                        not_drawn = reasons(inputs, &skipped);
                     }
                 }
             }

@@ -18,12 +18,12 @@ use crate::ports::program::NotDrawn;
 /// The sources that are not drawn: those whose input reports a problem,
 /// then the layers that could not be drawn for another reason than a
 /// missing first frame. One entry per source, in source order.
-pub(crate) fn reasons(inputs: &Inputs, skipped: Vec<(SourceId, layers::Skipped)>) -> Vec<NotDrawn> {
+pub(crate) fn reasons(inputs: &Inputs, skipped: &[(SourceId, layers::Skipped)]) -> Vec<NotDrawn> {
     let mut by_source: HashMap<SourceId, String> = inputs
         .problems()
         .map(|(source, reason)| (source, reason.to_owned()))
         .collect();
-    for (source, why) in skipped {
+    for &(source, why) in skipped {
         if why != layers::Skipped::NoFrame {
             by_source
                 .entry(source)

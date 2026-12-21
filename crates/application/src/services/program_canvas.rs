@@ -9,7 +9,10 @@
 //! render list, layers and inputs, from [`super::scene_sources`]),
 //! composes it with a [`SceneComposer`] and delivers the frame stamped
 //! with the media clock. A still scene therefore gives one frame per slot
-//! and the program needs no repeats. When the frame queue is full the
+//! and the program needs no repeats. The first frame waits, up to
+//! [`FIRST_FRAME_WAIT`], until every source of the scene has a frame or
+//! is known not to be drawn, so a recording does not open on a picture
+//! still missing its sources. When the frame queue is full the
 //! frame is dropped and counted, as a capture does. Stopping the session
 //! ends the thread and closes every input it opened.
 
@@ -21,7 +24,7 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
@@ -42,8 +45,12 @@ use crate::ports::compositor::{
 use crate::ports::program::{NotDrawn, StillImageLoader};
 use crate::services::scene::SceneService;
 use crate::services::scene_sources::inputs::{InputPorts, Inputs};
-use crate::services::scene_sources::layers::preview_scene;
+use crate::services::scene_sources::layers::{preview_scene, Skipped};
 use crate::services::scene_sources::{frame_interval, reasons};
+
+/// Longest the first frame waits for the sources of the scene to deliver
+/// theirs: a capture opens in well under a second.
+pub const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
 
 /// Identifier of the canvas, the one source of [`ProgramCanvas`].
 pub const CANVAS_SOURCE_ID: &str = "program-canvas";
@@ -89,6 +96,9 @@ pub struct CanvasShown {
     pub layers: usize,
     /// Sources of the active scene that were not drawn, and why.
     pub not_drawn: Vec<NotDrawn>,
+    /// Sources of the active scene still opening: no frame yet and no
+    /// problem either.
+    pub waiting: usize,
 }
 
 /// The active scene of a [`SceneService`] as a capture source. Clones
@@ -317,10 +327,26 @@ impl Runner {
         let mut dropped_since_last = 0_u32;
         let mut failed = false;
         let mut slot = Instant::now();
+        let mut holding = Some(slot + FIRST_FRAME_WAIT);
         info!("the program canvas started");
         loop {
             inputs.poll();
-            let (scene, sources) = self.lay_out(&mut inputs);
+            let (scene, sources, waiting) = self.lay_out(&mut inputs);
+            if let Some(until) = holding {
+                if waiting > 0 && Instant::now() < until {
+                    // The first frame waits for the sources still opening.
+                    crossbeam_channel::select! {
+                        recv(stop) -> _ => break,
+                        default(Duration::from_millis(5)) => {}
+                    }
+                    continue;
+                }
+                if waiting > 0 {
+                    warn!(waiting, "the program canvas starts without every source");
+                }
+                holding = None;
+                slot = Instant::now();
+            }
             let pts = self.clock.now();
             match self.composer.compose(&scene, &sources, pts) {
                 Ok(frame) => {
@@ -367,8 +393,9 @@ impl Runner {
         info!("the program canvas stopped");
     }
 
-    /// The active scene laid out on the canvas, and its sources' frames.
-    fn lay_out(&self, inputs: &mut Inputs) -> (Scene, Vec<VideoFrame>) {
+    /// The active scene laid out on the canvas, its sources' frames, and
+    /// how many of its sources are still opening.
+    fn lay_out(&self, inputs: &mut Inputs) -> (Scene, Vec<VideoFrame>, usize) {
         let background = Scene {
             background: self.config.background,
             layers: Vec::new(),
@@ -377,7 +404,7 @@ impl Runner {
         let Some(active) = self.scenes.active() else {
             inputs.reconcile(&collection, &HashSet::new());
             *lock(&self.shown) = CanvasShown::default();
-            return (background, Vec::new());
+            return (background, Vec::new(), 0);
         };
         let canvas = Size::new(self.config.canvas.width, self.config.canvas.height);
         let list = openrecord_domain::scene::render_list(&collection, active, canvas, &|source| {
@@ -388,7 +415,7 @@ impl Runner {
             Err(error) => {
                 warn!(%error, "the active scene could not be laid out");
                 *lock(&self.shown) = CanvasShown::default();
-                return (background, Vec::new());
+                return (background, Vec::new(), 0);
             }
         };
         let needed: HashSet<SourceId> = list
@@ -402,11 +429,23 @@ impl Runner {
         let (scene, skipped) = preview_scene(&list, 1.0, self.config.background, &|source| {
             infos.get(&source).copied()
         });
+        let not_drawn = reasons(inputs, &skipped);
+        let not_sized = list.unsized_sources.iter().copied();
+        let unframed = skipped
+            .iter()
+            .filter(|(_, why)| *why == Skipped::NoFrame)
+            .map(|(source, _)| *source);
+        let waiting = not_sized
+            .chain(unframed)
+            .filter(|source| !not_drawn.iter().any(|entry| entry.source == *source))
+            .collect::<HashSet<_>>()
+            .len();
         *lock(&self.shown) = CanvasShown {
             layers: scene.layers.len(),
-            not_drawn: reasons(inputs, skipped),
+            not_drawn,
+            waiting,
         };
-        (scene, sources)
+        (scene, sources, waiting)
     }
 }
 
