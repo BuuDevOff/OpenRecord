@@ -78,6 +78,8 @@ pub struct SpaceWatchedRecorder {
     monitor: Arc<Mutex<DiskSpaceMonitor>>,
     shared: Arc<Mutex<Shared>>,
     watch: Mutex<Option<Watch>>,
+    /// Held through a start or a stop, so they never interleave.
+    starting: Mutex<()>,
     interval: Duration,
 }
 
@@ -108,6 +110,7 @@ impl SpaceWatchedRecorder {
             monitor: Arc::new(Mutex::new(monitor)),
             shared: Arc::default(),
             watch: Mutex::new(None),
+            starting: Mutex::new(()),
             interval: POLL_INTERVAL,
         }
     }
@@ -207,6 +210,36 @@ impl SpaceWatchedRecorder {
 
     /// End the watch and wait for its thread, which may be stopping the
     /// recording itself.
+    /// Whether a watch runs, so a recording it watches may be running.
+    fn watching(&self) -> bool {
+        lock(&self.watch)
+            .as_ref()
+            .is_some_and(|watch| !watch.thread.is_finished())
+    }
+
+    /// Watch `path`, a recording that started without the check before
+    /// a start: check now, and stop it if the disk is already too full.
+    fn watch_started(&self, path: PathBuf) -> Result<PathBuf, RecorderError> {
+        self.end_watch();
+        *lock(&self.shared) = Shared::default();
+        let watched = match self.folder.directory() {
+            Ok(folder) => match self.before_start(&folder) {
+                Ok(watched) => watched,
+                Err(refused) => {
+                    if let Err(error) = self.inner.stop() {
+                        warn!(%error, "the recording did not stop on a full disk");
+                    }
+                    return Err(refused);
+                }
+            },
+            Err(_) => false,
+        };
+        if watched {
+            self.spawn_watch(path.clone());
+        }
+        Ok(path)
+    }
+
     fn end_watch(&self) {
         let watch = lock(&self.watch).take();
         if let Some(Watch { stop, thread }) = watch {
@@ -260,13 +293,15 @@ impl Recorder for SpaceWatchedRecorder {
     }
 
     fn start(&self) -> Result<PathBuf, RecorderError> {
-        // Nothing is touched unless the recorder is ready: a recording
-        // that runs keeps its watch and its reserve, and the recorder
-        // answers for itself (busy, unavailable).
-        if !matches!(self.inner.status(), RecorderStatus::Ready { .. }) {
-            return self.inner.start();
+        let _one = lock(&self.starting);
+        if self.watching() {
+            // A recording is watched: the recorder is most likely busy,
+            // and that recording keeps its watch and its reserve.
+            let path = self.inner.start()?;
+            // It had ended on its own meanwhile: watch the new one.
+            return self.watch_started(path);
         }
-        // A watch left by a recording that stopped on its own.
+        // A watch left by a recording the watch itself stopped.
         self.end_watch();
         *lock(&self.shared) = Shared::default();
         let watched = match self.folder.directory() {
@@ -292,6 +327,7 @@ impl Recorder for SpaceWatchedRecorder {
     }
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
+        let _one = lock(&self.starting);
         self.end_watch();
         let stopped = self.inner.stop();
         lock(&self.monitor).stop();
@@ -341,6 +377,8 @@ mod tests {
         running: Mutex<bool>,
         starts: AtomicUsize,
         stops: AtomicUsize,
+        /// A status said whatever the recorder does.
+        says: Mutex<Option<RecorderStatus>>,
     }
 
     fn file() -> RecordedFile {
@@ -356,6 +394,9 @@ mod tests {
 
     impl Recorder for FakeRecorder {
         fn status(&self) -> RecorderStatus {
+            if let Some(said) = lock(&self.says).clone() {
+                return said;
+            }
             if *lock(&self.running) {
                 RecorderStatus::Recording {
                     path: file().path,
@@ -537,6 +578,42 @@ mod tests {
         let asked = rig.probe.asked().len();
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(rig.probe.asked().len(), asked, "no watch runs");
+        assert_eq!(rig.recorder.stop(), Ok(file()));
+    }
+
+    #[test]
+    fn a_start_is_watched_whatever_the_recorder_said_before_it() {
+        for said in [
+            RecorderStatus::Starting,
+            RecorderStatus::Unavailable {
+                reason: "not yet".into(),
+            },
+        ] {
+            let rig = rig(100 * GIB);
+            *lock(&rig.inner.says) = Some(said);
+            rig.recorder.start().expect("it starts");
+            assert_eq!(rig.reserves.held(), 256 * MIB, "the reserve is held");
+            let asked = rig.probe.asked().len();
+            wait_until("the watch to read", || rig.probe.asked().len() > asked);
+            rig.recorder.stop().expect("it stops");
+            assert_eq!(rig.reserves.held(), 0);
+        }
+    }
+
+    #[test]
+    fn a_recording_that_ended_on_its_own_gets_a_new_watch() {
+        let rig = rig(100 * GIB);
+        rig.recorder.start().expect("it starts");
+        // The pipeline ends without a stop through the watch.
+        *lock(&rig.inner.running) = false;
+        rig.recorder.start().expect("a new recording starts");
+        assert_eq!(rig.inner.starts.load(Ordering::SeqCst), 2);
+        assert_eq!(rig.reserves.held(), 256 * MIB);
+        // The new one is watched: a critical read stops it.
+        rig.probe.set(Ok(free(500 * MIB)));
+        wait_until("the watch to stop it", || {
+            rig.inner.stops.load(Ordering::SeqCst) == 1
+        });
         assert_eq!(rig.recorder.stop(), Ok(file()));
     }
 
