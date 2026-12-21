@@ -33,6 +33,10 @@ use openrecord_domain::studio::{
 
 use crate::services::scene::SceneService;
 
+mod track;
+
+pub use self::track::{ProgramFrame, ProgramTrack};
+
 /// The studio state changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StudioEvent {
