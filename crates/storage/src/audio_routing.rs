@@ -5,6 +5,8 @@
 //! [`AUDIO_ROUTING_FILE`] in [`crate::paths::config_dir`]: the routing
 //! document and the user's presets. [`JsonAudioPresetCodec`] implements
 //! [`AudioPresetCodec`]: one preset per file, for export and import.
+//! [`JsonEffectPresetFiles`] implements [`EffectPresetFiles`]: one effect
+//! preset per file (`openrecord.effect-preset`), for export and import.
 //!
 //! The rules are those of the destination list (ADR-0014):
 //!
@@ -38,8 +40,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use openrecord_application::errors::ApplicationError;
-use openrecord_application::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
-use openrecord_domain::audio_routing::{AudioRoutingState, RoutingPreset};
+use openrecord_application::ports::audio_routing::{
+    AudioPresetCodec, AudioRoutingRepository, EffectPresetFiles,
+};
+use openrecord_domain::audio_routing::{AudioRoutingState, EffectPreset, RoutingPreset};
 use thiserror::Error;
 
 use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
@@ -225,6 +229,59 @@ impl AudioPresetCodec for JsonAudioPresetCodec {
                 ),
             })
         })
+    }
+}
+
+/// The largest effect preset file read: 16 effects take a few KiB.
+const MAX_EFFECT_PRESET_BYTES: u64 = 1024 * 1024;
+
+/// Effect preset files as JSON (`openrecord.effect-preset`, version 3).
+/// Every file read is untrusted: at most 1 MiB, the format and version
+/// checked, the chain checked as a stored preset's; the file is never
+/// changed. Writing replaces the target atomically.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JsonEffectPresetFiles;
+
+impl EffectPresetFiles for JsonEffectPresetFiles {
+    fn read(&self, path: &Path) -> Result<EffectPreset, ApplicationError> {
+        use std::io::Read as _;
+        let adapter = |what: String| ApplicationError::Adapter(what);
+        let mut bytes = Vec::new();
+        fs::File::open(path)
+            .and_then(|file| {
+                file.take(MAX_EFFECT_PRESET_BYTES + 1)
+                    .read_to_end(&mut bytes)
+            })
+            .map_err(|error| adapter(format!("the file could not be read ({})", error.kind())))?;
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_EFFECT_PRESET_BYTES {
+            return Err(adapter(
+                "the file is too large to be an effect preset".into(),
+            ));
+        }
+        schema::decode_effect_preset(&bytes).map_err(|error| {
+            adapter(match error {
+                DecodeError::Corrupt => "the file is not an Open Record effect preset".to_owned(),
+                DecodeError::Newer(found) => format!(
+                    "the preset was exported by a newer Open Record (format version {found}; \
+                     this build reads versions up to {})",
+                    schema::VERSION
+                ),
+            })
+        })
+    }
+
+    fn write(&self, path: &Path, preset: &EffectPreset) -> Result<(), ApplicationError> {
+        let bytes = schema::encode_effect_preset(preset)
+            .map_err(|error| ApplicationError::Adapter(format!("the preset {error}")))?;
+        write_atomic(path, &bytes).map_err(|error| {
+            ApplicationError::Adapter(format!("the file could not be written ({})", error.kind()))
+        })
+    }
+
+    /// The user's documents folder, or the home folder when the system
+    /// reports none.
+    fn suggested_directory(&self) -> Option<PathBuf> {
+        dirs::document_dir().or_else(dirs::home_dir)
     }
 }
 
@@ -457,5 +514,57 @@ mod tests {
         let codec = JsonAudioPresetCodec;
         let error = codec.decode(b"{}").unwrap_err();
         assert!(error.to_string().contains("not an Open Record"), "{error}");
+    }
+
+    #[test]
+    fn an_effect_preset_file_round_trips_and_bad_files_are_refused_untouched() {
+        use openrecord_domain::audio_routing::{factory_effect_presets, EffectPresetId};
+        let dir = TempDir::new("effect-preset-files");
+        let files = JsonEffectPresetFiles;
+        let preset = EffectPreset {
+            id: EffectPresetId::from_raw(4),
+            name: "Voice".into(),
+            chain: factory_effect_presets().remove(1).chain,
+        };
+        let path = dir.path().join("Voice.json");
+        files.write(&path, &preset).unwrap();
+        assert_eq!(files.read(&path).unwrap(), preset);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"openrecord.effect-preset\""), "{text}");
+        // Replacing an export leaves one file.
+        files.write(&path, &preset).unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+
+        let refused = |name: &str, bytes: &[u8], says: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, bytes).unwrap();
+            let error = files.read(&path).unwrap_err().to_string();
+            assert!(error.contains(says), "{name}: {error}");
+            assert_eq!(fs::read(&path).unwrap(), bytes, "{name} untouched");
+        };
+        refused(
+            "garbage.json",
+            b"\x00\xffnot json",
+            "not an Open Record effect preset",
+        );
+        let routing = JsonAudioPresetCodec
+            .encode(&RoutingPreset {
+                id: openrecord_domain::audio_routing::PresetId::from_raw(1),
+                name: "Show".into(),
+                document: default_document(),
+            })
+            .unwrap();
+        refused("routing.json", &routing, "not an Open Record effect preset");
+        let newer = text.replace("\"version\": 3", "\"version\": 99");
+        refused("newer.json", newer.as_bytes(), "newer Open Record");
+        let empty = text.replace(&text[text.find("\"chain\"").unwrap()..], "\"chain\": []}}");
+        refused(
+            "empty.json",
+            empty.as_bytes(),
+            "not an Open Record effect preset",
+        );
+        let mut large = text.clone().into_bytes();
+        large.resize(usize::try_from(MAX_EFFECT_PRESET_BYTES).unwrap() + 1, b' ');
+        refused("large.json", &large, "too large");
     }
 }

@@ -284,6 +284,38 @@ impl AudioRoutingRepository for InMemoryAudioRoutingRepository {
     }
 }
 
+/// Effect preset files with no file format: export and import say they
+/// are unavailable. For tests and builds without storage.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct UnavailableEffectPresetFiles;
+
+const NO_PRESET_FILES: &str = "Effect presets cannot be exported or imported in this build.";
+
+impl crate::ports::audio_routing::EffectPresetFiles for UnavailableEffectPresetFiles {
+    fn read(
+        &self,
+        _path: &std::path::Path,
+    ) -> Result<openrecord_domain::audio_routing::EffectPreset, ApplicationError> {
+        Err(ApplicationError::Adapter(NO_PRESET_FILES.into()))
+    }
+
+    fn write(
+        &self,
+        _path: &std::path::Path,
+        _preset: &openrecord_domain::audio_routing::EffectPreset,
+    ) -> Result<(), ApplicationError> {
+        Err(ApplicationError::Adapter(NO_PRESET_FILES.into()))
+    }
+
+    fn suggested_directory(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+
+    fn unavailable_reason(&self) -> Option<String> {
+        Some(NO_PRESET_FILES.into())
+    }
+}
+
 /// A preset codec with no file format: exporting and importing presets
 /// fail, saying so. For tests and builds without storage.
 #[derive(Debug, Default, Clone, Copy)]

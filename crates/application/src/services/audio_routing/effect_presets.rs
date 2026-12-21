@@ -123,6 +123,34 @@ impl AudioRoutingService {
         })
     }
 
+    /// Add `preset`, read from a file the user picked, to the effect
+    /// presets, under its name. It gets a new identifier when its own is
+    /// taken or zero. Refused when it is not well formed or the list is
+    /// full. Not undoable, like saving.
+    pub fn import_effect_preset(
+        &self,
+        mut preset: EffectPreset,
+    ) -> Result<EffectPresetId, AudioRoutingError> {
+        if !is_valid_name(&preset.name) {
+            return Err(AudioRoutingError::InvalidName);
+        }
+        if preset.chain.is_empty() || preset.chain.check().is_err() {
+            return Err(AudioRoutingError::InvalidEffectPreset);
+        }
+        let mut inner = self.lock();
+        let mut presets = inner.applied.effect_presets.clone();
+        if presets.len() >= MAX_EFFECT_PRESETS {
+            return Err(AudioRoutingError::TooManyEffectPresets(MAX_EFFECT_PRESETS));
+        }
+        if preset.id.get() == 0 || presets.iter().any(|p| p.id == preset.id) {
+            preset.id = next_effect_preset_id(&presets);
+        }
+        let id = preset.id;
+        presets.push(preset);
+        self.store_effect_presets(&mut inner, presets)?;
+        Ok(id)
+    }
+
     /// Replace the chain of `node` in the draft with a copy of the
     /// factory preset `index` of [`factory_effect_presets`], as one
     /// undoable edit.
@@ -347,5 +375,55 @@ mod tests {
         ));
         service.undo().unwrap();
         assert_eq!(service.document().effect_chain(mic), None);
+    }
+
+    #[test]
+    fn an_imported_preset_is_kept_under_a_free_id_and_a_bad_one_refused() {
+        let rig = rig();
+        let service = &rig.service;
+        let master = NodeRef::Bus(service.document().master().unwrap().id);
+        for slot in voice().slots {
+            service.add_effect(master, None, slot).unwrap();
+        }
+        let own = service.save_effect_preset(master, "Voice").unwrap();
+        // A file of this machine's own preset 1: a new identifier.
+        let imported = service
+            .import_effect_preset(EffectPreset {
+                id: own,
+                name: "Voice from a friend".into(),
+                chain: voice(),
+            })
+            .unwrap();
+        assert_eq!(imported, EffectPresetId::from_raw(2));
+        let presets = service.effect_presets();
+        assert_eq!(presets.len(), 2);
+        assert_eq!(presets[1].name, "Voice from a friend");
+        assert_eq!(presets[1].chain, voice());
+        assert_eq!(rig.repository.stored().unwrap().effect_presets, presets);
+
+        let saves = rig.repository.saves();
+        let bad = |name: &str, chain: EffectChain| EffectPreset {
+            id: EffectPresetId::from_raw(9),
+            name: name.into(),
+            chain,
+        };
+        assert!(matches!(
+            service.import_effect_preset(bad("", voice())),
+            Err(AudioRoutingError::InvalidName)
+        ));
+        assert!(matches!(
+            service.import_effect_preset(bad("Empty", EffectChain::default())),
+            Err(AudioRoutingError::InvalidEffectPreset)
+        ));
+        let loud = EffectChain::of(&[Effect::Compressor(CompressorSettings {
+            ratio: 1_000.0,
+            ..CompressorSettings::default()
+        })]);
+        assert!(matches!(
+            service.import_effect_preset(bad("Loud", loud)),
+            Err(AudioRoutingError::InvalidEffectPreset)
+        ));
+        assert_eq!(rig.repository.saves(), saves, "nothing stored");
+        assert_eq!(service.effect_presets().len(), 2);
     }
 }

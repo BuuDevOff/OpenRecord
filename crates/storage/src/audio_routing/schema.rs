@@ -79,9 +79,9 @@ use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_PRESETS};
 use openrecord_domain::audio_routing::{
     validate, AudioCodecChoice, AudioRoutingState, Bus, BusId, BusKind, ChannelLayout, ChannelMap,
     ChannelRoute, Connection, ConnectionId, CustomMixEntry, DestinationMix, DeviceRef,
-    EditorLayout, GroupId, Input, InputId, InputKind, Language, MixRef, Monitoring, NodeGroup,
-    NodeRef, Point, PresetId, Processor, ProcessorId, ProcessorKind, RecordingTrack, Rgb, Routes,
-    RoutingDocument, RoutingPreset, Strip, TapPoint, Track, TrackEncoding, Viewport,
+    EditorLayout, EffectPreset, GroupId, Input, InputId, InputKind, Language, MixRef, Monitoring,
+    NodeGroup, NodeRef, Point, PresetId, Processor, ProcessorId, ProcessorKind, RecordingTrack,
+    Rgb, Routes, RoutingDocument, RoutingPreset, Strip, TapPoint, Track, TrackEncoding, Viewport,
 };
 use openrecord_domain::ids::{AudioTrackId, DestinationId, SourceId};
 use serde::{Deserialize, Serialize};
@@ -94,7 +94,10 @@ pub(super) const FORMAT: &str = "openrecord.audio-routing";
 /// Value of the `format` field of an exported preset.
 pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 
-/// The version this build writes, for both formats.
+/// Value of the `format` field of an exported effect preset.
+pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
+
+/// The version this build writes, for every format.
 pub(super) const VERSION: u64 = 3;
 
 /// The oldest version this build reads.
@@ -158,6 +161,13 @@ struct PresetFileV1 {
     format: String,
     version: u64,
     preset: PresetV1,
+}
+
+#[derive(Serialize, Deserialize)]
+struct EffectPresetFileV3 {
+    format: String,
+    version: u64,
+    preset: effects::EffectPresetV3,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -519,6 +529,41 @@ pub(super) fn encode_preset(preset: &RoutingPreset) -> Result<Vec<u8>, EncodeErr
         Ok(back) if back == *preset => Ok(bytes),
         _ => Err(EncodeError::Unrepresentable(
             "the preset would not read back the same (a number that is not finite)".into(),
+        )),
+    }
+}
+
+/// Parse an exported effect preset, checked as a stored one is: a
+/// well-formed chain under a valid name. The format starts at version 3,
+/// the first with effect presets.
+pub(super) fn decode_effect_preset(bytes: &[u8]) -> Result<EffectPreset, DecodeError> {
+    let version = check_envelope(bytes, EFFECT_PRESET_FORMAT)?;
+    if version < EFFECT_PRESETS_VERSION {
+        return Err(DecodeError::Corrupt);
+    }
+    let file: EffectPresetFileV3 =
+        serde_json::from_slice(bytes).map_err(|_| DecodeError::Corrupt)?;
+    effects::effect_presets_from(vec![file.preset])
+        .and_then(|mut presets| presets.pop())
+        .ok_or(DecodeError::Corrupt)
+}
+
+/// Serialise one effect preset for export.
+pub(super) fn encode_effect_preset(preset: &EffectPreset) -> Result<Vec<u8>, EncodeError> {
+    let file = EffectPresetFileV3 {
+        format: EFFECT_PRESET_FORMAT.to_owned(),
+        version: VERSION,
+        preset: effects::effect_presets_to(std::slice::from_ref(preset))
+            .pop()
+            .ok_or_else(|| EncodeError::Unrepresentable("no preset".into()))?,
+    };
+    let mut bytes = serde_json::to_vec_pretty(&file)
+        .map_err(|error| EncodeError::Unrepresentable(error.to_string()))?;
+    bytes.push(b'\n');
+    match decode_effect_preset(&bytes) {
+        Ok(back) if back == *preset => Ok(bytes),
+        _ => Err(EncodeError::Unrepresentable(
+            "the effect preset would not read back the same".into(),
         )),
     }
 }

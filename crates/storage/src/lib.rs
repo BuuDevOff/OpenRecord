@@ -38,8 +38,8 @@ pub mod scenes;
 pub mod workspace;
 
 pub use audio_routing::{
-    AudioRoutingFileError, JsonAudioPresetCodec, JsonAudioRoutingRepository, OpenedAudioRouting,
-    AUDIO_ROUTING_FILE,
+    AudioRoutingFileError, JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonEffectPresetFiles,
+    OpenedAudioRouting, AUDIO_ROUTING_FILE,
 };
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};

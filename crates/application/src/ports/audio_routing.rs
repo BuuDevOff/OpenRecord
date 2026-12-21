@@ -7,7 +7,9 @@
 //! [`openrecord_domain::audio_routing::validate`]; a stored state that
 //! does not is treated as corrupt by the adapter.
 
-use openrecord_domain::audio_routing::{AudioRoutingState, RoutingPreset};
+use std::path::{Path, PathBuf};
+
+use openrecord_domain::audio_routing::{AudioRoutingState, EffectPreset, RoutingPreset};
 
 use crate::errors::ApplicationError;
 
@@ -31,4 +33,28 @@ pub trait AudioPresetCodec: Send + Sync {
     /// The preset in `bytes`. Its document may still fail validation;
     /// the caller checks it.
     fn decode(&self, bytes: &[u8]) -> Result<RoutingPreset, ApplicationError>;
+}
+
+/// Effect preset files the user picks, for export and import (TASK.md
+/// 6.7g, ADR-0071).
+///
+/// `read` treats every file as untrusted: it checks the size, the format,
+/// the version and that the preset is well formed
+/// ([`EffectPreset::is_well_formed`]), and never changes the file. Calls
+/// may block on the disk.
+pub trait EffectPresetFiles: Send + Sync {
+    /// Read the effect preset file at `path`.
+    fn read(&self, path: &Path) -> Result<EffectPreset, ApplicationError>;
+
+    /// Write `preset` to `path`, replacing it atomically.
+    fn write(&self, path: &Path, preset: &EffectPreset) -> Result<(), ApplicationError>;
+
+    /// The directory a file dialog should open in, if any.
+    fn suggested_directory(&self) -> Option<PathBuf>;
+
+    /// Why export and import are unavailable in this build, or `None`
+    /// when they work.
+    fn unavailable_reason(&self) -> Option<String> {
+        None
+    }
 }
