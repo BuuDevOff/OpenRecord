@@ -967,6 +967,15 @@ fn a_pause_cuts_the_same_span_out_of_the_video_and_every_track() {
     wait_for_streams(&backend, 6);
     std::thread::sleep(Duration::from_millis(200));
 
+    // The media times around each press, read by the test.
+    let presses: Arc<Mutex<Vec<i64>>> = Arc::default();
+    let at = {
+        let (clock, presses) = (Arc::clone(&clock), Arc::clone(&presses));
+        move || {
+            let now = clock.now().rescale(RATE).unwrap().ticks;
+            presses.lock().unwrap().push(now);
+        }
+    };
     let recorded = record(
         "av_multitrack_paused.mp4",
         video_plan(pattern_descriptor(), SIZE),
@@ -982,11 +991,17 @@ fn a_pause_cuts_the_same_span_out_of_the_video_and_every_track() {
         },
         |recording| {
             std::thread::sleep(Duration::from_millis(500));
+            at();
             recording.pause().expect("the recording pauses");
+            at();
             assert_eq!(recording.state(), RecordingState::Paused);
             assert!(recording.pause().is_err(), "paused already");
-            std::thread::sleep(Duration::from_millis(400));
+            // 13 frames or so: most tones do not fit it in whole periods,
+            // so the splice shows if the cut were off.
+            std::thread::sleep(Duration::from_millis(430));
+            at();
             recording.resume().expect("the recording resumes");
+            at();
             assert_eq!(recording.state(), RecordingState::Recording);
             std::thread::sleep(Duration::from_millis(800));
         },
@@ -1004,9 +1019,22 @@ fn a_pause_cuts_the_same_span_out_of_the_video_and_every_track() {
     let (cut_start, cut_end) = (to_samples(span.start), to_samples(span.end.unwrap()));
     let cut_frames = (cut_end - cut_start) / FRAME_SAMPLES;
     assert_eq!((cut_end - cut_start) % FRAME_SAMPLES, 0, "whole frames");
-    // About 400 ms: 12 frames at 30 fps, give or take the slots the two
-    // presses fall between.
-    assert!((10..=14).contains(&cut_frames), "{cut_frames} frames cut");
+    // The span runs from the first slot after Pause to the first after
+    // Resume: within one frame of the presses (a busy runner sleeps
+    // longer than asked, so the presses are read, not assumed).
+    let presses = presses.lock().unwrap().clone();
+    let [pause_from, pause_to, resume_from, resume_to] = presses[..] else {
+        panic!("four readings: {presses:?}");
+    };
+    assert!(
+        cut_start >= pause_from && cut_start <= pause_to + FRAME_SAMPLES,
+        "the cut starts at {cut_start}, Pause pressed in {pause_from}..{pause_to}"
+    );
+    assert!(
+        cut_end >= resume_from && cut_end <= resume_to + FRAME_SAMPLES,
+        "the cut ends at {cut_end}, Resume pressed in {resume_from}..{resume_to}"
+    );
+    println!("{cut_frames} frames cut");
     let frames = check_recording(&recorded);
     assert_eq!(
         u64::try_from(frames).unwrap() + report.encode.frames_paused,
@@ -1018,6 +1046,17 @@ fn a_pause_cuts_the_same_span_out_of_the_video_and_every_track() {
         u64::try_from(cut_frames).unwrap()
     );
 
+    check_paused_tracks(&recorded, &starts, clean, (cut_start, cut_end));
+}
+
+/// The tones and the clicks of a recording paused once over `cut`.
+fn check_paused_tracks(
+    recorded: &Recorded,
+    starts: &HashMap<String, i64>,
+    clean: bool,
+    (cut_start, cut_end): (i64, i64),
+) {
+    let report = &recorded.report;
     let audio = report.audio.as_ref().unwrap();
     let origin = audio.gate.origin.unwrap();
     let len = usize::try_from(audio.gate.end.unwrap() - origin).unwrap();
@@ -1026,7 +1065,19 @@ fn a_pause_cuts_the_same_span_out_of_the_video_and_every_track() {
         .audio()
         .map(|track| pcm_track(track, len))
         .collect();
-    check_tones(&tracks, false);
+    // Each side of the splice holds its tone. Read across it, a tone
+    // whose period does not divide the pause cancels itself in part.
+    let splice = usize::try_from(cut_start - origin).unwrap();
+    let before: Vec<Vec<f32>> = tracks
+        .iter()
+        .map(|track| track[..splice].to_vec())
+        .collect();
+    let after: Vec<Vec<f32>> = tracks
+        .iter()
+        .map(|track| track[splice..].to_vec())
+        .collect();
+    check_tones(&before, false);
+    check_tones(&after, false);
     if !clean {
         println!(
             "SKIPPED click positions: the synthetic devices were not served on time \
@@ -1034,7 +1085,7 @@ fn a_pause_cuts_the_same_span_out_of_the_video_and_every_track() {
         );
         return;
     }
-    check_clicks(&tracks, &starts, origin, len, Some((cut_start, cut_end)));
+    check_clicks(&tracks, starts, origin, len, Some((cut_start, cut_end)));
 }
 
 /// A recording stopped while paused ends at the pause: every track
