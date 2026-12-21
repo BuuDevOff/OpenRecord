@@ -1,4 +1,4 @@
-# ADR-XXXX: Studio mode on both canvases
+# ADR-0078: Studio mode on both canvases
 
 - **Status:** proposed
 - **Date:** 2026-12-21

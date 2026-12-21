@@ -1,4 +1,4 @@
-# ADR-XXXX: DXGI Desktop Duplication as the display capture fallback
+# ADR-0077: DXGI Desktop Duplication as the display capture fallback
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

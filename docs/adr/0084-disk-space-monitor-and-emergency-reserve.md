@@ -1,4 +1,4 @@
-# ADR-XXXX: Disk space monitor and the emergency reserve file
+# ADR-0084: Disk space monitor and the emergency reserve file
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

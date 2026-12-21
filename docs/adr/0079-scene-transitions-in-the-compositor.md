@@ -1,4 +1,4 @@
-# ADR-XXXX: Scene transitions in the compositor
+# ADR-0079: Scene transitions in the compositor
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

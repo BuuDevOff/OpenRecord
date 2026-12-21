@@ -1,4 +1,4 @@
-# ADR-XXXX: Splitting a recording into consecutive files
+# ADR-0083: Splitting a recording into consecutive files
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

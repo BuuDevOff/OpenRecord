@@ -1,4 +1,4 @@
-# ADR-XXXX: Reading the plugin manifest file and the capability gate
+# ADR-0086: Reading the plugin manifest file and the capability gate
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

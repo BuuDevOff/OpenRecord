@@ -1,4 +1,4 @@
-# ADR-XXXX: SRT passphrase credential kind
+# ADR-0085: SRT passphrase credential kind
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

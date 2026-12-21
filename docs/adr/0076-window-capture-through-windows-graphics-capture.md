@@ -1,4 +1,4 @@
-# ADR-XXXX: Window capture through Windows.Graphics.Capture
+# ADR-0076: Window capture through Windows.Graphics.Capture
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

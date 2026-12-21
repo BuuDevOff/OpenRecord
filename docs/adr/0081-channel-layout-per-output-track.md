@@ -1,4 +1,4 @@
-# ADR-XXXX: Channel layout per output track
+# ADR-0081: Channel layout per output track
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

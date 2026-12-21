@@ -1,4 +1,4 @@
-# ADR-XXXX: FLAC and PCM encoders in Rust
+# ADR-0080: FLAC and PCM encoders in Rust
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

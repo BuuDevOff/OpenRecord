@@ -1,4 +1,4 @@
-# ADR-XXXX: Recording file names from a pattern
+# ADR-0082: Recording file names from a pattern
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

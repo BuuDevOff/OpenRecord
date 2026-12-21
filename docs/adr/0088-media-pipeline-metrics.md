@@ -1,4 +1,4 @@
-# ADR-XXXX: Media pipeline metrics in the telemetry adapter
+# ADR-0088: Media pipeline metrics in the telemetry adapter
 
 - **Status:** Proposed
 - **Date:** 2026-12-21

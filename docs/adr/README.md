@@ -62,6 +62,19 @@ supersede an earlier one; we never edit history.
 | [0073](0073-salvage-progress-and-fragment-checksums.md) | Salvage past damage, recovery progress and fragment checksums | proposed |
 | [0074](0074-audio-in-the-app.md) | Audio in the app | proposed |
 | [0075](0075-sound-on-the-program-pipeline.md) | Sound on the program pipeline | proposed |
+| [0076](0076-window-capture-through-windows-graphics-capture.md) | Window capture through Windows.Graphics.Capture | proposed |
+| [0077](0077-dxgi-desktop-duplication-display-fallback.md) | DXGI Desktop Duplication as the display capture fallback | proposed |
+| [0078](0078-studio-mode-on-both-canvases.md) | Studio mode on both canvases | proposed |
+| [0079](0079-scene-transitions-in-the-compositor.md) | Scene transitions in the compositor | proposed |
+| [0080](0080-flac-and-pcm-encoders.md) | FLAC and PCM encoders in Rust | proposed |
+| [0081](0081-channel-layout-per-output-track.md) | Channel layout per output track | proposed |
+| [0082](0082-recording-file-names-from-a-pattern.md) | Recording file names from a pattern | proposed |
+| [0083](0083-splitting-a-recording-into-consecutive-files.md) | Splitting a recording into consecutive files | proposed |
+| [0084](0084-disk-space-monitor-and-emergency-reserve.md) | Disk space monitor and the emergency reserve file | proposed |
+| [0085](0085-srt-passphrase-credential-kind.md) | SRT passphrase credential kind | proposed |
+| [0086](0086-plugin-manifest-file-and-capability-gate.md) | Reading the plugin manifest file and the capability gate | proposed |
+| [0087](0087-chat-global-core-model.md) | Chat Global core model | proposed |
+| [0088](0088-media-pipeline-metrics.md) | Media pipeline metrics in the telemetry adapter | proposed |
 
 ## Writing a new ADR
 

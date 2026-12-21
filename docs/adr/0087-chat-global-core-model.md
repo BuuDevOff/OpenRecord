@@ -1,4 +1,4 @@
-# ADR-XXXX: Chat Global core model
+# ADR-0087: Chat Global core model
 
 - **Status:** Proposed
 - **Date:** 2026-12-21
