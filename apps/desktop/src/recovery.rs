@@ -176,6 +176,22 @@ impl LaunchedRecording for TrackedRun {
         self.run.note()
     }
 
+    fn is_paused(&self) -> bool {
+        self.run.is_paused()
+    }
+
+    fn pause(&mut self) -> Result<(), String> {
+        self.run.pause()
+    }
+
+    fn resume(&mut self) -> Result<(), String> {
+        self.run.resume()
+    }
+
+    fn ended(&self) -> Option<String> {
+        self.run.ended()
+    }
+
     fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
         let Self { run, in_use } = *self;
         // Closed (or given up) once `stop` returns.
@@ -454,5 +470,58 @@ mod tests {
             }
         );
         assert_eq!(port.scans(), Vec::new());
+    }
+
+    /// A run that pauses and ended on its own.
+    struct Ending {
+        paused: bool,
+    }
+
+    /// Why an [`Ending`] ended.
+    const ENDED: &str = "The recording stopped because its file could not be written.";
+
+    impl LaunchedRecording for Ending {
+        fn recorded(&self) -> Duration {
+            Duration::from_secs(1)
+        }
+
+        fn is_paused(&self) -> bool {
+            self.paused
+        }
+
+        fn pause(&mut self) -> Result<(), String> {
+            self.paused = true;
+            Ok(())
+        }
+
+        fn resume(&mut self) -> Result<(), String> {
+            self.paused = false;
+            Ok(())
+        }
+
+        fn ended(&self) -> Option<String> {
+            Some(ENDED.into())
+        }
+
+        fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+            Box::new(Run).stop()
+        }
+    }
+
+    #[test]
+    fn a_tracked_run_passes_its_pause_and_its_end_through() {
+        let outputs = Arc::new(OutputsInUse::default());
+        let mut run: Box<dyn LaunchedRecording> = Box::new(TrackedRun {
+            run: Box::new(Ending { paused: false }),
+            in_use: outputs.begin(Path::new("clip.mp4")),
+        });
+        assert!(!run.is_paused());
+        run.pause().unwrap();
+        assert!(run.is_paused());
+        run.resume().unwrap();
+        assert!(!run.is_paused());
+        assert_eq!(run.ended().as_deref(), Some(ENDED));
+        run.stop().unwrap();
+        assert_eq!(outputs.in_progress().files, Vec::<PathBuf>::new());
     }
 }
