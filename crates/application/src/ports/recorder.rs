@@ -178,6 +178,16 @@ pub trait LaunchedRecording: Send {
         Err(CANNOT_PAUSE.to_owned())
     }
 
+    /// Why it ended on its own, in one sentence for the user, once it
+    /// has: its file could not be written, or its capture or encoder
+    /// failed (TASK.md 7.7). The recorder then stops it at once, keeps
+    /// the file and shows the sentence. Read with the status, so quick,
+    /// and never waiting on a lock held while a pipeline opens. `None`
+    /// while it runs, and by default.
+    fn ended(&self) -> Option<String> {
+        None
+    }
+
     /// Stop it, drain the pipeline and close the file.
     ///
     /// # Errors

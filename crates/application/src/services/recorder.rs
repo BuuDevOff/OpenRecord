@@ -9,11 +9,18 @@
 //! the launcher opens or drains a pipeline, so the status stays readable
 //! during both.
 //!
+//! A recording that ends on its own, on a full disk or a failed encoder
+//! ([`LaunchedRecording::ended`]), is stopped as soon as the status sees
+//! it, on a thread of its own, so that the status reads `Stopping` and
+//! then `Ready` with the kept file and why it stopped, without the user
+//! pressing Stop (TASK.md 7.7).
+//!
 //! Logs carry counts and outcomes, never a file name or a folder: both
 //! hold user content (the folder holds the account name).
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::thread;
 
 use openrecord_domain::naming::{FileNameTemplate, NameFields};
 use tracing::{info, warn};
@@ -33,6 +40,9 @@ const EXTENSION: &str = "mp4";
 
 /// What the status says after a recording that did not finish cleanly.
 pub const INCOMPLETE: &str = "The recording ended with an error; the file was kept.";
+
+/// Name of the thread that stops a recording that ended on its own.
+pub const END_THREAD: &str = "openrecord-recording-end";
 
 /// Why nothing started when every name of this second is taken. Shown
 /// after "Could not start recording: ", so kept short.
@@ -84,7 +94,9 @@ pub struct RecorderService {
     launcher: Arc<dyn RecordingLauncher>,
     folder: Arc<dyn RecordingFolder>,
     setup: OnceLock<Result<String, String>>,
-    state: Mutex<State>,
+    /// Shared with the thread that stops a recording that ended on its
+    /// own.
+    state: Arc<Mutex<State>>,
 }
 
 impl std::fmt::Debug for RecorderService {
@@ -104,10 +116,10 @@ impl RecorderService {
             launcher,
             folder,
             setup: OnceLock::new(),
-            state: Mutex::new(State::Idle {
+            state: Arc::new(Mutex::new(State::Idle {
                 last: None,
                 problem: None,
-            }),
+            })),
         }
     }
 
@@ -117,9 +129,42 @@ impl RecorderService {
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
-        // Every transition below leaves a valid state before anything that
-        // can panic, so a poisoned lock still holds one.
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
+    }
+
+    /// Stop the running recording in `state`, which ended on its own for
+    /// `reason`, on a thread of its own: `state` reads `Stopping` until
+    /// it is done. When no thread can start, it stays `Recording`, and
+    /// the next status or Stop tries again.
+    fn end_on_its_own(&self, state: &mut State, reason: String) {
+        let placeholder = State::Stopping {
+            path: PathBuf::new(),
+        };
+        let State::Recording { path, run } = std::mem::replace(state, placeholder) else {
+            unreachable!("only a running recording ends on its own");
+        };
+        warn!(%reason, "the recording ended on its own; stopping it");
+        let ending = Arc::new(Mutex::new(Some((run, reason))));
+        let theirs = Arc::clone(&ending);
+        let shared = Arc::clone(&self.state);
+        let spawned = thread::Builder::new()
+            .name(END_THREAD.to_owned())
+            .spawn(move || {
+                let taken = theirs.lock().unwrap_or_else(PoisonError::into_inner).take();
+                if let Some((run, reason)) = taken {
+                    let _ = settle(&shared, run.stop(), Some(reason));
+                }
+            });
+        match spawned {
+            Ok(_) => *state = State::Stopping { path },
+            Err(error) => {
+                warn!(%error, "no thread to stop the recording that ended");
+                let taken = ending.lock().unwrap_or_else(PoisonError::into_inner).take();
+                if let Some((run, _)) = taken {
+                    *state = State::Recording { path, run };
+                }
+            }
+        }
     }
 
     /// Pause or resume the running recording. Quick, so done under the
@@ -168,7 +213,12 @@ impl Recorder for RecorderService {
     fn status(&self) -> RecorderStatus {
         // Probed before the lock, so a first, slow probe never holds it.
         let setup = self.setup();
-        let state = self.lock();
+        let mut state = self.lock();
+        if let State::Recording { run, .. } = &*state {
+            if let Some(reason) = run.ended() {
+                self.end_on_its_own(&mut state, reason);
+            }
+        }
         match &*state {
             State::Idle { last, problem } => match setup {
                 Ok(setup) => RecorderStatus::Ready {
@@ -254,32 +304,51 @@ impl Recorder for RecorderService {
             *state = State::Stopping { path };
             run
         };
-        let stopped = run.stop();
-        let mut state = self.lock();
-        match stopped {
-            Ok(file) => {
-                info!(
-                    recorded_ms = file.recorded.as_millis(),
-                    bytes = file.bytes,
-                    frames = file.frames,
-                    dropped = file.dropped,
-                    complete = file.complete,
-                    "recording stopped"
-                );
-                *state = State::Idle {
-                    problem: (!file.complete).then(|| INCOMPLETE.to_owned()),
-                    last: Some(file.clone()),
-                };
-                Ok(file)
-            }
-            Err(reason) => {
-                warn!(%reason, "the recording did not stop cleanly");
-                *state = State::Idle {
-                    last: None,
-                    problem: Some(format!("Could not stop recording: {reason}")),
-                };
-                Err(RecorderError::Failed(reason))
-            }
+        // A recording that ended before the Stop says why.
+        let ended = run.ended();
+        settle(&self.state, run.stop(), ended)
+    }
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    // Every transition leaves a valid state before anything that can
+    // panic, so a poisoned lock still holds one.
+    state.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Move `state` from `Stopping` to `Ready` after `stopped`: the file is
+/// the last one, and the problem is why it ended on its own (`ended`),
+/// or that it is incomplete, or why it did not stop.
+fn settle(
+    state: &Mutex<State>,
+    stopped: Result<RecordedFile, String>,
+    ended: Option<String>,
+) -> Result<RecordedFile, RecorderError> {
+    let mut state = lock(state);
+    match stopped {
+        Ok(file) => {
+            info!(
+                recorded_ms = file.recorded.as_millis(),
+                bytes = file.bytes,
+                frames = file.frames,
+                dropped = file.dropped,
+                complete = file.complete,
+                ended_on_its_own = ended.is_some(),
+                "recording stopped"
+            );
+            *state = State::Idle {
+                problem: ended.or_else(|| (!file.complete).then(|| INCOMPLETE.to_owned())),
+                last: Some(file.clone()),
+            };
+            Ok(file)
+        }
+        Err(reason) => {
+            warn!(%reason, "the recording did not stop cleanly");
+            *state = State::Idle {
+                last: None,
+                problem: Some(format!("Could not stop recording: {reason}")),
+            };
+            Err(RecorderError::Failed(reason))
         }
     }
 }
@@ -326,7 +395,17 @@ mod tests {
         note: Option<String>,
         /// Whether it is paused; `None` for one that cannot pause.
         paused: Option<bool>,
+        /// Why it ended on its own, once the test says so.
+        ended: Ended,
+        /// When set, `stop` waits for a message before returning.
+        stop_gate: Option<Gate>,
     }
+
+    /// Why the recordings of a launcher ended on their own.
+    type Ended = Arc<Mutex<Option<String>>>;
+
+    /// A gate a fake waits at until the test sends a message.
+    type Gate = Arc<Mutex<mpsc::Receiver<()>>>;
 
     impl LaunchedRecording for Run {
         fn recorded(&self) -> Duration {
@@ -353,7 +432,14 @@ mod tests {
             Ok(())
         }
 
+        fn ended(&self) -> Option<String> {
+            self.ended.lock().unwrap().clone()
+        }
+
         fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
+            if let Some(gate) = &self.stop_gate {
+                gate.lock().unwrap().recv().unwrap();
+            }
             let complete = self.stop?;
             Ok(RecordedFile {
                 path: self.path,
@@ -380,6 +466,10 @@ mod tests {
         pausable: bool,
         /// When set, `launch` waits for a message before returning.
         gate: Option<Mutex<mpsc::Receiver<()>>>,
+        /// Why its recordings ended on their own, once the test says so.
+        ended: Ended,
+        /// When set, the `stop` of its recordings waits for a message.
+        stop_gate: Option<Gate>,
     }
 
     impl Launcher {
@@ -394,6 +484,8 @@ mod tests {
                 note: None,
                 pausable: true,
                 gate: None,
+                ended: Ended::default(),
+                stop_gate: None,
             }
         }
     }
@@ -420,6 +512,8 @@ mod tests {
                 stop: self.stop.clone(),
                 note: self.note.clone(),
                 paused: self.pausable.then_some(false),
+                ended: Arc::clone(&self.ended),
+                stop_gate: self.stop_gate.clone(),
             }))
         }
     }
@@ -778,5 +872,129 @@ mod tests {
             recorder.status(),
             RecorderStatus::Recording { .. }
         ));
+    }
+
+    /// Why the fake recordings end: as a program recording's full disk.
+    const WRITE_FAILED: &str =
+        "The recording stopped because its file could not be written; what was recorded was kept.";
+
+    /// Poll the status, as the UI does, until it is ready again.
+    fn wait_ready(recorder: &RecorderService) -> RecorderStatus {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let status = recorder.status();
+            if matches!(status, RecorderStatus::Ready { .. }) {
+                return status;
+            }
+            assert!(std::time::Instant::now() < deadline, "still {status:?}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_recording_that_ends_on_its_own_stops_and_keeps_its_file() {
+        let launcher = Arc::new(Launcher {
+            stop: Ok(false),
+            ..Launcher::ready()
+        });
+        let recorder = RecorderService::new(launcher.clone(), folder());
+        let path = recorder.start().unwrap();
+        assert!(matches!(
+            recorder.status(),
+            RecorderStatus::Recording { .. }
+        ));
+
+        // The disk fills up: the next status stops the recording without
+        // a Stop, and shows the kept file and why it stopped.
+        *launcher.ended.lock().unwrap() = Some(WRITE_FAILED.into());
+        let RecorderStatus::Ready { last, problem, .. } = wait_ready(&recorder) else {
+            unreachable!("waited for ready");
+        };
+        let last = last.expect("the kept file");
+        assert_eq!(last.path, path);
+        assert!(!last.complete);
+        assert_eq!(problem.as_deref(), Some(WRITE_FAILED));
+        assert_eq!(recorder.stop(), Err(RecorderError::NotRecording));
+
+        // The next recording starts as usual, and the problem goes.
+        *launcher.ended.lock().unwrap() = None;
+        recorder.start().unwrap();
+        assert!(matches!(
+            recorder.status(),
+            RecorderStatus::Recording { .. }
+        ));
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn the_status_reads_stopping_while_an_ended_recording_closes() {
+        let (close, gate) = mpsc::channel();
+        let launcher = Arc::new(Launcher {
+            stop: Ok(false),
+            stop_gate: Some(Arc::new(Mutex::new(gate))),
+            ..Launcher::ready()
+        });
+        let recorder = RecorderService::new(launcher.clone(), folder());
+        let path = recorder.start().unwrap();
+        *launcher.ended.lock().unwrap() = Some(WRITE_FAILED.into());
+
+        // The stop runs on a thread of its own: the status never waits
+        // for it, and nothing else starts or stops meanwhile.
+        assert_eq!(
+            recorder.status(),
+            RecorderStatus::Stopping { path: path.clone() }
+        );
+        assert_eq!(
+            recorder.status(),
+            RecorderStatus::Stopping { path: path.clone() }
+        );
+        assert_eq!(recorder.stop(), Err(RecorderError::Busy));
+        assert_eq!(recorder.start(), Err(RecorderError::Busy));
+        close.send(()).unwrap();
+        let RecorderStatus::Ready { last, problem, .. } = wait_ready(&recorder) else {
+            unreachable!("waited for ready");
+        };
+        assert_eq!(last.map(|file| file.path), Some(path));
+        assert_eq!(problem.as_deref(), Some(WRITE_FAILED));
+    }
+
+    #[test]
+    fn a_stop_after_the_recording_ended_says_why_it_ended() {
+        let launcher = Arc::new(Launcher {
+            stop: Ok(false),
+            ..Launcher::ready()
+        });
+        let recorder = RecorderService::new(launcher.clone(), folder());
+        recorder.start().unwrap();
+        // Stop is pressed before any status saw the end.
+        *launcher.ended.lock().unwrap() = Some(WRITE_FAILED.into());
+        let file = recorder.stop().unwrap();
+        assert_eq!(
+            recorder.status(),
+            RecorderStatus::Ready {
+                setup: "Primary display".into(),
+                last: Some(file),
+                problem: Some(WRITE_FAILED.into()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_recording_that_ended_and_did_not_stop_says_so() {
+        let launcher = Arc::new(Launcher {
+            stop: Err("The muxer thread panicked.".into()),
+            ..Launcher::ready()
+        });
+        let recorder = RecorderService::new(launcher.clone(), folder());
+        recorder.start().unwrap();
+        *launcher.ended.lock().unwrap() = Some(WRITE_FAILED.into());
+        assert_eq!(
+            wait_ready(&recorder),
+            RecorderStatus::Ready {
+                setup: "Primary display".into(),
+                last: None,
+                problem: Some("Could not stop recording: The muxer thread panicked.".into()),
+            }
+        );
     }
 }
