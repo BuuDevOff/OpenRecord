@@ -68,6 +68,7 @@ use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
 use crate::services::mux_loop::{
     spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
+use crate::services::pause::{PauseError, PauseTimeline, PausedSession, PausedSpan};
 use crate::services::recording::{
     RecordingError, RecordingOutput, CANVAS_QUEUE_CAPACITY, RECORDING_TIMESCALE,
 };
@@ -673,6 +674,9 @@ pub struct ProgramPipeline {
     keyframe: Arc<AtomicBool>,
     keyframe_requests: Arc<AtomicU64>,
     switches: Sender<RateSwitch>,
+    /// The spans cut out by pauses, before the encoder and the audio gate
+    /// (TASK.md 8.1b): only a recording without a stream pauses.
+    pause: Arc<PauseTimeline>,
     canceller: Canceller,
     video: ProgramVideo,
     sound: ProgramSound,
@@ -805,15 +809,22 @@ impl ProgramPipeline {
         // The probe tells the audio gate where the video starts and ends;
         // without audio nobody listens.
         let (timeline_tx, timeline_rx) = timeline();
-        let session = OriginProbe::new(
-            OnRequest {
-                encoder,
-                wanted: Arc::clone(&keyframe),
-                requests: Arc::clone(&keyframe_requests),
-                switches: switch_rx,
-            },
-            plan.encoder.frame_rate,
-            timeline_tx,
+        // A pause cuts its frames out before the encoder and the origin
+        // probe, and the same span out of the audio before the gate, as a
+        // recording of its own does (TASK.md 8.1b).
+        let pause = Arc::new(PauseTimeline::new(plan.encoder.frame_rate));
+        let session = PausedSession::new(
+            OriginProbe::new(
+                OnRequest {
+                    encoder,
+                    wanted: Arc::clone(&keyframe),
+                    requests: Arc::clone(&keyframe_requests),
+                    switches: switch_rx,
+                },
+                plan.encoder.frame_rate,
+                timeline_tx,
+            ),
+            Arc::clone(&pause),
         );
         let encode = spawn_encode_loop_with(
             "openrecord-encode",
@@ -834,15 +845,17 @@ impl ProgramPipeline {
             }
         };
         let (audio_runtime, audio_packets) = match opened {
-            Some(opened) => match opened.spawn(timeline_rx, None, token.clone()) {
-                Ok((runtime, packets)) => (Some(runtime), packets),
-                Err(error) => {
-                    canceller.cancel();
-                    let _ = canvas.join();
-                    let _ = encode.join();
-                    return Err(thread_error(error));
+            Some(opened) => {
+                match opened.spawn(timeline_rx, Some(Arc::clone(&pause)), token.clone()) {
+                    Ok((runtime, packets)) => (Some(runtime), packets),
+                    Err(error) => {
+                        canceller.cancel();
+                        let _ = canvas.join();
+                        let _ = encode.join();
+                        return Err(thread_error(error));
+                    }
                 }
-            },
+            }
             None => (None, Vec::new()),
         };
         let branches = Arc::new(Mutex::new(Branches::default()));
@@ -901,6 +914,7 @@ impl ProgramPipeline {
             keyframe,
             keyframe_requests,
             switches,
+            pause,
             canceller,
             video,
             sound,
@@ -1191,6 +1205,16 @@ pub enum OutputError {
     /// for the user; the recording goes on at its own (ADR-0090).
     #[error("{0}")]
     RateSwitch(String),
+    /// A recording cannot pause while a stream shares its encoder: the
+    /// stream needs every frame (ADR-0090).
+    #[error("a recording cannot pause while live")]
+    PauseWhileLive,
+    /// A stream cannot start while the recording is paused.
+    #[error("the recording is paused")]
+    Paused,
+    /// A pause or a resume was refused.
+    #[error(transparent)]
+    Pause(#[from] PauseError),
     /// The recording's container or muxer could not start.
     #[error(transparent)]
     Recording(#[from] RecordingError),
@@ -1218,6 +1242,9 @@ pub struct RecordingTarget {
 pub struct RecordingClock {
     clock: Arc<dyn MediaClock>,
     started: Timestamp,
+    /// The pipeline's pauses, and how many came before this recording.
+    pause: Arc<PauseTimeline>,
+    earlier_pauses: usize,
 }
 
 impl fmt::Debug for RecordingClock {
@@ -1229,16 +1256,25 @@ impl fmt::Debug for RecordingClock {
 }
 
 impl RecordingClock {
-    /// Time recorded so far.
+    /// Time recorded so far, pauses excluded: while paused it stays at
+    /// the pause's start.
     #[must_use]
     pub fn recorded(&self) -> Duration {
-        let now = self.clock.now();
-        match (now.as_nanos(), self.started.as_nanos()) {
-            (Ok(now), Ok(started)) => {
-                Duration::from_nanos(u64::try_from(now.saturating_sub(started)).unwrap_or(0))
+        let nanos = |at: Timestamp| at.as_nanos().ok();
+        let (Some(mut now), Some(started)) = (nanos(self.clock.now()), nanos(self.started)) else {
+            return Duration::ZERO;
+        };
+        let mut cut = 0_i64;
+        for span in self.pause.spans().into_iter().skip(self.earlier_pauses) {
+            let Some(start) = nanos(span.start) else {
+                continue;
+            };
+            match span.end.and_then(nanos) {
+                Some(end) => cut += end.min(now) - start.min(now),
+                None => now = now.min(start),
             }
-            _ => Duration::ZERO,
         }
+        Duration::from_nanos(u64::try_from(now - started - cut).unwrap_or(0))
     }
 }
 
@@ -1262,6 +1298,8 @@ pub struct ProgramRecordingReport {
     pub audio_before_start: u64,
     /// Frames dropped at the capture while it ran.
     pub capture_dropped: u64,
+    /// The spans cut out by its pauses, oldest first.
+    pub pauses: Vec<PausedSpan>,
     /// The pipeline's report, when the pipeline stopped with the
     /// recording (no stream was running) or had ended on its own under
     /// it, an encoder or capture failure, which cut the recording short.
@@ -1278,6 +1316,9 @@ struct AttachedRecording {
     counters: Arc<BranchCounters>,
     capture_dropped_at_start: u64,
     drain_timeout: Duration,
+    /// The pipeline's pauses, and how many came before this recording.
+    pause: Arc<PauseTimeline>,
+    earlier_pauses: usize,
     /// The report of the pipeline it ran on, when that pipeline ended on
     /// its own and a stream start replaced it before the recording
     /// stopped.
@@ -1324,6 +1365,7 @@ impl AttachedRecording {
             audio_sent: self.counters.audio_sent.load(Ordering::Relaxed),
             audio_before_start: self.counters.audio_before_start.load(Ordering::Relaxed),
             capture_dropped: capture_dropped_now.saturating_sub(self.capture_dropped_at_start),
+            pauses: self.pause.spans().split_off(self.earlier_pauses),
             pipeline,
         })
     }
@@ -1381,6 +1423,84 @@ impl ProgramOutputs {
     #[must_use]
     pub fn is_recording(&self) -> bool {
         lock(&self.outputs).recording.is_some()
+    }
+
+    /// Whether the recording is paused.
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        lock(&self.outputs)
+            .recording
+            .as_ref()
+            .is_some_and(|recording| recording.session.state() == RecordingState::Paused)
+    }
+
+    /// Pause the recording: from the next slot of the canvas on, nothing
+    /// is encoded until [`Self::resume_recording`], and the file plays on
+    /// from there without a gap (TASK.md 8.1b). Not while live: the
+    /// stream shares the encoder and needs every frame (ADR-0090).
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::NotRecording`]; [`OutputError::PauseWhileLive`];
+    /// [`OutputError::Pause`] when paused already or before the first
+    /// frame.
+    pub fn pause_recording(&self) -> Result<(), OutputError> {
+        let mut outputs = lock(&self.outputs);
+        if outputs.recording.is_none() {
+            return Err(OutputError::NotRecording);
+        }
+        if outputs.stream.is_some() {
+            return Err(OutputError::PauseWhileLive);
+        }
+        let Outputs {
+            pipeline,
+            recording,
+            ..
+        } = &mut *outputs;
+        let (Some(pipeline), Some(recording)) = (pipeline.as_ref(), recording.as_mut()) else {
+            return Err(OutputError::PipelineEnded);
+        };
+        let now = recording.clock.now();
+        if recording.session.state() == RecordingState::Paused {
+            return Err(PauseError::Paused.into());
+        }
+        pipeline.pause.pause(now)?;
+        recording
+            .session
+            .apply(RecordingCommand::Pause, now)
+            .map_err(RecordingError::from)?;
+        info!("recording paused");
+        Ok(())
+    }
+
+    /// Resume the paused recording from the next slot of the canvas.
+    ///
+    /// # Errors
+    ///
+    /// [`OutputError::NotRecording`]; [`OutputError::Pause`] when not
+    /// paused.
+    pub fn resume_recording(&self) -> Result<(), OutputError> {
+        let mut outputs = lock(&self.outputs);
+        let Outputs {
+            pipeline,
+            recording,
+            ..
+        } = &mut *outputs;
+        let Some(recording) = recording.as_mut() else {
+            return Err(OutputError::NotRecording);
+        };
+        let pipeline = pipeline.as_ref().ok_or(OutputError::PipelineEnded)?;
+        if recording.session.state() != RecordingState::Paused {
+            return Err(PauseError::NotPaused.into());
+        }
+        let now = recording.clock.now();
+        pipeline.pause.resume(now)?;
+        recording
+            .session
+            .apply(RecordingCommand::Resume, now)
+            .map_err(RecordingError::from)?;
+        info!("recording resumed");
+        Ok(())
     }
 
     /// Whether a stream is attached.
@@ -1527,6 +1647,8 @@ impl ProgramOutputs {
             .apply(RecordingCommand::Started, started)
             .map_err(RecordingError::from)?;
         let drain_timeout = pipeline.drain_timeout;
+        let pause = Arc::clone(&pipeline.pause);
+        let earlier_pauses = pause.spans().len();
         info!(id = id.get(), "recording attached to the program pipeline");
         outputs.recording = Some(AttachedRecording {
             session,
@@ -1536,9 +1658,16 @@ impl ProgramOutputs {
             counters,
             capture_dropped_at_start,
             drain_timeout,
+            pause: Arc::clone(&pause),
+            earlier_pauses,
             ended: None,
         });
-        Ok(RecordingClock { clock, started })
+        Ok(RecordingClock {
+            clock,
+            started,
+            pause,
+            earlier_pauses,
+        })
     }
 
     /// Stop the recording. With no stream running the whole pipeline
@@ -1605,6 +1734,13 @@ impl ProgramOutputs {
         let mut outputs = lock(&self.outputs);
         if outputs.stream.is_some() {
             return Err(OutputError::AlreadyStreaming);
+        }
+        if outputs
+            .recording
+            .as_ref()
+            .is_some_and(|recording| recording.session.state() == RecordingState::Paused)
+        {
+            return Err(OutputError::Paused);
         }
         let attached = self.attach_stream(&mut outputs, max_kbps, start);
         if attached.is_err() {

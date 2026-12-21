@@ -18,8 +18,8 @@ use futures::executor::block_on;
 use openrecord_domain::ids::AudioTrackId;
 use openrecord_domain::stream::{Protocol, ReconnectPolicy};
 use openrecord_media_core::{
-    AudioFrame, ChannelLayout, ColorSpace, FrameRate, PixelFormat, SampleFormat, SystemMediaClock,
-    Timestamp, VideoFrame,
+    AudioFrame, ChannelLayout, ColorSpace, FrameRate, ManualMediaClock, MediaClock, PixelFormat,
+    SampleFormat, SystemMediaClock, Timestamp, VideoFrame,
 };
 
 use super::{ProgramAudio, ProgramLauncher, ProgramPipeline, ProgramPlan, ProgramRate};
@@ -677,6 +677,9 @@ pub(crate) struct FakeLauncher {
     /// Whether it tells the pipeline the rate of each output, so that the
     /// encoder can switch (ADR-0090).
     pub(crate) switches: bool,
+    /// The clock its pipelines run on: the system's by default, a manual
+    /// one for tests that place a pause on the frames' grid.
+    pub(crate) clock: Option<Arc<ManualMediaClock>>,
 }
 
 /// The rate control of the fake launcher's encoder for `rate`.
@@ -701,6 +704,7 @@ impl FakeLauncher {
             rates: Mutex::default(),
             audio: None,
             switches: true,
+            clock: None,
         }
     }
 
@@ -771,10 +775,14 @@ impl ProgramLauncher for FakeLauncher {
             .audio
             .as_ref()
             .map(|audio| audio.program(&self.encoding));
+        let clock: Arc<dyn MediaClock> = match &self.clock {
+            Some(clock) => Arc::clone(clock) as Arc<dyn MediaClock>,
+            None => Arc::new(SystemMediaClock::new()),
+        };
         block_on(ProgramPipeline::start_with_audio(
             plan,
             audio,
-            Arc::new(SystemMediaClock::new()),
+            clock,
             self.capture.as_ref(),
             self.encoding.as_ref(),
             Box::new(PassThrough),

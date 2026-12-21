@@ -843,3 +843,157 @@ fn a_recording_joining_a_stream_starts_its_audio_with_its_first_keyframe() {
     assert_eq!(report.audio_sent, u64::try_from(audio.len()).unwrap());
     rig.outputs.stop_stream().expect("the stream stops");
 }
+
+/// A rig whose pipelines run on a manual clock, for pauses placed on the
+/// frames' grid.
+fn paused_rig() -> (Rig, Arc<openrecord_media_core::ManualMediaClock>) {
+    let clock = Arc::new(openrecord_media_core::ManualMediaClock::new());
+    let mut launcher = FakeLauncher::new(VideoCodec::H264);
+    launcher.clock = Some(Arc::clone(&clock));
+    (
+        Rig::over(LaneTransport::default(), launcher, Arc::default()),
+        clock,
+    )
+}
+
+#[test]
+fn a_recording_alone_pauses_and_resumes_without_a_gap() {
+    let (rig, clock) = paused_rig();
+    let at = |frame: i64| openrecord_media_core::FrameRate::FPS_30.pts(frame);
+    let recording = rig.record();
+    rig.feed(30);
+    wait_until("30 recorded packets", || rig.muxing.len(0) == 30);
+
+    clock.set(at(30)).unwrap();
+    rig.outputs.pause_recording().expect("it pauses");
+    assert!(rig.outputs.is_paused());
+    assert!(matches!(
+        rig.outputs.pause_recording(),
+        Err(OutputError::Pause(
+            crate::services::pause::PauseError::Paused
+        ))
+    ));
+    // Frames 30 to 44 come while paused: none reaches the encoder.
+    rig.feed(15);
+    clock.set(at(45)).unwrap();
+    assert_eq!(
+        recording.recorded(),
+        Duration::from_secs(1),
+        "frozen at the pause"
+    );
+    rig.outputs.resume_recording().expect("it resumes");
+    assert!(!rig.outputs.is_paused());
+    rig.feed(30);
+    wait_until("60 recorded packets", || rig.muxing.len(0) == 60);
+    clock.set(at(75)).unwrap();
+    assert_eq!(
+        recording.recorded(),
+        Duration::from_secs(2),
+        "the pause left out"
+    );
+
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Stopped);
+    // The file plays on without a gap: frame 45 follows frame 29.
+    contiguous(&rig.muxing.file(0), 0, 60);
+    assert_eq!(
+        report.pauses,
+        [crate::services::pause::PausedSpan {
+            start: at(30),
+            end: Some(at(45)),
+        }]
+    );
+    let pipeline = report.pipeline.expect("it stopped the pipeline");
+    assert_eq!(pipeline.encode.packets_forwarded, 60);
+}
+
+#[test]
+fn a_recording_does_not_pause_while_live_nor_goes_live_paused() {
+    let (rig, clock) = paused_rig();
+    let at = |frame: i64| openrecord_media_core::FrameRate::FPS_30.pts(frame);
+    rig.go_live(&[HEALTHY], Some(4_500));
+    rig.wait_live(&[HEALTHY]);
+    rig.record();
+    rig.feed_paced(10, HEALTHY);
+    clock.set(at(10)).unwrap();
+    assert!(matches!(
+        rig.outputs.pause_recording(),
+        Err(OutputError::PauseWhileLive)
+    ));
+
+    rig.outputs.stop_stream().expect("the stream stops");
+    rig.feed(5);
+    clock.set(at(15)).unwrap();
+    rig.outputs.pause_recording().expect("it pauses once alone");
+    let resolved = vec![target(HEALTHY)];
+    let refused = rig
+        .outputs
+        .start_stream(None, |layout| rig.service.start(resolved, layout));
+    assert!(matches!(refused, Err(OutputError::Paused)), "{refused:?}");
+    assert!(rig.outputs.is_recording() && rig.outputs.is_paused());
+    // Frames 15 to 20 come while paused. Frame 21 is 0.7 s, a whole
+    // number of nanoseconds: the pause rounds a press up to the next slot.
+    rig.feed(6);
+    clock.set(at(21)).unwrap();
+    rig.outputs.resume_recording().expect("it resumes");
+    assert!(matches!(
+        rig.outputs.resume_recording(),
+        Err(OutputError::Pause(
+            crate::services::pause::PauseError::NotPaused
+        ))
+    ));
+    rig.feed(10);
+    wait_until("25 recorded packets", || rig.muxing.len(0) == 25);
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.pauses.len(), 1);
+    contiguous(&rig.muxing.file(0), 0, 25);
+}
+
+#[test]
+fn a_pause_cuts_the_same_span_out_of_every_audio_track() {
+    let engine = Arc::new(FakeEngine::default());
+    let clock = Arc::new(openrecord_media_core::ManualMediaClock::new());
+    let mut launcher = FakeLauncher::with_audio(FakeAudio {
+        engine: Arc::clone(&engine),
+        tracks: 2,
+        recorded: 2,
+        streamed: Some(0),
+    });
+    launcher.clock = Some(Arc::clone(&clock));
+    let rig = Rig::over(LaneTransport::default(), launcher, engine);
+    let at = |frame: i64| openrecord_media_core::FrameRate::FPS_30.pts(frame);
+    rig.record();
+    rig.feed_av(30, None);
+    wait_until("30 recorded packets", || rig.muxing.len(0) == 30);
+    clock.set(at(30)).unwrap();
+    rig.outputs.pause_recording().expect("it pauses");
+    rig.feed_av(15, None);
+    clock.set(at(45)).unwrap();
+    rig.outputs.resume_recording().expect("it resumes");
+    rig.feed_av(30, None);
+    wait_until("60 recorded packets", || rig.muxing.len(0) == 60);
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    let pipeline = report.pipeline.expect("the pipeline stopped with it");
+    assert!(pipeline.healthy(), "{pipeline:?}");
+
+    // Each track holds two seconds without a gap, as the video does: the
+    // half second paused is cut out of every one, to the sample.
+    contiguous(&rig.muxing.file(0), 0, 60);
+    let audio = pipeline.audio.expect("the audio report");
+    for track in &audio.tracks {
+        assert_eq!(
+            track.gate.samples_forwarded,
+            u64::try_from(60 * SAMPLES_PER_FRAME).unwrap(),
+            "{track:?}"
+        );
+    }
+    let written = rig.muxing.audio(0);
+    for track in [1, 2] {
+        let packets: Vec<AudioSeen> = written
+            .iter()
+            .copied()
+            .filter(|packet| packet.track == track)
+            .collect();
+        seamless(&packets, 0, 60 * SAMPLES_PER_FRAME);
+    }
+}
