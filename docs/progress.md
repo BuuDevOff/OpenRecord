@@ -44,6 +44,42 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — One encoder for Record and Go Live: the rate switch
+
+- Task / milestone: 9.6c moved on and stays open. ADR-0090 proposed.
+- Pipeline: `VideoEncoder::switch_rate` (frozen `ports/encoding.rs`,
+  owner's approval), unsupported by default. A stream that joins a
+  recording asks the encode thread to switch the encoder to the
+  stream's rate before its next frame and waits up to two seconds; the
+  stream's layout declares that bitrate. Leaving asks for the switch
+  back without waiting. An encoder that cannot switch, or refuses,
+  leaves the recording running and the stream refused with a sentence
+  for the user. `ProgramLauncher::rate_control` says which rates to ask
+  for; the app's launcher answers on the NVENC path only.
+- NVENC: `nvEncReconfigureEncoder` with the preset's configuration and
+  the new rate control, as at open. Two findings on this GPU (driver
+  API 13.1): without `resetEncoder`, a switch from constant quality to
+  CBR 1000 kb/s spent about 520 kb/s for six seconds; with it, 1004 kb/s
+  (H.264) and 1027 kb/s (HEVC) from the first second. And
+  `NV_ENC_INITIALIZE_PARAMS` is 1800 bytes in API 13.0, as `nvenc` 0.1.0
+  gives it, not 1808 as the 12.1 `bindgen` test does: the reset bit only
+  takes effect at offset 1808 of the reconfigure parameters. `sys.rs`
+  now follows the 13.0 size. Every switch starts an IDR (the driver
+  does it after the reset); the codec configuration record stays.
+- Verification: `program_output` tests (14 passed, six runs in a row),
+  the streaming crate's record-then-go-live test (three runs),
+  `nvenc_live` and `nvenc_clips_live` on this machine's GPU (all
+  passed). Gate at `71e20da`: fmt, clippy `-D warnings`, architecture
+  and cargo-deny clean; 2624 tests passed, 1 failed, 41 ignored. The
+  failure was the live service's retry test, which recorded and then
+  went live with no frame to switch on; it now goes live first and the
+  recording joins (the rate switch has its own tests). After that fix
+  the application crate passed 522 of 522 three times over.
+- Platform coverage: Windows 11 with an NVIDIA GPU for NVENC; the
+  pipeline logic over fakes on every platform CI builds.
+- Not verified: the app (Record still has its own pipeline), a stream
+  joining a recording on a real platform.
+
 ### 2026-12-21 — The FFmpeg 7.1 fold and the window picker
 
 - Task / milestone: 4.1e ticked (the picker); 4.1f added for what 4.1e

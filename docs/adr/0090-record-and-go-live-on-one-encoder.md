@@ -85,12 +85,18 @@ gains `rate_control(rate)`: the rate control its encoder uses for a
 recording or for a stream, or `None` when its encoder cannot switch
 (the default), so the pipeline knows which mode to ask for.
 
-- **NVENC** implements it with `nvEncReconfigureEncoder`: the session's
-  initialisation parameters and encode configuration as they are, the
-  rate control parameters replaced, `forceIDR` as asked and
-  `resetEncoder` set, so the new rate starts from a clean state. The
-  GOP, the size and the format do not change, so none of the guide's
-  refused changes is asked for.
+- **NVENC** implements it with `nvEncReconfigureEncoder`: the settings
+  of the new rate applied to the preset's configuration as at open (only
+  the rate control and the adaptive quantization that follows it
+  change), with `resetEncoder` set. The GOP, the size and the format do
+  not change, so none of the guide's refused changes is asked for.
+  Measured on this machine's GPU (driver API 13.1): without the reset, a
+  session switched from constant quality to CBR at 1000 kb/s spent about
+  520 kb/s for six seconds, paying back the earlier pictures' bits; with
+  it, 1004 kb/s in H.264 and 1027 kb/s in HEVC from the first second.
+  After the reset the driver starts the next picture as an IDR, asked
+  for or not, so every switch makes a keyframe; the codec configuration
+  record stays the same. `forceIDR` is not used.
 - **rav1e** and every other encoder keep the default: unsupported.
 
 ### 2. While a stream runs, the encoder uses the stream's rate
@@ -111,8 +117,8 @@ rate while a stream is an output, and the recording's otherwise.
   on through the switch in the same file: only the rate changes, not the
   sequence parameters, so the file's codec configuration stays valid.
 - The stream leaving a running recording: the pipeline asks for the
-  switch back to the recording's constant quality, without a keyframe,
-  and does not wait for it, so a stalled encoder never holds up the
+  switch back to the recording's constant quality (NVENC makes a
+  keyframe there anyway, see section 1) and does not wait for it, so a stalled encoder never holds up the
   stream's stop; the encode thread logs how it went.
 
 If a switch fails, the stream does not start, says why, and the
@@ -203,16 +209,20 @@ either.
 
 ## Compliance and license notes
 
-No new dependency. The `NV_ENC_RECONFIGURE_PARAMS` layout is taken from
-the MIT-licensed crate `nvenc` 0.1.0 on docs.rs (`src/sys/structs.rs`,
-read, not downloaded), as for the other NVENC structures (owner decision
-D11, ADR-0018), with size and alignment asserted at compile time. That
-crate names the flags word without its bits; the order `resetEncoder`
-then `forceIDR`, low bit first, is checked by the live test (an IDR
-after a switch asked for one), and the struct is listed as not
-cross-checked until then. The crate's function table declares
-`nvEncReconfigureEncoder` without its parameter pointer, which the guide
-contradicts; the binding takes the encoder and the parameters.
+No new dependency. The `NV_ENC_RECONFIGURE_PARAMS` field order is taken
+from the MIT-licensed crate `nvenc` 0.1.0 on docs.rs
+(`src/sys/structs.rs`, read, not downloaded), as for the other NVENC
+structures (owner decision D11, ADR-0018), with size, alignment and
+offsets asserted at compile time. The structure embeds
+`NV_ENC_INITIALIZE_PARAMS`, which that crate (API 13.0) makes 1800 bytes
+and the 12.1 `bindgen` test of `nvidia-video-codec-sdk` 0.4.0 1808: the
+13.0 size is followed, which puts the flags word at offset 1808, and the
+hardware agrees (the reset bit takes effect there and not at 1816).
+Neither source read shows the bit positions: `resetEncoder` as bit 0 is
+measured, not read, and `forceIDR` is not used (no position tried gave
+an IDR). `nvenc` 0.1.0's function table declares
+`nvEncReconfigureEncoder` without its parameter pointer; `bindgen`'s and
+NVIDIA's guide pass it, and so does the binding.
 
 ## Verification
 
@@ -231,13 +241,23 @@ Step 1, over fakes:
 - `crates/streaming/tests/live_pipeline.rs`: the record-then-go-live
   integration test switches once, with frames fed while it goes live.
 
+Step 2, on this machine's NVIDIA GPU (driver API 13.1):
+
+- `crates/nvenc/tests/nvenc_live.rs`
+  (`the_rate_switches_while_the_session_runs`): H.264 and HEVC sessions
+  at constant quality switch to CBR and back; an IDR starts each switch,
+  the GOP goes on from there, the codec configuration record is
+  unchanged, and the driver writes nothing past either structure.
+- `tests/tests/nvenc_clips_live.rs`
+  (`a_switch_to_cbr_on_the_fly_spends_the_target_on_noise`): 640x360
+  noise, six seconds per phase: H.264 at constant quality 8766 kb/s,
+  switched to CBR 1000 kb/s 1004 kb/s, switched back 6836 kb/s; HEVC
+  2697, 1027 and 2696 kb/s.
+
 Planned for the next steps:
 
-- NVENC live test (ignored without an NVIDIA GPU): CQ to CBR and back on
-  one session, an IDR right after the switch, the bitrate over a few
-  seconds within the CBR bound.
 - The app: one capture and one encoder while recording and live,
   observed in the pipeline's metrics, run by the owner in the app's
   window.
 
-Not verified until run: the NVENC switch and everything in the app.
+Not verified until run: everything in the app.
