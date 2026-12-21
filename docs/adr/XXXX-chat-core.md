@@ -56,11 +56,11 @@ huge.
    custom endpoint. No selection (all providers), several providers, or
    an unknown id keep `"Chat Global"`.
 6. **Outgoing selector.** Targets are the user's destinations
-   (`DestinationId` plus platform plus whether the provider lets Open
-   Record write to its chat). Because destination identifiers are reused
-   after a removal (`DestinationService`), re-listing keeps a selection
-   only for a target listed again with the same platform that can still
-   be written to, and a new target starts unselected: a message never
+   (`DestinationId`, platform, channel name, and whether the provider
+   lets Open Record write to its chat). Because destination identifiers
+   are reused after a removal (`DestinationService`), re-listing keeps a
+   selection only for a target listed again with the same platform and
+   the same channel that can still be written to, and a new target starts unselected: a message never
    goes to a channel the user did not pick. `compose` refuses an empty
    (whitespace-only) text, a text over 500 characters and an empty
    selection, and otherwise returns the text unchanged with the selected

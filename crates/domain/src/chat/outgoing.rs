@@ -16,6 +16,8 @@ pub struct ChatTarget {
     pub destination: DestinationId,
     /// Its platform.
     pub platform: PlatformId,
+    /// The channel name or handle, as configured on the destination.
+    pub channel: String,
     /// Whether its provider lets Open Record write to the chat. A target
     /// that cannot be written to is listed but never selected.
     pub can_send: bool,
@@ -86,9 +88,9 @@ impl fmt::Debug for OutgoingMessage {
 /// Invariant: every selected destination is listed and can be written to.
 /// Destination identifiers are reused after a destination is removed
 /// (`DestinationService`), so [`OutgoingSelector::set_targets`] keeps a
-/// selection only for a target listed again with the same platform, and a
-/// newly listed target starts unselected: a message never goes to a
-/// channel the user did not pick.
+/// selection only for a target listed again with the same platform and
+/// the same channel, and a newly listed target starts unselected: a
+/// message never goes to a channel the user did not pick.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OutgoingSelector {
     targets: Vec<ChatTarget>,
@@ -98,7 +100,8 @@ pub struct OutgoingSelector {
 impl OutgoingSelector {
     /// Replace the listed targets, in display order. A destination listed
     /// twice keeps its first entry. The selection keeps the targets still
-    /// listed with the same platform that can still be written to.
+    /// listed with the same platform and channel that can still be
+    /// written to.
     pub fn set_targets(&mut self, targets: impl IntoIterator<Item = ChatTarget>) {
         let mut listed = BTreeSet::new();
         let new: Vec<ChatTarget> = targets
@@ -111,7 +114,10 @@ impl OutgoingSelector {
             let now = self.targets.iter().find(|t| t.destination == *id);
             matches!(
                 (before, now),
-                (Some(before), Some(now)) if before.platform == now.platform && now.can_send
+                (Some(before), Some(now))
+                    if before.platform == now.platform
+                        && before.channel == now.channel
+                        && now.can_send
             )
         });
     }
@@ -200,6 +206,7 @@ mod tests {
         ChatTarget {
             destination: DestinationId::from_raw(id),
             platform: PlatformId::new(platform),
+            channel: format!("{platform}-{id}"),
             can_send,
         }
     }
@@ -268,6 +275,16 @@ mod tests {
         let mut selector = selector();
         selector.select(id(1)).expect("sendable");
         selector.set_targets([target(1, "kick", true)]);
+        assert!(!selector.is_selected(id(1)));
+    }
+
+    #[test]
+    fn a_reused_identifier_for_another_channel_is_not_selected() {
+        let mut selector = selector();
+        selector.select(id(1)).expect("sendable");
+        let mut other = target(1, "twitch", true);
+        other.channel = "someone-else".to_owned();
+        selector.set_targets([other]);
         assert!(!selector.is_selected(id(1)));
     }
 

@@ -179,8 +179,8 @@ impl ChatService {
     /// List the user's destinations as outgoing targets, in their order.
     /// `can_send` tells whether a platform's chat can be written to; a
     /// target that cannot is listed but never selected. Selections of
-    /// destinations still listed with the same platform are kept; a new
-    /// destination starts unselected.
+    /// destinations still listed with the same platform and channel are
+    /// kept; a new destination starts unselected.
     pub fn sync_destinations(
         &self,
         destinations: &[Destination],
@@ -191,6 +191,7 @@ impl ChatService {
             .map(|destination| ChatTarget {
                 destination: destination.id,
                 platform: destination.platform.clone(),
+                channel: destination.channel.clone(),
                 can_send: can_send(&destination.platform),
             })
             .collect();
@@ -426,6 +427,20 @@ mod tests {
             .collect();
         assert_eq!(ids, [2]);
         chat.deselect_target(DestinationId::from_raw(2));
+        assert_eq!(chat.compose("hi"), Err(OutgoingError::NoTarget));
+    }
+
+    #[test]
+    fn a_reused_destination_identifier_is_not_selected() {
+        let chat = ChatService::default();
+        chat.sync_destinations(&[destination(1, "twitch")], |_| true);
+        chat.select_target(DestinationId::from_raw(1))
+            .expect("listed");
+        // Removed, then another Twitch channel added under the same id.
+        let mut other = destination(1, "twitch");
+        other.channel = "another-channel".to_owned();
+        chat.sync_destinations(&[other], |_| true);
+        assert!(chat.targets().iter().all(|choice| !choice.selected));
         assert_eq!(chat.compose("hi"), Err(OutgoingError::NoTarget));
     }
 
