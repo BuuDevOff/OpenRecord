@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960.00" height="760.00" viewBox="0 0 960.00 760.00" role="img" aria-labelledby="treemap-title treemap-desc" font-family="'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
-<title id="treemap-title">Open Record progress: 195 of 455 checklist items done (42.8 %)</title>
+<title id="treemap-title">Open Record progress: 196 of 455 checklist items done (43.0 %)</title>
 <desc id="treemap-desc">Treemap of TASK.md. Each tile is a section, sized by its checklist items (sub-items included) and coloured by the share of them checked.</desc>
 <rect width="960.00" height="760.00" rx="12" fill="#0A080A"/>
 <text x="24.00" y="46" font-size="22" font-weight="700" fill="#F4F1FA">Open Record progress</text>
-<text x="24.00" y="74" font-size="14" fill="#A39CB4">195 of 455 checklist items done · 42.8 %</text>
+<text x="24.00" y="74" font-size="14" fill="#A39CB4">196 of 455 checklist items done · 43.0 %</text>
 <defs><linearGradient id="treemap-ramp"><stop offset="0" stop-color="#2B2833"/><stop offset="0.5" stop-color="#7C3AED"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
 <text x="936.00" y="34" font-size="11" fill="#A39CB4" text-anchor="end">Completion</text>
 <rect x="736.00" y="44" width="200" height="10" rx="3" fill="url(#treemap-ramp)" stroke="#FFFFFF" stroke-opacity="0.14"/>
@@ -105,13 +105,13 @@
 </g>
 </g>
 <g>
-<title>9. Multistream and accounts: 10 of 26 items done (38 %)</title>
+<title>9. Multistream and accounts: 11 of 26 items done (42 %)</title>
 <clipPath id="tile-9"><rect x="468.97" y="502.00" width="143.82" height="216.00"/></clipPath>
-<rect x="468.97" y="502.00" width="143.82" height="216.00" rx="6" fill="#6936C2" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<rect x="468.97" y="502.00" width="143.82" height="216.00" rx="6" fill="#7037D0" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-9)" fill="#FFFFFF">
 <text x="478.97" y="526.00" font-size="14.00" font-weight="600">9. Multistream</text>
 <text x="478.97" y="544.00" font-size="14.00" font-weight="600">and accounts</text>
-<text x="478.97" y="562.00" font-size="12.00" fill-opacity="0.85">10/26 · 38 %</text>
+<text x="478.97" y="562.00" font-size="12.00" fill-opacity="0.85">11/26 · 42 %</text>
 </g>
 </g>
 <g>

@@ -45,6 +45,26 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — SRT passphrase field in Settings > Destinations (9.3d)
+
+- The destination form shows a masked passphrase field for SRT only. It
+  is checked by `validate_srt_passphrase`, the service's own rule, so
+  the form refuses exactly what a save would (a test runs every case
+  through both). Saved with `add_with_srt_passphrase` and
+  `edit_with_srt_passphrase`; empty on an edit keeps the saved one (the
+  form reads whether one is saved when it opens), and an edit that moves
+  the destination off SRT deletes it. A failed save asks for it again,
+  as for the key. The field is wiped when the form closes.
+- An SRT address with `passphrase=` or `streamid=` now says to put each
+  in its own field, in the form and in the service's message.
+- Tests: `openrecord-ui` destinations, 54 passed, among them the page
+  test `an_srt_passphrase_is_saved_kept_on_edit_and_dropped_when_srt_is_left`
+  (saved, resolved for a stream start, kept on an edit, deleted when the
+  destination moves to RTMPS) and a test that no form state, error or
+  Debug output holds the passphrase. Clippy `-D warnings` clean on the
+  workspace. Not seen on screen (no app window opened); SRT streaming
+  itself is deferred (9.2c).
+
 ### 2026-12-21 — Fixes before merging the one-encoder, disk space and transition lots
 
 - A second Start while a recording ran ended its free-space watch and
