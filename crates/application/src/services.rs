@@ -5,6 +5,7 @@ pub mod audio_encode_hub;
 pub mod audio_plan;
 pub mod audio_routing;
 pub mod canvas_loop;
+pub mod chat;
 pub mod destination_audio_sync;
 pub mod destinations;
 pub mod disk_space_guard;
