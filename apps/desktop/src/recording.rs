@@ -42,17 +42,21 @@ use openrecord_application::ports::live::{GoLive, LiveError};
 use openrecord_application::ports::preferences::PreferencesStore;
 #[cfg(not(windows))]
 use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
-use openrecord_application::ports::recorder::{Recorder, RecorderError, RecordingLauncher};
+use openrecord_application::ports::recorder::{
+    Recorder, RecorderError, RecordingFolder, RecordingLauncher,
+};
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
+use openrecord_application::services::disk_space_monitor::{DiskSpaceMonitor, DiskSpaceSettings};
 use openrecord_application::services::program_output::ProgramOutputs;
 #[cfg(not(windows))]
 use openrecord_application::services::program_output::{
     ProgramLauncher, ProgramPipeline, ProgramRate,
 };
+use openrecord_application::services::recorder_space::SpaceWatchedRecorder;
 use openrecord_application::services::recordings_folder::RecordingsFolderService;
 use openrecord_media_core::MediaClock;
 use openrecord_muxing::Muxer;
-use openrecord_storage::FsFolderCheck;
+use openrecord_storage::{FsEmergencyReserve, FsFolderCheck, FsVolumeSpace};
 
 /// How often a stop at exit asks again while a start or stop is in flight.
 const BUSY_RETRY: Duration = Duration::from_millis(50);
@@ -135,6 +139,27 @@ pub fn launcher(
         Arc::clone(&program.outputs),
         own,
     ))
+}
+
+/// `inner`, stopped before the disk that holds `folder` is full, with
+/// the 256 MiB emergency reserve held while it records and the default
+/// thresholds of ADR-0063 (ADR-0084).
+#[must_use]
+pub fn watch_space(
+    inner: Arc<dyn Recorder>,
+    folder: Arc<dyn RecordingFolder>,
+) -> Arc<dyn Recorder> {
+    match DiskSpaceMonitor::new(
+        Arc::new(FsVolumeSpace),
+        Arc::new(FsEmergencyReserve),
+        DiskSpaceSettings::DEFAULT,
+    ) {
+        Ok(monitor) => Arc::new(SpaceWatchedRecorder::new(inner, folder, monitor)),
+        Err(error) => {
+            tracing::warn!(%error, "the disk space watch could not start");
+            inner
+        }
+    }
 }
 
 /// What Go Live streams from: the program pipeline's capture and encoder,
