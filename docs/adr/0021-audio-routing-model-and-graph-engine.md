@@ -112,7 +112,9 @@ ever added by default.
   fronts at unity and add centre, backs and sides at −3 dB (LFE
   dropped); 5.1 and 7.1 to mono go through stereo; 5.1 to 7.1 is the
   identity on the first six channels; 7.1 to 5.1 folds back and side
-  into the backs at −3 dB.
+  into the backs at −3 dB. *Amended by ADR-0081 (owner choice,
+  2026-12-21):* 7.1 to 5.1 keeps each back at unity and adds its side at
+  −3 dB, as FFmpeg does, so 5.1 through a 7.1 node comes back unchanged.
 - **Solo** is after-fader listen on Monitor buses only: while anything
   is soloed, each Monitor bus hears exactly the soloed nodes, post-fader,
   at unity. Recorded, streamed and destination mixes never change.

@@ -9,7 +9,8 @@
   `encoding_issues`), `crates/domain/src/audio_routing/commands.rs`
   (`set_track_layout_command`), `crates/domain/src/audio_routing/validate.rs`
   (`RoutingIssue::LayoutNotEncodable`, `BitrateNotEncodable`) and
-  `crates/audio/src/graph/convert.rs` (the default conversions, unchanged).
+  `crates/audio/src/graph/convert.rs` (the default conversions; 7.1 to 5.1
+  changed).
   Tests in those files and in `crates/audio/tests/routing_scenarios.rs`
   (`each_track_layout_hears_the_standard_up_or_down_mix`). Builds on
   [ADR-0021](0021-audio-routing-model-and-graph-engine.md) (the routing
@@ -72,17 +73,17 @@ recorded and its bitrate does not suit the new layout, the codec's default
 bitrate for it. A layout the codec cannot encode is still set, and
 `encoding_issues` reports it.
 
-### The conversions stay as ADR-0021 documents them
+### The conversions follow ADR-0021, with FFmpeg's 7.1 to 5.1 fold
 
 They are now tested for all sixteen pairs: 5.1 and 7.1 fold to stereo
 with the ITU-R BS.775 coefficients (centre and surrounds at −3 dB, LFE
 dropped), to mono as the mean of that pair; up-mixes place channels
-without synthesising any. One property is recorded rather than changed:
-a 5.1 signal through a 7.1 node back to 5.1 comes back with its backs at
-−3 dB, because 7.1 to 5.1 folds back and side at −3 dB each. FFmpeg keeps
-the back at unity and adds the side at −3 dB, which would make that round
-trip exact; changing it would change ADR-0021's documented matrix and is
-left to a later decision.
+without synthesising any. One rule changes: ADR-0021 folded 7.1 to 5.1
+with back and side at −3 dB each, so a 5.1 signal through a 7.1 node came
+back with its backs at −3 dB. The owner chose FFmpeg's fold on
+2026-12-21: each back stays at unity and its side is added at −3 dB. A
+5.1 signal through a 7.1 node now comes back unchanged, and ADR-0021 is
+amended to match.
 
 ## Options considered
 
@@ -112,5 +113,7 @@ no match on `RoutingCommand` outside the domain has to change.
 - The routing file format does not change: the layout was already saved
   (`"mono"`, `"stereo"`, `"5.1"`, `"7.1"`), and so were codec and bitrate.
 - Remaining: the application layer surfacing `encoding_issues` (routing
-  service issues, Record refusal), the routing matrix UI (6.1a), and the
-  7.1 to 5.1 coefficient question above.
+  service issues, Record refusal) and the routing matrix UI (6.1a).
+- In a 7.1 to 5.1 fold, a back channel's own signal is 3 dB louder than
+  before; the sides are unchanged. The engine never clips; the meters show
+  a fold above full scale.
