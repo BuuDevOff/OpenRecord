@@ -78,6 +78,7 @@ supersede an earlier one; we never edit history.
 | [0089](0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md) | Dynamic stream delay and shared encoded packet storage | proposed |
 | [0090](0090-record-and-go-live-on-one-encoder.md) | Record and Go Live on one encoder | proposed |
 | [0100](0100-timestamp-guard-before-muxing.md) | Timestamp guard before muxing | proposed |
+| [0103](0103-layer-blend-modes.md) | Layer blend modes in the compositor | proposed |
 
 ## Writing a new ADR
 
