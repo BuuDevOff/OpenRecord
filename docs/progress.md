@@ -68,6 +68,10 @@ original only after a confirmation that says when the copy is partial.
   2.47 s and 2.50 s of video where it wanted more than 2.5 s of a 3 s
   recording, with a debug rav1e on the runner (main had passed it). The
   bound is now 2.0 s; the audio checks are unchanged.
+- Gate at `d191d6b`: fmt, clippy `-D warnings`, architecture and
+  cargo-deny clean; 2642 tests passed, 0 failed, 42 ignored (the first
+  run of this lot failed the real-disk storage test, whose fake recorder
+  said it was starting before its start; fixed).
 
 ### 2026-12-21 — Transitions on Direct3D 11
 
