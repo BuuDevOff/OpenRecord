@@ -331,6 +331,8 @@ pub(crate) struct FakeEncoding {
     /// The frame whose packet the encoders opened from now on stamp with
     /// the previous packet's time; `None`, the default, never.
     pub(crate) repeat_time_at: Mutex<Option<i64>>,
+    /// Audio encoders opened.
+    pub(crate) audio_opens: AtomicUsize,
 }
 
 impl FakeEncoding {
@@ -370,6 +372,7 @@ impl EncodingPort for FakeEncoding {
         _backend: &BackendId,
         config: AudioEncoderConfig,
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
+        self.audio_opens.fetch_add(1, Ordering::SeqCst);
         Ok(Box::new(EchoAudio {
             config,
             pending: Vec::new(),
