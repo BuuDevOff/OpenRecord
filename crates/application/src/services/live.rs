@@ -168,12 +168,14 @@ impl LiveService {
 fn start_failure(error: &OutputError) -> LiveError {
     match error {
         OutputError::Unavailable(reason) => LiveError::Unavailable(reason.clone()),
-        OutputError::Launch(reason) => LiveError::Failed(reason.clone()),
+        // Sentences for the user already; a refused rate switch is one
+        // (ADR-0090).
+        OutputError::Launch(reason) | OutputError::RateSwitch(reason) => {
+            LiveError::Failed(reason.clone())
+        }
         OutputError::AlreadyStreaming
         | OutputError::Streaming(StreamingError::AlreadyStreaming) => LiveError::Busy,
         OutputError::Paused => LiveError::Failed(RESUME_FIRST.to_owned()),
-        // A sentence for the user already (ADR-0090).
-        OutputError::RateSwitch(reason) => LiveError::Failed(reason.clone()),
         other => {
             warn!(error = %other, "the stream could not start");
             LiveError::Failed(STREAM_FAILED.to_owned())
