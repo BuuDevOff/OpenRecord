@@ -2,7 +2,8 @@
 //! large as the stage allows (TASK.md 11.4).
 //!
 //! The PC canvas shows the program preview (ADR-0028): the active scene,
-//! drawn at the canvas's size in physical pixels. While the stage is on
+//! drawn at the canvas's size in physical pixels, or a share of it on each
+//! side under a lower [`PreviewQuality`] (ADR-0095). While the stage is on
 //! screen and the PC canvas can be seen, [`PreviewStage`] reads it on the
 //! background executor as soon as it publishes a frame, and at least about
 //! 30 times a second for its status; it stops it, closing its captures,
@@ -28,6 +29,8 @@ mod gate;
 mod keys;
 mod latency;
 mod overlay;
+#[cfg(test)]
+mod quality_tests;
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -57,6 +60,7 @@ use super::sampling::Tick;
 use super::scenes::ScenesRail;
 use crate::components::glass_panel;
 use crate::exposure::Exposed;
+use crate::preview_quality::PreviewQuality;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
@@ -187,11 +191,16 @@ struct Nudging {
 
 impl PreviewStage {
     /// A stage that arranges the items selected in `rail`, and redraws
-    /// when the appearance, the rail or the scenes change. Window
-    /// observers are installed by the first render.
+    /// when the appearance, the preview quality, the rail or the scenes
+    /// change. Window observers are installed by the first render.
     pub fn new(rail: Entity<ScenesRail>, cx: &mut Context<'_, Self>) -> Self {
         keys::bind_keys(cx);
         let appearance = cx.observe_global::<Appearance>(|stage: &mut Self, cx| {
+            stage.request_redraw(cx);
+        });
+        // A new quality changes the well's size in frame pixels, which the
+        // next poll asks the preview for.
+        let quality = cx.observe_global::<PreviewQuality>(|stage: &mut Self, cx| {
             stage.request_redraw(cx);
         });
         let selection = cx.observe(&rail, |stage, _, cx| stage.request_redraw(cx));
@@ -219,7 +228,7 @@ impl PreviewStage {
             shown: None,
             status: None,
             window_wired: false,
-            subscriptions: vec![appearance, selection, exposure],
+            subscriptions: vec![appearance, quality, selection, exposure],
             rail,
             focus: cx.focus_handle(),
             sizes: Arc::default(),
@@ -710,6 +719,7 @@ impl Render for PreviewStage {
         let exposed = self.exposed.clone();
         let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
         let colors = palette;
+        let quality = PreviewQuality::current(cx);
         let mut header = panel_header("Preview", &palette);
         if let Some(note) = note {
             header = header.child(
@@ -733,7 +743,7 @@ impl Render for PreviewStage {
             .child(
                 div().flex_1().min_h(px(0.0)).relative().child(
                     container_query(move |size, window, _| {
-                        let scale = window.scale_factor();
+                        let scale = quality.frame_scale(window.scale_factor());
                         canvases(size, scale, &well, &exposed, image, &colors, overlay)
                     })
                     .absolute()
@@ -847,7 +857,8 @@ impl PreviewStage {
 }
 
 /// The PC and Mobile canvases, as large as `size` allows. The PC canvas
-/// writes its inside to `well` and carries the probe of `exposed`.
+/// writes its inside to `well`, in frame pixels at `scale` per logical
+/// pixel, and carries the probe of `exposed`.
 fn canvases(
     size: Size<Pixels>,
     scale: f32,
