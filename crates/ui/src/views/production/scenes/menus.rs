@@ -17,7 +17,7 @@ use openrecord_domain::source::SourceKindTag;
 
 use super::keys;
 use super::model::{self, can_group, group_to_ungroup, item_step, nest_choices};
-use super::source_settings::{settings_lines, Displays};
+use super::source_settings::{settings_lines, CaptureLists};
 use super::ScenesRail;
 use crate::components::{
     menu_caption, menu_item, menu_panel, menu_section, menu_separator, MenuItemLook,
@@ -85,7 +85,7 @@ pub(super) enum Command {
     MoveItem(SceneItemId, bool),
     RemoveItems,
     /// Capture display number `usize` of the list shown.
-    ChooseDisplay(SourceId, usize),
+    ChooseTarget(SourceId, usize),
     SetCursor(SourceId, bool),
     ChooseImage(SourceId),
     SetColor(SourceId, u32),
@@ -189,18 +189,18 @@ pub(super) fn scene_menu(collection: &SceneCollection, scene: SceneId) -> Vec<Me
 }
 
 /// The context menu of `item` in `scene`, with `selection` selected: its
-/// source's settings first, with `displays` for a display source.
+/// source's settings first, with `lists` for a display or window source.
 pub(super) fn item_menu(
     collection: &SceneCollection,
     scene: &Scene,
     item: SceneItemId,
     selection: &[SceneItemId],
-    displays: &Displays,
+    lists: &CaptureLists,
 ) -> Vec<MenuLine> {
     let Some(found) = scene.item(item) else {
         return Vec::new();
     };
-    let mut lines = settings_lines(collection, found, displays);
+    let mut lines = settings_lines(collection, found, lists);
     lines.extend([
         entry("Rename", keys::RENAME_KEYS, Command::RenameItem(item)),
         entry(
@@ -418,7 +418,7 @@ impl ScenesRail {
                     scene,
                     item,
                     self.selection.items(),
-                    &self.displays,
+                    &self.captures,
                 )
             }),
             MenuKind::AddSource => self
@@ -685,7 +685,7 @@ mod tests {
         let (a, b) = (add("A"), add("B"));
         let snapshot = service.snapshot();
         let main = snapshot.scene(scene).unwrap();
-        let displays = Displays::Loading;
+        let displays = CaptureLists::default();
         let lines = item_menu(&snapshot, main, a, &[a, b], &displays);
         assert!(entries(&lines).contains(&("Group 2 items".to_owned(), true)));
         assert!(entries(&lines).contains(&("Remove 2 items…".to_owned(), true)));

@@ -1,10 +1,13 @@
-//! A source's settings in its item's menu (ADR-0028): the display a
-//! display source captures and whether it shows the cursor, the file of an
-//! image source, the color of a color source, and placing an item on the
-//! canvas (ADR-0029). Kinds the preview does not draw yet say so.
+//! A source's settings in its item's menu (ADR-0028): the display or the
+//! window a capture source captures and whether it shows the cursor, the
+//! file of an image source, the color of a color source, and placing an
+//! item on the canvas (ADR-0029). Kinds the preview does not draw yet say
+//! so.
 //!
-//! The displays are listed on the background executor each time a display
-//! source's menu opens; the menu shows the previous list meanwhile.
+//! The displays or the windows are listed on the background executor each
+//! time a display or window source's menu opens; the menu shows the
+//! previous list meanwhile. Window titles are user content: shown in the
+//! menu, never logged (ADR-0026).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -22,7 +25,7 @@ use super::{Pane, ScenesRail};
 use crate::services::UiServices;
 use crate::views::production::arrange;
 
-/// The hint of the display or color a source uses now.
+/// The hint of the display, window or color a source uses now.
 const IN_USE: &str = "In use";
 
 /// Colors offered for color sources, as `0xRRGGBBAA`.
@@ -35,16 +38,61 @@ pub(super) const COLORS: [(&str, u32); 6] = [
     ("Chroma blue", 0x00_47_BB_FF),
 ];
 
-/// The displays as the rail knows them.
+/// The displays or the windows as the rail knows them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) enum Displays {
+pub(super) enum Targets {
     /// Not listed yet.
     #[default]
     Loading,
-    /// The connected displays, in the capture adapter's order.
+    /// What can be captured, in the capture adapter's order.
     Listed(Vec<CaptureTarget>),
     /// Why they could not be listed.
     Failed(String),
+}
+
+/// The lists a capture source's menu offers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct CaptureLists {
+    /// The connected displays.
+    pub displays: Targets,
+    /// The open windows, front to back.
+    pub windows: Targets,
+}
+
+/// Which list a capture source chooses from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TargetKind {
+    Display,
+    Window,
+}
+
+impl TargetKind {
+    /// The kind of list `kind` chooses from, if it captures a display or a
+    /// window.
+    fn of(kind: &SourceKind) -> Option<Self> {
+        match kind {
+            SourceKind::Display { .. } => Some(Self::Display),
+            SourceKind::Window { .. } => Some(Self::Window),
+            _ => None,
+        }
+    }
+
+    /// What the menu says while listing, when the list is empty, and when
+    /// the chosen target is not in it.
+    fn captions(self) -> [&'static str; 3] {
+        match self {
+            Self::Display => [
+                "Looking for displays…",
+                "No display found.",
+                "The chosen display is not connected.",
+            ],
+            Self::Window => [
+                "Looking for windows…",
+                "No window found.",
+                "The chosen window is not open.",
+            ],
+        }
+    }
 }
 
 /// The settings at the top of `item`'s menu, ending with a separator;
@@ -52,7 +100,7 @@ pub(super) enum Displays {
 pub(super) fn settings_lines(
     collection: &SceneCollection,
     item: &SceneItem,
-    displays: &Displays,
+    lists: &CaptureLists,
 ) -> Vec<MenuLine> {
     let ItemContent::Source(id) = item.content else {
         return Vec::new();
@@ -62,8 +110,12 @@ pub(super) fn settings_lines(
     };
     let mut lines = vec![MenuLine::Section(source.kind.tag().label())];
     match &source.kind {
-        SourceKind::Display { target, cursor } => {
-            lines.extend(display_lines(id, target.as_ref(), displays));
+        SourceKind::Display { target, cursor } | SourceKind::Window { target, cursor } => {
+            let (kind, list) = match &source.kind {
+                SourceKind::Display { .. } => (TargetKind::Display, &lists.displays),
+                _ => (TargetKind::Window, &lists.windows),
+            };
+            lines.extend(target_lines(id, target.as_ref(), list, kind));
             let label = if *cursor {
                 "Hide cursor"
             } else {
@@ -85,7 +137,7 @@ pub(super) fn settings_lines(
                 )
             }));
         }
-        SourceKind::Window { .. } | SourceKind::VideoDevice { .. } | SourceKind::Text { .. } => {
+        SourceKind::VideoDevice { .. } | SourceKind::Text { .. } => {
             lines.push(MenuLine::Caption("Not available yet.".into()));
         }
     }
@@ -93,20 +145,20 @@ pub(super) fn settings_lines(
     lines
 }
 
-/// One entry per display, the one in use marked; a note when there is
-/// none or when the chosen one is not connected.
-fn display_lines(
+/// One entry per display or window, the one in use marked; a note when
+/// there is none or when the chosen one is gone.
+fn target_lines(
     source: SourceId,
     current: Option<&CaptureTarget>,
-    displays: &Displays,
+    targets: &Targets,
+    kind: TargetKind,
 ) -> Vec<MenuLine> {
-    let list = match displays {
-        Displays::Loading => return vec![MenuLine::Caption("Looking for displays…".into())],
-        Displays::Failed(reason) => return vec![MenuLine::Caption(reason.clone())],
-        Displays::Listed(list) if list.is_empty() => {
-            return vec![MenuLine::Caption("No display found.".into())]
-        }
-        Displays::Listed(list) => list,
+    let [loading, none, missing] = kind.captions();
+    let list = match targets {
+        Targets::Loading => return vec![MenuLine::Caption(loading.into())],
+        Targets::Failed(reason) => return vec![MenuLine::Caption(reason.clone())],
+        Targets::Listed(list) if list.is_empty() => return vec![MenuLine::Caption(none.into())],
+        Targets::Listed(list) => list,
     };
     let in_use = |target: &CaptureTarget| current.is_some_and(|chosen| chosen.key == target.key);
     let mut lines: Vec<MenuLine> = list
@@ -117,16 +169,14 @@ fn display_lines(
                 entry(
                     target.label.clone(),
                     &[],
-                    Command::ChooseDisplay(source, index),
+                    Command::ChooseTarget(source, index),
                 ),
                 in_use(target).then_some(IN_USE),
             )
         })
         .collect();
     if current.is_some() && !list.iter().any(in_use) {
-        lines.push(MenuLine::Caption(
-            "The chosen display is not connected.".into(),
-        ));
+        lines.push(MenuLine::Caption(missing.into()));
     }
     lines
 }
@@ -139,34 +189,56 @@ fn file_name(file: &str) -> Option<String> {
 }
 
 impl ScenesRail {
-    /// List the displays again if `kind` is the menu of a display source.
-    pub(super) fn refresh_displays_for(&mut self, kind: MenuKind, cx: &mut Context<'_, Self>) {
+    /// List the displays or the windows again if `kind` is the menu of a
+    /// display or window source.
+    pub(super) fn refresh_targets_for(&mut self, kind: MenuKind, cx: &mut Context<'_, Self>) {
         let MenuKind::Item(item) = kind else {
             return;
         };
-        let is_display = self
+        let Some(target) = self
             .active_scene()
             .and_then(|scene| scene.item(item))
             .and_then(|item| match item.content {
                 ItemContent::Source(id) => self.snapshot.source(id),
                 _ => None,
             })
-            .is_some_and(|source| matches!(source.kind, SourceKind::Display { .. }));
-        if !is_display || self.displays_task.is_some() {
+            .and_then(|source| TargetKind::of(&source.kind))
+        else {
+            return;
+        };
+        let task = match target {
+            TargetKind::Display => &self.displays_task,
+            TargetKind::Window => &self.windows_task,
+        };
+        if task.is_some() {
             return;
         }
         let targets = Arc::clone(&cx.global::<UiServices>().capture_targets);
-        self.displays_task = Some(cx.spawn(async move |this, cx| {
+        let spawned = cx.spawn(async move |this, cx| {
             let listed = cx
                 .background_executor()
-                .spawn(async move { targets.displays() })
+                .spawn(async move {
+                    match target {
+                        TargetKind::Display => targets.displays(),
+                        TargetKind::Window => targets.windows(),
+                    }
+                })
                 .await;
             this.update(cx, |rail, cx| {
-                rail.displays_task = None;
-                rail.displays = match listed {
-                    Ok(list) => Displays::Listed(list),
-                    Err(reason) => Displays::Failed(reason),
+                let listed = match listed {
+                    Ok(list) => Targets::Listed(list),
+                    Err(reason) => Targets::Failed(reason),
                 };
+                match target {
+                    TargetKind::Display => {
+                        rail.displays_task = None;
+                        rail.captures.displays = listed;
+                    }
+                    TargetKind::Window => {
+                        rail.windows_task = None;
+                        rail.captures.windows = listed;
+                    }
+                }
                 // Entries moved: a menu opened from the keyboard starts on
                 // the first one again.
                 if let Some(open) = rail.menu.as_ref() {
@@ -180,7 +252,11 @@ impl ScenesRail {
                 cx.notify();
             })
             .ok();
-        }));
+        });
+        match target {
+            TargetKind::Display => self.displays_task = Some(spawned),
+            TargetKind::Window => self.windows_task = Some(spawned),
+        }
     }
 
     /// The kind of `source` now, if it still exists.
@@ -194,44 +270,64 @@ impl ScenesRail {
         self.apply(result, cx);
     }
 
-    /// Capture display number `index` of the list shown.
-    pub(super) fn choose_display(
+    /// Capture display or window number `index` of the list shown.
+    pub(super) fn choose_target(
         &mut self,
         source: SourceId,
         index: usize,
         cx: &mut Context<'_, Self>,
     ) {
-        let Displays::Listed(list) = &self.displays else {
+        let Some(kind) = self.source_kind(source) else {
+            return;
+        };
+        let Some(target) = TargetKind::of(&kind) else {
+            return;
+        };
+        let list = match target {
+            TargetKind::Display => &self.captures.displays,
+            TargetKind::Window => &self.captures.windows,
+        };
+        let Targets::Listed(list) = list else {
             return;
         };
         let Some(chosen) = list.get(index).cloned() else {
             return;
         };
-        let Some(SourceKind::Display { target, cursor }) = self.source_kind(source) else {
-            return;
-        };
-        if target
-            .as_ref()
-            .is_some_and(|target| target.key == chosen.key)
-        {
-            return;
-        }
-        let kind = SourceKind::Display {
-            target: Some(chosen),
-            cursor,
+        let kind = match kind {
+            SourceKind::Display {
+                target: Some(now), ..
+            }
+            | SourceKind::Window {
+                target: Some(now), ..
+            } if now.key == chosen.key => return,
+            SourceKind::Display { cursor, .. } => SourceKind::Display {
+                target: Some(chosen),
+                cursor,
+            },
+            SourceKind::Window { cursor, .. } => SourceKind::Window {
+                target: Some(chosen),
+                cursor,
+            },
+            _ => return,
         };
         self.set_kind(source, kind, cx);
     }
 
-    /// Show or hide the cursor of a display source.
+    /// Show or hide the cursor of a display or window source.
     pub(super) fn set_cursor(
         &mut self,
         source: SourceId,
         cursor: bool,
         cx: &mut Context<'_, Self>,
     ) {
-        if let Some(SourceKind::Display { target, .. }) = self.source_kind(source) {
-            self.set_kind(source, SourceKind::Display { target, cursor }, cx);
+        match self.source_kind(source) {
+            Some(SourceKind::Display { target, .. }) => {
+                self.set_kind(source, SourceKind::Display { target, cursor }, cx);
+            }
+            Some(SourceKind::Window { target, .. }) => {
+                self.set_kind(source, SourceKind::Window { target, cursor }, cx);
+            }
+            _ => {}
         }
     }
 
@@ -376,7 +472,7 @@ mod tests {
     fn settings(
         tag: SourceKindTag,
         edit: impl FnOnce(&SceneService, SourceId),
-        displays: &Displays,
+        lists: &CaptureLists,
     ) -> Vec<String> {
         let service = SceneService::in_memory();
         let scene = service.add_scene(Some("Main")).unwrap();
@@ -386,12 +482,15 @@ mod tests {
         edit(&service, source);
         let snapshot = service.snapshot();
         let found = snapshot.scene(scene).unwrap().item(item).unwrap();
-        labels(&settings_lines(&snapshot, found, displays))
+        labels(&settings_lines(&snapshot, found, lists))
     }
 
     #[test]
     fn a_display_source_lists_the_displays_and_marks_the_one_in_use() {
-        let listed = Displays::Listed(vec![target("a", "Display 1"), target("b", "Display 2")]);
+        let listed = CaptureLists {
+            displays: Targets::Listed(vec![target("a", "Display 1"), target("b", "Display 2")]),
+            windows: Targets::Loading,
+        };
         let choose_b = |service: &SceneService, source| {
             let kind = SourceKind::Display {
                 target: Some(target("b", "Display 2")),
@@ -419,16 +518,58 @@ mod tests {
         let lines = settings(SourceKindTag::Display, choose_c, &listed);
         assert!(lines.contains(&"(The chosen display is not connected.)".to_owned()));
         assert!(lines.contains(&"Show cursor".to_owned()));
-        let loading = settings(SourceKindTag::Display, |_, _| {}, &Displays::Loading);
+        let loading = settings(SourceKindTag::Display, |_, _| {}, &CaptureLists::default());
         assert_eq!(loading[1], "(Looking for displays…)");
-        let failed = Displays::Failed("Not on this system.".into());
+        let failed = CaptureLists {
+            displays: Targets::Failed("Not on this system.".into()),
+            windows: Targets::Loading,
+        };
         let lines = settings(SourceKindTag::Display, |_, _| {}, &failed);
         assert_eq!(lines[1], "(Not on this system.)");
     }
 
     #[test]
+    fn a_window_source_lists_the_windows_and_says_when_its_window_closed() {
+        let listed = CaptureLists {
+            displays: Targets::Listed(vec![target("d", "Display 1")]),
+            windows: Targets::Listed(vec![target("w1", "Editor"), target("w2", "Browser")]),
+        };
+        let choose = |key: &'static str, cursor: bool| {
+            move |service: &SceneService, source| {
+                let kind = SourceKind::Window {
+                    target: Some(target(key, "Old title")),
+                    cursor,
+                };
+                service.set_source_kind(source, kind, None).unwrap();
+            }
+        };
+        assert_eq!(
+            settings(SourceKindTag::Window, choose("w2", true), &listed),
+            [
+                "# Window",
+                "Editor",
+                "Browser [In use]",
+                "Hide cursor",
+                "---"
+            ]
+        );
+        let lines = settings(SourceKindTag::Window, choose("gone", false), &listed);
+        assert!(lines.contains(&"(The chosen window is not open.)".to_owned()));
+        assert!(lines.contains(&"Show cursor".to_owned()));
+        assert!(!lines.contains(&"Display 1".to_owned()), "windows only");
+        let loading = settings(SourceKindTag::Window, |_, _| {}, &CaptureLists::default());
+        assert_eq!(loading[1], "(Looking for windows…)");
+        let empty = CaptureLists {
+            displays: Targets::Loading,
+            windows: Targets::Listed(Vec::new()),
+        };
+        let lines = settings(SourceKindTag::Window, |_, _| {}, &empty);
+        assert_eq!(lines[1], "(No window found.)");
+    }
+
+    #[test]
     fn image_color_and_other_sources_offer_their_own_settings() {
-        let none = Displays::Loading;
+        let none = CaptureLists::default();
         let lines = settings(SourceKindTag::Image, |_, _| {}, &none);
         assert_eq!(lines, ["# Image", "Choose image…", "---"]);
         let chosen = |service: &SceneService, source| {
@@ -444,11 +585,7 @@ mod tests {
         assert_eq!(lines[1], "Violet [In use]");
         assert_eq!(lines.len(), COLORS.len() + 2);
 
-        for tag in [
-            SourceKindTag::Window,
-            SourceKindTag::VideoDevice,
-            SourceKindTag::Text,
-        ] {
+        for tag in [SourceKindTag::VideoDevice, SourceKindTag::Text] {
             let lines = settings(tag, |_, _| {}, &none);
             assert_eq!(lines[1], "(Not available yet.)");
         }
