@@ -1,6 +1,6 @@
 //! Mixer dock under the preview or at the foot of the right rail
-//! (TASK.md 11.4, ADR-0041) and its strips (TASK.md 6.5, ADR-0074). It
-//! folds to its header bar.
+//! (TASK.md 11.4, ADR-0041) and its strips (TASK.md 6.5, ADR-0074, and
+//! ADR-0110 for an input's trim). It folds to its header bar.
 //!
 //! The dock is drawn by Production, with the pointer light of its other
 //! panels; the strips are their own view ([`MixerPanel`]), drawn from its
@@ -18,6 +18,7 @@ mod preset_files;
 mod rows;
 #[cfg(test)]
 mod tests;
+mod trim;
 
 use gpui::{prelude::*, px, Context, Div, Role, StyleRefinement};
 use openrecord_application::ports::workspace::MixerDock;

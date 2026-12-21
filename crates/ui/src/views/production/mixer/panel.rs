@@ -6,7 +6,9 @@
 //! it for undo. Service calls may write the disk, so they run on the
 //! background executor; the panel shows a change at once and sends one
 //! edit per strip at a time, the latest value winning. The edits of one
-//! fader drag or one held key make one undo step ([`EditGesture`]). The
+//! fader drag or one held key make one undo step ([`EditGesture`]). An
+//! input's trim (ADR-0110) is sent the same way, through its own queue,
+//! since the service takes it apart from the strip. The
 //! effects editor of one strip at a time sends its changes the same way
 //! ([`super::editor`]).
 //!
@@ -32,6 +34,7 @@ use super::effects::{EffectQueue, EffectsEditor};
 use super::fader;
 use super::pan;
 use super::rows::{self, StripRow};
+use super::trim;
 use crate::services::UiServices;
 
 /// Time between two meter reads: 30 per second.
@@ -291,7 +294,94 @@ impl MixerPanel {
                 .effects
                 .as_ref()
                 .is_some_and(|editor| editor.deferred.is_some())
-            || self.strips.iter().any(|row| row.edits.busy())
+            || self
+                .strips
+                .iter()
+                .any(|row| row.edits.busy() || row.trim_edits.busy())
+    }
+
+    /// Show `trim` on the input strip `index` at once and send it to the
+    /// routing, under `gesture`. A strip that is not an input has no
+    /// trim.
+    pub(super) fn change_trim(
+        &mut self,
+        index: usize,
+        trim: f32,
+        gesture: Option<EditGesture>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(row) = self.strips.get_mut(index) else {
+            return;
+        };
+        let Some(shown) = row.trim else {
+            return;
+        };
+        if shown.to_bits() == trim.to_bits() {
+            return;
+        }
+        row.show_trim(trim);
+        row.trim_edits.pending = Some((trim, gesture));
+        self.error = None;
+        if !row.trim_edits.in_flight {
+            self.send_trim_edit(index, cx);
+        }
+        cx.notify();
+    }
+
+    /// Send the waiting trim edit of strip `index`.
+    fn send_trim_edit(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(routing) = self.routing.clone() else {
+            return;
+        };
+        let Some(row) = self.strips.get_mut(index) else {
+            return;
+        };
+        let NodeRef::Input(input) = row.node else {
+            row.trim_edits = rows::EditQueue::default();
+            return;
+        };
+        let Some((trim, gesture)) = row.trim_edits.pending.take() else {
+            row.trim_edits.in_flight = false;
+            return;
+        };
+        row.trim_edits.in_flight = true;
+        let node = row.node;
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    routing
+                        .set_input_trim(input, trim, gesture)
+                        .map(|_| ())
+                        .map_err(|error| error.to_string())
+                })
+                .await;
+            this.update(cx, |panel, cx| panel.trim_edit_done(node, result, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn trim_edit_done(
+        &mut self,
+        node: NodeRef,
+        result: Result<(), String>,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let index = self.index_of(node);
+        if let Err(error) = result {
+            self.error = Some(format!("The trim change was not applied: {error}").into());
+            if let Some(row) = index.and_then(|index| self.strips.get_mut(index)) {
+                row.trim_edits = rows::EditQueue::default();
+            }
+            // Show what the routing holds.
+            self.reload(cx);
+            cx.notify();
+            return;
+        }
+        if let Some(index) = index {
+            self.send_trim_edit(index, cx);
+        }
     }
 
     /// Undo (`redo` false) or redo the last change of the routing. Ignored
@@ -467,6 +557,68 @@ impl MixerPanel {
         self.change_strip(index, strip, None, cx);
     }
 
+    /// A key pressed on the trim control of strip `index`: returns
+    /// whether the control took it. Only an input's strip has one. `held`
+    /// is a key repeat, which continues the gesture of the press before
+    /// it.
+    pub(super) fn trim_key(
+        &mut self,
+        index: usize,
+        key: &str,
+        held: bool,
+        cx: &mut Context<'_, Self>,
+    ) -> bool {
+        let Some((shown, last)) = self
+            .strips
+            .get(index)
+            .and_then(|row| row.trim.map(|trim| (trim, row.gesture)))
+        else {
+            return false;
+        };
+        let Some(trim) = trim::step_for_key(shown, key) else {
+            return false;
+        };
+        let gesture = match last {
+            Some(gesture) if held => gesture,
+            _ => self.next_gesture(),
+        };
+        if let Some(row) = self.strips.get_mut(index) {
+            row.gesture = Some(gesture);
+        }
+        self.change_trim(index, trim, Some(gesture), cx);
+        true
+    }
+
+    /// Set the trim of strip `index` from the pointer at `position`
+    /// across the control (0 at the left end), as part of the drag that
+    /// started with the press (`start`).
+    pub(super) fn drag_trim(
+        &mut self,
+        index: usize,
+        position: f32,
+        start: bool,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let gesture = match self.strips.get(index).and_then(|row| row.gesture) {
+            Some(gesture) if !start => gesture,
+            _ => self.next_gesture(),
+        };
+        let Some(row) = self.strips.get_mut(index).filter(|row| row.trim.is_some()) else {
+            return;
+        };
+        row.gesture = Some(gesture);
+        self.change_trim(index, trim::trim_at(position), Some(gesture), cx);
+    }
+
+    /// Put the trim of strip `index` back to 0 dB, as its own step.
+    pub(super) fn reset_trim(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(row) = self.strips.get_mut(index).filter(|row| row.trim.is_some()) else {
+            return;
+        };
+        row.gesture = None;
+        self.change_trim(index, 1.0, None, cx);
+    }
+
     /// Mute or unmute strip `index`.
     pub(super) fn toggle_mute(&mut self, index: usize, cx: &mut Context<'_, Self>) {
         let Some(row) = self.strips.get(index) else {
@@ -515,6 +667,20 @@ impl MixerPanel {
     ) {
         if let Some(row) = self.strips.get(index) {
             let focus = row.focus.fader.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
+    }
+
+    /// Focus the trim control of strip `index` once the event being
+    /// handled is done, as a press on the fader does.
+    pub(super) fn focus_trim_later(
+        &self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        if let Some(row) = self.strips.get(index) {
+            let focus = row.focus.trim.clone();
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
     }

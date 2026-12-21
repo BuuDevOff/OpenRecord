@@ -2,8 +2,8 @@
 //!
 //! Each strip is a column of glass: its name, the stereo meter with its
 //! hold marks beside the fader, the fader's readout, the mute, solo,
-//! clipping and effects buttons, and under them the pan of a stereo
-//! strip. The effects editor of a strip ([`super::draw_effects`]) floats
+//! clipping and effects buttons, and under them the trim of an input
+//! (ADR-0110) and the pan of a stereo strip. The effects editor of a strip ([`super::draw_effects`]) floats
 //! over what is above the mixer. Every
 //! control is a Tab stop with the shared
 //! focus ring. Drawing formats nothing and builds the same elements
@@ -21,6 +21,7 @@ use super::meter::{MeterView, CHANNELS};
 use super::pan;
 use super::panel::MixerPanel;
 use super::rows::StripRow;
+use super::trim;
 use crate::components::{empty_state, focus_ring, ghost_button};
 use crate::probe;
 use crate::theme::{Appearance, Palette};
@@ -58,6 +59,8 @@ const PAN_HEIGHT: f32 = 14.0;
 pub(super) const PAN_KNOB: f32 = 10.0;
 /// Width of the pan's readout, enough for "R100".
 const PAN_READOUT: f32 = 30.0;
+/// Width of the trim's readout, enough for "-23.5 dB".
+const TRIM_READOUT: f32 = 40.0;
 /// Gap between the mixer and the effects editor floating over it.
 const EDITOR_OFFSET: f32 = 6.0;
 /// Room the effects editor keeps from the window's edges.
@@ -97,6 +100,10 @@ struct FaderDrag(usize);
 /// What a pan drag carries: the strip it started on.
 #[derive(Debug, Clone, Copy)]
 struct PanDrag(usize);
+
+/// What a trim drag carries: the strip it started on.
+#[derive(Debug, Clone, Copy)]
+struct TrimDrag(usize);
 
 /// What a fader drag shows under the pointer: nothing, the thumb moves.
 pub(super) struct NoPreview;
@@ -515,6 +522,114 @@ fn pan_row(
     )
 }
 
+/// The trim control of strip `index` and its readout, drawn like the pan
+/// from its centre (0 dB). A strip that is not an input has none; its row
+/// keeps the height so that strips line up.
+fn trim_row(
+    index: usize,
+    row: &StripRow,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let line = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::XS))
+        .h(px(PAN_HEIGHT));
+    let Some(value) = row.trim else {
+        return line;
+    };
+    let travel = row.trim_travel.clone();
+    let measure = canvas(
+        move |laid_out, _, _| travel.set(Some(laid_out)),
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_full();
+    let pressed = row.trim_travel.clone();
+    let control = div()
+        .id(("mixer-trim", index))
+        .debug_selector(move || format!("mixer-trim-{index}"))
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .rounded(px(radius::SM))
+        .cursor_pointer()
+        .role(Role::Slider)
+        .aria_label(row.texts.trim_name.clone())
+        .aria_value(row.texts.trim.clone())
+        .aria_numeric_value(f64::from(
+            fader::gain_to_db(value).unwrap_or(f32::NEG_INFINITY),
+        ))
+        .aria_min_numeric_value(f64::from(trim::FLOOR_DB))
+        .aria_max_numeric_value(f64::from(trim::TOP_DB))
+        .child(measure)
+        .child(pan_parts(trim::position(value), palette))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |panel, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                if let Some(bounds) = pressed.get() {
+                    let at = pan_position(
+                        f32::from(event.position.x),
+                        f32::from(bounds.origin.x),
+                        f32::from(bounds.size.width),
+                    );
+                    panel.drag_trim(index, at, true, cx);
+                }
+                panel.focus_trim_later(index, window, cx);
+            }),
+        )
+        .on_drag(TrimDrag(index), |_, _, _, cx| cx.new(|_| NoPreview))
+        .on_drag_move(
+            cx.listener(move |panel, event: &DragMoveEvent<TrimDrag>, _, cx| {
+                if event.drag(cx).0 != index {
+                    return;
+                }
+                let at = pan_position(
+                    f32::from(event.event.position.x),
+                    f32::from(event.bounds.origin.x),
+                    f32::from(event.bounds.size.width),
+                );
+                panel.drag_trim(index, at, false, cx);
+            }),
+        )
+        .on_click(cx.listener(move |panel, event: &ClickEvent, _, cx| {
+            if event.click_count() >= 2 {
+                panel.reset_trim(index, cx);
+            }
+        }))
+        .on_key_down(cx.listener(move |panel, event: &KeyDownEvent, _, cx| {
+            let modifiers = event.keystroke.modifiers;
+            if modifiers.control || modifiers.alt || modifiers.platform {
+                return;
+            }
+            if panel.trim_key(index, &event.keystroke.key, event.is_held, cx) {
+                cx.stop_propagation();
+            }
+        }));
+    line.child(reachable(
+        control,
+        &row.focus.trim,
+        keyboard,
+        palette,
+        window,
+    ))
+    .child(
+        div()
+            .flex_none()
+            .w(px(TRIM_READOUT))
+            .text_right()
+            .text_size(px(font_size::CAPTION))
+            .line_height(px(line_height::CAPTION))
+            .text_color(palette.text_muted)
+            .child(row.texts.trim.clone()),
+    )
+}
+
 /// A small square button of a strip: the smallest hit target.
 pub(super) fn small_button(
     id: (&'static str, usize),
@@ -674,7 +789,8 @@ fn controls(
         .child(clip_button(index, row, keyboard, palette, window, cx))
 }
 
-/// Strip `index`: its name over its meter, its fader and its controls.
+/// Strip `index`: its name over its meter, its fader and its controls,
+/// then its trim and its pan.
 fn strip(
     index: usize,
     row: &StripRow,
@@ -730,6 +846,7 @@ fn strip(
                 .child(fader(index, row, keyboard, palette, window, cx))
                 .child(controls(index, row, keyboard, palette, window, cx)),
         )
+        .child(trim_row(index, row, keyboard, palette, window, cx))
         .child(pan_row(index, row, keyboard, palette, window, cx))
 }
 

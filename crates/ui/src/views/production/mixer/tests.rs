@@ -25,6 +25,7 @@ use openrecord_domain::audio_routing::{
 use super::effects::{Stop, BAD_NAME};
 use super::fader;
 use super::panel::{MixerPanel, METER_PERIOD};
+use super::trim;
 use crate::services::{AudioServices, UiServices};
 use crate::theme::{Appearance, ThemeSettings};
 use crate::views::production::ProductionView;
@@ -261,6 +262,7 @@ fn focused(rig: &mut Rig, index: usize) -> Option<&'static str> {
                 ("solo", &focus.solo),
                 ("clip", &focus.clip),
                 ("effects", &focus.effects),
+                ("trim", &focus.trim),
                 ("pan", &focus.pan),
             ]
             .into_iter()
@@ -546,6 +548,174 @@ fn a_strip_that_is_not_stereo_has_no_pan() {
     });
     assert!(!took);
     assert_eq!(strip_of(&rig, track), Strip::default());
+}
+
+/// The trim of the first input, as the routing holds it.
+fn trim_of(rig: &Rig) -> f32 {
+    rig.routing.document().inputs[0].trim
+}
+
+/// The trim the engine's plan gives the first input's source.
+fn planned_trim(rig: &Rig) -> f32 {
+    let key = SourceKey(rig.routing.document().inputs[0].id.get());
+    rig.routing
+        .plan()
+        .sources
+        .iter()
+        .find(|source| source.key == key)
+        .expect("the input's source")
+        .gain
+}
+
+fn undo_all(rig: &mut Rig) -> usize {
+    let mut steps = 0;
+    while rig.routing.can_undo() {
+        rig.routing.undo().expect("a step");
+        steps += 1;
+    }
+    rig.panel.update(&mut rig.cx, MixerPanel::reload);
+    frames(&mut rig.cx, 2);
+    steps
+}
+
+#[test]
+fn the_trim_of_an_input_takes_the_keyboard_and_reaches_the_engine_plan() {
+    let mut rig = open(default_document());
+    let input = NodeRef::Input(rig.routing.document().inputs[0].id);
+    let index = index_of(&rig, input);
+    assert_eq!(index, 0);
+    assert!(rig.cx.debug_bounds("mixer-trim-0").is_some());
+
+    // After the clipping indicator, Tab reaches the trim, then the pan.
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        let focus = panel.read_with(cx, |panel, _| panel.strips[index].focus.clip.clone());
+        window.focus(&focus, cx);
+    });
+    frames(&mut rig.cx, 1);
+    press(&mut rig.cx, "tab");
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, index), Some("trim"));
+
+    // Whole decibels per arrow, six per Page key, each stored by the
+    // routing and carried by the engine's plan as the source's trim.
+    press(&mut rig.cx, "up");
+    assert!((db(trim_of(&rig)) - 1.0).abs() < 1e-3);
+    press(&mut rig.cx, "pageup");
+    assert!((db(trim_of(&rig)) - 6.0).abs() < 1e-3);
+    press(&mut rig.cx, "left");
+    assert!((db(trim_of(&rig)) - 5.0).abs() < 1e-3);
+    assert_eq!(planned_trim(&rig).to_bits(), trim_of(&rig).to_bits());
+    frames(&mut rig.cx, 1);
+    let readout = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.strips[index].texts.trim.clone());
+    assert_eq!(readout.as_ref(), "+5.0 dB");
+    // The fader is untouched: the trim is apart from the strip.
+    assert_eq!(strip_of(&rig, input), Strip::default());
+
+    // Home goes back to exactly 0 dB; each press was a step of its own.
+    press(&mut rig.cx, "home");
+    assert_eq!(trim_of(&rig).to_bits(), 1.0_f32.to_bits());
+    assert_eq!(planned_trim(&rig).to_bits(), 1.0_f32.to_bits());
+    assert_eq!(undo_all(&mut rig), 4);
+
+    // Tab goes on to the pan.
+    press(&mut rig.cx, "tab");
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, index), Some("pan"));
+
+    // A bus or a track has no trim.
+    assert!(rig.cx.debug_bounds("mixer-trim-1").is_none());
+    assert!(rig.cx.debug_bounds("mixer-trim-2").is_none());
+    let took = rig
+        .panel
+        .update(&mut rig.cx, |panel, cx| panel.trim_key(1, "up", false, cx));
+    assert!(!took);
+    assert!(!rig.routing.can_undo());
+}
+
+#[test]
+fn a_held_trim_key_and_a_trim_drag_are_one_undo_step_each() {
+    let mut rig = open(default_document());
+    let panel = rig.panel.clone();
+    rig.cx.update(|window, cx| {
+        let focus = panel.read_with(cx, |panel, _| panel.strips[0].focus.trim.clone());
+        window.focus(&focus, cx);
+    });
+    frames(&mut rig.cx, 1);
+    assert_eq!(focused(&mut rig, 0), Some("trim"));
+
+    // Down, held for five repeats: six decibels down, one step.
+    key_down(&mut rig.cx, "down", false);
+    for _ in 0..5 {
+        key_down(&mut rig.cx, "down", true);
+    }
+    rig.cx.simulate_event(KeyUpEvent {
+        keystroke: Keystroke::parse("down").expect("a keystroke"),
+    });
+    rig.cx.run_until_parked();
+    assert!((db(trim_of(&rig)) + 6.0).abs() < 1e-3);
+    assert_eq!(undo_all(&mut rig), 1, "the held key was one step");
+    assert_eq!(trim_of(&rig).to_bits(), 1.0_f32.to_bits());
+
+    // A drag from the centre to the right end: one step, at the top, and
+    // the press takes the focus.
+    focus_fader(&mut rig, 0);
+    let at = on_slider(&mut rig, "mixer-trim-0");
+    rig.cx
+        .simulate_mouse_down(at(0.5), MouseButton::Left, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert_eq!(trim_of(&rig).to_bits(), 1.0_f32.to_bits());
+    for step in 1..=10_u8 {
+        let position = 0.5 + 0.5 * f32::from(step) / 10.0;
+        rig.cx
+            .simulate_mouse_move(at(position), MouseButton::Left, Modifiers::none());
+        rig.cx.run_until_parked();
+    }
+    rig.cx
+        .simulate_mouse_up(at(1.0), MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    assert!((db(trim_of(&rig)) - trim::TOP_DB).abs() < 1e-3);
+    assert_eq!(
+        focused(&mut rig, 0),
+        Some("trim"),
+        "a press takes the focus"
+    );
+    assert_eq!(undo_all(&mut rig), 1, "the drag was one step");
+
+    // A press a quarter of the way: -12 dB, on the half-decibel steps.
+    rig.cx
+        .simulate_mouse_down(at(0.25), MouseButton::Left, Modifiers::none());
+    rig.cx
+        .simulate_mouse_up(at(0.25), MouseButton::Left, Modifiers::none());
+    frames(&mut rig.cx, 2);
+    assert!((db(trim_of(&rig)) + 12.0).abs() < 1e-3);
+
+    // A double click puts it back to 0 dB.
+    double_click(&mut rig.cx, at(0.25));
+    frames(&mut rig.cx, 2);
+    assert_eq!(trim_of(&rig).to_bits(), 1.0_f32.to_bits());
+}
+
+#[test]
+fn a_trim_and_a_fader_change_sent_together_both_land() {
+    let mut rig = open(default_document());
+    let input = NodeRef::Input(rig.routing.document().inputs[0].id);
+    rig.panel.update(&mut rig.cx, |panel, cx| {
+        assert!(panel.trim_key(0, "pageup", false, cx));
+        assert!(panel.fader_key(0, "down", false, cx));
+        assert!(panel.trim_key(0, "up", false, cx));
+    });
+    rig.cx.run_until_parked();
+    frames(&mut rig.cx, 2);
+    assert!((db(trim_of(&rig)) - 7.0).abs() < 1e-3);
+    assert!((db(strip_of(&rig, input).gain) + 1.0).abs() < 1e-3);
+    let (shown_trim, shown_gain) = rig.panel.read_with(&rig.cx, |panel, _| {
+        (panel.strips[0].trim, panel.strips[0].strip.gain)
+    });
+    assert_eq!(shown_trim.map(f32::to_bits), Some(trim_of(&rig).to_bits()));
+    assert_eq!(shown_gain.to_bits(), strip_of(&rig, input).gain.to_bits());
 }
 
 #[test]

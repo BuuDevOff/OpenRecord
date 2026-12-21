@@ -1,5 +1,6 @@
 //! The mixer's strips, one per input, bus and track of the routing
-//! (TASK.md 6.5, ADR-0074), and what each one keeps between frames.
+//! (TASK.md 6.5, ADR-0074), and what each one keeps between frames. An
+//! input's strip also has its trim (ADR-0110).
 //!
 //! A strip's texts are built when the routing is read or the strip
 //! changes, never while drawing: the meters redraw the mixer many times a
@@ -32,6 +33,8 @@ pub(super) struct StripFocus {
     pub(super) clip: FocusHandle,
     /// The button that opens the strip's effects.
     pub(super) effects: FocusHandle,
+    /// The trim control, drawn on input strips only.
+    pub(super) trim: FocusHandle,
     /// The pan control, drawn on stereo strips only.
     pub(super) pan: FocusHandle,
 }
@@ -45,6 +48,7 @@ impl StripFocus {
             solo: stop(),
             clip: stop(),
             effects: stop(),
+            trim: stop(),
             pan: stop(),
         }
     }
@@ -71,10 +75,15 @@ pub(super) struct StripTexts {
     pub(super) pan_value: SharedString,
     /// What a screen reader says of the pan control.
     pub(super) pan_name: SharedString,
+    /// The trim's readout, such as "+6.0 dB"; empty on a strip without
+    /// a trim.
+    pub(super) trim: SharedString,
+    /// What a screen reader says of the trim control.
+    pub(super) trim_name: SharedString,
 }
 
 impl StripTexts {
-    fn new(name: &str, strip: Strip) -> Self {
+    fn new(name: &str, strip: Strip, trim: Option<f32>) -> Self {
         Self {
             gain: fader::label(strip.gain),
             fader: format!("Fader of {name}").into(),
@@ -85,21 +94,32 @@ impl StripTexts {
             pan: pan::label(strip.pan),
             pan_value: pan::spoken(strip.pan),
             pan_name: format!("Pan of {name}").into(),
+            trim: trim.map_or_else(SharedString::default, fader::label),
+            trim_name: format!("Trim of {name}").into(),
         }
     }
 }
 
-/// An edit of the strip on its way to the routing service: one at a
-/// time, and the latest value wins.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub(super) struct EditQueue {
+/// An edit of the strip (or of an input's trim) on its way to the
+/// routing service: one at a time, and the latest value wins.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct EditQueue<T = Strip> {
     /// An edit is with the service.
     pub(super) in_flight: bool,
     /// The value to send once it answers.
-    pub(super) pending: Option<(Strip, Option<EditGesture>)>,
+    pub(super) pending: Option<(T, Option<EditGesture>)>,
 }
 
-impl EditQueue {
+impl<T> Default for EditQueue<T> {
+    fn default() -> Self {
+        Self {
+            in_flight: false,
+            pending: None,
+        }
+    }
+}
+
+impl<T> EditQueue<T> {
     /// Whether an edit is in flight or waiting.
     pub(super) fn busy(&self) -> bool {
         self.in_flight || self.pending.is_some()
@@ -124,12 +144,17 @@ pub(super) struct StripRow {
     /// Fader, mute and solo as shown: the routing's, or the user's last
     /// change while it is on its way.
     pub(super) strip: Strip,
+    /// The trim of an input as shown, the same way; `None` on a strip
+    /// that is not an input.
+    pub(super) trim: Option<f32>,
     pub(super) texts: StripTexts,
     pub(super) meter: StripMeter,
     /// What the meter showed when last drawn.
     pub(super) shown: MeterView,
     pub(super) focus: StripFocus,
     pub(super) edits: EditQueue,
+    /// The trim edits on their way to the routing.
+    pub(super) trim_edits: EditQueue<f32>,
     /// The gesture the fader's last edits belong to: a drag, or a key
     /// held down.
     pub(super) gesture: Option<EditGesture>,
@@ -138,6 +163,8 @@ pub(super) struct StripRow {
     pub(super) travel: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// Where the pan control was laid out in the last frame, for a press.
     pub(super) pan_travel: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where the trim control was laid out in the last frame, for a press.
+    pub(super) trim_travel: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 impl StripRow {
@@ -152,6 +179,18 @@ impl StripRow {
         }
         self.strip = strip;
     }
+
+    /// Show `trim` on an input's strip, and rebuild its readout. A strip
+    /// that is not an input keeps none.
+    pub(super) fn show_trim(&mut self, trim: f32) {
+        let Some(shown) = self.trim.as_mut() else {
+            return;
+        };
+        if shown.to_bits() != trim.to_bits() {
+            *shown = trim;
+            self.texts.trim = fader::label(trim);
+        }
+    }
 }
 
 /// What a strip is made from, read from the routing document.
@@ -162,6 +201,7 @@ struct Spec {
     role: &'static str,
     color: Option<Rgb>,
     strip: Strip,
+    trim: Option<f32>,
     stereo: bool,
 }
 
@@ -188,6 +228,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         role: "Input",
         color: None,
         strip: input.strip,
+        trim: Some(input.trim),
         // Inputs are mixed in stereo (ADR-0021).
         stereo: true,
     });
@@ -202,6 +243,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         role: bus_role(bus.kind),
         color: Some(bus.color),
         strip: bus.strip,
+        trim: None,
         stereo: bus.layout == ChannelLayout::Stereo,
     });
     let tracks = document.tracks.iter().map(|track| Spec {
@@ -211,6 +253,7 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
         role: "Track",
         color: Some(track.color),
         strip: track.strip,
+        trim: None,
         stereo: track.layout == ChannelLayout::Stereo,
     });
     inputs.chain(buses).chain(tracks).collect()
@@ -218,7 +261,8 @@ fn specs(document: &RoutingDocument) -> Vec<Spec> {
 
 /// The strips of `document`, keeping from `previous` what belongs to the
 /// same nodes: the meter, the focus, an edit on its way (whose value is
-/// shown rather than the routing's) and the gesture.
+/// shown rather than the routing's, for the strip and the trim apart) and
+/// the gesture.
 pub(super) fn rebuild(
     document: &RoutingDocument,
     previous: Vec<StripRow>,
@@ -236,11 +280,16 @@ pub(super) fn rebuild(
             match kept {
                 Some(mut row) => {
                     if row.name != name {
-                        row.texts = StripTexts::new(&name, row.strip);
+                        row.texts = StripTexts::new(&name, row.strip, row.trim);
                         row.name = name;
                     }
                     if !row.edits.busy() {
                         row.show(spec.strip);
+                    }
+                    if let Some(trim) = spec.trim {
+                        if !row.trim_edits.busy() {
+                            row.show_trim(trim);
+                        }
                     }
                     row.target = spec.target;
                     row.role = spec.role;
@@ -251,19 +300,22 @@ pub(super) fn rebuild(
                 None => StripRow {
                     node: spec.node,
                     target: spec.target,
-                    texts: StripTexts::new(&name, spec.strip),
+                    texts: StripTexts::new(&name, spec.strip, spec.trim),
                     name,
                     role: spec.role,
                     color: spec.color.map(swatch),
                     stereo: spec.stereo,
                     strip: spec.strip,
+                    trim: spec.trim,
                     meter: StripMeter::default(),
                     shown: MeterView::default(),
                     focus: StripFocus::new(cx),
                     edits: EditQueue::default(),
+                    trim_edits: EditQueue::default(),
                     gesture: None,
                     travel: Rc::new(Cell::new(None)),
                     pan_travel: Rc::new(Cell::new(None)),
+                    trim_travel: Rc::new(Cell::new(None)),
                 },
             }
         })
@@ -288,5 +340,9 @@ mod tests {
         assert_eq!(specs[0].name, "Desktop Audio");
         assert!(matches!(specs[0].target, MeterTarget::Source(_)));
         assert_eq!(specs[1].target, MeterTarget::Master);
+        // Only the input has a trim.
+        let trims: Vec<Option<f32>> = specs.iter().map(|spec| spec.trim).collect();
+        assert_eq!(trims[0], Some(1.0));
+        assert!(trims[1..].iter().all(Option::is_none), "{trims:?}");
     }
 }
