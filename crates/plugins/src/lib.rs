@@ -12,9 +12,10 @@
 //! - Ship example plugins (source, audio effect, widget, destination).
 //!
 //! Done so far (ADR-0064): the manifest file, read strictly by
-//! [`manifest::decode`], and whether a plugin runs on this host
-//! ([`compatibility`]). The domain model they build on is
-//! `openrecord_domain::plugin`.
+//! [`manifest::decode`]; whether a plugin runs on this host
+//! ([`compatibility`]); and the [`gate::CapabilityGate`] the host checks
+//! before it links a component or answers a call. The domain model they
+//! build on is `openrecord_domain::plugin`.
 //!
 //! See `TASK.md` section 12.
 
@@ -22,6 +23,7 @@
 #![deny(missing_docs)]
 
 pub mod compatibility;
+pub mod gate;
 pub mod manifest;
 
 /// Placeholder for the plugin host.
