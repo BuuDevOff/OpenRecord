@@ -6,6 +6,7 @@ use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{Source, SourceKind};
 
 use super::check::{self, SceneError};
+use super::effects::{BlendMode, EffectProblem, SourceFilter};
 use super::item::{ItemContent, Scene, SceneItem};
 use super::transform::Transform;
 
@@ -393,6 +394,45 @@ impl SceneCollection {
             }
         })?;
         Ok(std::mem::replace(&mut target.transform, transform))
+    }
+
+    /// Set how the item is mixed with the items under it; returns the
+    /// previous mode. A group or a nested scene takes only Normal
+    /// (ADR-0127).
+    pub fn set_item_blend(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        blend: BlendMode,
+    ) -> Result<BlendMode, SceneError> {
+        let target = self.item_mut(scene, item, |current| {
+            if blend == BlendMode::Normal || matches!(current.content, ItemContent::Source(_)) {
+                Ok(())
+            } else {
+                Err(SceneError::InvalidEffect(EffectProblem::NotASource))
+            }
+        })?;
+        Ok(std::mem::replace(&mut target.blend, blend))
+    }
+
+    /// Replace the filter chain of the item; returns the previous one. A
+    /// group or a nested scene takes only an empty chain (ADR-0127).
+    pub fn set_item_filters(
+        &mut self,
+        scene: SceneId,
+        item: SceneItemId,
+        filters: Vec<SourceFilter>,
+    ) -> Result<Vec<SourceFilter>, SceneError> {
+        let target = self.item_mut(scene, item, |current| {
+            if filters.is_empty() {
+                Ok(())
+            } else if matches!(current.content, ItemContent::Source(_)) {
+                check::filters(&filters)
+            } else {
+                Err(SceneError::InvalidEffect(EffectProblem::NotASource))
+            }
+        })?;
+        Ok(std::mem::replace(&mut target.filters, filters))
     }
 }
 

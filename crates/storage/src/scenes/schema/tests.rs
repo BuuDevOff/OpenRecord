@@ -47,7 +47,7 @@ fn a_rich_document_round_trips_exactly() {
 fn the_file_spells_every_field_as_documented() {
     let value = to_value(&rich_document());
     assert_eq!(value["format"], "openrecord.scenes");
-    assert_eq!(value["version"], 1);
+    assert_eq!(value["version"], 2);
     assert_eq!(value["next_id"], 100);
     assert_eq!(value["active_scene"], 2);
     let collection = &value["collection"];
@@ -407,21 +407,29 @@ fn deeply_nested_groups_stop_at_the_parser_limit() {
     // overflow. Built as text, since a `Value` this deep would itself
     // recurse when written or dropped.
     const DEPTH: usize = 5000;
-    let mut text = String::from(
-        "{\"format\":\"openrecord.scenes\",\"version\":1,\"next_id\":9,\"active_scene\":1,\
-         \"collection\":{\"name\":\"Deep\",\"sources\":[],\"scenes\":[{\"id\":1,\"name\":\"Main\",\
-         \"items\":[",
-    );
-    text.push_str(&"{\"id\":3,\"content\":{\"type\":\"group\",\"items\":[".repeat(DEPTH));
-    text.push_str(&"]}}".repeat(DEPTH));
-    text.push_str("]}]}}");
-    assert_eq!(decode(text.as_bytes()), Err(DecodeError::Invalid(None)));
+    // Version 1 goes through the migration's JSON value, version 2 is
+    // read directly.
+    for version in [1, 2] {
+        let mut text = format!(
+            "{{\"format\":\"openrecord.scenes\",\"version\":{version},\"next_id\":9,\
+             \"active_scene\":1,\"collection\":{{\"name\":\"Deep\",\"sources\":[],\
+             \"scenes\":[{{\"id\":1,\"name\":\"Main\",\"items\":["
+        );
+        text.push_str(&"{\"id\":3,\"content\":{\"type\":\"group\",\"items\":[".repeat(DEPTH));
+        text.push_str(&"]}}".repeat(DEPTH));
+        text.push_str("]}]}}");
+        assert_eq!(
+            decode(text.as_bytes()),
+            Err(DecodeError::Invalid(None)),
+            "version {version}"
+        );
+    }
 }
 
 #[test]
 fn newer_versions_are_reported_with_their_number() {
-    let bytes = b"{\"format\":\"openrecord.scenes\",\"version\":2,\"collection\":7}";
-    assert_eq!(decode(bytes), Err(DecodeError::Newer(2)));
+    let bytes = b"{\"format\":\"openrecord.scenes\",\"version\":3,\"collection\":7}";
+    assert_eq!(decode(bytes), Err(DecodeError::Newer(3)));
     let bytes = changed(|v| v["version"] = json!(u64::MAX));
     assert_eq!(decode(&bytes), Err(DecodeError::Newer(u64::MAX)));
 }

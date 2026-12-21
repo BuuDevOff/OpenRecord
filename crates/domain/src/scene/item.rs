@@ -2,6 +2,7 @@
 
 use crate::ids::{SceneId, SceneItemId, SourceId};
 
+use super::effects::{BlendMode, SourceFilter};
 use super::transform::Transform;
 
 /// What an item shows.
@@ -34,10 +35,17 @@ pub struct SceneItem {
     pub visible: bool,
     /// Whether the user locked its transform.
     pub locked: bool,
+    /// How it is mixed with the items under it; Normal for groups and
+    /// nested scenes (ADR-0127).
+    pub blend: BlendMode,
+    /// Filters applied to its source before it is drawn, in order; empty
+    /// for groups and nested scenes (ADR-0127).
+    pub filters: Vec<SourceFilter>,
 }
 
 impl SceneItem {
-    /// A visible, unlocked, unnamed item with the identity transform.
+    /// A visible, unlocked, unnamed item with the identity transform,
+    /// blended Normal and unfiltered.
     #[must_use]
     pub fn new(id: SceneItemId, content: ItemContent) -> Self {
         Self {
@@ -47,6 +55,8 @@ impl SceneItem {
             transform: Transform::IDENTITY,
             visible: true,
             locked: false,
+            blend: BlendMode::Normal,
+            filters: Vec::new(),
         }
     }
 

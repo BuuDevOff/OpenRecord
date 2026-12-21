@@ -1,9 +1,10 @@
-//! On-disk format of the scene collection, version 1 (ADR-0026).
+//! On-disk format of the scene collection, version 2 (ADR-0026,
+//! ADR-0127).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 1,
+//!   "version": 2,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -22,9 +23,17 @@
 //!             "scale": { "x": 1.0, "y": 1.0 }, "rotation_deg": 0.0,
 //!             "crop": { "left": 0, "top": 0, "right": 0, "bottom": 0 },
 //!             "bounds": null },
+//!           "blend": "multiply",
+//!           "filters": [
+//!             { "type": "color_correction", "brightness": 0.1, "contrast": 1.0,
+//!               "saturation": 1.2, "gamma": 1.0, "hue_shift_deg": 0.0 },
+//!             { "type": "chroma_key", "key": "#00ff00", "similarity": 0.4,
+//!               "smoothness": 0.08, "spill": 0.1 },
+//!             { "type": "image_mask", "file": null, "channel": "luma", "invert": false }
+//!           ],
 //!           "content": { "type": "source", "source": 3 } },
 //!         { "id": 5, "name": "Top", "visible": true, "locked": false,
-//!           "transform": { "…": "…" },
+//!           "transform": { "…": "…" }, "blend": "normal", "filters": [],
 //!           "content": { "type": "group", "items": [] } }
 //!       ] }
 //!     ]
@@ -42,6 +51,12 @@
 //!   `right`, `bottom_left`, `bottom`, `bottom_right`. Bounds are `{
 //!   "width", "height", "fit", "align" }`, with `fit` one of `stretch`,
 //!   `contain`, `cover`, `width`, `height`.
+//! - Blend modes are `normal`, `additive`, `multiply` and `screen`.
+//!   Filters are `color_correction` (`brightness`, `contrast`,
+//!   `saturation`, `gamma`, `hue_shift_deg`), `chroma_key` (`key` as
+//!   `"#rrggbb"`, `similarity`, `smoothness`, `spill`) and `image_mask`
+//!   (`file`, `channel` one of `alpha` and `luma`, `invert`). Every item
+//!   has both fields; a group or a nested scene has `normal` and `[]`.
 //! - Floats are written as `f32` in their shortest exact form, so a value
 //!   reads back bit for bit (`-0.0` included).
 //!
@@ -54,14 +69,17 @@
 //! Unknown fields are ignored when reading and lost when the file is
 //! written again, so any change that adds a field raises `version`. Older
 //! versions are brought up to date by [`MIGRATIONS`], one step per
-//! version, over the JSON value; version 1 has none. These types are
-//! private so that the domain stays free of serde.
+//! version, over the JSON value: version 1 had no `blend` and `filters`,
+//! and its step gives every item `normal` and `[]`. The types keep the
+//! suffix of the version that introduced them. They are private so that
+//! the domain stays free of serde.
 
 use openrecord_application::ports::scenes::SceneDocument;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    Alignment, Bounds, BoundsFit, Crop, ItemContent, Scene, SceneCollection, SceneError, SceneItem,
+    Alignment, BlendMode, Bounds, BoundsFit, ChromaKey, ColorCorrection, Crop, ImageMask,
+    ItemContent, MaskChannel, Scene, SceneCollection, SceneError, SceneItem, SourceFilter,
     Transform, Vec2,
 };
 use openrecord_domain::source::{CaptureTarget, Source, SourceKind};
@@ -71,7 +89,7 @@ use serde::{Deserialize, Serialize};
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 1;
+pub(super) const VERSION: u64 = 2;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -90,9 +108,43 @@ pub(super) struct Migration {
     pub(super) apply: fn(&mut serde_json::Value) -> Result<(), ()>,
 }
 
-/// Every migration step, oldest first. Empty in version 1: a version 0
-/// file is not valid.
-pub(super) const MIGRATIONS: &[Migration] = &[];
+/// Every migration step, oldest first. There is none from version 0: a
+/// version 0 file is not valid.
+pub(super) const MIGRATIONS: &[Migration] = &[V1_TO_V2];
+
+/// Version 1 to 2: every item, group members included, gets the blend
+/// mode `normal` and no filter (ADR-0127).
+pub(super) const V1_TO_V2: Migration = Migration {
+    from: 1,
+    apply: v1_to_v2,
+};
+
+fn v1_to_v2(value: &mut serde_json::Value) -> Result<(), ()> {
+    // serde_json parses at most 128 levels, which bounds this recursion.
+    fn items(list: &mut serde_json::Value) -> Result<(), ()> {
+        for item in list.as_array_mut().ok_or(())? {
+            let object = item.as_object_mut().ok_or(())?;
+            object.insert("blend".into(), "normal".into());
+            object.insert("filters".into(), serde_json::Value::Array(Vec::new()));
+            if let Some(members) = object
+                .get_mut("content")
+                .and_then(|content| content.get_mut("items"))
+            {
+                items(members)?;
+            }
+        }
+        Ok(())
+    }
+    let scenes = value
+        .get_mut("collection")
+        .and_then(|collection| collection.get_mut("scenes"))
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or(())?;
+    for scene in scenes {
+        items(scene.get_mut("items").ok_or(())?)?;
+    }
+    Ok(())
+}
 
 /// A valid file.
 #[derive(Debug, Clone, PartialEq)]
@@ -207,7 +259,48 @@ struct ItemV1 {
     visible: bool,
     locked: bool,
     transform: TransformV1,
+    blend: BlendV2,
+    filters: Vec<FilterV2>,
     content: ContentV1,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum BlendV2 {
+    Normal,
+    Additive,
+    Multiply,
+    Screen,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum FilterV2 {
+    ColorCorrection {
+        brightness: f32,
+        contrast: f32,
+        saturation: f32,
+        gamma: f32,
+        hue_shift_deg: f32,
+    },
+    ChromaKey {
+        key: String,
+        similarity: f32,
+        smoothness: f32,
+        spill: f32,
+    },
+    ImageMask {
+        file: Option<String>,
+        channel: ChannelV2,
+        invert: bool,
+    },
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChannelV2 {
+    Alpha,
+    Luma,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -430,12 +523,53 @@ impl From<&SceneItem> for ItemV1 {
             visible: item.visible,
             locked: item.locked,
             transform: TransformV1::from(&item.transform),
+            blend: BlendV2::from(item.blend),
+            filters: item.filters.iter().map(FilterV2::from).collect(),
             content: match &item.content {
                 ItemContent::Source(id) => ContentV1::Source { source: id.get() },
                 ItemContent::Scene(id) => ContentV1::Scene { scene: id.get() },
                 ItemContent::Group(items) => ContentV1::Group {
                     items: items.iter().map(Self::from).collect(),
                 },
+            },
+        }
+    }
+}
+
+impl From<BlendMode> for BlendV2 {
+    fn from(mode: BlendMode) -> Self {
+        match mode {
+            BlendMode::Normal => Self::Normal,
+            BlendMode::Additive => Self::Additive,
+            BlendMode::Multiply => Self::Multiply,
+            BlendMode::Screen => Self::Screen,
+        }
+    }
+}
+
+impl From<&SourceFilter> for FilterV2 {
+    fn from(filter: &SourceFilter) -> Self {
+        match filter {
+            SourceFilter::ColorCorrection(c) => Self::ColorCorrection {
+                brightness: c.brightness,
+                contrast: c.contrast,
+                saturation: c.saturation,
+                gamma: c.gamma,
+                hue_shift_deg: c.hue_shift_degrees,
+            },
+            SourceFilter::ChromaKey(k) => Self::ChromaKey {
+                key: format_rgb(k.key),
+                similarity: k.similarity,
+                smoothness: k.smoothness,
+                spill: k.spill,
+            },
+            SourceFilter::ImageMask(m) => Self::ImageMask {
+                file: m.file.clone(),
+                channel: match m.channel {
+                    MaskChannel::Alpha => ChannelV2::Alpha,
+                    MaskChannel::Luma => ChannelV2::Luma,
+                },
+                invert: m.invert,
             },
         }
     }
@@ -506,6 +640,11 @@ fn format_rgba(rgba: u32) -> String {
     format!("#{rgba:08x}")
 }
 
+/// R, G, B codes as `#rrggbb`.
+fn format_rgb([red, green, blue]: [u8; 3]) -> String {
+    format!("#{red:02x}{green:02x}{blue:02x}")
+}
+
 // --------------------------------------------------------------------
 // File to domain
 // --------------------------------------------------------------------
@@ -526,12 +665,18 @@ impl FileV1 {
             .collect::<Result<Vec<_>, _>>()?;
         let scenes = scenes
             .into_iter()
-            .map(|scene| Scene {
-                id: SceneId::from_raw(scene.id),
-                name: scene.name,
-                items: scene.items.into_iter().map(ItemV1::into_item).collect(),
+            .map(|scene| {
+                Ok(Scene {
+                    id: SceneId::from_raw(scene.id),
+                    name: scene.name,
+                    items: scene
+                        .items
+                        .into_iter()
+                        .map(ItemV1::into_item)
+                        .collect::<Result<_, _>>()?,
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, DecodeError>>()?;
         let collection = SceneCollection::from_parts(name, sources, scenes)
             .map_err(|error| DecodeError::Invalid(Some(error)))?;
         Ok(SceneDocument {
@@ -589,21 +734,84 @@ impl TargetV1 {
 }
 
 impl ItemV1 {
-    fn into_item(self) -> SceneItem {
-        SceneItem {
+    fn into_item(self) -> Result<SceneItem, DecodeError> {
+        Ok(SceneItem {
             id: SceneItemId::from_raw(self.id),
             name: self.name,
             content: match self.content {
                 ContentV1::Source { source } => ItemContent::Source(SourceId::from_raw(source)),
                 ContentV1::Scene { scene } => ItemContent::Scene(SceneId::from_raw(scene)),
-                ContentV1::Group { items } => {
-                    ItemContent::Group(items.into_iter().map(Self::into_item).collect())
-                }
+                ContentV1::Group { items } => ItemContent::Group(
+                    items
+                        .into_iter()
+                        .map(Self::into_item)
+                        .collect::<Result<_, _>>()?,
+                ),
             },
             transform: self.transform.into_transform(),
             visible: self.visible,
             locked: self.locked,
+            blend: self.blend.into_blend(),
+            filters: self
+                .filters
+                .into_iter()
+                .map(FilterV2::into_filter)
+                .collect::<Result<_, _>>()?,
+        })
+    }
+}
+
+impl BlendV2 {
+    const fn into_blend(self) -> BlendMode {
+        match self {
+            Self::Normal => BlendMode::Normal,
+            Self::Additive => BlendMode::Additive,
+            Self::Multiply => BlendMode::Multiply,
+            Self::Screen => BlendMode::Screen,
         }
+    }
+}
+
+impl FilterV2 {
+    fn into_filter(self) -> Result<SourceFilter, DecodeError> {
+        Ok(match self {
+            Self::ColorCorrection {
+                brightness,
+                contrast,
+                saturation,
+                gamma,
+                hue_shift_deg,
+            } => SourceFilter::ColorCorrection(ColorCorrection {
+                brightness,
+                contrast,
+                saturation,
+                gamma,
+                hue_shift_degrees: hue_shift_deg,
+            }),
+            Self::ChromaKey {
+                key,
+                similarity,
+                smoothness,
+                spill,
+            } => SourceFilter::ChromaKey(ChromaKey {
+                key: parse_rgb(&key)?,
+                similarity,
+                smoothness,
+                spill,
+            }),
+            Self::ImageMask {
+                file,
+                channel,
+                invert,
+            } => SourceFilter::ImageMask(ImageMask {
+                file,
+                channel: match channel {
+                    ChannelV2::Alpha => MaskChannel::Alpha,
+                    ChannelV2::Luma => MaskChannel::Luma,
+                },
+                invert,
+            }),
+        })
     }
 }
 
@@ -657,6 +865,17 @@ impl FitV1 {
     }
 }
 
+/// `#rrggbb` (either case) as R, G, B codes.
+fn parse_rgb(text: &str) -> Result<[u8; 3], DecodeError> {
+    let value = text
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .ok_or(DecodeError::Invalid(None))?;
+    let [_, red, green, blue] = value.to_be_bytes();
+    Ok([red, green, blue])
+}
+
 /// `#rrggbbaa` (either case) as `0xRRGGBBAA`.
 fn parse_rgba(text: &str) -> Result<u32, DecodeError> {
     text.strip_prefix('#')
@@ -665,5 +884,7 @@ fn parse_rgba(text: &str) -> Result<u32, DecodeError> {
         .ok_or(DecodeError::Invalid(None))
 }
 
+#[cfg(test)]
+mod effects_tests;
 #[cfg(test)]
 mod tests;

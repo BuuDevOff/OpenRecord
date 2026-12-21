@@ -21,13 +21,17 @@
 //!   [`MAX_RENDER_VISITS`] items visited; past either, or past the
 //!   nesting depth limit, the list is marked `truncated`.
 //!
-//! Layers are opaque: opacity and blending are not modelled yet.
+//! [`render_list_with_effects`] also gives, for each layer, the blend
+//! mode and filter chain of the item that placed it (ADR-0127): only items
+//! showing a source carry them, so a layer's effects are its own item's.
+//! Opacity is not modelled yet.
 
 use crate::canvas::Size;
 use crate::ids::{SceneId, SceneItemId, SourceId};
 
 use super::check::SceneError;
 use super::collection::SceneCollection;
+use super::effects::LayerEffects;
 use super::item::{ItemContent, Scene, SceneItem};
 use super::limits::{MAX_NESTING_DEPTH, MAX_RENDER_LAYERS, MAX_RENDER_VISITS};
 use super::transform::{Affine2, Crop, RectF};
@@ -88,6 +92,18 @@ pub fn render_list(
     canvas: Size,
     size_of: &dyn Fn(SourceId) -> Option<Size>,
 ) -> Result<RenderList, SceneError> {
+    render_list_with_effects(collection, scene, canvas, size_of).map(|(list, _)| list)
+}
+
+/// [`render_list`], with the blend mode and filters of every layer: the
+/// second value holds one [`LayerEffects`] per layer of the list, in the
+/// same order (ADR-0127).
+pub fn render_list_with_effects(
+    collection: &SceneCollection,
+    scene: SceneId,
+    canvas: Size,
+    size_of: &dyn Fn(SourceId) -> Option<Size>,
+) -> Result<(RenderList, Vec<LayerEffects>), SceneError> {
     let root = collection
         .scene(scene)
         .ok_or(SceneError::UnknownScene(scene))?;
@@ -102,11 +118,12 @@ pub fn render_list(
             unsized_sources: Vec::new(),
             truncated: false,
         },
+        effects: Vec::new(),
     };
     let mut path = Vec::new();
     let mut clips = Vec::new();
     walker.scene(root, Affine2::IDENTITY, &mut path, &mut clips, 0);
-    Ok(walker.list)
+    Ok((walker.list, walker.effects))
 }
 
 struct Walker<'a> {
@@ -115,6 +132,8 @@ struct Walker<'a> {
     size_of: &'a dyn Fn(SourceId) -> Option<Size>,
     visits: usize,
     list: RenderList,
+    /// One per layer of `list`.
+    effects: Vec<LayerEffects>,
 }
 
 fn usable(matrix: Affine2) -> bool {
@@ -207,6 +226,10 @@ impl Walker<'_> {
             content_size,
             transform,
             clips: clips.to_vec(),
+        });
+        self.effects.push(LayerEffects {
+            blend: item.blend,
+            filters: item.filters.clone(),
         });
     }
 
