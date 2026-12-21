@@ -1005,3 +1005,123 @@ fn go_live_encodes_the_master_mix_alone_beside_a_recording_with_its_tracks() {
         assert!(track.packets > 0, "{}", track.name);
     }
 }
+
+/// The program pipeline Record and Go Live share with NVENC (ADR-0090),
+/// here with the pattern picture: its sound is the routing's recorded
+/// tracks and the streamed mix.
+struct SharedProgram {
+    audio: Arc<AppAudio>,
+    clock: Arc<dyn MediaClock>,
+}
+
+impl openrecord_application::services::program_output::ProgramLauncher for SharedProgram {
+    fn setup(&self) -> Result<String, String> {
+        Ok("pattern".into())
+    }
+
+    fn launch(
+        &self,
+        _rate: openrecord_application::services::program_output::ProgramRate,
+    ) -> Result<openrecord_application::services::program_output::ProgramPipeline, String> {
+        use openrecord_application::ports::streaming::NalFraming;
+        use openrecord_application::services::program_output::{ProgramPipeline, ProgramPlan};
+        let sound = self
+            .audio
+            .shared_audio(AUDIO_WAIT)
+            .map_err(|reason| reason.name().to_owned())?;
+        let parts = PatternVideo
+            .open(&self.clock, 7)
+            .map_err(|error| error.to_string())?;
+        let plan = ProgramPlan {
+            source: parts.plan.source.clone(),
+            capture: parts.plan.capture.clone(),
+            encoder_backend: parts.plan.encoder_backend.clone(),
+            encoder: parts.plan.encoder.clone(),
+            repeat_after: None,
+            nal_framing: NalFraming::AnnexB,
+            packet_queue_capacity: 64,
+            drain_timeout: Duration::from_secs(300),
+        };
+        futures::executor::block_on(ProgramPipeline::start_with_audio(
+            plan,
+            Some(sound),
+            Arc::clone(&self.clock),
+            parts.capture.as_ref(),
+            parts.encoding.as_ref(),
+            parts.converter,
+        ))
+        .map_err(|error| error.to_string())
+    }
+}
+
+#[test]
+fn a_recording_on_the_shared_program_holds_every_routed_track() {
+    use openrecord_application::services::program_output::{ProgramOutputs, RecordingTarget};
+    use openrecord_application::services::recording::RecordingOutput;
+    if !mf_available() {
+        return;
+    }
+    let scratch = Scratch::new("shared");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = devices();
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let routing = saved_routing(&scratch.0);
+    let audio = Arc::new(
+        AppAudio::start(
+            engine_parts(&backend, &clock),
+            Some(routing),
+            AudioEncoders::platform(),
+        )
+        .with_hold_blocks(30_000),
+    );
+    wait_for_streams(&backend, 2);
+    std::thread::sleep(Duration::from_millis(200));
+
+    // The six recorded tracks first, then the Master mix Go Live streams.
+    let shared = audio.shared_audio(AUDIO_WAIT).expect("the shared sound");
+    assert_eq!(shared.recorded, 6);
+    assert_eq!(shared.streamed, Some(6));
+    assert_eq!(shared.audio.plan.tracks.len(), 7);
+    drop(shared);
+
+    let outputs = ProgramOutputs::new(
+        Arc::new(SharedProgram {
+            audio: Arc::clone(&audio),
+            clock: Arc::clone(&clock),
+        }),
+        Arc::new(openrecord_muxing::Muxer::default()),
+    );
+    let path = scratch.0.join("shared.mp4");
+    outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(std::fs::File::create(&path).unwrap()),
+                journal: None,
+            },
+        })
+        .expect("the recording starts on the program");
+    std::thread::sleep(RECORD_FOR);
+    let report = outputs.stop_recording().expect("the recording stops");
+    assert!(audio.stop(), "the engine stops");
+    drop(feeder);
+
+    assert_eq!(
+        report.state,
+        openrecord_domain::recording::RecordingState::Stopped
+    );
+    let pipeline = report.pipeline.expect("the pipeline stopped with it");
+    let sound = pipeline.audio.expect("the program's audio report");
+    assert_eq!(sound.tracks.len(), 7, "six recorded and the streamed mix");
+    // The file: the picture and the six recorded tracks, not the mix.
+    let movie = fmp4::read(&std::fs::read(&path).unwrap()).expect("a readable file");
+    println!("{}", fmp4::describe(&movie));
+    assert_eq!(movie.tracks.len(), 7);
+    assert_eq!(&movie.tracks[0].handler, b"vide");
+    for track in &movie.tracks[1..] {
+        assert_eq!(&track.handler, b"soun");
+        assert!(!track.samples.is_empty(), "an empty track");
+    }
+    assert!(report.audio_sent > 0);
+}

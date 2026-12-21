@@ -349,16 +349,17 @@ impl AppAudio {
     }
 
     /// The audio of a program pipeline that Record and Go Live share
-    /// (ADR-0090): the recorded tracks, then the streamed mix. Each costs
+    /// (ADR-0090): the recorded tracks, then the streamed mix when the
+    /// routing streams one that is not recorded already. Each costs
     /// an engine tap and an encoder, within the engine's 16 taps.
     ///
     /// # Errors
     ///
     /// Why the program has no sound.
     pub fn shared_audio(&self, wait: Duration) -> Result<ProgramAudio, NoSound> {
-        let program = self.audio(wait, true)?;
-        program.streamed.ok_or(NoSound::Routing)?;
-        Ok(program)
+        // A routing with no streamed mix still records its tracks: Go
+        // Live then streams without sound, as from a program of its own.
+        self.audio(wait, true)
     }
 
     fn audio(&self, wait: Duration, stream: bool) -> Result<ProgramAudio, NoSound> {
