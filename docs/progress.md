@@ -45,7 +45,20 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
-### 2026-12-21 — Every Record start is watched for disk space
+### 2026-12-21 — A Stop during a Record start answers busy at once
+
+- The watched recorder held its start lock through the recorder's start,
+  so a Stop pressed meanwhile waited for the whole start, and the exit
+  path, which waits a bounded time on busy, could wait longer than its
+  bound. A stop during a start now answers busy at once, as the recorder
+  itself does. Test `a_stop_during_a_start_is_busy_at_once`; the
+  watched recorder's 10 tests passed three runs.
+- Checked by reading: a second session of `DiskSpaceMonitor::start` ends
+  the first (its reserve released) and clears stale reserves before it
+  takes its own, so a recording that ended on its own and a new start
+  never leave two reserve files.
+
+### 2026-12-21 — Every Record start is watched for disk space, where space can be read
 
 - The fix before the merge skipped the disk-space check unless the
   recorder said Ready, so a recorder that said anything else and still
@@ -54,7 +67,10 @@ original only after a confirmation that says when the copy is partial.
   runs (the busy case, which keeps that watch and reserve); a recording
   that had ended on its own meanwhile is checked and watched after its
   start, and stopped if the disk is already too full. Starts and stops
-  through it no longer interleave.
+  through it no longer interleave. Still recorded without a watch, as
+  before: free space that cannot be read, a folder that cannot be used
+  (the recorder says why), and a watch thread that cannot be started;
+  each is logged.
 - Tests: `a_start_is_watched_whatever_the_recorder_said_before_it`
   (Starting and Unavailable before a start that succeeds: the reserve
   is held and the watch reads), `a_recording_that_ended_on_its_own_gets_a_new_watch`;
