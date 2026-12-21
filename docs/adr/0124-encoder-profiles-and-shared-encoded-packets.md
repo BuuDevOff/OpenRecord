@@ -153,5 +153,10 @@ nine awaiting a keyframe while it runs, stops healthy with the same
 report, and its file holds frames 0 to 4 and 15 to 29, resuming at a
 keyframe.
 
+Audio (6.1m, `program_output/shared_audio_tests.rs`): a recording that
+joins a stream carrying the same track of the program pipeline opens no
+second audio encoder (one opened in all), and every packet of its file,
+shifted back by its keyframe, is one the stream received.
+
 Not verified: the hub with a real encoder, with a real canvas feeding
 two encoders at once, or under load; the app does not use it.
