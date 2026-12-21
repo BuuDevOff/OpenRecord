@@ -22,7 +22,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Select, Sender};
-use openrecord_domain::audio_routing::{AudioCodecChoice, ValidatedRouting};
+use openrecord_domain::audio_routing::{AudioCodecChoice, MixRef, ValidatedRouting};
 use openrecord_media_core::{AudioFrame, FrameRate, SampleFormat, Timestamp};
 use tracing::{debug, warn};
 
@@ -41,6 +41,9 @@ use crate::services::recording::RecordingError;
 
 /// Samples per channel of an AAC-LC packet.
 pub const AAC_FRAME_SAMPLES: u32 = 1024;
+
+/// Bitrate of a streamed mix that is not a recorded track, in kbps.
+pub const STREAM_BITRATE_KBPS: u32 = 160;
 
 /// Most audio tracks in a recording (ADR-0022): the routing limit.
 pub const MAX_RECORDED_AUDIO_TRACKS: usize = 32;
@@ -141,6 +144,58 @@ impl AudioRecordingPlan {
             });
         }
         Ok(Self::new(backend, tracks))
+    }
+
+    /// Add the mix the routing streams (ADR-0075) and return its index:
+    /// a recorded track is streamed as it is, a bus or a track that is
+    /// not recorded gets a track of its own after the recorded ones,
+    /// AAC at [`STREAM_BITRATE_KBPS`]. Without a streaming mix, or when
+    /// it has more than two channels or there is no room for it, the
+    /// default track is streamed; `None` when none of them is mono or
+    /// stereo.
+    pub fn add_stream(&mut self, routing: &ValidatedRouting) -> Option<usize> {
+        let document = routing.document();
+        let recorded = |tap: TapId| self.tracks.iter().position(|track| track.tap == tap);
+        let extra = match document.routes.streaming {
+            Some(MixRef::Track(id)) => match recorded(TapId::Track(id)) {
+                Some(index) => return self.stereo(index),
+                None => document
+                    .track(id)
+                    .map(|track| (TapId::Track(id), track.name.clone(), track.layout)),
+            },
+            Some(MixRef::Bus(id)) => document
+                .bus(id)
+                .map(|bus| (TapId::Bus(id), bus.name.clone(), bus.layout)),
+            None => None,
+        };
+        let room = self.tracks.len() < MAX_RECORDED_AUDIO_TRACKS;
+        if let Some((tap, name, layout)) = extra.filter(|_| room) {
+            let channels = layout.channel_count();
+            if (1..=2).contains(&channels) {
+                self.tracks.push(AudioTrackPlan {
+                    tap,
+                    name,
+                    language: *b"und",
+                    default: false,
+                    encoder: AudioEncoderConfig {
+                        codec: AudioCodec::Aac,
+                        sample_rate: ENGINE_SAMPLE_RATE,
+                        channels,
+                        bitrate_kbps: STREAM_BITRATE_KBPS,
+                    },
+                    frame_samples: AAC_FRAME_SAMPLES,
+                });
+                return Some(self.tracks.len() - 1);
+            }
+        }
+        let default = self.tracks.iter().position(|track| track.default)?;
+        self.stereo(default)
+    }
+
+    fn stereo(&self, index: usize) -> Option<usize> {
+        (1..=2)
+            .contains(&self.tracks[index].encoder.channels)
+            .then_some(index)
     }
 
     /// Check the plan's own consistency; encoder settings are checked by
@@ -1429,5 +1484,42 @@ mod tests {
         let mut two_defaults = plan.clone();
         two_defaults.tracks.push(two_defaults.tracks[0].clone());
         assert!(two_defaults.validate().is_err());
+    }
+
+    #[test]
+    fn the_streamed_mix_is_a_recorded_track_or_one_of_its_own() {
+        use openrecord_domain::audio_routing::MixRef;
+        let backend = || BackendId::new("windows.mf.aac");
+        // The default routing streams the Master bus: a track of its own.
+        let mut document = default_document();
+        let plan = |document: &openrecord_domain::audio_routing::RoutingDocument| {
+            let routing = validate(document).unwrap();
+            let mut plan = AudioRecordingPlan::from_routing(&routing, backend()).unwrap();
+            let streamed = plan.add_stream(&routing);
+            plan.validate().unwrap();
+            (plan, streamed)
+        };
+        let (master, streamed) = plan(&document);
+        let recorded = document.routes.recording.len();
+        assert_eq!(streamed, Some(recorded));
+        assert_eq!(master.tracks.len(), recorded + 1);
+        let stream = &master.tracks[recorded];
+        assert!(matches!(stream.tap, TapId::Bus(_)));
+        assert!(!stream.default);
+        assert_eq!(stream.encoder.bitrate_kbps, STREAM_BITRATE_KBPS);
+
+        // A recorded track is streamed as it is.
+        let second = document.routes.recording[1].track;
+        document.routes.streaming = Some(MixRef::Track(second));
+        let (same, streamed) = plan(&document);
+        assert_eq!(streamed, Some(1));
+        assert_eq!(same.tracks.len(), recorded);
+
+        // No streaming mix: the default track.
+        document.routes.streaming = None;
+        let (default, streamed) = plan(&document);
+        let index = default.tracks.iter().position(|t| t.default).unwrap();
+        assert_eq!(streamed, Some(index));
+        assert_eq!(default.tracks.len(), recorded);
     }
 }
