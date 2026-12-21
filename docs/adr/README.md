@@ -90,6 +90,7 @@ supersede an earlier one; we never edit history.
 | [0111](0111-limiter-entry-ceiling-and-first-noise-floor.md) | Limiter entry ceiling and the suppressor's first noise floor | proposed |
 | [0112](0112-graph-validation-and-fading-out-removed-nodes.md) | Graph validation and fading out removed nodes | proposed |
 | [0113](0113-monitor-buffers-latency-and-feedback-prevention.md) | Monitor buffers, path latency and feedback prevention | proposed |
+| [0121](0121-replay-buffer-of-encoded-packets.md) | Replay buffer of encoded packets | proposed |
 | [0124](0124-encoder-profiles-and-shared-encoded-packets.md) | Encoder profiles and shared encoded packets | proposed |
 | [0129](0129-several-scene-collections-and-switching.md) | Several scene collections and switching between them | proposed |
 | [0130](0130-canvas-set-shared-captures-and-idle-canvases.md) | Canvas set, shared captures and idle canvases | proposed |
