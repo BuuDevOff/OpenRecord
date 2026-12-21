@@ -30,6 +30,10 @@
 //! import and export, in the same format: it reads a file the user picked
 //! as untrusted and never changes it.
 //!
+//! [`JsonSceneLibrary`] implements the [`SceneCollectionLibrary`] port:
+//! several collections in one directory, one file each in the same
+//! format, and the key of the one to open next (ADR-0129).
+//!
 //! The collection holds image paths and capture labels such as window
 //! titles, so no error message of this module contains a path or anything
 //! read from a file; callers log the path of the file they opened.
@@ -38,8 +42,10 @@
 //! never from the UI thread.
 //!
 //! [`SceneCollectionFiles`]: openrecord_application::ports::scenes::SceneCollectionFiles
+//! [`SceneCollectionLibrary`]: openrecord_application::ports::scenes::SceneCollectionLibrary
 
 mod files;
+mod library;
 mod schema;
 
 use std::fmt;
@@ -57,6 +63,7 @@ use tracing::info;
 use crate::atomic::{create_private_dir_all, parent_dir, sibling, write_atomic, write_new};
 use crate::claim::{set_aside, unix_seconds, PathClaim};
 pub use files::JsonSceneFiles;
+pub use library::{JsonSceneLibrary, CURRENT_FILE};
 use schema::{DecodeError, Decoded, EncodeError, MAX_FILE_BYTES};
 
 /// Parses a scene file: [`schema::decode`], or a test's own.
