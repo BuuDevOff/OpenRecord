@@ -845,7 +845,7 @@ fn errors_never_repeat_what_the_manifest_holds() {
     let error = decode(format!("{{\"{MARK}\"").as_bytes()).unwrap_err();
     assert!(!format!("{error} {error:?}").contains(MARK));
     let entry = edited(media(), |m| {
-        set(m, "/entry", json!({ MARK: "bin/denoise" }))
+        set(m, "/entry", json!({ MARK: "bin/denoise" }));
     })
     .unwrap_err();
     assert!(!format!("{entry} {entry:?}").contains(MARK));
