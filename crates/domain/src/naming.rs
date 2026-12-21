@@ -401,7 +401,8 @@ fn is_reserved(base: &str) -> bool {
 /// A stem ending in `.recovered` or `.recovered-<n>` reads as a repair's
 /// copy of another recording (ADR-0025): its dot becomes `_`.
 fn not_a_copy(stem: &mut String) {
-    let lower = stem.to_lowercase();
+    // ASCII lowercasing keeps every byte where it is.
+    let lower = stem.to_ascii_lowercase();
     let Some(at) = lower.rfind(".recovered") else {
         return;
     };
@@ -410,8 +411,7 @@ fn not_a_copy(stem: &mut String) {
         || rest
             .strip_prefix('-')
             .is_some_and(|digits| !digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()));
-    // Lowercasing keeps ASCII positions, and `.` is ASCII.
-    if copy && stem.is_char_boundary(at) && stem[at..].starts_with('.') {
+    if copy {
         stem.replace_range(at..=at, "_");
     }
 }
@@ -658,6 +658,9 @@ mod tests {
             ("clip.RECOVERED-2", "clip_RECOVERED-2.mp4"),
             ("clip.recovered-x", "clip.recovered-x.mp4"),
             ("clip.recovered.take", "clip.recovered.take.mp4"),
+            // Letters whose lowercase is longer do not move the suffix.
+            ("\u{130}\u{130}.recovered", "\u{130}\u{130}_recovered.mp4"),
+            ("\u{130}.Recovered-12", "\u{130}_Recovered-12.mp4"),
         ] {
             assert_eq!(name(text, &FIELDS, 1), expected, "{text:?}");
         }
