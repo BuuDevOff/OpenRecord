@@ -9,6 +9,7 @@ pub mod chat;
 pub mod destination_audio_sync;
 pub mod destinations;
 pub mod disk_space_guard;
+pub mod disk_space_monitor;
 pub mod encode_loop;
 pub mod live;
 pub mod multitrack_mux;

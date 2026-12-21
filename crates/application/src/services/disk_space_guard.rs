@@ -25,7 +25,9 @@ use std::sync::Arc;
 use openrecord_domain::DomainError;
 
 use crate::errors::ApplicationError;
-use crate::ports::volume_space::{SpaceLevel, SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe};
+use crate::ports::volume_space::{
+    SpaceLevel, SpaceThresholds, VolumeSpace, VolumeSpaceError, VolumeSpaceProbe,
+};
 
 /// Whether outputs may start on a folder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -57,6 +59,8 @@ pub struct DiskSpaceGuard {
     probe: Arc<dyn VolumeSpaceProbe>,
     thresholds: SpaceThresholds,
     level: SpaceLevel,
+    /// What the last successful read found.
+    space: Option<VolumeSpace>,
     /// A stop was asked for since the last start.
     stopping: bool,
 }
@@ -66,6 +70,7 @@ impl fmt::Debug for DiskSpaceGuard {
         f.debug_struct("DiskSpaceGuard")
             .field("thresholds", &self.thresholds)
             .field("level", &self.level)
+            .field("space", &self.space)
             .field("stopping", &self.stopping)
             .finish_non_exhaustive()
     }
@@ -88,6 +93,7 @@ impl DiskSpaceGuard {
             probe,
             thresholds,
             level: SpaceLevel::Ample,
+            space: None,
             stopping: false,
         })
     }
@@ -102,6 +108,18 @@ impl DiskSpaceGuard {
     #[must_use]
     pub fn level(&self) -> SpaceLevel {
         self.level
+    }
+
+    /// What the last successful read found; `None` before the first.
+    #[must_use]
+    pub fn space(&self) -> Option<VolumeSpace> {
+        self.space
+    }
+
+    /// Whether a stop was asked for since the last start.
+    #[must_use]
+    pub fn is_stopping(&self) -> bool {
+        self.stopping
     }
 
     /// Read free space on `folder` before outputs writing
@@ -147,8 +165,13 @@ impl DiskSpaceGuard {
         Ok(action)
     }
 
-    fn read(&self, folder: &Path, bytes_per_second: u64) -> Result<SpaceLevel, VolumeSpaceError> {
+    fn read(
+        &mut self,
+        folder: &Path,
+        bytes_per_second: u64,
+    ) -> Result<SpaceLevel, VolumeSpaceError> {
         let space = self.probe.space(folder)?;
+        self.space = Some(space);
         Ok(self.thresholds.level(space.available, bytes_per_second))
     }
 }
@@ -307,12 +330,14 @@ mod tests {
     #[test]
     fn a_failed_read_is_returned_and_changes_nothing() {
         let (probe, mut guard) = rig(3 * GIB);
+        assert_eq!(guard.space(), None);
         assert_eq!(guard.poll(&folder(), 0), Ok(SpaceAction::Warn));
         for error in [VolumeSpaceError::Unavailable, VolumeSpaceError::Unreadable] {
             probe.set(Err(error));
             assert_eq!(guard.poll(&folder(), 0), Err(error));
             assert_eq!(guard.before_start(&folder(), 0), Err(error));
             assert_eq!(guard.level(), SpaceLevel::Low);
+            assert_eq!(guard.space(), Some(free(3 * GIB)));
         }
         // The next good read decides from the last known level.
         probe.set(Ok(free(3 * GIB)));
