@@ -11,7 +11,8 @@
 - **Amends:** ADR-0021, "a removed node stops at the block boundary,
   without a ramp".
 - **Code:** `GraphPlan::validate` in
-  `crates/application/src/ports/audio_engine.rs`;
+  `crates/application/src/ports/audio_engine.rs`; the connection route
+  check in `crates/domain/src/audio_routing/validate.rs`;
   `crates/audio/src/graph/check.rs`; `GraphCompiler::fade_graph` and
   `Compiled::Faded` in `crates/audio/src/graph/compile.rs`; `install` in
   `crates/audio/src/control.rs`. Tests: `crates/audio/tests/graph_validation.rs`,
@@ -173,8 +174,8 @@ outside the engine, and leaves the engine's own rule unsafe.
     the fade reads silence. Mute the source first;
   - a change of a channel-map processor's coefficients still steps at
     the block boundary (ADR-0021);
-  - the fade is a dip through silence, not an equal-power cross-fade;
-  - the domain's routing validation
-    (`crates/domain/src/audio_routing/validate.rs`) has the same
-    pre-fader route check as gap 1; the engine now refuses such a plan,
-    but the editor does not mark it yet.
+  - the fade is a dip through silence, not an equal-power cross-fade.
+- The routing document's validation
+  (`crates/domain/src/audio_routing/validate.rs`) had the same pre-fader
+  route check as gap 1 and now checks the tapped layout too, so the
+  editor marks such a route (`a_pre_fader_route_fits_the_signal_before_the_fader`).
