@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 7:
+//! Format, version 8:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 7,
+//!   "version": 8,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -39,26 +39,32 @@
 //!   "file_name_template": "Take {counter}",
 //!   "virtual_camera": {
 //!     "name": "Open Record"
+//!   },
+//!   "disk_space": {
+//!     "warn_below_gib": 4,
+//!     "stop_below_gib": 1
 //!   }
 //! }
 //! ```
 //!
-//! Version 6 is the same without `file_name_template` (`TASK.md` 8.1f),
+//! Version 7 is the same without `disk_space` (ADR-0084), which then
+//! reads as `null`. Version 6 also lacks `file_name_template` (`TASK.md` 8.1f),
 //! which then reads as `null`. Version 5 also lacks `virtual_camera`
 //! (ADR-0033), which then reads as `null`. Version 4 also lacks `recordings_folder`, which then
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 7. Every field is read
+//! versions are read and rewritten as version 8. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
-//! `appearance` and `virtual_camera` are `null` until the user changes
-//! them, `recordings_folder` while recordings go to the default folder,
+//! `appearance`, `virtual_camera` and `disk_space` are `null` until the
+//! user changes them, `recordings_folder` while recordings go to the default folder,
 //! and `file_name_template` while recordings get the default names; a
 //! folder is an absolute path, stored as text. A camera name or a file
 //! name pattern that is not valid (`CameraName::parse`,
-//! `FileNameTemplate::parse`) makes the file corrupt, like a percentage
+//! `FileNameTemplate::parse`) or disk space levels that are not valid
+//! (`DiskSpaceLimits::is_valid`) make the file corrupt, like a percentage
 //! above 100 or a relative folder. Unknown fields are ignored
 //! when reading and lost when the file is written again: a change that
 //! adds a field must therefore raise `version`. Every write holds every
@@ -73,7 +79,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::preferences::{
     is_valid_recordings_folder, AppearancePreferences, AppearanceTheme, BackdropMaterial,
-    PreferencesStore,
+    DiskSpaceLimits, PreferencesStore,
 };
 use openrecord_application::ports::virtual_camera::CameraName;
 use openrecord_domain::naming::FileNameTemplate;
@@ -86,7 +92,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 7;
+const VERSION: u64 = 8;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -151,6 +157,7 @@ struct Saved {
     recordings_folder: Option<PathBuf>,
     file_name_template: Option<FileNameTemplate>,
     camera_name: Option<CameraName>,
+    disk_space_limits: Option<DiskSpaceLimits>,
 }
 
 impl Default for Saved {
@@ -161,6 +168,7 @@ impl Default for Saved {
             recordings_folder: None,
             file_name_template: None,
             camera_name: None,
+            disk_space_limits: None,
         }
     }
 }
@@ -321,6 +329,27 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError> {
+        Ok(self.lock().disk_space_limits)
+    }
+
+    fn save_disk_space_limits(
+        &self,
+        limits: Option<DiskSpaceLimits>,
+    ) -> Result<(), ApplicationError> {
+        if limits.is_some_and(|limits| !limits.is_valid()) {
+            return Err(ApplicationError::Adapter(
+                "the disk space levels are not valid".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            disk_space_limits: limits,
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -339,10 +368,11 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 to 7: version 1 has no `opaque_canvases`, versions 1 and 2
+/// Versions 1 to 8: version 1 has no `opaque_canvases`, versions 1 and 2
 /// no `check_for_updates`, versions 1 to 3 no `pointer_sheen`, versions 1
-/// to 4 no `recordings_folder`, versions 1 to 5 no `virtual_camera` and
-/// versions 1 to 6 no `file_name_template`.
+/// to 4 no `recordings_folder`, versions 1 to 5 no `virtual_camera`,
+/// versions 1 to 6 no `file_name_template` and versions 1 to 7 no
+/// `disk_space`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -361,6 +391,15 @@ struct File {
     /// Missing before version 6.
     #[serde(default)]
     virtual_camera: Option<StoredCamera>,
+    /// Missing before version 8.
+    #[serde(default)]
+    disk_space: Option<StoredSpace>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredSpace {
+    warn_below_gib: u16,
+    stop_below_gib: u16,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -426,7 +465,21 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         },
         None => None,
     };
+    let disk_space_limits = match file.disk_space {
+        Some(stored) => {
+            let limits = DiskSpaceLimits {
+                warn_below_gib: stored.warn_below_gib,
+                stop_below_gib: stored.stop_below_gib,
+            };
+            if !limits.is_valid() {
+                return Err(DecodeError::Corrupt);
+            }
+            Some(limits)
+        }
+        None => None,
+    };
     Ok(Saved {
+        disk_space_limits,
         appearance: file
             .appearance
             .as_ref()
@@ -490,6 +543,10 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
             .map(|template| template.as_str().to_owned()),
         virtual_camera: saved.camera_name.as_ref().map(|name| StoredCamera {
             name: name.as_str().to_owned(),
+        }),
+        disk_space: saved.disk_space_limits.map(|limits| StoredSpace {
+            warn_below_gib: limits.warn_below_gib,
+            stop_below_gib: limits.stop_below_gib,
         }),
         appearance: saved.appearance.map(|appearance| StoredAppearance {
             theme: match appearance.theme {
@@ -571,7 +628,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_7() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_8() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -588,7 +645,7 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), None);
         store.save_appearance(read).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
         assert!(text.contains("\"opaque_canvases\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": true"), "{text}");
         assert!(text.contains("\"pointer_sheen\": false"), "{text}");
@@ -618,7 +675,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_7() {
+    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_8() {
         let dir = TempDir::new("prefs-v3");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -638,7 +695,7 @@ mod tests {
             })
             .unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
         assert!(text.contains("\"pointer_sheen\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
         drop(store);
@@ -646,7 +703,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_7() {
+    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_8() {
         // Builds of the recordings folder branch wrote the folder into
         // their version 3, before main's version 4 existed.
         let dir = TempDir::new("prefs-v3-folder");
@@ -670,12 +727,12 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         assert_eq!(store.appearance().unwrap(), Some(sample()));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
     }
 
     #[test]
-    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_7() {
+    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_8() {
         let dir = TempDir::new("prefs-v4");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -695,7 +752,7 @@ mod tests {
         assert!(!store.checks_for_updates().unwrap());
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
     }
 
@@ -723,7 +780,7 @@ mod tests {
         assert_eq!(store.appearance().unwrap(), Some(stored));
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
     }
 
     #[test]
@@ -788,7 +845,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_7() {
+    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_8() {
         let dir = TempDir::new("prefs-v5");
         let path = dir.path().join(PREFERENCES_FILE);
         let folder = dir.path().join("Recordings");
@@ -813,12 +870,12 @@ mod tests {
         assert!(!store.checks_for_updates().unwrap());
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
         assert!(text.contains("\"name\": \"Studio cam\""), "{text}");
     }
 
     #[test]
-    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_7() {
+    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_8() {
         // Builds of the virtual camera self-install branch wrote the name
         // into their version 3, before main's versions 4 and 5 existed.
         let dir = TempDir::new("prefs-v3-camera");
@@ -843,7 +900,7 @@ mod tests {
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         assert_eq!(store.appearance().unwrap(), Some(stored));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
     }
 
     #[test]
@@ -873,7 +930,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_7() {
+    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_8() {
         let dir = TempDir::new("prefs-v6");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -896,11 +953,74 @@ mod tests {
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         assert!(!store.checks_for_updates().unwrap());
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 7"), "{text}");
+        assert!(text.contains("\"version\": 8"), "{text}");
         assert!(
             text.contains("\"file_name_template\": \"Take {counter}\""),
             "{text}"
         );
+    }
+
+    #[test]
+    fn the_disk_space_levels_are_saved_with_the_rest_and_an_older_file_has_none() {
+        let dir = TempDir::new("prefs-space");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        assert_eq!(store.disk_space_limits().unwrap(), None);
+        let limits = DiskSpaceLimits {
+            warn_below_gib: 20,
+            stop_below_gib: 5,
+        };
+        store.save_camera_name(&camera("Desk")).unwrap();
+        store.save_disk_space_limits(Some(limits)).unwrap();
+        // Levels that are not valid are refused and change nothing.
+        assert!(store
+            .save_disk_space_limits(Some(DiskSpaceLimits {
+                warn_below_gib: 5,
+                stop_below_gib: 5,
+            }))
+            .is_err());
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.disk_space_limits().unwrap(), Some(limits));
+        assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"warn_below_gib\": 20"), "{text}");
+        store.save_disk_space_limits(None).unwrap();
+        drop(store);
+        assert_eq!(open(&path).disk_space_limits().unwrap(), None);
+
+        // A version 7 file has no levels and is read as it was.
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":7,"check_for_updates":false,"appearance":null,"file_name_template":"Take {counter}"}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.disk_space_limits().unwrap(), None);
+        assert!(!store.checks_for_updates().unwrap());
+    }
+
+    #[test]
+    fn disk_space_levels_that_are_not_valid_make_the_file_corrupt() {
+        for (n, levels) in ["[4,4]", "[3,4]", "[4,0]", "[2000,1]"]
+            .into_iter()
+            .enumerate()
+        {
+            let dir = TempDir::new(&format!("prefs-bad-space-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            let (warn, stop) = levels.trim_matches(['[', ']']).split_once(',').unwrap();
+            fs::write(
+                &path,
+                format!(
+                    r#"{{"format":"openrecord.preferences","version":8,"appearance":null,"disk_space":{{"warn_below_gib":{warn},"stop_below_gib":{stop}}}}}"#
+                ),
+            )
+            .unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            assert!(opened.set_aside.is_some(), "{levels}");
+            assert_eq!(opened.store.disk_space_limits().unwrap(), None);
+        }
     }
 
     #[test]
@@ -1012,12 +1132,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":8,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":9,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (8, VERSION)),
+            }) => assert_eq!((found, supported), (9, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);
