@@ -12,8 +12,9 @@
 //! of every track's encoder one after the other on one thread (a
 //! recording runs each track's encoder on its own thread, so this is the
 //! total CPU work, not the wall time). A counting allocator reads the
-//! Rust heap the open encoders hold after 100 blocks, packets excluded;
-//! what Media Foundation allocates for itself is not counted. "Delay" is what the encoder reports
+//! Rust heap the open encoders hold after 100 blocks, with every packet
+//! they emitted already dropped; what Media Foundation allocates for
+//! itself is not counted. "Delay" is what the encoder reports
 //! as its priming, and "first packet" how many input frames it took
 //! before the first packet came out: the encoder's share of the latency.
 
@@ -181,13 +182,16 @@ struct Run {
 
 #[allow(clippy::needless_range_loop)]
 fn run(codec: Codec, tracks: usize, input: &[Vec<AudioFrame>]) -> Run {
+    let blocks = input[0].len();
+    // Everything the bench itself keeps is allocated before the baseline,
+    // and packets are counted and dropped after every block.
+    let mut out: Vec<Vec<EncodedPacket>> = (0..tracks).map(|_| Vec::with_capacity(64)).collect();
+    let mut per_block_us = Vec::with_capacity(blocks);
     let before = LIVE_BYTES.load(Ordering::Relaxed);
     let mut encoders: Vec<Box<dyn AudioEncoder>> = (0..tracks).map(|_| codec.open()).collect();
-    let mut out: Vec<Vec<EncodedPacket>> = (0..tracks).map(|_| Vec::with_capacity(4096)).collect();
-    let blocks = input[0].len();
-    let mut per_block_us = Vec::with_capacity(blocks);
     let mut first_packet_frames = None;
     let mut held_bytes = 0;
+    let mut bytes = 0;
     for block in 0..blocks {
         let start = Instant::now();
         for (track, encoder) in encoders.iter_mut().enumerate() {
@@ -198,31 +202,23 @@ fn run(codec: Codec, tracks: usize, input: &[Vec<AudioFrame>]) -> Run {
         if first_packet_frames.is_none() && !out[0].is_empty() {
             first_packet_frames = Some((block + 1) * BLOCK);
         }
+        for packets in &mut out {
+            bytes += packets.iter().map(|p| p.data.len()).sum::<usize>();
+            packets.clear();
+        }
         if block == 100 {
-            // The encoders' own memory, without the packets they emitted.
-            let packets: usize = out
-                .iter()
-                .flatten()
-                .map(|p| p.data.len() + std::mem::size_of::<EncodedPacket>())
-                .sum();
-            held_bytes = LIVE_BYTES.load(Ordering::Relaxed)
-                - before
-                - i64::try_from(packets).unwrap()
-                - i64::try_from(
-                    out.iter()
-                        .map(|o| o.capacity() * std::mem::size_of::<EncodedPacket>())
-                        .sum::<usize>(),
-                )
-                .unwrap();
+            // What the open encoders hold, with no packet alive.
+            held_bytes = LIVE_BYTES.load(Ordering::Relaxed) - before;
         }
     }
     let delay = encoders[0].delay_samples();
     for (track, encoder) in encoders.iter_mut().enumerate() {
         encoder.flush(&mut out[track]).unwrap();
     }
+    bytes += out.iter().flatten().map(|p| p.data.len()).sum::<usize>();
     Run {
         per_block_us,
-        bytes: out.iter().flatten().map(|p| p.data.len()).sum(),
+        bytes,
         held_bytes,
         delay,
         first_packet_frames: first_packet_frames.unwrap_or(0),
