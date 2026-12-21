@@ -427,6 +427,41 @@ impl Session {
         guard_intact(name, &config)
     }
 
+    /// Give the running encoder new initialization parameters and
+    /// configuration (ADR-0090): only the rate control may differ from
+    /// [`initialize`](Self::initialize)'s, which the driver accepts on the
+    /// fly. The rate control state is reset, after which the driver starts
+    /// the next picture as an IDR (measured); `forceIDR` is not set (see
+    /// [`sys::ReconfigureParams`]).
+    pub(crate) fn reconfigure(
+        &mut self,
+        params: &sys::InitializeParams,
+        config: &sys::EncodeConfig,
+    ) -> Result<(), Failure> {
+        let (reconfigure, name) = entry!(self.api, reconfigure_encoder, "nvEncReconfigureEncoder")?;
+        let mut config = Box::new(Guarded::with_fill(*config, self.guard_fill));
+        let mut reconfig = Box::new(Guarded::with_fill(
+            sys::ReconfigureParams::zeroed(),
+            self.guard_fill,
+        ));
+        config.value.version = sys::version::CONFIG;
+        reconfig.value.version = sys::version::RECONFIGURE_PARAMS;
+        reconfig.value.re_init_encode_params = *params;
+        // A fresh rate control state: without it, a switch from constant
+        // quality to CBR pays back the earlier pictures' bits and spends
+        // half its target for seconds (measured, ADR-0090).
+        reconfig.value.flags = sys::RECONFIGURE_RESET_ENCODER;
+        reconfig.value.re_init_encode_params.version = sys::version::INITIALIZE_PARAMS;
+        reconfig.value.re_init_encode_params.encode_config = config.as_mut_ptr();
+        // SAFETY: live encoder; both structures are versioned and followed
+        // by slack, and the configuration outlives the call (the driver
+        // copies it).
+        let code = unsafe { reconfigure(self.encoder.0, reconfig.as_mut_ptr()) };
+        self.check(name, code)?;
+        guard_intact(name, &reconfig)?;
+        guard_intact(name, &config)
+    }
+
     /// The parameter sets of the initialized encoder, as an Annex B byte
     /// stream (VPS, SPS and PPS for HEVC; SPS and PPS for H.264).
     pub(crate) fn sequence_params(&mut self) -> Result<Vec<u8>, Failure> {

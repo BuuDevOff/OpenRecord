@@ -526,3 +526,111 @@ mod vui {
         colour(&mut bits)
     }
 }
+
+/// The packet presenting picture `index`.
+fn packet_of(packets: &[EncodedPacket], index: i64) -> &EncodedPacket {
+    let pts = FrameRate::FPS_30.pts(index);
+    packets
+        .iter()
+        .find(|packet| packet.pts == pts)
+        .unwrap_or_else(|| panic!("no packet for picture {index}"))
+}
+
+/// A session at constant quality switches to constant bitrate on the fly,
+/// then back (ADR-0090), each switch starting an IDR, with the same codec
+/// configuration record, the driver writing nothing past either
+/// structure. The pictures are blank, so the bitrates are measured in
+/// `tests/tests/nvenc_clips_live.rs` instead.
+#[test]
+fn the_rate_switches_while_the_session_runs() {
+    let Some((device, backend, _probe)) = backend() else {
+        return;
+    };
+    let (width, height) = (256, 144);
+    let pool = TexturePool::new(
+        Arc::clone(&device),
+        TexturePoolConfig::nv12_render_target(2, 2),
+    )
+    .unwrap();
+    let textures = [
+        pool.acquire(width, height).unwrap().into_handle(),
+        pool.acquire(width, height).unwrap().into_handle(),
+    ];
+    let quality = RateControlMode::ConstantQuality { quality: 23 };
+    let bitrate = RateControlMode::ConstantBitrate {
+        bitrate_kbps: 1_000,
+        buffer_ms: 1_000,
+    };
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        let wanted = VideoEncoderConfig {
+            rate_control: quality,
+            ..config(codec, width, height, 0)
+        };
+        let mut encoder =
+            match block_on(backend.open_video_encoder(&BackendId::new(NVENC_BACKEND_ID), wanted)) {
+                Ok(encoder) => encoder,
+                Err(error) if codec == VideoCodec::Hevc => {
+                    println!("SKIPPED HEVC: {error}");
+                    continue;
+                }
+                Err(error) => panic!("opening {codec:?} at constant quality: {error}"),
+            };
+        let config_record = encoder.codec_config();
+        let mut packets = Vec::new();
+        let mut feed = |encoder: &mut Box<dyn VideoEncoder + Send>, from: i64, to: i64| {
+            for index in from..to {
+                let texture = &textures[usize::try_from(index % 2).unwrap()];
+                encoder.feed(&frame(texture, width, height, index)).unwrap();
+                encoder.drain(&mut packets).unwrap();
+            }
+        };
+        feed(&mut encoder, 0, 10);
+        encoder
+            .switch_rate(bitrate, true)
+            .unwrap_or_else(|error| panic!("{codec:?} to constant bitrate: {error}"));
+        assert_eq!(encoder.config().rate_control, bitrate);
+        feed(&mut encoder, 10, 20);
+        encoder
+            .switch_rate(quality, false)
+            .unwrap_or_else(|error| panic!("{codec:?} back to constant quality: {error}"));
+        assert_eq!(encoder.config().rate_control, quality);
+        feed(&mut encoder, 20, 30);
+        encoder.flush(&mut packets).unwrap();
+
+        assert_eq!(packets.len(), 30, "{codec:?}: one packet per picture");
+        assert!(packet_of(&packets, 0).is_keyframe);
+        let switched = packet_of(&packets, 10);
+        assert!(
+            switched.is_keyframe,
+            "{codec:?}: the switch asked for an IDR"
+        );
+        let idr = |nal: &u8| match codec {
+            VideoCodec::Hevc => (16..=21).contains(nal),
+            _ => *nal == h264_nal::IDR,
+        };
+        assert!(
+            nal_types(codec, switched).iter().any(idr),
+            "{codec:?}: IDR slice at the switch: {:?}",
+            nal_types(codec, switched)
+        );
+        // The rate control's reset starts the next picture as an IDR too,
+        // whether one was asked for or not (measured).
+        let back = packet_of(&packets, 20);
+        assert!(back.is_keyframe, "{codec:?}: the reset makes an IDR");
+        assert!(
+            !packet_of(&packets, 21).is_keyframe,
+            "{codec:?}: and the GOP goes on from there"
+        );
+        // Only the rate changed: the record a container stores stays valid.
+        assert_eq!(encoder.codec_config(), config_record);
+        let keyframes: Vec<i64> = packets
+            .iter()
+            .filter(|packet| packet.is_keyframe)
+            .map(|packet| packet.pts.ticks)
+            .collect();
+        println!(
+            "{codec:?}: switched to {bitrate:?} and back; keyframes at {keyframes:?}; {} bytes in all",
+            packets.iter().map(|packet| packet.data.len()).sum::<usize>()
+        );
+    }
+}

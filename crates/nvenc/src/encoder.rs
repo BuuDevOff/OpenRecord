@@ -26,7 +26,8 @@ use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
 use openrecord_application::ports::encoding::{
-    BackendId, EncodedPacket, EncoderError, PacketFraming, VideoEncoder, VideoEncoderConfig,
+    BackendId, EncodedPacket, EncoderError, PacketFraming, RateControlMode, VideoEncoder,
+    VideoEncoderConfig,
 };
 use openrecord_gpu::d3d11::{
     copy_texture, ContextGuard, D3d11Device, PooledTexture, TexturePool, TexturePoolConfig, BACKEND,
@@ -307,6 +308,8 @@ pub struct NvencEncoder {
     session: Session,
     config: VideoEncoderConfig,
     settings: Settings,
+    /// What the driver reports for the codec, to check a rate switch.
+    caps: Caps,
     codec_config: Bytes,
     timeline: Timeline,
     free: Vec<Bitstream>,
@@ -429,6 +432,7 @@ impl NvencEncoder {
             timeline: Timeline::new(settings.frame_rate, settings.b_frames),
             config,
             settings,
+            caps,
             codec_config: Bytes::from(record),
             free,
             pending: VecDeque::with_capacity(buffers),
@@ -718,6 +722,44 @@ impl VideoEncoder for NvencEncoder {
 
     fn config(&self) -> &VideoEncoderConfig {
         &self.config
+    }
+
+    /// Reconfigure the session for `mode` (ADR-0090): the settings `mode`
+    /// maps to, applied to the preset's configuration (asked of the driver
+    /// again) as when the session was opened, so only the rate control and the adaptive quantization
+    /// that follows it change. The rate control is reset, and the driver
+    /// then starts the next picture as an IDR whether `keyframe` asked for
+    /// one or not (measured); `keyframe` also sets the picture's own flag.
+    fn switch_rate(&mut self, mode: RateControlMode, keyframe: bool) -> Result<(), EncoderError> {
+        let mut wanted = self.config.clone();
+        wanted.rate_control = mode;
+        let settings = config::settings(&wanted)?;
+        config::check_caps(&settings, &self.caps)?;
+        let settings = config::fit_caps(settings, &self.caps);
+        let failed = |session: &Session, failure: &Failure| {
+            map_failure(
+                failure,
+                Phase::Open,
+                session.device().removed_reason().is_err(),
+            )
+        };
+        let mut encode_config = self
+            .session
+            .preset_config(
+                codec_guid(settings.codec),
+                preset_guid(settings.preset),
+                tuning_value(settings.tuning),
+            )
+            .map_err(|failure| failed(&self.session, &failure))?;
+        apply(&settings, &mut encode_config);
+        self.session
+            .reconfigure(&initialize_params(&settings), &encode_config)
+            .map_err(|failure| failed(&self.session, &failure))?;
+        tracing::info!(rate = ?settings.rate_control, "NVENC rate switched");
+        self.settings = settings;
+        self.config = wanted;
+        self.keyframe_requested |= keyframe;
+        Ok(())
     }
 
     fn codec_config(&self) -> Option<Bytes> {

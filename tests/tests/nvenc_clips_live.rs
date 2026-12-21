@@ -466,6 +466,93 @@ fn cbr_spends_the_configured_bitrate_on_noise() {
     }
 }
 
+/// A session opened at constant quality and switched to CBR while it runs
+/// (ADR-0090) spends the CBR target on noise, as a session opened at that
+/// rate does, and spends more again once switched back.
+#[test]
+fn a_switch_to_cbr_on_the_fly_spends_the_target_on_noise() {
+    const SIZE: (u32, u32) = (640, 360);
+    const PHASE: i64 = CBR_FRAMES;
+    let Some((device, backend)) = nvenc() else {
+        return;
+    };
+    let seconds = f64::from(u32::try_from(PHASE).unwrap()) / f64::from(RATE.num);
+    let kbps = |packets: &[EncodedPacket]| {
+        let bits: usize = packets.iter().map(|packet| packet.data.len() * 8).sum();
+        f64::from(u32::try_from(bits).unwrap()) / seconds / 1000.0
+    };
+    let mut compositor = D3d11Compositor::new(
+        Arc::clone(&device),
+        CanvasFormat {
+            width: SIZE.0,
+            height: SIZE.1,
+            pixel_format: PixelFormat::Nv12,
+            color_space: ColorSpace::BT709_SDR,
+        },
+    )
+    .unwrap();
+    for codec in [VideoCodec::H264, VideoCodec::Hevc] {
+        let mut config = encoder_config(codec, SIZE, 0);
+        config.rate_control = RateControlMode::ConstantQuality { quality: 23 };
+        let mut encoder =
+            block_on(backend.open_video_encoder(&BackendId::new(NVENC_BACKEND_ID), config))
+                .unwrap();
+        let mut phases: Vec<Vec<EncodedPacket>> = Vec::new();
+        let switches = [
+            None,
+            Some((
+                RateControlMode::ConstantBitrate {
+                    bitrate_kbps: 1_000,
+                    buffer_ms: CBR_BUFFER_MS,
+                },
+                true,
+            )),
+            Some((RateControlMode::ConstantQuality { quality: 23 }, false)),
+        ];
+        for (phase, switch) in (0_i64..).zip(switches) {
+            if let Some((mode, keyframe)) = switch {
+                encoder
+                    .switch_rate(mode, keyframe)
+                    .unwrap_or_else(|error| panic!("{codec:?} to {mode:?}: {error}"));
+            }
+            let mut packets = Vec::new();
+            for index in phase * PHASE..(phase + 1) * PHASE {
+                let frame = compositor.convert(&noise(SIZE.0, SIZE.1, index)).unwrap();
+                encoder.feed(&frame).unwrap();
+                encoder.drain(&mut packets).unwrap();
+            }
+            if phase == 2 {
+                encoder.flush(&mut packets).unwrap();
+            }
+            phases.push(packets);
+        }
+        let [before, during, after] = [kbps(&phases[0]), kbps(&phases[1]), kbps(&phases[2])];
+        println!(
+            "{codec:?} on noise: constant quality {before:.0} kb/s, switched to CBR 1000 kb/s \
+             {during:.0}, switched back {after:.0}"
+        );
+        // As `cbr_spends_the_configured_bitrate_on_noise`: one buffer of
+        // slack over the phase, plus a frame; the phase starts on an IDR,
+        // which the buffer pays for.
+        let slack = (f64::from(CBR_BUFFER_MS) / 1000.0 + 1.0 / f64::from(RATE.num)) / seconds;
+        assert!(
+            ((1.0 - slack) * 1_000.0..=(1.0 + slack) * 1_000.0).contains(&during),
+            "{codec:?}: {during:.0} kb/s after the switch (allowed {:.1} %)",
+            slack * 100.0
+        );
+        // Constant quality spends what noise takes at quality 23: 8.8 Mb/s
+        // in H.264 and 2.7 Mb/s in HEVC here.
+        assert!(
+            before > 2.0 * during,
+            "{codec:?}: constant quality spends more"
+        );
+        assert!(
+            after > 2.0 * during,
+            "{codec:?}: and again after the switch back"
+        );
+    }
+}
+
 /// Write the committed fixtures `tests/fixtures/nvenc/*.mp4` (10 frames,
 /// 256x144). Run by name on a machine with NVENC.
 #[test]
