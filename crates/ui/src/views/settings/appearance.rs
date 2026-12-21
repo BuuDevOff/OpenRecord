@@ -2,7 +2,8 @@
 //! (TASK.md 11.2, 11.8). The shell owns the settings; the page reads them
 //! from the [`Appearance`] global and edits them through the shell. The
 //! Display section's motion setting is kept by Production with the
-//! layout (`workspace.json`), and reached through the shell too.
+//! layout (`workspace.json`), and reached through the shell too; its
+//! preview quality lives in a global for the session (ADR-0095).
 
 use std::rc::Rc;
 
@@ -17,6 +18,7 @@ use crate::components::{
     button, glass_panel, rim, section_header, segmented, sheen, slider, toggle, ButtonKind,
     OnChange, SWITCH_RADIUS,
 };
+use crate::preview_quality::PreviewQuality;
 use crate::services::{Persistence, UiServices};
 use crate::theme::{Appearance, BlurMaterial, Palette, Percent, ThemeKind, ThemeSettings};
 use crate::tokens::{self, font_size, line_height, px, radius, spacing, with_alpha};
@@ -109,6 +111,10 @@ const MOTION_CAPTION: &str = "Reduced skips movement; the system setting is not 
 
 /// What the Layout row says under its title.
 const LAYOUT_CAPTION: &str = "Arranges the Production tab at once.";
+
+/// What the Preview quality row says under its title. No preferences
+/// field holds the choice yet (ADR-0095), so the row says it is not kept.
+const PREVIEW_QUALITY_CAPTION: &str = "Lower draws fewer preview pixels; resets on restart.";
 
 /// The name of `motion` in the Motion row.
 fn motion_label(motion: Motion) -> &'static str {
@@ -348,12 +354,52 @@ impl SettingsView {
                 choices.into_any_element(),
                 palette,
             ))
+            .child(self.preview_quality_row(palette, cx))
             .child(setting_row(
                 "Layout",
                 LAYOUT_CAPTION,
                 presets.into_any_element(),
                 palette,
             ))
+    }
+
+    /// The preview quality, a choice between Full, Balanced and Low,
+    /// applied to the preview stage at its next poll.
+    fn preview_quality_row(&mut self, palette: &Palette, cx: &mut Context<'_, Self>) -> Div {
+        let current = PreviewQuality::current(cx);
+        let labels: Vec<SharedString> = PreviewQuality::ALL
+            .iter()
+            .map(|quality| SharedString::new_static(quality.label()))
+            .collect();
+        let selected = PreviewQuality::ALL
+            .iter()
+            .position(|quality| *quality == current)
+            .unwrap_or_default();
+        let view = cx.entity().downgrade();
+        let on_select: OnChange<usize> = Rc::new(move |index: usize, _, cx| {
+            if let Some(quality) = PreviewQuality::ALL.get(index).copied() {
+                PreviewQuality::choose(quality, cx);
+                // The view only goes away with its window.
+                let _ = view.update(cx, |_, cx| cx.notify());
+            }
+        });
+        let focus = self.focus.get("appearance-preview-quality", 0, cx);
+        let ringed = self.visible_focus.as_ref() == Some(&focus);
+        let choices = segmented(
+            "preview-quality",
+            &labels,
+            selected,
+            &focus,
+            ringed,
+            palette,
+            &on_select,
+        );
+        setting_row(
+            "Preview quality",
+            PREVIEW_QUALITY_CAPTION,
+            choices.into_any_element(),
+            palette,
+        )
     }
 
     /// One switch row.
@@ -611,12 +657,52 @@ mod tests {
     }
 
     #[test]
+    fn the_preview_quality_row_chooses_the_quality_from_the_keyboard() {
+        use gpui::{px, size, TestAppContext, VisualTestContext, Window};
+
+        let mut app = TestAppContext::single();
+        app.set_global(UiServices::in_memory());
+        let shell_window = app.open_window(size(px(1280.0), px(800.0)), |window, cx| {
+            Shell::new(ThemeSettings::default(), window, cx)
+        });
+        let weak = shell_window.root(&mut app).expect("the shell").downgrade();
+        let window = app.open_window(size(px(960.0), px(600.0)), move |_, cx| {
+            let mut view = SettingsView::new(weak.clone(), cx);
+            view.select(SettingsCategory::Appearance, cx);
+            view
+        });
+        let view = window.root(&mut app).expect("the Settings view");
+        let mut cx = VisualTestContext::from_window(window.into(), &app);
+        cx.run_until_parked();
+        cx.update(Window::simulate_next_frame);
+        let quality = |cx: &mut VisualTestContext| cx.update(|_, cx| PreviewQuality::current(cx));
+        assert_eq!(quality(&mut cx), PreviewQuality::Full);
+
+        let row = view.update(&mut cx, |view, cx| {
+            view.focus.get("appearance-preview-quality", 0, cx)
+        });
+        cx.update(|window, cx| window.focus(&row, cx));
+        cx.run_until_parked();
+        for (key, wanted) in [
+            ("right", PreviewQuality::Balanced),
+            ("right", PreviewQuality::Low),
+            ("home", PreviewQuality::Full),
+            ("end", PreviewQuality::Low),
+        ] {
+            cx.simulate_keystrokes(key);
+            cx.run_until_parked();
+            cx.update(Window::simulate_next_frame);
+            assert_eq!(quality(&mut cx), wanted, "after {key}");
+        }
+    }
+
+    #[test]
     fn captions_are_one_short_sentence() {
         let captions = SLIDERS
             .iter()
             .map(|row| row.caption)
             .chain(SWITCHES.iter().map(|row| row.caption))
-            .chain([MOTION_CAPTION, LAYOUT_CAPTION]);
+            .chain([MOTION_CAPTION, LAYOUT_CAPTION, PREVIEW_QUALITY_CAPTION]);
         for caption in captions {
             assert!(caption.len() <= 60, "{caption}");
             assert!(caption.ends_with('.'), "{caption}");
