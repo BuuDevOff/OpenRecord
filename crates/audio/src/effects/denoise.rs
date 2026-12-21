@@ -29,9 +29,17 @@
 //! of every bin alone. Otherwise the floor would follow the silence down
 //! to zero and, rising by a ratio, never leave it, or, from a frame
 //! where a sound starts after silence, sit far below that sound and take
-//! many seconds to rise. A signal attenuated rather than silenced (a
-//! closed gate before the suppressor) is not silence: it pulls the floor
-//! down by the attenuation.
+//! many seconds to rise. One exception (ADR-0111): a channel that has
+//! learnt nothing yet learns from the frame where its first sound starts
+//! after silence when that sound fills the frame's newer half from its
+//! first quarter on, as it does from the first frame after a `reset`; a
+//! source that starts silent on a frame boundary is then treated exactly
+//! as one that starts with sound. Skipping that frame put the first
+//! floor on the full sound and took 2.7 to 4.1 dB from a first word for
+//! its first 250 ms; a sound that starts later in the newer half still
+//! does. A signal
+//! attenuated rather than silenced (a closed gate before the suppressor)
+//! is not silence: it pulls the floor down by the attenuation.
 //!
 //! The reduction is smoothed over [`SMOOTHING_SECONDS`]. Nothing is
 //! learnt offline and there is no voice model: this removes steady
@@ -106,6 +114,9 @@ struct ChannelState {
     floor: Vec<f64>,
     /// Gain per bin.
     gain: Vec<f64>,
+    /// Whether a frame has taught the estimates anything since the
+    /// last `prepare` or `reset`.
+    learned: bool,
 }
 
 /// A spectral noise suppressor.
@@ -198,6 +209,7 @@ impl Denoise {
             state.power.fill(0.0);
             state.floor.fill(-1.0);
             state.gain.fill(1.0);
+            state.learned = false;
         }
         self.fill = 0;
         self.primed = false;
@@ -215,13 +227,15 @@ impl Denoise {
         let bins = frame / 2 + 1;
         let floor_gain = self.floor_gain.advance(hop as u32);
         for state in self.channels.iter_mut().take(channels) {
-            // Energy of the older and the newer half of the frame.
-            let mut energy = [0.0; 2];
+            // Energy of each quarter of the frame: the first two are
+            // the older half, the last two the newer.
+            let quarter = (hop / 2).max(1);
+            let mut energy = [0.0; 4];
             for i in 0..frame {
                 let x = state.input[i] * self.window[i];
                 self.re[i] = x;
                 self.im[i] = 0.0;
-                energy[i / hop] += x * x;
+                energy[(i / quarter).min(3)] += x * x;
             }
             fft.forward(&mut self.re, &mut self.im);
             // Digital silence (a muted or not yet started source) says
@@ -230,9 +244,18 @@ impl Denoise {
             // half made of it (where a sound starts or stops) would pull
             // the floor far below the sound, to rise back at 5 dB/s.
             // Such a frame passes as it is and leaves the estimates alone.
-            let quiet = |e: f64| e < SILENCE_MEAN_SQUARE * hop as f64;
-            let silent = quiet(energy[1]) || (self.primed && quiet(energy[0]));
+            // A channel that has learnt nothing has no floor to pull
+            // down: like the first frame after a reset, the frame where
+            // its first sound starts teaches it, provided that sound
+            // fills both quarters of the newer half (a sound that starts
+            // later in the frame would put the first floor far below it).
+            let quiet = |e: f64, samples: usize| e < SILENCE_MEAN_SQUARE * samples as f64;
+            let older = energy[0] + energy[1];
+            let newer = energy[2] + energy[3];
+            let onset = !state.learned && !quiet(energy[2], quarter) && !quiet(energy[3], quarter);
+            let silent = quiet(newer, hop) || (self.primed && quiet(older, hop) && !onset);
             if !silent {
+                state.learned = true;
                 for k in 0..bins {
                     self.spectrum[k] = self.re[k] * self.re[k] + self.im[k] * self.im[k];
                 }
@@ -305,6 +328,7 @@ impl Effect for Denoise {
                 power: vec![0.0; bins],
                 floor: vec![-1.0; bins],
                 gain: vec![1.0; bins],
+                learned: false,
             })
             .collect();
         self.fft = Some(fft);

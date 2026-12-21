@@ -916,13 +916,19 @@ fn edits_the_running_chain_cannot_apply_are_refused() {
 #[test]
 fn noise_suppression_keeps_a_tone_that_comes_first() {
     // Tone bursts over noise from the first sample, and after 2 s of
-    // digital silence: the floor is learnt from the first frame, so the
-    // first burst is partly taken for noise; later bursts are kept.
+    // digital silence: the floor is learnt from the first frame, which
+    // holds half a frame of the sound, so the first burst loses a little;
+    // later bursts are kept. A source that starts silent is treated as
+    // one that starts with sound: the same output, bit for bit, 2 s later
+    // (ADR-0111).
     let r = RATE as usize;
     let period = 28_800;
-    for (label, lead, first_limit) in [
-        ("from sample 0", 0, 0.5),
-        ("after 2 s of silence", 2 * r, 6.0),
+    let mut from_start: Option<Vec<f32>> = None;
+    for (label, lead) in [
+        ("from sample 0", 0),
+        ("after 2 s of silence", 2 * r),
+        ("after 2 s and 100 samples of silence", 2 * r + 100),
+        ("after 2 s and 200 samples of silence", 2 * r + 200),
     ] {
         let (bursts, _) = bursts_over_noise(6 * r, 0.01);
         let mut input = vec![0.0_f32; lead];
@@ -948,12 +954,63 @@ fn noise_suppression_keeps_a_tone_that_comes_first() {
              0-50 ms, {:+.2} dB over 50-150 ms, {:+.2} dB over 100-250 ms; fourth burst {fourth:+.2} dB",
             first[0], first[1], first[2]
         );
-        assert!(
-            first.iter().all(|c| c.abs() < first_limit),
-            "{label}: {first:?}"
-        );
+        // From 200 samples into a hop the sound starts in the newer
+        // half's last quarter: that frame is skipped, and the next one,
+        // which holds the start of the sound in its older half, teaches
+        // the first floor.
+        assert!(first.iter().all(|c| c.abs() < 0.5), "{label}: {first:?}");
         assert!(fourth.abs() < 0.5, "{label}: {fourth}");
+        assert!(output[..lead].iter().all(|&x| x == 0.0), "{label}");
+        match &from_start {
+            None => from_start = Some(output),
+            Some(reference) if lead % 256 == 0 => {
+                let same = reference
+                    .iter()
+                    .zip(&output[lead..])
+                    .all(|(a, b)| a.to_bits() == b.to_bits());
+                assert!(same, "{label}: not the output from sample 0, delayed");
+            }
+            Some(_) => {}
+        }
     }
+}
+
+#[test]
+fn noise_suppression_after_silence_keeps_the_floor_it_had_learnt() {
+    // Noise, 1 s of digital silence, then a tone burst over the same
+    // noise: the floor learnt before the silence is kept, so the burst
+    // passes and the noise after it is reduced at once.
+    let r = RATE as usize;
+    let hiss = noise(0.01, 6 * r, 21);
+    let tone = sine(1000.0, 0.25, r / 2);
+    let mut input = hiss.clone();
+    input[3 * r..4 * r].fill(0.0);
+    for (n, x) in tone.iter().enumerate() {
+        input[4 * r + n] += x;
+    }
+    let mut denoise = Denoise::new(DenoiseParams {
+        reduction_db: 20.0,
+        sensitivity_db: 6.0,
+    });
+    denoise.prepare(spec(RATE, 1));
+    let latency = denoise.latency();
+    let mut output = input.clone();
+    run(&mut denoise, &mut output, 1, 480);
+    let burst = 4 * r + 2400..4 * r + r / 2 - 2400;
+    let tone_change = db(tone_amplitude(
+        &output[burst.start + latency..burst.end + latency],
+        1000.0,
+    ) / tone_amplitude(&input[burst.clone()], 1000.0));
+    let after = 4 * r + r / 2 + 4800..6 * r - latency;
+    let noise_change =
+        db(rms(&output[after.start + latency..after.end + latency]) / rms(&hiss[after.clone()]));
+    println!(
+        "denoise reduction 20 dB, a burst 1 s after a mute in steady noise: burst \
+         {tone_change:+.3} dB, noise after it {noise_change:.1} dB"
+    );
+    assert!(tone_change.abs() < 0.5, "{tone_change}");
+    assert!(noise_change < -15.0, "{noise_change}");
+    assert!(denoise.state_is_normal());
 }
 
 #[test]
