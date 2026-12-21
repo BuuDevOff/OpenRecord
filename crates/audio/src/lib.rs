@@ -30,6 +30,8 @@
 //!   reverb and noise suppression, and the effect chains run on graph
 //!   nodes; real-time safe and click-free (ADR-0071);
 //! - [`meters`], [`taps`]: outputs read by other threads;
+//! - [`monitoring`]: the latency of each path to the Monitor bus
+//!   (ADR-0113);
 //! - [`testing`]: test doubles that need no hardware.
 
 #![forbid(unsafe_code)]
@@ -43,6 +45,7 @@ pub mod engine;
 pub mod graph;
 pub mod meters;
 pub mod metrics;
+pub mod monitoring;
 pub mod rt;
 pub mod sync;
 pub mod taps;

@@ -14,8 +14,8 @@ use crossbeam_channel::{Sender, TrySendError};
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
     AudioEndpointId, AudioEndpointInfo, AudioFlow, AudioInputSink, AudioStreamHandle,
-    AudioStreamMetrics, DeviceFormat, DeviceRole, EndpointState, InputPacket, PendingAudioStream,
-    SampleEncoding, StreamEnd, StreamFormat, StreamMode,
+    AudioStreamMetrics, DeviceFormat, DeviceRole, EndpointDetails, EndpointState, InputPacket,
+    PendingAudioStream, SampleEncoding, StreamEnd, StreamFormat, StreamMode,
 };
 
 /// The default shared-mode format of fake endpoints: 48 kHz stereo float.
@@ -35,6 +35,7 @@ pub fn default_format(sample_rate: u32, channels: u16) -> StreamFormat {
 struct Endpoint {
     info: AudioEndpointInfo,
     format: StreamFormat,
+    details: EndpointDetails,
 }
 
 #[derive(Debug, Default)]
@@ -83,8 +84,20 @@ impl FakeDeviceBackend {
                 }),
             },
             format,
+            details: EndpointDetails::default(),
         });
         Self::emit_locked(&state, &AudioDeviceEvent::Added(AudioEndpointId::new(id)));
+    }
+
+    /// Declare what endpoint `id` reports beyond its listing: the buffer
+    /// sizes it accepts and its physical device (none by default).
+    pub fn set_endpoint_details(&self, id: &str, details: &EndpointDetails) {
+        let mut state = self.lock();
+        for endpoint in &mut state.endpoints {
+            if endpoint.info.id.as_str() == id {
+                endpoint.details = details.clone();
+            }
+        }
     }
 
     /// Remove an endpoint: its running streams end with
@@ -262,6 +275,15 @@ impl AudioDeviceBackend for FakeDeviceBackend {
         let missed = Arc::new(AtomicBool::new(false));
         self.lock().subscribers.push((events, Arc::clone(&missed)));
         Ok(Box::new(FakeSubscription { missed }))
+    }
+
+    fn endpoint_details(&self, id: &AudioEndpointId) -> Result<EndpointDetails, AudioDeviceError> {
+        self.lock()
+            .endpoints
+            .iter()
+            .find(|e| &e.info.id == id)
+            .map(|e| e.details.clone())
+            .ok_or(AudioDeviceError::NotFound)
     }
 }
 
