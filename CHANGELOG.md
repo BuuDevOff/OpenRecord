@@ -13,6 +13,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Pause and resume a recording from the timer beside Record: the paused
+  span is cut out of the video and of every audio track on the canvas's
+  frame grid, so the file plays on without a gap and the sound stays in
+  step with the picture.
 - Effect presets can be exported to a file and imported from one
   (`openrecord.effect-preset` JSON) from the effects editor.
 - Effect presets can be renamed from the effects editor, and four built-in

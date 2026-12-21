@@ -76,8 +76,9 @@ On Windows 11, from a source build of `main`:
   (`Videos\Open Record` by default), with the NVIDIA hardware encoder (NVENC
   H.264, 1920×1080) when an NVIDIA GPU offers it, otherwise software AV1 at
   640×360, and the tracks of the audio routing in AAC beside it (Desktop Audio
-  by default). Without sound it still records and says why. Show in folder
-  opens the saved file's folder.
+  by default). Without sound it still records and says why. The timer beside
+  Record pauses and resumes it: the file plays on without a gap. Show in
+  folder opens the saved file's folder.
 - **Mixer and effects.** One strip per input, bus and track with a fader,
   mute, solo, pan, a stereo meter with peak hold and a clipping indicator;
   the FX button edits the strip's effect chain (EQ, compressor, limiter, gate
@@ -111,7 +112,8 @@ On Windows 11, from a source build of `main`:
   simulated devices; no recording with sound has been made from the app's
   window yet, no microphone has been opened, no stream with sound has been sent.
 - **Recording the scene.** Record captures the display, not the composed
-  scene; no pause, splitting, or choice of encoder.
+  scene; no splitting or choice of encoder. Pause is covered by tests and
+  has not been pressed in the app's window yet.
 - **More sources and canvases.** Window, camera and text sources are not drawn;
   the Mobile 9:16 canvas is empty; no rotation handles.
 - **Virtual camera output.** The app installs its component through one
