@@ -30,6 +30,9 @@ crc32fast = "1.5"
 # ADR-0025).
 openrecord-muxing.workspace = true
 bytes.workspace = true
+# The packet channel of the real mux loop, for the fault-injection tests.
+# Already a dependency of `openrecord-application`.
+crossbeam-channel.workspace = true
 
 [lints]
 workspace = true

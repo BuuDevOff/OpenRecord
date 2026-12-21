@@ -4185,6 +4185,7 @@ dependencies = [
  "async-trait",
  "bytes",
  "crc32fast",
+ "crossbeam-channel",
  "fs4",
  "openrecord-application",
  "openrecord-media-core",
