@@ -7,8 +7,8 @@
 //!
 //! Five sources on simulated devices (two at 48 kHz, two microphones at
 //! 44.1 kHz drifting by +60 and −40 ppm with ±0.5 ms of timestamp
-//! jitter, and a 48 kHz source that clicks once a second on its right
-//! channel), drift correction on as in production; a Master bus and N
+//! jitter, and a 48 kHz source that clicks about once a second on its
+//! right channel), drift correction on as in production; a Master bus and N
 //! stereo tracks, each fed by every source; meters on every node; a tap
 //! on the Master bus and on every track, drained after every block as
 //! a recording would.
@@ -22,8 +22,8 @@
 //! and the click's place in that block against its capture time. With
 //! the manual driver the media clock does not move while a block is
 //! rendered, so that latency is the engine's scheduling (its configured
-//! latency plus the block), not the compute time, which the first
-//! columns give. Device delivery and the control pass are not timed.
+//! latency, plus up to one block for a sample at the start of its block),
+//! not the compute time, which the first columns give. Device delivery and the control pass are not timed.
 //! The thread runs at normal priority.
 
 #![allow(unsafe_code)]
@@ -44,7 +44,7 @@ use openrecord_audio::AudioEngineConfig;
 use openrecord_domain::audio_routing::{BusId, BusKind};
 use openrecord_domain::ids::AudioTrackId;
 use openrecord_media_core::{ChannelLayout, MediaClock};
-use robust::{link, node, ns_to_pts, Harness, Spec, Wave, SECOND_NS};
+use robust::{link, node, ns_to_pts, Harness, Spec, Wave};
 
 struct CountingAllocator;
 
@@ -103,6 +103,10 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static GLOBAL: CountingAllocator = CountingAllocator;
 
 const TRACKS: [u64; 5] = [1, 2, 6, 8, 16];
+/// A click every 1.0037 s: not a multiple of the 10 ms block, so the
+/// clicks fall at every place in a block, from its first sample to its
+/// last.
+const CLICK_PERIOD_NS: i64 = 1_003_700_000;
 const RUNS: usize = 3;
 const WARM_UP: usize = 300;
 /// Five minutes of audio per run.
@@ -126,7 +130,7 @@ fn specs() -> Vec<Spec> {
             &[
                 Wave::Silence,
                 Wave::Clicks {
-                    period_ns: SECOND_NS,
+                    period_ns: CLICK_PERIOD_NS,
                     amplitude: 0.9,
                 },
             ],

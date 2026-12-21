@@ -33,7 +33,8 @@ const CONVERGENCE_S: i64 = 10;
 /// ADR-0020: 1 ms at 48 kHz.
 const MAX_OFFSET_SAMPLES: f64 = 48.0;
 /// Regression guard on the two clocks against each other: 0.1 ms. The
-/// engine has done about 1.5 samples here.
+/// engine measured at most 1.44 samples over five minutes and 2.75 over
+/// the hour.
 const MAX_BETWEEN_SAMPLES: f64 = 4.8;
 /// Click detection threshold; the click is 0.8 and the resampler's
 /// sidelobes stay under a quarter of it.
