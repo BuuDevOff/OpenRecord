@@ -195,10 +195,15 @@ pub fn slider(
         })
         .child(band(&id, value, dragged, palette, on_change))
         .child(readout(value, palette));
+    #[cfg(test)]
+    let slider = slider.debug_selector(|| "slider".to_owned());
     if ringed {
-        slider
-            .child(focus_ring(radius::MD, 0.0, palette))
-            .into_any_element()
+        // The ring is laid over the slider, which has no border: the
+        // slider keeps its size and nothing around it moves.
+        let ring = focus_ring(radius::MD, 0.0, palette);
+        #[cfg(test)]
+        let ring = ring.debug_selector(|| "slider-ring".to_owned());
+        slider.child(ring).into_any_element()
     } else {
         slider.into_any_element()
     }
@@ -491,11 +496,12 @@ mod tests {
         }
     }
 
-    /// The host of the headless tests: the slider's value and how many
-    /// changes it reported.
+    /// The host of the headless tests: the slider's value, how many
+    /// changes it reported, and its focus once a test gives it one.
     struct State {
         value: Percent,
         changes: Rc<RefCell<Vec<Percent>>>,
+        focus: Option<FocusHandle>,
     }
 
     /// A slider 300 px wide in a headless window, at `value`.
@@ -505,9 +511,13 @@ mod tests {
             State {
                 value,
                 changes: Rc::default(),
+                focus: None,
             },
-            move |state, _, cx| {
-                let focus = cx.focus_handle();
+            move |state, window, cx| {
+                let focus = state.focus.clone().unwrap_or_else(|| cx.focus_handle());
+                // Ringed as the views ring it: the keyboard moved the
+                // focus there.
+                let ringed = focus.is_focused(window) && window.last_input_was_keyboard();
                 let changes = Rc::clone(&state.changes);
                 let entity = cx.entity();
                 let on_change: OnChange<Percent> = Rc::new(move |next, _, cx| {
@@ -523,7 +533,7 @@ mod tests {
                         "test",
                         state.value,
                         &focus,
-                        false,
+                        ringed,
                         &palette,
                         &on_change,
                         cx,
@@ -615,5 +625,91 @@ mod tests {
             (left - expected).abs() <= 0.5,
             "the thumb is at {left}, not at 20 % ({expected}), at once"
         );
+    }
+
+    /// A slider whose focus stays the same from frame to frame, and that
+    /// focus.
+    fn open_focusable() -> (
+        gpui::VisualTestContext,
+        gpui::Entity<headless::Host<State>>,
+        FocusHandle,
+    ) {
+        let (mut cx, host) = open(Percent::new(50));
+        let focus = host.update(&mut cx, |host, cx| {
+            let focus = cx.focus_handle();
+            host.state.focus = Some(focus.clone());
+            cx.notify();
+            focus
+        });
+        frames(&mut cx, 1);
+        (cx, host, focus)
+    }
+
+    /// `inner` grown by `by` px on every side.
+    fn outset(inner: Bounds<Pixels>, by: f32) -> Bounds<Pixels> {
+        let by = gpui::px(by);
+        Bounds {
+            origin: point(inner.origin.x - by, inner.origin.y - by),
+            size: size(inner.size.width + by * 2.0, inner.size.height + by * 2.0),
+        }
+    }
+
+    /// Whether `a` and `b` agree to within half a pixel on every edge.
+    fn same(a: Bounds<Pixels>, b: Bounds<Pixels>) -> bool {
+        let close = |x: Pixels, y: Pixels| (f32::from(x) - f32::from(y)).abs() <= 0.5;
+        close(a.left(), b.left())
+            && close(a.top(), b.top())
+            && close(a.right(), b.right())
+            && close(a.bottom(), b.bottom())
+    }
+
+    #[test]
+    fn keyboard_focus_draws_the_shared_ring_around_the_slider() {
+        let (mut cx, _, focus) = open_focusable();
+        let before = bounds(&mut cx, "slider");
+        let band_before = bounds(&mut cx, "test");
+        assert!(cx.debug_bounds("slider-ring").is_none(), "no ring yet");
+        // The keyboard moves the focus: a key, then the focus change.
+        headless::press(&mut cx, "tab");
+        cx.update(|window, cx| window.focus(&focus, cx));
+        frames(&mut cx, 1);
+        let ring = cx
+            .debug_bounds("slider-ring")
+            .expect("the ring is drawn on keyboard focus");
+        let slider = bounds(&mut cx, "slider");
+        assert!(
+            same(slider, before),
+            "the slider moved: {before:?} to {slider:?}"
+        );
+        assert!(same(bounds(&mut cx, "test"), band_before), "the band moved");
+        // No border: the band starts 1 px outside the slider's edge.
+        assert!(
+            same(ring, outset(slider, crate::components::RING_ROOM)),
+            "ring {ring:?} around slider {slider:?}"
+        );
+        cx.update(Window::blur);
+        frames(&mut cx, 1);
+        assert!(cx.debug_bounds("slider-ring").is_none(), "ring gone");
+    }
+
+    #[test]
+    fn a_press_on_the_band_focuses_the_slider_without_a_ring() {
+        let (mut cx, _, focus) = open_focusable();
+        let at = centre(&mut cx, "test");
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        frames(&mut cx, 1);
+        assert!(
+            cx.update(|window, _| focus.is_focused(window)),
+            "the press focuses the slider"
+        );
+        assert!(
+            cx.debug_bounds("slider-ring").is_none(),
+            "mouse focus draws no ring"
+        );
+        // An arrow key then moves the value and shows the ring.
+        headless::press(&mut cx, "right");
+        frames(&mut cx, 1);
+        assert!(cx.debug_bounds("slider-ring").is_some(), "ring after a key");
     }
 }
