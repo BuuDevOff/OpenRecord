@@ -498,3 +498,213 @@ fn a_narrow_window_leaves_the_rails_to_the_layout_menu() {
     assert!(!layout(&view, &mut cx).collapsed.right_rail);
     assert!(cx.debug_bounds("splitter-right").is_some());
 }
+
+/// The names of the saved layouts, in the view.
+fn saved_names(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, _| {
+        view.workspace
+            .state
+            .saved
+            .iter()
+            .map(|saved| saved.name.clone())
+            .collect()
+    })
+}
+
+/// Save the current layout `count` times, then fold the left rail, so
+/// that showing a saved layout would change the layout.
+fn save_layouts(view: &Entity<ProductionView>, count: usize, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| {
+        for _ in 0..count {
+            view.workspace.save_current();
+        }
+        view.workspace_changed(cx);
+        view.toggle_left_rail(cx);
+    });
+    cx.run_until_parked();
+}
+
+fn menu_open(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.workspace.menu.is_some())
+}
+
+fn renaming(
+    view: &Entity<ProductionView>,
+    cx: &mut VisualTestContext,
+) -> Option<(usize, Option<gpui::SharedString>)> {
+    view.read_with(cx, |view, _| view.workspace.renaming())
+}
+
+fn asking_to_delete(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> Option<usize> {
+    view.read_with(cx, |view, _| {
+        view.workspace.menu.and_then(|menu| menu.confirm_delete)
+    })
+}
+
+#[test]
+fn a_saved_layout_is_renamed_by_keyboard_and_a_taken_name_is_refused() {
+    let Opened {
+        mut cx,
+        view,
+        store,
+    } = open();
+    save_layouts(&view, 2, &mut cx);
+    let button = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(button, Modifiers::none());
+    // Reset, Save, then the first saved layout; F2 renames it.
+    cx.simulate_keystrokes("down down down f2");
+    frames(&mut cx, 1);
+    assert_eq!(renaming(&view, &mut cx), Some((0, None)));
+    assert!(cx.debug_bounds("layout-rename-field").is_some());
+    // The name is selected: typing replaces it. Space is typed, not run.
+    cx.simulate_input("Just chatting");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(saved_names(&view, &mut cx), ["Just chatting", "Layout 2"]);
+    assert_eq!(renaming(&view, &mut cx), None);
+    assert!(menu_open(&view, &mut cx), "the menu stays open");
+    assert!(
+        layout(&view, &mut cx).collapsed.left_rail,
+        "renaming does not show the layout"
+    );
+    frames(&mut cx, 1);
+    assert!(cx.update(|window, cx| { view.read(cx).workspace.focus.menu.is_focused(window) }));
+
+    // The other layout cannot take the same name, whatever its case.
+    cx.simulate_keystrokes("down f2");
+    frames(&mut cx, 1);
+    cx.simulate_input("JUST CHATTING");
+    cx.simulate_keystrokes("enter");
+    let (index, error) = renaming(&view, &mut cx).expect("the field stays open");
+    assert_eq!(index, 1);
+    assert_eq!(
+        error.as_deref(),
+        Some("Another saved layout has this name.")
+    );
+    // Escape keeps the old name, and the menu open; a second one closes it.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(renaming(&view, &mut cx), None);
+    assert!(menu_open(&view, &mut cx));
+    assert_eq!(saved_names(&view, &mut cx), ["Just chatting", "Layout 2"]);
+    cx.simulate_keystrokes("escape");
+    assert!(!menu_open(&view, &mut cx));
+
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    let kept = store.load().unwrap();
+    let names: Vec<_> = kept.saved.iter().map(|saved| saved.name.as_str()).collect();
+    assert_eq!(names, ["Just chatting", "Layout 2"]);
+    assert!(kept.is_valid());
+}
+
+#[test]
+fn tab_out_of_the_name_field_keeps_an_accepted_name_and_closes_the_menu() {
+    let Opened { mut cx, view, .. } = open();
+    save_layouts(&view, 1, &mut cx);
+    let button = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(button, Modifiers::none());
+    cx.simulate_keystrokes("down down down f2");
+    frames(&mut cx, 1);
+    cx.simulate_input("Podcast");
+    cx.simulate_keystrokes("tab");
+    assert!(!menu_open(&view, &mut cx));
+    assert_eq!(renaming(&view, &mut cx), None);
+    assert_eq!(saved_names(&view, &mut cx), ["Podcast"]);
+
+    // A blank name is not kept.
+    cx.simulate_click(button, Modifiers::none());
+    cx.simulate_keystrokes("down down down f2");
+    frames(&mut cx, 1);
+    cx.simulate_keystrokes("backspace tab");
+    assert!(!menu_open(&view, &mut cx));
+    assert_eq!(saved_names(&view, &mut cx), ["Podcast"]);
+}
+
+#[test]
+fn a_saved_layout_is_deleted_by_keyboard_after_the_row_asks() {
+    let Opened {
+        mut cx,
+        view,
+        store,
+    } = open();
+    save_layouts(&view, 3, &mut cx);
+    let button = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(button, Modifiers::none());
+    // The second saved layout. Delete asks; moving away keeps it.
+    cx.simulate_keystrokes("down down down down delete");
+    assert_eq!(asking_to_delete(&view, &mut cx), Some(1));
+    assert_eq!(saved_names(&view, &mut cx).len(), 3);
+    cx.simulate_keystrokes("down");
+    assert_eq!(asking_to_delete(&view, &mut cx), None);
+    // Escape keeps it too, and leaves the menu open.
+    cx.simulate_keystrokes("up backspace escape");
+    assert_eq!(asking_to_delete(&view, &mut cx), None);
+    assert!(menu_open(&view, &mut cx));
+    assert_eq!(saved_names(&view, &mut cx).len(), 3);
+    // Enter deletes it.
+    cx.simulate_keystrokes("delete enter");
+    assert_eq!(saved_names(&view, &mut cx), ["Layout 1", "Layout 3"]);
+    assert!(menu_open(&view, &mut cx));
+    assert!(
+        layout(&view, &mut cx).collapsed.left_rail,
+        "deleting does not show the layout"
+    );
+    // The highlight takes the next saved layout.
+    let highlighted = view.read_with(&cx, |view, _| view.workspace.menu.unwrap().highlighted);
+    assert_eq!(highlighted, Some(3));
+
+    cx.executor().advance_clock(SAVE_DELAY);
+    cx.run_until_parked();
+    let kept = store.load().unwrap();
+    assert_eq!(kept.saved.len(), 2);
+    // The freed name is the next one saved.
+    view.update(&mut cx, |view, _| view.workspace.save_current());
+    assert_eq!(
+        saved_names(&view, &mut cx),
+        ["Layout 1", "Layout 3", "Layout 2"]
+    );
+}
+
+#[test]
+fn the_rename_and_delete_buttons_of_a_saved_row_work_by_pointer() {
+    let Opened { mut cx, view, .. } = open();
+    save_layouts(&view, 2, &mut cx);
+    let button = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(button, Modifiers::none());
+    assert_eq!(
+        cx.debug_bounds("layout-delete-0"),
+        None,
+        "shown on the highlight"
+    );
+    cx.simulate_keystrokes("down down down");
+
+    // Delete asks in the row; Keep keeps it.
+    let delete = bounds(&mut cx, "layout-delete-0").center();
+    cx.simulate_click(delete, Modifiers::none());
+    assert_eq!(asking_to_delete(&view, &mut cx), Some(0));
+    let keep = bounds(&mut cx, "layout-delete-keep").center();
+    cx.simulate_click(keep, Modifiers::none());
+    assert_eq!(asking_to_delete(&view, &mut cx), None);
+    assert_eq!(saved_names(&view, &mut cx).len(), 2);
+    // The row's buttons do not show the layout.
+    assert!(layout(&view, &mut cx).collapsed.left_rail);
+
+    let delete = bounds(&mut cx, "layout-delete-0").center();
+    cx.simulate_click(delete, Modifiers::none());
+    let confirm = bounds(&mut cx, "layout-delete-confirm").center();
+    cx.simulate_click(confirm, Modifiers::none());
+    assert_eq!(saved_names(&view, &mut cx), ["Layout 2"]);
+    assert!(menu_open(&view, &mut cx));
+    assert!(layout(&view, &mut cx).collapsed.left_rail);
+
+    // The rows moved under the pointer: put the highlight on the layout
+    // left, and rename it.
+    cx.simulate_keystrokes("home down down");
+    let rename = bounds(&mut cx, "layout-rename-0").center();
+    cx.simulate_click(rename, Modifiers::none());
+    frames(&mut cx, 1);
+    assert_eq!(renaming(&view, &mut cx), Some((0, None)));
+    cx.simulate_input("Interview");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(saved_names(&view, &mut cx), ["Interview"]);
+    assert!(layout(&view, &mut cx).collapsed.left_rail);
+}

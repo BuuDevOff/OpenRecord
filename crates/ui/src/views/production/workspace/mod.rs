@@ -12,6 +12,7 @@ mod buttons;
 mod menu;
 pub(super) mod model;
 mod stage_host;
+mod state;
 #[cfg(test)]
 mod window_tests;
 
@@ -22,11 +23,11 @@ use std::time::Duration;
 
 use gpui::{prelude::*, App, Context, Entity, FocusHandle, Task, Window};
 use openrecord_application::ports::workspace::{
-    MixerDock, Motion, SavedLayout, WorkspaceLayout, WorkspaceState, MAX_SAVED_LAYOUTS, MIXER_MAX,
-    MIXER_MIN, RAIL_MAX, RAIL_MIN,
+    Motion, WorkspaceLayout, WorkspaceState, MIXER_MIN, RAIL_MAX, RAIL_MIN,
 };
 
 pub(super) use self::buttons::LayoutBar;
+use self::menu::LayoutRename;
 pub(super) use self::menu::{LayoutMenu, MenuCommand};
 use self::model::Arrangement;
 pub(super) use self::stage_host::StageHost;
@@ -191,6 +192,8 @@ pub(super) struct Workspace {
     pub(super) inputs: Inputs,
     /// The open layout menu.
     pub(super) menu: Option<LayoutMenu>,
+    /// The name field open in the layout menu, in place of a saved layout.
+    rename: Option<LayoutRename>,
     /// The layout buttons of the transport bar, a cached view.
     pub(super) bar: Entity<LayoutBar>,
     /// The view the preview stage is embedded through.
@@ -222,6 +225,7 @@ impl Workspace {
             focus: WorkspaceFocus::new(cx),
             inputs: Inputs::new(cx),
             menu: None,
+            rename: None,
             bar,
             stage_host,
             edits: 0,
@@ -244,18 +248,7 @@ impl Workspace {
     /// Ask for `size` for the pane `handle` sizes. Returns whether the
     /// layout changed.
     pub(super) fn resize(&mut self, handle: Handle, size: f32) -> bool {
-        let layout = &mut self.state.layout;
-        let (field, min, max) = match handle {
-            Handle::Left => (&mut layout.left_rail, RAIL_MIN, RAIL_MAX),
-            Handle::Right => (&mut layout.right_rail, RAIL_MIN, RAIL_MAX),
-            Handle::Mixer => (&mut layout.mixer, MIXER_MIN, MIXER_MAX),
-        };
-        let size = whole_pixels(size, min, max);
-        if *field == size {
-            return false;
-        }
-        *field = size;
-        true
+        state::resize(&mut self.state.layout, handle, size)
     }
 
     /// Change the layout with `change`. Returns whether it changed.
@@ -265,28 +258,22 @@ impl Workspace {
         self.state.layout != before
     }
 
-    /// Save the current layout under the first free name "Layout N". With
-    /// [`MAX_SAVED_LAYOUTS`] saved already, the oldest one makes room.
+    /// Save the current layout under the first free name "Layout N"; with
+    /// eight saved already, the oldest one makes room.
     pub(super) fn save_current(&mut self) {
-        if self.state.saved.len() >= MAX_SAVED_LAYOUTS {
-            self.state.saved.remove(0);
-        }
-        let name = next_layout_name(&self.state.saved);
-        let layout = WorkspaceLayout {
-            preview_only: false,
-            ..self.state.layout
-        };
-        self.state.saved.push(SavedLayout { name, layout });
+        state::save_current(&mut self.state);
     }
 
     /// Show the saved layout at `index`. Returns whether the layout
     /// changed.
     pub(super) fn apply(&mut self, index: usize) -> bool {
-        let Some(saved) = self.state.saved.get(index) else {
-            return false;
-        };
-        let layout = saved.layout;
-        self.change(|current| *current = layout)
+        state::apply_saved(&mut self.state, index)
+    }
+
+    /// Close the layout menu and its name field, at once.
+    fn drop_menu(&mut self) {
+        self.menu = None;
+        self.rename = None;
     }
 }
 
@@ -314,31 +301,10 @@ pub(super) fn splitter_value(arranged: &Arrangement, handle: Handle) -> Option<S
     }
 }
 
-/// `size` in whole pixels within `min..=max`.
-fn whole_pixels(size: f32, min: u16, max: u16) -> u16 {
-    if !size.is_finite() {
-        return min;
-    }
-    let rounded = size.round().clamp(f32::from(min), f32::from(max));
-    // Within u16 limits after the clamp; the cast cannot truncate.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let whole = rounded as u16;
-    whole
-}
-
 /// Tell GPUI whether to reduce motion. Its animations and springs then
 /// draw their end state at once, and the pointer light stays off.
 fn apply_motion(motion: Motion, cx: &mut App) {
     cx.set_reduce_motion(motion == Motion::Reduced);
-}
-
-/// "Layout N" with the smallest N no saved layout uses. One of the first
-/// `saved.len() + 1` numbers is always free.
-fn next_layout_name(saved: &[SavedLayout]) -> String {
-    (1..=saved.len() + 1)
-        .map(|n| format!("Layout {n}"))
-        .find(|name| saved.iter().all(|saved| &saved.name != name))
-        .unwrap_or_else(|| "Layout".to_owned())
 }
 
 impl ProductionView {
@@ -411,54 +377,27 @@ impl ProductionView {
 
     /// Fold or unfold the left rail.
     pub(super) fn toggle_left_rail(&mut self, cx: &mut Context<'_, Self>) {
-        self.change_layout(
-            |layout| {
-                layout.preview_only = false;
-                layout.collapsed.left_rail = !layout.collapsed.left_rail;
-            },
-            cx,
-        );
+        self.change_layout(state::toggle_left_rail, cx);
     }
 
     /// Fold or unfold the right rail.
     pub(super) fn toggle_right_rail(&mut self, cx: &mut Context<'_, Self>) {
-        self.change_layout(
-            |layout| {
-                layout.preview_only = false;
-                layout.collapsed.right_rail = !layout.collapsed.right_rail;
-            },
-            cx,
-        );
+        self.change_layout(state::toggle_right_rail, cx);
     }
 
     /// Fold the mixer to its header, or open it.
     pub(super) fn toggle_mixer(&mut self, cx: &mut Context<'_, Self>) {
-        self.change_layout(
-            |layout| layout.collapsed.mixer = !layout.collapsed.mixer,
-            cx,
-        );
+        self.change_layout(state::toggle_mixer, cx);
     }
 
     /// Move the mixer to the other dock.
     pub(super) fn toggle_mixer_dock(&mut self, cx: &mut Context<'_, Self>) {
-        self.change_layout(
-            |layout| {
-                layout.mixer_dock = match layout.mixer_dock {
-                    MixerDock::Bottom => MixerDock::Right,
-                    MixerDock::Right => MixerDock::Bottom,
-                };
-                if layout.mixer_dock == MixerDock::Right {
-                    // The mixer goes with the right rail: show it.
-                    layout.collapsed.right_rail = false;
-                }
-            },
-            cx,
-        );
+        self.change_layout(state::toggle_mixer_dock, cx);
     }
 
     /// Show the preview alone, or the whole workspace again.
     pub(super) fn toggle_preview_only(&mut self, cx: &mut Context<'_, Self>) {
-        self.workspace.menu = None;
+        self.workspace.drop_menu();
         self.workspace.drag = None;
         self.change_layout(|layout| layout.preview_only = !layout.preview_only, cx);
     }
@@ -479,7 +418,7 @@ impl ProductionView {
         window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) {
-        self.close_layout_menu(window, cx);
+        self.dismiss_layout_menu(window, cx);
         match command {
             MenuCommand::Reset => {
                 self.change_layout(|layout| *layout = WorkspaceLayout::DEFAULT, cx);
@@ -502,7 +441,7 @@ impl ProductionView {
     /// Show `layout` in place of the current one, as a preset of Settings
     /// asks; it is saved like any other change.
     pub(crate) fn apply_layout(&mut self, layout: WorkspaceLayout, cx: &mut Context<'_, Self>) {
-        self.workspace.menu = None;
+        self.workspace.drop_menu();
         self.workspace.drag = None;
         self.change_layout(|current| *current = layout, cx);
     }
@@ -574,28 +513,6 @@ mod tests {
 
     use super::model::{arrange, MixerPlace, MixerShown};
     use super::*;
-
-    #[test]
-    fn sizes_are_saved_in_whole_pixels_within_their_limits() {
-        assert_eq!(whole_pixels(240.4, RAIL_MIN, RAIL_MAX), 240);
-        assert_eq!(whole_pixels(240.6, RAIL_MIN, RAIL_MAX), 241);
-        assert_eq!(whole_pixels(12.0, RAIL_MIN, RAIL_MAX), RAIL_MIN);
-        assert_eq!(whole_pixels(9_000.0, MIXER_MIN, MIXER_MAX), MIXER_MAX);
-        assert_eq!(whole_pixels(f32::NAN, MIXER_MIN, MIXER_MAX), MIXER_MIN);
-    }
-
-    #[test]
-    fn saved_layouts_take_the_first_free_name() {
-        let saved = |name: &str| SavedLayout {
-            name: name.to_owned(),
-            layout: WorkspaceLayout::DEFAULT,
-        };
-        assert_eq!(next_layout_name(&[]), "Layout 1");
-        assert_eq!(
-            next_layout_name(&[saved("Layout 1"), saved("Layout 3")]),
-            "Layout 2"
-        );
-    }
 
     #[test]
     fn the_mixer_splitter_reads_the_open_height_and_its_column_limit() {
