@@ -52,7 +52,8 @@ use crate::ports::encoding::{
     VideoEncoder, VideoEncoderConfig,
 };
 use crate::ports::muxing::{
-    check_codecs, AudioTrackConfig, Codec, Container, MuxingPort, TrackConfig, VideoTrackConfig,
+    check_codecs, AudioTrackConfig, Codec, Container, MuxSink, MuxSummary, MuxingPort, TrackConfig,
+    VideoTrackConfig,
 };
 use crate::ports::streaming::{
     AudioTrackInfo, NalFraming, StreamLayout, StreamPacket, VideoTrackInfo,
@@ -75,6 +76,7 @@ use crate::services::recording::{
 use crate::services::recording_audio::{
     timeline, AudioRecordingReport, AudioRuntime, OpenedAudio, OriginProbe, RecordingAudio,
 };
+use crate::services::replay_buffer::{spawn_save, ReplayBuffer, ReplayError};
 use crate::services::streaming::{
     RetryError, StreamReport, StreamSession, StreamSink, StreamingError, TargetGate,
 };
@@ -412,6 +414,9 @@ fn rebased(packet: &EncodedPacket, origin: Timestamp) -> EncodedPacket {
 struct Branches {
     recording: Option<RecordBranch>,
     stream: Option<StreamSink>,
+    /// The replay buffer (TASK.md 8.3, ADR-0121): fed the video and the
+    /// recorded audio tracks while it is attached, nothing otherwise.
+    replay: Option<Arc<ReplayBuffer>>,
     /// The fan-out ended: nothing can join any more.
     closed: bool,
 }
@@ -563,6 +568,7 @@ fn run_fanout(
     // Closing the recording's queues lets its muxer finish.
     branches.recording = None;
     branches.stream = None;
+    branches.replay = None;
     branches.closed = true;
     report
 }
@@ -583,6 +589,10 @@ fn fan_video(
         if sink.wants_keyframe() {
             keyframe.store(true, Ordering::Release);
         }
+    }
+    if let Some(replay) = &branches.replay {
+        // A copy of the payload under the buffer's short lock.
+        replay.push(0, packet);
     }
     branches.recording.as_mut().and_then(|branch| {
         branch.take(packet).map(|packet| {
@@ -615,6 +625,9 @@ fn fan_audio(
     }
     if track >= routes.recorded {
         return None;
+    }
+    if let Some(replay) = &branches.replay {
+        replay.push(track + 1, packet);
     }
     branches.recording.as_ref().and_then(|branch| {
         let sender = branch.audio.get(track)?.clone();
@@ -963,6 +976,38 @@ impl ProgramPipeline {
         self.capture.metrics()
     }
 
+    /// The tracks a replay of this pipeline holds: the video, then the
+    /// recorded audio tracks, as a recording's file has them.
+    #[must_use]
+    pub fn replay_tracks(&self) -> Vec<TrackConfig> {
+        std::iter::once(TrackConfig::Video(self.video.track()))
+            .chain(self.sound.recorded.iter().cloned().map(TrackConfig::Audio))
+            .collect()
+    }
+
+    /// Feed `replay` the video and the recorded audio tracks from now on
+    /// (TASK.md 8.3, ADR-0121). It lets go of what it held, as that came
+    /// from another encoder session, and starts at the next keyframe,
+    /// which is asked for at once. `false` when the fan-out has ended.
+    /// Costs the fan-out one check per packet while nothing is attached.
+    pub fn attach_replay(&self, replay: &Arc<ReplayBuffer>) -> bool {
+        let mut branches = lock(&self.branches);
+        if branches.closed {
+            return false;
+        }
+        if replay.begin(self.replay_tracks()).is_err() {
+            return false;
+        }
+        branches.replay = Some(Arc::clone(replay));
+        self.keyframe.store(true, Ordering::Release);
+        true
+    }
+
+    /// Stop feeding the replay buffer; it keeps what it holds.
+    pub fn detach_replay(&self) {
+        lock(&self.branches).replay = None;
+    }
+
     /// Attach a recording branch; it starts at the next keyframe, which
     /// is asked for at once. `false` when the fan-out has ended.
     fn attach_recording(&self, branch: RecordBranch) -> bool {
@@ -1091,6 +1136,7 @@ impl ProgramPipeline {
             let mut branches = lock(&self.branches);
             branches.recording = None;
             branches.stream = None;
+            branches.replay = None;
             branches.closed = true;
             FanOutReport {
                 cancelled: true,
@@ -1392,6 +1438,10 @@ struct Outputs {
     stream: Option<StreamSession>,
     /// Identifier of the last recording, for its lifecycle.
     recordings: u64,
+    /// The replay buffer fed by every pipeline while it is set. It rides
+    /// along a recording or a stream and never starts or keeps a
+    /// pipeline on its own.
+    replay: Option<Arc<ReplayBuffer>>,
 }
 
 /// One program pipeline shared by a recording and a stream; see the
@@ -1521,6 +1571,49 @@ impl ProgramOutputs {
         lock(&self.outputs).stream.is_some()
     }
 
+    /// Feed `replay` from the running pipeline and every later one, or
+    /// with `None` stop feeding the one set (TASK.md 8.3, ADR-0121). The
+    /// replay never starts a pipeline: it fills while a recording or a
+    /// stream runs, and keeps what it holds when they stop.
+    pub fn set_replay(&self, replay: Option<Arc<ReplayBuffer>>) {
+        let mut outputs = lock(&self.outputs);
+        if let Some(pipeline) = &outputs.pipeline {
+            match &replay {
+                Some(replay) => {
+                    pipeline.attach_replay(replay);
+                }
+                None => pipeline.detach_replay(),
+            }
+        }
+        outputs.replay = replay;
+    }
+
+    /// The replay buffer set, if any.
+    #[must_use]
+    pub fn replay(&self) -> Option<Arc<ReplayBuffer>> {
+        lock(&self.outputs).replay.clone()
+    }
+
+    /// Save what the replay buffer holds into `sink` as `container`, on a
+    /// thread of its own through this service's muxer: the recording, the
+    /// stream and the buffer go on meanwhile. Join the handle for the
+    /// summary.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplayError::Empty`] when no replay is set or it holds nothing
+    /// yet; [`ReplayError::Thread`].
+    pub fn save_replay(
+        &self,
+        container: Container,
+        sink: MuxSink,
+    ) -> Result<JoinHandle<Result<MuxSummary, ReplayError>>, ReplayError> {
+        let replay = self.replay().ok_or(ReplayError::Empty)?;
+        let clip = replay.snapshot()?;
+        spawn_save(clip, Arc::clone(&self.muxing), container, sink)
+            .map_err(|error| ReplayError::Thread(error.to_string()))
+    }
+
     /// The running pipeline, started for `rate` when there is none or the
     /// last one ended on its own.
     fn pipeline<'a>(
@@ -1547,6 +1640,9 @@ impl ProgramOutputs {
             self.launcher.setup().map_err(OutputError::Unavailable)?;
             let pipeline = self.launcher.launch(rate).map_err(OutputError::Launch)?;
             outputs.rate = Some((rate, pipeline.video().bitrate_kbps));
+            if let Some(replay) = &outputs.replay {
+                pipeline.attach_replay(replay);
+            }
             outputs.pipeline = Some(pipeline);
         }
         outputs.pipeline.as_ref().ok_or(OutputError::PipelineEnded)
@@ -1894,5 +1990,7 @@ pub use ended::RecordingEnd;
 mod ended_tests;
 #[cfg(test)]
 pub(crate) mod fakes;
+#[cfg(test)]
+mod replay_tests;
 #[cfg(test)]
 mod tests;
