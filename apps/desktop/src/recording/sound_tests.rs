@@ -665,15 +665,18 @@ fn a_recording_holds_the_picture_and_every_routed_track_in_aac() {
     assert_eq!(video.samples.len() as u64, file.frames);
     assert_eq!(video.samples[0].decode_time, 0);
     assert!(file.frames > 0);
-    // The picture spans the time recorded, whatever a debug build could
-    // encode of it (frames it had no room for were dropped at capture).
+    // The picture spans most of the time recorded, whatever a debug build
+    // could encode of it (frames it had no room for were dropped at
+    // capture). The file starts at the first frame encoded: a debug rav1e
+    // on a loaded CI runner took about half a second for it (2.47 and
+    // 2.50 s of 3 s), so the bound leaves a second for that.
     let video_seconds = video
         .samples
         .iter()
         .map(|s| f64::from(s.duration))
         .sum::<f64>()
         / f64::from(video.timescale);
-    assert!(video_seconds > 2.5, "{video_seconds} s of video");
+    assert!(video_seconds > 2.0, "{video_seconds} s of video");
 
     // Every track is cut to the video's first and last frame, to the
     // sample.
