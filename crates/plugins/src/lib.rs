@@ -11,10 +11,16 @@
 //!   crash containment.
 //! - Ship example plugins (source, audio effect, widget, destination).
 //!
+//! Done so far (ADR-0064): the manifest file, read strictly by
+//! [`manifest::decode`]. The domain model it builds on is
+//! `openrecord_domain::plugin`.
+//!
 //! See `TASK.md` section 12.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+
+pub mod manifest;
 
 /// Placeholder for the plugin host.
 #[derive(Debug, Default)]

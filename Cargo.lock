@@ -4170,9 +4170,11 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "openrecord-application",
+ "openrecord-domain",
  "openrecord-media-core",
  "serde",
  "serde_json",
+ "thiserror 1.0.69",
  "tracing",
 ]
 

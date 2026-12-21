@@ -1,0 +1,92 @@
+//! Names the manifest file gives to kinds, capabilities and targets.
+//!
+//! Each `match` is exhaustive, so a variant added to the domain does not
+//! build until it has a name here.
+
+use openrecord_domain::plugin::{Capability, PluginKind};
+
+use super::{Arch, Os, Target};
+
+/// The name of a kind in `"kind"`.
+pub(super) const fn kind_name(kind: PluginKind) -> &'static str {
+    match kind {
+        PluginKind::Component => "component",
+        PluginKind::MediaProcess => "media-process",
+    }
+}
+
+/// Every kind, for reading.
+pub(super) const KINDS: [PluginKind; 2] = [PluginKind::Component, PluginKind::MediaProcess];
+
+/// The name of a capability written as a string. Storage is written as an
+/// object, `{"storage": {"quota_bytes": n}}`, and has none.
+pub(super) const fn capability_name(capability: Capability) -> Option<&'static str> {
+    Some(match capability {
+        Capability::ReadScenes => "read-scenes",
+        Capability::SwitchScenes => "switch-scenes",
+        Capability::ReadOutputState => "read-output-state",
+        Capability::ControlOutputs => "control-outputs",
+        Capability::ReadChat => "read-chat",
+        Capability::SendChat => "send-chat",
+        Capability::Notify => "notify",
+        Capability::Storage { .. } => return None,
+        Capability::VideoSource => "video-source",
+        Capability::AudioSource => "audio-source",
+        Capability::AudioEffect => "audio-effect",
+        Capability::VideoFilter => "video-filter",
+    })
+}
+
+/// Every capability written as a string, for reading.
+pub(super) const NAMED_CAPABILITIES: [Capability; 11] = [
+    Capability::ReadScenes,
+    Capability::SwitchScenes,
+    Capability::ReadOutputState,
+    Capability::ControlOutputs,
+    Capability::ReadChat,
+    Capability::SendChat,
+    Capability::Notify,
+    Capability::VideoSource,
+    Capability::AudioSource,
+    Capability::AudioEffect,
+    Capability::VideoFilter,
+];
+
+/// The key of the storage capability's object.
+pub(super) const STORAGE: &str = "storage";
+
+/// The key of the one entry of a component.
+pub(super) const ANY_TARGET: &str = "any";
+
+/// The name of an operating system in a target key.
+pub(super) const fn os_name(os: Os) -> &'static str {
+    match os {
+        Os::Windows => "windows",
+        Os::Linux => "linux",
+        Os::MacOs => "macos",
+    }
+}
+
+/// The name of a processor in a target key.
+pub(super) const fn arch_name(arch: Arch) -> &'static str {
+    match arch {
+        Arch::X86_64 => "x86_64",
+        Arch::Aarch64 => "aarch64",
+    }
+}
+
+/// Every operating system and processor, for reading.
+pub(super) const OSES: [Os; 3] = [Os::Windows, Os::Linux, Os::MacOs];
+pub(super) const ARCHES: [Arch; 2] = [Arch::X86_64, Arch::Aarch64];
+
+/// The target written `<os>-<arch>`, such as `windows-x86_64`.
+pub(super) fn target_from(key: &str) -> Option<Target> {
+    let (os, arch) = key.split_once('-')?;
+    let os = OSES
+        .into_iter()
+        .find(|&candidate| os_name(candidate) == os)?;
+    let arch = ARCHES
+        .into_iter()
+        .find(|&candidate| arch_name(candidate) == arch)?;
+    Some(Target { os, arch })
+}
