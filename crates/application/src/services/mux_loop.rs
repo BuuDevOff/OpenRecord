@@ -10,6 +10,13 @@
 //! still waiting, so the thread syncs and journals the newest only. A record
 //! is written after the sync it relies on has returned, and covers only what
 //! was written before that sync started.
+//!
+//! Every packet passes a [`TimestampGuard`] before the writer: a packet
+//! whose timestamps the writer would refuse is left out, counted and
+//! logged, instead of stopping the loop and failing the recording
+//! (ADR-0100).
+
+pub mod timestamp_guard;
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -25,6 +32,7 @@ use crate::ports::muxing::{
     Checkpoint, ContainerWriter, DataSync, MuxError, MuxSummary, TrackIndex,
 };
 use crate::ports::recovery::RecoveryJournal;
+use timestamp_guard::TimestampGuard;
 
 /// Name of the thread that syncs and journals for a mux loop.
 pub const DURABILITY_THREAD_NAME: &str = "openrecord-durability";
@@ -562,16 +570,49 @@ pub fn spawn_mux_loop(
         .spawn(move || run_mux_loop(writer, track, &packets, durability, &cancel))
 }
 
+/// Run [`run_guarded_mux_loop`] with `guard` on a new named thread; take
+/// the guard's [`handle`](TimestampGuard::handle) first to read its report.
+pub fn spawn_guarded_mux_loop(
+    thread_name: impl Into<String>,
+    writer: Box<dyn ContainerWriter>,
+    track: TrackIndex,
+    packets: Receiver<EncodedPacket>,
+    durability: Durability,
+    cancel: CancellationToken,
+    mut guard: TimestampGuard,
+) -> std::io::Result<JoinHandle<MuxLoopReport>> {
+    std::thread::Builder::new()
+        .name(thread_name.into())
+        .spawn(move || {
+            run_guarded_mux_loop(writer, track, &packets, durability, &cancel, &mut guard)
+        })
+}
+
 /// Write every packet of `track` until the stream closes, then finish the
 /// container. Each checkpoint is synced according to the policy, then
 /// journaled; a clean finish writes the final journal record. Returns
 /// once the last sync and record are done, on the durability thread too.
+/// Packets pass a [`TimestampGuard`] with the default bounds.
 pub fn run_mux_loop(
+    writer: Box<dyn ContainerWriter>,
+    track: TrackIndex,
+    packets: &Receiver<EncodedPacket>,
+    durability: Durability,
+    cancel: &CancellationToken,
+) -> MuxLoopReport {
+    let mut guard = TimestampGuard::default();
+    run_guarded_mux_loop(writer, track, packets, durability, cancel, &mut guard)
+}
+
+/// [`run_mux_loop`] with the caller's `guard`, whose
+/// [`handle`](TimestampGuard::handle) reports what it left out.
+pub fn run_guarded_mux_loop(
     mut writer: Box<dyn ContainerWriter>,
     track: TrackIndex,
     packets: &Receiver<EncodedPacket>,
     durability: Durability,
     cancel: &CancellationToken,
+    guard: &mut TimestampGuard,
 ) -> MuxLoopReport {
     let mut durable = Durable::new(durability, &*writer);
     let mut packets_written = 0;
@@ -587,6 +628,9 @@ pub fn run_mux_loop(
                         Err(error) => MuxLoopExit::Failed(error),
                     };
                 };
+                if !guard.check(track, &packet).writes() {
+                    continue;
+                }
                 if let Err(error) = writer.write_packet(track, &packet) {
                     break MuxLoopExit::Failed(error);
                 }
@@ -608,6 +652,7 @@ pub fn run_mux_loop(
             }
         }
     };
+    guard.finish();
     if let Some(error) = durable.close() {
         warn!(%error, "durability failed after the mux loop stopped");
     }
@@ -788,6 +833,37 @@ mod tests {
         assert!(matches!(report.exit, MuxLoopExit::Finished(summary) if summary.samples == 4));
         assert_eq!(*written.lock().unwrap(), vec![0, 1, 2, 3]);
         assert!(*finished.lock().unwrap());
+    }
+
+    #[test]
+    fn a_packet_the_writer_would_refuse_is_left_out_and_counted() {
+        let writer = RecordingWriter::default();
+        let written = Arc::clone(&writer.written);
+        let (tx, rx) = unbounded();
+        for ticks in [0, 1, 1, 0, 2, 3] {
+            tx.send(packet(ticks)).unwrap();
+        }
+        drop(tx);
+        let guard = TimestampGuard::default();
+        let seen = guard.handle();
+        let (_canceller, token) = cancellation_pair();
+        let handle = spawn_guarded_mux_loop(
+            "test-mux",
+            Box::new(writer),
+            0,
+            rx,
+            Durability::none(),
+            token,
+            guard,
+        )
+        .unwrap();
+        let report = join(handle);
+        assert!(matches!(report.exit, MuxLoopExit::Finished(summary) if summary.samples == 4));
+        assert_eq!(report.packets_written, 4);
+        assert_eq!(*written.lock().unwrap(), vec![0, 1, 2, 3]);
+        let seen = seen.get();
+        assert_eq!(seen.decode_not_increasing, 2);
+        assert_eq!(seen.rejected(), 2);
     }
 
     #[test]

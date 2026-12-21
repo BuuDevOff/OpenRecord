@@ -6,6 +6,9 @@
 //! Packets of different tracks arrive in any order: the container writer
 //! orders them into fragments. The loop finishes the container once every
 //! track's packet stream has closed.
+//!
+//! Every packet passes a [`TimestampGuard`] before the writer, which also
+//! watches the audio tracks drift from the video (ADR-0100).
 
 use std::thread::JoinHandle;
 
@@ -15,6 +18,7 @@ use tracing::{debug, warn};
 use crate::cancellation::CancellationToken;
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::{ContainerWriter, TrackIndex};
+use crate::services::mux_loop::timestamp_guard::TimestampGuard;
 use crate::services::mux_loop::{Durability, Durable, MuxLoopExit, MuxLoopReport};
 
 /// Run [`run_multitrack_mux_loop`] on a new named thread.
@@ -30,15 +34,47 @@ pub fn spawn_multitrack_mux_loop(
         .spawn(move || run_multitrack_mux_loop(writer, inputs, durability, &cancel))
 }
 
+/// Run [`run_guarded_multitrack_mux_loop`] with `guard` on a new named
+/// thread; take the guard's [`handle`](TimestampGuard::handle) first to
+/// read its report.
+pub fn spawn_guarded_multitrack_mux_loop(
+    thread_name: impl Into<String>,
+    writer: Box<dyn ContainerWriter>,
+    inputs: Vec<(TrackIndex, Receiver<EncodedPacket>)>,
+    durability: Durability,
+    cancel: CancellationToken,
+    mut guard: TimestampGuard,
+) -> std::io::Result<JoinHandle<MuxLoopReport>> {
+    std::thread::Builder::new()
+        .name(thread_name.into())
+        .spawn(move || {
+            run_guarded_multitrack_mux_loop(writer, inputs, durability, &cancel, &mut guard)
+        })
+}
+
 /// Write the packets of every `(track, stream)` pair as they come, then
 /// finish the container when every stream has closed. Each checkpoint is
 /// synced according to the policy, then journaled; a clean finish writes
-/// the final journal record.
+/// the final journal record. Packets pass a [`TimestampGuard`] with the
+/// default bounds.
 pub fn run_multitrack_mux_loop(
+    writer: Box<dyn ContainerWriter>,
+    inputs: Vec<(TrackIndex, Receiver<EncodedPacket>)>,
+    durability: Durability,
+    cancel: &CancellationToken,
+) -> MuxLoopReport {
+    let mut guard = TimestampGuard::default();
+    run_guarded_multitrack_mux_loop(writer, inputs, durability, cancel, &mut guard)
+}
+
+/// [`run_multitrack_mux_loop`] with the caller's `guard`, whose
+/// [`handle`](TimestampGuard::handle) reports what it left out.
+pub fn run_guarded_multitrack_mux_loop(
     mut writer: Box<dyn ContainerWriter>,
     mut inputs: Vec<(TrackIndex, Receiver<EncodedPacket>)>,
     durability: Durability,
     cancel: &CancellationToken,
+    guard: &mut TimestampGuard,
 ) -> MuxLoopReport {
     let mut durable = Durable::new(durability, &*writer);
     let mut packets_written = 0;
@@ -73,6 +109,9 @@ pub fn run_multitrack_mux_loop(
         }
         let (track, packets) = &inputs[index];
         if let Ok(packet) = operation.recv(packets) {
+            if !guard.check(*track, &packet).writes() {
+                continue;
+            }
             if let Err(error) = writer.write_packet(*track, &packet) {
                 break MuxLoopExit::Failed(error);
             }
@@ -82,9 +121,11 @@ pub fn run_multitrack_mux_loop(
             }
         } else {
             debug!(track, "track stream closed");
+            guard.close(*track);
             inputs.remove(index);
         }
     };
+    guard.finish();
     if let Some(error) = durable.close() {
         warn!(%error, "durability failed after the multitrack mux loop stopped");
     }
@@ -157,7 +198,7 @@ mod tests {
             track: TrackIndex,
             packet: &EncodedPacket,
         ) -> Result<(), MuxError> {
-            if packet.pts.ticks < 0 {
+            if packet.data.as_ref() == b"fail" {
                 return Err(MuxError::InvalidPacket("scripted".into()));
             }
             self.written.lock().unwrap().push((track, packet.pts.ticks));
@@ -290,10 +331,74 @@ mod tests {
     }
 
     #[test]
+    fn bad_video_is_left_out_until_a_keyframe_while_audio_goes_on() {
+        use crate::ports::encoding::VideoCodec;
+        use crate::services::mux_loop::timestamp_guard::{TimestampBounds, TimestampGuard};
+
+        let video = |ticks: i64, keyframe: bool| EncodedPacket {
+            video_codec: Some(VideoCodec::H264),
+            is_keyframe: keyframe,
+            ..packet(ticks)
+        };
+        let writer = LogWriter::default();
+        let written = Arc::clone(&writer.written);
+        let (video_tx, video_rx) = unbounded();
+        for (ticks, keyframe) in [(0, true), (1, false), (1, false), (2, false), (3, true)] {
+            video_tx.send(video(ticks, keyframe)).unwrap();
+        }
+        drop(video_tx);
+        let (audio_tx, audio_rx) = unbounded();
+        for ticks in 0..4 {
+            audio_tx.send(packet(ticks)).unwrap();
+        }
+        drop(audio_tx);
+        let guard = TimestampGuard::new(TimestampBounds {
+            max_gap: Duration::from_secs(1),
+            max_drift: Duration::from_secs(60),
+        });
+        let seen = guard.handle();
+        let (_canceller, token) = cancellation_pair();
+        let handle = spawn_guarded_multitrack_mux_loop(
+            "test-mux",
+            Box::new(writer),
+            vec![(0, video_rx), (1, audio_rx)],
+            Durability::none(),
+            token,
+            guard,
+        )
+        .unwrap();
+        let (done_tx, done_rx) = bounded(1);
+        std::thread::spawn(move || {
+            let _ = done_tx.send(handle.join().unwrap());
+        });
+        let report = done_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(report.exit, MuxLoopExit::Finished(_)));
+        assert_eq!(report.packets_written, 7);
+        let written = written.lock().unwrap();
+        let of = |track| {
+            written
+                .iter()
+                .filter(|(t, _)| *t == track)
+                .map(|(_, ticks)| *ticks)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(of(0), vec![0, 1, 3], "the duplicate and the frame after it");
+        assert_eq!(of(1), vec![0, 1, 2, 3]);
+        let seen = seen.get();
+        assert_eq!(seen.decode_not_increasing, 1);
+        assert_eq!(seen.awaiting_keyframe, 1);
+        assert_eq!(seen.drift_episodes, 0);
+    }
+
+    #[test]
     fn a_write_error_or_a_cancel_stops_the_loop() {
         let (tx, rx) = unbounded();
         tx.send(packet(0)).unwrap();
-        tx.send(packet(-1)).unwrap();
+        tx.send(EncodedPacket {
+            data: Bytes::from_static(b"fail"),
+            ..packet(1)
+        })
+        .unwrap();
         let (_other_tx, other_rx) = unbounded::<EncodedPacket>();
         let (_canceller, token) = cancellation_pair();
         let report = run(
