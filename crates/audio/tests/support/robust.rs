@@ -472,6 +472,17 @@ impl Harness {
     /// render one block, move tap blocks, and run the control pass every
     /// 50 ms. Returns the block's pts.
     pub fn step(&mut self) -> i64 {
+        self.step_with(|driver| {
+            let pts = driver.run_block();
+            driver.pump_taps();
+            pts
+        })
+    }
+
+    /// Like [`step`](Self::step), with the mixer and tap work (render a
+    /// block, move tap blocks; returns the pts) done by `work`, so a
+    /// benchmark can time it alone.
+    pub fn step_with(&mut self, work: impl FnOnce(&mut ManualDriver) -> i64) -> i64 {
         self.attach();
         let deadline = self.driver.next_deadline_ns();
         let now = self.clock.now().ticks;
@@ -488,8 +499,7 @@ impl Harness {
                 }
             }
         }
-        let pts = self.driver.run_block();
-        self.driver.pump_taps();
+        let pts = work(&mut self.driver);
         if pts.rem_euclid(5 * BLOCK_PTS) == 0 {
             self.driver.control_tick();
         }
