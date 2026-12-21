@@ -67,19 +67,24 @@ names the user's folders and is neither stored nor logged.
 
 `app_audio::application_source` describes an application as an
 `AudioSourceKind::Application` source with the id
-`wasapi-process:<include|exclude>:<pid>`, which
-`ProcessLoopbackTarget::from_source_id` reads back. A process id does
-not survive a restart, so a saved source keeps the executable name and
-`find_application` finds the running process again (a playing one
-first, then the lowest id).
+`wasapi-process:<include|exclude>:<pid>[:<executable>]`
+(`ApplicationSourceId`), which reads back. A process id does not survive
+a restart and may be reused by another program, so
+`ApplicationSourceId::resolve` uses the saved id only while that process
+still runs the saved executable; otherwise it finds the executable among
+the running applications (a playing one first, then the lowest id). An
+id without an executable is used only while its process is listed.
 
 The capture itself will be a process loopback:
 `ActivateAudioInterfaceAsync` on `VAD\Process_Loopback` with the
 `AUDIOCLIENT_ACTIVATION_PARAMS` that
 `ProcessLoopbackTarget::activation_params` lays out (checked byte for
-byte against the Windows structure). Such a client has no mix format of
-its own, so the source declares the format that will be asked, 48 kHz
-stereo, not a device format. Microsoft documents the parameters from
+byte against the Windows structure). The client passes its own format to
+`Initialize`: Microsoft's sample asks for 44.1 kHz 16-bit stereo with
+`AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM` and notes that `GetMixFormat` may
+be used instead. The source declares the format this crate will ask,
+48 kHz stereo, not a device format; which formats are accepted is not
+verified. Microsoft documents the parameters from
 Windows 10 build 20348; the port comment says Windows 10 2004
 (build 19041). Which builds work is not verified.
 
@@ -93,8 +98,9 @@ Windows 10 build 20348; the port comment says Windows 10 2004
   needs `IAudioClient3::InitializeSharedAudioStream` in `stream.rs`.
 - Reading the range activates an audio client on capture endpoints too.
   Whether that alone lights the microphone indicator is not verified.
-- Nothing calls `applications` yet, no process loopback is activated or
-  streamed, and there is no check of the Windows build.
+- Nothing calls `applications` or stores a source id yet, no process
+  loopback is activated or streamed, and there is no check of the
+  Windows build.
 - Nothing here was read on real hardware. The live tests are ignored
   and were not run.
 
