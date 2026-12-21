@@ -13,6 +13,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Record does not start when the disk is almost full, says when space
+  runs low, and stops on its own before the disk is full, keeping the
+  file; a 256 MiB reserve is held while it records so the last fragment
+  can be written.
 - A window source's menu lists the open windows by title, so a window
   can be chosen and its cursor shown or hidden.
 - Recording file names follow a pattern set on the Recording page of

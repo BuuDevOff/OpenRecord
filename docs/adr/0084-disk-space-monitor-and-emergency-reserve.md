@@ -97,3 +97,29 @@ own or offered in the recovery report.
   names, a folder of that name, a recording and its journal stay byte for
   byte; and the monitor with the real reserve file and a fake free-space
   source removes the file before it asks for the stop.
+
+## Wiring in the app (2026-12-21, `TASK.md` 8.4b)
+
+`services::recorder_space::SpaceWatchedRecorder` wraps the Record
+control's recorder, so the recorder port does not change. Before a
+start it runs `DiskSpaceMonitor::start` on the recordings folder: a
+refusal is a folder problem ("The disk is almost full: free some space
+or choose another folder.", with the Settings link), a warning is the
+line under Record. While the recording runs, a thread of its own polls
+every 2 seconds at the rate the file grew since the last read (50 Mb/s
+assumed before it grows); `Warn` sets the line under Record,
+`StopWithReserve` stops the recording through the recorder, which
+finishes the file and its journal, and the next status says why it
+stopped. A stop ends the thread and releases the reserve. A folder
+whose space cannot be read records without the watch. The app uses
+the default thresholds and a 256 MiB reserve; the thresholds are not
+in the preferences yet.
+
+Verified by `recorder_space` tests over the stand-ins (refused start,
+reserve held to the stop, warning at the start and while recording,
+stop at the critical level with the file returned to the user's own
+stop, unreadable space, the measured rate) and a storage test with
+`FsVolumeSpace` and `FsEmergencyReserve` on a temporary folder (a start
+refused under a critical level above any disk; a real 1 MiB reserve
+file held from start to stop). Not verified: a real disk filling up
+under a running recording in the app.

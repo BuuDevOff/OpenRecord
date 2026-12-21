@@ -45,6 +45,28 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — Free space under the Record control
+
+- Task / milestone: 8.4b moved on and stays open (thresholds in the
+  preferences left). ADR-0084 proposed, with a wiring section.
+- `SpaceWatchedRecorder` wraps the app's recorder, without a change to
+  the recorder port: a start below the critical level is refused as a
+  folder problem with the Settings link; while recording, a thread of
+  its own reads free space every 2 s at the rate the file grows; low
+  space is said under Record; at the critical level the reserve is given
+  back and the recording stopped, which finishes its file and journal,
+  and the status says why.
+- Verification: `recorder_space` tests (6, five runs in a row) over the
+  stand-ins; a storage test on a real temporary folder with
+  `FsVolumeSpace` and `FsEmergencyReserve` (refused start under a
+  critical level above any disk; a real 1 MiB reserve file from start to
+  stop). Gate at `5ae82f4`: fmt, clippy `-D warnings`, architecture
+  and cargo-deny clean; 2636 tests passed, 0 failed, 42 ignored. CI on
+  the previous lot failed on macOS and Linux: a test built only there
+  still called the Record launcher without the program; fixed here.
+- Not verified: a disk filling up under a running recording in the app,
+  macOS and Linux.
+
 ### 2026-12-21 — One encoder for Record and Go Live: pause and the app
 
 - Task / milestone: 9.6c moved on and stays open until the owner runs
