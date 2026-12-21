@@ -52,6 +52,9 @@ use crate::services::scene_sources::{frame_interval, reasons};
 /// theirs: a capture opens in well under a second.
 pub const FIRST_FRAME_WAIT: Duration = Duration::from_secs(2);
 
+/// Why a source is not drawn once the first frame stopped waiting for it.
+pub const NO_PICTURE_YET: &str = "This source has not sent a picture yet.";
+
 /// Identifier of the canvas, the one source of [`ProgramCanvas`].
 pub const CANVAS_SOURCE_ID: &str = "program-canvas";
 
@@ -96,8 +99,9 @@ pub struct CanvasShown {
     pub layers: usize,
     /// Sources of the active scene that were not drawn, and why.
     pub not_drawn: Vec<NotDrawn>,
-    /// Sources of the active scene still opening: no frame yet and no
-    /// problem either.
+    /// Sources of the active scene still opening while the first frame
+    /// waits: no frame yet and no problem either. Once the first frame is
+    /// sent, such sources are among `not_drawn` instead.
     pub waiting: usize,
 }
 
@@ -331,7 +335,7 @@ impl Runner {
         info!("the program canvas started");
         loop {
             inputs.poll();
-            let (scene, sources, waiting) = self.lay_out(&mut inputs);
+            let (mut scene, mut sources, waiting) = self.lay_out(&mut inputs, holding.is_some());
             if let Some(until) = holding {
                 if waiting > 0 && Instant::now() < until {
                     // The first frame waits for the sources still opening.
@@ -341,10 +345,13 @@ impl Runner {
                     }
                     continue;
                 }
+                holding = None;
                 if waiting > 0 {
                     warn!(waiting, "the program canvas starts without every source");
+                    // Laid out again, so the missing sources are said not
+                    // drawn from the first frame on.
+                    (scene, sources, _) = self.lay_out(&mut inputs, false);
                 }
-                holding = None;
                 slot = Instant::now();
             }
             let pts = self.clock.now();
@@ -394,8 +401,9 @@ impl Runner {
     }
 
     /// The active scene laid out on the canvas, its sources' frames, and
-    /// how many of its sources are still opening.
-    fn lay_out(&self, inputs: &mut Inputs) -> (Scene, Vec<VideoFrame>, usize) {
+    /// how many of its sources are still opening. While `holding`, such
+    /// sources are said to be waiting; after, not drawn.
+    fn lay_out(&self, inputs: &mut Inputs, holding: bool) -> (Scene, Vec<VideoFrame>, usize) {
         let background = Scene {
             background: self.config.background,
             layers: Vec::new(),
@@ -429,21 +437,29 @@ impl Runner {
         let (scene, skipped) = preview_scene(&list, 1.0, self.config.background, &|source| {
             infos.get(&source).copied()
         });
-        let not_drawn = reasons(inputs, &skipped);
+        let mut not_drawn = reasons(inputs, &skipped);
         let not_sized = list.unsized_sources.iter().copied();
         let unframed = skipped
             .iter()
             .filter(|(_, why)| *why == Skipped::NoFrame)
             .map(|(source, _)| *source);
-        let waiting = not_sized
+        let mut opening: Vec<SourceId> = not_sized
             .chain(unframed)
             .filter(|source| !not_drawn.iter().any(|entry| entry.source == *source))
-            .collect::<HashSet<_>>()
-            .len();
+            .collect();
+        opening.sort_unstable();
+        opening.dedup();
+        let waiting = opening.len();
+        if !holding {
+            not_drawn.extend(opening.into_iter().map(|source| NotDrawn {
+                source,
+                reason: NO_PICTURE_YET.to_owned(),
+            }));
+        }
         *lock(&self.shown) = CanvasShown {
             layers: scene.layers.len(),
             not_drawn,
-            waiting,
+            waiting: if holding { waiting } else { 0 },
         };
         (scene, sources, waiting)
     }

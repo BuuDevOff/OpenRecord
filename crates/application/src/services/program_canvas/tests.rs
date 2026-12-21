@@ -463,9 +463,12 @@ fn a_source_that_never_delivers_holds_the_first_frame_no_longer_than_the_bound()
         (FIRST_FRAME_WAIT..FIRST_FRAME_WAIT + Duration::from_millis(500)).contains(&waited),
         "{waited:?}"
     );
+    // Once the first frame is sent, the source is said not drawn, so the
+    // note under Record says the recording is black.
     let shown = f.canvas.shown();
-    assert_eq!((shown.layers, shown.waiting), (0, 1), "{shown:?}");
-    assert_eq!(shown.not_drawn, Vec::new());
+    assert_eq!((shown.layers, shown.waiting), (0, 0), "{shown:?}");
+    assert_eq!(shown.not_drawn.len(), 1, "{shown:?}");
+    assert_eq!(shown.not_drawn[0].reason, NO_PICTURE_YET);
 }
 
 /// Record over the canvas: the fake encoder and muxer of the program
