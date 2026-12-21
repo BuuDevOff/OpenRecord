@@ -311,10 +311,10 @@ fn device_thread(
 }
 
 /// The mix format returned by `GetMixFormat`, freed on drop.
-struct MixFormat(*mut WAVEFORMATEX);
+pub(super) struct MixFormat(pub(super) *mut WAVEFORMATEX);
 
 impl MixFormat {
-    fn get(client: &IAudioClient) -> Result<Self, AudioDeviceError> {
+    pub(super) fn get(client: &IAudioClient) -> Result<Self, AudioDeviceError> {
         // SAFETY: valid client; the returned memory is owned by `Self`.
         let format = unsafe { client.GetMixFormat() }
             .map_err(|e| backend_error("read the mix format", &e))?;
@@ -325,7 +325,7 @@ impl MixFormat {
     }
 
     /// The structure's bytes ([`format_bytes`]).
-    fn bytes(&self) -> Vec<u8> {
+    pub(super) fn bytes(&self) -> Vec<u8> {
         // SAFETY: `GetMixFormat` returned a non-null format that `Self`
         // owns until drop.
         unsafe { format_bytes(self.0) }

@@ -11,7 +11,7 @@ use ::windows::Win32::Media::Audio::{
 };
 use ::windows::Win32::System::Com::StructuredStorage::{PropVariantClear, PROPVARIANT};
 use ::windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL, STGM_READ};
-use ::windows::Win32::System::Variant::{VT_BLOB, VT_LPWSTR};
+use ::windows::Win32::System::Variant::{VT_BLOB, VT_CLSID, VT_LPWSTR};
 use ::windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use openrecord_application::ports::audio::{
     AudioDeviceError, AudioEndpointId, AudioEndpointInfo, AudioFlow, EndpointState, StreamMode,
@@ -191,7 +191,7 @@ pub(crate) fn open_device(
 }
 
 /// A property value, cleared on drop.
-struct PropertyValue(PROPVARIANT);
+pub(super) struct PropertyValue(PROPVARIANT);
 
 impl Drop for PropertyValue {
     fn drop(&mut self) {
@@ -216,6 +216,22 @@ impl PropertyValue {
         unsafe { self.0.Anonymous.Anonymous.Anonymous.pwszVal.to_string() }.ok()
     }
 
+    /// A `VT_CLSID` value as a `u128` in the `GUID::from_u128` layout.
+    pub(super) fn guid(&self) -> Option<u128> {
+        if self.vt() != VT_CLSID.0 {
+            return None;
+        }
+        // SAFETY: the tag says the union holds a GUID pointer owned by the
+        // variant.
+        let pointer = unsafe { self.0.Anonymous.Anonymous.Anonymous.puuid };
+        if pointer.is_null() {
+            return None;
+        }
+        // SAFETY: non-null and valid while the variant lives; the GUID is
+        // copied out.
+        Some(unsafe { pointer.read_unaligned() }.to_u128())
+    }
+
     fn blob(&self) -> Option<Vec<u8>> {
         if self.vt() != VT_BLOB.0 {
             return None;
@@ -232,7 +248,7 @@ impl PropertyValue {
     }
 }
 
-fn read_property(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<PropertyValue> {
+pub(super) fn read_property(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<PropertyValue> {
     // SAFETY: valid store and key.
     unsafe { store.GetValue(key) }.ok().map(PropertyValue)
 }

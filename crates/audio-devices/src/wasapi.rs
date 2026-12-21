@@ -28,6 +28,7 @@
 
 mod clock;
 mod com;
+mod details;
 mod enumerate;
 mod mmcss;
 mod notify;
@@ -38,7 +39,8 @@ use std::sync::Arc;
 use crossbeam_channel::Sender;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
-    AudioEndpointId, AudioEndpointInfo, PendingAudioStream, RealtimeThreads, StreamMode,
+    AudioEndpointId, AudioEndpointInfo, EndpointDetails, PendingAudioStream, RealtimeThreads,
+    StreamMode,
 };
 use openrecord_media_core::MediaClock;
 
@@ -105,6 +107,13 @@ impl AudioDeviceBackend for WasapiBackend {
         events: Sender<AudioDeviceEvent>,
     ) -> Result<Box<dyn AudioDeviceSubscription>, AudioDeviceError> {
         Ok(Box::new(notify::subscribe(events)?))
+    }
+
+    /// The container id from the property store and the shared-mode
+    /// periods of an activated, never initialised, audio client
+    /// (ADR-0137).
+    fn endpoint_details(&self, id: &AudioEndpointId) -> Result<EndpointDetails, AudioDeviceError> {
+        com::with_mta(|| details::read(id))
     }
 }
 
