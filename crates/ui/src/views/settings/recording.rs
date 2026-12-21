@@ -1,6 +1,7 @@
 //! The Recording page of the Settings tab: the folder recordings go to
 //! (ADR-0027). It shows the folder the next recording goes to and which
-//! rule named it, and offers Choose…, Use default and Open folder.
+//! rule named it, and offers Choose…, Use default and Open folder. The
+//! File names section below it is `recording_names`.
 //!
 //! The folder comes from the recordings folder port as plain values.
 //! Every port call and every look at the disk runs on the background
@@ -27,13 +28,14 @@ use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 
 /// What the page says about the recordings in this build. Keep it true.
-const IN_THIS_BUILD: [&str; 3] = [
+const IN_THIS_BUILD: [&str; 4] = [
     "Record captures the primary display, video only, on Windows.",
-    "Recordings are MP4 files named after the date and time they start.",
+    "Recordings are MP4 files named by the pattern under File names, by default after the date and time they start.",
+    "Record captures no canvas or scene yet, so {canvas} and {scene} stay empty.",
     "If the chosen folder cannot be reached, recording does not start; nothing is written elsewhere.",
 ];
 /// What the page will hold.
-const LATER: [&str; 1] = ["Containers, file name patterns and splitting."];
+const LATER: [&str; 1] = ["Containers and splitting."];
 
 /// What the folder row says while the folder is read.
 const READING: &str = "Reading the folder setting…";
@@ -323,6 +325,7 @@ impl SettingsView {
                 palette,
             ))
             .child(self.folder_section(palette, cx))
+            .child(self.names_section(palette, cx))
             .child(fact_list("In this build", &IN_THIS_BUILD, palette))
             .child(fact_list("Coming later", &LATER, palette))
             .into_any_element()
