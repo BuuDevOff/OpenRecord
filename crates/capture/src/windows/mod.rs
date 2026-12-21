@@ -30,6 +30,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 mod d3d;
+pub mod duplication;
 mod gpu_delivery;
 mod monitors;
 mod session;
