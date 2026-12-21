@@ -148,6 +148,32 @@ impl Transition {
     }
 }
 
+/// The direction of a studio mode wipe (TASK.md 5.7a), which the studio
+/// model does not carry yet: toward the left, as reading order runs.
+pub const STUDIO_WIPE_DIRECTION: WipeDirection = WipeDirection::Left;
+/// The soft edge of a studio mode wipe, as a fraction of the canvas along
+/// the wipe, which the studio model does not carry yet.
+pub const STUDIO_WIPE_SOFTNESS: f32 = 0.1;
+
+/// The transition a studio mode Program change asks for (ADR-0078), as
+/// this compositor draws it: the same kind and duration; a wipe goes
+/// toward [`STUDIO_WIPE_DIRECTION`] with a soft edge of
+/// [`STUDIO_WIPE_SOFTNESS`].
+impl From<openrecord_domain::studio::Transition> for Transition {
+    fn from(studio: openrecord_domain::studio::Transition) -> Self {
+        use openrecord_domain::studio::TransitionKind as Studio;
+        match studio.kind() {
+            Studio::Cut => Self::cut(),
+            Studio::Fade => Self::fade(studio.duration()),
+            Studio::Wipe => Self::wipe(
+                STUDIO_WIPE_DIRECTION,
+                STUDIO_WIPE_SOFTNESS,
+                studio.duration(),
+            ),
+        }
+    }
+}
+
 /// The weight of the incoming scene at each pixel of one frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum MixParams {
@@ -276,6 +302,24 @@ mod tests {
 
     fn frame(index: i64) -> Timestamp {
         Timestamp::new(index, FPS_60)
+    }
+
+    #[test]
+    fn a_studio_transition_keeps_its_kind_and_duration() {
+        use openrecord_domain::studio::Transition as Studio;
+        assert_eq!(Transition::from(Studio::CUT), Transition::cut());
+        assert_eq!(
+            Transition::from(Studio::fade(300).unwrap()),
+            Transition::fade(Duration::from_millis(300))
+        );
+        assert_eq!(
+            Transition::from(Studio::wipe(1_500).unwrap()),
+            Transition::wipe(
+                STUDIO_WIPE_DIRECTION,
+                STUDIO_WIPE_SOFTNESS,
+                Duration::from_millis(1_500)
+            )
+        );
     }
 
     #[test]

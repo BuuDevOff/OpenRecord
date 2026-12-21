@@ -75,4 +75,6 @@ pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer
 pub use recovering_preview::D3d11PreviewFactory;
 pub use recovering_preview::{RecoveringPreviewRenderer, RecoveryStats};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
-pub use transition::{Transition, TransitionKind, WipeDirection};
+pub use transition::{
+    Transition, TransitionKind, WipeDirection, STUDIO_WIPE_DIRECTION, STUDIO_WIPE_SOFTNESS,
+};
