@@ -44,6 +44,27 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — The release files of `c413ad0`
+
+- Task / milestone: none ticked; the release path checked again after
+  pause and resume (8.1b) and the effect preset files (6.7g) reached
+  `main`.
+- Release dry run on `main` at `c413ad0` (workflow_dispatch, run
+  50735025072): plan, notices, the Windows, Linux and macOS builds and
+  the archives green; publishing skipped (version 0.0.0). The Windows
+  job installed the setup for the current user without a window, found
+  `openrecord.exe`, the virtual camera component and the Start menu
+  shortcut, then uninstalled it and found them gone. Artifacts:
+  `OpenRecord-0.0.0-c413ad0` (52 MB), `dist-windows-x64`,
+  `dist-linux-x64`, `dist-macos-arm64`, `notices`.
+- Local Windows setup, built from the same code with Inno Setup 6
+  (`tools/release/stage.sh`, then ISCC with the workflow's defines and
+  the notices of run 50713492325; `Cargo.lock` unchanged since):
+  `OpenRecord-0.0.0-c413ad0-windows-x64-setup.exe`, 8,249,959 bytes,
+  SHA-256 `6D8B294378A6E2AC6382DC8F1DD0758FE08C567D5BAC19F853D7B52C32604133`.
+- Not verified: the setup installed or the program run on the owner's
+  machine; the Linux AppImage and the macOS disk image run as apps.
+
 ### 2026-12-21 — Pause and resume a recording
 
 - Task / milestone: 8.1b ticked (pause and resume); naming, splitting
