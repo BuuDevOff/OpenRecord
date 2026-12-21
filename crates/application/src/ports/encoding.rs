@@ -425,8 +425,25 @@ pub trait VideoEncoder: Send + std::fmt::Debug {
     /// Ask the backend to emit the next frame as a keyframe.
     fn request_keyframe(&mut self);
 
-    /// Return the session's negotiated configuration.
+    /// Return the session's negotiated configuration, with the rate
+    /// control in use after a [`switch_rate`](Self::switch_rate).
     fn config(&self) -> &VideoEncoderConfig;
+
+    /// Switch to `mode` from the next frame on, which is a keyframe when
+    /// `keyframe` is set; the codec, size, GOP and format stay, so the
+    /// codec configuration record stays valid (ADR-0090).
+    ///
+    /// # Errors
+    ///
+    /// [`EncoderError::UnsupportedConfig`] when this encoder cannot change
+    /// its rate while it runs, which is the default; another error when
+    /// the switch failed, after which the encoder keeps its previous rate.
+    fn switch_rate(&mut self, mode: RateControlMode, keyframe: bool) -> Result<(), EncoderError> {
+        let _ = (mode, keyframe);
+        Err(EncoderError::UnsupportedConfig(
+            "this encoder cannot change its rate while it runs".into(),
+        ))
+    }
 
     /// Codec configuration record that containers store next to the
     /// stream: the `av1C` payload for AV1, `avcC` for H.264, `hvcC` for
