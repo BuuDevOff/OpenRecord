@@ -13,7 +13,8 @@ use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, F
 use openrecord_application::services::recording::CANVAS_QUEUE_CAPACITY;
 use openrecord_gpu::d3d11::{
     ComposeEngine, D3d11Device, FitPlacement, GpuPassTimes, LayerDraw, LayerFilter, LayerParams,
-    PoolStats, PooledTexture, TexturePool, TexturePoolConfig, UploadSlot, YuvMatrix, BACKEND,
+    PoolStats, PooledTexture, TexturePool, TexturePoolConfig, TransitionMix, UploadSlot, YuvMatrix,
+    BACKEND,
 };
 use openrecord_gpu::GpuError;
 use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
@@ -21,6 +22,7 @@ use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
 use crate::cpu::{canvas_coefficients, place};
 use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
 use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
+use crate::transition::{MixParams, TransitionKind};
 
 /// NV12 output textures kept for reuse: the canvas-to-encoder queue, the
 /// canvas's last frame (repeated while the source is idle), two frames
@@ -138,6 +140,85 @@ impl D3d11Compositor {
         sources: &[VideoFrame],
         pts: Timestamp,
     ) -> Result<VideoFrame, CompositorError> {
+        let geometries = self.geometries(scene, sources)?;
+        let output = self.acquire_output()?;
+        let device = Arc::clone(self.engine.device());
+        let guard = device.lock_context();
+        self.upload_used(&guard, sources, &[&geometries])?;
+        let draws = Self::draws(&self.uploads, &device, sources, &geometries)?;
+        self.engine
+            .compose(&guard, scene.background, &draws, &output)
+            .map_err(gpu_error)?;
+        drop(guard);
+        Ok(self.publish(output, pts))
+    }
+
+    /// [`compose`](Self::compose) of a transition from `from` to `to` of
+    /// `kind` at `progress` (0 to 1), as
+    /// [`CpuSceneCompositor::compose_transition`](crate::CpuSceneCompositor::compose_transition)
+    /// draws it: both scenes mixed before the quantization to 8 bits, and
+    /// where the incoming weight is the same everywhere and 0 or 1, the
+    /// other scene not drawn (ADR-0079).
+    ///
+    /// # Errors
+    ///
+    /// As [`compose`](Self::compose), and a progress or softness outside 0
+    /// to 1.
+    pub fn compose_transition(
+        &mut self,
+        kind: TransitionKind,
+        progress: f32,
+        from: &Scene,
+        to: &Scene,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let params = MixParams::new(kind, progress, (self.canvas.width, self.canvas.height))?;
+        let mix = match params {
+            MixParams::Uniform(weight) if weight <= 0.0 => return self.compose(from, sources, pts),
+            MixParams::Uniform(weight) if weight >= 1.0 => return self.compose(to, sources, pts),
+            MixParams::Uniform(weight) => TransitionMix::Uniform(weight),
+            MixParams::Wipe {
+                axis,
+                reversed,
+                extent,
+                front,
+                inverse_band,
+            } => TransitionMix::Wipe {
+                axis: u32::from(axis == 1),
+                reversed,
+                extent,
+                front,
+                inverse_band,
+            },
+        };
+        let outgoing = self.geometries(from, sources)?;
+        let incoming = self.geometries(to, sources)?;
+        let output = self.acquire_output()?;
+        let device = Arc::clone(self.engine.device());
+        let guard = device.lock_context();
+        self.upload_used(&guard, sources, &[&outgoing, &incoming])?;
+        let outgoing = Self::draws(&self.uploads, &device, sources, &outgoing)?;
+        let incoming = Self::draws(&self.uploads, &device, sources, &incoming)?;
+        self.engine
+            .compose_transition(
+                &guard,
+                (from.background, &outgoing),
+                (to.background, &incoming),
+                mix,
+                &output,
+            )
+            .map_err(gpu_error)?;
+        drop(guard);
+        Ok(self.publish(output, pts))
+    }
+
+    /// The visible layers of `scene`, each with its source's index.
+    fn geometries(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+    ) -> Result<Vec<(usize, LayerGeometry)>, CompositorError> {
         let canvas_size = (self.canvas.width, self.canvas.height);
         let mut geometries: Vec<(usize, LayerGeometry)> = Vec::with_capacity(scene.layers.len());
         for (index, layer) in scene.layers.iter().enumerate() {
@@ -154,25 +235,45 @@ impl D3d11Compositor {
                 geometries.push((layer.source, geometry));
             }
         }
-        let output = self.acquire_output()?;
-        let device = Arc::clone(self.engine.device());
-        let guard = device.lock_context();
-        // Upload the CPU sources that a visible layer uses, once each.
+        Ok(geometries)
+    }
+
+    /// Upload the CPU sources that a visible layer of `scenes` uses, once
+    /// each.
+    fn upload_used(
+        &mut self,
+        guard: &openrecord_gpu::d3d11::ContextGuard<'_>,
+        sources: &[VideoFrame],
+        scenes: &[&[(usize, LayerGeometry)]],
+    ) -> Result<(), CompositorError> {
         if self.uploads.len() < sources.len() {
             self.uploads.resize_with(sources.len(), UploadSlot::new);
         }
         for (index, source) in sources.iter().enumerate() {
             if matches!(source, VideoFrame::Cpu { .. })
-                && geometries.iter().any(|(used, _)| *used == index)
+                && scenes
+                    .iter()
+                    .any(|geometries| geometries.iter().any(|(used, _)| *used == index))
             {
-                upload(&mut self.uploads[index], &guard, source)?;
+                upload(&mut self.uploads[index], guard, source)?;
             }
         }
+        Ok(())
+    }
+
+    /// The draws of `geometries`, their sources in `uploads` or of
+    /// `device`.
+    fn draws<'a>(
+        uploads: &'a [UploadSlot],
+        device: &Arc<D3d11Device>,
+        sources: &'a [VideoFrame],
+        geometries: &[(usize, LayerGeometry)],
+    ) -> Result<Vec<LayerDraw<'a>>, CompositorError> {
         let mut draws = Vec::with_capacity(geometries.len());
-        for (source, geometry) in &geometries {
+        for (source, geometry) in geometries {
             let texture = match &sources[*source] {
-                VideoFrame::Gpu { .. } => gpu_source(&sources[*source], &device)?,
-                VideoFrame::Cpu { .. } => self.uploads[*source].texture().ok_or_else(|| {
+                VideoFrame::Gpu { .. } => gpu_source(&sources[*source], device)?,
+                VideoFrame::Cpu { .. } => uploads[*source].texture().ok_or_else(|| {
                     CompositorError::Unsupported("a CPU source was not uploaded".into())
                 })?,
             };
@@ -181,11 +282,7 @@ impl D3d11Compositor {
                 params: layer_params(geometry),
             });
         }
-        self.engine
-            .compose(&guard, scene.background, &draws, &output)
-            .map_err(gpu_error)?;
-        drop(guard);
-        Ok(self.publish(output, pts))
+        Ok(draws)
     }
 
     fn acquire_output(&self) -> Result<PooledTexture, CompositorError> {

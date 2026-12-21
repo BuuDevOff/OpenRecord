@@ -9,8 +9,8 @@
 //! For each case, 300 frames are timed one at a time (after 30 warm-up
 //! frames):
 //!
-//! - GPU composite: the fit scale pass, or every layer of the scene, from
-//!   timestamp queries;
+//! - GPU composite: the fit scale pass, or every layer of the scene (both
+//!   scenes and their mix for a transition), from timestamp queries;
 //! - GPU convert: the NV12 luma and chroma passes, likewise;
 //! - CPU submit: wall time of `convert` or `compose` on the calling thread
 //!   (views, constants, draws, flush), before any wait.
@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 use openrecord_application::ports::compositor::{CanvasFormat, FrameConverter};
 use openrecord_compositor::{
     CpuConverter, CpuSceneCompositor, Crop, D3d11Compositor, GpuPassTimes, Layer, Rect, Scene,
+    TransitionKind, WipeDirection,
 };
 use openrecord_gpu::d3d11::{
     compile_compositor_shaders, read_texture, upload_image, AdapterPreference, D3d11Device,
@@ -300,6 +301,39 @@ fn measure_gpu_composite_and_conversion() {
                     .expect("scene")
             },
         );
+        // A transition draws both scenes, mixes them, then converts
+        // (ADR-0079): the 4-layer scene to a 2-layer one, midway.
+        let other = Scene {
+            background: [200, 40, 40],
+            layers: scene.layers[..2].to_vec(),
+        };
+        for (name, kind) in [
+            ("fade", TransitionKind::Fade),
+            (
+                "soft wipe",
+                TransitionKind::Wipe {
+                    direction: WipeDirection::Right,
+                    softness: 0.1,
+                },
+            ),
+        ] {
+            measure(
+                &format!("{name} from the 4-layer scene to a 2-layer one on {width}x{height}"),
+                &mut compositor,
+                |compositor| {
+                    compositor
+                        .compose_transition(
+                            kind,
+                            0.5,
+                            &scene,
+                            &other,
+                            &gpu_sources,
+                            Timestamp::new(0, 60),
+                        )
+                        .expect("transition")
+                },
+            );
+        }
 
         let mut converter = CpuConverter::new(canvas(width, height)).unwrap();
         println!(
