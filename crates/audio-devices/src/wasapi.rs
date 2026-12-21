@@ -32,6 +32,7 @@ mod details;
 mod enumerate;
 mod mmcss;
 mod notify;
+mod sessions;
 mod stream;
 
 use std::sync::Arc;
@@ -43,6 +44,8 @@ use openrecord_application::ports::audio::{
     StreamMode,
 };
 use openrecord_media_core::MediaClock;
+
+use crate::app_audio::{group_sessions, ApplicationAudio};
 
 pub use mmcss::MmcssThreads;
 
@@ -76,6 +79,20 @@ impl WasapiBackend {
             Arc::clone(&self.realtime),
         )?;
         Ok(Box::new(pending))
+    }
+
+    /// The applications that have audio sessions on an active render
+    /// endpoint, one per process, this process left out (ADR-0137).
+    /// Reads the audio policy only: no stream is opened. Each can be
+    /// described as a capture source with
+    /// [`application_source`](crate::app_audio::application_source).
+    pub fn applications(&self) -> Result<Vec<ApplicationAudio>, AudioDeviceError> {
+        let rows = com::with_mta(sessions::list)?;
+        Ok(group_sessions(
+            &rows,
+            std::process::id(),
+            sessions::executable_of,
+        ))
     }
 }
 
