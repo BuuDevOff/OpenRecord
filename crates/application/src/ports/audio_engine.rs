@@ -17,7 +17,7 @@
 //! ADR-0071).
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -383,6 +383,18 @@ fn check_channel_routes(
     Ok(())
 }
 
+/// A connection as messages name it: `connection a -> b`, marked when
+/// it reads the source node before its fader.
+fn connection_subject(connection: &ConnectionPlan) -> String {
+    match connection.tap {
+        TapPoint::PreFader => format!(
+            "connection {} -> {} (pre-fader)",
+            connection.from, connection.to
+        ),
+        TapPoint::PostFader => format!("connection {} -> {}", connection.from, connection.to),
+    }
+}
+
 impl GraphPlan {
     /// Most nodes of a plan: the routing document's nodes plus one per
     /// destination mix, with room to spare.
@@ -453,9 +465,12 @@ impl GraphPlan {
     /// ties in list order). Checked: limits, unique keys, kinds that
     /// match their keys, stereo input nodes, one input node per source,
     /// gains, balance, pan only on stereo inputs, buses and tracks and
-    /// within `-1..=1`, channel routes within the layouts, connections
-    /// between existing nodes (never into an input or a node itself, at
-    /// most one per pair), at most one Master bus, no cycle.
+    /// within `-1..=1`, channel routes within the layouts (a connection's
+    /// routes within the signal it taps: the node's input layout before
+    /// its fader, its output layout after), connections between existing
+    /// nodes (never into an input or a node itself, at most one per
+    /// pair), at most one Master bus, no cycle. A missing node is named,
+    /// and a cycle is reported as the loop itself, in signal order.
     pub fn validate(&self, sources: &[SourcePlan]) -> Result<Vec<usize>, AudioEngineError> {
         if self.nodes.len() > Self::MAX_NODES || self.connections.len() > Self::MAX_CONNECTIONS {
             return Err(invalid(format!(
@@ -492,31 +507,12 @@ impl GraphPlan {
         let mut indegree = vec![0_usize; self.nodes.len()];
         let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
         for connection in &self.connections {
-            let subject = format!("connection {} -> {}", connection.from, connection.to);
-            let (Some(&from), Some(&to)) = (index.get(&connection.from), index.get(&connection.to))
-            else {
-                return Err(invalid(format!(
-                    "{subject} joins a node that does not exist"
-                )));
-            };
-            if from == to || matches!(connection.to, NodeKey::Input(_)) {
-                return Err(invalid(format!(
-                    "{subject} feeds an input or the node itself"
-                )));
-            }
+            let (from, to) = self.check_connection(connection, &index)?;
             if !pairs.insert((from, to)) {
-                return Err(invalid(format!("{subject} appears twice")));
-            }
-            if !is_gain(connection.gain) {
-                return Err(invalid(format!("{subject} gain is outside 0..={MAX_GAIN}")));
-            }
-            if let Some(map) = &connection.map {
-                check_channel_routes(
-                    &subject,
-                    map,
-                    self.nodes[from].output_layout().channel_count(),
-                    self.nodes[to].layout.channel_count(),
-                )?;
+                return Err(invalid(format!(
+                    "{} appears twice",
+                    connection_subject(connection)
+                )));
             }
             indegree[to] += 1;
             outgoing[from].push(to);
@@ -535,17 +531,100 @@ impl GraphPlan {
             }
         }
         if order.len() < self.nodes.len() {
-            let stuck: BTreeSet<NodeKey> = (0..self.nodes.len())
-                .filter(|&n| indegree[n] > 0)
-                .map(|n| self.nodes[n].key)
+            let left: Vec<bool> = indegree.iter().map(|&d| d > 0).collect();
+            let mut names: Vec<String> = self
+                .find_loop(&index, &left)
+                .into_iter()
+                .map(|n| self.nodes[n].key.to_string())
                 .collect();
-            let names: Vec<String> = stuck.iter().map(ToString::to_string).collect();
-            return Err(invalid(format!(
-                "feedback loop through {}",
-                names.join(", ")
-            )));
+            if let Some(first) = names.first().cloned() {
+                names.push(first);
+            }
+            return Err(invalid(format!("feedback loop: {}", names.join(" -> "))));
         }
         Ok(order)
+    }
+
+    /// Check one connection on its own and return the indices of its
+    /// two nodes.
+    fn check_connection(
+        &self,
+        connection: &ConnectionPlan,
+        index: &HashMap<NodeKey, usize>,
+    ) -> Result<(usize, usize), AudioEngineError> {
+        let subject = connection_subject(connection);
+        let (Some(&from), Some(&to)) = (index.get(&connection.from), index.get(&connection.to))
+        else {
+            let missing = if index.contains_key(&connection.from) {
+                connection.to
+            } else {
+                connection.from
+            };
+            return Err(invalid(format!("{subject}: node {missing} does not exist")));
+        };
+        if from == to || matches!(connection.to, NodeKey::Input(_)) {
+            return Err(invalid(format!(
+                "{subject} feeds an input or the node itself"
+            )));
+        }
+        if !is_gain(connection.gain) {
+            return Err(invalid(format!("{subject} gain is outside 0..={MAX_GAIN}")));
+        }
+        if let Some(map) = &connection.map {
+            // The engine reads the source node's input layout before its
+            // fader and its output layout after.
+            let tapped = match connection.tap {
+                TapPoint::PreFader => self.nodes[from].layout,
+                TapPoint::PostFader => self.nodes[from].output_layout(),
+            };
+            check_channel_routes(
+                &subject,
+                map,
+                tapped.channel_count(),
+                self.nodes[to].layout.channel_count(),
+            )?;
+        }
+        Ok((from, to))
+    }
+
+    /// A loop among the nodes Kahn's algorithm left (`left`), in signal
+    /// order, starting from its node listed first. Every node left has a
+    /// connection from another node left, so walking back along those
+    /// connections must meet a node twice; the nodes between the two
+    /// visits are the loop. Nodes only fed by a loop are not on it.
+    fn find_loop(&self, index: &HashMap<NodeKey, usize>, left: &[bool]) -> Vec<usize> {
+        let mut feeder: Vec<Option<usize>> = vec![None; self.nodes.len()];
+        for connection in &self.connections {
+            if let (Some(&from), Some(&to)) =
+                (index.get(&connection.from), index.get(&connection.to))
+            {
+                if left[from] && left[to] && feeder[to].is_none() {
+                    feeder[to] = Some(from);
+                }
+            }
+        }
+        let Some(start) = left.iter().position(|&l| l) else {
+            return Vec::new();
+        };
+        let mut seen: Vec<Option<usize>> = vec![None; self.nodes.len()];
+        let mut walk = Vec::new();
+        let mut at = start;
+        loop {
+            if let Some(step) = seen[at] {
+                // `walk[step..]` runs backwards along the loop.
+                let mut cycle = walk[step..].to_vec();
+                cycle.reverse();
+                let first = (0..cycle.len()).min_by_key(|&i| cycle[i]).unwrap_or(0);
+                cycle.rotate_left(first);
+                return cycle;
+            }
+            seen[at] = Some(walk.len());
+            walk.push(at);
+            match feeder[at] {
+                Some(previous) => at = previous,
+                None => return walk,
+            }
+        }
     }
 
     fn check_node(node: &NodePlan) -> Result<(), AudioEngineError> {
