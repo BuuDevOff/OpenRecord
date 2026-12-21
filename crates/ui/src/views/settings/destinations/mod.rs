@@ -22,6 +22,8 @@ pub(super) mod catalog;
 pub(super) mod demo;
 pub(super) mod form;
 mod form_view;
+#[cfg(test)]
+mod keyboard_tests;
 mod list;
 mod picker;
 #[cfg(test)]
