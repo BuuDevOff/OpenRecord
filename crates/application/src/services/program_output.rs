@@ -1245,6 +1245,10 @@ pub struct RecordingClock {
     /// The pipeline's pauses, and how many came before this recording.
     pause: Arc<PauseTimeline>,
     earlier_pauses: usize,
+    /// What its branch did, and the outputs of the pipeline it runs on:
+    /// whether it ended on its own ([`RecordingClock::ended`]).
+    counters: Arc<BranchCounters>,
+    branches: Arc<Mutex<Branches>>,
 }
 
 impl fmt::Debug for RecordingClock {
@@ -1655,6 +1659,8 @@ impl ProgramOutputs {
             .apply(RecordingCommand::Started, started)
             .map_err(RecordingError::from)?;
         let drain_timeout = pipeline.drain_timeout;
+        let outputs_branches = Arc::clone(&pipeline.branches);
+        let outputs_counters = Arc::clone(&counters);
         let pause = Arc::clone(&pipeline.pause);
         let earlier_pauses = pause.spans().len();
         info!(id = id.get(), "recording attached to the program pipeline");
@@ -1675,6 +1681,8 @@ impl ProgramOutputs {
             started,
             pause,
             earlier_pauses,
+            counters: outputs_counters,
+            branches: outputs_branches,
         })
     }
 
@@ -1879,6 +1887,11 @@ impl ProgramOutputs {
     }
 }
 
+mod ended;
+pub use ended::RecordingEnd;
+
+#[cfg(test)]
+mod ended_tests;
 #[cfg(test)]
 pub(crate) mod fakes;
 #[cfg(test)]
