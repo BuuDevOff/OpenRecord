@@ -24,6 +24,20 @@
 //!   The multi-pass values come from `nvenc` 0.1.0's `enums.rs`:
 //!   <https://docs.rs/crate/nvenc/0.1.0/source/src/sys/enums.rs>.
 //!
+//! [`ReconfigureParams`] (ADR-0090) embeds [`InitializeParams`], so its
+//! size shows where the two sources differ: `nvenc` 0.1.0 (API 13.0) gives
+//! `NV_ENC_INITIALIZE_PARAMS` a `reserved1[284]` tail, 1800 bytes in all,
+//! where the 12.1 `bindgen` test asserts 1808. The 13.0 layout is followed
+//! (the flags word at 1808, not 1816), and the hardware confirms it: the
+//! reset bit written at 1808 changes the rate control, at 1816 it changes
+//! nothing (`a_switch_to_cbr_on_the_fly_spends_the_target_on_noise`). Field
+//! order is `nvenc` 0.1.0's (a `reserved` word after `version`).
+//! `nvenc` 0.1.0's function table declares `nvEncReconfigureEncoder` with
+//! the encoder alone; `bindgen`'s, followed here, also passes the
+//! parameters, as NVIDIA's programming guide describes. Neither source
+//! read shows the bit positions of the flags; the reset's bit 0 is the
+//! measured one, and `forceIDR` is not used.
+//!
 //! The two agree on every field declared here. Where they differ, the
 //! second wins: `nvenc` 0.1.0 omits two `NV_ENC_CAPS` values (so its later
 //! values are one or two too low) and orders two `NVENCSTATUS` codes
@@ -107,6 +121,8 @@ pub mod version {
     pub const PRESET_CONFIG: u32 = struct_version(5) | LAYOUT_V2;
     /// `NV_ENC_INITIALIZE_PARAMS_VER`.
     pub const INITIALIZE_PARAMS: u32 = struct_version(7) | LAYOUT_V2;
+    /// `NV_ENC_RECONFIGURE_PARAMS_VER`.
+    pub const RECONFIGURE_PARAMS: u32 = struct_version(2) | LAYOUT_V2;
     /// `NV_ENC_CREATE_BITSTREAM_BUFFER_VER`.
     pub const CREATE_BITSTREAM_BUFFER: u32 = struct_version(1);
     /// `NV_ENC_REGISTER_RESOURCE_VER`.
@@ -280,6 +296,11 @@ pub const MEMORY_HEAP_AUTOSELECT: u32 = 0;
 pub const BFRAME_REF_MODE_DISABLED: u32 = 0;
 /// `NV_ENC_VUI_VIDEO_FORMAT_UNSPECIFIED`.
 pub const VUI_VIDEO_FORMAT_UNSPECIFIED: u32 = 5;
+/// `resetEncoder`, bit 0 of `NV_ENC_RECONFIGURE_PARAMS`'s bit fields:
+/// start the rate control afresh. Measured, not read: with it a session
+/// switched from constant quality to CBR spends its target from the first
+/// second, without it half of it for seconds (ADR-0090).
+pub const RECONFIGURE_RESET_ENCODER: u32 = 0x1;
 /// `doNotWait`, bit 0 of `NV_ENC_LOCK_BITSTREAM`'s bit fields.
 pub const LOCK_DO_NOT_WAIT: u32 = 0x1;
 
@@ -602,10 +623,30 @@ pub struct InitializeParams {
     pub num_state_buffers: u32,
     /// `outputStatsLevel`.
     pub output_stats_level: u32,
-    /// `reserved1`.
-    pub reserved1: [u32; 286],
+    /// `reserved1[284]`: API 13.0's tail (`nvenc` 0.1.0), eight bytes
+    /// shorter than 12.1's, which shows in [`ReconfigureParams`].
+    pub reserved1: [u32; 284],
     /// `reserved2[64]`.
     pub reserved2: [*mut c_void; 64],
+}
+
+/// `NV_ENC_RECONFIGURE_PARAMS`: new initialization parameters for a
+/// running session (ADR-0090).
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct ReconfigureParams {
+    /// `version`.
+    pub version: u32,
+    /// `reserved`.
+    pub reserved: u32,
+    /// `reInitEncodeParams`.
+    pub re_init_encode_params: InitializeParams,
+    /// `resetEncoder` (bit 0, [`RECONFIGURE_RESET_ENCODER`]), `forceIDR`
+    /// and `reserved1` bit fields. The backend sets only the reset; a
+    /// keyframe is asked for through the picture's own flags.
+    pub flags: u32,
+    /// `reserved2`.
+    pub reserved2: u32,
 }
 
 /// `NV_ENC_CREATE_BITSTREAM_BUFFER`.
@@ -950,7 +991,8 @@ pub struct FunctionList {
     pub unregister_resource:
         Option<unsafe extern "system" fn(Encoder, registered: *mut c_void) -> Status>,
     /// `nvEncReconfigureEncoder`.
-    pub reconfigure_encoder: Unused,
+    pub reconfigure_encoder:
+        Option<unsafe extern "system" fn(Encoder, params: *mut ReconfigureParams) -> Status>,
     /// `reserved1`.
     pub reserved1: Unused,
     /// `nvEncCreateMVBuffer`.
@@ -1009,6 +1051,7 @@ plain!(
     EncodeConfig,
     PresetConfig,
     InitializeParams,
+    ReconfigureParams,
     CreateBitstreamBuffer,
     RegisterResource,
     MapInputResource,
@@ -1127,13 +1170,17 @@ layout!(
     preset_cfg @ 8, reserved1 @ 3592, reserved2 @ 4616,
 );
 layout!(
-    InitializeParams, size 1808, align 8,
+    ReconfigureParams, size 1816, align 8,
+    reserved @ 4, re_init_encode_params @ 8, flags @ 1808, reserved2 @ 1812,
+);
+layout!(
+    InitializeParams, size 1800, align 8,
     encode_guid @ 4, preset_guid @ 20, encode_width @ 36, encode_height @ 40,
     dar_width @ 44, dar_height @ 48, frame_rate_num @ 52, frame_rate_den @ 56,
     enable_encode_async @ 60, enable_ptd @ 64, flags @ 68, priv_data_size @ 72,
     priv_data @ 80, encode_config @ 88, max_encode_width @ 96, max_encode_height @ 100,
     max_me_hint_counts_per_block @ 104, tuning_info @ 136, buffer_format @ 140,
-    num_state_buffers @ 144, output_stats_level @ 148, reserved1 @ 152, reserved2 @ 1296,
+    num_state_buffers @ 144, output_stats_level @ 148, reserved1 @ 152, reserved2 @ 1288,
 );
 layout!(
     CreateBitstreamBuffer, size 776, align 8,
@@ -1210,6 +1257,7 @@ mod tests {
         assert_eq!(version::FUNCTION_LIST, 0x7002_000D);
         assert_eq!(version::CONFIG, 0xF009_000D);
         assert_eq!(version::INITIALIZE_PARAMS, 0xF007_000D);
+        assert_eq!(version::RECONFIGURE_PARAMS, 0xF002_000D);
         assert_eq!(version::PRESET_CONFIG, 0xF005_000D);
         assert_eq!(version::PIC_PARAMS, 0xF007_000D);
         assert_eq!(version::LOCK_BITSTREAM, 0xF002_000D);
