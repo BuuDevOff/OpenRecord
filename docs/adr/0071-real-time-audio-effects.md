@@ -194,7 +194,9 @@ MXCSR stays untouched.
   either half of which is **digital silence** (windowed mean square
   below −160 dBFS: a muted source, one not started yet; not the zeros a
   `prepare` or `reset` leaves in the first frame) passes as it is and
-  teaches the estimates nothing, since a floor pulled to zero would
+  teaches the estimates nothing (except, under ADR-0111, proposed, the
+  frame where a channel's first sound starts, for a channel that has
+  learnt nothing yet), since a floor pulled to zero would
   never rise from it, and one pulled down by a frame where a sound fills
   a few samples after silence would take many seconds to rise; the gain
   is `max(1 − β·floor/power, −reduction)` with `β` the sensitivity as a
@@ -597,7 +599,8 @@ values tuned on real microphones, which no test here has.
     partly for noise (a 1 kHz burst over noise after 2 s of silence lost
     2.66 to 4.12 dB over its first 250 ms, against 0.12 dB at most from
     the first sample; ADR-0111, proposed, learns the first floor from
-    the frame where that sound starts, which gives the same 0.12 dB),
+    the frame where that sound starts when it starts within 32 samples
+    of a hop, which gives the same 0.12 dB),
     is pulled down by a signal attenuated rather than
     silenced (a closed gate before it: steady noise 80 dB down for 1 s
     left no reduction for the 6 s measured after it), so a gate belongs

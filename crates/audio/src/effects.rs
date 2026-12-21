@@ -37,7 +37,7 @@
 //! - [`compressor::Compressor`]: peak or RMS detector, threshold, ratio,
 //!   soft knee, attack, release, makeup gain;
 //! - [`limiter::Limiter`]: lookahead limiter whose sample peaks never
-//!   exceed the ceiling;
+//!   exceed the ceiling each frame entered with;
 //! - [`gate::Gate`]: noise gate and downward expander with threshold,
 //!   range, attack, hold and release;
 //! - [`delay::Delay`]: feedback delay with a time in milliseconds;

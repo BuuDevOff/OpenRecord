@@ -40,7 +40,9 @@ pub const MAX_LOOKAHEAD_MS: f32 = 50.0;
 /// Parameters of a [`Limiter`] that change at run time.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LimiterParams {
-    /// Ceiling in dBFS (`-60..=0`): no output sample peak exceeds it.
+    /// Ceiling in dBFS (`-60..=0`): no output sample peak exceeds the
+    /// ceiling in force when its frame entered the limiter, one latency
+    /// earlier.
     pub ceiling_db: f32,
     /// Release time in ms (`1..=5000`).
     pub release_ms: f32,
