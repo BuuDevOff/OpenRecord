@@ -86,6 +86,7 @@ supersede an earlier one; we never edit history.
 | [0108](0108-video-device-enumeration-negotiation-and-reconnect.md) | Video device enumeration, mode negotiation and reconnect | proposed |
 | [0110](0110-input-gain-trim.md) | Input gain trim | proposed |
 | [0111](0111-limiter-entry-ceiling-and-first-noise-floor.md) | Limiter entry ceiling and the suppressor's first noise floor | proposed |
+| [0113](0113-monitor-buffers-latency-and-feedback-prevention.md) | Monitor buffers, path latency and feedback prevention | proposed |
 
 ## Writing a new ADR
 
