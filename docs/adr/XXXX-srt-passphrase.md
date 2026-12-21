@@ -100,10 +100,11 @@ stream key.
 ## Consequences
 
 - The Settings form (UI track, `crates/ui/src/views/settings/destinations`)
-  still has no passphrase field and still tells the user to put an SRT
-  passphrase in the stream key field. It should call
-  `add_with_srt_passphrase` and `edit_with_srt_passphrase` and point the
-  URL error to the new field. The service's own URL error now says so.
+  still has no passphrase field, and both its URL check and the
+  service's `UrlProblem::SrtSecretInQuery` still tell the user to put an
+  SRT passphrase in the stream key field. The form should call
+  `add_with_srt_passphrase` and `edit_with_srt_passphrase`, and both
+  messages should then point to the new field.
 - The Settings demo credential store
   (`crates/ui/src/views/settings/destinations/demo.rs`) deletes only the
   stream key and the token; it can use `CredentialKind::ALL`.
@@ -118,17 +119,21 @@ stream key.
 Run on Windows 11 Pro 10.0.26300, through the in-memory credential store
 and keyring-core's mock store only; the OS store was not used.
 
-- `cargo test -p openrecord-application`: 455 passed, 10 of them on the
-  passphrase (validation bounds counted in bytes, refusal for non-SRT,
+- `cargo test -p openrecord-application`: 455 passed. 11 new tests in
+  the destination service (39 there in all) cover the passphrase
+  (validation bounds counted in bytes, refusal for non-SRT,
   storage apart from the destination, resolution and `resolve_enabled`,
   keep, replace and remove, deletion when leaving SRT, no store access
   when editing a non-SRT destination, no stale passphrase inherited,
   removal, rollback when the destination or the passphrase fails to
   save, and redaction of `PublishTarget`, `SrtPassphraseChange` and the
-  errors).
+  errors), and one checks `CredentialKind::ALL`.
 - `cargo test -p openrecord-storage`: 138 passed, 3 live tests ignored
   and not run (entry name, label, no collision between kinds).
 - `cargo test -p openrecord-streaming`: 127 passed after the
   `PublishTarget` literals gained `srt_passphrase: None`.
-- `cargo clippy -p openrecord-application -p openrecord-storage
-  -p openrecord-streaming --all-targets -- -D warnings`.
+- `cargo clippy --all-targets -- -D warnings` for
+  `openrecord-application`, `openrecord-storage`, `openrecord-streaming`
+  and `openrecord-ui` (unchanged, compiled against the new API), and
+  `cargo check -p openrecord-desktop`; `cargo fmt --all -- --check`;
+  `cargo run -p xtask -- check-architecture`.
