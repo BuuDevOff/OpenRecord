@@ -73,7 +73,12 @@ destination gets the same track.
 ### 4. In the app
 
 `WindowsProgram` opens the program audio of the application's engine
-(`AppAudio::program_audio`, waiting up to five seconds for the engine)
+(`AppAudio::program_audio`, waiting up to five seconds for the engine):
+the streamed mix alone, as long as Record has a pipeline of its own
+(section 5). The recorded tracks would cost an engine tap and an AAC
+encoder each for nothing, and the engine has room for 16 taps in all,
+which a recording's tracks and the program's would exceed past eight
+tracks. It
 and stamps the pipeline on the engine's clock instead of a clock of its
 own, so the stream's sound and picture share one timeline. When the
 engine is not running or the pipeline refuses the tracks, it starts
@@ -96,8 +101,8 @@ encoder to its bitrate.
   recorded track, cut to its video.
 - Recording and streaming at the same time still cost two captures and
   two encoders in the app (section 5).
-- One more AAC encoder runs while the program pipeline runs when the
-  streamed mix is not a recorded track.
+- In the app, Go Live runs one engine tap and one AAC encoder for its
+  sound, beside the recording's own when Record runs too.
 
 ## Verification
 
@@ -111,6 +116,14 @@ encoder to its bitrate.
   pipeline tests at once passed.
 - `crates/application/src/services/recording_audio.rs`:
   `the_streamed_mix_is_a_recorded_track_or_one_of_its_own`.
+- `apps/desktop/src/recording/sound_tests.rs`
+  (`go_live_encodes_the_master_mix_alone_beside_a_recording_with_its_tracks`):
+  the app's audio engine on simulated devices, the routing read from a
+  saved `audio-routing.json`, Media Foundation AAC: the program opens
+  the Master bus alone and, while a recording runs with its six tracks
+  on the same engine, encodes 132 AAC packets of it, 134,400 samples
+  from media time 24,000 (the engine's clock, not zero) to the
+  picture's last frame; the recording keeps every track to its end.
 - Not verified: a stream with sound from the app's window to a real
   platform or a local server (it needs the engine's devices, so the
   owner runs it), and the sound's sync heard on a platform.

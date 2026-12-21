@@ -327,14 +327,25 @@ impl AppAudio {
     }
 
     /// The audio of the program pipeline starting now (ADR-0075): the
-    /// recorded tracks of [`Self::recording_audio`], then the streamed
-    /// mix when it is not one of them.
+    /// streamed mix alone. Record still runs a pipeline of its own
+    /// (ADR-0075, section 5), so the program encodes no recorded track:
+    /// they would cost an engine tap and an encoder each for nothing,
+    /// and the engine has room for 16 taps in all.
     ///
     /// # Errors
     ///
     /// Why the program has no sound.
     pub fn program_audio(&self, wait: Duration) -> Result<ProgramAudio, NoSound> {
-        self.audio(wait, true)
+        let mut program = self.audio(wait, true)?;
+        let index = program.streamed.ok_or(NoSound::Routing)?;
+        let plan = &mut program.audio.plan;
+        let mut streamed = plan.tracks.swap_remove(index);
+        streamed.default = true;
+        plan.tracks = vec![streamed];
+        plan.validate().map_err(|_| NoSound::Routing)?;
+        program.recorded = 0;
+        program.streamed = Some(0);
+        Ok(program)
     }
 
     fn audio(&self, wait: Duration, stream: bool) -> Result<ProgramAudio, NoSound> {

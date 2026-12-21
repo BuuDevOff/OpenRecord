@@ -887,3 +887,118 @@ fn an_engine_still_starting_delays_a_free_name_only_and_is_named() {
     assert!(!audio.stop(), "no engine ever ran");
     println!("waited {waited:?} for the engine");
 }
+
+#[test]
+fn go_live_encodes_the_master_mix_alone_beside_a_recording_with_its_tracks() {
+    use futures::executor::block_on;
+    use openrecord_application::ports::audio_engine::TapId;
+    use openrecord_application::ports::streaming::NalFraming;
+    use openrecord_application::services::program_output::{ProgramPipeline, ProgramPlan};
+
+    if !mf_available() {
+        return;
+    }
+    let scratch = Scratch::new("program");
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = devices();
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let routing = saved_routing(&scratch.0);
+    let master = routing.document().master().unwrap().id;
+    let audio = Arc::new(
+        AppAudio::start(
+            engine_parts(&backend, &clock),
+            Some(routing),
+            AudioEncoders::platform(),
+        )
+        .with_hold_blocks(30_000),
+    );
+    let (reports_tx, reports) = mpsc::channel::<AudioRecordingReport>();
+    let recorder = recorder(
+        AvLauncher::new(PatternVideo, Some(Arc::clone(&audio)), Arc::clone(&clock))
+            .with_audio_reports(reports_tx),
+        &scratch.0,
+    );
+    wait_for_streams(&backend, 2);
+    std::thread::sleep(Duration::from_millis(200));
+
+    // What Go Live opens: the routing's streaming mix, the Master bus,
+    // and no recorded track.
+    let program_audio = audio
+        .program_audio(AUDIO_WAIT)
+        .expect("the program's sound");
+    assert_eq!(program_audio.recorded, 0);
+    assert_eq!(program_audio.streamed, Some(0));
+    assert_eq!(program_audio.audio.plan.tracks.len(), 1);
+    assert_eq!(program_audio.audio.plan.tracks[0].tap, TapId::Bus(master));
+
+    // Record and Go Live at once, on the same engine: six taps for the
+    // recording, one for the program.
+    recorder.start().expect("the recording starts");
+    let parts = PatternVideo.open(&clock, 99).unwrap();
+    let plan = ProgramPlan {
+        source: parts.plan.source.clone(),
+        capture: parts.plan.capture.clone(),
+        encoder_backend: parts.plan.encoder_backend.clone(),
+        encoder: parts.plan.encoder.clone(),
+        repeat_after: None,
+        nal_framing: NalFraming::AnnexB,
+        packet_queue_capacity: 64,
+        drain_timeout: Duration::from_secs(300),
+    };
+    let pipeline = block_on(ProgramPipeline::start_with_audio(
+        plan,
+        Some(program_audio),
+        Arc::clone(&clock),
+        parts.capture.as_ref(),
+        parts.encoding.as_ref(),
+        parts.converter,
+    ))
+    .expect("the program starts with its sound");
+    std::thread::sleep(RECORD_FOR);
+    let report = pipeline.stop();
+    let file = recorder.stop().expect("the recording stops");
+    assert_eq!(
+        crate::stop_media_on_exit(&recorder, &audio, Duration::from_secs(10)),
+        (false, true)
+    );
+    drop(feeder);
+
+    // The program's track: the Master mix, from the picture's first
+    // frame (a media time on the engine's clock, not zero) to its last.
+    assert!(report.healthy(), "{report:?}");
+    let sound = report.audio.expect("the program's audio report");
+    assert_eq!(sound.gate.exit, AudioGateExit::Ended);
+    let (origin, end) = (sound.gate.origin.unwrap(), sound.gate.end.unwrap());
+    assert!(
+        origin > 0,
+        "the picture and the sound share the engine's clock"
+    );
+    assert_eq!(sound.tracks.len(), 1);
+    let track = &sound.tracks[0];
+    assert!(track.gate.reached_end);
+    assert_eq!(
+        i64::try_from(track.gate.samples_forwarded).unwrap(),
+        end - origin
+    );
+    assert!(
+        end - origin > i64::from(RATE) * 2,
+        "{} samples",
+        end - origin
+    );
+    assert!(track.packets > 0);
+    assert_eq!(report.fanout.audio_packets, track.packets);
+    println!(
+        "program: {} AAC packets of the Master mix, {} samples from media time {origin}",
+        track.packets,
+        end - origin
+    );
+
+    // The recording kept its six tracks beside it.
+    assert!(file.complete, "{file:?}");
+    let file_sound = reports.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(file_sound.tracks.len(), 6);
+    for track in &file_sound.tracks {
+        assert!(track.gate.reached_end, "{}", track.name);
+        assert!(track.packets > 0, "{}", track.name);
+    }
+}
