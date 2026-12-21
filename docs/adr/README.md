@@ -75,6 +75,7 @@ supersede an earlier one; we never edit history.
 | [0086](0086-plugin-manifest-file-and-capability-gate.md) | Reading the plugin manifest file and the capability gate | proposed |
 | [0087](0087-chat-global-core-model.md) | Chat Global core model | proposed |
 | [0088](0088-media-pipeline-metrics.md) | Media pipeline metrics in the telemetry adapter | proposed |
+| [0089](0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md) | Dynamic stream delay and shared encoded packet storage | proposed |
 
 ## Writing a new ADR
 
