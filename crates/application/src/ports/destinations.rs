@@ -34,6 +34,18 @@ pub enum CredentialKind {
     StreamKey,
     /// An OAuth refresh token.
     OAuthRefreshToken,
+    /// The passphrase an SRT ingest encrypts the stream with (Restream,
+    /// Amazon IVS). Only an SRT destination has one.
+    SrtPassphrase,
+}
+
+impl CredentialKind {
+    /// Every kind, in a fixed order.
+    pub const ALL: [Self; 3] = [
+        Self::StreamKey,
+        Self::OAuthRefreshToken,
+        Self::SrtPassphrase,
+    ];
 }
 
 /// Address of one secret: a destination and what the secret is for.
@@ -111,5 +123,19 @@ mod tests {
         let secret = Secret::new("live_123456_abcdef");
         assert_eq!(format!("{secret:?}"), "Secret(<redacted>)");
         assert_eq!(secret.expose(), "live_123456_abcdef");
+    }
+
+    #[test]
+    fn every_kind_is_listed_once() {
+        for kind in CredentialKind::ALL {
+            let count = CredentialKind::ALL.iter().filter(|k| **k == kind).count();
+            assert_eq!(count, 1);
+            // Adding a kind breaks this match, a reminder to list it.
+            match kind {
+                CredentialKind::StreamKey
+                | CredentialKind::OAuthRefreshToken
+                | CredentialKind::SrtPassphrase => {}
+            }
+        }
     }
 }

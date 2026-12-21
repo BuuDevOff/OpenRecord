@@ -18,7 +18,7 @@
 //! `<profile>/destination-<id>/<kind>`, where `<profile>` is the profile
 //! identifier of the destination list
 //! ([`crate::JsonDestinationRepository::profile_id`]) and `<kind>` is
-//! `stream-key` or `oauth-refresh-token`. On Windows the credential's
+//! `stream-key`, `oauth-refresh-token` or `srt-passphrase`. On Windows the credential's
 //! target name is `OpenRecord/<user>` and its persistence is
 //! `CRED_PERSIST_LOCAL_MACHINE`, so it does not roam to other computers.
 //! On Linux the item is labelled `Open Record stream key for destination
@@ -85,6 +85,7 @@ fn kind_slug(kind: CredentialKind) -> &'static str {
     match kind {
         CredentialKind::StreamKey => "stream-key",
         CredentialKind::OAuthRefreshToken => "oauth-refresh-token",
+        CredentialKind::SrtPassphrase => "srt-passphrase",
     }
 }
 
@@ -92,6 +93,7 @@ fn kind_label(kind: CredentialKind) -> &'static str {
     match kind {
         CredentialKind::StreamKey => "stream key",
         CredentialKind::OAuthRefreshToken => "OAuth refresh token",
+        CredentialKind::SrtPassphrase => "SRT passphrase",
     }
 }
 
@@ -339,6 +341,11 @@ mod tests {
             &Secret::new("a-token-1"),
         )
         .unwrap();
+        a.store(
+            key(1, CredentialKind::SrtPassphrase),
+            &Secret::new("a-passphrase-1"),
+        )
+        .unwrap();
         a.store(stream_key(2), &Secret::new("a-key-2")).unwrap();
         b.store(stream_key(1), &Secret::new("b-key-1")).unwrap();
 
@@ -349,6 +356,13 @@ mod tests {
                 .unwrap()
                 .expose(),
             "a-token-1"
+        );
+        assert_eq!(
+            a.load(key(1, CredentialKind::SrtPassphrase))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            "a-passphrase-1"
         );
         assert_eq!(a.load(stream_key(2)).unwrap().unwrap().expose(), "a-key-2");
         assert_eq!(b.load(stream_key(1)).unwrap().unwrap().expose(), "b-key-1");
@@ -489,6 +503,16 @@ mod tests {
             [(
                 "label",
                 "Open Record stream key for destination 7".to_owned()
+            )]
+        );
+        let passphrase = key(7, CredentialKind::SrtPassphrase);
+        let linux = entry_name(Naming::SecretService, profile, passphrase);
+        assert_eq!(linux.user, "0123456789abcdef/destination-7/srt-passphrase");
+        assert_eq!(
+            linux.modifiers,
+            [(
+                "label",
+                "Open Record SRT passphrase for destination 7".to_owned()
             )]
         );
 
