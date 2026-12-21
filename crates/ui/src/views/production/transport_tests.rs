@@ -387,6 +387,15 @@ fn the_timer_pauses_then_resumes_the_recording() {
         RecorderStatus::Recording { paused: false, .. }
     ));
     assert_eq!(toggle(&mut cx), Some("Pause"));
+    // From the keyboard: a key, then the focus on the timer, then Enter.
+    press(&mut cx, "tab");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| view.transport.pause.focus(window, cx));
+    });
+    frames(&mut cx, 2);
+    press(&mut cx, "enter");
+    frames(&mut cx, 2);
+    assert_eq!(toggle(&mut cx), Some("Resume"));
     // Neither press started or stopped anything.
     assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
