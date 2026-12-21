@@ -43,7 +43,8 @@ against that:
    taken off a path, a bus changed from stereo to mono, which is a new
    node to the compiler) therefore steps from full level to silence in
    one sample: a step of 0.497 on a −6 dBFS tone, measured by
-   `graph_crossfade.rs` before this change. The existing click test
+   `graph_crossfade.rs` before this change. A track changed from stereo
+   to mono steps the same way at its own output, which its tap reads. The existing click test
    moved a 1 kHz tone, whose period divides the 480-sample block, so
    every block boundary fell where the tone crossed zero and such a step
    could not show; the new tests use 925 Hz and switch at four phases.
@@ -85,12 +86,16 @@ nothing is sent. The check runs on the control thread only.
 
 ### A sounding node that goes away fades out first
 
-When a new graph drops a node, or replaces it by a node of another
-operation or channel count, and that node is an input or is fed by one
-and feeds a node the new graph keeps, the compiler builds two graphs:
+When a new graph drops a node that is an input or is fed by one and
+that feeds a node the new graph keeps, or replaces such a node by a
+node of another operation or channel count under the same key (a track
+changed from stereo to mono), the compiler builds two graphs:
 
-1. a *fade* graph: the running graph's structure again, with each such
-   connection marked as a ghost (target 0). It uses only the running
+1. a *fade* graph: the running graph's structure again, with each
+   connection out of the dropped node into a kept node, and each
+   connection into the replaced node, marked as a ghost (target 0). What
+   the dropped node fed and what reads the replaced node's key (taps,
+   meters, the encoders behind them) fade out. It uses only the running
    graph's slots, has no new slot, and renders one block, in which those
    connections ramp to silence and every gain the new plan changes on a
    kept node or connection already ramps to its new value;
@@ -150,11 +155,14 @@ outside the engine, and leaves the engine's own rule unsafe.
     cannot take), nothing sent to the mixer, and an engine sent every
     invalid graph between its blocks renders track 1 and the Master bus
     sample for sample like one sent nothing;
-  - `graph_crossfade` (4 tests): a sounding bus removed, a channel map
-    removed, a bus changed from stereo to mono and back, and a bus
-    added, each at four block phases of a 925 Hz −6 dBFS tone: largest
-    step 0.0606, the tone's own (0.497 before this change); full level
-    before the change and from two blocks after it;
+  - `graph_crossfade` (6 tests): a sounding bus removed, a channel map
+    removed, a bus changed from stereo to mono and back, a track changed
+    from stereo to mono and back (read at the track), and a bus added,
+    each at four block phases of a 925 Hz −6 dBFS tone: largest step
+    0.0606, the tone's own (0.497 before this change); full level before
+    the change and from two blocks after it. A bus with a delay chain
+    changed to mono runs its stereo chain in the fade block and the
+    chain rebuilt for mono from the new graph's block;
   - `graph_fade_no_alloc`: 500 changes, 400 of them fades, 900 swaps
     over 1,500 armed block renders: 0 allocations, 0 deallocations,
     nothing leaked or deferred on the garbage ring;
@@ -164,6 +172,11 @@ outside the engine, and leaves the engine's own rule unsafe.
     swaps twice;
   - `no_alloc`: unchanged, 10,000 armed blocks with 752 swaps and 0
     allocations (none of its changes needs a fade);
+  - `routing_scenarios`: a 5.1 track made mono now hears both sides at
+    half one block later than before, after its fade block;
+  - outside the crate, `openrecord-tests` `av_multitrack_pipeline` (4
+    passed, 1 ignored) and the desktop app's `sound` tests (13 passed)
+    still pass;
   - `check` unit tests: a connection reading its own node or past it,
     routes outside the signal, ranges and slots outside their tables,
     signals that overlap or overrun the arena, a map outside its
