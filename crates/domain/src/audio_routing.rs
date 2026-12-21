@@ -14,6 +14,8 @@
 //!   editor layout;
 //! - [`routes`]: recording, streaming, VOD, monitoring and destination
 //!   mixes;
+//! - [`outputs`]: what each of those outputs hears, and monitoring kept
+//!   apart from the others;
 //! - [`validate()`](validate::validate): the checks that make a document
 //!   safe to run (unique ids, existing references, an acyclic graph,
 //!   channel bounds, limits);
@@ -48,6 +50,7 @@ pub mod ids;
 pub mod limits;
 pub mod matrix;
 pub mod model;
+pub mod outputs;
 pub mod preset;
 pub mod routes;
 pub mod validate;
@@ -70,6 +73,7 @@ pub use model::{
     TapPoint, Track, Viewport,
 };
 pub use openrecord_media_core::ChannelLayout;
+pub use outputs::{Output, OutputMix};
 pub use preset::{AudioRoutingState, RoutingPreset};
 pub use routes::{
     AudioCodecChoice, CustomMixEntry, DestinationMix, MixRef, Monitoring, RecordingTrack, Routes,
