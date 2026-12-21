@@ -45,6 +45,26 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — Transitions on Direct3D 11
+
+- Task / milestone: 5.7b moved on and stays open (stinger, wiring).
+  ADR-0079 proposed, verification updated.
+- `mix.hlsl` and `ComposeEngine::compose_transition` in `crates/gpu`;
+  `D3d11Compositor::compose_transition` in `crates/compositor`, with the
+  CPU reference's signature.
+- Verification: `d3d11_transitions` (22 transitions on 64×36 and 36×64,
+  WARP and RTX 3090 Ti): bit-exact on WARP; max |Δ| 1, mean 0.0033 and
+  0.0006 on the RTX, within the tolerance stated before (max 1, mean
+  0.25); the ends equal to each scene alone byte for byte.
+  `d3d11_measure`: on WARP at 640×360 a fade took 12.8 ms against
+  6.4 ms per scene; on the RTX, with the GPU at 100 % use by another
+  program, a fade or soft wipe from a 4-layer scene took about 2.0 ms
+  (p50) at 1920×1080, a 4-layer scene alone 0.20 ms. Gate at
+  `9f1551a`: fmt, clippy `-D warnings`, architecture and cargo-deny
+  clean; 2639 tests passed, 0 failed, 42 ignored.
+- Not verified: the timing on an idle GPU, transitions in a recording
+  or a stream (the pipeline does not draw scenes yet), macOS and Linux.
+
 ### 2026-12-21 — Free space under the Record control
 
 - Task / milestone: 8.4b moved on and stays open (thresholds in the

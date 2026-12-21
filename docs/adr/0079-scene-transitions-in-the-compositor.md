@@ -89,11 +89,29 @@ frames whatever the machine's load.
   the four directions and a soft wipe; the ends of every kind equal to
   `compose` of each scene, byte for byte; a fade driven by 60 fps
   timestamps.
+- The Direct3D 11 pass (2026-12-21): `ComposeEngine::compose_transition`
+  in `crates/gpu` draws both scenes into float canvases and mixes them
+  with `mix.hlsl` into a third before the NV12 conversion, from the
+  numbers of `MixParams` passed as `TransitionMix`;
+  `D3d11Compositor::compose_transition` has the reference's signature
+  and draws one scene alone at a uniform weight of 0 or 1.
+  `tests/d3d11_transitions.rs` (tolerance stated before measuring: max
+  |Δ| ≤ 1, mean ≤ 0.25, the scene tolerance with no rotated layer): 22
+  transitions (cut, fades, wipes in the four directions, hard and soft)
+  on 64×36 and 36×64 canvases; bit-exact on WARP, max |Δ| 1 and mean
+  0.0033 and 0.0006 on an RTX 3090 Ti; the ends of a fade and a wipe
+  equal to `compose` of each scene byte for byte on both devices.
+- Frame time (`tests/d3d11_measure.rs`, release): on WARP at 640×360 a
+  fade between two scenes took 12.8 ms of GPU time against 6.4 ms for
+  each scene alone, so the mix itself costs little. On the RTX 3090 Ti
+  the GPU was at 100 % use by another program during the run: a single
+  4-layer scene took 0.20 ms at 1920×1080 and a fade or soft wipe from it
+  to a 2-layer scene about 2.0 ms (p50), and between two 2-layer scenes
+  0.46 ms (p50); the gap from WARP's ratio is not explained and should
+  be measured again on an idle GPU.
 
 ## Remaining
 
-- The Direct3D 11 pass (`crates/gpu`: a second scene canvas and a mix
-  shader before the NV12 conversion), its parity test against this
-  reference and its measured frame time.
+- The transition's frame time on an idle GPU.
 - Wiring into studio mode and scene switches (application layer), and
   the stinger.
