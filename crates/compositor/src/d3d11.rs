@@ -9,7 +9,9 @@
 
 use std::sync::Arc;
 
-use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
+use openrecord_application::ports::compositor::{
+    CanvasFormat, CompositorError, FrameConverter, SceneComposer,
+};
 use openrecord_application::services::recording::CANVAS_QUEUE_CAPACITY;
 use openrecord_gpu::d3d11::LayerBlend as GpuBlend;
 use openrecord_gpu::d3d11::{
@@ -342,6 +344,25 @@ impl D3d11Compositor {
             color_space: self.canvas.color_space,
             pts,
         }
+    }
+}
+
+impl SceneComposer for D3d11Compositor {
+    fn canvas(&self) -> CanvasFormat {
+        self.canvas
+    }
+
+    fn compose(
+        &mut self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        Self::compose(self, scene, sources, pts)
+    }
+
+    fn output_storage(&self) -> FrameStorage {
+        FrameStorage::Gpu { backend: BACKEND }
     }
 }
 

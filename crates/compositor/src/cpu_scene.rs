@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use openrecord_application::ports::compositor::{CanvasFormat, CompositorError};
+use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, SceneComposer};
 use openrecord_media_core::{PixelFormat, Timestamp, VideoFrame};
 
 use crate::blend::{blend, check_blends, LayerBlend};
@@ -97,6 +97,21 @@ impl<'a> RgbaImage<'a> {
 pub struct CpuSceneCompositor {
     canvas: CanvasFormat,
     coefficients: Coefficients,
+}
+
+impl SceneComposer for CpuSceneCompositor {
+    fn canvas(&self) -> CanvasFormat {
+        self.canvas
+    }
+
+    fn compose(
+        &mut self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        Self::compose(self, scene, sources, pts)
+    }
 }
 
 impl CpuSceneCompositor {

@@ -389,6 +389,64 @@ and canvas → preview, the sentence of the Time section about NV12
 textures reaching the encoder, and the Shutdown order above. The
 integrator updates `threading.md` when this ADR is accepted.
 
+### 14. Implementation steps: the scene in Record and Go Live
+
+Today Record and Go Live share one program pipeline on NVENC (ADR-0090)
+whose source is the primary display; the scene is only previewed. The
+first slices put the active scene there without changing a frozen port
+or the program pipeline. Each lands on its own with the full gate and
+CI.
+
+1. **A compose port.** `SceneComposer` in `ports/compositor.rs`, beside
+   `FrameConverter`: the canvas it renders, `compose(scene, sources,
+   pts)` returning one frame, and the storage of that frame (the
+   `output_storage` of ADR-0017). Adapters: `CpuSceneCompositor` and
+   `D3d11Compositor`, which already have the method. One output per
+   compose; the several-outputs method of section 3 comes with a second
+   canvas. Test: the same scene through both adapters (WARP in CI)
+   within the tolerance of ADR-0017.
+2. **A program canvas.** A service with one thread at the canvas rate
+   (the pacer of ADR-0012) that follows the active scene as the preview
+   does (ADR-0028: the same render list, the same layer mapping, the
+   same input handling, shared rather than copied) and composes on
+   every slot, so a still scene gives a frame per slot, stamped with the
+   media clock when it is composed, and the program needs no
+   `repeat_after`. The first frame waits, two seconds at most, until
+   every source of the scene has a frame or is known not to be drawn, so
+   a recording or a stream never opens on a picture still missing its
+   sources (the pipeline has no first-frame timeout to race). It is offered to the
+   program pipeline as a `VideoCapturePort` whose one session yields the
+   composed frames, so pause, the audio gate's origin, a stream's
+   keyframe on join and every other rule keyed on capture timestamps
+   apply unchanged. The frames are already in the encoder's format, so
+   the pipeline's converter hands them on (`CanvasFrames`). Acceptance:
+   a recording on the program pipeline with the canvas as its source
+   gets the canvas's frames, starts on a keyframe and leaves its pause
+   out (the `program_output` tests feed frames by hand and stay as they
+   are); the `program_live` hardware test of step 3 runs over the
+   canvas.
+3. **Wiring on NVENC.** The canvas composes with `D3d11Compositor` on
+   the NVENC device and the program's converter passes its NV12 frames
+   through, with no readback. rav1e keeps display capture until a CPU
+   compose at canvas size is measured. Record's setup line names the
+   scene it records.
+4. **What these slices leave.** The capture hub of section 2 is not
+   built yet: the canvas opens its own capture of a source the preview
+   also shows, as Record's display capture does today beside the
+   preview. Its cost is measured in the hardware run of step 3, on an
+   idle GPU. The preview derived from the program (section 4) comes
+   after the hub.
+
+While there is no active scene, or the active scene holds no item (a
+new installation has no scene at all), the program keeps capturing the
+primary display, as before this ADR; the choice is made each time the
+pipeline starts. An active scene with items is composed even when none
+of them can be drawn (a window that is not open, a video device or a
+text, `TASK.md` 5.2a): it records and streams the background, since
+the scene may be fixed while it runs, and the note under Record says
+so. This changes what Record captures and goes in the changelog and
+the owner's manual test list.
+
 ## Options considered
 
 ### Option A: one session per distinct profile, inline non-blocking fan-out (chosen)

@@ -64,6 +64,28 @@ original only after a confirmation that says when the copy is partial.
   passphrase, press Remove passphrase, save, reopen.
 - Gate at `a8ed5f6`: fmt, clippy, architecture and cargo-deny clean;
   2661 tests passed, 0 failed, 42 ignored.
+### 2026-12-21 — A scene source that never sends a picture is said, and when the scene tests may run
+
+- Review finding on step 3, fixed before any push: after the first
+  frame's two-second wait, a source that still sent nothing was counted
+  as waiting forever, so a scene whose only source never delivered
+  recorded black with no note under Record. Once the first frame is
+  sent, such a source is now among the sources not drawn ("This source
+  has not sent a picture yet."), laid out again at that moment so the
+  very first frame says it; the note then reads "No source of the scene
+  is drawn yet: the recording is black." Test
+  `a_source_that_never_delivers_holds_the_first_frame_no_longer_than_the_bound`
+  now asserts it. Canvas tests: 10 passed, three runs.
+- Audio during the wait: checked in `program_output.rs`, not changed.
+  A recording's branch drops audio presented before its first video
+  keyframe (`take_audio`, counted in `audio_before_start`), so a file
+  never opens on sound without a picture.
+- When the NVENC scene tests count as evidence: this desktop never reads
+  0 % GPU (Parsec, Spotify, WebView). A run counts when the NVENC
+  encoder reads 0 % and no game is in `nvidia-smi`'s compute list; a
+  pass there is evidence, a failure there is inconclusive and is run
+  again before any fix. Not run tonight: the encoder read 64 % (owner
+  recording or streaming).
 
 ### 2026-12-21 — The disk space levels of Record are settings
 
@@ -100,6 +122,113 @@ original only after a confirmation that says when the copy is partial.
   stop level and read the refusal.
 - Gate at `9124777`: fmt, clippy, architecture and cargo-deny clean;
   2659 tests passed, 0 failed, 42 ignored.
+### 2026-12-21 — The scene program waits for its sources and keeps the display without a scene
+
+- Review findings on step 3, fixed before any push:
+  - Every recording would have opened black: the canvas delivered from
+    its first slot while display captures and images were still
+    opening on their helper threads. The first frame now waits, two
+    seconds at most (`FIRST_FRAME_WAIT`), until every source of the
+    scene has a frame or is known not to be drawn. Tests
+    `the_first_frame_waits_for_a_source_still_opening` (a display whose
+    first frame comes 300 ms late is in the very first frame composed)
+    and `a_source_that_never_delivers_holds_the_first_frame_no_longer_than_the_bound`
+    (2.0 to 2.5 s, then the canvas goes on and says one source waits).
+  - The note said "The scene shows nothing" while sources were still
+    opening; sources waiting are now told apart (`CanvasShown::waiting`)
+    and give no note.
+  - A new installation has no scene, so Record on NVENC would have gone
+    from the display to a black file. The program now composes the
+    scene only when the active scene holds an item, decided at each
+    start; otherwise it captures the display as before. ADR-0061
+    section 14 says so.
+- The hardware tests now assert no frame lost and the exact frame count
+  the file's length implies, and cover an empty scene (the display, no
+  note) and a scene of a window that is not open (black, with the
+  note). Still not run: the GPU was busy.
+- Canvas tests: 10 passed, three runs; clippy `-D warnings` clean on the
+  application and desktop crates.
+- Gate at `7c61f80` (steps 1 to 3 with these fixes): fmt, clippy,
+  architecture and cargo-deny clean; 2661 tests passed, 0 failed,
+  44 ignored (the hardware tests among them). The branch is not merged
+  until the hardware tests run on an idle GPU.
+
+### 2026-12-21 — The scene in Record and Go Live on NVENC (ADR-0061 section 14, step 3, not yet run on hardware)
+
+- `WindowsProgram::with_scene` (the app passes its scene service and
+  image loader): with NVENC, the program's capture source is a
+  `ProgramCanvas` whose composer is a `D3d11Compositor` on the NVENC
+  device and whose display and window sources are captured on that same
+  device; `CanvasFrames` hands its NV12 textures to NVENC, with no
+  readback. Without NVENC, Record and Go Live keep the primary display.
+- Record's setup line reads "The active scene, 1920×1080 at 30 fps,
+  H.264 (NVENC)."; the note under Record says "The scene shows nothing:
+  the recording is black." or that its sources are not drawn, ahead of
+  the sound note.
+- Two hardware tests are written and ignored by default
+  (`records_the_active_scene_on_the_program`: the primary display with
+  a colour over a corner for 5 s, about 30 frames a second, no note;
+  `an_empty_scene_records_black_and_says_so`). Not run: `nvidia-smi`
+  read 100 % GPU use and the encoder in use (6 to 7 %) by another
+  program, twice five seconds apart, so the machine was busy. They run
+  on an idle GPU before this box is ticked.
+- Checked: desktop tests 39 passed (5 ignored), clippy `-D warnings`
+  clean on the desktop and application crates. The non-Windows test
+  that builds the program was updated by hand (that target is not
+  compiled here).
+- Owner's manual test in the app, once merged: Record with a scene
+  (display, image, colour) and check the file shows the scene; Record an
+  empty scene (black, with the note); Go Live while recording; the
+  preview and the recording side by side (each opens its own capture of
+  a display for now).
+- Gate at `cc3b306` failed on `fmt` only: a module line added after the
+  last `cargo fmt`; fixed in `35c9538`.
+
+### 2026-12-21 — The program canvas (ADR-0061 section 14, step 2)
+
+- `ProgramCanvas` (`crates/application/src/services/program_canvas.rs`)
+  is a capture port with one source, the canvas (a new
+  `VideoSourceKind::Canvas`; `ports/capture.rs` is not frozen and the UI
+  does not use it). Its session runs a thread at the frame rate that
+  lays the active scene out as the preview does, composes it with a
+  `SceneComposer` (made when the canvas opens) and delivers the frame
+  stamped with the media clock; a full queue drops and counts, as a
+  capture does. `shown()` says how many layers the last frame drew and
+  which sources were not drawn, for the note under Record.
+  `CanvasFrames` is the converter the program pipeline uses over it.
+- The preview's inputs, layers, not-drawn reasons and frame interval
+  moved to `services/scene_sources`, shared by both; the 536
+  application tests passed after the move.
+- Tests: 8 in `services/program_canvas`, five runs, all passing. The
+  recording test runs the real `ProgramOutputs` and `ProgramPipeline`
+  over the canvas with the fake encoder and muxer: 20 packets from a
+  keyframe, rising timestamps, one pause of 12 frames (10 to 22 at
+  30 fps) left out of the 0.64 s recorded. A first version read the
+  recorded time right after the pause request and failed by one frame:
+  the pause starts on the next frame of the grid, as the program tests
+  had shown. Clippy `-D warnings` clean on the workspace.
+- Gate at `2ef6b6f` (the busy stop, before this work): fmt, clippy,
+  architecture and cargo-deny clean; 2649 tests passed, 0 failed,
+  42 ignored. The first run of that gate was void: the worktree changed
+  while it compiled. Gates now run in a separate checkout of the exact
+  commit.
+
+### 2026-12-21 — A compose port for the scene in Record and Go Live (ADR-0061 section 14, step 1)
+
+- ADR-0061 gains its implementation steps (section 14, still proposed):
+  the active scene reaches Record and Go Live through a program canvas
+  offered to the program pipeline as a capture source, with no frozen
+  port or pipeline change; a scene that shows nothing records the
+  background with a note.
+- Step 1: `SceneComposer` in `ports/compositor.rs`, beside
+  `FrameConverter` (canvas, `compose(scene, sources, pts)`, output
+  storage), implemented by `CpuSceneCompositor` and `D3d11Compositor`.
+- Test `crates/compositor/tests/scene_composer.rs`: through `dyn
+  SceneComposer`, the CPU adapter gives its own method's frame byte for
+  byte; the Direct3D 11 adapter, read back, matches the CPU with max
+  |Δ| 0 and sum 0 over 3456 samples on WARP and on the RTX 3090 Ti, at
+  64×36 and 36×64 (a hash pattern, a gradient, a ramp at half opacity).
+  The stated tolerance was max ≤ 1, mean ≤ 0.25. Clippy clean.
 
 ### 2026-12-21 — A Stop during a Record start answers busy at once
 
