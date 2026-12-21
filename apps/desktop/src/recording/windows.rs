@@ -19,22 +19,23 @@ use openrecord_application::ports::compositor::FrameConverter;
 use openrecord_application::ports::encoding::{EncodingPort, VideoCodec};
 use openrecord_application::ports::recorder::LaunchError;
 use openrecord_application::services::program_output::{
-    ProgramLauncher, ProgramPipeline, ProgramRate,
+    ProgramAudio, ProgramLauncher, ProgramPipeline, ProgramRate,
 };
 use openrecord_application::services::recording::RecordingError;
 use openrecord_capture::windows::WindowsCapturePort;
 use openrecord_compositor::{CpuConverter, D3d11Compositor};
 use openrecord_encoding::Rav1eBackend;
 use openrecord_gpu::d3d11::{AdapterPreference, D3d11Device, NVIDIA_VENDOR_ID};
-use openrecord_media_core::{MediaClock, SystemMediaClock};
+use openrecord_media_core::MediaClock;
 use openrecord_nvenc::NvencBackend;
 use tracing::{info, warn};
 
-use super::launch::{VideoParts, VideoSide};
+use super::launch::{VideoParts, VideoSide, AUDIO_WAIT};
 use super::plan::{
     failed_stage, plan, program_plan, start_failure, VideoPath, CAPTURE_UNSUPPORTED, NO_CANVAS,
     NO_DISPLAY,
 };
+use crate::sound::AppAudio;
 
 /// Which encoders the launcher may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,22 +198,63 @@ fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly
 }
 
 /// The Windows [`ProgramLauncher`] Go Live streams from: the primary
-/// display, its canvas and its encoder, with a clock of its own.
-#[derive(Debug)]
+/// display, its canvas and its encoder, with the routed audio of the
+/// application's engine (ADR-0075), all stamped on one clock.
 pub struct WindowsProgram {
     choice: EncoderChoice,
+    sound: Option<Arc<AppAudio>>,
+    clock: Arc<dyn MediaClock>,
     prepared: OnceLock<Result<Prepared, String>>,
 }
 
+impl std::fmt::Debug for WindowsProgram {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WindowsProgram")
+            .field("choice", &self.choice)
+            .field("sound", &self.sound.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
 impl WindowsProgram {
-    /// A program that may use the encoders of `choice`. Nothing is probed
-    /// until the first setup or launch.
+    /// A program that may use the encoders of `choice`, with the audio
+    /// of `sound`, whose engine runs on `clock`. Nothing is probed until
+    /// the first setup or launch.
     #[must_use]
-    pub fn new(choice: EncoderChoice) -> Self {
+    pub fn new(
+        choice: EncoderChoice,
+        sound: Option<Arc<AppAudio>>,
+        clock: Arc<dyn MediaClock>,
+    ) -> Self {
         Self {
             choice,
+            sound,
+            clock,
             prepared: OnceLock::new(),
         }
+    }
+
+    /// Start the pipeline with `audio` on parts assembled for it.
+    fn start(
+        &self,
+        prepared: &Prepared,
+        rate: ProgramRate,
+        audio: Option<ProgramAudio>,
+    ) -> Result<ProgramPipeline, String> {
+        let parts = assemble(prepared, &self.clock).map_err(str::to_owned)?;
+        let sound = audio.is_some();
+        block_on(ProgramPipeline::start_with_audio(
+            program_plan(prepared.path, rate, parts.source),
+            audio,
+            Arc::clone(&self.clock),
+            &parts.capture,
+            parts.encoding.as_ref(),
+            parts.converter,
+        ))
+        .map_err(|error| {
+            log_start_failure(&error, sound);
+            start_failure(&error).to_owned()
+        })
     }
 
     fn prepared(&self) -> &Result<Prepared, String> {
@@ -230,18 +272,26 @@ impl ProgramLauncher for WindowsProgram {
 
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
         let prepared = self.prepared().as_ref().map_err(Clone::clone)?;
-        let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
-        let parts = assemble(prepared, &clock).map_err(str::to_owned)?;
-        block_on(ProgramPipeline::start(
-            program_plan(prepared.path, rate, parts.source),
-            clock,
-            &parts.capture,
-            parts.encoding.as_ref(),
-            parts.converter,
-        ))
-        .map_err(|error| {
-            log_start_failure(&error);
-            start_failure(&error).to_owned()
+        let audio = match self
+            .sound
+            .as_ref()
+            .map(|sound| sound.program_audio(AUDIO_WAIT))
+        {
+            None => None,
+            Some(Ok(audio)) => Some(audio),
+            Some(Err(reason)) => {
+                warn!(reason = reason.name(), "the program runs without sound");
+                None
+            }
+        };
+        if audio.is_none() {
+            return self.start(prepared, rate, None);
+        }
+        // The picture matters more than the sound: once more without
+        // the tracks when the pipeline refused them.
+        self.start(prepared, rate, audio).or_else(|_| {
+            warn!("the program starts again without sound");
+            self.start(prepared, rate, None)
         })
     }
 }
@@ -249,11 +299,11 @@ impl ProgramLauncher for WindowsProgram {
 /// Log why the program pipeline did not start. Encoder errors name the
 /// driver's status, which helps; the others may name a display, so only
 /// the stage is logged.
-fn log_start_failure(error: &RecordingError) {
+fn log_start_failure(error: &RecordingError, sound: bool) {
     let stage = failed_stage(error);
     if let RecordingError::Encoder(encoder) = error {
-        warn!(stage, error = %encoder, "the program could not start");
+        warn!(stage, sound, error = %encoder, "the program could not start");
     } else {
-        warn!(stage, "the program could not start");
+        warn!(stage, sound, "the program could not start");
     }
 }

@@ -139,9 +139,9 @@ fn main() {
     // Nothing is probed until the Production tab first asks for the
     // status, on a background thread.
     let outputs = Arc::new(recovery::OutputsInUse::default());
-    // The capture and encoder Go Live streams from. Record opens its own,
-    // with the routed audio tracks, until those can ride this pipeline.
-    let program = recording::program();
+    // The capture, encoder and audio tracks Go Live streams from, on the
+    // engine's clock (ADR-0075). Record still opens its own.
+    let program = recording::program(Arc::clone(&media_clock), Arc::clone(&audio));
     let recorder = Arc::new(RecorderService::new(
         recovery::track(
             recording::launcher(Arc::clone(&media_clock), Arc::clone(&audio)),

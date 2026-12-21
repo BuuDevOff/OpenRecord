@@ -136,8 +136,12 @@ pub struct Program {
 /// start or stop.
 #[cfg(windows)]
 #[must_use]
-pub fn program() -> Program {
-    let windows = Arc::new(windows::WindowsProgram::new(windows::EncoderChoice::Auto));
+pub fn program(clock: Arc<dyn MediaClock>, sound: Arc<crate::sound::AppAudio>) -> Program {
+    let windows = Arc::new(windows::WindowsProgram::new(
+        windows::EncoderChoice::Auto,
+        Some(sound),
+        clock,
+    ));
     Program {
         outputs: Arc::new(ProgramOutputs::new(windows, Arc::new(Muxer::default()))),
     }
@@ -156,7 +160,7 @@ pub fn launcher(
 /// The program of this system.
 #[cfg(not(windows))]
 #[must_use]
-pub fn program() -> Program {
+pub fn program(_clock: Arc<dyn MediaClock>, _sound: Arc<crate::sound::AppAudio>) -> Program {
     Program {
         outputs: Arc::new(ProgramOutputs::new(
             Arc::new(Unavailable),

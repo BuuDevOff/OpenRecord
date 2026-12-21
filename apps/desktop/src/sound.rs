@@ -33,6 +33,7 @@ use openrecord_application::ports::encoding::{BackendId, EncodingPort};
 use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_plan::build_plan;
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
 use openrecord_domain::audio_routing::{default_document, validate, ValidatedRouting};
@@ -322,6 +323,21 @@ impl AppAudio {
     ///
     /// Why the recording has no sound.
     pub fn recording_audio(&self, wait: Duration) -> Result<RecordingAudio, NoSound> {
+        self.audio(wait, false).map(|program| program.audio)
+    }
+
+    /// The audio of the program pipeline starting now (ADR-0075): the
+    /// recorded tracks of [`Self::recording_audio`], then the streamed
+    /// mix when it is not one of them.
+    ///
+    /// # Errors
+    ///
+    /// Why the program has no sound.
+    pub fn program_audio(&self, wait: Duration) -> Result<ProgramAudio, NoSound> {
+        self.audio(wait, true)
+    }
+
+    fn audio(&self, wait: Duration, stream: bool) -> Result<ProgramAudio, NoSound> {
         let engine = self.engine(wait)?;
         let backend = self.encoders.aac.clone().ok_or(NoSound::NoEncoder)?;
         let routing = match &self.routing {
@@ -334,11 +350,21 @@ impl AppAudio {
         if let Some(blocks) = self.hold_blocks {
             plan.hold_blocks = blocks;
         }
+        let recorded = plan.tracks.len();
+        let streamed = if stream {
+            plan.add_stream(&routing)
+        } else {
+            None
+        };
         plan.validate().map_err(|_| NoSound::Routing)?;
-        Ok(RecordingAudio {
-            plan,
-            engine: engine as Arc<dyn AudioEnginePort>,
-            hub: Arc::clone(&self.hub),
+        Ok(ProgramAudio {
+            audio: RecordingAudio {
+                plan,
+                engine: engine as Arc<dyn AudioEnginePort>,
+                hub: Arc::clone(&self.hub),
+            },
+            recorded,
+            streamed,
         })
     }
 
