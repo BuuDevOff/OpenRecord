@@ -40,6 +40,8 @@ mod d3d11;
 #[cfg(windows)]
 mod d3d11_filters;
 #[cfg(windows)]
+mod d3d11_hdr;
+#[cfg(windows)]
 mod d3d11_preview;
 pub mod filters;
 pub mod hdr;
@@ -57,6 +59,8 @@ pub use cpu_scene::CpuSceneCompositor;
 pub use d3d11::{D3d11Compositor, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES};
 #[cfg(windows)]
 pub use d3d11_filters::D3d11SourceFilters;
+#[cfg(windows)]
+pub use d3d11_hdr::{p010_params, D3d11HdrConverter};
 #[cfg(windows)]
 pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
 #[cfg(windows)]
