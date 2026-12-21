@@ -20,6 +20,7 @@
 #![deny(missing_docs)]
 
 pub mod asc;
+pub mod lpcm;
 #[cfg(windows)]
 mod mf;
 pub mod pcm;
