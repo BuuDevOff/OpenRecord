@@ -63,8 +63,8 @@ pub struct SourcePlan {
     pub mode: StreamMode,
     /// Linear trim (1.0 = unity), ramped over one block. It is applied
     /// before the source's input node, so the node's pre-fader sends
-    /// include it. Plans built from a routing document leave it at unity
-    /// and use the input node's fader instead.
+    /// include it. Plans built from a routing document carry the input's
+    /// trim here (ADR-0110).
     pub gain: f32,
     /// Whether the trim silences the source (pre-fader sends included).
     pub muted: bool,

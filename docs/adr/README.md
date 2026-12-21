@@ -84,6 +84,7 @@ supersede an earlier one; we never edit history.
 | [0106](0106-preview-device-loss-recovery-and-throttling.md) | Preview device loss recovery and throttling under load | proposed |
 | [0107](0107-capture-regions-and-display-layout.md) | Capture regions and display layout | proposed |
 | [0108](0108-video-device-enumeration-negotiation-and-reconnect.md) | Video device enumeration, mode negotiation and reconnect | proposed |
+| [0110](0110-input-gain-trim.md) | Input gain trim | proposed |
 | [0111](0111-limiter-entry-ceiling-and-first-noise-floor.md) | Limiter entry ceiling and the suppressor's first noise floor | proposed |
 
 ## Writing a new ADR
