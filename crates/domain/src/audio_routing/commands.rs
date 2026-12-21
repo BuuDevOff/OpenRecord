@@ -542,6 +542,73 @@ impl RoutingDocument {
             index: None,
         }
     }
+
+    /// A command giving `track` the channel layout `layout` (TASK.md
+    /// 6.1f), as one undoable step:
+    ///
+    /// - the track takes the layout; what reaches it is then converted
+    ///   with the default matrices of ADR-0021 (up- or down-mixed);
+    /// - a connection into or out of the track whose explicit channel map
+    ///   names a channel the new layout does not have loses its map, so
+    ///   it falls back to the default conversion instead of leaving the
+    ///   document invalid;
+    /// - when the track is recorded and its bitrate does not suit the new
+    ///   layout, the codec's default bitrate for that layout replaces it
+    ///   ([`TrackEncoding::for_layout`](super::routes::TrackEncoding::for_layout)).
+    ///
+    /// A layout the codec cannot encode at all (7.1 in AAC-LC) is still
+    /// set: the track mixes and monitors, and
+    /// [`encoding_issues`](super::encoding::encoding_issues) reports it.
+    ///
+    /// # Errors
+    ///
+    /// [`CommandError::UnknownNode`] when the track does not exist.
+    pub fn set_track_layout_command(
+        &self,
+        track: AudioTrackId,
+        layout: ChannelLayout,
+    ) -> Result<RoutingCommand, CommandError> {
+        let node = NodeRef::Track(track);
+        let current = self.track(track).ok_or(CommandError::UnknownNode(node))?;
+        let mut commands = vec![RoutingCommand::UpdateTrack(Box::new(Track {
+            layout,
+            ..current.clone()
+        }))];
+        let channels = |other: NodeRef, layout_of: fn(&Self, NodeRef) -> Option<ChannelLayout>| {
+            if other == node {
+                layout.channel_count()
+            } else {
+                layout_of(self, other).map_or(0, ChannelLayout::channel_count)
+            }
+        };
+        for connection in &self.connections {
+            let Some(map) = &connection.map else {
+                continue;
+            };
+            if connection.from != node && connection.to != node {
+                continue;
+            }
+            let from = channels(connection.from, Self::output_layout);
+            let to = channels(connection.to, Self::input_layout);
+            if map.iter().any(|route| route.from >= from || route.to >= to) {
+                commands.push(RoutingCommand::UpdateConnection(Box::new(Connection {
+                    map: None,
+                    ..connection.clone()
+                })));
+            }
+        }
+        let mut routes = self.routes.clone();
+        let mut adapted = false;
+        for entry in routes.recording.iter_mut().filter(|e| e.track == track) {
+            let encoding = entry.encoding.for_layout(layout);
+            adapted |= encoding != entry.encoding;
+            entry.encoding = encoding;
+        }
+        if adapted {
+            commands.push(RoutingCommand::SetRoutes(Box::new(routes)));
+        }
+        Ok(RoutingCommand::Batch(commands))
+    }
 }
 
 #[cfg(test)]
@@ -873,6 +940,120 @@ mod tests {
             }
             .apply(&mut document),
             Err(CommandError::UnknownNode(NodeRef::Processor(id)))
+        );
+    }
+
+    #[test]
+    fn a_track_layout_change_adapts_maps_and_bitrate_in_one_step() {
+        use crate::audio_routing::encoding::encoding_issues;
+        use crate::audio_routing::validate::RoutingIssue;
+
+        let mut document = default_document();
+        let desktop = NodeRef::Input(document.inputs[0].id);
+        let track = document.tracks[1].id;
+        let connect = document.connect_command(desktop, NodeRef::Track(track), TapPoint::PostFader);
+        connect.apply(&mut document).unwrap();
+        // Left into the right channel only: fits stereo, not mono.
+        let crossed = document.connections.last().unwrap().id;
+        let mut connection = document.connection(crossed).unwrap().clone();
+        connection.map = Some(vec![ChannelRoute {
+            from: 0,
+            to: 1,
+            gain: 1.0,
+        }]);
+        RoutingCommand::UpdateConnection(Box::new(connection))
+            .apply(&mut document)
+            .unwrap();
+        // Left into the left channel: fits every layout.
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let straight = document.connect_command(master, NodeRef::Track(track), TapPoint::PreFader);
+        straight.apply(&mut document).unwrap();
+        let straight = document.connections.last().unwrap().id;
+        let mut connection = document.connection(straight).unwrap().clone();
+        let left = vec![ChannelRoute {
+            from: 0,
+            to: 0,
+            gain: 0.5,
+        }];
+        connection.map = Some(left.clone());
+        RoutingCommand::UpdateConnection(Box::new(connection))
+            .apply(&mut document)
+            .unwrap();
+        validate(&document).unwrap();
+
+        let encoding = |document: &RoutingDocument| {
+            document
+                .routes
+                .recording
+                .iter()
+                .find(|r| r.track == track)
+                .unwrap()
+                .encoding
+        };
+
+        // Stereo to 5.1: maps fit; 160 kbit/s does not, 768 replaces it.
+        let surround = document
+            .set_track_layout_command(track, ChannelLayout::FivePointOne)
+            .unwrap();
+        round_trip(&mut document, &surround);
+        surround.apply(&mut document).unwrap();
+        assert_eq!(
+            document.track(track).unwrap().layout,
+            ChannelLayout::FivePointOne
+        );
+        assert_eq!(encoding(&document).bitrate_kbps, 768);
+        assert!(document.connection(crossed).unwrap().map.is_some());
+        validate(&document).unwrap();
+        assert_eq!(encoding_issues(&document), Vec::<RoutingIssue>::new());
+
+        // 5.1 to mono: the crossed map no longer fits and falls back to
+        // the default down-mix; the straight one stays; 96 kbit/s.
+        let mono = document
+            .set_track_layout_command(track, ChannelLayout::Mono)
+            .unwrap();
+        round_trip(&mut document, &mono);
+        mono.apply(&mut document).unwrap();
+        assert_eq!(document.connection(crossed).unwrap().map, None);
+        assert_eq!(document.connection(straight).unwrap().map, Some(left));
+        assert_eq!(encoding(&document).bitrate_kbps, 96);
+        validate(&document).unwrap();
+        assert_eq!(encoding_issues(&document), Vec::<RoutingIssue>::new());
+
+        // Mono to stereo: 96 kbit/s suits stereo and is kept.
+        let stereo = document
+            .set_track_layout_command(track, ChannelLayout::Stereo)
+            .unwrap();
+        stereo.apply(&mut document).unwrap();
+        assert_eq!(encoding(&document).bitrate_kbps, 96);
+
+        // 7.1 is set and runs, but cannot be recorded in AAC-LC.
+        let wide = document
+            .set_track_layout_command(track, ChannelLayout::SevenPointOne)
+            .unwrap();
+        wide.apply(&mut document).unwrap();
+        validate(&document).unwrap();
+        assert_eq!(encoding(&document).bitrate_kbps, 96);
+        assert!(matches!(
+            encoding_issues(&document)[..],
+            [RoutingIssue::LayoutNotEncodable { .. }]
+        ));
+
+        // A track that is not recorded keeps its routes untouched.
+        let add = document.add_track_command("Monitor only");
+        add.apply(&mut document).unwrap();
+        let unrecorded = document.tracks.last().unwrap().id;
+        let routes = document.routes.clone();
+        document
+            .set_track_layout_command(unrecorded, ChannelLayout::FivePointOne)
+            .unwrap()
+            .apply(&mut document)
+            .unwrap();
+        assert_eq!(document.routes, routes);
+
+        let missing = AudioTrackId::from_raw(999);
+        assert_eq!(
+            document.set_track_layout_command(missing, ChannelLayout::Mono),
+            Err(CommandError::UnknownNode(NodeRef::Track(missing)))
         );
     }
 }

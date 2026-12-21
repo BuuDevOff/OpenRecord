@@ -17,6 +17,8 @@
 //! - [`validate()`](validate::validate): the checks that make a document
 //!   safe to run (unique ids, existing references, an acyclic graph,
 //!   channel bounds, limits);
+//! - [`encoding`]: the layouts and bitrates recorded tracks can be
+//!   encoded in, checked apart from `validate` (TASK.md 6.1f);
 //! - [`effects`]: the effect chains of nodes (ADR-0071);
 //! - [`effect_params`]: an effect's parameters as one list, for editors;
 //! - [`effect_preset`]: named effect chains, applied to any node;
@@ -41,6 +43,7 @@ pub mod defaults;
 pub mod effect_params;
 pub mod effect_preset;
 pub mod effects;
+pub mod encoding;
 pub mod ids;
 pub mod limits;
 pub mod matrix;
@@ -58,6 +61,7 @@ pub use effects::{
     EffectKind, EffectSlot, EqBand, EqSettings, FilterKind, GateMode, GateSettings,
     LimiterSettings, OutOfRange, ReverbSettings, EQ_BANDS,
 };
+pub use encoding::encoding_issues;
 pub use ids::{BusId, ConnectionId, EffectPresetId, GroupId, InputId, PresetId, ProcessorId};
 pub use matrix::{MatrixCell, RoutingMatrix};
 pub use model::{

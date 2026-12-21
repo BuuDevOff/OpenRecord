@@ -26,7 +26,7 @@ use super::limits::{
 use super::model::{
     BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip,
 };
-use super::routes::{DestinationMix, MixRef};
+use super::routes::{AudioCodecChoice, DestinationMix, MixRef};
 use crate::ids::{AudioTrackId, DestinationId};
 
 /// One reason a document cannot run.
@@ -172,6 +172,48 @@ pub enum RoutingIssue {
         /// What is wrong.
         error: EffectError,
     },
+    /// A recorded track has a layout its codec cannot encode. Reported
+    /// by [`encoding_issues`](super::encoding::encoding_issues), not by
+    /// [`validate`].
+    #[error("track {} is {}, which {} cannot encode", .track.get(), layout_name(*.layout), .codec.name())]
+    LayoutNotEncodable {
+        /// The track.
+        track: AudioTrackId,
+        /// Its layout.
+        layout: ChannelLayout,
+        /// Its codec.
+        codec: AudioCodecChoice,
+    },
+    /// A recorded track has a bitrate its codec does not accept for its
+    /// layout. Reported by
+    /// [`encoding_issues`](super::encoding::encoding_issues), not by
+    /// [`validate`].
+    #[error(
+        "track {} is recorded at {bitrate_kbps} kbit/s, which {} does not accept for {}",
+        .track.get(),
+        .codec.name(),
+        layout_name(*.layout)
+    )]
+    BitrateNotEncodable {
+        /// The track.
+        track: AudioTrackId,
+        /// Its layout.
+        layout: ChannelLayout,
+        /// Its codec.
+        codec: AudioCodecChoice,
+        /// The bitrate, in kbit/s.
+        bitrate_kbps: u32,
+    },
+}
+
+/// Name of a layout in messages.
+pub(super) const fn layout_name(layout: ChannelLayout) -> &'static str {
+    match layout {
+        ChannelLayout::Mono => "mono",
+        ChannelLayout::Stereo => "stereo",
+        ChannelLayout::FivePointOne => "5.1",
+        ChannelLayout::SevenPointOne => "7.1",
+    }
 }
 
 fn effect_text(index: Option<usize>) -> String {
