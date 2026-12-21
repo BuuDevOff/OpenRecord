@@ -14,6 +14,16 @@
 //! the mixer may still run writes to it; the control thread then resets
 //! its counters and bumps its epoch, and each reader starts a new
 //! baseline when it sees the epoch change.
+//!
+//! The same writes also advance each channel's ballistics (falling
+//! peak, peak hold, RMS window) and latch a clip flag per channel, in
+//! sample time; [`MeterLevelsReader`] publishes them as
+//! [`AudioMeterLevels`](openrecord_application::ports::audio_meters::AudioMeterLevels)
+//! (TASK.md 6.1q, 6.5).
+
+mod levels;
+
+pub use levels::MeterLevelsReader;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,6 +50,9 @@ pub struct MeterSlot {
     samples: AtomicU64,
     clipped: AtomicU64,
     blocks: AtomicU64,
+    ballistics: [levels::Ballistics; MAX_METER_CHANNELS],
+    /// One bit per channel that reached full scale; cleared by readers.
+    clip_latch: AtomicU8,
 }
 
 fn encode(target: MeterTarget) -> (u8, u64) {
@@ -105,6 +118,10 @@ impl MeterBank {
         meter.samples.store(0, Ordering::Relaxed);
         meter.clipped.store(0, Ordering::Relaxed);
         meter.blocks.store(0, Ordering::Relaxed);
+        for ballistics in &meter.ballistics {
+            ballistics.reset();
+        }
+        meter.clip_latch.store(0, Ordering::Relaxed);
         let (kind, id) = encode(target);
         meter.kind.store(kind, Ordering::Relaxed);
         meter.id.store(id, Ordering::Relaxed);
@@ -136,16 +153,21 @@ impl MeterBank {
         {
             let mut peak = 0.0_f32;
             let mut energy = 0.0_f64;
+            let mut channel_clipped = 0_u64;
             for &sample in samples {
                 let magnitude = sample.abs();
                 if magnitude.is_nan() {
                     continue;
                 }
                 if magnitude >= 1.0 {
-                    clipped += 1;
+                    channel_clipped += 1;
                 }
                 peak = peak.max(magnitude);
                 energy += f64::from(sample) * f64::from(sample);
+            }
+            clipped += channel_clipped;
+            if channel_clipped > 0 {
+                meter.clip_latch.fetch_or(1 << channel, Ordering::Relaxed);
             }
             if peak.is_finite() {
                 meter.peak_bits[channel].fetch_max(peak.to_bits(), Ordering::Relaxed);
@@ -155,6 +177,9 @@ impl MeterBank {
                 let fixed = (energy * ENERGY_SCALE).min(1.8e19) as u64;
                 meter.energy[channel].fetch_add(fixed, Ordering::Relaxed);
             }
+            #[allow(clippy::cast_precision_loss)]
+            let mean_square = (energy.is_finite() && frames > 0).then(|| energy / frames as f64);
+            meter.ballistics[channel].update(peak, mean_square, frames);
         }
         meter.samples.fetch_add(frames as u64, Ordering::Relaxed);
         meter.clipped.fetch_add(clipped, Ordering::Relaxed);

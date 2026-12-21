@@ -29,6 +29,7 @@ use openrecord_application::ports::audio_engine::{
     AudioEngineError, AudioEngineMetrics, AudioEnginePort, AudioMeterSource, AudioTapStream,
     GraphPlan, MixPlan, NodeKey, SourceKey, TapConfig, TapId,
 };
+use openrecord_application::ports::audio_meters::AudioMeterLevels;
 use openrecord_media_core::MediaClock;
 use rtrb::RingBuffer;
 use tracing::{info, warn};
@@ -39,7 +40,7 @@ use crate::config::{
 use crate::control::{now_ns, ControlCore, ControlLinks};
 use crate::effects::chain::{ChainEdit, ChainSpec, EffectChain};
 use crate::graph::compiled::CompiledGraph;
-use crate::meters::{MeterBank, MeterReader};
+use crate::meters::{MeterBank, MeterLevelsReader, MeterReader};
 use crate::metrics::{GraphCounters, MixerCounters};
 use crate::rt::command::{
     Command, Garbage, GarbageOut, COMMAND_CAPACITY, DEFERRED_CAPACITY, GARBAGE_CAPACITY,
@@ -60,6 +61,7 @@ struct Inner {
     core: Mutex<ControlCore>,
     backend: Arc<dyn AudioDeviceBackend>,
     meters: Arc<dyn AudioMeterSource>,
+    levels: Arc<MeterLevelsReader>,
     stop: AtomicBool,
 }
 
@@ -181,6 +183,7 @@ fn build(
     let inner = Arc::new(Inner {
         core: Mutex::new(core),
         backend,
+        levels: Arc::new(MeterLevelsReader::new(Arc::clone(&meters))),
         meters: Arc::new(MeterReader::new(meters)),
         stop: AtomicBool::new(false),
     });
@@ -350,6 +353,15 @@ impl AudioEngine {
     #[must_use]
     pub fn effect_chain_latency(&self, key: NodeKey) -> Option<usize> {
         self.inner.core().chain_latency(key)
+    }
+
+    /// The live levels of every meter, with the engine's ballistics:
+    /// falling peak, peak hold, RMS window and clip latch per channel
+    /// (TASK.md 6.1q, 6.5). Lock-free; see
+    /// [`AudioMeterLevels`](openrecord_application::ports::audio_meters::AudioMeterLevels).
+    #[must_use]
+    pub fn meter_levels(&self) -> Arc<dyn AudioMeterLevels> {
+        Arc::clone(&self.inner.levels) as Arc<dyn AudioMeterLevels>
     }
 }
 
