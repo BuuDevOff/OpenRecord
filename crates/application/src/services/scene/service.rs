@@ -115,7 +115,17 @@ impl SceneService {
     /// repaired (see [`SceneDocument::repaired`]) and saved again on the
     /// next flush if that changed it.
     pub fn new(repository: Arc<dyn SceneCollectionRepository>) -> Result<Self, ApplicationError> {
-        let (document, revision) = match repository.load()? {
+        let loaded = repository.load()?;
+        Ok(Self::from_loaded(repository, loaded))
+    }
+
+    /// [`SceneService::new`] with the document already loaded from
+    /// `repository`, or `None` when it held nothing.
+    pub(super) fn from_loaded(
+        repository: Arc<dyn SceneCollectionRepository>,
+        loaded: Option<SceneDocument>,
+    ) -> Self {
+        let (document, revision) = match loaded {
             Some(loaded) => {
                 let repaired = loaded.clone().repaired();
                 let revision = u64::from(repaired != loaded);
@@ -123,7 +133,7 @@ impl SceneService {
             }
             None => (SceneDocument::empty(), 0),
         };
-        Ok(Self::with_document(repository, document, revision))
+        Self::with_document(repository, document, revision)
     }
 
     /// A service over an in-memory repository, starting empty. Nothing
@@ -206,7 +216,10 @@ impl SceneService {
     /// The document to save or export.
     #[must_use]
     pub fn document(&self) -> SceneDocument {
-        let state = self.state();
+        Self::document_of(&self.state())
+    }
+
+    fn document_of(state: &State) -> SceneDocument {
         SceneDocument {
             collection: SceneCollection::clone(&state.collection),
             active: state.active,
@@ -951,16 +964,19 @@ impl SceneService {
             if state.revision == saved {
                 return Ok(());
             }
-            (
-                SceneDocument {
-                    collection: SceneCollection::clone(&state.collection),
-                    active: state.active,
-                    next_id: state.ids.next,
-                },
-                state.revision,
-            )
+            (Self::document_of(&state), state.revision)
         };
-        let result = self.repository.save(&document);
+        self.save_document(&document, revision)
+    }
+
+    /// Save `document`, the state at `revision`, and record the outcome.
+    /// The caller holds `flushing`.
+    fn save_document(
+        &self,
+        document: &SceneDocument,
+        revision: u64,
+    ) -> Result<(), ApplicationError> {
+        let result = self.repository.save(document);
         let mut save = self.save_status();
         match result {
             Ok(()) => {
@@ -973,6 +989,60 @@ impl SceneService {
                 Err(error)
             }
         }
+    }
+
+    /// Open another collection in place of this one (ADR-0129).
+    ///
+    /// First saves every change not saved yet, the ones made while this
+    /// runs included, through the repository; if a save fails, nothing
+    /// changes and the error is returned. Then, under the state lock so
+    /// that no edit slips in between, calls `retarget` (which points the
+    /// repository at the other collection: it must not block) and swaps
+    /// `document` in, repaired, with an empty history. The revision grows
+    /// and subscribers are woken. A document that repair changed is saved
+    /// again on the next flush.
+    ///
+    /// Blocks on the repository: call it off the UI thread.
+    pub(super) fn open_document(
+        &self,
+        document: &SceneDocument,
+        retarget: impl FnOnce(),
+    ) -> Result<(), ApplicationError> {
+        let repaired = document.clone().repaired();
+        let unsaved_repair = &repaired != document;
+        let _flushing = self.flushing.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = loop {
+            let saved = self.save_status().revision;
+            let state = self.state();
+            if state.revision == saved {
+                break state;
+            }
+            // Edits go on while the save writes: loop until one save
+            // catches up with them.
+            let (pending, revision) = (Self::document_of(&state), state.revision);
+            drop(state);
+            self.save_document(&pending, revision)?;
+        };
+        retarget();
+        state.collection = Arc::new(repaired.collection);
+        state.active = repaired.active;
+        state.ids = Ids {
+            next: repaired.next_id,
+        };
+        state.history = History::new(HISTORY_CAPACITY);
+        self.bump(&mut state);
+        {
+            let mut save = self.save_status();
+            save.revision = if unsaved_repair {
+                state.revision - 1
+            } else {
+                state.revision
+            };
+            save.failure = None;
+        }
+        drop(state);
+        self.notifier.notify();
+        Ok(())
     }
 
     /// Whether the latest changes are saved. Never waits for a flush in

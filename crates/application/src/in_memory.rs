@@ -704,8 +704,8 @@ struct Library {
 }
 
 /// Several scene collections kept in memory: they are lost when the
-/// process exits. Keys are `collection-1`, `collection-2`… in creation
-/// order, which is also the listing order.
+/// process exits. Keys are `collection-000001`, `collection-000002`… in
+/// creation order, which is also the listing order.
 #[derive(Debug, Default)]
 pub struct InMemorySceneLibrary {
     library: Mutex<Library>,
