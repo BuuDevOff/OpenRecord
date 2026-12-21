@@ -169,7 +169,24 @@ sliders, switches and buttons.
   text 7.18 / 9.96, muted text 4.84 / 5.07, accent text 5.57 / 4.89,
   error text 5.35 / 5.46, control outline 3.28 / 3.45, focus ring
   4.19 / 3.87. Faint text is not held to 4.5:1 over every backdrop
-  (lowest 3.26 / 2.88).
+  at that density (lowest 3.65 / 4.08).
+- **Contrast of every token pair.** A second test
+  (`tokens::contrast`) computes the WCAG 2.2 ratio of every text colour
+  and every identifying control colour on every surface it is drawn on
+  (window, panel, panel_strong, raised and hovered glass, a selected row
+  on a panel and in a menu, a well on a panel and in a menu), in both
+  themes, opaque and as glass at the default settings over 27
+  backdrops. Text, muted, faint, accent and error text keep 4.5:1 (no
+  text is large enough for 3:1); control outlines, the focus ring and
+  the knob of a switch that is off keep 3:1. Faint, accent and error
+  text are measured on panels only: the bare window carries the
+  title bar and page headers, in primary and muted text. Lowest ratios,
+  Dark / Light: text 9.13 / 8.93, muted 6.19 / 4.55, faint 4.78 / 4.65,
+  accent 7.29 / 5.58, error 7.00 / 6.22, control outline 3.83 / 3.31,
+  focus ring 5.36 / 3.47, knob off 6.60 / 3.90. Faint text was lightened
+  in Dark (#B3B0C2) and darkened in Light (#57516D) to get there, and the
+  off knob of a Light switch is slate (#6E6884): a white knob vanished on
+  its light well (1.15:1).
 - **Type.** Panel titles are in sentence case, not capitals.
 
 ## Production workspace
@@ -450,8 +467,9 @@ lists it. Other scales, macOS and Linux are not checked.
 - **Selection.** `Palette::selected` is violet 600 at 22 % in both
   themes, as in Production's scene list: raised white glass vanished on
   the white Light Glass panel (#FEFDFF on #FFFFFF). Text on it is `text`
-  or `text_muted`: faint text drops to 3.8:1 on it in Light Glass, so a
-  selected row's caption turns muted (6.3:1 light, 5.7:1 dark, measured).
+  or `text_muted`, and a selected row's caption turns muted (6.3:1
+  light, 5.7:1 dark, measured); faint text keeps 4.5:1 on it too since
+  its tokens changed (`tokens::contrast`).
 - **Fields.** A caption label (11 px, medium, muted), the control, then
   one line of help in faint text, which an error replaces in the error
   colour so the field keeps its height. Text fields are sunken wells as

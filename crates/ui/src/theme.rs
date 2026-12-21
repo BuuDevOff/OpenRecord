@@ -352,7 +352,7 @@ impl ThemeSettings {
                     control_border: with_alpha(tokens::SLATE_900, 0.56),
                     text: with_alpha(tokens::SLATE_900, 1.0),
                     text_muted: with_alpha(tokens::SLATE_700, 1.0),
-                    text_faint: with_alpha(tokens::SLATE_400, 1.0),
+                    text_faint: with_alpha(tokens::SLATE_500, 1.0),
                     error_text: with_alpha(tokens::RED_900, 1.0),
                     accent_text: with_alpha(tokens::VIOLET_800, 1.0),
                     // The dark theme's lighter violet reaches only 2.6:1 on
@@ -370,7 +370,7 @@ impl ThemeSettings {
                     specular: with_alpha(tokens::WHITE, 0.55 + 0.40 * light),
                     sheen: with_alpha(tokens::WHITE, 0.40 * light),
                     edge: with_alpha(tokens::WHITE, 0.60),
-                    knob_off: with_alpha(tokens::WHITE, 1.0),
+                    knob_off: with_alpha(tokens::SLATE_400, 1.0),
                     lights: [
                         with_alpha(tokens::VIOLET_400, 0.45 * light),
                         with_alpha(tokens::ORCHID_300, 0.40 * light),
@@ -479,9 +479,8 @@ pub struct Palette {
     /// non-text contrast).
     pub focus_ring: Hsla,
     /// Fill of a selected row in a list, a menu or a rail: a violet tint
-    /// that shows on dark and light glass alike. Text on it uses `text`
-    /// or `text_muted`; `text_faint` falls under 4.5:1 on it in Light
-    /// Glass.
+    /// that shows on dark and light glass alike. Every text colour keeps
+    /// 4.5:1 on it (`tokens/contrast.rs`).
     pub selected: Hsla,
     /// Meter tracks.
     pub track: Hsla,

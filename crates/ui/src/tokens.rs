@@ -28,8 +28,9 @@ pub const VIOLET_800: u32 = 0x005B_21B6;
 pub const INK_950: u32 = 0x000B_0614;
 /// Muted text on dark glass: 4.5:1 over any backdrop.
 pub const INK_200: u32 = 0x00CF_CADC;
-/// Faint text on dark glass: 5:1 on a graphite panel, for captions.
-pub const INK_400: u32 = 0x00A9_A6B8;
+/// Faint text on dark glass, for captions and placeholders: 4.5:1 on
+/// every surface it is drawn on (`tokens/contrast.rs`).
+pub const INK_400: u32 = 0x00B3_B0C2;
 
 /// Black tint: the base of the dark glass, RGB 10, 8, 10 (owner request,
 /// 2026-12-13). Through a see-through window it reads as a pane of
@@ -49,7 +50,12 @@ pub const SNOW_100: u32 = 0x00F1_ECFB;
 pub const SLATE_900: u32 = 0x0017_1224;
 /// Muted text on light glass: 4.5:1 over any backdrop.
 pub const SLATE_700: u32 = 0x004A_435E;
-/// Faint text on light glass: 5:1 on a white panel, for captions.
+/// Faint text on light glass, for captions and placeholders: 4.5:1 on
+/// every surface it is drawn on, a selected row included
+/// (`tokens/contrast.rs`).
+pub const SLATE_500: u32 = 0x0057_516D;
+/// Knob of a switch that is off on light glass: 3:1 against its well,
+/// where a white knob vanishes (WCAG 2.2 non-text contrast, 1.4.11).
 pub const SLATE_400: u32 = 0x006E_6884;
 
 /// Plain white, for borders and text on the accent.
@@ -309,6 +315,9 @@ pub fn with_alpha(hex: u32, alpha: f32) -> Hsla {
 pub fn px(value: f32) -> Pixels {
     gpui::px(value)
 }
+
+#[cfg(test)]
+mod contrast;
 
 #[cfg(test)]
 mod tests {
