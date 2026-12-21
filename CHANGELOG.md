@@ -13,6 +13,35 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Settings > Output, Video, Audio and Recovery show what this build
+  does: the recorder's capture, size, frame rate and encoder, or why it
+  cannot record; the audio inputs, the recorded tracks with their
+  bitrate and the mix sent to streams; what the last check for
+  unfinished recordings found and the 256 MiB reserve held while
+  recording. They have no controls yet.
+- Settings > Appearance > Display has a Preview quality choice: Full,
+  Balanced or Low draws the preview at full, three-quarter or half size.
+  The choice is not kept after a restart yet.
+- The transport bar shows how long the stream has been on air beside
+  Go Live, kept through reconnections; the stream summary reads its
+  state and bitrate.
+- Saved layouts can be renamed (F2 or Rename) and deleted from the
+  Layout menu, by pointer or keyboard; a delete asks first.
+- Each input strip of the mixer has a gain trim from -24 to +24 dB,
+  applied before the input's effects, fader and meter; a drag or a held
+  key is one undo step. The routing file and routing presets move to
+  format 4 (older files read with no trim); earlier builds refuse
+  format 4 files as newer.
+- The preview draws fewer frames while drawing it takes too long, and
+  still draws a scene or size change at once.
+- The Matroska (MKV) writer takes FLAC and PCM audio tracks. Recordings
+  still use fragmented MP4, so no recording writes them yet.
+- A recording that ends on its own (its file can no longer be written,
+  or the capture or encoder failed) is stopped by the recorder, keeps
+  its file and says why, while Go Live goes on. The app's Record control
+  does not report that end yet, so in this build it does not stop on its
+  own.
+
 - Settings > Recording has a Disk space section: under how many GB of
   free space Record says space is low (4 by default), and under how many
   it stops and does not start (1 by default). The next recording uses
@@ -515,6 +544,34 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Fixed
 
+- After the GPU was lost (for example in a driver reset), the preview
+  stayed on the CPU for the rest of the session. It now draws on the
+  CPU only until a new GPU device is ready, then goes back to the GPU.
+- A packet with a repeated or backward timestamp failed the whole
+  recording. It is now left out and logged, and video resumes at the
+  next keyframe.
+- Pause was refused for recordings in the app, because the part that
+  marks the file as in use did not pass pause and resume on.
+- Replay and Screenshot say why they are disabled: the replay buffer
+  and screenshot saving are not built yet.
+- Faint text, and the knob of a switch that is off in the Light theme,
+  now reach WCAG AA contrast on the surfaces they are drawn on.
+- The source tree's eye, lock and group buttons and the window buttons
+  have names for screen readers, and the source tree's buttons show a
+  tooltip.
+- Lowering the limiter's ceiling clipped a loud sound already in its
+  lookahead; each sound now keeps the ceiling it entered with.
+- The noise suppressor cut the first sound after silence by 2.7 to
+  4.1 dB; it now loses 0.12 to 1.38 dB depending on where the sound
+  starts.
+- A pre-fader send with a channel route beyond its source could crash
+  the audio mixer; such a route is now refused with the reason.
+- Removing a bus, or changing a bus or track between stereo and mono,
+  while it carries sound no longer clicks: the old path fades out over
+  one 10 ms block first.
+- The software AV1 encoder at a variable bitrate wrote far above its
+  target (about 1.4 Mbit/s for 150 kbit/s); it now stays near it, and a
+  setting it cannot honour is refused by name.
 - `cargo run -p xtask -- camera-source` put the camera component in
   `target` even when cargo builds elsewhere (`CARGO_TARGET_DIR` or a
   `.cargo/config.toml`), so the app it was built for said it had no
