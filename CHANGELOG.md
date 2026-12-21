@@ -13,6 +13,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Settings > Recording has a Disk space section: under how many GB of
+  free space Record says space is low (4 by default), and under how many
+  it stops and does not start (1 by default). The next recording uses
+  them. The preferences file moves to format 8; older files read with
+  the defaults.
 - An SRT destination takes a passphrase in Settings > Destinations, kept
   in the system's credential store like the stream key. An SRT address
   that carries a passphrase or stream ID says which field each belongs
