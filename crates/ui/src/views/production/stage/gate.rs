@@ -2,6 +2,12 @@
 //! visible window, until the window is hidden or the stage leaves the
 //! screen.
 //!
+//! "Visible" is `Exposed::shows` over the PC canvas (ADR-0034): the window
+//! is shown and not minimised, and other windows do not cover all of the
+//! canvas. A change of it redraws the stage, so a render starts the
+//! preview again once the canvas can be seen, and the next poll stops it
+//! once it cannot.
+//!
 //! As for the resource sampler (see `super::super::sampling`), the stage
 //! learns that it left the screen from a redraw request that no render
 //! answers. The preview polls far more often than the sampler, and a slow

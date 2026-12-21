@@ -3,10 +3,14 @@
 //!
 //! The PC canvas shows the program preview (ADR-0028): the active scene,
 //! drawn at the canvas's size in physical pixels. While the stage is on
-//! screen, [`PreviewStage`] reads it on the background executor as soon
-//! as it publishes a frame, and at least about 30 times a second for its
-//! status; it stops it, closing its captures, once the stage is not (see
-//! [`gate`]). The Mobile canvas stays empty until vertical scenes
+//! screen and the PC canvas can be seen, [`PreviewStage`] reads it on the
+//! background executor as soon as it publishes a frame, and at least about
+//! 30 times a second for its status; it stops it, closing its captures,
+//! once the stage leaves the screen, the window is minimised or hidden, or
+//! other windows cover all of the PC canvas (ADR-0034, through
+//! [`Exposed`]), and starts it again when the canvas can be seen (see
+//! [`gate`]). Only the preview stops: recordings, streams and the program
+//! output do not depend on it. The Mobile canvas stays empty until vertical scenes
 //! exist. Sizes come from the stage's laid-out size through
 //! `gpui::container_query`
 //! (<https://docs.rs/gpui/0.3.0/gpui/fn.container_query.html>).
@@ -50,6 +54,7 @@ use super::layout::{header_meta, panel_header};
 use super::sampling::Tick;
 use super::scenes::ScenesRail;
 use crate::components::glass_panel;
+use crate::exposure::Exposed;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
@@ -82,6 +87,9 @@ pub fn fit_canvas_height(width: f32, height: f32, aspects: &[f32], gap: f32) -> 
 /// The preview stage.
 pub struct PreviewStage {
     gate: ShowGate,
+    /// Whether the PC canvas can be seen (ADR-0034): the preview also
+    /// stops while other windows cover all of it.
+    exposed: Entity<Exposed>,
     /// The polling loop; dropping it cancels the loop.
     poller: Option<Task<()>>,
     /// The preview being stopped, which the next start waits for.
@@ -185,6 +193,12 @@ impl PreviewStage {
             stage.request_redraw(cx);
         });
         let selection = cx.observe(&rail, |stage, _, cx| stage.request_redraw(cx));
+        // A change redraws the stage, which starts the preview again if
+        // the canvas can be seen; the poller stops it otherwise.
+        let exposed = cx.new(Exposed::new);
+        let exposure = cx.observe(&exposed, |stage: &mut Self, _, cx| {
+            stage.request_redraw(cx);
+        });
         let mut changes = cx.global::<UiServices>().scenes.service.subscribe();
         let watch = cx.spawn(async move |this, cx| {
             while changes.changed().await.is_some() {
@@ -195,6 +209,7 @@ impl PreviewStage {
         });
         Self {
             gate: ShowGate::default(),
+            exposed,
             poller: None,
             stopping: None,
             well: Rc::new(Cell::new(None)),
@@ -202,7 +217,7 @@ impl PreviewStage {
             shown: None,
             status: None,
             window_wired: false,
-            subscriptions: vec![appearance, selection],
+            subscriptions: vec![appearance, selection, exposure],
             rail,
             focus: cx.focus_handle(),
             sizes: Arc::default(),
@@ -474,6 +489,12 @@ impl PreviewStage {
         cx.notify();
     }
 
+    /// Whether the preview may run now: the window is shown and the PC
+    /// canvas can be seen, or the platform cannot tell.
+    fn shows(&self, window: &Window, cx: &App) -> bool {
+        self.exposed.read(cx).shows(window)
+    }
+
     /// Observe the shell, whose every change may hide or show the stage,
     /// and the window's visibility.
     fn wire_window(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) {
@@ -506,8 +527,10 @@ impl PreviewStage {
             }
             loop {
                 let tick = cx.update(|window, cx| {
-                    let visible = window.is_visible();
-                    this.update(cx, |stage, _| stage.gate.tick(Instant::now(), visible))
+                    this.update(cx, |stage, cx| {
+                        let visible = stage.shows(window, cx);
+                        stage.gate.tick(Instant::now(), visible)
+                    })
                 });
                 match tick {
                     Ok(Ok(Tick::Sample)) => {}
@@ -669,7 +692,7 @@ impl Render for PreviewStage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
         let _probe = crate::probe::enter(crate::probe::View::PreviewStage);
         self.wire_window(window, cx);
-        if self.gate.rendered(window.is_visible()) {
+        if self.gate.rendered(self.shows(window, cx)) {
             self.poller = Some(self.spawn_poller(window, cx));
         }
         let palette = cx.global::<Appearance>().settings.palette();
@@ -682,6 +705,7 @@ impl Render for PreviewStage {
         let outlined = self.shown.as_ref().map_or(revision, |shown| shown.revision);
         self.time_render(outlined);
         let well = Rc::clone(&self.well);
+        let exposed = self.exposed.clone();
         let image = self.shown.as_ref().map(|shown| Arc::clone(&shown.image));
         let colors = palette;
         let mut header = panel_header("Preview", &palette);
@@ -707,7 +731,8 @@ impl Render for PreviewStage {
             .child(
                 div().flex_1().min_h(px(0.0)).relative().child(
                     container_query(move |size, window, _| {
-                        canvases(size, window.scale_factor(), &well, image, &colors, overlay)
+                        let scale = window.scale_factor();
+                        canvases(size, scale, &well, &exposed, image, &colors, overlay)
                     })
                     .absolute()
                     .top_0()
@@ -819,10 +844,13 @@ impl PreviewStage {
     }
 }
 
+/// The PC and Mobile canvases, as large as `size` allows. The PC canvas
+/// writes its inside to `well` and carries the probe of `exposed`.
 fn canvases(
     size: Size<Pixels>,
     scale: f32,
     well: &Cell<Option<(u32, u32)>>,
+    exposed: &Entity<Exposed>,
     image: Option<Arc<RenderImage>>,
     palette: &Palette,
     overlay: Overlay,
@@ -842,14 +870,18 @@ fn canvases(
         .items_center()
         .justify_center()
         .gap(px(GAP))
-        .child(canvas(
-            "PC · 16:9",
-            PC_ASPECT,
-            height,
-            image,
-            palette,
-            Some(overlay),
-        ))
+        .child(
+            canvas(
+                "PC · 16:9",
+                PC_ASPECT,
+                height,
+                image,
+                palette,
+                Some(overlay),
+            )
+            // Last, over the picture and the overlay; it takes no input.
+            .child(Exposed::probe(exposed)),
+        )
         .child(canvas(
             "Mobile · 9:16",
             MOBILE_ASPECT,

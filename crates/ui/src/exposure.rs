@@ -15,6 +15,12 @@
 //! tracker is unsure it answers visible: a hidden preview the user is
 //! looking at is worse than one drawn for nobody.
 //!
+//! Two views use it: the Production tab, whose resource sampling runs only
+//! while some of the tab can be seen, and the preview stage, which pulls
+//! and draws preview frames only while some of the PC canvas can be seen.
+//! Neither stops a recording, a stream or the program output: those run
+//! whatever the window shows.
+//!
 //! # Use
 //!
 //! Gating a view's drawing on it takes three steps:
