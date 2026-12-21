@@ -64,10 +64,12 @@ pub const RECORD_PAUSE: &str = "Pause the recording; it goes on in the same file
 pub const RECORD_RESUME: &str = "Resume the recording in the same file.";
 /// While a recording stops.
 const RECORD_STOPPING: &str = "Stopping the recording…";
-/// Why Replay is unavailable.
-pub const REPLAY_UNWIRED: &str = "Replay is not available yet.";
-/// Why Screenshot is unavailable.
-pub const SCREENSHOT_UNWIRED: &str = "Screenshots are not available yet.";
+/// Why Replay is unavailable: the replay buffer it saves from is not
+/// built (TASK.md section 8).
+pub const REPLAY_UNWIRED: &str = "Replay needs the replay buffer, which is not built yet.";
+/// Why Screenshot is unavailable: nothing saves a frame of the program
+/// yet (TASK.md section 8).
+pub const SCREENSHOT_UNWIRED: &str = "Saving a screenshot of the program is not built yet.";
 /// What starting the virtual camera does.
 const CAMERA_START: &str = "Start a webcam other apps can use.";
 /// While the camera component installs (ADR-0033).
