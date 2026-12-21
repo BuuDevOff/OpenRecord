@@ -1,7 +1,8 @@
 //! Windows capture backend: Windows.Graphics.Capture (ADR-0008).
 //!
-//! Displays are enumerated through GDI and captured with WGC into a
-//! free-threaded frame pool. Each frame is then delivered one of two ways,
+//! Displays are enumerated through GDI, top-level windows through
+//! `EnumWindows`, and either is captured with WGC into a free-threaded
+//! frame pool. Each frame is then delivered one of two ways,
 //! chosen when the port is built, and enqueued with the drop-newest policy
 //! shared by every backend:
 //!
@@ -12,7 +13,14 @@
 //!   texture of a shared `openrecord_gpu` device, as `VideoFrame::Gpu`,
 //!   without any readback (ADR-0017).
 //!
-//! Window and game capture come later; see ADR-0008.
+//! A captured window that closes, or whose process exits, ends the capture
+//! with `CaptureEvent::SourceClosed`, as a display that is detached does:
+//! WGC's `Closed` event does not fire for every window, so a window session
+//! also watches its window (see `window_watch`).
+//! Window titles are user content: they become the descriptors' display
+//! names and are never logged or put in errors.
+//!
+//! Game capture comes later; see ADR-0008.
 //!
 //! This is the only module of the crate that may use `unsafe`: COM and
 //! Direct3D 11 calls require it. Every `unsafe` block states why it is
@@ -25,15 +33,16 @@ mod d3d;
 mod gpu_delivery;
 mod monitors;
 mod session;
+mod top_windows;
+mod window_watch;
 
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use crossbeam_channel::bounded;
 use openrecord_application::ports::capture::{
-    CaptureError, CaptureEvent, CaptureSourceId, PermissionKind, PermissionState,
-    VideoCaptureConfig, VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSourceDescriptor,
-    VideoSourceKind,
+    CaptureError, CaptureSourceId, PermissionKind, PermissionState, VideoCaptureConfig,
+    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use openrecord_application::ApplicationError;
 use openrecord_gpu::d3d11::D3d11Device;
@@ -45,6 +54,7 @@ use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
@@ -54,11 +64,59 @@ pub use session::{TimingSummary, WgcCaptureSession, WgcStats};
 use crate::shared::{require_queue_capacity, DropNewestProducer, Lifecycle};
 use gpu_delivery::{GpuDelivery, TEXTURES_BEYOND_QUEUE};
 use session::{FrameSink, Shared, FRAME_BUFFERS, PIXEL_FORMAT};
+use window_watch::WindowWatch;
 
-/// Prefix of the source identifiers this backend hands out.
+/// Prefix of the display identifiers this backend hands out.
 const DISPLAY_ID_PREFIX: &str = "windows.display:";
+/// Prefix of the window identifiers this backend hands out, followed by
+/// the window handle in hexadecimal and the owning process id:
+/// `windows.window:<hwnd>:<pid>`. A handle is only valid while its window
+/// exists; the process id keeps a reused handle from matching.
+const WINDOW_ID_PREFIX: &str = "windows.window:";
 
-/// [`VideoCapturePort`] for Windows displays, backed by WGC.
+/// What a source identifier names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TargetKey {
+    Display,
+    Window { handle: isize, process_id: u32 },
+}
+
+/// What a session captures, resolved at open.
+#[derive(Clone, Copy)]
+enum Target {
+    Display(HMONITOR),
+    Window { handle: isize, process_id: u32 },
+}
+
+fn window_id(handle: isize, process_id: u32) -> CaptureSourceId {
+    CaptureSourceId::new(format!("{WINDOW_ID_PREFIX}{handle:x}:{process_id}"))
+}
+
+/// What the source identifier `id` names, if this backend handed it out.
+fn parse_id(id: &str) -> Option<TargetKey> {
+    if id.starts_with(DISPLAY_ID_PREFIX) {
+        return Some(TargetKey::Display);
+    }
+    let (handle, process_id) = id.strip_prefix(WINDOW_ID_PREFIX)?.split_once(':')?;
+    let handle = isize::from_str_radix(handle, 16).ok()?;
+    let process_id = process_id.parse().ok()?;
+    (handle > 0).then_some(TargetKey::Window { handle, process_id })
+}
+
+fn window_descriptor(window: top_windows::TopWindow) -> VideoCaptureSourceDescriptor {
+    VideoCaptureSourceDescriptor {
+        id: window_id(window.handle, window.process_id),
+        kind: VideoSourceKind::Window,
+        // User content: never logged.
+        display_name: window.title,
+        native_resolution: window.size,
+        max_frame_rate: None,
+        supports_hdr: false,
+        has_audio: false,
+    }
+}
+
+/// [`VideoCapturePort`] for Windows displays and windows, backed by WGC.
 #[derive(Debug, Clone)]
 pub struct WindowsCapturePort {
     clock: Arc<dyn MediaClock>,
@@ -119,7 +177,25 @@ impl WindowsCapturePort {
         GraphicsCaptureSession::IsSupported().unwrap_or(false)
     }
 
+    /// Displays first (primary first), then the capturable windows, front
+    /// to back.
     fn descriptors() -> Vec<VideoCaptureSourceDescriptor> {
+        let mut sources = Self::display_descriptors();
+        sources.extend(top_windows::enumerate().into_iter().map(window_descriptor));
+        sources
+    }
+
+    /// A descriptor of the top-level window `handle` (an `HWND` as an
+    /// integer), whether or not [`VideoCapturePort::enumerate`] lists it:
+    /// this process's own windows, tool windows and hidden windows are not
+    /// listed but can still be opened. `None` when no window has this
+    /// handle.
+    #[must_use]
+    pub fn describe_window(handle: isize) -> Option<VideoCaptureSourceDescriptor> {
+        top_windows::describe(handle).map(window_descriptor)
+    }
+
+    fn display_descriptors() -> Vec<VideoCaptureSourceDescriptor> {
         monitors::enumerate()
             .into_iter()
             .map(|monitor| VideoCaptureSourceDescriptor {
@@ -181,17 +257,7 @@ impl WindowsCapturePort {
                 "Windows.Graphics.Capture is not supported on this Windows build".into(),
             ));
         }
-        let device_name = source
-            .id
-            .as_str()
-            .strip_prefix(DISPLAY_ID_PREFIX)
-            .ok_or_else(|| {
-                CaptureError::UnsupportedConfig(format!("not a Windows display: {}", source.id))
-            })?;
-        let monitor = monitors::enumerate()
-            .into_iter()
-            .find(|monitor| monitor.device_name == device_name)
-            .ok_or(CaptureError::SourceClosed)?;
+        let target = Self::resolve(source)?;
 
         // WinRT needs an initialized apartment on the calling thread. A
         // thread that is already single-threaded reports RPC_E_CHANGED_MODE,
@@ -204,10 +270,17 @@ impl WindowsCapturePort {
         let open = || -> windows::core::Result<_> {
             let interop =
                 windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
-            // SAFETY: `monitor.handle` comes from EnumDisplayMonitors and the
-            // display was still attached a moment ago; WGC reports an error
-            // if it is not.
-            let item: GraphicsCaptureItem = unsafe { interop.CreateForMonitor(monitor.handle)? };
+            let item: GraphicsCaptureItem = match target {
+                // SAFETY: the handle comes from EnumDisplayMonitors and the
+                // display was still attached a moment ago; WGC reports an
+                // error if it is not.
+                Target::Display(monitor) => unsafe { interop.CreateForMonitor(monitor)? },
+                // SAFETY: the window existed a moment ago; WGC reports an
+                // error for a handle that no longer names one.
+                Target::Window { handle, .. } => unsafe {
+                    interop.CreateForWindow(top_windows::hwnd(handle))?
+                },
+            };
             let size = item.Size()?;
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                 &winrt,
@@ -251,6 +324,7 @@ impl WindowsCapturePort {
             qpc_offset_nanos,
             stats: Arc::clone(&stats),
             device_lost_reported: std::sync::atomic::AtomicBool::new(false),
+            source_closed_reported: std::sync::atomic::AtomicBool::new(false),
         });
 
         let on_frame = Arc::clone(&shared);
@@ -266,15 +340,7 @@ impl WindowsCapturePort {
                 ),
             )
             .map_err(|error| backend_error(&error))?;
-        let on_closed = Arc::clone(&shared);
-        let closed_token = item
-            .Closed(
-                &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
-                    on_closed.emit(CaptureEvent::SourceClosed);
-                    Ok(())
-                }),
-            )
-            .map_err(|error| backend_error(&error))?;
+        let (closed_token, window_watch) = watch_for_closing(&item, target, &shared)?;
 
         let session = WgcCaptureSession {
             shared,
@@ -283,6 +349,7 @@ impl WindowsCapturePort {
             session,
             frame_token,
             closed_token,
+            window_watch,
         };
         let opened = VideoCaptureOpenResult {
             session: Box::new(session),
@@ -290,6 +357,32 @@ impl WindowsCapturePort {
             events: event_rx,
         };
         Ok((opened, stats))
+    }
+
+    /// The display or window `source` names, if it is still there.
+    fn resolve(source: &VideoCaptureSourceDescriptor) -> Result<Target, CaptureError> {
+        let id = source.id.as_str();
+        match parse_id(id) {
+            Some(TargetKey::Display) => {
+                let device_name = id.strip_prefix(DISPLAY_ID_PREFIX).unwrap_or_default();
+                monitors::enumerate()
+                    .into_iter()
+                    .find(|monitor| monitor.device_name == device_name)
+                    .map(|monitor| Target::Display(monitor.handle))
+                    .ok_or(CaptureError::SourceClosed)
+            }
+            Some(TargetKey::Window { handle, process_id }) => {
+                if top_windows::still_open(handle, process_id) {
+                    Ok(Target::Window { handle, process_id })
+                } else {
+                    Err(CaptureError::SourceClosed)
+                }
+            }
+            None => Err(CaptureError::UnsupportedConfig(format!(
+                "not a Windows display or window: {}",
+                source.id
+            ))),
+        }
     }
 }
 
@@ -320,6 +413,40 @@ impl VideoCapturePort for WindowsCapturePort {
         self.open_with_stats(source, &config)
             .map(|(opened, _stats)| opened)
     }
+}
+
+/// Report `SourceClosed` through `shared` when the captured item closes:
+/// on WGC's `Closed` event, and for a window also when a watch sees it
+/// gone, since WGC does not raise `Closed` for every closed window (not for
+/// one of this process, as measured). Returns the event's registration
+/// token and the watch.
+fn watch_for_closing(
+    item: &GraphicsCaptureItem,
+    target: Target,
+    shared: &Arc<Shared>,
+) -> Result<(i64, Option<WindowWatch>), CaptureError> {
+    let on_closed = Arc::clone(shared);
+    let closed_token = item
+        .Closed(
+            &TypedEventHandler::<GraphicsCaptureItem, IInspectable>::new(move |_, _| {
+                on_closed.report_source_closed();
+                Ok(())
+            }),
+        )
+        .map_err(|error| backend_error(&error))?;
+    let window_watch = match target {
+        Target::Display(_) => None,
+        Target::Window { handle, process_id } => {
+            match WindowWatch::start(handle, process_id, Arc::clone(shared)) {
+                Ok(watch) => Some(watch),
+                Err(error) => {
+                    let _ = item.RemoveClosed(closed_token);
+                    return Err(CaptureError::InitializationFailed(error.to_string()));
+                }
+            }
+        }
+    };
+    Ok((closed_token, window_watch))
 }
 
 /// Map a Windows error into the port's error type.
@@ -358,6 +485,34 @@ fn qpc_nanos() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_ids_carry_the_handle_and_the_process() {
+        let id = window_id(0x0001_02A4, 4242);
+        assert_eq!(id.as_str(), "windows.window:102a4:4242");
+        assert_eq!(
+            parse_id(id.as_str()),
+            Some(TargetKey::Window {
+                handle: 0x0001_02A4,
+                process_id: 4242
+            })
+        );
+        assert_eq!(
+            parse_id(r"windows.display:\\.\DISPLAY1"),
+            Some(TargetKey::Display)
+        );
+        for foreign in [
+            "windows.window:",
+            "windows.window:102a4",
+            "windows.window:zz:1",
+            "windows.window:0:1",
+            "windows.window:-1:1",
+            "windows.window:102a4:-1",
+            "display:one",
+        ] {
+            assert_eq!(parse_id(foreign), None, "{foreign}");
+        }
+    }
 
     #[test]
     fn a_lost_shared_device_is_not_worth_reopening_the_port() {

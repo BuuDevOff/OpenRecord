@@ -25,7 +25,9 @@ image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 # (ADR-0017).
 openrecord-gpu.workspace = true
 # Official Microsoft bindings (MIT OR Apache-2.0). Windows.Graphics.Capture
-# plus the Direct3D 11 interop it needs (ADR-0008).
+# plus the Direct3D 11 interop it needs (ADR-0008); window enumeration and
+# DWM cloaking for window capture; the module handle the window-capture
+# tests register their own test window class with.
 windows = { workspace = true, features = [
     "std",
     "Foundation",
@@ -36,13 +38,16 @@ windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
     "Win32_System_Performance",
     "Win32_System_WinRT",
     "Win32_System_WinRT_Direct3D11",
     "Win32_System_WinRT_Graphics_Capture",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]

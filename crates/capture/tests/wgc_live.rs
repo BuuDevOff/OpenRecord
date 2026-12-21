@@ -29,7 +29,13 @@ fn captures_the_primary_display() {
     let clock = Arc::new(SystemMediaClock::new());
     let port = WindowsCapturePort::new(clock.clone());
 
-    let sources = block_on(port.enumerate()).expect("enumerate displays");
+    // Displays come first; windows follow, and their titles are user
+    // content, so only displays are printed.
+    let sources: Vec<_> = block_on(port.enumerate())
+        .expect("enumerate displays")
+        .into_iter()
+        .filter(|source| source.kind == VideoSourceKind::Display)
+        .collect();
     assert!(!sources.is_empty(), "no display found");
     for source in &sources {
         println!(
@@ -39,7 +45,6 @@ fn captures_the_primary_display() {
             source.native_resolution,
             source.max_frame_rate
         );
-        assert_eq!(source.kind, VideoSourceKind::Display);
     }
     let primary = &sources[0];
 

@@ -1,4 +1,4 @@
-//! A Windows.Graphics.Capture session for one display.
+//! A Windows.Graphics.Capture session for one display or window.
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,6 +25,7 @@ use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 use super::backend_error;
 use super::d3d::GpuContext;
 use super::gpu_delivery::{Copied, GpuDelivery};
+use super::window_watch::WindowWatch;
 use crate::shared::{DropNewestProducer, Lifecycle};
 
 /// Buffers in the WGC frame pool. Two lets the compositor render one frame
@@ -250,12 +251,22 @@ pub(super) struct Shared {
     pub qpc_offset_nanos: i64,
     pub stats: Arc<WgcStats>,
     pub device_lost_reported: AtomicBool,
+    pub source_closed_reported: AtomicBool,
 }
 
 impl Shared {
     /// Lifecycle events are best effort, as in every capture backend.
     pub(super) fn emit(&self, event: CaptureEvent) {
         let _ = self.events.try_send(event);
+    }
+
+    /// Emit `SourceClosed` once, whoever notices first: WGC's `Closed`
+    /// event or the window watch.
+    pub(super) fn report_source_closed(&self) {
+        if !self.source_closed_reported.swap(true, Ordering::AcqRel) {
+            info!(source = %self.descriptor.id, "captured source closed");
+            self.emit(CaptureEvent::SourceClosed);
+        }
     }
 
     /// Frame callback: copy the frame (to the CPU or into a pooled
@@ -397,7 +408,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A live WGC capture of one display.
+/// A live WGC capture of one display or window.
 pub struct WgcCaptureSession {
     pub(super) shared: Arc<Shared>,
     pub(super) item: GraphicsCaptureItem,
@@ -405,6 +416,8 @@ pub struct WgcCaptureSession {
     pub(super) session: GraphicsCaptureSession,
     pub(super) frame_token: i64,
     pub(super) closed_token: i64,
+    /// Watches a captured window for closing (windows only).
+    pub(super) window_watch: Option<WindowWatch>,
 }
 
 impl fmt::Debug for WgcCaptureSession {
@@ -424,6 +437,9 @@ impl WgcCaptureSession {
         // Errors here mean the objects are already gone; nothing to undo.
         let _ = self.pool.RemoveFrameArrived(self.frame_token);
         let _ = self.item.RemoveClosed(self.closed_token);
+        if let Some(mut watch) = self.window_watch.take() {
+            watch.stop();
+        }
         let _ = self.session.Close();
         let _ = self.pool.Close();
         // The callbacks may still hold `shared` until WinRT releases them;
