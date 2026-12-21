@@ -16,6 +16,7 @@
 //! stays in the new graph as a *ghost* for that). A removed node stops at
 //! the block boundary.
 
+pub mod check;
 pub mod compile;
 pub mod compiled;
 pub mod convert;

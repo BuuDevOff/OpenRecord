@@ -31,6 +31,7 @@ use openrecord_application::ports::audio_engine::{
 };
 use openrecord_domain::audio_routing::{BusKind, TapPoint};
 
+use super::check::Layout;
 use super::compiled::{CompiledGraph, ConnRt, NodeOp, NodeRt, RouteRt, NO_SOURCE};
 use super::convert::{default_routes, Route};
 use crate::config::BLOCK_FRAMES;
@@ -262,8 +263,11 @@ impl GraphCompiler {
         let order = self
             .order_with_ghosts(plan)
             .unwrap_or_else(|| order.to_vec());
-        match self.build(plan, &order, source_slot, &mut build) {
-            Ok(compiled) => Ok(self.commit(build, compiled)),
+        let checked = self
+            .build(plan, &order, source_slot, &mut build)
+            .and_then(|structure| self.check(&structure).map(|()| structure));
+        match checked {
+            Ok(structure) => Ok(self.commit(build, structure)),
             Err(error) => {
                 self.param_slots.free.extend(build.allocated);
                 for (slot, _, _) in build.new_meters {
@@ -272,6 +276,20 @@ impl GraphCompiler {
                 Err(error)
             }
         }
+    }
+
+    /// Refuse a structure the mixer could not render within its arena
+    /// ([`check`](super::check)); it never reaches the mixer.
+    fn check(&self, (nodes, connections, routes): &Structure) -> Result<(), AudioEngineError> {
+        super::check::check(&Layout {
+            nodes,
+            connections,
+            routes,
+            arena_len: arena_len(nodes),
+            params: self.params.capacity(),
+            meters: self.meters.capacity(),
+        })
+        .map_err(|fault| AudioEngineError::InvalidPlan(format!("compiled graph refused: {fault}")))
     }
 
     /// A render order where, besides every connection of `plan`, each
@@ -567,16 +585,13 @@ impl GraphCompiler {
                 .activate(slot as usize, target, usize::from(channels));
         }
 
-        let arena_len = nodes.last().map_or(0, |n| {
-            n.post as usize + usize::from(n.out_channels) * BLOCK_FRAMES
-        });
         let graph = CompiledGraph::new(
             generation,
             nodes.clone(),
             connections.clone(),
             routes.clone(),
             std::mem::take(&mut build.fresh),
-            arena_len,
+            arena_len(&nodes),
         );
         self.previous = Previous {
             nodes: build.nodes,
@@ -587,6 +602,14 @@ impl GraphCompiler {
         };
         Compiled::Graph(Box::new(graph))
     }
+}
+
+/// Samples of the arena of a graph with `nodes`: up to the end of the
+/// last node's post-fader signal.
+fn arena_len(nodes: &[NodeRt]) -> usize {
+    nodes.last().map_or(0, |n| {
+        n.post as usize + usize::from(n.out_channels) * BLOCK_FRAMES
+    })
 }
 
 fn offset_u32(value: usize) -> Result<u32, AudioEngineError> {
