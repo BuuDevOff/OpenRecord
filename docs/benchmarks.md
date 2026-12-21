@@ -776,6 +776,67 @@ bytes/s for 160 kbit/s). Not measured: the first-frame start-up cost of
 an encoder (it is opened before the recording starts), other CPUs, and
 the encoder under the load of a running capture.
 
+### Audio with 1, 2, 6, 8 and 16 tracks: engine, taps, encoders, latency
+
+AMD Ryzen 7 7800X3D, Windows 11 Pro 10.0.26300, rustc 1.100.1, release
+builds, 2026-12-22. The machine was compiling and testing other work at
+the same time (two dozen builds), so these are upper figures: the
+single-track engine row is about twice the 2026-12-12 mix table above.
+
+**Engine.** `cargo test --release -p openrecord-audio --test bench_tracks -- --ignored --nocapture`.
+Five sources on simulated devices (two 48 kHz, two 44.1 kHz microphones
+drifting by +60 and -40 ppm with ±0.5 ms of timestamp jitter, one 48 kHz
+source clicking once a second), drift correction on; a Master bus and N
+stereo tracks, each fed by every source; meters on every node; a tap on
+the Master bus and on every track, drained after every block. 30,000
+blocks (5 minutes) per run after 300 of warm-up, three runs per row;
+ranges are over the three runs.
+
+| tracks | `run_block` median µs | with `pump_taps` median µs | mean, % of real time | allocations in `run_block` | graph bytes | live heap after warm-up |
+|---|---|---|---|---|---|---|
+| 1 | 168.0 to 169.1 | 170.1 to 171.3 | 1.46 to 1.56 % | 0 | 54,884 | 6,252,306 |
+| 2 | 173.0 to 173.3 | 176.4 to 176.6 | 1.51 to 1.59 % | 0 | 62,884 | 7,046,180 |
+| 6 | 110.2 to 190.4 | 114.8 to 197.9 | 1.34 to 2.60 % | 0 | 94,884 | 10,219,708 |
+| 8 | 187.0 to 198.3 | 196.2 to 207.8 | 1.77 to 2.41 % | 0 | 110,884 | 11,805,632 |
+| 16 | 216.5 to 227.4 | 234.1 to 247.7 | 2.08 to 2.21 % | 0 | 174,884 | 18,154,416 |
+
+The engine preallocates 805,376 bytes whatever the track count. Each
+tapped track adds about 0.79 MB of heap, nearly all of it the tap's ring
+(200 blocks of stereo `f32`, 768,000 bytes). Latency, measured on 302
+clicks per run: from a click's true capture time to the media-clock time
+its block reached the tap of track 1, 40.00 ms in every run (the
+configured 30 ms plus the 10 ms block; the manual driver does not move
+the clock while it renders, so compute time is the columns above, not
+this), and every click landed at its capture time to the sample. Not
+measured: real devices, the mixer thread at its real priority, and the
+tap thread's wake-up period in the threaded engine.
+
+**Encoders.** `cargo test --release -p openrecord-audio-codecs --test bench_tracks -- --ignored --nocapture`.
+One stereo encoder per track fed 30 s of a tone per track plus low noise
+in 480-frame blocks; each block times `feed` + `drain` of every track's
+encoder one after the other on one thread, so this is the total CPU
+work (a recording runs each track's encoder on its own thread). Mean
+time per block, as a share of real time, ranges over three runs:
+
+| tracks | 16-bit PCM | 16-bit FLAC | AAC-LC 160 kbit/s (Media Foundation) |
+|---|---|---|---|
+| 1 | 0.060 to 0.080 % | 0.79 to 0.82 % | 0.78 to 0.85 % |
+| 2 | 0.11 to 0.15 % | 1.43 to 1.64 % | 1.65 to 1.72 % |
+| 6 | 0.40 to 0.41 % | 4.64 to 4.87 % | 5.20 to 5.43 % |
+| 8 | 0.53 to 0.55 % | 6.61 to 6.78 % | 6.75 to 7.19 % |
+| 16 | 0.76 to 1.05 % | 12.7 to 13.4 % | 13.7 to 14.2 % |
+
+Per track that is about 6 to 7 µs per block for PCM and 80 to 90 µs for
+FLAC and AAC. FLAC codes a 4096-sample frame at once, so its cost comes
+in bursts: with 16 tracks on one thread the 95th percentile block took
+10.9 to 11.1 ms, more than the 10 ms it stands for. Encoder latency: PCM
+puts out its first packet after 1,440 input frames (30 ms), FLAC after
+4,320 (90 ms) and AAC after 3,360 (70 ms); the AAC encoder's own
+round-trip measure of its priming gives 0 samples here. Rust heap held
+per encoder: about 88 KB for PCM and 280 KB for FLAC; the AAC encoder's
+memory is Media Foundation's and is not counted. Output: 192,000,
+about 126,000 and 20,016 bytes/s per track.
+
 ## Encode hot path (ADR-0050)
 
 Component and pipeline measurements of the GPU recording path with
