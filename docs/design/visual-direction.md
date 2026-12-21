@@ -455,10 +455,11 @@ lists it. Other scales, macOS and Linux are not checked.
 - **Fields.** A caption label (11 px, medium, muted), the control, then
   one line of help in faint text, which an error replaces in the error
   colour so the field keeps its height. Text fields are sunken wells as
-  high as a button (34 px) with a steady 2 px violet caret; focused, the
-  border takes `Palette::focus_ring` and the glow, 5.3:1 or more against
-  the panel in both themes (it was 2.3:1 with the translucent accent
-  edge). An invalid field gets an error-coloured border.
+  high as a button (34 px) with a steady 2 px violet caret. Any focus
+  lights the glow and leaves the border its colour; when the keyboard
+  moved focus there, the field also draws the shared focus ring, like
+  the other controls. An invalid field keeps its error-coloured border,
+  focused or not.
 - **Error colour.** `Palette::error_text`: `#FECACA` (red 200) on Dark
   Glass and `#7F1D1D` (red 900) on Light Glass since 2026-12-13, the
   lightest and darkest reds that keep 4.5:1 over any backdrop in the

@@ -44,6 +44,73 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — Fifteen tasks in one wave
+
+- Task / milestone: 4.1b, 4.1d, 8.4a, 9.3b, 10.2a, 11.3b.2, 12.1a,
+  13.1e.2 and 13.2d ticked; 5.7a, 5.7b, 6.1f, 7.4b and 8.1f moved on
+  and stay open; 4.1e, 8.4b, 9.3d and 13.1e.3 added for what is left.
+  ADRs 0076 to 0088 proposed.
+- How: fifteen branches, one per task, each written and tested in its
+  own worktree against `8270c36`, then applied one after the other
+  onto `main` with no conflict. Builds shared three target folders,
+  and a disk check ran after every green build (C: stayed above
+  640 GB free, so nothing was cleaned). Cargo names a workspace crate
+  by its path inside the workspace, so worktrees sharing a target
+  folder can pick up each other's builds of a crate: two agents saw
+  it. The workspace crates' builds were removed from the target folder
+  before the gate below, so the gate built every workspace crate from
+  this tree.
+- What each part does and its evidence:
+  - Window capture (4.1b, ADR-0076): windows listed after the
+    displays, captured through WGC on the display frame path; a
+    closed window is source loss after about 96 ms (WGC's own
+    `Closed` event never came, so a 100 ms watch checks the handle).
+    A live test captured a test window of its own on Windows 11;
+    titles reach no log. Record now picks the first display, not the
+    first source. No window picker yet (4.1e).
+  - DXGI Desktop Duplication (4.1d, ADR-0077): the display fallback
+    when WGC is unsupported, with ACCESS_LOST recovery; live capture
+    of the primary display. The app does not switch to it yet, and
+    its frames carry no cursor (4.1e).
+  - Studio mode model (5.7a, ADR-0078): Preview and Program per
+    canvas, enter, leave, pick, Transition and swap, with unit tests;
+    nothing reads it yet.
+  - Transitions (5.7b, ADR-0079): cut, fade and wipe on the CPU
+    reference compositor, progress from media time; no Direct3D 11
+    pass yet.
+  - FLAC and PCM (7.4b, ADR-0080): encoders in Rust, decoded back by
+    ffmpeg bit-exactly; no muxer accepts them yet.
+  - Track layouts (6.1f, ADR-0081): layouts checked against the AAC
+    encoder's channels and bitrates. The owner chose FFmpeg's
+    7.1-to-5.1 fold (back at unity, side at -3 dB) over ADR-0021's;
+    not applied yet.
+  - File names (8.1f, ADR-0082): a pattern with date, time, canvas,
+    scene and counter tokens on the Recording page, names made safe
+    for every OS; preferences format 7 with a migration from 6.
+  - Splitting (8.1f, ADR-0083): `Recording::start_split` changes file
+    at a keyframe on a size or duration limit, every file complete,
+    with pause; not offered in the app yet.
+  - Disk space (8.4a, ADR-0084): monitor with thresholds and a
+    preallocated reserve released before a stop; not wired (8.4b).
+  - SRT passphrase (9.3b, ADR-0085): a credential kind with the stream
+    key's ordering and rollback; mock store only; no Settings field
+    (9.3d).
+  - Plugin manifest (12.1a, ADR-0086): strict reading of
+    `openrecord-plugin.json` and a capability gate.
+  - Chat core (10.2a, ADR-0087): the Chat Global model with a bounded
+    history; no adapters or UI.
+  - Metrics (13.1e.2, ADR-0088): lock-free counters, histograms and
+    rates fed from existing reports; not shown yet (13.1e.3).
+  - Focus ring (11.3b.2) and preview exposure gate (13.2d): headless
+    UI tests.
+- Gate at `ccdf3c2`, after the workspace crates' builds were removed
+  from the target folder: fmt, clippy, architecture and deny clean;
+  2619 tests passed, 0 failed, 41 ignored.
+- CI run 50798547593 on `ccdf3c2`: green on Windows, macOS and Linux.
+- Not verified: any of it in the app's window (sessions do not open
+  it), the exposure gate and the focus ring live, Linux and macOS
+  beyond CI.
+
 ### 2026-12-21 — The release files of `c413ad0`
 
 - Task / milestone: none ticked; the release path checked again after

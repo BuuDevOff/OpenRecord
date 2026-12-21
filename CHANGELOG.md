@@ -13,6 +13,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Recording file names follow a pattern set on the Recording page of
+  Settings, with date, time and counter tokens; names are made safe for
+  every system and never overwrite a file.
+- The slider and the text field show the shared focus ring when the
+  keyboard moves to them.
+- The preview stops drawing while it cannot be seen (window minimised,
+  hidden or covered) and starts again when it shows, without touching
+  a recording or a stream.
 - Pause and resume a recording from the timer beside Record: the paused
   span is cut out of the video and of every audio track on the canvas's
   frame grid, so the file plays on without a gap and the sound stays in
