@@ -77,6 +77,7 @@ supersede an earlier one; we never edit history.
 | [0088](0088-media-pipeline-metrics.md) | Media pipeline metrics in the telemetry adapter | proposed |
 | [0089](0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md) | Dynamic stream delay and shared encoded packet storage | proposed |
 | [0090](0090-record-and-go-live-on-one-encoder.md) | Record and Go Live on one encoder | proposed |
+| [0097](0097-encoder-settings-check-and-rav1e-rate-mapping.md) | Encoder settings checked by name and mapped to rav1e | proposed |
 | [0100](0100-timestamp-guard-before-muxing.md) | Timestamp guard before muxing | proposed |
 | [0103](0103-layer-blend-modes.md) | Layer blend modes in the compositor | proposed |
 | [0106](0106-preview-device-loss-recovery-and-throttling.md) | Preview device loss recovery and throttling under load | proposed |
