@@ -367,6 +367,7 @@ impl WindowsCapturePort {
             device_lost_reported: std::sync::atomic::AtomicBool::new(false),
             source_closed_reported: std::sync::atomic::AtomicBool::new(false),
             region,
+            signal_losses: std::sync::atomic::AtomicU64::new(0),
         });
 
         let on_frame = Arc::clone(&shared);

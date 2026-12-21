@@ -257,6 +257,8 @@ pub(super) struct Shared {
     /// The region a region capture keeps, clamped to the content size
     /// (ADR-0107); `None` captures the whole content.
     pub region: Option<Mutex<RegionTracker>>,
+    /// Times the region left the source entirely (`SignalLost`).
+    pub signal_losses: AtomicU64,
 }
 
 impl Shared {
@@ -426,6 +428,9 @@ impl Shared {
         };
         let mut tracker = lock(tracker);
         if let Some(event) = tracker.resize(content_size) {
+            if event == CaptureEvent::SignalLost {
+                self.signal_losses.fetch_add(1, Ordering::Relaxed);
+            }
             info!(source = %self.descriptor.id, ?event, "capture region changed visibility");
             self.emit(event);
         }
@@ -510,7 +515,7 @@ impl VideoCaptureSession for WgcCaptureSession {
         VideoCaptureMetricsSnapshot {
             frames_delivered: self.shared.frames.delivered(),
             frames_dropped: self.shared.frames.dropped(),
-            signal_losses: 0,
+            signal_losses: self.shared.signal_losses.load(Ordering::Relaxed),
         }
     }
 }
@@ -523,7 +528,93 @@ impl Drop for WgcCaptureSession {
 
 #[cfg(test)]
 mod tests {
+    use crossbeam_channel::{bounded, Receiver};
+    use openrecord_application::ports::capture::{CaptureSourceId, VideoSourceKind};
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+
+    use super::super::d3d::create_device_of;
     use super::*;
+
+    /// The shared state of a session on a WARP device, with `region`, and
+    /// the receiver of its events.
+    fn shared_with(region: Option<RegionTracker>) -> (Shared, Receiver<CaptureEvent>) {
+        let (frame_tx, _frame_rx) = bounded(1);
+        let (event_tx, event_rx) = bounded(16);
+        let shared = Shared {
+            descriptor: VideoCaptureSourceDescriptor {
+                id: CaptureSourceId::new(r"windows.display:\\.\DISPLAY9"),
+                kind: VideoSourceKind::Display,
+                display_name: "test".into(),
+                native_resolution: Some((64, 48)),
+                max_frame_rate: None,
+                supports_hdr: false,
+                has_audio: false,
+            },
+            lifecycle: Lifecycle::default(),
+            frames: DropNewestProducer::new(frame_tx),
+            events: event_tx,
+            sink: FrameSink::Readback(Mutex::new(GpuContext::new(
+                create_device_of(D3D_DRIVER_TYPE_WARP).unwrap(),
+            ))),
+            pool_size: Mutex::new(SizeInt32 {
+                Width: 64,
+                Height: 48,
+            }),
+            qpc_offset_nanos: 0,
+            stats: Arc::default(),
+            device_lost_reported: AtomicBool::new(false),
+            source_closed_reported: AtomicBool::new(false),
+            region: region.map(Mutex::new),
+            signal_losses: AtomicU64::new(0),
+        };
+        (shared, event_rx)
+    }
+
+    #[test]
+    fn a_session_without_region_delivers_its_whole_content() {
+        let (shared, events) = shared_with(None);
+        assert_eq!(
+            shared.region_of((64, 48)),
+            Some(CaptureRegion::whole(64, 48))
+        );
+        assert_eq!(
+            shared.region_of((32, 16)),
+            Some(CaptureRegion::whole(32, 16))
+        );
+        assert!(events.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_region_session_reports_its_region_leaving_and_coming_back() {
+        let region = CaptureRegion::new(16, 8, 32, 24);
+        let (shared, events) = shared_with(Some(RegionTracker::new(region, (64, 48)).unwrap()));
+        assert_eq!(shared.region_of((64, 48)), Some(region));
+        // The window shrinks across the region, then past its origin.
+        assert_eq!(
+            shared.region_of((40, 48)),
+            Some(CaptureRegion::new(16, 8, 24, 24))
+        );
+        assert_eq!(shared.region_of((10, 10)), None);
+        assert_eq!(shared.region_of((12, 12)), None);
+        assert_eq!(shared.region_of((64, 48)), Some(region));
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            vec![CaptureEvent::SignalLost, CaptureEvent::SignalRestored]
+        );
+        assert_eq!(shared.signal_losses.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn a_closed_source_is_reported_once_whoever_notices_first() {
+        let (shared, events) = shared_with(None);
+        // WGC's Closed event and the display watch may both fire.
+        shared.report_source_closed();
+        shared.report_source_closed();
+        assert_eq!(
+            events.try_iter().collect::<Vec<_>>(),
+            vec![CaptureEvent::SourceClosed]
+        );
+    }
 
     #[test]
     fn timing_summaries_use_nearest_rank_percentiles() {

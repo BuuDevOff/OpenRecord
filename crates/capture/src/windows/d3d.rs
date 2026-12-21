@@ -30,7 +30,7 @@ pub(super) fn create_device() -> windows::core::Result<D3dDevice> {
 
 /// Create a device of `driver_type` with BGRA support. The tests use the
 /// WARP software rasterizer.
-fn create_device_of(driver_type: D3D_DRIVER_TYPE) -> windows::core::Result<D3dDevice> {
+pub(super) fn create_device_of(driver_type: D3D_DRIVER_TYPE) -> windows::core::Result<D3dDevice> {
     let mut device = None;
     let mut context = None;
     // SAFETY: every out-parameter points to a local Option that lives for
