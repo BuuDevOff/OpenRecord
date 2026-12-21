@@ -128,6 +128,7 @@ impl RecordingLauncher for ProgramRecorder {
         );
         Ok(Box::new(ProgramRecording {
             path: path.to_owned(),
+            program: Arc::clone(&self.program),
             outputs: Arc::clone(&self.outputs),
             clock,
             note,
@@ -138,6 +139,8 @@ impl RecordingLauncher for ProgramRecorder {
 /// A recording on the program pipeline.
 struct ProgramRecording {
     path: PathBuf,
+    /// The program, which says what its canvas does not draw.
+    program: Arc<WindowsProgram>,
     outputs: Arc<ProgramOutputs>,
     clock: RecordingClock,
     /// Why it has no sound.
@@ -150,7 +153,10 @@ impl LaunchedRecording for ProgramRecording {
     }
 
     fn note(&self) -> Option<String> {
-        self.note.map(|reason| reason.sentence().to_owned())
+        // A black picture matters more than missing sound.
+        self.program
+            .canvas_note()
+            .or_else(|| self.note.map(|reason| reason.sentence().to_owned()))
     }
 
     fn is_paused(&self) -> bool {

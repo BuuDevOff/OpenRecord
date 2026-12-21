@@ -91,7 +91,9 @@ pub struct CanvasShown {
     pub not_drawn: Vec<NotDrawn>,
 }
 
-/// The active scene of a [`SceneService`] as a capture source.
+/// The active scene of a [`SceneService`] as a capture source. Clones
+/// share what the last frame showed.
+#[derive(Clone)]
 pub struct ProgramCanvas {
     scenes: Arc<SceneService>,
     ports: CanvasPorts,

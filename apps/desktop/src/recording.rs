@@ -172,16 +172,21 @@ pub struct Program {
     windows: Arc<windows::WindowsProgram>,
 }
 
-/// The program of this system. Nothing is probed until the first status,
-/// start or stop.
+/// The program of this system: with NVENC, the active scene of `scenes`
+/// composed on the GPU (ADR-0061 section 14); otherwise the primary
+/// display. Nothing is probed until the first status, start or stop.
 #[cfg(windows)]
 #[must_use]
-pub fn program(clock: Arc<dyn MediaClock>, sound: Arc<crate::sound::AppAudio>) -> Program {
-    let windows = Arc::new(windows::WindowsProgram::new(
-        windows::EncoderChoice::Auto,
-        Some(sound),
-        clock,
-    ));
+pub fn program(
+    clock: Arc<dyn MediaClock>,
+    sound: Arc<crate::sound::AppAudio>,
+    scenes: Arc<openrecord_application::services::scene::SceneService>,
+    images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
+) -> Program {
+    let windows = Arc::new(
+        windows::WindowsProgram::new(windows::EncoderChoice::Auto, Some(sound), clock)
+            .with_scene(windows::SceneSource { scenes, images }),
+    );
     Program {
         outputs: Arc::new(ProgramOutputs::new(
             Arc::clone(&windows) as _,
@@ -205,7 +210,12 @@ pub fn launcher(
 /// The program of this system.
 #[cfg(not(windows))]
 #[must_use]
-pub fn program(_clock: Arc<dyn MediaClock>, _sound: Arc<crate::sound::AppAudio>) -> Program {
+pub fn program(
+    _clock: Arc<dyn MediaClock>,
+    _sound: Arc<crate::sound::AppAudio>,
+    _scenes: Arc<openrecord_application::services::scene::SceneService>,
+    _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
+) -> Program {
     Program {
         outputs: Arc::new(ProgramOutputs::new(
             Arc::new(Unavailable),
@@ -543,7 +553,12 @@ mod tests {
             NoSound::NoDevices,
             AudioEncoders::platform(),
         ));
-        let program = program(Arc::clone(&clock), Arc::clone(&sound));
+        let program = program(
+            Arc::clone(&clock),
+            Arc::clone(&sound),
+            Arc::new(openrecord_application::services::scene::SceneService::in_memory()),
+            Arc::new(openrecord_capture::ImageFileLoader::new()),
+        );
         let launcher = launcher(clock, sound, &program);
         assert_eq!(launcher.setup(), Err(NOT_ON_THIS_SYSTEM.to_owned()));
         assert!(matches!(

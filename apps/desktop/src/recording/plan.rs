@@ -141,6 +141,16 @@ impl VideoPath {
         }
     }
 
+    /// What the program captures when it composes the active scene
+    /// (ADR-0061 section 14), in one sentence for the user.
+    #[must_use]
+    pub const fn scene_setup(self) -> &'static str {
+        match self {
+            Self::NvencH264 => "The active scene, 1920×1080 at 30 fps, H.264 (NVENC).",
+            Self::SoftwareAv1 => "The active scene, 640×360 at 30 fps, AV1 (software).",
+        }
+    }
+
     /// Short name, for logs.
     #[must_use]
     pub const fn name(self) -> &'static str {
