@@ -182,7 +182,10 @@ impl MediaMetrics {
         self.audio_gate_blocks_dropped.add(dropped);
     }
 
-    /// Add what a stopped recording did. Feed each report once.
+    /// Add what a stopped [`Recording`] did: its own capture, canvas and
+    /// encoder, apart from the program pipeline. Feed each report once.
+    ///
+    /// [`Recording`]: openrecord_application::services::recording::Recording
     pub fn observe_recording(&self, report: &RecordingReport) {
         self.observe_video_stages(&report.capture, &report.canvas.pacing, &report.encode);
         if let Some(audio) = &report.audio {
@@ -190,7 +193,11 @@ impl MediaMetrics {
         }
     }
 
-    /// Add what a stopped program pipeline did. Feed each report once.
+    /// Add what a stopped program pipeline did. Feed each report once:
+    /// the one a pipeline's stop returns, or the one a program
+    /// recording's report carries when the pipeline stopped with it,
+    /// never both. Recordings and streams of the program share these
+    /// stages, so their own reports add nothing here.
     pub fn observe_pipeline(&self, report: &PipelineReport) {
         self.observe_video_stages(&report.capture, &report.canvas.pacing, &report.encode);
         if let Some(audio) = &report.audio {
