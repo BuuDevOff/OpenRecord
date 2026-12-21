@@ -32,12 +32,13 @@
 //! many seconds to rise. One exception (ADR-0111): a channel that has
 //! learnt nothing yet learns from the frame where its first sound starts
 //! after silence when that sound fills the frame's newer half from its
-//! first quarter on, as it does from the first frame after a `reset`; a
-//! source that starts silent on a frame boundary is then treated exactly
-//! as one that starts with sound. Skipping that frame put the first
-//! floor on the full sound and took 2.7 to 4.1 dB from a first word for
-//! its first 250 ms; a sound that starts later in the newer half still
-//! does. A signal
+//! first sixteenth of a frame on, as it does from the first frame after
+//! a `reset`; a source that starts silent on a frame boundary is then
+//! treated exactly as one that starts with sound. Skipping that frame
+//! put the first floor on the full sound and took 2.7 to 4.1 dB from a
+//! first word for its first 250 ms; a sound that starts later in the
+//! newer half is still skipped, since a floor learnt from a frame it
+//! fills only partly sits far below it and takes seconds to rise. A signal
 //! attenuated rather than silenced (a closed gate before the suppressor)
 //! is not silence: it pulls the floor down by the attenuation.
 //!
@@ -67,6 +68,10 @@ pub const FRAME_SECONDS: f64 = 0.01;
 /// (−160 dBFS, under the noise of 24-bit audio). A frame with a silent
 /// half passes unchanged and teaches the noise estimates nothing.
 pub const SILENCE_MEAN_SQUARE: f64 = 1e-16;
+
+/// Parts of a frame whose energies decide whether it holds digital
+/// silence or a sound's start.
+const SEGMENTS: usize = 16;
 
 /// Parameters of a [`Denoise`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -227,15 +232,15 @@ impl Denoise {
         let bins = frame / 2 + 1;
         let floor_gain = self.floor_gain.advance(hop as u32);
         for state in self.channels.iter_mut().take(channels) {
-            // Energy of each quarter of the frame: the first two are
-            // the older half, the last two the newer.
-            let quarter = (hop / 2).max(1);
-            let mut energy = [0.0; 4];
+            // Energy of each sixteenth of the frame: the first eight
+            // are the older half, the last eight the newer.
+            let segment = (frame / SEGMENTS).max(1);
+            let mut energy = [0.0; SEGMENTS];
             for i in 0..frame {
                 let x = state.input[i] * self.window[i];
                 self.re[i] = x;
                 self.im[i] = 0.0;
-                energy[(i / quarter).min(3)] += x * x;
+                energy[(i / segment).min(SEGMENTS - 1)] += x * x;
             }
             fft.forward(&mut self.re, &mut self.im);
             // Digital silence (a muted or not yet started source) says
@@ -247,12 +252,16 @@ impl Denoise {
             // A channel that has learnt nothing has no floor to pull
             // down: like the first frame after a reset, the frame where
             // its first sound starts teaches it, provided that sound
-            // fills both quarters of the newer half (a sound that starts
-            // later in the frame would put the first floor far below it).
+            // fills every sixteenth of the newer half, so it started
+            // within a sixteenth of the frame of the half's start. A
+            // sound that starts later would put the first floor far
+            // below it (5 dB lower 100 samples into a 256-sample half):
+            // that frame is skipped and the next one teaches.
             let quiet = |e: f64, samples: usize| e < SILENCE_MEAN_SQUARE * samples as f64;
-            let older = energy[0] + energy[1];
-            let newer = energy[2] + energy[3];
-            let onset = !state.learned && !quiet(energy[2], quarter) && !quiet(energy[3], quarter);
+            let older: f64 = energy[..SEGMENTS / 2].iter().sum();
+            let newer: f64 = energy[SEGMENTS / 2..].iter().sum();
+            let onset =
+                !state.learned && energy[SEGMENTS / 2..].iter().all(|&e| !quiet(e, segment));
             let silent = quiet(newer, hop) || (self.primed && quiet(older, hop) && !onset);
             if !silent {
                 state.learned = true;

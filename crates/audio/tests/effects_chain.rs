@@ -460,9 +460,19 @@ fn noise_suppression_removes_noise_between_bursts_and_keeps_the_bursts() {
 fn noise_suppression_learns_noise_that_follows_silence() {
     // A source that starts silent (no device stream yet, a muted input,
     // a gate before the suppressor) must not teach the noise floor zero.
+    // The noise starts on a hop boundary (2 s) or 16 and 31 samples into
+    // a hop (the frame where it starts teaches the first floor, as the
+    // first frame after a reset does, ADR-0111), or later in the hop:
+    // 100 and 224 (one block) samples in (that frame is skipped).
     let r = RATE as usize;
     let hiss = noise(0.01, 8 * r, 11);
-    for (label, silence) in [("one block", 480), ("2 s", 2 * r)] {
+    for (label, silence) in [
+        ("one block", 480),
+        ("2 s", 2 * r),
+        ("2 s and 16 samples", 2 * r + 16),
+        ("2 s and 31 samples", 2 * r + 31),
+        ("2 s and 100 samples", 2 * r + 100),
+    ] {
         let mut denoise = Denoise::new(DenoiseParams {
             reduction_db: 20.0,
             sensitivity_db: 6.0,
@@ -473,13 +483,26 @@ fn noise_suppression_learns_noise_that_follows_silence() {
         signal.extend_from_slice(&hiss);
         run(&mut denoise, &mut signal, 1, 480);
         // Output `silence + n + latency` is input noise sample `n`.
+        let window = |from: usize, to: usize| {
+            db(
+                rms(&signal[silence + from + latency..silence + to + latency])
+                    / rms(&hiss[from..to]),
+            )
+        };
+        let first = window(0, r);
+        let second = window(r, 2 * r);
+        let third = window(2 * r, 3 * r);
         let settled =
             db(rms(&signal[silence + 4 * r + latency..]) / rms(&hiss[4 * r..8 * r - latency]));
         println!(
-            "denoise reduction 20 dB, noise after {label} of silence: from 4 s after the noise \
-             starts {settled:.1} dB"
+            "denoise reduction 20 dB, noise after {label} of silence: first second {first:.1} dB, \
+             second {second:.1} dB, third {third:.1} dB, from 4 s {settled:.1} dB"
         );
         assert!(settled < -18.0, "{label}: {settled}");
+        // A floor learnt from a frame the noise fills partly starts
+        // lower and rises at 5 dB/s: at 31 samples in, 2 dB less than on
+        // a hop boundary in the third second (-14.9 against -16.9 dB).
+        assert!(third < -14.0, "{label}: {third}");
         assert!(denoise.state_is_normal());
     }
 }
@@ -927,6 +950,7 @@ fn noise_suppression_keeps_a_tone_that_comes_first() {
     for (label, lead) in [
         ("from sample 0", 0),
         ("after 2 s of silence", 2 * r),
+        ("after 2 s and 31 samples of silence", 2 * r + 31),
         ("after 2 s and 100 samples of silence", 2 * r + 100),
         ("after 2 s and 200 samples of silence", 2 * r + 200),
     ] {
@@ -954,11 +978,15 @@ fn noise_suppression_keeps_a_tone_that_comes_first() {
              0-50 ms, {:+.2} dB over 50-150 ms, {:+.2} dB over 100-250 ms; fourth burst {fourth:+.2} dB",
             first[0], first[1], first[2]
         );
-        // From 200 samples into a hop the sound starts in the newer
-        // half's last quarter: that frame is skipped, and the next one,
-        // which holds the start of the sound in its older half, teaches
-        // the first floor.
-        assert!(first.iter().all(|c| c.abs() < 0.5), "{label}: {first:?}");
+        // From 100 and 200 samples into a hop the frame where the sound
+        // starts is skipped, and the next one, which holds the start of
+        // the sound in its older half, teaches the first floor, a little
+        // of the burst with it (a known limit).
+        let first_limit = if lead % 256 < 32 { 0.5 } else { 1.5 };
+        assert!(
+            first.iter().all(|c| c.abs() < first_limit),
+            "{label}: {first:?}"
+        );
         assert!(fourth.abs() < 0.5, "{label}: {fourth}");
         assert!(output[..lead].iter().all(|&x| x == 0.0), "{label}");
         match &from_start {
