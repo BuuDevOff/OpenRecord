@@ -33,6 +33,7 @@ mod d3d11;
 #[cfg(windows)]
 mod d3d11_preview;
 mod preview;
+mod preview_throttle;
 mod preview_timing;
 mod scene;
 mod transition;
@@ -46,6 +47,10 @@ pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
 #[cfg(windows)]
 pub use openrecord_gpu::d3d11::{GpuPassTimes, PreviewStats, PreviewTicket, ReadWait};
 pub use preview::CpuPreviewRenderer;
+pub use preview_throttle::{
+    PreviewPressure, PreviewPressureSignal, PreviewThrottle, ThrottleConfig, ThrottleStats,
+    ThrottledPreviewRenderer,
+};
 pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer, SUMMARY_PERIOD};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
 pub use transition::{Transition, TransitionKind, WipeDirection};

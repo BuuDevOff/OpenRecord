@@ -1,0 +1,668 @@
+//! Preview throttling under load (`TASK.md` 4.9, ADR-0106).
+//!
+//! The program preview is for the user's eyes only: recordings, streams
+//! and the program output never depend on it (ADR-0028). When drawing it
+//! costs too much of the frame interval, or when the pipeline that does
+//! write files is under pressure, the preview should draw less often so
+//! that the work that matters keeps its budget.
+//!
+//! - [`PreviewThrottle`] is the policy, a pure state machine fed with the
+//!   time and the measured render times. It draws one request in
+//!   `stride`: the stride rises by one when the render's share of the time
+//!   between drawn frames stays above [`ThrottleConfig::high_load`], and
+//!   falls by one when the render would stay under
+//!   [`ThrottleConfig::low_load`] of the shorter spacing for
+//!   [`ThrottleConfig::lower_after`]. A [`PreviewPressure`] set from
+//!   outside raises the floor of the stride.
+//! - [`ThrottledPreviewRenderer`] applies it to any [`PreviewRenderer`]:
+//!   a request it skips returns the frame drawn last, so the preview keeps
+//!   its picture. A changed scene or size is always drawn, so an edit
+//!   shows at once.
+//!
+//! A hidden, covered or minimised preview is not drawn at all: the preview
+//! stage stops the preview (ADR-0034), so this module handles only the
+//! load of a preview that is seen.
+
+use std::fmt;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use openrecord_application::ports::compositor::{CompositorError, Scene};
+use openrecord_application::ports::program::PreviewRenderer;
+use openrecord_media_core::{MediaClock, VideoFrame};
+use tracing::debug;
+
+/// Load of the pipeline outside the preview, set by whoever watches it
+/// (the encoder's or the canvas's counters).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum PreviewPressure {
+    /// The preview may draw at its full rate.
+    #[default]
+    Normal,
+    /// The pipeline is behind: the preview draws at most every other
+    /// request.
+    High,
+    /// The pipeline is dropping frames: the preview draws at its slowest.
+    Critical,
+}
+
+impl PreviewPressure {
+    fn from_u8(value: u8) -> Self {
+        match value {
+            0 => Self::Normal,
+            1 => Self::High,
+            _ => Self::Critical,
+        }
+    }
+
+    fn as_u8(self) -> u8 {
+        match self {
+            Self::Normal => 0,
+            Self::High => 1,
+            Self::Critical => 2,
+        }
+    }
+}
+
+/// A [`PreviewPressure`] shared between the code that measures the load
+/// and the preview. Clones share the same value.
+#[derive(Debug, Clone, Default)]
+pub struct PreviewPressureSignal(Arc<AtomicU8>);
+
+impl PreviewPressureSignal {
+    /// A signal at [`PreviewPressure::Normal`].
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Set the pressure.
+    pub fn set(&self, pressure: PreviewPressure) {
+        self.0.store(pressure.as_u8(), Ordering::Relaxed);
+    }
+
+    /// The pressure now.
+    #[must_use]
+    pub fn get(&self) -> PreviewPressure {
+        PreviewPressure::from_u8(self.0.load(Ordering::Relaxed))
+    }
+}
+
+/// How [`PreviewThrottle`] decides.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ThrottleConfig {
+    /// Time between two requests of the preview: one frame at its rate.
+    pub frame_interval: Duration,
+    /// Slowest rate: one request drawn in `max_stride`. At least 1.
+    pub max_stride: u32,
+    /// The stride rises when the smoothed render time exceeds this share
+    /// of the time between drawn frames.
+    pub high_load: f64,
+    /// The stride falls when the smoothed render time would stay under
+    /// this share of the time between drawn frames at the next lower
+    /// stride.
+    pub low_load: f64,
+    /// Renders in a row over `high_load` before the stride rises.
+    pub raise_after: u32,
+    /// How long the render must stay under `low_load` before the stride
+    /// falls by one.
+    pub lower_after: Duration,
+}
+
+impl ThrottleConfig {
+    /// The defaults for a preview drawn every `frame_interval`: down to a
+    /// quarter of its rate, rising over 75 % of the time between drawn
+    /// frames for three renders, falling after two seconds under 50 %.
+    #[must_use]
+    pub fn for_interval(frame_interval: Duration) -> Self {
+        Self {
+            frame_interval,
+            max_stride: 4,
+            high_load: 0.75,
+            low_load: 0.5,
+            raise_after: 3,
+            lower_after: Duration::from_secs(2),
+        }
+    }
+}
+
+/// Counters of a [`PreviewThrottle`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ThrottleStats {
+    /// Requests seen.
+    pub requests: u64,
+    /// Requests drawn.
+    pub drawn: u64,
+    /// Requests answered with the frame drawn last.
+    pub skipped: u64,
+    /// Times the stride rose.
+    pub raised: u64,
+    /// Times the stride fell.
+    pub lowered: u64,
+}
+
+/// The throttling policy (see the module documentation). It has no clock
+/// of its own: `now` is the time since any fixed origin on a monotonic
+/// clock.
+#[derive(Debug, Clone)]
+pub struct PreviewThrottle {
+    config: ThrottleConfig,
+    /// The stride the measured load asks for.
+    stride: u32,
+    /// Smoothed render time.
+    smoothed: Option<Duration>,
+    /// Renders in a row over `high_load`.
+    over: u32,
+    /// Since when the render stays under `low_load`.
+    calm_since: Option<Duration>,
+    /// When the last drawn request came.
+    last_draw: Option<Duration>,
+    stats: ThrottleStats,
+}
+
+impl PreviewThrottle {
+    /// A throttle at full rate.
+    #[must_use]
+    pub fn new(config: ThrottleConfig) -> Self {
+        Self {
+            config: ThrottleConfig {
+                max_stride: config.max_stride.max(1),
+                ..config
+            },
+            stride: 1,
+            smoothed: None,
+            over: 0,
+            calm_since: None,
+            last_draw: None,
+            stats: ThrottleStats::default(),
+        }
+    }
+
+    /// Counters so far.
+    #[must_use]
+    pub fn stats(&self) -> ThrottleStats {
+        self.stats
+    }
+
+    /// The smoothed render time, once a render was measured.
+    #[must_use]
+    pub fn smoothed_render(&self) -> Option<Duration> {
+        self.smoothed
+    }
+
+    /// One request drawn in this many under `pressure`: the stride the
+    /// load asks for, raised to the floor the pressure sets.
+    #[must_use]
+    pub fn stride(&self, pressure: PreviewPressure) -> u32 {
+        let floor = match pressure {
+            PreviewPressure::Normal => 1,
+            PreviewPressure::High => 2,
+            PreviewPressure::Critical => self.config.max_stride,
+        };
+        self.stride.max(floor).min(self.config.max_stride)
+    }
+
+    /// A request came at `now`: whether to draw it. `forced` draws it
+    /// whatever the stride (a changed scene or size). A drawn request
+    /// should be followed by [`record_render`](Self::record_render).
+    pub fn admit(&mut self, now: Duration, pressure: PreviewPressure, forced: bool) -> bool {
+        self.stats.requests += 1;
+        let stride = self.stride(pressure);
+        // Requests come one interval apart, give or take the loop's
+        // jitter: half an interval of slack keeps one drawn in `stride`.
+        let spacing = self
+            .config
+            .frame_interval
+            .saturating_mul(stride)
+            .saturating_sub(self.config.frame_interval / 2);
+        let due = match self.last_draw {
+            None => true,
+            Some(last) => stride <= 1 || now.saturating_sub(last) >= spacing,
+        };
+        if forced || due {
+            self.stats.drawn += 1;
+            self.last_draw = Some(now);
+            true
+        } else {
+            self.stats.skipped += 1;
+            false
+        }
+    }
+
+    /// A drawn request took `render`, measured at `now`.
+    pub fn record_render(&mut self, render: Duration, now: Duration) {
+        let smoothed = match self.smoothed {
+            None => render,
+            Some(previous) => (previous.saturating_mul(3) + render) / 4,
+        };
+        self.smoothed = Some(smoothed);
+        let interval = self.config.frame_interval.as_secs_f64();
+        if interval <= 0.0 {
+            return;
+        }
+        let cost = smoothed.as_secs_f64();
+        let share = cost / (interval * f64::from(self.stride));
+        if share > self.config.high_load {
+            self.calm_since = None;
+            self.over += 1;
+            if self.over >= self.config.raise_after && self.stride < self.config.max_stride {
+                self.stride += 1;
+                self.over = 0;
+                self.stats.raised += 1;
+                debug!(
+                    stride = self.stride,
+                    render_us = smoothed.as_micros(),
+                    "the program preview draws less often"
+                );
+            }
+            return;
+        }
+        self.over = 0;
+        let lower = self.stride - 1;
+        if lower == 0 || cost / (interval * f64::from(lower)) >= self.config.low_load {
+            self.calm_since = None;
+            return;
+        }
+        let since = *self.calm_since.get_or_insert(now);
+        if now.saturating_sub(since) >= self.config.lower_after {
+            self.stride = lower;
+            self.calm_since = Some(now);
+            self.stats.lowered += 1;
+            debug!(
+                stride = self.stride,
+                render_us = smoothed.as_micros(),
+                "the program preview draws more often"
+            );
+        }
+    }
+}
+
+/// The frame drawn last, kept while the throttle may answer with it.
+struct LastDrawn {
+    scene: Scene,
+    width: u32,
+    height: u32,
+    rows: Vec<u8>,
+}
+
+struct State {
+    throttle: PreviewThrottle,
+    last: Option<LastDrawn>,
+}
+
+/// A [`PreviewRenderer`] that draws one request in the
+/// [`PreviewThrottle`]'s stride and answers the others with the frame
+/// drawn last (see the module documentation). Render times are measured
+/// on `clock`.
+pub struct ThrottledPreviewRenderer {
+    inner: Arc<dyn PreviewRenderer>,
+    clock: Arc<dyn MediaClock>,
+    pressure: PreviewPressureSignal,
+    state: Mutex<State>,
+}
+
+impl fmt::Debug for ThrottledPreviewRenderer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ThrottledPreviewRenderer")
+            .field("pressure", &self.pressure.get())
+            .field("stats", &self.stats())
+            .finish_non_exhaustive()
+    }
+}
+
+fn since_epoch(clock: &dyn MediaClock) -> Duration {
+    let nanos = clock.now().as_nanos().unwrap_or(0);
+    Duration::from_nanos(u64::try_from(nanos).unwrap_or(0))
+}
+
+impl ThrottledPreviewRenderer {
+    /// Throttle `inner` with `config`, under the pressure of `pressure`.
+    #[must_use]
+    pub fn new(
+        inner: Arc<dyn PreviewRenderer>,
+        config: ThrottleConfig,
+        clock: Arc<dyn MediaClock>,
+        pressure: PreviewPressureSignal,
+    ) -> Self {
+        Self {
+            inner,
+            clock,
+            pressure,
+            state: Mutex::new(State {
+                throttle: PreviewThrottle::new(config),
+                last: None,
+            }),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        // Counters and a frame: still usable after a panic elsewhere.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The throttle's counters.
+    #[must_use]
+    pub fn stats(&self) -> ThrottleStats {
+        self.state().throttle.stats()
+    }
+
+    /// The stride now: one request drawn in this many.
+    #[must_use]
+    pub fn stride(&self) -> u32 {
+        self.state().throttle.stride(self.pressure.get())
+    }
+}
+
+impl PreviewRenderer for ThrottledPreviewRenderer {
+    fn render(
+        &self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        width: u32,
+        height: u32,
+    ) -> Result<Vec<u8>, CompositorError> {
+        let pressure = self.pressure.get();
+        let start = since_epoch(self.clock.as_ref());
+        {
+            let mut state = self.state();
+            let unchanged = state.last.as_ref().is_some_and(|last| {
+                last.width == width && last.height == height && last.scene == *scene
+            });
+            if !state.throttle.admit(start, pressure, !unchanged) {
+                if let Some(last) = &state.last {
+                    return Ok(last.rows.clone());
+                }
+            }
+        }
+        let rows = self.inner.render(scene, sources, width, height)?;
+        let end = since_epoch(self.clock.as_ref());
+        let mut state = self.state();
+        state.throttle.record_render(end.saturating_sub(start), end);
+        // Keep the frame only while requests may be skipped: at full rate
+        // nothing is copied.
+        state.last = (state.throttle.stride(pressure) > 1).then(|| LastDrawn {
+            scene: scene.clone(),
+            width,
+            height,
+            rows: rows.clone(),
+        });
+        Ok(rows)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicU64;
+
+    use openrecord_application::ports::compositor::{Layer, Rect};
+    use openrecord_media_core::ManualMediaClock;
+
+    use super::*;
+
+    const INTERVAL: Duration = Duration::from_micros(33_333);
+
+    fn ms(value: u64) -> Duration {
+        Duration::from_millis(value)
+    }
+
+    /// Requests every interval, each drawn one taking `render`: the
+    /// drawn requests' indices.
+    fn run(throttle: &mut PreviewThrottle, from: u64, count: u64, render: Duration) -> Vec<u64> {
+        let mut drawn = Vec::new();
+        for index in from..from + count {
+            let now = INTERVAL.saturating_mul(u32::try_from(index).unwrap());
+            if throttle.admit(now, PreviewPressure::Normal, false) {
+                throttle.record_render(render, now + render);
+                drawn.push(index);
+            }
+        }
+        drawn
+    }
+
+    #[test]
+    fn a_cheap_preview_draws_every_request() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(INTERVAL));
+        let drawn = run(&mut throttle, 0, 300, ms(5));
+        assert_eq!(drawn.len(), 300);
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 1);
+        assert_eq!(throttle.stats().skipped, 0);
+    }
+
+    #[test]
+    fn a_costly_preview_draws_less_often_and_settles() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(INTERVAL));
+        // 30 ms of a 33 ms interval: 90 %. Three renders raise the stride
+        // to 2 (45 %), where it stays: one request in two is drawn.
+        let first = run(&mut throttle, 0, 3, ms(30));
+        assert_eq!(first, vec![0, 1, 2]);
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 2);
+        let next = run(&mut throttle, 3, 300, ms(30));
+        assert_eq!(next.len(), 150);
+        assert!(
+            next.windows(2).all(|pair| pair[1] - pair[0] == 2),
+            "{next:?}"
+        );
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 2);
+        assert_eq!(throttle.stats().raised, 1);
+        assert_eq!(throttle.stats().lowered, 0);
+    }
+
+    #[test]
+    fn the_stride_stops_at_its_ceiling() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(INTERVAL));
+        // 200 ms a render: more than four intervals.
+        run(&mut throttle, 0, 600, ms(200));
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 4);
+        assert_eq!(throttle.stats().raised, 3);
+    }
+
+    #[test]
+    fn the_stride_falls_once_the_load_stays_low() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(INTERVAL));
+        run(&mut throttle, 0, 60, ms(30));
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 2);
+        // The scene got cheap: 5 ms. The smoothed time comes down within
+        // a few renders, then two seconds under 50 % lower the stride.
+        let drawn = run(&mut throttle, 60, 120, ms(5));
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 1);
+        assert_eq!(throttle.stats().lowered, 1);
+        // Not before two seconds: the smoothed time fell under 50 % of one
+        // interval at request 64, and the stride fell at request 126.
+        assert!(drawn.contains(&124) && !drawn.contains(&125), "{drawn:?}");
+        let tail: Vec<u64> = drawn.into_iter().filter(|index| *index >= 126).collect();
+        assert_eq!(tail, (126..180).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_load_between_the_thresholds_keeps_the_stride() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(INTERVAL));
+        run(&mut throttle, 0, 30, ms(30));
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 2);
+        // 20 ms: 30 % of two intervals (no rise), 60 % of one (no fall).
+        run(&mut throttle, 30, 600, ms(20));
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 2);
+        assert_eq!(throttle.stats().lowered, 0);
+    }
+
+    #[test]
+    fn pressure_sets_a_floor() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(INTERVAL));
+        assert_eq!(throttle.stride(PreviewPressure::Normal), 1);
+        assert_eq!(throttle.stride(PreviewPressure::High), 2);
+        assert_eq!(throttle.stride(PreviewPressure::Critical), 4);
+        let mut drawn = 0;
+        for index in 0..120_u32 {
+            if throttle.admit(INTERVAL * index, PreviewPressure::Critical, false) {
+                drawn += 1;
+            }
+        }
+        assert_eq!(drawn, 30);
+    }
+
+    #[test]
+    fn forced_requests_are_always_drawn() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(INTERVAL));
+        assert!(throttle.admit(ms(0), PreviewPressure::Critical, false));
+        assert!(!throttle.admit(INTERVAL, PreviewPressure::Critical, false));
+        assert!(throttle.admit(INTERVAL * 2, PreviewPressure::Critical, true));
+        // The forced draw restarts the spacing.
+        assert!(!throttle.admit(INTERVAL * 4, PreviewPressure::Critical, false));
+        assert!(throttle.admit(INTERVAL * 6, PreviewPressure::Critical, false));
+    }
+
+    #[test]
+    fn jitter_of_requests_keeps_one_in_stride() {
+        let mut throttle = PreviewThrottle::new(ThrottleConfig::for_interval(INTERVAL));
+        let mut drawn = 0;
+        for index in 0..400_u32 {
+            // ±8 ms around each tick.
+            let jitter = if index % 2 == 0 {
+                ms(8)
+            } else {
+                Duration::ZERO
+            };
+            let now = (INTERVAL * index + ms(8)).saturating_sub(jitter);
+            if throttle.admit(now, PreviewPressure::High, false) {
+                drawn += 1;
+            }
+        }
+        assert_eq!(drawn, 200);
+    }
+
+    /// Draws a frame filled with its count, advancing the clock by the
+    /// render time it is given.
+    #[derive(Debug)]
+    struct FakeRenderer {
+        clock: Arc<ManualMediaClock>,
+        cost: Mutex<Duration>,
+        calls: AtomicU64,
+    }
+
+    impl PreviewRenderer for FakeRenderer {
+        fn render(
+            &self,
+            _scene: &Scene,
+            _sources: &[VideoFrame],
+            width: u32,
+            height: u32,
+        ) -> Result<Vec<u8>, CompositorError> {
+            let call = self.calls.fetch_add(1, Ordering::Relaxed) + 1;
+            self.clock
+                .advance(*self.cost.lock().unwrap_or_else(PoisonError::into_inner));
+            let len = usize::try_from(width * height * 4).unwrap();
+            Ok(vec![u8::try_from(call % 256).unwrap(); len])
+        }
+    }
+
+    struct Rig {
+        clock: Arc<ManualMediaClock>,
+        fake: Arc<FakeRenderer>,
+        pressure: PreviewPressureSignal,
+        throttled: ThrottledPreviewRenderer,
+    }
+
+    fn rig(cost: Duration) -> Rig {
+        let clock = Arc::new(ManualMediaClock::new());
+        let fake = Arc::new(FakeRenderer {
+            clock: Arc::clone(&clock),
+            cost: Mutex::new(cost),
+            calls: AtomicU64::new(0),
+        });
+        let pressure = PreviewPressureSignal::new();
+        let throttled = ThrottledPreviewRenderer::new(
+            Arc::clone(&fake) as Arc<dyn PreviewRenderer>,
+            ThrottleConfig::for_interval(INTERVAL),
+            Arc::clone(&clock) as Arc<dyn MediaClock>,
+            pressure.clone(),
+        );
+        Rig {
+            clock,
+            fake,
+            pressure,
+            throttled,
+        }
+    }
+
+    impl Rig {
+        /// One request at the next tick; the first byte of the frame.
+        fn request(&self, scene: &Scene, tick: u32) -> u8 {
+            self.clock
+                .set(openrecord_media_core::Timestamp::from_nanos(
+                    i64::try_from((INTERVAL * tick).as_nanos()).unwrap(),
+                ))
+                .unwrap();
+            self.throttled.render(scene, &[], 4, 2).unwrap()[0]
+        }
+    }
+
+    fn scene(background: u8) -> Scene {
+        Scene {
+            background: [background, 0, 0],
+            layers: vec![Layer::new(0, Rect::new(0.0, 0.0, 4.0, 2.0))],
+        }
+    }
+
+    #[test]
+    fn skipped_requests_return_the_frame_drawn_last() {
+        let rig = rig(ms(30));
+        let scene = scene(1);
+        let frames: Vec<u8> = (0..12).map(|tick| rig.request(&scene, tick)).collect();
+        // Three renders over budget raise the stride to 2; from then on
+        // every other request repeats the frame before it.
+        assert_eq!(frames, vec![1, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7]);
+        assert_eq!(rig.fake.calls.load(Ordering::Relaxed), 7);
+        assert_eq!(rig.throttled.stride(), 2);
+        let stats = rig.throttled.stats();
+        assert_eq!((stats.drawn, stats.skipped), (7, 5));
+    }
+
+    #[test]
+    fn a_changed_scene_or_size_is_drawn_at_once() {
+        let rig = rig(ms(30));
+        let first = scene(1);
+        for tick in 0..3 {
+            rig.request(&first, tick);
+        }
+        assert_eq!(rig.throttled.stride(), 2);
+        let calls = rig.fake.calls.load(Ordering::Relaxed);
+        // Tick 3 would be skipped with the same scene; an edit is drawn.
+        rig.request(&scene(2), 3);
+        assert_eq!(rig.fake.calls.load(Ordering::Relaxed), calls + 1);
+        // A new size is drawn too, at the size asked for.
+        let rows = rig.throttled.render(&scene(2), &[], 2, 2).unwrap();
+        assert_eq!(rows.len(), 16);
+        assert_eq!(rig.fake.calls.load(Ordering::Relaxed), calls + 2);
+    }
+
+    #[test]
+    fn pressure_from_outside_throttles_a_cheap_preview() {
+        let rig = rig(ms(1));
+        let scene = scene(1);
+        assert_eq!((0..4).map(|tick| rig.request(&scene, tick)).max(), Some(4));
+        rig.pressure.set(PreviewPressure::Critical);
+        // The frame drawn at full rate was not kept, so the first request
+        // under pressure is drawn and kept.
+        let frames: Vec<u8> = (4..12).map(|tick| rig.request(&scene, tick)).collect();
+        assert_eq!(frames, vec![5, 5, 5, 5, 6, 6, 6, 6]);
+        rig.pressure.set(PreviewPressure::Normal);
+        let frames: Vec<u8> = (12..15).map(|tick| rig.request(&scene, tick)).collect();
+        assert_eq!(frames, vec![7, 8, 9]);
+    }
+
+    #[test]
+    fn at_full_rate_nothing_is_kept() {
+        let rig = rig(ms(1));
+        let scene = scene(1);
+        for tick in 0..10 {
+            rig.request(&scene, tick);
+        }
+        assert!(rig.throttled.state().last.is_none());
+        assert_eq!(rig.throttled.stats().skipped, 0);
+        // The render time is measured on the clock the fake advances.
+        assert_eq!(
+            rig.throttled.state().throttle.smoothed_render(),
+            Some(ms(1))
+        );
+    }
+}
