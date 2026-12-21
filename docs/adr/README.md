@@ -90,6 +90,7 @@ supersede an earlier one; we never edit history.
 | [0111](0111-limiter-entry-ceiling-and-first-noise-floor.md) | Limiter entry ceiling and the suppressor's first noise floor | proposed |
 | [0112](0112-graph-validation-and-fading-out-removed-nodes.md) | Graph validation and fading out removed nodes | proposed |
 | [0113](0113-monitor-buffers-latency-and-feedback-prevention.md) | Monitor buffers, path latency and feedback prevention | proposed |
+| [0137](0137-wasapi-endpoint-details-and-application-sessions.md) | WASAPI endpoint details and application audio sessions | proposed |
 
 ## Writing a new ADR
 
