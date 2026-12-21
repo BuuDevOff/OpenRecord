@@ -52,7 +52,10 @@ otherwise.
   enqueued with the drop-newest producer of every backend.
 - **Time.** `LastPresentTime` is a QPC count. It is converted to
   nanoseconds with the QPC frequency and moved onto the media clock with
-  the offset sampled at open, as WGC frames are, and kept non-decreasing.
+  the offset sampled at open, as WGC frames are, and kept non-decreasing
+  and no earlier than the open time: the first image of a new
+  duplication carries the time the desktop last changed, which on a
+  still desktop can predate the session.
 - **Recovery.** `DXGI_ERROR_ACCESS_LOST` drops the duplication and
   re-creates it at once. If that fails (`E_ACCESSDENIED` on the secure
   desktop, `DXGI_ERROR_SESSION_DISCONNECTED`,
@@ -123,6 +126,9 @@ times and received a full desktop image after it.
   delivery, HDR formats, and a real `ACCESS_LOST` (no mode change or
   secure desktop was triggered during the tests; the recovery rules are
   covered by the scripted tests).
+- An acquisition that keeps failing for another reason than a lost
+  access or device re-creates the duplication every 10 ms, with a log
+  line each time; the backoff does not carry across recoveries.
 - The app still builds `WindowsCapturePort` directly; switching its
   composition root to `display_capture_port` is a separate change.
 
