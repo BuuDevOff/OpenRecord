@@ -28,6 +28,11 @@ use crate::views::production::arrange;
 /// The hint of the display, window or color a source uses now.
 const IN_USE: &str = "In use";
 
+/// The most displays or windows a menu lists, front first, so that it
+/// fits the window: the one in use is listed past them, and a caption
+/// says how many more there are.
+const MOST_LISTED: usize = 12;
+
 /// Colors offered for color sources, as `0xRRGGBBAA`.
 pub(super) const COLORS: [(&str, u32); 6] = [
     ("Violet", DEFAULT_COLOR_RGBA),
@@ -164,6 +169,7 @@ fn target_lines(
     let mut lines: Vec<MenuLine> = list
         .iter()
         .enumerate()
+        .filter(|(index, target)| *index < MOST_LISTED || in_use(target))
         .map(|(index, target)| {
             hinted(
                 entry(
@@ -175,6 +181,14 @@ fn target_lines(
             )
         })
         .collect();
+    let hidden = list
+        .iter()
+        .skip(MOST_LISTED)
+        .filter(|target| !in_use(target))
+        .count();
+    if hidden > 0 {
+        lines.push(MenuLine::Caption(format!("{hidden} more not listed.")));
+    }
     if current.is_some() && !list.iter().any(in_use) {
         lines.push(MenuLine::Caption(missing.into()));
     }
@@ -565,6 +579,31 @@ mod tests {
         };
         let lines = settings(SourceKindTag::Window, |_, _| {}, &empty);
         assert_eq!(lines[1], "(No window found.)");
+    }
+
+    #[test]
+    fn a_long_window_list_shows_the_front_ones_and_the_one_in_use() {
+        let windows: Vec<_> = (0..20)
+            .map(|n| target(&format!("w{n}"), &format!("Window {n}")))
+            .collect();
+        let lists = CaptureLists {
+            displays: Targets::Loading,
+            windows: Targets::Listed(windows),
+        };
+        let choose_last = |service: &SceneService, source| {
+            let kind = SourceKind::Window {
+                target: Some(target("w19", "Window 19")),
+                cursor: true,
+            };
+            service.set_source_kind(source, kind, None).unwrap();
+        };
+        let lines = settings(SourceKindTag::Window, choose_last, &lists);
+        let entries: Vec<_> = lines.iter().filter(|l| l.starts_with("Window")).collect();
+        assert_eq!(entries.len(), MOST_LISTED + 1);
+        assert_eq!(entries[MOST_LISTED], "Window 19 [In use]");
+        assert!(lines.contains(&"(7 more not listed.)".to_owned()));
+        let lines = settings(SourceKindTag::Window, |_, _| {}, &lists);
+        assert!(lines.contains(&"(8 more not listed.)".to_owned()));
     }
 
     #[test]
