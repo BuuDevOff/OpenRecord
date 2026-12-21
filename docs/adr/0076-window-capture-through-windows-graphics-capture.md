@@ -100,8 +100,11 @@ thread, and shown as "The window was closed." when it closes.
 ## Consequences
 
 - Window sources work in the program preview when a scene carries a
-  window key. There is no window picker yet: `CaptureTargets` (frozen in
-  `ports/program.rs`) lists displays only.
+  window key. *Amended 2026-12-21, with the owner's approval to change the
+  frozen `ports/program.rs`:* `CaptureTargets::windows` lists the windows
+  of `enumerate`, and a window source's menu offers them by title (shown,
+  never logged). A key names a window handle, so a chosen window does not
+  survive a restart of that window or of the system yet.
 - Callers that take the first enumerated source as the primary display
   must filter on `VideoSourceKind::Display`; the desktop recording does.
 - Minimized windows are listed but WGC delivers no frames for them until
