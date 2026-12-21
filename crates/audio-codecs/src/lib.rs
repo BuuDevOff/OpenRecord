@@ -4,13 +4,16 @@
 //! `openrecord_application::ports::encoding` with the Windows Media
 //! Foundation AAC-LC encoder ([`MfAacEncoder`], backend
 //! [`MF_AAC_BACKEND`]) and offers its decoder ([`MfAacDecoder`]) to check
-//! encoded streams. Opus is deferred (ADR-0022). Off Windows,
-//! [`AudioCodecRegistry`] reports no backend.
+//! encoded streams, and with two portable encoders written in Rust: FLAC
+//! ([`flac::FlacEncoder`], 16 or 24 bits) and raw PCM
+//! ([`lpcm::PcmEncoder`], signed 16 or 24-bit or 32-bit float, little
+//! endian). Opus is deferred (ADR-0022). Off Windows,
+//! [`AudioCodecRegistry`] reports the FLAC and PCM backends only.
 //!
 //! The pieces that do not touch the operating system are portable and
 //! public: [`asc`] reads and writes `AudioSpecificConfig` records and
-//! [`pcm`] turns timestamped frames into the gap-free 16-bit stream the
-//! encoder needs.
+//! [`pcm`] turns timestamped frames into the gap-free sample stream the
+//! encoders need.
 //!
 //! As in `openrecord-capture` and `openrecord-audio-devices`, unsafe
 //! code is denied at the crate root and allowed only inside the Windows
@@ -31,9 +34,12 @@ use std::fmt;
 use async_trait::async_trait;
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::ports::encoding::{
-    AudioCodec, AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, EncoderError,
-    EncodingPort, VideoEncoder, VideoEncoderConfig,
+    AudioCodec, AudioEncoder, AudioEncoderConfig, BackendDescriptor, BackendId, BackendKind,
+    EncoderError, EncodingPort, VideoEncoder, VideoEncoderConfig,
 };
+
+use crate::flac::{FlacDepth, FlacEncoder};
+use crate::lpcm::{PcmEncoder, PcmFormat};
 
 #[cfg(windows)]
 pub use mf::{MfAacDecoder, MfAacEncoder};
@@ -120,7 +126,7 @@ impl AudioCodecRegistry {
             return Some(BackendDescriptor {
                 id: BackendId::new(MF_AAC_BACKEND),
                 display_name: "Media Foundation AAC".into(),
-                kind: openrecord_application::ports::encoding::BackendKind::Software,
+                kind: BackendKind::Software,
                 supported_video_codecs: Vec::new(),
                 supported_audio_codecs: vec![AudioCodec::Aac],
                 supported_pixel_formats: Vec::new(),
@@ -135,12 +141,60 @@ impl AudioCodecRegistry {
         }
         None
     }
+
+    /// The FLAC and PCM backends, written in Rust and present on every
+    /// host: FLAC at 16 then 24 bits, then PCM as signed 16-bit, signed
+    /// 24-bit and 32-bit float.
+    #[must_use]
+    pub fn software_descriptors() -> Vec<BackendDescriptor> {
+        let flac = FlacDepth::ALL.into_iter().map(|depth| {
+            software_descriptor(
+                depth.backend_id(),
+                format!("FLAC {}-bit", depth.bits()),
+                AudioCodec::Flac,
+            )
+        });
+        let pcm = PcmFormat::ALL.into_iter().map(|format| {
+            let kind = if format.is_float() {
+                "float"
+            } else {
+                "integer"
+            };
+            software_descriptor(
+                format.backend_id(),
+                format!("PCM {}-bit {kind}", format.bits()),
+                AudioCodec::Pcm,
+            )
+        });
+        flac.chain(pcm).collect()
+    }
+}
+
+fn software_descriptor(id: &str, display_name: String, codec: AudioCodec) -> BackendDescriptor {
+    BackendDescriptor {
+        id: BackendId::new(id),
+        display_name,
+        kind: BackendKind::Software,
+        supported_video_codecs: Vec::new(),
+        supported_audio_codecs: vec![codec],
+        supported_pixel_formats: Vec::new(),
+        rate_control_modes: Vec::new(),
+        max_width: 0,
+        max_height: 0,
+        max_fps_num: 0,
+        max_fps_den: 1,
+        supports_b_frames: false,
+        supports_hdr: false,
+    }
 }
 
 #[async_trait]
 impl EncodingPort for AudioCodecRegistry {
     async fn describe_backends(&self) -> Result<Vec<BackendDescriptor>, ApplicationError> {
-        Ok(Self::mf_aac_descriptor().into_iter().collect())
+        Ok(Self::mf_aac_descriptor()
+            .into_iter()
+            .chain(Self::software_descriptors())
+            .collect())
     }
 
     async fn open_video_encoder(
@@ -158,6 +212,12 @@ impl EncodingPort for AudioCodecRegistry {
         backend: &BackendId,
         config: AudioEncoderConfig,
     ) -> Result<Box<dyn AudioEncoder + Send>, EncoderError> {
+        if let Some(depth) = FlacDepth::from_backend_id(backend.as_str()) {
+            return Ok(Box::new(FlacEncoder::open(config, depth)?));
+        }
+        if let Some(format) = PcmFormat::from_backend_id(backend.as_str()) {
+            return Ok(Box::new(PcmEncoder::open(config, format)?));
+        }
         if backend.as_str() != MF_AAC_BACKEND {
             return Err(EncoderError::UnsupportedConfig(format!(
                 "unknown audio backend {backend}"
@@ -234,6 +294,40 @@ mod tests {
             registry.open_audio_encoder(&BackendId::new(MF_AAC_BACKEND), aac(48_000, 8, 768)),
         );
         assert!(matches!(seven_one, Err(EncoderError::UnsupportedConfig(_))));
+    }
+
+    #[test]
+    fn the_registry_opens_flac_and_pcm_everywhere() {
+        let registry = AudioCodecRegistry::new();
+        let described = block_on(registry.describe_backends()).unwrap();
+        let ids: Vec<&str> = described.iter().map(|d| d.id.as_str()).collect();
+        let software = [
+            flac::FLAC_S16_BACKEND,
+            flac::FLAC_S24_BACKEND,
+            lpcm::PCM_S16LE_BACKEND,
+            lpcm::PCM_S24LE_BACKEND,
+            lpcm::PCM_F32LE_BACKEND,
+        ];
+        assert!(ids.ends_with(&software), "{ids:?}");
+        for (id, codec) in [
+            (flac::FLAC_S24_BACKEND, AudioCodec::Flac),
+            (lpcm::PCM_F32LE_BACKEND, AudioCodec::Pcm),
+        ] {
+            let config = AudioEncoderConfig {
+                codec,
+                sample_rate: 48_000,
+                channels: 2,
+                bitrate_kbps: 0,
+            };
+            let encoder = block_on(registry.open_audio_encoder(&BackendId::new(id), config));
+            assert_eq!(encoder.unwrap().config().codec, codec);
+            let wrong = AudioEncoderConfig {
+                codec: AudioCodec::Aac,
+                ..config
+            };
+            let refused = block_on(registry.open_audio_encoder(&BackendId::new(id), wrong));
+            assert!(matches!(refused, Err(EncoderError::UnsupportedConfig(_))));
+        }
     }
 
     /// Poll a future that never waits (the registry's do not).

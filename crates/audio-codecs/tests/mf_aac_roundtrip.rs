@@ -300,7 +300,11 @@ fn the_registry_opens_aac_and_refuses_the_rest() {
     }
     let registry = AudioCodecRegistry::new();
     let descriptors = block_on(registry.describe_backends()).unwrap();
-    assert_eq!(descriptors.len(), 1);
+    // AAC first, then the FLAC and PCM encoders written in Rust.
+    assert_eq!(
+        descriptors.len(),
+        1 + AudioCodecRegistry::software_descriptors().len()
+    );
     assert_eq!(descriptors[0].id.as_str(), MF_AAC_BACKEND);
     let backend = BackendId::new(MF_AAC_BACKEND);
     let encoder = block_on(registry.open_audio_encoder(&backend, config(2, 128))).unwrap();
