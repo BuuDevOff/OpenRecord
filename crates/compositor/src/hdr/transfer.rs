@@ -3,9 +3,9 @@
 //! Signals are normalized to `0..=1`. Display light is in candelas per
 //! square metre (nits); scene light of HLG is relative, `0..=1`.
 //!
-//! - PQ, SMPTE ST 2084 (ITU-R BT.2100 Table 4): display-referred, its
+//! - PQ, SMPTE ST 2084 (as in ITU-R BT.2100): display-referred, its
 //!   signal is an absolute luminance up to 10 000 nits.
-//! - HLG, ITU-R BT.2100 Table 5: scene-referred; the OOTF turns scene light
+//! - HLG, ITU-R BT.2100: scene-referred; the OOTF turns scene light
 //!   into display light for a display of a given peak.
 //! - BT.709 OETF (ITU-R BT.709) and the BT.1886 EOTF (gamma 2.4, black at
 //!   zero) for SDR video; the IEC 61966-2-1 sRGB curve for desktop content.
@@ -19,7 +19,7 @@ pub const PQ_PEAK_NITS: f64 = 10_000.0;
 pub const HDR_REFERENCE_WHITE_NITS: f64 = 203.0;
 
 /// Nominal peak of an HLG display when nothing else is known (ITU-R
-/// BT.2100 Note 5e: the system gamma is 1.2 at 1000 nits).
+/// BT.2100: the system gamma is 1.2 at 1000 nits).
 pub const HLG_NOMINAL_PEAK_NITS: f64 = 1000.0;
 
 // SMPTE ST 2084 constants, exact rationals as the standard writes them.
@@ -29,7 +29,7 @@ const PQ_C1: f64 = 3424.0 / 4096.0;
 const PQ_C2: f64 = 2413.0 / 4096.0 * 32.0;
 const PQ_C3: f64 = 2392.0 / 4096.0 * 32.0;
 
-/// HLG constant `a` (ITU-R BT.2100 Table 5).
+/// HLG constant `a` (ITU-R BT.2100).
 pub const HLG_A: f64 = 0.178_832_77;
 /// HLG constant `b = 1 - 4a`.
 pub const HLG_B: f64 = 1.0 - 4.0 * HLG_A;
@@ -80,7 +80,7 @@ pub fn hlg_inverse_oetf(signal: f64) -> f64 {
     }
 }
 
-/// HLG system gamma for a display of `peak_nits` (ITU-R BT.2100 Note 5e,
+/// HLG system gamma for a display of `peak_nits` (ITU-R BT.2100,
 /// valid from 400 to 2000 nits; the extended formula of BT.2390 beyond).
 #[must_use]
 pub fn hlg_system_gamma(peak_nits: f64) -> f64 {

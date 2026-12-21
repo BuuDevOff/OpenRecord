@@ -1,5 +1,5 @@
 //! Tone mapping from HDR to a display of lower peak: the EETF of ITU-R
-//! BT.2390 (section 5.4.1), a Hermite spline roll-off in the PQ domain
+//! BT.2390, a Hermite spline roll-off in the PQ domain
 //! (ADR-0105).
 //!
 //! Below the knee the curve is the identity, so mid-tones keep their

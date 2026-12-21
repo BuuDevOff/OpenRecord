@@ -15,13 +15,13 @@ pub const IDENTITY: Matrix3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]
 pub fn chromaticities(primaries: ColorPrimaries) -> [[f64; 2]; 4] {
     const D65: [f64; 2] = [0.3127, 0.3290];
     match primaries {
-        // ITU-R BT.709 Table 1 item 1.3.
+        // ITU-R BT.709.
         ColorPrimaries::Bt709 => [[0.64, 0.33], [0.30, 0.60], [0.15, 0.06], D65],
         // SMPTE 170M (BT.601 525 lines).
         ColorPrimaries::Bt601Ntsc => [[0.630, 0.340], [0.310, 0.595], [0.155, 0.070], D65],
         // EBU Tech 3213 (BT.601 625 lines).
         ColorPrimaries::Bt601Pal => [[0.64, 0.33], [0.29, 0.60], [0.15, 0.06], D65],
-        // ITU-R BT.2020 Table 3.
+        // ITU-R BT.2020.
         ColorPrimaries::Bt2020 => [[0.708, 0.292], [0.170, 0.797], [0.131, 0.046], D65],
         // SMPTE EG 432-1 (P3 primaries, D65 white).
         ColorPrimaries::DisplayP3 => [[0.680, 0.320], [0.265, 0.690], [0.150, 0.060], D65],
@@ -121,7 +121,8 @@ mod tests {
 
     #[test]
     fn conversions_match_the_matrices_of_bt2087() {
-        // ITU-R BT.2087-0, equations (2) and (4), printed to 4 decimals.
+        // The matrices of ITU-R BT.2087 (BT.709 to BT.2020) and of the
+        // inverse conversion, as published to 4 decimals.
         let bt709_to_bt2020 = [
             [0.6274, 0.3293, 0.0433],
             [0.0691, 0.9195, 0.0114],

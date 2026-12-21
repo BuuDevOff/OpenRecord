@@ -1,7 +1,7 @@
 //! Y'CbCr matrices and quantization of limited and full range, at any bit
 //! depth from 8 to 16 (ADR-0105).
 //!
-//! Quantization follows ITU-R BT.2100 Table 9:
+//! Quantization follows the digital representation of ITU-R BT.2100:
 //!
 //! - Limited ("narrow", "video") range: `Y = round((219 · Y' + 16) · 2^(n−8))`,
 //!   `C = round((224 · C' + 128) · 2^(n−8))`; 10-bit black is 64, white 940,

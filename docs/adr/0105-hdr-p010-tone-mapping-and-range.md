@@ -78,7 +78,7 @@ mapping). Decoding HDR divides display light by the same 203 nits.
 
 ### Tone mapping: the BT.2390 EETF on the largest channel
 
-HDR is brought to SDR with the EETF of ITU-R BT.2390 section 5.4.1: a
+HDR is brought to SDR with the reference EETF of ITU-R BT.2390: a
 Hermite spline in the PQ domain normalized to the source peak, the
 identity below the knee `KS = 1.5 · maxLum − 0.5` (clamped to zero),
 reaching the target peak exactly at the source peak. The target peak is
@@ -92,7 +92,9 @@ SDR white; both blacks are zero, so there is no black lift.
   source primaries) and every channel is scaled by the same factor, so
   hue and saturation are kept. Applying it per channel would desaturate
   and shift hues; applying it to luminance can push saturated colours
-  past the target.
+  past the target. The bound holds in the source primaries only: the
+  BT.2020 to BT.709 matrix that follows can lift a channel up to about
+  1.66 times SDR white, which is then clipped.
 - With these defaults HDR reference white (203 nits) is compressed by
   the roll-off to about 159 nits, 0.90 of SDR white in signal terms (78 %
   in light), rather than landing on it. That is BT.2390's trade: headroom for highlights. A
@@ -101,8 +103,8 @@ SDR white; both blacks are zero, so there is no black lift.
 ### Gamut and output
 
 Linear light is converted between primaries with matrices derived from
-the chromaticities (they match the BT.2087 matrices to the printed four
-decimals). Colours outside BT.709 are clipped per channel after tone
+the chromaticities (they match the published BT.709-to-BT.2020 matrix of
+BT.2087 and its inverse to four decimals). Colours outside BT.709 are clipped per channel after tone
 mapping; no gamut compression. Decoded SDR is encoded with the inverse
 BT.1886 EOTF and labelled BT.709 primaries, BT.709 transfer, RGB, full
 range.
@@ -113,7 +115,8 @@ so 10-bit SDR round trips 8-bit content within one code.
 
 ### Range
 
-Quantization follows BT.2100 Table 9 at any depth from 8 to 16 bits:
+Quantization follows the digital representation of BT.2100 at any depth
+from 8 to 16 bits:
 limited `Y = round((219 Y' + 16) · 2^(n−8))`,
 `C = round((224 C' + 128) · 2^(n−8))`; full `Y = round((2^n − 1) Y')`,
 `C = round((2^n − 1) C' + 2^(n−1))`; codes clamped to `0..=2^n − 1`.
@@ -160,10 +163,16 @@ the integer shader), so full-range NV12 remains refused.
   does not deliver HDR, the compositor's canvases are NV12, and encoder
   metadata (mastering display, MaxCLL) is not written.
 - Verified: the curves against BT.2100/ST 2084 end points and the
-  BT.2408 reference white, the primaries matrices against BT.2087, the
-  EETF's properties (identity below the knee, peak to peak, monotonic,
-  continuous), round trips within the bounds of 10-bit quantization, and
-  GPU/CPU parity on WARP.
+  BT.2408 reference white, the primaries matrices against the published
+  ones, the EETF's properties (identity below the knee, peak to peak,
+  monotonic, continuous), and GPU/CPU parity on WARP (at most 4 values
+  of up to 17 680 differing, by 1). Round trips: 8-bit SDR through
+  10-bit SDR within 1 code; BT.709 video through BT.2020 PQ and back is
+  exact before quantization, and after it each channel stays within what
+  the 10-bit cell around the exact Y'CbCr allows, which moved dark
+  channels of bright saturated colours by up to 13 codes in limited
+  range and 11 in full range. HLG after quantization is checked on a
+  gray ramp only (neutral and monotonic).
 - Not verified: the look on a real HDR display or against a reference
   implementation's images; the hardware GPU path (only WARP was run);
   P010 frames from a real capture or decoder; the CPU reference's speed
@@ -182,11 +191,11 @@ no code was copied.
 ## References
 
 - ITU-R BT.2100, Image parameter values for high dynamic range
-  television (Tables 4, 5 and 9).
+  television.
 - SMPTE ST 2084:2014, High Dynamic Range EOTF of Mastering Reference
   Displays.
 - ITU-R BT.2390, High dynamic range television for production and
-  international programme exchange (section 5.4.1, EETF).
+  international programme exchange (the EETF).
 - ITU-R BT.2408, Guidance for operational practices in HDR television
   production (HDR reference white).
 - ITU-R BT.2087-0, Colour conversion from Recommendation ITU-R BT.709 to
