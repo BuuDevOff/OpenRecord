@@ -1223,10 +1223,12 @@ mod tests {
         };
         assert!(with(Container::FMp4, &[AudioCodec::Aac, AudioCodec::Aac]).is_ok());
         assert!(with(Container::Mkv, &[AudioCodec::Aac, AudioCodec::Opus]).is_ok());
+        assert!(with(Container::Mkv, &[AudioCodec::Flac, AudioCodec::Pcm]).is_ok());
         assert_eq!(
-            with(Container::Mkv, &[AudioCodec::Aac, AudioCodec::Flac]),
-            Err("invalid recording plan: FLAC in Matroska (MKV): \
-                 the Matroska writer does not write FLAC yet"
+            with(Container::FMp4, &[AudioCodec::Aac, AudioCodec::Flac]),
+            Err("invalid recording plan: FLAC in fragmented MP4: \
+                 the MP4 and QuickTime writers write AAC audio only for now, \
+                 not FLAC: write Matroska (.mkv) instead"
                 .into())
         );
         let opus = with(Container::Mp4, &[AudioCodec::Opus]).unwrap_err();
@@ -1281,7 +1283,7 @@ mod tests {
         };
 
         let refused = start_with(
-            mkv(),
+            plan(),
             Some(audio(&[AudioCodec::Aac, AudioCodec::Flac])),
             GPU,
             Some(GPU),
@@ -1289,7 +1291,8 @@ mod tests {
         assert_eq!(refused.encoder_opened, 0, "encoder opened for a bad plan");
         assert_eq!(
             invalid_plan_message(refused),
-            "FLAC in Matroska (MKV): the Matroska writer does not write FLAC yet"
+            "FLAC in fragmented MP4: the MP4 and QuickTime writers write AAC audio \
+             only for now, not FLAC: write Matroska (.mkv) instead"
         );
 
         // Control: codecs Matroska takes pass the check and fail later, on

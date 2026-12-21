@@ -114,8 +114,10 @@ impl Codec {
             Self::Video(VideoCodec::Av1) => Some("rav1e (software, every platform)"),
             Self::Video(VideoCodec::H264 | VideoCodec::Hevc) => Some("NVENC (Windows, NVIDIA)"),
             Self::Audio(AudioCodec::Aac) => Some("Media Foundation (Windows)"),
-            Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9)
-            | Self::Audio(AudioCodec::Opus | AudioCodec::Flac | AudioCodec::Pcm) => None,
+            Self::Audio(AudioCodec::Flac | AudioCodec::Pcm) => {
+                Some("Open Record (software, every platform)")
+            }
+            Self::Video(VideoCodec::Vp8 | VideoCodec::Vp9) | Self::Audio(AudioCodec::Opus) => None,
         }
     }
 }
@@ -145,7 +147,7 @@ pub enum Fit {
     Written,
     /// Open Record does not write the codec into the container (yet); the
     /// reason says why, and which container to use instead when another
-    /// one takes the codec (none takes FLAC or PCM yet).
+    /// one takes the codec.
     NotWritten(&'static str),
     /// The container format does not hold the codec; the reason says
     /// which codecs it holds.
@@ -202,31 +204,34 @@ pub const fn video_fit(container: Container, codec: VideoCodec) -> Fit {
     }
 }
 
-/// Why no writer takes PCM: the track settings lack what its mappings need.
-const PCM_NOT_WRITTEN: &str =
-    "PCM needs a sample format and bit depth that the audio track does not carry";
-
 /// How the audio codec `codec` stands in `container`.
 #[must_use]
 pub const fn audio_fit(container: Container, codec: AudioCodec) -> Fit {
     use AudioCodec::{Aac, Flac, Opus, Pcm};
     use Container::{FMp4, Mkv, Mov, Mp4, WebM};
     match (container, codec) {
-        (Mp4 | FMp4 | Mov | Mkv, Aac) | (Mkv | WebM, Opus) => Fit::Written,
+        (Mp4 | FMp4 | Mov | Mkv, Aac) | (Mkv | WebM, Opus) | (Mkv, Flac | Pcm) => Fit::Written,
         (WebM, Aac) => Fit::Incompatible(
             "WebM holds Opus or Vorbis audio, not AAC: write Matroska (.mkv) instead",
         ),
-        (WebM, Flac) => Fit::Incompatible("WebM holds Opus or Vorbis audio, not FLAC"),
-        (WebM, Pcm) => Fit::Incompatible("WebM holds Opus or Vorbis audio, not PCM"),
+        (WebM, Flac) => Fit::Incompatible(
+            "WebM holds Opus or Vorbis audio, not FLAC: write Matroska (.mkv) instead",
+        ),
+        (WebM, Pcm) => Fit::Incompatible(
+            "WebM holds Opus or Vorbis audio, not PCM: write Matroska (.mkv) instead",
+        ),
         (Mp4 | FMp4 | Mov, Opus) => Fit::NotWritten(
             "the MP4 and QuickTime writers write AAC audio only for now, not Opus: \
              write Matroska (.mkv) or WebM instead",
         ),
-        (Mp4 | FMp4 | Mov, Flac) => {
-            Fit::NotWritten("the MP4 and QuickTime writers write AAC audio only for now, not FLAC")
-        }
-        (Mkv, Flac) => Fit::NotWritten("the Matroska writer does not write FLAC yet"),
-        (Mp4 | FMp4 | Mov | Mkv, Pcm) => Fit::NotWritten(PCM_NOT_WRITTEN),
+        (Mp4 | FMp4 | Mov, Flac) => Fit::NotWritten(
+            "the MP4 and QuickTime writers write AAC audio only for now, not FLAC: \
+             write Matroska (.mkv) instead",
+        ),
+        (Mp4 | FMp4 | Mov, Pcm) => Fit::NotWritten(
+            "the MP4 and QuickTime writers write AAC audio only for now, not PCM: \
+             write Matroska (.mkv) instead",
+        ),
     }
 }
 
@@ -347,8 +352,8 @@ mod tests {
         (Codec::Video(VideoCodec::Vp9), "NNNWW"),
         (Codec::Audio(AudioCodec::Aac), "WWWWX"),
         (Codec::Audio(AudioCodec::Opus), "NNNWW"),
-        (Codec::Audio(AudioCodec::Flac), "NNNNX"),
-        (Codec::Audio(AudioCodec::Pcm), "NNNNX"),
+        (Codec::Audio(AudioCodec::Flac), "NNNWX"),
+        (Codec::Audio(AudioCodec::Pcm), "NNNWX"),
     ];
 
     #[test]
@@ -396,7 +401,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(refusals, 45 - 23, "23 of the 45 cells are written");
+        assert_eq!(refusals, 45 - 25, "25 of the 45 cells are written");
     }
 
     #[test]
@@ -489,8 +494,8 @@ mod tests {
             }
         }
         // Per container, (written video + none) x (written audio + none).
-        // MP4, fMP4, MOV: 4 x 2; MKV: 6 x 3; WebM: 4 x 2.
-        assert_eq!(written, 8 + 8 + 8 + 18 + 8);
+        // MP4, fMP4, MOV: 4 x 2; MKV: 6 x 5; WebM: 4 x 2.
+        assert_eq!(written, 8 + 8 + 8 + 30 + 8);
     }
 
     #[test]
@@ -507,10 +512,14 @@ mod tests {
                     assert!(!written(container, video, audio), "{video:?} {audio:?}");
                 }
             }
-            assert!(written(Container::Mkv, video, AudioCodec::Aac));
-            assert!(written(Container::Mkv, video, AudioCodec::Opus));
-            assert!(!written(Container::Mkv, video, AudioCodec::Flac));
-            assert!(!written(Container::Mkv, video, AudioCodec::Pcm));
+            for audio in [
+                AudioCodec::Aac,
+                AudioCodec::Opus,
+                AudioCodec::Flac,
+                AudioCodec::Pcm,
+            ] {
+                assert!(written(Container::Mkv, video, audio), "{video:?} {audio:?}");
+            }
             let webm_video = video == VideoCodec::Av1;
             assert_eq!(
                 written(Container::WebM, video, AudioCodec::Opus),
@@ -579,7 +588,8 @@ mod tests {
             audio(AudioCodec::Pcm),
         ];
         assert_eq!(check_tracks(Container::Mp4, &tracks[..2]), Ok(()));
-        let refused = check_tracks(Container::Mkv, &tracks).unwrap_err();
+        assert_eq!(check_tracks(Container::Mkv, &tracks), Ok(()));
+        let refused = check_tracks(Container::Mp4, &tracks).unwrap_err();
         assert_eq!(refused.codec, Codec::Audio(AudioCodec::Flac), "first one");
         assert_eq!(
             check_tracks(Container::WebM, &tracks).unwrap_err().codec,
@@ -595,7 +605,7 @@ mod tests {
             .filter(|codec| codec.encoded_by().is_some())
             .map(Codec::name)
             .collect();
-        assert_eq!(encoded, ["AV1", "H.264", "HEVC", "AAC"]);
+        assert_eq!(encoded, ["AV1", "H.264", "HEVC", "AAC", "FLAC", "PCM"]);
     }
 
     #[test]

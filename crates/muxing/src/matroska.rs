@@ -33,6 +33,11 @@
 //! as in the MP4 writers. Blocks of different tracks are written in the
 //! order the packets come.
 //!
+//! Audio: AAC (`A_AAC`) and Opus (`A_OPUS`) with their records as
+//! `CodecPrivate`; FLAC (`A_FLAC`, its `fLaC` record as `CodecPrivate`)
+//! and PCM (`A_PCM/INT/LIT` or `A_PCM/FLOAT/IEEE` with a `BitDepth`, laid
+//! out as the track's `WAVEFORMATEX` record says), ADR-0098.
+//!
 //! WebM takes AV1, VP8 and VP9 video and Opus audio only; anything else is
 //! refused with an error that names Matroska.
 
@@ -53,9 +58,9 @@ use tracing::warn;
 use crate::boxes::write_fragment;
 use crate::ebml::{
     binary, float, master, put_id, put_size, size_field_8, string, uint, uint8, void, AUDIO,
-    CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE, COLOUR, CUES, CUE_CLUSTER_POSITION,
-    CUE_POINT, CUE_TIME, CUE_TRACK, CUE_TRACK_POSITIONS, DEFAULT_DURATION, DOC_TYPE,
-    DOC_TYPE_READ_VERSION, DOC_TYPE_VERSION, DURATION, EBML, EBML_MAX_ID_LENGTH,
+    BIT_DEPTH, CHANNELS, CLUSTER, CODEC_DELAY, CODEC_ID, CODEC_PRIVATE, COLOUR, CUES,
+    CUE_CLUSTER_POSITION, CUE_POINT, CUE_TIME, CUE_TRACK, CUE_TRACK_POSITIONS, DEFAULT_DURATION,
+    DOC_TYPE, DOC_TYPE_READ_VERSION, DOC_TYPE_VERSION, DURATION, EBML, EBML_MAX_ID_LENGTH,
     EBML_MAX_SIZE_LENGTH, EBML_READ_VERSION, EBML_VERSION, FLAG_DEFAULT, FLAG_LACING, INFO,
     LANGUAGE, MATRIX_COEFFICIENTS, MAX_SIZE, MUXING_APP, NAME, PIXEL_HEIGHT, PIXEL_WIDTH,
     PRIMARIES, RANGE, SAMPLING_FREQUENCY, SEEK, SEEK_HEAD, SEEK_ID, SEEK_POSITION, SEEK_PRE_ROLL,
@@ -64,6 +69,7 @@ use crate::ebml::{
 };
 use crate::fmp4::CodecTrack;
 use crate::fmp4_multitrack::MAX_TRACKS;
+use crate::lossless::{matroska_lossless, MatroskaAudio};
 
 /// Nanoseconds per tick of the segment's timestamps: milliseconds.
 const TIMESTAMP_SCALE_NS: i64 = 1_000_000;
@@ -84,8 +90,8 @@ const DURATION_ROOM: usize = 11;
 /// Which file a [`MatroskaWriter`] writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MatroskaFlavor {
-    /// Matroska, `.mkv`: H.264, HEVC, AV1, VP8 and VP9 video, AAC and
-    /// Opus audio.
+    /// Matroska, `.mkv`: H.264, HEVC, AV1, VP8 and VP9 video, AAC,
+    /// Opus, FLAC and PCM audio.
     Matroska,
     /// WebM, `.webm`: AV1, VP8 and VP9 video, Opus audio.
     WebM,
@@ -115,7 +121,10 @@ enum Kind {
         config: VideoTrackConfig,
         payload: VideoPayload,
     },
-    Audio(AudioTrackConfig),
+    Audio {
+        config: AudioTrackConfig,
+        mapping: MatroskaAudio,
+    },
 }
 
 #[derive(Debug)]
@@ -233,7 +242,10 @@ fn check_video(video: &VideoTrackConfig, flavor: MatroskaFlavor) -> Result<Video
     }
 }
 
-fn check_audio(audio: &AudioTrackConfig, flavor: MatroskaFlavor) -> Result<(), MuxError> {
+fn check_audio(
+    audio: &AudioTrackConfig,
+    flavor: MatroskaFlavor,
+) -> Result<MatroskaAudio, MuxError> {
     if audio.sample_rate == 0 || audio.timescale == 0 {
         return Err(unsupported(
             "audio track needs a sample rate and a positive timescale",
@@ -243,6 +255,12 @@ fn check_audio(audio: &AudioTrackConfig, flavor: MatroskaFlavor) -> Result<(), M
         return Err(unsupported("audio track needs channels and a frame size"));
     }
     let config = audio.codec_config.as_deref().unwrap_or_default();
+    let record = |codec_id| MatroskaAudio {
+        codec_id,
+        private: true,
+        bit_depth: None,
+        pcm_frame_bytes: None,
+    };
     match (flavor, audio.codec) {
         (MatroskaFlavor::Matroska, AudioCodec::Aac) if config.is_empty() => Err(unsupported(
             "AAC track needs the AudioSpecificConfig from the encoder",
@@ -250,15 +268,13 @@ fn check_audio(audio: &AudioTrackConfig, flavor: MatroskaFlavor) -> Result<(), M
         (_, AudioCodec::Opus) if !config.starts_with(b"OpusHead") => Err(unsupported(
             "Opus track needs the OpusHead identification header from the encoder",
         )),
-        (MatroskaFlavor::Matroska, AudioCodec::Aac) | (_, AudioCodec::Opus) => Ok(()),
+        (MatroskaFlavor::Matroska, AudioCodec::Aac) => Ok(record("A_AAC")),
+        (_, AudioCodec::Opus) => Ok(record("A_OPUS")),
         (MatroskaFlavor::WebM, codec) => Err(unsupported(format!(
             "WebM holds Opus or Vorbis audio, not {codec:?}: write Matroska (.mkv) instead"
         ))),
-        (MatroskaFlavor::Matroska, AudioCodec::Pcm) => Err(unsupported(
-            "PCM needs a sample format and bit depth that the audio track does not carry",
-        )),
-        (MatroskaFlavor::Matroska, AudioCodec::Flac) => {
-            Err(unsupported("the Matroska writer does not write FLAC yet"))
+        (MatroskaFlavor::Matroska, codec @ (AudioCodec::Flac | AudioCodec::Pcm)) => {
+            matroska_lossless(audio, codec == AudioCodec::Flac).map_err(unsupported)
         }
     }
 }
@@ -337,7 +353,7 @@ impl<W: SyncWrite> MatroskaWriter<W> {
                     }
                 }
                 TrackConfig::Audio(audio) => {
-                    check_audio(&audio, flavor)?;
+                    let mapping = check_audio(&audio, flavor)?;
                     defaults += usize::from(audio.default);
                     let samples = |count: u32| {
                         Timestamp::new(i64::from(count), audio.sample_rate)
@@ -347,7 +363,10 @@ impl<W: SyncWrite> MatroskaWriter<W> {
                     Track {
                         delay_ns: samples(audio.priming_samples),
                         last_ns: samples(audio.frame_samples),
-                        kind: Kind::Audio(audio),
+                        kind: Kind::Audio {
+                            config: audio,
+                            mapping,
+                        },
                         last_dts: None,
                     }
                 }
@@ -411,6 +430,19 @@ impl<W: SyncWrite> MatroskaWriter<W> {
                 "track {index}: expected Raw framing, not {:?}",
                 packet.framing
             ))),
+            Kind::Audio {
+                mapping:
+                    MatroskaAudio {
+                        pcm_frame_bytes: Some(frame),
+                        ..
+                    },
+                ..
+            } if packet.data.is_empty() || !packet.data.len().is_multiple_of(*frame) => {
+                Err(MuxError::InvalidPacket(format!(
+                    "track {index}: {} bytes of PCM are not whole {frame}-byte sample frames",
+                    packet.data.len()
+                )))
+            }
             _ => Ok(packet.data.clone()),
         }
     }
@@ -604,7 +636,25 @@ impl<W: SyncWrite> MatroskaWriter<W> {
         )?;
         let track = &mut self.tracks[index];
         track.last_dts = Some(dts);
-        self.end_ns = self.end_ns.max(time - track.delay_ns + track.last_ns);
+        // A PCM packet lasts as many sample frames as it holds; the
+        // others last a frame of their codec.
+        let span = match &track.kind {
+            Kind::Audio {
+                config,
+                mapping:
+                    MatroskaAudio {
+                        pcm_frame_bytes: Some(frame),
+                        ..
+                    },
+            } => Timestamp::new(
+                i64::try_from(payload.len() / frame).unwrap_or(i64::MAX),
+                config.sample_rate,
+            )
+            .as_nanos()
+            .unwrap_or(track.last_ns),
+            _ => track.last_ns,
+        };
+        self.end_ns = self.end_ns.max(time - track.delay_ns + span);
         self.samples += 1;
         Ok(())
     }
@@ -720,7 +770,10 @@ fn write_track_entry(out: &mut Vec<u8>, index: usize, track: &Track) {
                 });
             });
         }
-        Kind::Audio(audio) => {
+        Kind::Audio {
+            config: audio,
+            mapping,
+        } => {
             uint(out, TRACK_TYPE, 2);
             uint(out, FLAG_DEFAULT, u64::from(audio.default));
             uint(out, FLAG_LACING, 0);
@@ -733,22 +786,26 @@ fn write_track_entry(out: &mut Vec<u8>, index: usize, track: &Track) {
             if !name.is_empty() {
                 string(out, NAME, &name);
             }
-            let opus = audio.codec == AudioCodec::Opus;
-            string(out, CODEC_ID, if opus { "A_OPUS" } else { "A_AAC" });
-            binary(
-                out,
-                CODEC_PRIVATE,
-                audio.codec_config.as_deref().unwrap_or_default(),
-            );
+            string(out, CODEC_ID, mapping.codec_id);
+            if mapping.private {
+                binary(
+                    out,
+                    CODEC_PRIVATE,
+                    audio.codec_config.as_deref().unwrap_or_default(),
+                );
+            }
             if track.delay_ns > 0 {
                 uint(out, CODEC_DELAY, track.delay_ns.unsigned_abs());
             }
-            if opus {
+            if audio.codec == AudioCodec::Opus {
                 uint(out, SEEK_PRE_ROLL, OPUS_SEEK_PRE_ROLL_NS);
             }
             master(out, AUDIO, |out| {
                 float(out, SAMPLING_FREQUENCY, f64::from(audio.sample_rate));
                 uint(out, CHANNELS, u64::from(audio.channels));
+                if let Some(bits) = mapping.bit_depth {
+                    uint(out, BIT_DEPTH, u64::from(bits));
+                }
             });
         }
     }
@@ -918,8 +975,8 @@ mod tests {
             change(&mut audio);
             refusal(matroska, vec![TrackConfig::Audio(audio)])
         };
-        assert!(with(|a| a.codec = AudioCodec::Pcm).contains("bit depth"));
-        assert!(with(|a| a.codec = AudioCodec::Flac).contains("FLAC"));
+        assert!(with(|a| a.codec = AudioCodec::Pcm).contains("WAVEFORMATEX record"));
+        assert!(with(|a| a.codec = AudioCodec::Flac).contains("fLaC header"));
         assert!(with(|a| a.codec_config = None).contains("AudioSpecificConfig"));
         assert!(with(|a| a.codec = AudioCodec::Opus).contains("OpusHead"));
         assert!(with(|a| a.channels = 0).contains("channels"));
@@ -1023,5 +1080,201 @@ mod tests {
         let mut duration = Vec::new();
         float(&mut duration, DURATION, 1.5);
         assert_eq!(duration.len(), DURATION_ROOM);
+    }
+
+    fn lossless(codec: AudioCodec, record: Vec<u8>) -> TrackConfig {
+        TrackConfig::Audio(crate::lossless::tests::track(codec, record))
+    }
+
+    fn pcm_packet(at: i64, data: Vec<u8>) -> EncodedPacket {
+        let at = Timestamp::new(at, 48_000);
+        EncodedPacket {
+            video_codec: None,
+            framing: PacketFraming::Raw,
+            data: Bytes::from(data),
+            pts: at,
+            dts: at,
+            is_keyframe: true,
+        }
+    }
+
+    #[test]
+    fn flac_goes_into_matroska_with_its_record_as_codec_private() {
+        use crate::lossless::tests::flac_record;
+
+        let record = flac_record(48_000, 2, 24);
+        let mut writer = open(
+            MatroskaFlavor::Matroska,
+            vec![vp9(), lossless(AudioCodec::Flac, record.clone())],
+        )
+        .unwrap();
+        writer.write_packet(0, &frame(0, true)).unwrap();
+        let frames: Vec<Vec<u8>> = (0..3_u8)
+            .map(|index| vec![0xFF, 0xF8, 0x69, 0x18, index, 0xAB])
+            .collect();
+        for (index, data) in frames.iter().enumerate() {
+            let at = i64::try_from(index).unwrap() * 4096;
+            writer
+                .write_packet(1, &pcm_packet(at, data.clone()))
+                .unwrap();
+        }
+        writer.finish().unwrap();
+        let file = writer.sink.clone();
+        let scan = crate::scan_matroska(&file).unwrap();
+        assert_eq!(scan.doc_type, "matroska");
+        assert_eq!(scan.readable_len, file.len());
+        let track = scan.track(2).unwrap();
+        assert_eq!(track.track_type, 2);
+        assert_eq!(track.codec_id, "A_FLAC");
+        assert_eq!(track.codec_private.as_deref(), Some(&record[..]));
+        assert_eq!(track.bit_depth, Some(24));
+        assert_eq!(track.channels, Some(2));
+        assert_eq!(track.sampling_frequency, Some(48_000.0));
+        assert_eq!((track.codec_delay_ns, track.seek_pre_roll_ns), (0, 0));
+        assert_eq!(scan.track_data(&file, 2), frames.concat());
+        // 4096 samples at 48 kHz: 85.33 ms, stored to the millisecond.
+        let times: Vec<i64> = scan
+            .blocks
+            .iter()
+            .filter(|block| block.track == 2)
+            .map(|block| block.time)
+            .collect();
+        assert_eq!(times, [0, 85, 171]);
+    }
+
+    #[test]
+    fn pcm_goes_into_matroska_with_its_sample_format() {
+        use crate::lossless::tests::wave_format;
+
+        for (tag, bits, codec_id) in [
+            (1, 16, "A_PCM/INT/LIT"),
+            (1, 24, "A_PCM/INT/LIT"),
+            (1, 32, "A_PCM/INT/LIT"),
+            (3, 32, "A_PCM/FLOAT/IEEE"),
+            (3, 64, "A_PCM/FLOAT/IEEE"),
+        ] {
+            let record = wave_format(tag, 2, 48_000, bits);
+            // Audio alone: the PCM track leads.
+            let mut writer = open(
+                MatroskaFlavor::Matroska,
+                vec![lossless(AudioCodec::Pcm, record)],
+            )
+            .unwrap();
+            let frame_bytes = 2 * usize::from(bits / 8);
+            let mut sent = Vec::new();
+            for index in 0..4_i64 {
+                // 1024 sample frames, the last packet 100.
+                let frames = if index == 3 { 100 } else { 1024 };
+                let data: Vec<u8> = (0..frames * frame_bytes)
+                    .map(|byte| {
+                        u8::try_from((byte * 7 + usize::try_from(index).unwrap()) % 251).unwrap()
+                    })
+                    .collect();
+                sent.extend_from_slice(&data);
+                writer
+                    .write_packet(0, &pcm_packet(index * 1024, data))
+                    .unwrap();
+            }
+            let summary = writer.finish().unwrap();
+            // 3 x 1024 + 100 samples at 48 kHz, to the nanosecond.
+            assert_eq!(summary.duration, Duration::from_nanos(66_083_333), "{bits}");
+            let file = writer.sink.clone();
+            let scan = crate::scan_matroska(&file).unwrap();
+            let track = scan.track(1).unwrap();
+            assert_eq!(track.codec_id, codec_id);
+            assert_eq!(track.codec_private, None, "no CodecPrivate for PCM");
+            assert_eq!(track.bit_depth, Some(u64::from(bits)));
+            assert_eq!(track.channels, Some(2));
+            assert_eq!(scan.track_data(&file, 1), sent, "{codec_id} {bits}");
+            assert!(scan.blocks.iter().all(|block| block.keyframe));
+            assert_eq!(scan.duration_ticks, Some(66.083_333));
+        }
+    }
+
+    #[test]
+    fn pcm_blocks_hold_whole_sample_frames() {
+        use crate::lossless::tests::wave_format;
+
+        let record = wave_format(1, 2, 48_000, 24);
+        let mut writer = open(
+            MatroskaFlavor::Matroska,
+            vec![lossless(AudioCodec::Pcm, record)],
+        )
+        .unwrap();
+        for bad in [Vec::new(), vec![0; 7]] {
+            let error = writer.write_packet(0, &pcm_packet(0, bad)).unwrap_err();
+            assert!(
+                error.to_string().contains("6-byte sample frames"),
+                "{error}"
+            );
+        }
+        assert!(
+            writer.sink.is_empty(),
+            "a refused first packet writes nothing"
+        );
+        writer.write_packet(0, &pcm_packet(0, vec![0; 12])).unwrap();
+    }
+
+    #[test]
+    fn records_that_disagree_with_the_track_or_webm_are_refused() {
+        use crate::lossless::tests::{flac_record, wave_format};
+
+        let refused = refusal(
+            MatroskaFlavor::Matroska,
+            vec![lossless(AudioCodec::Pcm, wave_format(1, 2, 44_100, 16))],
+        );
+        assert!(refused.contains("44100 Hz"), "{refused}");
+        let refused = refusal(
+            MatroskaFlavor::Matroska,
+            vec![lossless(AudioCodec::Flac, flac_record(48_000, 6, 16))],
+        );
+        assert!(refused.contains("6 channels"), "{refused}");
+        for (codec, record) in [
+            (AudioCodec::Flac, flac_record(48_000, 2, 16)),
+            (AudioCodec::Pcm, wave_format(1, 2, 48_000, 16)),
+        ] {
+            let refused = refusal(MatroskaFlavor::WebM, vec![lossless(codec, record)]);
+            assert!(
+                refused.starts_with("WebM holds Opus or Vorbis audio"),
+                "{refused}"
+            );
+            assert!(
+                refused.ends_with("write Matroska (.mkv) instead"),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_cut_lossless_file_reads_up_to_its_last_whole_block() {
+        use crate::lossless::tests::wave_format;
+
+        let record = wave_format(1, 2, 48_000, 16);
+        let mut writer = MatroskaWriter::new(
+            Vec::new(),
+            MatroskaFlavor::Matroska,
+            vec![lossless(AudioCodec::Pcm, record)],
+            Duration::from_millis(50),
+        )
+        .unwrap();
+        for index in 0..10_i64 {
+            let data = vec![u8::try_from(index).unwrap(); 4096];
+            writer
+                .write_packet(0, &pcm_packet(index * 1024, data))
+                .unwrap();
+        }
+        // Not finished: the segment and the last cluster keep their unknown
+        // sizes, as after a crash; cut inside the last block too.
+        let file = writer.sink.clone();
+        let cut = &file[..file.len() - 100];
+        let scan = crate::scan_matroska(cut).unwrap();
+        assert_eq!(scan.blocks.len(), 9, "the cut block is not read");
+        assert!(scan.readable_len < cut.len());
+        let data = scan.track_data(cut, 1);
+        assert_eq!(data.len(), 9 * 4096);
+        assert!(data
+            .chunks(4096)
+            .enumerate()
+            .all(|(index, chunk)| chunk.iter().all(|&byte| usize::from(byte) == index)));
     }
 }

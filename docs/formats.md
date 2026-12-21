@@ -16,20 +16,20 @@ the reason, before a single byte is written (ADR-0070, proposed).
 | VP9 | none yet | not written | not written | not written | yes | yes |
 | AAC | Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
 | Opus | none yet | not written | not written | not written | yes | yes |
-| FLAC | none yet | not written | not written | not written | not written | no (format) |
-| PCM | none yet | not written | not written | not written | not written | no (format) |
+| FLAC | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
+| PCM | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
 
 - **yes**: Open Record writes this codec into this format.
 - **not written**: Open Record does not write it there, whether or not
   the format could hold it. The message says why, and which format to
-  use instead when another one takes the codec (none takes FLAC or PCM
-  yet).
+  use instead when another one takes the codec.
 - **no (format)**: the format itself does not hold the codec. WebM holds
   AV1, VP8 and VP9 video and Opus or Vorbis audio only; use Matroska
-  (`.mkv`) for H.264, HEVC or AAC.
+  (`.mkv`) for H.264, HEVC, AAC, FLAC or PCM.
 - **Encoder in Open Record**: which encoder makes the codec today. "None
   yet" means Open Record can put such packets in a file but cannot make
-  them itself: there is no VP8, VP9, Opus, FLAC or PCM encoder yet. AAC is
+  them itself: there is no VP8, VP9 or Opus encoder yet. FLAC and PCM are
+  encoded by Open Record itself on every platform (ADR-0080). AAC is
   encoded by Windows (Media Foundation), so audio is recorded on Windows
   only for now.
 
@@ -49,7 +49,9 @@ with AAC in MKV.
   to 32 AAC tracks next to it.
 - **Matroska** (`.mkv`) keeps every complete cluster (about two seconds)
   if writing stops, takes the widest set of codecs, and up to 32 audio
-  tracks. Repairing an interrupted MKV recording is not supported yet.
+  tracks. It is the one format that takes lossless audio: FLAC, and PCM
+  as 16-bit or 24-bit integers or 32-bit floats (ADR-0098, proposed).
+  Repairing an interrupted MKV recording is not supported yet.
 - **WebM** (`.webm`) is the Matroska subset that web browsers play: AV1,
   VP8 or VP9 video and Opus audio.
 

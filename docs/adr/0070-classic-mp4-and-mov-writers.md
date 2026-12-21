@@ -294,14 +294,14 @@ table in this ADR and in `docs/formats.md`):
 | VP9 | none yet | not written | not written | not written | yes | yes |
 | AAC | Media Foundation (Windows) | yes | yes | yes | yes | no (format) |
 | Opus | none yet | not written | not written | not written | yes | yes |
-| FLAC | none yet | not written | not written | not written | not written | no (format) |
-| PCM | none yet | not written | not written | not written | not written | no (format) |
+| FLAC | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
+| PCM | Open Record (software, every platform) | not written | not written | not written | yes | no (format) |
 
 "yes" is `Fit::Written`, "not written" `Fit::NotWritten`, "no (format)"
 `Fit::Incompatible`. The reasons for "not written": the MP4 and QuickTime
-writers write AV1, H.264 and HEVC video and AAC audio only; the Matroska
-writer does not write FLAC yet; PCM needs a sample format and bit depth
-that `AudioTrackConfig` does not carry. AV1 in MOV is written with the
+writers write AV1, H.264 and HEVC video and AAC audio only. FLAC and PCM
+go into Matroska since ADR-0098 (proposed), a PCM track carrying its
+sample format in a `WAVEFORMATEX` record. AV1 in MOV is written with the
 MP4 `av01` sample entry (decoded by Media Foundation, first part); whether
 Apple's players take it was not checked.
 

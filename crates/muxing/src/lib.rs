@@ -7,7 +7,8 @@
 //! and QuickTime files, with the `moov` at the end, which are not
 //! crash-safe: recordings keep fragmented MP4 (ADR-0070). A fourth writes
 //! Matroska and WebM, whose complete clusters stay readable when writing
-//! stops (ADR-0070).
+//! stops (ADR-0070), with FLAC and PCM audio in Matroska (ADR-0098);
+//! [`scan_matroska`] reads such a file back.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -22,7 +23,9 @@ mod ebml;
 mod fmp4;
 mod fmp4_multitrack;
 mod hevc;
+mod lossless;
 mod matroska;
+mod matroska_scan;
 mod sample_table;
 mod scan;
 
@@ -36,6 +39,7 @@ pub use classic::{ClassicFlavor, ClassicMp4Writer};
 pub use fmp4::Fmp4Writer;
 pub use fmp4_multitrack::{Fmp4MultitrackWriter, MAX_TRACKS};
 pub use matroska::{MatroskaFlavor, MatroskaWriter};
+pub use matroska_scan::{scan_matroska, MatroskaBlock, MatroskaScan, MatroskaTrack};
 pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 
 /// [`MuxingPort`] for the containers this crate writes:
@@ -55,8 +59,10 @@ pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};
 ///   keeps every complete cluster. Pipes work (sizes stay unknown); a
 ///   sink that can rewrite also gets the sizes, the `Cues` and the
 ///   `Duration` at [`ContainerWriter::finish`]. A file opened for
-///   appending fails when the first cluster closes. WebM refuses codecs
-///   other than AV1, VP8, VP9 and Opus.
+///   appending fails when the first cluster closes. Matroska takes FLAC
+///   and PCM audio too (ADR-0098): a FLAC track needs the encoder's
+///   `fLaC` record, a PCM track a `WAVEFORMATEX` record of its sample
+///   format. WebM refuses codecs other than AV1, VP8, VP9 and Opus.
 ///
 /// [`MuxingPort::open`] first checks every track's codec against the
 /// compatibility matrix of the port
@@ -336,16 +342,18 @@ mod tests {
     }
 
     fn audio_of(codec: AudioCodec) -> AudioTrackConfig {
-        let config: &'static [u8] = match codec {
-            AudioCodec::Opus => b"OpusHead\x01\x02\x38\x01\x80\xBB\x00\x00\x00\x00\x00",
-            _ => &[0x11, 0x90],
+        let config = match codec {
+            AudioCodec::Opus => b"OpusHead\x01\x02\x38\x01\x80\xBB\x00\x00\x00\x00\x00".to_vec(),
+            AudioCodec::Flac => crate::lossless::tests::flac_record(48_000, 2, 16),
+            AudioCodec::Pcm => crate::lossless::tests::wave_format(1, 2, 48_000, 16),
+            AudioCodec::Aac => vec![0x11, 0x90],
         };
         AudioTrackConfig {
             codec,
             sample_rate: 48_000,
             channels: 2,
             timescale: 48_000,
-            codec_config: Some(Bytes::from_static(config)),
+            codec_config: Some(Bytes::from(config)),
             priming_samples: 0,
             frame_samples: if codec == AudioCodec::Opus { 960 } else { 1024 },
             name: "Mic".into(),
@@ -419,9 +427,9 @@ mod tests {
                 }
             }
         }
-        // 5 containers x 29 layouts; 50 written combinations less the 5
+        // 5 containers x 29 layouts; 62 written combinations less the 5
         // empty ones, 2 of them audio alone in MP4 and MOV.
-        assert_eq!((opened, refused, layouts), (43, 100, 2));
+        assert_eq!((opened, refused, layouts), (55, 88, 2));
     }
 
     #[test]
@@ -439,8 +447,8 @@ mod tests {
         };
         let sink = Rewritable::default();
         let refused = muxer.open(
-            Container::Mkv,
-            tracks(&[AudioCodec::Aac, AudioCodec::Opus, AudioCodec::Flac]),
+            Container::Mp4,
+            tracks(&[AudioCodec::Aac, AudioCodec::Aac, AudioCodec::Flac]),
             Box::new(sink.clone()),
         );
         let Err(MuxError::Unsupported(message)) = refused else {
@@ -448,13 +456,19 @@ mod tests {
         };
         assert_eq!(
             message,
-            "FLAC in Matroska (MKV): the Matroska writer does not write FLAC yet"
+            "FLAC in MP4: the MP4 and QuickTime writers write AAC audio only for now, \
+             not FLAC: write Matroska (.mkv) instead"
         );
         assert!(sink.0.lock().unwrap().is_empty(), "bytes written");
 
         let taken = muxer.open(
             Container::Mkv,
-            tracks(&[AudioCodec::Aac, AudioCodec::Opus]),
+            tracks(&[
+                AudioCodec::Aac,
+                AudioCodec::Opus,
+                AudioCodec::Flac,
+                AudioCodec::Pcm,
+            ]),
             Box::new(sink.clone()),
         );
         assert!(taken.is_ok(), "{taken:?}");
