@@ -152,7 +152,11 @@ fn main() {
         Arc::clone(&recordings) as _,
     ));
     // Stops before the disk is full, and says when space is low (ADR-0084).
-    let recorder = recording::watch_space(recorder, Arc::clone(&recordings) as _);
+    let recorder = recording::watch_space(
+        recorder,
+        Arc::clone(&recordings) as _,
+        Arc::clone(&services.preferences),
+    );
     services.recorder = Arc::clone(&recorder) as _;
     services.recovery = recovery::start(recordings.current().as_deref(), outputs);
     services.recordings_folder = recordings as _;
