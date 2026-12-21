@@ -20,6 +20,8 @@ mod controls;
 mod demo;
 mod drawers;
 pub(super) mod hotkeys;
+#[cfg(test)]
+mod keyboard_flow_tests;
 mod layout;
 mod light;
 mod live;
@@ -32,8 +34,6 @@ mod stage;
 mod stream_status;
 mod surfaces;
 mod transport;
-#[cfg(test)]
-mod keyboard_flow_tests;
 #[cfg(test)]
 mod transport_tests;
 mod workspace;
