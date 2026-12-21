@@ -88,6 +88,7 @@ supersede an earlier one; we never edit history.
 | [0109](0109-meter-ballistics-in-the-engine.md) | Meter ballistics in the engine | proposed |
 | [0110](0110-input-gain-trim.md) | Input gain trim | proposed |
 | [0111](0111-limiter-entry-ceiling-and-first-noise-floor.md) | Limiter entry ceiling and the suppressor's first noise floor | proposed |
+| [0112](0112-graph-validation-and-fading-out-removed-nodes.md) | Graph validation and fading out removed nodes | proposed |
 | [0113](0113-monitor-buffers-latency-and-feedback-prevention.md) | Monitor buffers, path latency and feedback prevention | proposed |
 
 ## Writing a new ADR
