@@ -34,6 +34,12 @@ use thiserror::Error;
 
 use crate::errors::ApplicationError;
 
+pub mod endpoint_details;
+
+pub use endpoint_details::{
+    BufferSize, BufferSizeError, BufferSizeRange, EndpointDetails, PhysicalDeviceId,
+};
+
 /// Audio engine adapter port, kept from the first scaffold.
 #[async_trait]
 pub trait AudioPort: Send + Sync {
@@ -558,6 +564,19 @@ pub trait AudioDeviceBackend: Send + Sync + fmt::Debug {
         &self,
         events: Sender<AudioDeviceEvent>,
     ) -> Result<Box<dyn AudioDeviceSubscription>, AudioDeviceError>;
+
+    /// The buffer sizes endpoint `id` accepts and the physical device it
+    /// belongs to (ADR-0113). Reads properties only, like
+    /// [`enumerate`](Self::enumerate). The default knows neither and
+    /// fails with [`AudioDeviceError::NotFound`] for an endpoint that is
+    /// not listed.
+    fn endpoint_details(&self, id: &AudioEndpointId) -> Result<EndpointDetails, AudioDeviceError> {
+        if self.enumerate()?.iter().any(|e| &e.id == id) {
+            Ok(EndpointDetails::default())
+        } else {
+            Err(AudioDeviceError::NotFound)
+        }
+    }
 }
 
 /// Errors raised by audio device backends.
