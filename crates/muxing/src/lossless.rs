@@ -168,6 +168,57 @@ pub(crate) struct MatroskaAudio {
     pub(crate) bit_depth: Option<u16>,
     /// Bytes of a PCM sample frame: every block holds whole frames.
     pub(crate) pcm_frame_bytes: Option<usize>,
+    /// Whether packets are FLAC frames, whose headers give their length.
+    pub(crate) flac_frames: bool,
+}
+
+impl MatroskaAudio {
+    /// Samples in `packet` when the codec says it exactly: PCM bytes over
+    /// the frame size, or the block size of a FLAC frame header. `None`
+    /// for codecs whose packets last a fixed frame size.
+    pub(crate) fn packet_samples(&self, packet: &[u8]) -> Option<i64> {
+        if let Some(frame) = self.pcm_frame_bytes {
+            return i64::try_from(packet.len() / frame).ok();
+        }
+        if self.flac_frames {
+            return flac_frame_samples(packet).map(i64::from);
+        }
+        None
+    }
+}
+
+/// Samples in a FLAC frame, from the block size code of its header
+/// (RFC 9639 §9.1.1), or `None` when `frame` does not start with a frame
+/// header. Codes 6 and 7 put the size minus one after the coded frame
+/// number, in 8 or 16 bits.
+pub(crate) fn flac_frame_samples(frame: &[u8]) -> Option<u32> {
+    if frame.len() < 5 || frame[0] != 0xFF || frame[1] & 0xFE != 0xF8 {
+        return None;
+    }
+    let code = frame[2] >> 4;
+    match code {
+        1 => Some(192),
+        2..=5 => Some(576 << (code - 2)),
+        8..=15 => Some(256 << (code - 8)),
+        6 | 7 => {
+            // The frame number: one byte below 0x80, or a lead byte with
+            // as many leading ones as bytes, as in UTF-8.
+            let len = match frame[4].leading_ones() {
+                0 => 1,
+                ones @ 2..=7 => ones as usize,
+                _ => return None,
+            };
+            let at = 4 + len;
+            if code == 6 {
+                frame.get(at).map(|&size| u32::from(size) + 1)
+            } else {
+                frame
+                    .get(at..at + 2)
+                    .map(|size| u32::from(u16::from_be_bytes([size[0], size[1]])) + 1)
+            }
+        }
+        _ => None,
+    }
 }
 
 /// Check that what the record of a FLAC (`flac`) or PCM track says
@@ -189,6 +240,7 @@ pub(crate) fn matroska_lossless(
             private: true,
             bit_depth: Some(u16::from(stream.bits)),
             pcm_frame_bytes: None,
+            flac_frames: true,
         });
     }
     let layout = pcm_layout(record)?;
@@ -205,6 +257,7 @@ pub(crate) fn matroska_lossless(
         private: false,
         bit_depth: Some(layout.bits),
         pcm_frame_bytes: Some(usize::from(layout.block_align)),
+        flac_frames: false,
     })
 }
 
@@ -351,6 +404,35 @@ pub(crate) mod tests {
         assert!(pcm_layout(&extensible(1, 24)[..30])
             .unwrap_err()
             .contains("cut short"));
+    }
+
+    #[test]
+    fn flac_frame_headers_give_their_block_size() {
+        // Sync code, then the block size code in the high nibble.
+        let header = |code: u8, rest: &[u8]| {
+            let mut out = vec![0xFF, 0xF8, code << 4 | 0x9, 0x18];
+            out.extend_from_slice(rest);
+            out
+        };
+        assert_eq!(flac_frame_samples(&header(12, &[0, 0])), Some(4096));
+        assert_eq!(flac_frame_samples(&header(1, &[0])), Some(192));
+        assert_eq!(flac_frame_samples(&header(5, &[0])), Some(4608));
+        assert_eq!(flac_frame_samples(&header(8, &[0])), Some(256));
+        // A last frame of 2944 samples: 16-bit size after frame number 11.
+        assert_eq!(
+            flac_frame_samples(&header(7, &[11, 0x0B, 0x7F])),
+            Some(2944)
+        );
+        // Frame number 200 takes two bytes (0xC3 0x88); 8-bit size 99 + 1.
+        assert_eq!(flac_frame_samples(&header(6, &[0xC3, 0x88, 99])), Some(100));
+        assert_eq!(
+            flac_frame_samples(&header(7, &[11, 0x0B])),
+            None,
+            "cut short"
+        );
+        assert_eq!(flac_frame_samples(&header(0, &[0])), None, "reserved");
+        assert_eq!(flac_frame_samples(&[0xFF, 0xF1, 0xC9, 0x18, 0]), None);
+        assert_eq!(flac_frame_samples(&header(6, &[0x80, 5])), None, "bad number");
     }
 
     #[test]

@@ -260,6 +260,7 @@ fn check_audio(
         private: true,
         bit_depth: None,
         pcm_frame_bytes: None,
+        flac_frames: false,
     };
     match (flavor, audio.codec) {
         (MatroskaFlavor::Matroska, AudioCodec::Aac) if config.is_empty() => Err(unsupported(
@@ -636,23 +637,15 @@ impl<W: SyncWrite> MatroskaWriter<W> {
         )?;
         let track = &mut self.tracks[index];
         track.last_dts = Some(dts);
-        // A PCM packet lasts as many sample frames as it holds; the
-        // others last a frame of their codec.
+        // A PCM packet lasts as many sample frames as it holds, a FLAC
+        // frame as many as its header says; the others last a frame of
+        // their codec.
         let span = match &track.kind {
-            Kind::Audio {
-                config,
-                mapping:
-                    MatroskaAudio {
-                        pcm_frame_bytes: Some(frame),
-                        ..
-                    },
-            } => Timestamp::new(
-                i64::try_from(payload.len() / frame).unwrap_or(i64::MAX),
-                config.sample_rate,
-            )
-            .as_nanos()
-            .unwrap_or(track.last_ns),
-            _ => track.last_ns,
+            Kind::Audio { config, mapping } => mapping
+                .packet_samples(&payload)
+                .and_then(|samples| Timestamp::new(samples, config.sample_rate).as_nanos().ok())
+                .unwrap_or(track.last_ns),
+            Kind::Video { .. } => track.last_ns,
         };
         self.end_ns = self.end_ns.max(time - track.delay_ns + span);
         self.samples += 1;
@@ -1109,16 +1102,22 @@ mod tests {
         )
         .unwrap();
         writer.write_packet(0, &frame(0, true)).unwrap();
-        let frames: Vec<Vec<u8>> = (0..3_u8)
-            .map(|index| vec![0xFF, 0xF8, 0x69, 0x18, index, 0xAB])
-            .collect();
+        // Two 4096-sample frames, then a last one of 1000 samples (block
+        // size code 7: 999 in 16 bits after the frame number).
+        let frames: Vec<Vec<u8>> = vec![
+            vec![0xFF, 0xF8, 0xC9, 0x18, 0, 0xAB],
+            vec![0xFF, 0xF8, 0xC9, 0x18, 1, 0xAB],
+            vec![0xFF, 0xF8, 0x79, 0x18, 2, 0x03, 0xE7, 0xAB],
+        ];
         for (index, data) in frames.iter().enumerate() {
             let at = i64::try_from(index).unwrap() * 4096;
             writer
                 .write_packet(1, &pcm_packet(at, data.clone()))
                 .unwrap();
         }
-        writer.finish().unwrap();
+        let summary = writer.finish().unwrap();
+        // 9192 samples at 48 kHz.
+        assert_eq!(summary.duration, Duration::from_micros(191_500));
         let file = writer.sink.clone();
         let scan = crate::scan_matroska(&file).unwrap();
         assert_eq!(scan.doc_type, "matroska");
