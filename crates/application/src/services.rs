@@ -13,6 +13,7 @@ pub mod disk_space_monitor;
 pub mod encode_loop;
 pub mod encoder_settings;
 pub mod live;
+pub mod multi_canvas;
 pub mod multitrack_mux;
 pub mod mux_loop;
 pub mod pause;
