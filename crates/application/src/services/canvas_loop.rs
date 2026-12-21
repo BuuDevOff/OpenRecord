@@ -20,7 +20,7 @@
 //! frame of latency; [`PacingMode::OnArrival`] presents a frame as soon as
 //! it arrives and discards later frames of the same slot.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -120,6 +120,48 @@ pub struct PacingStats {
     /// Slots left empty because too many were due at once, or because the
     /// encoder queue was full when a repeat was offered.
     pub slots_skipped: u64,
+}
+
+impl PacingStats {
+    /// Frames the canvas lost: late frames (except those of a slot
+    /// presented on arrival, discarded by policy) and skipped slots.
+    /// Superseded frames are policy, not loss (ADR-0050). Capture queue
+    /// drops and frames a busy encoder skipped are counted by those
+    /// stages.
+    #[must_use]
+    pub fn frames_lost(&self) -> u64 {
+        self.frames_late
+            .saturating_sub(self.frames_late_same_slot)
+            .saturating_add(self.slots_skipped)
+    }
+}
+
+/// The pacer's counters while a canvas loop runs, for readers on other
+/// threads (ADR-0132). The loop publishes them each time it has fed the
+/// pacer a frame or a tick and delivered the decisions, so a reading is
+/// one consistent set, never ahead of the frames actually sent.
+#[derive(Debug, Default)]
+pub struct PacingMeter {
+    stats: Mutex<PacingStats>,
+}
+
+impl PacingMeter {
+    /// A meter at zero.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The counters last published.
+    #[must_use]
+    pub fn snapshot(&self) -> PacingStats {
+        *self.stats.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn publish(&self, stats: PacingStats) {
+        // Whole numbers survive a panicking reader: keep writing them.
+        *self.stats.lock().unwrap_or_else(PoisonError::into_inner) = stats;
+    }
 }
 
 /// Pure pacing state machine: no threads, no clock of its own.
@@ -388,6 +430,7 @@ struct CanvasState {
     pacer: CanvasPacer,
     decisions: Vec<Paced>,
     last: Option<LastFrame>,
+    meter: Arc<PacingMeter>,
 }
 
 impl CanvasLoop {
@@ -401,15 +444,36 @@ impl CanvasLoop {
             .spawn(move || self.run())
     }
 
+    /// [`CanvasLoop::spawn`], publishing the pacer's counters to `meter`
+    /// while it runs.
+    pub fn spawn_metered(
+        self,
+        thread_name: impl Into<String>,
+        meter: Arc<PacingMeter>,
+    ) -> std::io::Result<JoinHandle<CanvasLoopReport>> {
+        std::thread::Builder::new()
+            .name(thread_name.into())
+            .spawn(move || self.run_metered(meter))
+    }
+
     /// Pace, convert and forward frames until the input closes.
     #[must_use]
-    pub fn run(mut self) -> CanvasLoopReport {
+    pub fn run(self) -> CanvasLoopReport {
+        self.run_metered(Arc::new(PacingMeter::new()))
+    }
+
+    /// [`CanvasLoop::run`], publishing the pacer's counters to `meter`
+    /// after every batch of decisions delivered and once more when the
+    /// loop stops, so the meter ends equal to the report's counters.
+    #[must_use]
+    pub fn run_metered(mut self, meter: Arc<PacingMeter>) -> CanvasLoopReport {
         let mut state = CanvasState {
             pacer: CanvasPacer::new(self.pacing),
             // A pacer call emits at most one new frame and two runs of
             // repeats (`on_tick`), so the list never grows past this.
             decisions: Vec::with_capacity(2 * MAX_REPEATS_AT_ONCE + 1),
             last: None,
+            meter,
         };
         let tick = self
             .pacing
@@ -447,6 +511,7 @@ impl CanvasLoop {
             }
         };
         let pacing = state.pacer.stats();
+        state.meter.publish(pacing);
         match &exit {
             CanvasLoopExit::Failed(error) => warn!(%error, ?pacing, "canvas loop failed"),
             other => debug!(?other, ?pacing, "canvas loop stopped"),
@@ -483,6 +548,7 @@ impl CanvasLoop {
             pacer,
             decisions,
             last,
+            meter,
         } = state;
         for decision in decisions.drain(..) {
             match decision {
@@ -542,9 +608,13 @@ impl CanvasLoop {
                 }
             }
         }
+        meter.publish(pacer.stats());
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod pacing_tests;
 
 #[cfg(test)]
 mod tests {
