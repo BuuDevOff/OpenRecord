@@ -35,6 +35,7 @@ mod cpu_scene;
 mod d3d11;
 #[cfg(windows)]
 mod d3d11_preview;
+pub mod hdr;
 mod preview;
 mod preview_throttle;
 mod preview_timing;
