@@ -260,6 +260,12 @@ impl Recorder for SpaceWatchedRecorder {
     }
 
     fn start(&self) -> Result<PathBuf, RecorderError> {
+        // Nothing is touched unless the recorder is ready: a recording
+        // that runs keeps its watch and its reserve, and the recorder
+        // answers for itself (busy, unavailable).
+        if !matches!(self.inner.status(), RecorderStatus::Ready { .. }) {
+            return self.inner.start();
+        }
         // A watch left by a recording that stopped on its own.
         self.end_watch();
         *lock(&self.shared) = Shared::default();
@@ -531,6 +537,22 @@ mod tests {
         let asked = rig.probe.asked().len();
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(rig.probe.asked().len(), asked, "no watch runs");
+        assert_eq!(rig.recorder.stop(), Ok(file()));
+    }
+
+    #[test]
+    fn a_second_start_leaves_the_running_recording_watched() {
+        let rig = rig(100 * GIB);
+        rig.recorder.start().expect("it starts");
+        assert_eq!(rig.recorder.start(), Err(RecorderError::Busy));
+        assert_eq!(rig.reserves.held(), 256 * MIB, "the reserve stays");
+        let asked = rig.probe.asked().len();
+        wait_until("more reads", || rig.probe.asked().len() > asked + 2);
+        // The watch still stops it before the disk is full.
+        rig.probe.set(Ok(free(500 * MIB)));
+        wait_until("the watch to stop it", || {
+            rig.inner.stops.load(Ordering::SeqCst) == 1
+        });
         assert_eq!(rig.recorder.stop(), Ok(file()));
     }
 
