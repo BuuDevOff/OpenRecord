@@ -432,7 +432,11 @@ pub(crate) mod tests {
         );
         assert_eq!(flac_frame_samples(&header(0, &[0])), None, "reserved");
         assert_eq!(flac_frame_samples(&[0xFF, 0xF1, 0xC9, 0x18, 0]), None);
-        assert_eq!(flac_frame_samples(&header(6, &[0x80, 5])), None, "bad number");
+        assert_eq!(
+            flac_frame_samples(&header(6, &[0x80, 5])),
+            None,
+            "bad number"
+        );
     }
 
     #[test]
