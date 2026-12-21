@@ -108,7 +108,10 @@ action to carry out (nothing, close, read modes, open).
 - Failed opens (and failed mode reads) count; after a bound (5 by
   default) the link stops. The caller's poll interval paces the tries. A
   privacy refusal stops at once. A stopped link starts again on the
-  user's retry, or on a replug unless it stopped on a privacy refusal.
+  user's retry, or on a replug unless it stopped on a privacy refusal. A
+  replug is an `Added` event, from a notification or from
+  `diff_device_lists` over two polls; a poll that merely still lists the
+  device does not restart a stopped link.
 
 ### 4. The Media Foundation catalog
 
@@ -149,7 +152,14 @@ to not found. Names and ids are never logged or put in errors.
   pipeline, Motion JPEG decoding, and V4L2 and AVFoundation catalogs.
 - The Media Foundation catalog has unit tests for its pure parts only
   (subtype mapping, unpacking, error mapping). Its live tests are ignored
-  and have not been run: no device was listed or activated.
+  and have not been run: no device was listed or activated, and that the
+  symbolic link survives a replug is not verified on hardware. The
+  catalog matches symbolic links without regard to ASCII case.
+- Known limits: a successful open resets the failure count, so a device
+  that opens and then loses its session at once is retried without
+  bound; modes from several streams of one device are merged without
+  their stream index, which the session work will need as an additive
+  field.
 
 ## Owner test plan
 

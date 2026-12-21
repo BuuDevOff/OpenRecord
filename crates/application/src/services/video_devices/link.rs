@@ -62,8 +62,9 @@ pub enum LinkState {
         /// The mode it last ran in, or was last asked to open in.
         last_mode: VideoDeviceMode,
     },
-    /// The link stopped trying; [`VideoDeviceLink::retry`] or a replug
-    /// starts again.
+    /// The link stopped trying; [`VideoDeviceLink::retry`] or an
+    /// [`VideoDeviceEvent::Added`] for the device (a replug) starts again.
+    /// A poll that still lists the device does not.
     Stopped {
         /// The device, as last seen.
         device: VideoDeviceInfo,
