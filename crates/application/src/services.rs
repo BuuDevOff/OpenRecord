@@ -26,5 +26,6 @@ pub mod scene;
 pub mod startup_recovery;
 pub mod stay_awake;
 pub mod streaming;
+pub mod studio;
 pub mod updates;
 pub mod virtual_camera;

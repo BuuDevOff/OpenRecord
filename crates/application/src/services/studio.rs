@@ -1,0 +1,309 @@
+//! Studio mode on both canvases (TASK.md 5.7a).
+//!
+//! [`StudioService`] owns the [`Studio`] state: a Program per canvas (PC
+//! 16:9 and Mobile 9:16) and, in studio mode, a Preview per canvas. It
+//! checks every scene against the [`SceneService`]'s collection and
+//! repairs references to removed scenes before each command, so a scene
+//! that is gone never goes on air.
+//!
+//! The Program of a canvas is what its recordings, streams and virtual
+//! camera receive; the Preview is a scene to compose for the user only.
+//! This service holds no capture, compositor or encoder port: studio
+//! mode is state, and the Preview needs no capture or encoder session of
+//! its own.
+//!
+//! Every command that changes a Program returns one [`ProgramChange`] per
+//! canvas, with the [`Transition`] to draw it with, and the service keeps
+//! the last change of each canvas for a canvas loop that polls
+//! [`StudioService::revision`] instead of being called.
+//!
+//! Threading: one lock around the state, held for the length of a
+//! command only; [`StudioService::revision`] is lock-free. Subscribers are
+//! woken through a [`StudioSubscription`] after the lock is released.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use futures::channel::mpsc;
+use futures::StreamExt;
+use openrecord_domain::ids::SceneId;
+use openrecord_domain::studio::{
+    CanvasTarget, ProgramChange, Studio, StudioCanvas, StudioError, Transition,
+};
+
+use crate::services::scene::SceneService;
+
+/// The studio state changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StudioEvent {
+    /// Revision of the studio state when the subscriber woke.
+    pub revision: u64,
+}
+
+/// A stream of change notifications, from [`StudioService::subscribe`].
+/// Several changes since the last wake wake once.
+#[derive(Debug)]
+pub struct StudioSubscription {
+    receiver: mpsc::Receiver<()>,
+    revision: Arc<AtomicU64>,
+}
+
+impl StudioSubscription {
+    /// Wait for the next change, with the latest revision. `None` once
+    /// the service is gone.
+    pub async fn changed(&mut self) -> Option<StudioEvent> {
+        self.receiver.next().await.map(|()| StudioEvent {
+            revision: self.revision.load(Ordering::Acquire),
+        })
+    }
+}
+
+#[derive(Debug)]
+struct State {
+    studio: Studio,
+    /// The last Program change of each canvas, PC first.
+    last: [Option<ProgramChange>; 2],
+}
+
+/// Studio mode on the PC and Mobile canvases. See the module
+/// documentation.
+#[derive(Debug)]
+pub struct StudioService {
+    scenes: Arc<SceneService>,
+    state: Mutex<State>,
+    revision: Arc<AtomicU64>,
+    subscribers: Mutex<Vec<mpsc::Sender<()>>>,
+}
+
+const fn index(canvas: StudioCanvas) -> usize {
+    match canvas {
+        StudioCanvas::Pc => 0,
+        StudioCanvas::Mobile => 1,
+    }
+}
+
+impl StudioService {
+    /// Studio mode off, both canvases showing the scene service's active
+    /// scene, and the default transition.
+    pub fn new(scenes: Arc<SceneService>) -> Self {
+        let studio = Studio::new(scenes.active());
+        Self {
+            scenes,
+            state: Mutex::new(State {
+                studio,
+                last: [None; 2],
+            }),
+            revision: Arc::new(AtomicU64::new(0)),
+            subscribers: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A copy of the whole studio state.
+    pub fn snapshot(&self) -> Studio {
+        self.state().studio
+    }
+
+    /// Whether studio mode is on.
+    pub fn is_enabled(&self) -> bool {
+        self.state().studio.is_enabled()
+    }
+
+    /// The scene on air on `canvas`.
+    pub fn program(&self, canvas: StudioCanvas) -> Option<SceneId> {
+        self.state().studio.program(canvas)
+    }
+
+    /// The Preview of `canvas`; `None` outside studio mode.
+    pub fn preview(&self, canvas: StudioCanvas) -> Option<SceneId> {
+        self.state().studio.preview(canvas)
+    }
+
+    /// The transition the next Program change uses.
+    pub fn transition_value(&self) -> Transition {
+        self.state().studio.transition_value()
+    }
+
+    /// The last Program change of `canvas`, and so the transition to
+    /// show it with; `None` before the first change.
+    pub fn last_change(&self, canvas: StudioCanvas) -> Option<ProgramChange> {
+        self.state().last[index(canvas)]
+    }
+
+    /// A counter that grows with every change. Lock-free, so a canvas
+    /// loop can poll it.
+    pub fn revision(&self) -> u64 {
+        self.revision.load(Ordering::Acquire)
+    }
+
+    /// Wake on every change.
+    pub fn subscribe(&self) -> StudioSubscription {
+        // A buffer of zero gives the one sender one guaranteed slot.
+        let (sender, receiver) = mpsc::channel(0);
+        self.subscribers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(sender);
+        StudioSubscription {
+            receiver,
+            revision: Arc::clone(&self.revision),
+        }
+    }
+
+    fn notify(&self) {
+        self.subscribers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain_mut(|sender| match sender.try_send(()) {
+                Ok(()) => true,
+                Err(error) => !error.is_disconnected(),
+            });
+    }
+
+    /// Run `command` on the studio after bringing it back to the current
+    /// collection, under one lock. `command` returns a value and the
+    /// Program changes it made. A refused command leaves the state as it
+    /// was, repair included; so does a `scene` not in the collection the
+    /// repair read. Returns the value and the Program changes of the
+    /// repair and the command, in that order.
+    fn apply<T>(
+        &self,
+        scene: Option<SceneId>,
+        command: impl FnOnce(&mut Studio) -> Result<(T, Vec<ProgramChange>), StudioError>,
+    ) -> Result<(T, Vec<ProgramChange>), StudioError> {
+        let collection = self.scenes.snapshot();
+        let fallback = self.scenes.active();
+        if let Some(scene) = scene.filter(|scene| collection.scene(*scene).is_none()) {
+            return Err(StudioError::UnknownScene(scene));
+        }
+        let mut state = self.state();
+        let before = state.studio;
+        let mut studio = before;
+        let mut changes = studio.reconcile(|scene| collection.scene(scene).is_some(), fallback);
+        let (value, mut made) = command(&mut studio)?;
+        changes.append(&mut made);
+        if studio == before {
+            return Ok((value, changes));
+        }
+        state.studio = studio;
+        for change in &changes {
+            state.last[index(change.canvas)] = Some(*change);
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        drop(state);
+        self.notify();
+        Ok((value, changes))
+    }
+
+    /// [`apply`](Self::apply) for a command that returns only its
+    /// Program changes.
+    fn apply_changes(
+        &self,
+        scene: Option<SceneId>,
+        command: impl FnOnce(&mut Studio) -> Result<Vec<ProgramChange>, StudioError>,
+    ) -> Result<Vec<ProgramChange>, StudioError> {
+        self.apply(scene, |studio| command(studio).map(|changes| ((), changes)))
+            .map(|((), changes)| changes)
+    }
+
+    /// [`apply`](Self::apply) for a command that changes no Program.
+    fn apply_flag(
+        &self,
+        scene: Option<SceneId>,
+        command: impl FnOnce(&mut Studio) -> Result<bool, StudioError>,
+    ) -> Result<bool, StudioError> {
+        self.apply(scene, |studio| {
+            command(studio).map(|flag| (flag, Vec::new()))
+        })
+        .map(|(flag, _)| flag)
+    }
+
+    /// Bring the Programs and Previews back to the collection: a removed
+    /// scene gives way to the scene service's active scene, with a cut.
+    /// Call it when the scene service reports a change; every command
+    /// also does it first.
+    pub fn reconcile(&self) -> Vec<ProgramChange> {
+        self.apply_changes(None, |_| Ok(Vec::new()))
+            .unwrap_or_default()
+    }
+
+    /// Set the transition the next Program changes use. Returns whether
+    /// it changed.
+    pub fn set_transition(&self, transition: Transition) -> bool {
+        let mut state = self.state();
+        if !state.studio.set_transition(transition) {
+            return false;
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        drop(state);
+        self.notify();
+        true
+    }
+
+    /// Turn studio mode on; each Preview starts as its Program. Returns
+    /// whether it was off.
+    pub fn enter(&self) -> bool {
+        self.apply_flag(None, |studio| Ok(studio.enter()))
+            .unwrap_or(false)
+    }
+
+    /// Turn studio mode off; every Program stays on air. Returns whether
+    /// it was on.
+    pub fn leave(&self) -> bool {
+        self.apply_flag(None, |studio| Ok(studio.leave()))
+            .unwrap_or(false)
+    }
+
+    /// Put `scene` in the Preview of the `target` canvases. Refused
+    /// outside studio mode and for a scene not in the collection.
+    pub fn set_preview(&self, target: CanvasTarget, scene: SceneId) -> Result<bool, StudioError> {
+        self.apply_flag(Some(scene), |studio| studio.set_preview(target, scene))
+    }
+
+    /// Put `scene` on air on the `target` canvases with the current
+    /// transition. Refused in studio mode and for a scene not in the
+    /// collection.
+    pub fn set_program(
+        &self,
+        target: CanvasTarget,
+        scene: SceneId,
+    ) -> Result<Vec<ProgramChange>, StudioError> {
+        self.apply_changes(Some(scene), |studio| studio.set_program(target, scene))
+    }
+
+    /// The user picked `scene`: the Preview in studio mode, on air
+    /// otherwise.
+    pub fn pick_scene(
+        &self,
+        target: CanvasTarget,
+        scene: SceneId,
+    ) -> Result<Vec<ProgramChange>, StudioError> {
+        self.apply_changes(Some(scene), |studio| Ok(studio.pick_scene(target, scene)))
+    }
+
+    /// Send the Previews of the `target` canvases on air. Refused outside
+    /// studio mode.
+    pub fn transition(&self, target: CanvasTarget) -> Result<Vec<ProgramChange>, StudioError> {
+        self.apply_changes(None, |studio| studio.transition(target))
+    }
+
+    /// Send the Previews of the `target` canvases on air and put the
+    /// former Programs in the Previews. Refused outside studio mode.
+    pub fn swap(&self, target: CanvasTarget) -> Result<Vec<ProgramChange>, StudioError> {
+        self.apply_changes(None, |studio| studio.swap(target))
+    }
+}
+
+// The UI thread runs commands while a canvas thread polls the revision.
+const _: () = {
+    const fn shared_across_threads<T: Send + Sync>() {}
+    const fn sent_across_threads<T: Send>() {}
+    shared_across_threads::<StudioService>();
+    sent_across_threads::<StudioSubscription>();
+};
+
+#[cfg(test)]
+mod tests;
