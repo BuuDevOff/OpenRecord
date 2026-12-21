@@ -45,6 +45,33 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — The scene program waits for its sources and keeps the display without a scene
+
+- Review findings on step 3, fixed before any push:
+  - Every recording would have opened black: the canvas delivered from
+    its first slot while display captures and images were still
+    opening on their helper threads. The first frame now waits, two
+    seconds at most (`FIRST_FRAME_WAIT`), until every source of the
+    scene has a frame or is known not to be drawn. Tests
+    `the_first_frame_waits_for_a_source_still_opening` (a display whose
+    first frame comes 300 ms late is in the very first frame composed)
+    and `a_source_that_never_delivers_holds_the_first_frame_no_longer_than_the_bound`
+    (2.0 to 2.5 s, then the canvas goes on and says one source waits).
+  - The note said "The scene shows nothing" while sources were still
+    opening; sources waiting are now told apart (`CanvasShown::waiting`)
+    and give no note.
+  - A new installation has no scene, so Record on NVENC would have gone
+    from the display to a black file. The program now composes the
+    scene only when the active scene holds an item, decided at each
+    start; otherwise it captures the display as before. ADR-0061
+    section 14 says so.
+- The hardware tests now assert no frame lost and the exact frame count
+  the file's length implies, and cover an empty scene (the display, no
+  note) and a scene of a window that is not open (black, with the
+  note). Still not run: the GPU was busy.
+- Canvas tests: 10 passed, three runs; clippy `-D warnings` clean on the
+  application and desktop crates.
+
 ### 2026-12-21 — The scene in Record and Go Live on NVENC (ADR-0061 section 14, step 3, not yet run on hardware)
 
 - `WindowsProgram::with_scene` (the app passes its scene service and

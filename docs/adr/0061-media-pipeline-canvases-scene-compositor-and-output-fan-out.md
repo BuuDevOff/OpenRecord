@@ -409,8 +409,12 @@ CI.
    (the pacer of ADR-0012) that follows the active scene as the preview
    does (ADR-0028: the same render list, the same layer mapping, the
    same input handling, shared rather than copied) and composes on
-   every slot, so a still scene gives a frame per slot with the slot's
-   time and the program needs no `repeat_after`. It is offered to the
+   every slot, so a still scene gives a frame per slot, stamped with the
+   media clock when it is composed, and the program needs no
+   `repeat_after`. The first frame waits, two seconds at most, until
+   every source of the scene has a frame or is known not to be drawn, so
+   a recording or a stream never opens on a picture still missing its
+   sources (the pipeline has no first-frame timeout to race). It is offered to the
    program pipeline as a `VideoCapturePort` whose one session yields the
    composed frames, so pause, the audio gate's origin, a stream's
    keyframe on join and every other rule keyed on capture timestamps
@@ -433,12 +437,15 @@ CI.
    idle GPU. The preview derived from the program (section 4) comes
    after the hub.
 
-A scene that shows nothing, or only sources that are not drawn yet
-(window, video device and text, `TASK.md` 5.2a), records and streams
-the background: the recording is not refused, since the scene may be
-filled while it runs, but its note under Record says what is not drawn,
-as the preview does. This changes what Record captures and goes in the
-changelog and the owner's manual test list.
+While there is no active scene, or the active scene holds no item (a
+new installation has no scene at all), the program keeps capturing the
+primary display, as before this ADR; the choice is made each time the
+pipeline starts. An active scene with items is composed even when none
+of them can be drawn (a window that is not open, a video device or a
+text, `TASK.md` 5.2a): it records and streams the background, since
+the scene may be fixed while it runs, and the note under Record says
+so. This changes what Record captures and goes in the changelog and
+the owner's manual test list.
 
 ## Options considered
 
