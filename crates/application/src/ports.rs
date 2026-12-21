@@ -7,6 +7,7 @@ pub mod audio_routing;
 pub mod capture;
 pub mod compositor;
 pub mod destinations;
+pub mod emergency_reserve;
 pub mod encoding;
 pub mod exposure;
 pub mod global_hotkeys;
