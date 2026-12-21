@@ -17,8 +17,10 @@ use thiserror::Error;
 
 use crate::errors::ApplicationError;
 
+mod consent;
 mod region;
 
+pub use consent::{open_with_consent, permission_for};
 pub use region::{
     locate_region, CaptureRegion, CaptureRegionError, DesktopRect, DisplayLayout, RegionCapturePort,
 };
