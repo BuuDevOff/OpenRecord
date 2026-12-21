@@ -33,7 +33,8 @@ use openrecord_recovery::{
 use tracing::{info, warn};
 
 use super::plan::{
-    create_failure, failed_stage, lost_frames, recorded_file, start_failure, STOP_FAILED,
+    create_failure, failed_stage, lost_frames, recorded_file, start_failure, PAUSE_FAILED,
+    RESUME_FAILED, STOP_FAILED,
 };
 use crate::sound::{AppAudio, NoSound};
 
@@ -308,6 +309,24 @@ impl LaunchedRecording for LiveRecording {
 
     fn note(&self) -> Option<String> {
         self.note.map(|reason| reason.sentence().to_owned())
+    }
+
+    fn is_paused(&self) -> bool {
+        self.recording.state() == openrecord_domain::recording::RecordingState::Paused
+    }
+
+    fn pause(&mut self) -> Result<(), String> {
+        self.recording.pause().map_err(|error| {
+            warn!(%error, "the recording did not pause");
+            PAUSE_FAILED.to_owned()
+        })
+    }
+
+    fn resume(&mut self) -> Result<(), String> {
+        self.recording.resume().map_err(|error| {
+            warn!(%error, "the recording did not resume");
+            RESUME_FAILED.to_owned()
+        })
     }
 
     fn stop(self: Box<Self>) -> Result<RecordedFile, String> {

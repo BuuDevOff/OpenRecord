@@ -29,7 +29,7 @@ use gpui::{
 use super::actions::{CHAT, PERFORMANCE, RECORD};
 use super::channels::{RETRY, RETRYING};
 use super::controls::{
-    Availability, Hint, LiveAction, RecordControl, RecordFollowUp, StatusLine,
+    Availability, Hint, LiveAction, PauseToggle, RecordControl, RecordFollowUp, StatusLine,
     VirtualCameraControl, REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
 use super::stream_status::LiveSummary;
@@ -52,8 +52,6 @@ const PERCENT_SLOT: f32 = 36.0;
 const BYTES_SLOT: f32 = 56.0;
 /// The accessible name of the summary's Retry.
 const RETRY_ALL: &str = "Retry the channels that failed";
-/// Diameter of the red dot that leads the recording timer.
-const TIMER_DOT: f32 = 6.0;
 
 /// Below this window width the transport bar is compact: the readout
 /// keeps CPU and RAM, and GPU and video memory stay in the Performance
@@ -87,6 +85,8 @@ pub(super) struct TransportFocus {
     /// The stream summary's Retry, while a channel failed.
     pub(super) retry: FocusHandle,
     pub(super) record: FocusHandle,
+    /// Pause or Resume, while a recording runs.
+    pub(super) pause: FocusHandle,
     pub(super) camera: FocusHandle,
     pub(super) replay: FocusHandle,
     pub(super) screenshot: FocusHandle,
@@ -103,6 +103,7 @@ impl TransportFocus {
             go_live: stop(),
             retry: stop(),
             record: stop(),
+            pause: stop(),
             camera: stop(),
             replay: stop(),
             screenshot: stop(),
@@ -195,12 +196,16 @@ pub(super) fn render(
                 .map(|_| retry_all_button(view, palette, window, cx)),
         )
         .child(record_button(record, &focus.record, palette, window, cx))
-        .children(
-            record
-                .elapsed
-                .as_ref()
-                .map(|elapsed| timer(elapsed, palette)),
-        )
+        .children(record.elapsed.as_ref().map(|elapsed| {
+            timer(
+                elapsed,
+                record.pause.as_ref(),
+                &focus.pause,
+                palette,
+                window,
+                cx,
+            )
+        }))
         .child(hairline(palette))
         .child(
             // The setup dialog floats above the control it belongs to.
@@ -457,9 +462,34 @@ fn record_button(
     }
 }
 
-/// The time recorded, beside Record while a recording runs: a red dot and
-/// the time in tabular figures, so the digits do not shift as they count.
-fn timer(elapsed: &SharedString, palette: &Palette) -> Stateful<Div> {
+/// The time recorded, beside Record while a recording runs, in tabular
+/// figures so the digits do not shift as they count. It is also Pause,
+/// or Resume while paused (TASK.md 8.1b): a red pause sign leads the
+/// time while it records, a play sign while it is paused, and a press
+/// toggles it. The file goes on without a gap.
+fn timer(
+    elapsed: &SharedString,
+    toggle: Option<&PauseToggle>,
+    focus: &FocusHandle,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut Context<'_, ProductionView>,
+) -> Stateful<Div> {
+    let paused = toggle.is_some_and(|toggle| toggle.paused);
+    let (glyph, colour) = if paused {
+        (IconName::Play, palette.text_muted)
+    } else {
+        (IconName::Pause, palette.shared.danger)
+    };
+    let time = div()
+        .id("record-time")
+        .role(Role::Timer)
+        .aria_label(elapsed.clone())
+        .text_size(px(font_size::LABEL))
+        .line_height(px(line_height::LABEL))
+        .text_color(palette.text)
+        .font_features(TABULAR.clone())
+        .child(elapsed.clone());
     let chip = div()
         .id("record-timer")
         .flex()
@@ -472,26 +502,39 @@ fn timer(elapsed: &SharedString, palette: &Palette) -> Stateful<Div> {
         .bg(palette.well)
         .border_1()
         .border_color(palette.control_border)
-        .role(Role::Timer)
-        .aria_label(elapsed.clone())
-        .child(
-            div()
-                .flex_none()
-                .size(px(TIMER_DOT))
-                .rounded_full()
-                .bg(palette.shared.danger),
-        )
-        .child(
-            div()
-                .text_size(px(font_size::LABEL))
-                .line_height(px(line_height::LABEL))
-                .text_color(palette.text)
-                .font_features(TABULAR.clone())
-                .child(elapsed.clone()),
-        );
+        .child(icon(glyph, icon_size::SM, colour))
+        .child(time);
     #[cfg(test)]
     let chip = chip.debug_selector(|| "record-timer".to_owned());
-    chip
+    let Some(toggle) = toggle else {
+        return chip;
+    };
+    let chip = chip
+        .role(Role::Button)
+        .aria_label(toggle.name)
+        .aria_description(toggle.hint());
+    let chip = reachable(chip, focus, radius::SM, palette, window);
+    let chip = match toggle.action {
+        Some(action) => chip
+            .cursor_pointer()
+            .hover(|style| style.bg(palette.raised_hover))
+            .on_click(cx.listener(move |view, _, _, cx| view.run_record(action, cx))),
+        None => chip,
+    };
+    let chip = tooltip(
+        chip,
+        "record-timer-tip",
+        toggle.label,
+        focus,
+        palette,
+        window,
+        cx,
+    );
+    div()
+        .id("record-timer-area")
+        .flex_none()
+        .on_hover(cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Pause, *hovered, cx)))
+        .child(chip)
 }
 
 /// The stream summed up beside Go Live while it runs (`TASK.md` 9.5a):

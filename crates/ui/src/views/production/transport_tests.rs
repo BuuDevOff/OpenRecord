@@ -69,6 +69,17 @@ impl FakeRecorder {
     fn set(&self, status: RecorderStatus) {
         *self.status.lock().expect("the status lock") = status;
     }
+
+    fn set_paused(&self, to: bool) -> Result<(), RecorderError> {
+        let mut status = self.status.lock().expect("the status lock");
+        match &mut *status {
+            RecorderStatus::Recording { paused, .. } => {
+                *paused = to;
+                Ok(())
+            }
+            _ => Err(RecorderError::NotRecording),
+        }
+    }
 }
 
 impl Recorder for FakeRecorder {
@@ -83,8 +94,17 @@ impl Recorder for FakeRecorder {
             path: path.clone(),
             recorded: Duration::ZERO,
             note: None,
+            paused: false,
         });
         Ok(path)
+    }
+
+    fn pause(&self) -> Result<(), RecorderError> {
+        self.set_paused(true)
+    }
+
+    fn resume(&self) -> Result<(), RecorderError> {
+        self.set_paused(false)
     }
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
@@ -247,6 +267,7 @@ fn the_smallest_window_fits_the_bar_with_a_recording_running() {
         path: PathBuf::from("Clip.mp4"),
         recorded: Duration::from_secs(99 * 3_600 + 59 * 60 + 59),
         note: None,
+        paused: false,
     });
     let Opened { mut cx, .. } = open_at(&recorder, 926.0, 540.0);
     assert!(
@@ -324,6 +345,51 @@ fn show_in_folder_is_a_tab_stop_after_a_recording_and_goes_at_the_next_start() {
     cx.simulate_keystrokes(RECORD);
     frames(&mut cx, 2);
     assert_eq!(recorder.stops.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_timer_pauses_then_resumes_the_recording() {
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let Opened { mut cx, view } = open(&recorder);
+    assert!(
+        cx.debug_bounds("record-timer").is_none(),
+        "no timer, so no Pause, before a recording"
+    );
+    let record = cx.debug_bounds("record").expect("Record is drawn");
+    cx.simulate_click(record.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    let toggle = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            view.read_with(cx, |view, _| {
+                view.record.shown.pause.as_ref().map(|toggle| toggle.label)
+            })
+        })
+    };
+    assert_eq!(toggle(&mut cx), Some("Pause"));
+    // The timer is Pause.
+    let pause = cx.debug_bounds("record-timer").expect("the timer is drawn");
+
+    cx.simulate_click(pause.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert!(matches!(
+        recorder.status(),
+        RecorderStatus::Recording { paused: true, .. }
+    ));
+    assert_eq!(toggle(&mut cx), Some("Resume"));
+    let line = cx.update(|_, cx| view.read_with(cx, |view, _| view.record.shown.idle.clone()));
+    assert_eq!(line.as_deref(), Some("Paused: Clip.mp4"));
+
+    let resume = cx.debug_bounds("record-timer").expect("the timer is drawn");
+    cx.simulate_click(resume.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert!(matches!(
+        recorder.status(),
+        RecorderStatus::Recording { paused: false, .. }
+    ));
+    assert_eq!(toggle(&mut cx), Some("Pause"));
+    // Neither press started or stopped anything.
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 1);
+    assert_eq!(recorder.stops.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -817,6 +883,7 @@ fn a_retry_connects_only_the_failed_channel_and_stops_nothing() {
         path: PathBuf::from("Clip.mp4"),
         recorded: Duration::from_secs(12),
         note: None,
+        paused: false,
     });
     let (Opened { mut cx, view }, ids) =
         open_channels(&live, &recorder, &[true, true], (1440.0, 900.0));
@@ -988,6 +1055,7 @@ fn the_bar_fits_with_a_stream_and_a_recording_running_down_to_the_smallest_windo
             path: PathBuf::from("Clip.mp4"),
             recorded: Duration::from_secs(99 * 3_600 + 59 * 60 + 59),
             note: None,
+            paused: false,
         });
         let (Opened { mut cx, .. }, ids) =
             open_channels(&live, &recorder, &[true, true], (width, 720.0));

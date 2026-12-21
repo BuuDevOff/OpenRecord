@@ -27,6 +27,10 @@ pub enum IconName {
     Record,
     /// Stop recording or streaming: a filled square.
     Stop,
+    /// Pause a recording: two filled bars.
+    Pause,
+    /// Resume a paused recording: a filled triangle.
+    Play,
     /// Go live, or a channel that is live: a dot sending waves.
     Live,
     /// Save the replay buffer: an arrow turning back.
@@ -72,7 +76,7 @@ pub enum IconName {
 #[cfg(test)]
 impl IconName {
     /// Every icon.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 30] = [
         Self::Eye,
         Self::EyeOff,
         Self::Lock,
@@ -81,6 +85,8 @@ impl IconName {
         Self::More,
         Self::Record,
         Self::Stop,
+        Self::Pause,
+        Self::Play,
         Self::Live,
         Self::Replay,
         Self::Screenshot,
@@ -114,6 +120,8 @@ impl IconName {
             Self::More => "more.svg",
             Self::Record => "record.svg",
             Self::Stop => "stop.svg",
+            Self::Pause => "pause.svg",
+            Self::Play => "play.svg",
             Self::Live => "live.svg",
             Self::Replay => "replay.svg",
             Self::Screenshot => "screenshot.svg",

@@ -107,6 +107,31 @@ impl RecorderService {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Pause or resume the running recording. Quick, so done under the
+    /// lock: a stop cannot take the recording away halfway.
+    fn set_paused(&self, paused: bool) -> Result<(), RecorderError> {
+        let mut state = self.lock();
+        let run = match &mut *state {
+            State::Recording { run, .. } => run,
+            State::Idle { .. } => return Err(RecorderError::NotRecording),
+            State::Starting { .. } | State::Stopping { .. } => return Err(RecorderError::Busy),
+        };
+        if run.is_paused() == paused {
+            return Ok(());
+        }
+        let done = if paused { run.pause() } else { run.resume() };
+        match done {
+            Ok(()) => {
+                info!(paused, "recording paused or resumed");
+                Ok(())
+            }
+            Err(reason) => {
+                warn!(%reason, paused, "the recording could not pause or resume");
+                Err(RecorderError::Failed(reason))
+            }
+        }
+    }
+
     /// Launch into the first free name for the current local time.
     fn launch(&self) -> Result<(PathBuf, Box<dyn LaunchedRecording>), RecorderError> {
         let directory = self.folder.directory().map_err(RecorderError::Folder)?;
@@ -144,6 +169,7 @@ impl Recorder for RecorderService {
                 path: path.clone(),
                 recorded: run.recorded(),
                 note: run.note(),
+                paused: run.is_paused(),
             },
             State::Stopping { path } => RecorderStatus::Stopping { path: path.clone() },
         }
@@ -185,6 +211,14 @@ impl Recorder for RecorderService {
                 Err(error)
             }
         }
+    }
+
+    fn pause(&self) -> Result<(), RecorderError> {
+        self.set_paused(true)
+    }
+
+    fn resume(&self) -> Result<(), RecorderError> {
+        self.set_paused(false)
     }
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
@@ -243,6 +277,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+    use crate::ports::recorder::CANNOT_PAUSE;
 
     const TIME: LocalTime = LocalTime {
         year: 2026,
@@ -273,6 +308,8 @@ mod tests {
         path: PathBuf,
         stop: Result<bool, String>,
         note: Option<String>,
+        /// Whether it is paused; `None` for one that cannot pause.
+        paused: Option<bool>,
     }
 
     impl LaunchedRecording for Run {
@@ -282,6 +319,22 @@ mod tests {
 
         fn note(&self) -> Option<String> {
             self.note.clone()
+        }
+
+        fn is_paused(&self) -> bool {
+            self.paused == Some(true)
+        }
+
+        fn pause(&mut self) -> Result<(), String> {
+            let paused = self.paused.as_mut().ok_or(CANNOT_PAUSE)?;
+            *paused = true;
+            Ok(())
+        }
+
+        fn resume(&mut self) -> Result<(), String> {
+            let paused = self.paused.as_mut().ok_or(CANNOT_PAUSE)?;
+            *paused = false;
+            Ok(())
         }
 
         fn stop(self: Box<Self>) -> Result<RecordedFile, String> {
@@ -307,6 +360,8 @@ mod tests {
         stop: Result<bool, String>,
         /// The note of every recording.
         note: Option<String>,
+        /// Whether its recordings can pause.
+        pausable: bool,
         /// When set, `launch` waits for a message before returning.
         gate: Option<Mutex<mpsc::Receiver<()>>>,
     }
@@ -321,6 +376,7 @@ mod tests {
                 fail: None,
                 stop: Ok(true),
                 note: None,
+                pausable: true,
                 gate: None,
             }
         }
@@ -347,6 +403,7 @@ mod tests {
                 path: path.to_owned(),
                 stop: self.stop.clone(),
                 note: self.note.clone(),
+                paused: self.pausable.then_some(false),
             }))
         }
     }
@@ -390,6 +447,7 @@ mod tests {
                 path: path.clone(),
                 recorded: Duration::from_secs(3),
                 note: None,
+                paused: false,
             }
         );
         let file = recorder.stop().unwrap();
@@ -399,6 +457,43 @@ mod tests {
         };
         assert_eq!(last, Some(file));
         assert_eq!(problem, None);
+    }
+
+    #[test]
+    fn a_recording_pauses_and_resumes_and_says_so_in_its_status() {
+        let recorder = recorder(Launcher::ready());
+        assert_eq!(recorder.pause(), Err(RecorderError::NotRecording));
+        recorder.start().unwrap();
+        let paused = |recorder: &RecorderService| match recorder.status() {
+            RecorderStatus::Recording { paused, .. } => paused,
+            other => panic!("not recording: {other:?}"),
+        };
+        assert!(!paused(&recorder));
+        recorder.pause().unwrap();
+        assert!(paused(&recorder));
+        // Twice is still paused, not an error.
+        recorder.pause().unwrap();
+        recorder.resume().unwrap();
+        assert!(!paused(&recorder));
+        recorder.stop().unwrap();
+        assert_eq!(recorder.resume(), Err(RecorderError::NotRecording));
+    }
+
+    #[test]
+    fn a_recording_that_cannot_pause_says_why() {
+        let recorder = recorder(Launcher {
+            pausable: false,
+            ..Launcher::ready()
+        });
+        recorder.start().unwrap();
+        assert_eq!(
+            recorder.pause(),
+            Err(RecorderError::Failed(CANNOT_PAUSE.into()))
+        );
+        assert!(matches!(
+            recorder.status(),
+            RecorderStatus::Recording { paused: false, .. }
+        ));
     }
 
     #[test]

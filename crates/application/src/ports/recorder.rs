@@ -55,12 +55,14 @@ pub enum RecorderStatus {
     Recording {
         /// The file being written.
         path: PathBuf,
-        /// Time recorded so far.
+        /// Time recorded so far, pauses excluded.
         recorded: Duration,
         /// What the user should know about this recording, in one
         /// sentence shown in place of the file name, such as why it
         /// records no sound (ADR-0074). `None` when nothing is notable.
         note: Option<String>,
+        /// Paused: nothing is written until it resumes (TASK.md 8.1b).
+        paused: bool,
     },
     /// Draining the pipeline and closing the file.
     Stopping {
@@ -104,6 +106,27 @@ pub trait Recorder: Send + Sync {
 
     /// Stop the recording and close its file.
     fn stop(&self) -> Result<RecordedFile, RecorderError>;
+
+    /// Pause the recording: nothing is written until [`Self::resume`],
+    /// and the file plays on from there without a gap. Quick: it does
+    /// not wait for the pipeline. Refused by default.
+    ///
+    /// # Errors
+    ///
+    /// [`RecorderError::NotRecording`] when nothing records;
+    /// [`RecorderError::Failed`] when this recording cannot pause.
+    fn pause(&self) -> Result<(), RecorderError> {
+        Err(RecorderError::NotRecording)
+    }
+
+    /// Resume a paused recording. Refused by default.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::pause`].
+    fn resume(&self) -> Result<(), RecorderError> {
+        Err(RecorderError::NotRecording)
+    }
 }
 
 /// Why a launch failed.
@@ -130,6 +153,30 @@ pub trait LaunchedRecording: Send {
         None
     }
 
+    /// Whether it is paused. `false` by default.
+    fn is_paused(&self) -> bool {
+        false
+    }
+
+    /// Pause it (TASK.md 8.1b).
+    ///
+    /// # Errors
+    ///
+    /// A sentence for the user when it cannot pause; by default, that
+    /// this recording cannot.
+    fn pause(&mut self) -> Result<(), String> {
+        Err(CANNOT_PAUSE.to_owned())
+    }
+
+    /// Resume it.
+    ///
+    /// # Errors
+    ///
+    /// A sentence for the user when it cannot resume.
+    fn resume(&mut self) -> Result<(), String> {
+        Err(CANNOT_PAUSE.to_owned())
+    }
+
     /// Stop it, drain the pipeline and close the file.
     ///
     /// # Errors
@@ -137,6 +184,9 @@ pub trait LaunchedRecording: Send {
     /// A sentence for the user when the pipeline could not be stopped.
     fn stop(self: Box<Self>) -> Result<RecordedFile, String>;
 }
+
+/// Why a recording that cannot pause did not.
+pub const CANNOT_PAUSE: &str = "This recording cannot be paused.";
 
 /// What a build records with: the source, the encoder and the container,
 /// chosen by the composition root.

@@ -58,6 +58,10 @@ const CHAT_HINT: &str = if cfg!(target_os = "macos") {
 };
 /// While a recording starts.
 const RECORD_STARTING: &str = "Starting the recording…";
+/// What Pause does (TASK.md 8.1b).
+pub const RECORD_PAUSE: &str = "Pause the recording; it goes on in the same file.";
+/// What Resume does.
+pub const RECORD_RESUME: &str = "Resume the recording in the same file.";
 /// While a recording stops.
 const RECORD_STOPPING: &str = "Stopping the recording…";
 /// Why Replay is unavailable.
@@ -177,13 +181,56 @@ impl GoLiveControl {
     }
 }
 
-/// What pressing Record does.
+/// What pressing Record, or Pause beside it, does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordAction {
     /// Start a recording.
     Start,
     /// Stop it.
     Stop,
+    /// Pause it (TASK.md 8.1b).
+    Pause,
+    /// Resume it.
+    Resume,
+}
+
+/// Pause, or Resume while paused: the button beside the timer while a
+/// recording runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PauseToggle {
+    /// Whether the recording is paused.
+    pub paused: bool,
+    /// Button label: "Pause" or "Resume".
+    pub label: &'static str,
+    /// Accessible name.
+    pub name: &'static str,
+    /// What a press does; `None` while a pause or a resume is in flight.
+    pub action: Option<RecordAction>,
+}
+
+impl PauseToggle {
+    fn new(paused: bool, in_flight: bool) -> Self {
+        let (label, name, action) = if paused {
+            ("Resume", "Resume recording", RecordAction::Resume)
+        } else {
+            ("Pause", "Pause recording", RecordAction::Pause)
+        };
+        Self {
+            paused,
+            label,
+            name,
+            action: (!in_flight).then_some(action),
+        }
+    }
+
+    /// What the status line says while the pointer is over it.
+    pub fn hint(&self) -> SharedString {
+        if self.paused {
+            RECORD_RESUME.into()
+        } else {
+            RECORD_PAUSE.into()
+        }
+    }
 }
 
 /// The Record control, derived from the recorder's status (ADR-0027).
@@ -199,6 +246,8 @@ pub struct RecordControl {
     pub name: &'static str,
     /// What a press does; `None` when the control is disabled.
     pub action: Option<RecordAction>,
+    /// Pause or Resume, while a recording runs.
+    pub pause: Option<PauseToggle>,
     /// Why it is disabled, or what it is doing.
     pub reason: Option<SharedString>,
     /// What the status line says while nothing is hovered: what a
@@ -216,6 +265,7 @@ impl RecordControl {
             elapsed: None,
             name: "Record",
             action: None,
+            pause: None,
             reason: Some(reason.into()),
             idle: Some(reason.into()),
         };
@@ -224,14 +274,23 @@ impl RecordControl {
             elapsed: None,
             name: "Record",
             action: None,
+            pause: None,
             reason: Some(reason),
             idle: None,
         };
+        // A pause or a resume in flight only holds the toggle back: it
+        // returns at once.
+        let toggling = matches!(pending, Some(RecordAction::Pause | RecordAction::Resume));
+        let pending = pending.filter(|_| !toggling);
         match (pending, status) {
             (Some(RecordAction::Start), _) | (None, Some(RecorderStatus::Starting)) => {
                 busy("Starting…", RECORD_STARTING)
             }
             (Some(RecordAction::Stop), _) => busy("Stopping…", RECORD_STOPPING),
+            // Filtered out above.
+            (Some(RecordAction::Pause | RecordAction::Resume), status) => {
+                Self::from_status(status, None)
+            }
             (None, None) => disabled(RECORD_CHECKING.into()),
             (None, Some(RecorderStatus::Unavailable { reason })) => disabled(reason.clone().into()),
             (
@@ -246,6 +305,7 @@ impl RecordControl {
                 elapsed: None,
                 name: "Record",
                 action: Some(RecordAction::Start),
+                pause: None,
                 reason: None,
                 idle: Some(match (problem, last) {
                     (Some(problem), _) => problem.clone().into(),
@@ -259,18 +319,21 @@ impl RecordControl {
                     path,
                     recorded,
                     note,
+                    paused,
                 }),
             ) => Self {
                 label: "Stop".into(),
                 elapsed: Some(elapsed(*recorded).into()),
                 name: "Stop recording",
                 action: Some(RecordAction::Stop),
+                pause: Some(PauseToggle::new(*paused, toggling)),
                 reason: None,
                 // A note, such as why there is no sound, matters more
                 // than the file's name (ADR-0074).
-                idle: Some(match note {
-                    Some(note) => note.clone().into(),
-                    None => format!("Recording to {}", file_name(path)).into(),
+                idle: Some(match (note, paused) {
+                    (Some(note), _) => note.clone().into(),
+                    (None, true) => format!("Paused: {}", file_name(path)).into(),
+                    (None, false) => format!("Recording to {}", file_name(path)).into(),
                 }),
             },
             (None, Some(RecorderStatus::Stopping { path })) => Self {
@@ -468,6 +531,8 @@ pub enum Hint {
     GoLive,
     /// Record.
     Record,
+    /// Pause or Resume, beside Record.
+    Pause,
     /// Virtual camera.
     VirtualCamera,
     /// Replay.
@@ -518,6 +583,11 @@ impl StatusLine<'_> {
         match hovered {
             Hint::GoLive => self.go_live.hint(),
             Hint::Record => self.record.hint(),
+            Hint::Pause => self
+                .record
+                .pause
+                .as_ref()
+                .map_or_else(|| self.record.hint(), PauseToggle::hint),
             Hint::VirtualCamera => self.camera.hint(),
             Hint::Replay => REPLAY_UNWIRED.into(),
             Hint::Screenshot => SCREENSHOT_UNWIRED.into(),
@@ -681,7 +751,53 @@ mod tests {
             path: Path::new("Videos").join("Open Record").join("Clip.mp4"),
             recorded: Duration::from_millis(seconds * 1_000 + 700),
             note: None,
+            paused: false,
         }
+    }
+
+    #[test]
+    fn a_recording_offers_pause_then_resume_held_back_while_in_flight() {
+        let control = RecordControl::from_status(Some(&recording(3)), None);
+        let toggle = control.pause.expect("Pause while recording");
+        assert_eq!(
+            (toggle.label, toggle.action, toggle.hint().as_ref()),
+            ("Pause", Some(RecordAction::Pause), RECORD_PAUSE)
+        );
+        assert_eq!(control.action, Some(RecordAction::Stop));
+
+        let RecorderStatus::Recording {
+            path,
+            recorded,
+            note,
+            ..
+        } = recording(3)
+        else {
+            unreachable!()
+        };
+        let paused = RecorderStatus::Recording {
+            path,
+            recorded,
+            note,
+            paused: true,
+        };
+        let control = RecordControl::from_status(Some(&paused), None);
+        let toggle = control.pause.expect("Resume while paused");
+        assert_eq!(
+            (toggle.label, toggle.action, toggle.hint().as_ref()),
+            ("Resume", Some(RecordAction::Resume), RECORD_RESUME)
+        );
+        assert_eq!(control.idle.as_deref(), Some("Paused: Clip.mp4"));
+        assert_eq!(control.elapsed.as_deref(), Some("0:03"));
+
+        // In flight, the toggle waits and Stop stays.
+        let control = RecordControl::from_status(Some(&paused), Some(RecordAction::Resume));
+        assert_eq!(control.pause.and_then(|toggle| toggle.action), None);
+        assert_eq!(control.action, Some(RecordAction::Stop));
+        // Nothing to pause otherwise.
+        assert_eq!(
+            RecordControl::from_status(Some(&ready(None, None)), None).pause,
+            None
+        );
     }
 
     #[test]
@@ -774,6 +890,7 @@ mod tests {
             path,
             recorded,
             note: Some("Recording without sound: audio did not start.".into()),
+            paused: false,
         };
         let control = RecordControl::from_status(Some(&status), None);
         assert_eq!(control.action, Some(RecordAction::Stop));
@@ -1119,6 +1236,7 @@ mod tests {
                     path: PathBuf::from(LONGEST_NAME),
                     recorded: Duration::from_secs(3_725),
                     note: None,
+                    paused: false,
                 }),
                 None,
             ),

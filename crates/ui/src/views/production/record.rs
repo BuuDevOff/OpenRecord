@@ -42,6 +42,8 @@ pub(super) struct RecordState {
     /// The last start failed on the recordings folder; cleared by the
     /// next start or stop.
     pub folder_problem: bool,
+    /// Why the last pause or resume failed; cleared by the next action.
+    pub toggle_problem: Option<SharedString>,
     /// The recording "Show in folder" last found gone.
     pub missing: Option<PathBuf>,
     /// The control for `status` and `pending`, kept up to date with them.
@@ -60,6 +62,7 @@ impl Default for RecordState {
             pending: None,
             actions: 0,
             folder_problem: false,
+            toggle_problem: None,
             missing: None,
             shown: RecordControl::from_status(None, None),
             shown_follow_up: None,
@@ -78,6 +81,7 @@ impl RecordState {
         self.actions += 1;
         self.pending = Some(action);
         self.folder_problem = false;
+        self.toggle_problem = None;
         self.missing = None;
         self.reshow();
         true
@@ -89,9 +93,17 @@ impl RecordState {
     /// about the folder.
     pub fn finish(&mut self, status: RecorderStatus, error: Option<&RecorderError>) {
         self.actions += 1;
-        self.pending = None;
+        let action = self.pending.take();
         self.status = Some(status);
         self.folder_problem = matches!(error, Some(RecorderError::Folder(_)));
+        // The recorder keeps the sentence of a failed start or stop, not
+        // of a failed pause or resume: the view keeps that one.
+        self.toggle_problem = match (action, error) {
+            (Some(RecordAction::Pause | RecordAction::Resume), Some(error)) => {
+                Some(error.to_string().into())
+            }
+            _ => None,
+        };
         self.reshow();
     }
 
@@ -143,6 +155,11 @@ impl RecordState {
                     last: Some(last), ..
                 }) if &last.path == missing => Some(SharedString::new_static(RECORDING_MISSING)),
                 _ => None,
+            })
+            .or_else(|| {
+                self.toggle_problem
+                    .clone()
+                    .filter(|_| matches!(self.status, Some(RecorderStatus::Recording { .. })))
             });
     }
 
@@ -170,6 +187,8 @@ impl ProductionView {
                     let error = match action {
                         RecordAction::Start => recorder.start().err(),
                         RecordAction::Stop => recorder.stop().err(),
+                        RecordAction::Pause => recorder.pause().err(),
+                        RecordAction::Resume => recorder.resume().err(),
                     };
                     (recorder.status(), error)
                 })
@@ -235,6 +254,7 @@ mod tests {
             path: PathBuf::from("Clip.mp4"),
             recorded: Duration::from_secs(seconds),
             note: None,
+            paused: false,
         }
     }
 
@@ -278,6 +298,28 @@ mod tests {
         assert!(record.apply_refresh(after, recording(1)));
         assert!(record.apply_refresh(after, recording(2)));
         assert_eq!(record.status, Some(recording(2)));
+    }
+
+    #[test]
+    fn a_failed_pause_is_said_until_the_next_action() {
+        let mut state = RecordState::default();
+        state.finish(recording(3), None);
+        assert!(state.begin(RecordAction::Pause));
+        state.finish(
+            recording(3),
+            Some(&RecorderError::Failed(
+                "The recording has not started yet.".into(),
+            )),
+        );
+        assert_eq!(
+            state.note().map(SharedString::as_ref),
+            Some("The recording has not started yet.")
+        );
+        // A failed start or stop leaves its sentence to the recorder.
+        assert!(state.begin(RecordAction::Stop));
+        assert_eq!(state.note(), None);
+        state.finish(ready(), Some(&RecorderError::Failed("Stuck.".into())));
+        assert_eq!(state.note(), None);
     }
 
     #[test]

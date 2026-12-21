@@ -2,7 +2,7 @@
 
 Small icons of the Open Record UI, drawn by hand for this project on a
 16-unit grid: 1.5-unit round strokes, or filled shapes for `more`,
-`grip`, `record` and `stop`. Nothing was downloaded or copied.
+`grip`, `record`, `stop`, `pause` and `play`. Nothing was downloaded or copied.
 `crates/ui/src/assets.rs` compiles them in, and
 `crates/ui/src/components/icon.rs` draws them in the current text
 colour. Each file is a single `<svg>` with a `0 0 16 16` view box, no
@@ -19,6 +19,8 @@ link, script or embedded image, and at most 1 KiB (checked by the
 | `more.svg` | a menu of more actions |
 | `record.svg` | start recording |
 | `stop.svg` | stop recording or streaming |
+| `pause.svg` | pause a recording |
+| `play.svg` | resume a paused recording |
 | `live.svg` | go live, or a channel that is live |
 | `replay.svg` | save the replay buffer |
 | `screenshot.svg` | take a screenshot |

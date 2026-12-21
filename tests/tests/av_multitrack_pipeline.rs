@@ -1037,6 +1037,66 @@ fn a_pause_cuts_the_same_span_out_of_the_video_and_every_track() {
     check_clicks(&tracks, &starts, origin, len, Some((cut_start, cut_end)));
 }
 
+/// A recording stopped while paused ends at the pause: every track
+/// still spans the video to the sample and the file is whole.
+#[test]
+fn a_recording_stopped_while_paused_ends_at_the_pause() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = tone_backend(true);
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let engine = engine(
+        Arc::new(backend.clone()),
+        &clock,
+        Duration::from_millis(100),
+    );
+    let routing = validate(&six_track_document()).unwrap();
+    engine.apply(build_plan(&routing)).unwrap();
+    wait_for_streams(&backend, 6);
+    std::thread::sleep(Duration::from_millis(200));
+
+    let recorded = record(
+        "av_multitrack_stopped_paused.mp4",
+        video_plan(pattern_descriptor(), SIZE),
+        SIZE,
+        &routing,
+        &engine,
+        Arc::new(PcmPort),
+        PCM_BACKEND,
+        &clock,
+        &PacedSource {
+            frames: 45,
+            clock: Arc::clone(&clock),
+        },
+        |recording| {
+            // Long enough for a few fragments before the pause.
+            std::thread::sleep(Duration::from_millis(1_100));
+            recording.pause().expect("the recording pauses");
+            std::thread::sleep(Duration::from_millis(300));
+        },
+    );
+    engine.shutdown();
+    drop(feeder);
+
+    let report = &recorded.report;
+    let [span] = report.pauses.as_slice() else {
+        panic!("one pause: {:?}", report.pauses);
+    };
+    assert_eq!(span.end, None, "stopped while paused");
+    let frames = check_recording(&recorded);
+    assert_eq!(
+        u64::try_from(frames).unwrap() + report.encode.frames_paused,
+        report.capture.frames_delivered,
+        "every frame delivered is in the file or in the pause"
+    );
+    assert!(report.encode.frames_paused > 0);
+    // The video ends where the pause began.
+    let audio = report.audio.as_ref().unwrap();
+    assert_eq!(
+        audio.gate.end.unwrap(),
+        span.start.rescale(RATE).unwrap().ticks
+    );
+}
+
 /// Each click of `tracks` lands where its capture time puts it on the
 /// video's timeline: sample i of a track is presented with media time
 /// `origin + i`.

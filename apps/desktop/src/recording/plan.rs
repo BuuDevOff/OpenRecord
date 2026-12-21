@@ -55,6 +55,10 @@ const STREAM_BUFFER_MS: u32 = 1_000;
 pub const CAPTURE_UNSUPPORTED: &str = "Display capture needs a newer Windows.";
 /// Why a stop failed.
 pub const STOP_FAILED: &str = "A recording thread failed.";
+/// Why a pause failed: before the first frame was written.
+pub const PAUSE_FAILED: &str = "The recording has not started yet; try again in a moment.";
+/// Why a resume failed.
+pub const RESUME_FAILED: &str = "The recording could not resume.";
 
 // Why a launch failed. The recorder shows each after "Could not start
 // recording: ", so each stays within 31 characters (a unit test checks the
