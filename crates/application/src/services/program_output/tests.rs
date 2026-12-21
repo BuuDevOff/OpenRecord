@@ -867,6 +867,10 @@ fn a_recording_alone_pauses_and_resumes_without_a_gap() {
     clock.set(at(30)).unwrap();
     rig.outputs.pause_recording().expect("it pauses");
     assert!(rig.outputs.is_paused());
+    assert!(
+        recording.is_paused(),
+        "the clock says so too, without the lock"
+    );
     assert!(matches!(
         rig.outputs.pause_recording(),
         Err(OutputError::Pause(
@@ -883,6 +887,7 @@ fn a_recording_alone_pauses_and_resumes_without_a_gap() {
     );
     rig.outputs.resume_recording().expect("it resumes");
     assert!(!rig.outputs.is_paused());
+    assert!(!recording.is_paused());
     rig.feed(30);
     wait_until("60 recorded packets", || rig.muxing.len(0) == 60);
     clock.set(at(75)).unwrap();

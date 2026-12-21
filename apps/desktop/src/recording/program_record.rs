@@ -154,7 +154,9 @@ impl LaunchedRecording for ProgramRecording {
     }
 
     fn is_paused(&self) -> bool {
-        self.outputs.is_paused()
+        // Not `ProgramOutputs::is_paused`: the status is read under the
+        // recorder's lock and must not wait for a stream joining.
+        self.clock.is_paused()
     }
 
     fn pause(&mut self) -> Result<(), String> {

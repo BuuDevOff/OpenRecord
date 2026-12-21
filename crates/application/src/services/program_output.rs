@@ -1256,6 +1256,14 @@ impl fmt::Debug for RecordingClock {
 }
 
 impl RecordingClock {
+    /// Whether the recording is paused. Reads the pause timeline alone,
+    /// never the outputs' lock, which a stream joining holds while the
+    /// encoder switches its rate.
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.pause.is_paused()
+    }
+
     /// Time recorded so far, pauses excluded: while paused it stays at
     /// the pause's start.
     #[must_use]
