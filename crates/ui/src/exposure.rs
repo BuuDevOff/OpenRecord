@@ -111,13 +111,16 @@ impl Exposed {
             bounds.size.height.as_f32(),
             window.scale_factor(),
         );
+        let stand_in = test_window(cx);
         let tracker = cx.global::<UiServices>().exposure.as_ref();
         let Placed::Started {
             mut changes,
             redraw,
-        } = self
-            .tracking
-            .place(region, || native_window(window), tracker)
+        } = self.tracking.place(
+            region,
+            || stand_in.or_else(|| native_window(window)),
+            tracker,
+        )
         else {
             return;
         };
@@ -199,6 +202,30 @@ impl Tracking {
         self.exposure = exposure;
         true
     }
+}
+
+/// Unit tests: the native window that probes report when GPUI's test
+/// window has no handle (`HandleError::NotSupported`), so that a
+/// [`ManualExposureTracker`](openrecord_application::ports::exposure::ManualExposureTracker)
+/// can drive views in headless windows. Set it as a global before the
+/// probes are laid out.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TestNativeWindow(pub NativeWindow);
+
+#[cfg(test)]
+impl gpui::Global for TestNativeWindow {}
+
+/// The stand-in window of the unit tests, if one is set.
+#[cfg(test)]
+fn test_window(cx: &gpui::App) -> Option<NativeWindow> {
+    cx.try_global::<TestNativeWindow>().map(|window| window.0)
+}
+
+/// Outside unit tests the window's own handle is always used.
+#[cfg(not(test))]
+fn test_window(_cx: &gpui::App) -> Option<NativeWindow> {
+    None
 }
 
 /// The native handle of `window`, for the trackers that use one: the

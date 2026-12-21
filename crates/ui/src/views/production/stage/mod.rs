@@ -22,6 +22,8 @@
 //! the scenes as they are now; the outlines are drawn from the scenes the
 //! frame on screen was drawn from, so they move with the picture.
 
+#[cfg(test)]
+mod exposure_tests;
 mod gate;
 mod keys;
 mod latency;
