@@ -81,6 +81,7 @@ supersede an earlier one; we never edit history.
 | [0098](0098-flac-and-pcm-in-matroska.md) | FLAC and PCM in Matroska | proposed |
 | [0100](0100-timestamp-guard-before-muxing.md) | Timestamp guard before muxing | proposed |
 | [0103](0103-layer-blend-modes.md) | Layer blend modes in the compositor | proposed |
+| [0105](0105-hdr-p010-tone-mapping-and-range.md) | P010, PQ and HLG, tone mapping to SDR, and full range | proposed |
 | [0106](0106-preview-device-loss-recovery-and-throttling.md) | Preview device loss recovery and throttling under load | proposed |
 | [0107](0107-capture-regions-and-display-layout.md) | Capture regions and display layout | proposed |
 | [0108](0108-video-device-enumeration-negotiation-and-reconnect.md) | Video device enumeration, mode negotiation and reconnect | proposed |
