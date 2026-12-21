@@ -80,8 +80,8 @@ use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
     JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonDestinationRepository,
-    JsonPreferencesStore, JsonSceneFiles, JsonSceneRepository, OsCredentialStore,
-    AUDIO_ROUTING_FILE,
+    JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles, JsonSceneRepository,
+    OsCredentialStore, AUDIO_ROUTING_FILE,
 };
 use openrecord_streaming::{RtmpConfig, RtmpTransport};
 use openrecord_ui::{AudioServices, Persistence, ScenePersistence, UiServices, UpdateServices};
@@ -127,6 +127,7 @@ fn main() {
             routing: Some(routing),
             meters: audio.meters(),
             unavailable: String::new(),
+            preset_files: Arc::new(JsonEffectPresetFiles),
         },
         None => AudioServices::unavailable(
             "The audio routing could not be loaded or saved: see the log.",

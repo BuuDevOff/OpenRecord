@@ -14,6 +14,7 @@ mod fader;
 mod meter;
 mod pan;
 mod panel;
+mod preset_files;
 mod rows;
 #[cfg(test)]
 mod tests;

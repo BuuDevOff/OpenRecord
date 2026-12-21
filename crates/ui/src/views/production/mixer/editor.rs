@@ -57,6 +57,10 @@ fn send(
             .rename_effect_preset(id, &name)
             .map(|()| Some(routing.effect_presets()))
             .map_err(|error| format!("The preset was not renamed: {error}")),
+        Job::Import(preset) => routing
+            .import_effect_preset(*preset)
+            .map(|_| Some(routing.effect_presets()))
+            .map_err(|error| format!("The preset was not imported: {error}")),
         Job::ApplyFactory(index) => routing
             .apply_factory_effect_preset(index, node)
             .map(|_| None)
@@ -170,7 +174,7 @@ impl MixerPanel {
 
     /// Queue `job` for the open editor's node, and send it when nothing
     /// is with the service.
-    fn queue_effect_job(
+    pub(super) fn queue_effect_job(
         &mut self,
         job: Job,
         gesture: Option<EditGesture>,

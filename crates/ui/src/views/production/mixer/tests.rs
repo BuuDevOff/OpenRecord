@@ -14,10 +14,12 @@ use openrecord_application::in_memory::{InMemoryAudioRoutingRepository, Unavaila
 use openrecord_application::ports::audio_engine::{
     AudioMeterSource, MeterReading, MeterTarget, NodeKey, SourceKey, MAX_METER_CHANNELS,
 };
+use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::ApplicationError;
 use openrecord_domain::audio_routing::{
     default_document, AudioRoutingState, BusKind, ChannelLayout, Effect, EffectChain, EffectKind,
-    NodeRef, RoutingDocument, Strip, TapPoint,
+    EffectPreset, NodeRef, RoutingDocument, Strip, TapPoint,
 };
 
 use super::effects::{Stop, BAD_NAME};
@@ -64,12 +66,60 @@ fn reading(target: MeterTarget, left: f32, right: f32, clipped: u64) -> MeterRea
     }
 }
 
+/// Preset files kept in memory by path; a path never written reads as
+/// missing.
+#[derive(Debug, Default)]
+struct FakePresetFiles {
+    files: Mutex<std::collections::HashMap<std::path::PathBuf, EffectPreset>>,
+}
+
+impl FakePresetFiles {
+    fn put(&self, path: &str, preset: EffectPreset) {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.into(), preset);
+    }
+
+    fn get(&self, path: &str) -> Option<EffectPreset> {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(std::path::Path::new(path))
+            .cloned()
+    }
+}
+
+impl EffectPresetFiles for FakePresetFiles {
+    fn read(&self, path: &std::path::Path) -> Result<EffectPreset, ApplicationError> {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(path)
+            .cloned()
+            .ok_or_else(|| ApplicationError::Adapter("the file is not an effect preset".into()))
+    }
+
+    fn write(&self, path: &std::path::Path, preset: &EffectPreset) -> Result<(), ApplicationError> {
+        self.files
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_owned(), preset.clone());
+        Ok(())
+    }
+
+    fn suggested_directory(&self) -> Option<std::path::PathBuf> {
+        Some("presets".into())
+    }
+}
+
 struct Rig {
     cx: VisualTestContext,
     view: Entity<ProductionView>,
     panel: Entity<MixerPanel>,
     routing: Arc<AudioRoutingService>,
     meters: Arc<FakeMeters>,
+    preset_files: Arc<FakePresetFiles>,
 }
 
 /// The default routing with a Monitor bus fed by Desktop Audio and
@@ -99,12 +149,14 @@ fn open(document: RoutingDocument) -> Rig {
             .expect("the routing opens"),
     );
     let meters = Arc::new(FakeMeters::default());
+    let preset_files = Arc::new(FakePresetFiles::default());
     let mut app = TestAppContext::single();
     app.set_global(UiServices {
         audio: AudioServices {
             routing: Some(Arc::clone(&routing)),
             meters: Arc::clone(&meters) as Arc<dyn AudioMeterSource>,
             unavailable: String::new(),
+            preset_files: Arc::clone(&preset_files) as _,
         },
         ..UiServices::in_memory()
     });
@@ -125,6 +177,7 @@ fn open(document: RoutingDocument) -> Rig {
         panel,
         routing,
         meters,
+        preset_files,
     }
 }
 
@@ -1089,4 +1142,66 @@ fn a_built_in_preset_applies_to_a_strip_as_one_undo_step() {
     assert_eq!(rig.routing.effect_presets(), Vec::new());
     rig.routing.undo().expect("the apply");
     assert!(no_effects(&rig, input));
+}
+
+#[test]
+fn a_preset_is_exported_to_the_file_picked_and_imported_from_one() {
+    let mut rig = open(default_document());
+    let master = master_with(&mut rig, "effect-kind-1");
+    let compressor = chain_of(&rig, master).expect("a compressor");
+    click(&mut rig, "effect-presets");
+    click(&mut rig, "effect-preset-save-start");
+    press(&mut rig.cx, "enter");
+    frames(&mut rig.cx, 2);
+    assert_eq!(preset_names(&rig), ["Master effects"]);
+
+    // Export offers the preset's name as the file name, in the folder
+    // the port suggests, and writes the preset there.
+    let offered = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let seen = std::rc::Rc::clone(&offered);
+    click(&mut rig, "effect-preset-export-0");
+    assert!(rig.cx.did_prompt_for_new_path());
+    rig.cx.simulate_new_path_selection(move |directory| {
+        *seen.borrow_mut() = Some(directory.to_owned());
+        Some("presets/Master effects.json".into())
+    });
+    frames(&mut rig.cx, 3);
+    assert_eq!(*offered.borrow(), Some(std::path::PathBuf::from("presets")));
+    let written = rig
+        .preset_files
+        .get("presets/Master effects.json")
+        .expect("the preset was written");
+    assert_eq!(written.name, "Master effects");
+    assert_eq!(written.chain, compressor);
+
+    // Import of a friend's preset: added under its name, applied like a
+    // saved one.
+    rig.preset_files.put(
+        "friend.json",
+        EffectPreset {
+            id: written.id,
+            name: "From a friend".into(),
+            chain: compressor.clone(),
+        },
+    );
+    click(&mut rig, "effect-preset-import");
+    assert!(rig.cx.did_prompt_for_paths());
+    rig.cx
+        .simulate_path_prompt_response(|_| Some(vec!["friend.json".into()]));
+    frames(&mut rig.cx, 3);
+    assert_eq!(preset_names(&rig), ["Master effects", "From a friend"]);
+    assert_eq!(rig.routing.effect_presets()[1].name, "From a friend");
+    assert_ne!(rig.routing.effect_presets()[1].id, written.id, "a free id");
+
+    // A file the port refuses says why and adds nothing.
+    click(&mut rig, "effect-preset-import");
+    rig.cx
+        .simulate_path_prompt_response(|_| Some(vec!["garbage.json".into()]));
+    frames(&mut rig.cx, 3);
+    let error = rig
+        .panel
+        .read_with(&rig.cx, |panel, _| panel.error.clone())
+        .expect("the reason");
+    assert!(error.contains("The preset was not imported"), "{error}");
+    assert_eq!(rig.routing.effect_presets().len(), 2);
 }

@@ -438,6 +438,8 @@ pub(super) enum Job {
     Rename(EffectPresetId, String),
     /// The factory preset of this index in place of the node's chain.
     ApplyFactory(usize),
+    /// A preset read from a file, added to the list.
+    Import(Box<EffectPreset>),
 }
 
 /// The jobs of the editor on their way to the routing, in order, one with
@@ -493,6 +495,8 @@ pub(super) struct PresetRow {
     pub(super) apply_spoken: SharedString,
     /// Of its Rename button.
     pub(super) rename_spoken: SharedString,
+    /// Of its Export button.
+    pub(super) export_spoken: SharedString,
     /// Of its Delete button.
     pub(super) delete_spoken: SharedString,
     /// Of its Delete button once pressed, waiting for a second press.
@@ -509,6 +513,7 @@ pub(super) fn preset_rows(presets: &[EffectPreset]) -> Vec<PresetRow> {
             chain: preset.chain.clone(),
             apply_spoken: format!("Apply the preset {}", preset.name).into(),
             rename_spoken: format!("Rename the preset {}", preset.name).into(),
+            export_spoken: format!("Export the preset {} to a file", preset.name).into(),
             delete_spoken: format!("Delete the preset {}", preset.name).into(),
             confirm_spoken: format!("Press again to delete the preset {}", preset.name).into(),
         })
@@ -611,6 +616,10 @@ pub(super) enum Stop {
     Apply(usize),
     /// The button that renames preset `0` of the list.
     Rename(usize),
+    /// The button that writes preset `0` of the list to a file.
+    Export(usize),
+    /// The button that reads a preset from a file.
+    Import,
     /// The button that deletes preset `0` of the list.
     Delete(usize),
     /// The button that applies factory preset `0`.
@@ -736,11 +745,16 @@ impl EffectsEditor {
             if self.naming.is_some() {
                 stops.extend([Stop::Save, Stop::SaveCancel]);
             } else {
-                stops.push(Stop::SaveStart);
+                stops.extend([Stop::SaveStart, Stop::Import]);
             }
             let count = self.presets.as_ref().map_or(0, Vec::len);
             for index in 0..count {
-                stops.extend([Stop::Apply(index), Stop::Rename(index), Stop::Delete(index)]);
+                stops.extend([
+                    Stop::Apply(index),
+                    Stop::Rename(index),
+                    Stop::Export(index),
+                    Stop::Delete(index),
+                ]);
             }
             stops.extend((0..self.factory.len()).map(Stop::ApplyFactory));
         }
@@ -1182,17 +1196,19 @@ mod tests {
         editor.set_presets(std::slice::from_ref(&voice));
         let built_in = editor.factory.len();
         assert_eq!(
-            editor.stops()[3..7],
+            editor.stops()[3..9],
             [
                 Stop::SaveStart,
+                Stop::Import,
                 Stop::Apply(0),
                 Stop::Rename(0),
+                Stop::Export(0),
                 Stop::Delete(0)
             ]
         );
-        assert_eq!(editor.stops()[7..8], [Stop::ApplyFactory(0)]);
+        assert_eq!(editor.stops()[9..10], [Stop::ApplyFactory(0)]);
         assert_eq!(
-            editor.stops()[6 + built_in],
+            editor.stops()[8 + built_in],
             Stop::ApplyFactory(built_in - 1)
         );
         assert_eq!(editor.presets.as_ref().expect("read")[0].name, "Voice");
@@ -1201,9 +1217,9 @@ mod tests {
         editor.set_presets(&[]);
         assert_eq!(editor.deleting, None);
         assert_eq!(
-            editor.stops()[3..5],
-            [Stop::SaveStart, Stop::ApplyFactory(0)]
+            editor.stops()[3..6],
+            [Stop::SaveStart, Stop::Import, Stop::ApplyFactory(0)]
         );
-        assert_eq!(editor.stops()[4 + built_in], Stop::Bypass(0));
+        assert_eq!(editor.stops()[5 + built_in], Stop::Bypass(0));
     }
 }

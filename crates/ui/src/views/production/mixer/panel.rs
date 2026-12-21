@@ -22,6 +22,7 @@ use std::time::Duration;
 
 use gpui::{Context, FocusHandle, SharedString, Task, Window};
 use openrecord_application::ports::audio_engine::{AudioMeterSource, MeterReading};
+use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::services::audio_routing::{
     AudioRoutingError, AudioRoutingService, EditGesture,
 };
@@ -42,6 +43,8 @@ const METER_SECONDS: f32 = 1.0 / 30.0;
 /// The mixer's strips.
 pub struct MixerPanel {
     pub(super) routing: Option<Arc<AudioRoutingService>>,
+    /// Effect preset files the user exports and imports.
+    pub(super) preset_files: Arc<dyn EffectPresetFiles>,
     meters: Arc<dyn AudioMeterSource>,
     /// Shown instead of strips when there is no routing.
     pub(super) unavailable: SharedString,
@@ -91,6 +94,7 @@ impl MixerPanel {
         let audio = cx.global::<UiServices>().audio.clone();
         let mut panel = Self {
             routing: audio.routing,
+            preset_files: audio.preset_files,
             meters: audio.meters,
             unavailable: audio.unavailable.into(),
             strips: Vec::new(),

@@ -9,12 +9,13 @@ use std::sync::Arc;
 use gpui::Global;
 use openrecord_application::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
-    InMemoryWorkspaceStore, NoAudioMeters, NoStreamStatus, UnavailableCameraSetup, UnavailableLive,
-    UnavailableProgramPreview, UnavailableRecorder, UnavailableRecordingsFolder,
-    UnavailableResourceMonitor, UnavailableSceneFiles, UnavailableStartupRecovery,
-    UnavailableVirtualCamera,
+    InMemoryWorkspaceStore, NoAudioMeters, NoStreamStatus, UnavailableCameraSetup,
+    UnavailableEffectPresetFiles, UnavailableLive, UnavailableProgramPreview, UnavailableRecorder,
+    UnavailableRecordingsFolder, UnavailableResourceMonitor, UnavailableSceneFiles,
+    UnavailableStartupRecovery, UnavailableVirtualCamera,
 };
 use openrecord_application::ports::audio_engine::AudioMeterSource;
+use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
 use openrecord_application::ports::live::GoLive;
@@ -108,6 +109,8 @@ pub struct AudioServices {
     pub meters: Arc<dyn AudioMeterSource>,
     /// What the mixer says when there is no routing.
     pub unavailable: String,
+    /// Effect preset files the user exports and imports (TASK.md 6.7g).
+    pub preset_files: Arc<dyn EffectPresetFiles>,
 }
 
 impl AudioServices {
@@ -118,6 +121,7 @@ impl AudioServices {
             routing: None,
             meters: Arc::new(NoAudioMeters),
             unavailable: reason.into(),
+            preset_files: Arc::new(UnavailableEffectPresetFiles),
         }
     }
 }

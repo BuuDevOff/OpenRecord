@@ -615,14 +615,29 @@ fn save_row(
                 }
             }))
             .child("Save as preset");
-        return row.child(stop_of(
-            keep_focus(start),
-            editor,
-            Stop::SaveStart,
-            keyboard,
-            palette,
-            window,
-        ));
+        let import = text_button("effect-preset-import", false, false, palette)
+            .debug_selector(|| "effect-preset-import".to_owned())
+            .role(Role::Button)
+            .aria_label("Import an effect preset from a file")
+            .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.import_preset(cx)))
+            .child("Import…");
+        return row
+            .child(stop_of(
+                keep_focus(start),
+                editor,
+                Stop::SaveStart,
+                keyboard,
+                palette,
+                window,
+            ))
+            .child(stop_of(
+                keep_focus(import),
+                editor,
+                Stop::Import,
+                keyboard,
+                palette,
+                window,
+            ));
     };
     let renaming = field.renaming.is_some();
     let save = text_button("effect-preset-save", false, false, palette)
@@ -705,6 +720,14 @@ fn preset_row(
             panel.start_renaming(index, window, cx);
         }))
         .child("Rename");
+    let export = text_button(("effect-preset-export", index), false, false, palette)
+        .debug_selector(move || format!("effect-preset-export-{index}"))
+        .role(Role::Button)
+        .aria_label(row.export_spoken.clone())
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.export_preset(index, cx);
+        }))
+        .child("Export…");
     let delete = text_button(("effect-preset-delete", index), asking, false, palette)
         .debug_selector(move || format!("effect-preset-delete-{index}"))
         .role(Role::Button)
@@ -744,6 +767,14 @@ fn preset_row(
             keep_focus(rename),
             editor,
             Stop::Rename(index),
+            keyboard,
+            palette,
+            window,
+        ))
+        .child(stop_of(
+            keep_focus(export),
+            editor,
+            Stop::Export(index),
             keyboard,
             palette,
             window,

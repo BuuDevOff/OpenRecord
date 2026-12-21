@@ -192,6 +192,7 @@ fn the_mixer_draws_moving_meters_with_the_same_allocations_every_frame() {
             routing: Some(routing),
             meters: Arc::clone(&meters) as Arc<dyn AudioMeterSource>,
             unavailable: String::new(),
+            preset_files: Arc::new(openrecord_application::in_memory::UnavailableEffectPresetFiles),
         },
         ..UiServices::in_memory()
     });
