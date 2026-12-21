@@ -15,5 +15,14 @@ openrecord-media-core.workspace = true
 bytes.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+# The playback checks (tests/playback_ffprobe.rs) write real AV1 from the
+# software encoder and AAC from the platform encoder, then read the files
+# back with ffprobe and ffmpeg when they are installed.
+openrecord-encoding.workspace = true
+openrecord-audio-codecs.workspace = true
+futures.workspace = true
+serde_json.workspace = true
+
 [lints]
 workspace = true

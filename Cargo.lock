@@ -4131,8 +4131,12 @@ name = "openrecord-muxing"
 version = "0.0.0"
 dependencies = [
  "bytes",
+ "futures",
  "openrecord-application",
+ "openrecord-audio-codecs",
+ "openrecord-encoding",
  "openrecord-media-core",
+ "serde_json",
  "tracing",
 ]
 
