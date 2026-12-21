@@ -26,6 +26,8 @@
 //! - [`effect_preset`]: named effect chains, applied to any node;
 //! - [`commands`]: edits that return their inverse, for undo and redo;
 //! - [`matrix`]: the inputs × tracks view of Simple mode;
+//! - [`node_editor`]: the node editor's geometry, selection, clipboard
+//!   and layout, without a toolkit (ADR-0135);
 //! - [`preset`]: named snapshots;
 //! - [`defaults`]: the document a new profile starts with.
 //!
@@ -50,6 +52,7 @@ pub mod ids;
 pub mod limits;
 pub mod matrix;
 pub mod model;
+pub mod node_editor;
 pub mod outputs;
 pub mod preset;
 pub mod routes;

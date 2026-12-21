@@ -1,0 +1,630 @@
+//! The routing commands the editor sends. Each is one undo step in the
+//! routing service; a refused edit changes nothing and says why, so the
+//! editor can show it where the user acted.
+
+use thiserror::Error;
+
+use super::geometry::is_finite;
+use super::layout::auto_layout;
+use crate::audio_routing::commands::RoutingCommand;
+use crate::audio_routing::ids::{ConnectionId, GroupId};
+use crate::audio_routing::limits::{
+    is_valid_gain, is_valid_name, MAX_CONNECTIONS, MAX_GROUPS, MAX_NAME_CHARS,
+};
+use crate::audio_routing::model::{
+    Bus, Connection, NodeGroup, NodeRef, Point, Rgb, RoutingDocument, TapPoint, Track,
+};
+use crate::audio_routing::validate::{validate, RoutingIssue};
+
+/// The colour of a new group.
+pub const GROUP_COLOR: Rgb = Rgb::new(0x5b, 0x8d, 0xef);
+
+/// Why the editor refused an edit. The document is unchanged.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum EditError {
+    /// The node does not exist.
+    #[error("{0} does not exist")]
+    UnknownNode(NodeRef),
+    /// The connection does not exist.
+    #[error("{0} does not exist")]
+    UnknownConnection(ConnectionId),
+    /// The group does not exist.
+    #[error("{0} does not exist")]
+    UnknownGroup(GroupId),
+    /// A link from a node to itself.
+    #[error("a node cannot feed itself")]
+    SameNode,
+    /// A link into an input, which receives nothing.
+    #[error("an input does not receive signal")]
+    IntoInput,
+    /// A connection already joins the two nodes.
+    #[error("{0} already joins these nodes")]
+    Duplicate(ConnectionId),
+    /// The link would close a feedback loop.
+    #[error("this link would make a feedback loop")]
+    Feedback,
+    /// A limit of the document is reached.
+    #[error("at most {limit} {what} are allowed")]
+    TooMany {
+        /// What there are too many of.
+        what: &'static str,
+        /// The limit.
+        limit: usize,
+    },
+    /// A gain outside silence to +24 dB.
+    #[error("the gain must be from silence to +24 dB")]
+    InvalidGain,
+    /// A name that is empty, too long or has control characters.
+    #[error("a name has 1 to {MAX_NAME_CHARS} characters and no control character")]
+    InvalidName,
+    /// The node has no colour of its own (inputs and processors).
+    #[error("{0} has no colour of its own")]
+    NoColor(NodeRef),
+    /// Nothing to act on.
+    #[error("nothing is selected")]
+    Empty,
+    /// The link would make the routing invalid for this reason, which
+    /// the routing did not have before.
+    #[error(transparent)]
+    Invalid(Box<RoutingIssue>),
+}
+
+/// Move nodes, as one step. Unknown nodes, non-finite positions and
+/// nodes already there are left out; `None` when nothing moves.
+#[must_use]
+pub fn move_command(
+    document: &RoutingDocument,
+    moves: &[(NodeRef, Point)],
+) -> Option<RoutingCommand> {
+    let commands: Vec<RoutingCommand> = moves
+        .iter()
+        .filter(|(node, at)| document.contains(*node) && is_finite(*at))
+        .filter(|(node, at)| {
+            document
+                .editor
+                .positions
+                .iter()
+                .find(|(n, _)| n == node)
+                .is_none_or(|(_, p)| p != at)
+        })
+        .map(|(node, at)| RoutingCommand::MoveNode {
+            node: *node,
+            position: *at,
+        })
+        .collect();
+    (!commands.is_empty()).then_some(RoutingCommand::Batch(commands))
+}
+
+/// Lay out every node automatically ([`auto_layout`]), as one step;
+/// `None` when every node is already there.
+#[must_use]
+pub fn layout_command(document: &RoutingDocument) -> Option<RoutingCommand> {
+    let mut editor = document.editor.clone();
+    editor.positions = auto_layout(document);
+    (editor != document.editor).then(|| RoutingCommand::SetEditor(Box::new(editor)))
+}
+
+/// Whether a link from `from` to `to` may be drawn: both exist, it does
+/// not enter an input or its own source, no connection joins the two
+/// nodes yet, it closes no loop, the document has room for it, and it
+/// brings no new [`validate`] issue (a monitoring bus feeding a recorded
+/// track, a layout the link cannot carry): an invalid link is refused
+/// while it is drawn, before it reaches the routing.
+pub fn check_connect(
+    document: &RoutingDocument,
+    from: NodeRef,
+    to: NodeRef,
+) -> Result<(), EditError> {
+    check_structure(document, from, to)?;
+    let mut trial = document.clone();
+    let command = trial.connect_command(from, to, TapPoint::PostFader);
+    if command.apply(&mut trial).is_ok() {
+        if let Err(issues) = validate(&trial) {
+            let before = validate(document).err().unwrap_or_default();
+            if let Some(issue) = issues.into_iter().find(|i| !before.contains(i)) {
+                return Err(EditError::Invalid(Box::new(issue)));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_structure(
+    document: &RoutingDocument,
+    from: NodeRef,
+    to: NodeRef,
+) -> Result<(), EditError> {
+    for node in [from, to] {
+        if !document.contains(node) {
+            return Err(EditError::UnknownNode(node));
+        }
+    }
+    if from == to {
+        return Err(EditError::SameNode);
+    }
+    if matches!(to, NodeRef::Input(_)) {
+        return Err(EditError::IntoInput);
+    }
+    if let Some(existing) = document
+        .connections
+        .iter()
+        .find(|c| c.from == from && c.to == to)
+    {
+        return Err(EditError::Duplicate(existing.id));
+    }
+    if reaches(document, to, from) {
+        return Err(EditError::Feedback);
+    }
+    if document.connections.len() >= MAX_CONNECTIONS {
+        return Err(EditError::TooMany {
+            what: "connections",
+            limit: MAX_CONNECTIONS,
+        });
+    }
+    Ok(())
+}
+
+/// Whether the connections lead from `start` to `target`.
+fn reaches(document: &RoutingDocument, start: NodeRef, target: NodeRef) -> bool {
+    let mut seen = vec![start];
+    let mut stack = vec![start];
+    while let Some(node) = stack.pop() {
+        if node == target {
+            return true;
+        }
+        for next in document
+            .connections
+            .iter()
+            .filter(|c| c.from == node)
+            .map(|c| c.to)
+        {
+            if !seen.contains(&next) {
+                seen.push(next);
+                stack.push(next);
+            }
+        }
+    }
+    false
+}
+
+/// A new post-fader link at unity from `from` to `to`, after
+/// [`check_connect`]. Allocates the connection's identifier from
+/// `document`.
+pub fn connect_command(
+    document: &mut RoutingDocument,
+    from: NodeRef,
+    to: NodeRef,
+) -> Result<RoutingCommand, EditError> {
+    check_connect(document, from, to)?;
+    Ok(document.connect_command(from, to, TapPoint::PostFader))
+}
+
+/// Delete `nodes` (with their links) and `links`, as one step; `None`
+/// when none of them exists.
+#[must_use]
+pub fn delete_command(
+    document: &RoutingDocument,
+    nodes: &[NodeRef],
+    links: &[ConnectionId],
+) -> Option<RoutingCommand> {
+    let mut commands: Vec<RoutingCommand> = links
+        .iter()
+        .filter_map(|id| document.connection(*id))
+        // A node's removal takes its links with it.
+        .filter(|c| !nodes.contains(&c.from) && !nodes.contains(&c.to))
+        .map(|c| RoutingCommand::Disconnect { connection: c.id })
+        .collect();
+    let mut removed: Vec<NodeRef> = Vec::new();
+    for node in nodes {
+        if document.contains(*node) && !removed.contains(node) {
+            removed.push(*node);
+            commands.push(RoutingCommand::Remove { node: *node });
+        }
+    }
+    (!commands.is_empty()).then_some(RoutingCommand::Batch(commands))
+}
+
+fn update_connection(
+    document: &RoutingDocument,
+    id: ConnectionId,
+    change: impl FnOnce(&mut Connection),
+) -> Result<RoutingCommand, EditError> {
+    let mut connection = document
+        .connection(id)
+        .ok_or(EditError::UnknownConnection(id))?
+        .clone();
+    change(&mut connection);
+    Ok(RoutingCommand::UpdateConnection(Box::new(connection)))
+}
+
+/// Set the linear gain of a link.
+pub fn link_gain_command(
+    document: &RoutingDocument,
+    id: ConnectionId,
+    gain: f32,
+) -> Result<RoutingCommand, EditError> {
+    if !is_valid_gain(gain) {
+        return Err(EditError::InvalidGain);
+    }
+    update_connection(document, id, |c| c.gain = gain)
+}
+
+/// Mute or unmute a link.
+pub fn link_mute_command(
+    document: &RoutingDocument,
+    id: ConnectionId,
+    muted: bool,
+) -> Result<RoutingCommand, EditError> {
+    update_connection(document, id, |c| c.muted = muted)
+}
+
+/// Make a link read its source before or after the fader.
+pub fn link_tap_command(
+    document: &RoutingDocument,
+    id: ConnectionId,
+    tap: TapPoint,
+) -> Result<RoutingCommand, EditError> {
+    update_connection(document, id, |c| c.tap = tap)
+}
+
+/// Give a bus or a track another colour.
+pub fn node_color_command(
+    document: &RoutingDocument,
+    node: NodeRef,
+    color: Rgb,
+) -> Result<RoutingCommand, EditError> {
+    match node {
+        NodeRef::Bus(id) => {
+            let bus = document.bus(id).ok_or(EditError::UnknownNode(node))?;
+            Ok(RoutingCommand::UpdateBus(Box::new(Bus {
+                color,
+                ..bus.clone()
+            })))
+        }
+        NodeRef::Track(id) => {
+            let track = document.track(id).ok_or(EditError::UnknownNode(node))?;
+            Ok(RoutingCommand::UpdateTrack(Box::new(Track {
+                color,
+                ..track.clone()
+            })))
+        }
+        NodeRef::Input(_) | NodeRef::Processor(_) => {
+            if document.contains(node) {
+                Err(EditError::NoColor(node))
+            } else {
+                Err(EditError::UnknownNode(node))
+            }
+        }
+    }
+}
+
+/// Put `nodes` in a new expanded group named `name`. They leave any
+/// group they were in; a group left empty is removed. Allocates the
+/// group's identifier from `document`.
+pub fn group_command(
+    document: &mut RoutingDocument,
+    nodes: &[NodeRef],
+    name: &str,
+) -> Result<RoutingCommand, EditError> {
+    if !is_valid_name(name) {
+        return Err(EditError::InvalidName);
+    }
+    let mut members: Vec<NodeRef> = Vec::new();
+    for node in nodes {
+        if !document.contains(*node) {
+            return Err(EditError::UnknownNode(*node));
+        }
+        if !members.contains(node) {
+            members.push(*node);
+        }
+    }
+    if members.is_empty() {
+        return Err(EditError::Empty);
+    }
+    let mut editor = document.editor.clone();
+    for group in &mut editor.groups {
+        group.nodes.retain(|n| !members.contains(n));
+    }
+    editor.groups.retain(|g| !g.nodes.is_empty());
+    if editor.groups.len() >= MAX_GROUPS {
+        return Err(EditError::TooMany {
+            what: "groups",
+            limit: MAX_GROUPS,
+        });
+    }
+    editor.groups.push(NodeGroup {
+        id: GroupId::from_raw(document.allocate_id()),
+        name: name.trim().to_owned(),
+        nodes: members,
+        collapsed: false,
+        color: GROUP_COLOR,
+    });
+    Ok(RoutingCommand::SetEditor(Box::new(editor)))
+}
+
+fn change_group(
+    document: &RoutingDocument,
+    group: GroupId,
+    change: impl FnOnce(&mut Vec<NodeGroup>, usize),
+) -> Result<RoutingCommand, EditError> {
+    let mut editor = document.editor.clone();
+    let index = editor
+        .groups
+        .iter()
+        .position(|g| g.id == group)
+        .ok_or(EditError::UnknownGroup(group))?;
+    change(&mut editor.groups, index);
+    Ok(RoutingCommand::SetEditor(Box::new(editor)))
+}
+
+/// Remove a group; its members stay where they are.
+pub fn ungroup_command(
+    document: &RoutingDocument,
+    group: GroupId,
+) -> Result<RoutingCommand, EditError> {
+    change_group(document, group, |groups, i| {
+        groups.remove(i);
+    })
+}
+
+/// Collapse a group into one box, or expand it.
+pub fn collapse_command(
+    document: &RoutingDocument,
+    group: GroupId,
+    collapsed: bool,
+) -> Result<RoutingCommand, EditError> {
+    change_group(document, group, |groups, i| groups[i].collapsed = collapsed)
+}
+
+/// Rename a group.
+pub fn rename_group_command(
+    document: &RoutingDocument,
+    group: GroupId,
+    name: &str,
+) -> Result<RoutingCommand, EditError> {
+    if !is_valid_name(name) {
+        return Err(EditError::InvalidName);
+    }
+    change_group(document, group, |groups, i| {
+        name.trim().clone_into(&mut groups[i].name);
+    })
+}
+
+/// Give a group another colour.
+pub fn group_color_command(
+    document: &RoutingDocument,
+    group: GroupId,
+    color: Rgb,
+) -> Result<RoutingCommand, EditError> {
+    change_group(document, group, |groups, i| groups[i].color = color)
+}
+
+#[cfg(test)]
+// Positions on the grid and simple fractions are exact.
+#[allow(clippy::float_cmp)]
+mod tests {
+    use super::*;
+    use crate::audio_routing::defaults::default_document;
+    use crate::audio_routing::model::BusKind;
+    use crate::audio_routing::node_editor::geometry::point;
+    use crate::audio_routing::validate::validate;
+    use crate::audio_routing::ChannelLayout;
+
+    /// Apply `command`, check its inverse gives the document back, and
+    /// leave it applied.
+    fn round_trip(document: &mut RoutingDocument, command: &RoutingCommand) {
+        let before = document.clone();
+        let inverse = command.apply(document).expect("applies");
+        let after = document.clone();
+        let redo = inverse.apply(document).expect("undoes");
+        assert_eq!(*document, before, "undo gives the document back");
+        redo.apply(document).expect("redoes");
+        assert_eq!(*document, after, "redo gives the edit back");
+    }
+
+    #[test]
+    fn moves_are_one_step_and_skip_what_does_not_move() {
+        let mut document = default_document();
+        let input = NodeRef::Input(document.inputs[0].id);
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let command = move_command(
+            &document,
+            &[(input, point(16.0, 32.0)), (master, point(f32::NAN, 0.0))],
+        )
+        .unwrap();
+        round_trip(&mut document, &command);
+        let at = |document: &RoutingDocument, node| {
+            document
+                .editor
+                .positions
+                .iter()
+                .find(|(n, _)| *n == node)
+                .map(|(_, p)| *p)
+        };
+        assert_eq!(at(&document, input), Some(point(16.0, 32.0)));
+        assert_eq!(
+            at(&document, master),
+            Some(point(320.0, 0.0)),
+            "not finite: left out"
+        );
+        assert_eq!(move_command(&document, &[(input, point(16.0, 32.0))]), None);
+        validate(&document).expect("still valid");
+    }
+
+    #[test]
+    fn auto_layout_is_one_step() {
+        let mut document = default_document();
+        let command = layout_command(&document).unwrap();
+        round_trip(&mut document, &command);
+        assert_eq!(document.editor.positions.len(), document.nodes().count());
+        assert_eq!(layout_command(&document), None);
+        validate(&document).expect("still valid");
+    }
+
+    #[test]
+    fn invalid_links_are_refused_with_the_reason() {
+        let mut document = default_document();
+        let input = NodeRef::Input(document.inputs[0].id);
+        let master = NodeRef::Bus(document.master().unwrap().id);
+        let track = NodeRef::Track(document.tracks[0].id);
+        assert_eq!(
+            check_connect(&document, master, master),
+            Err(EditError::SameNode)
+        );
+        assert_eq!(
+            check_connect(&document, master, input),
+            Err(EditError::IntoInput)
+        );
+        let existing = document
+            .connections
+            .iter()
+            .find(|c| c.from == input && c.to == master)
+            .map(|c| c.id)
+            .expect("the default routing feeds the master");
+        assert_eq!(
+            check_connect(&document, input, master),
+            Err(EditError::Duplicate(existing))
+        );
+        // Master feeds the track: the track feeding the master is a loop.
+        assert!(document
+            .connections
+            .iter()
+            .any(|c| c.from == master && c.to == track));
+        assert_eq!(
+            check_connect(&document, track, master),
+            Err(EditError::Feedback)
+        );
+        let ghost = NodeRef::Bus(crate::audio_routing::BusId::from_raw(9999));
+        assert_eq!(
+            check_connect(&document, ghost, master),
+            Err(EditError::UnknownNode(ghost))
+        );
+        // A valid one.
+        document
+            .add_bus_command("Aux", BusKind::Aux, ChannelLayout::Stereo)
+            .apply(&mut document)
+            .unwrap();
+        let aux = NodeRef::Bus(document.buses.last().unwrap().id);
+        let command = connect_command(&mut document, input, aux).unwrap();
+        round_trip(&mut document, &command);
+        assert!(document
+            .connections
+            .iter()
+            .any(|c| c.from == input && c.to == aux));
+        validate(&document).expect("still valid");
+    }
+
+    #[test]
+    fn deleting_takes_links_and_nodes_in_one_step() {
+        let mut document = default_document();
+        let track = NodeRef::Track(document.tracks[0].id);
+        let into_track = document
+            .connections
+            .iter()
+            .find(|c| c.to == track)
+            .unwrap()
+            .id;
+        let other = document
+            .connections
+            .iter()
+            .find(|c| c.to != track && c.from != track)
+            .unwrap()
+            .id;
+        let command = delete_command(&document, &[track, track], &[into_track, other]).unwrap();
+        let RoutingCommand::Batch(steps) = &command else {
+            panic!("a batch");
+        };
+        assert_eq!(steps.len(), 2, "one disconnect, one removal");
+        round_trip(&mut document, &command);
+        assert!(!document.contains(track));
+        assert!(document.connection(other).is_none());
+        assert_eq!(delete_command(&document, &[track], &[other]), None);
+    }
+
+    #[test]
+    fn links_take_gain_mute_and_tap() {
+        let mut document = default_document();
+        let id = document.connections[0].id;
+        let gain = link_gain_command(&document, id, 0.5).unwrap();
+        round_trip(&mut document, &gain);
+        assert_eq!(document.connection(id).unwrap().gain, 0.5);
+        assert_eq!(
+            link_gain_command(&document, id, -1.0),
+            Err(EditError::InvalidGain)
+        );
+        assert_eq!(
+            link_gain_command(&document, id, f32::NAN),
+            Err(EditError::InvalidGain)
+        );
+        let mute = link_mute_command(&document, id, true).unwrap();
+        round_trip(&mut document, &mute);
+        assert!(document.connection(id).unwrap().muted);
+        let tap = link_tap_command(&document, id, TapPoint::PreFader).unwrap();
+        round_trip(&mut document, &tap);
+        assert_eq!(document.connection(id).unwrap().tap, TapPoint::PreFader);
+        let ghost = ConnectionId::from_raw(9999);
+        assert_eq!(
+            link_mute_command(&document, ghost, true),
+            Err(EditError::UnknownConnection(ghost))
+        );
+    }
+
+    #[test]
+    fn buses_and_tracks_take_a_colour() {
+        let mut document = default_document();
+        let track = NodeRef::Track(document.tracks[0].id);
+        let red = Rgb::new(255, 0, 0);
+        let command = node_color_command(&document, track, red).unwrap();
+        round_trip(&mut document, &command);
+        assert_eq!(document.tracks[0].color, red);
+        let input = NodeRef::Input(document.inputs[0].id);
+        assert_eq!(
+            node_color_command(&document, input, red),
+            Err(EditError::NoColor(input))
+        );
+    }
+
+    #[test]
+    fn groups_are_made_renamed_collapsed_and_removed() {
+        let mut document = default_document();
+        let a = NodeRef::Input(document.inputs[0].id);
+        let b = NodeRef::Bus(document.master().unwrap().id);
+        assert_eq!(
+            group_command(&mut document, &[a], " "),
+            Err(EditError::InvalidName)
+        );
+        assert_eq!(
+            group_command(&mut document, &[], "G"),
+            Err(EditError::Empty)
+        );
+        let command = group_command(&mut document, &[a, b, a], "Sources").unwrap();
+        round_trip(&mut document, &command);
+        let group = document.editor.groups[0].id;
+        assert_eq!(document.editor.groups[0].nodes, vec![a, b]);
+        validate(&document).expect("still valid");
+        // Grouping a member again moves it; the old group keeps the other.
+        let again = group_command(&mut document, &[a], "Mic").unwrap();
+        round_trip(&mut document, &again);
+        assert_eq!(document.editor.groups.len(), 2);
+        assert_eq!(document.editor.groups[0].nodes, vec![b]);
+        // Each built from the document as it is when it is sent, as the
+        // routing service's `edit_with` does.
+        let command = collapse_command(&document, group, true).unwrap();
+        round_trip(&mut document, &command);
+        let command = rename_group_command(&document, group, "Bus").unwrap();
+        round_trip(&mut document, &command);
+        let command = group_color_command(&document, group, Rgb::new(1, 2, 3)).unwrap();
+        round_trip(&mut document, &command);
+        let g = &document.editor.groups[0];
+        assert!(g.collapsed);
+        assert_eq!((g.name.as_str(), g.color), ("Bus", Rgb::new(1, 2, 3)));
+        let remove = ungroup_command(&document, group).unwrap();
+        round_trip(&mut document, &remove);
+        assert_eq!(document.editor.groups.len(), 1);
+        assert_eq!(
+            ungroup_command(&document, group),
+            Err(EditError::UnknownGroup(group))
+        );
+        validate(&document).expect("still valid");
+    }
+}
