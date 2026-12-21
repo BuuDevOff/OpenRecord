@@ -133,4 +133,147 @@ mod tests {
         assert_eq!(default_routes(6, 8), identity(6));
         assert_eq!(default_routes(2, 2), identity(2));
     }
+
+    /// Every standard channel count.
+    const COUNTS: [usize; 4] = [1, 2, 6, 8];
+
+    /// The routes as a dense `to × from` matrix.
+    fn matrix(from: usize, to: usize) -> Vec<Vec<f32>> {
+        let mut m = vec![vec![0.0; from]; to];
+        for (o, i, g) in default_routes(from, to) {
+            m[usize::from(o)][usize::from(i)] += g;
+        }
+        m
+    }
+
+    fn assert_matrix(from: usize, to: usize, expected: &[&[f32]]) {
+        let m = matrix(from, to);
+        assert_eq!(m.len(), expected.len(), "{from} → {to}");
+        for (o, (row, want)) in m.iter().zip(expected).enumerate() {
+            for (i, (a, b)) in row.iter().zip(*want).enumerate() {
+                assert!((a - b).abs() < 1e-6, "{from} → {to}: [{o}][{i}] {a} ≠ {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_conversion_stays_inside_both_layouts() {
+        for from in COUNTS {
+            for to in COUNTS {
+                let routes = default_routes(from, to);
+                assert!(!routes.is_empty(), "{from} → {to}");
+                let mut pairs = Vec::new();
+                for &(o, i, g) in &routes {
+                    assert!(
+                        usize::from(o) < to && usize::from(i) < from,
+                        "{from} → {to}"
+                    );
+                    assert!(g.is_finite() && g > 0.0 && g <= 1.0, "{from} → {to}: {g}");
+                    assert!(!pairs.contains(&(o, i)), "{from} → {to}: ({o}, {i}) twice");
+                    pairs.push((o, i));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn surround_folds_down_with_the_itu_coefficients() {
+        // ITU-R BS.775: Lo = L + 0.707 C + 0.707 Ls, Ro = R + 0.707 C +
+        // 0.707 Rs, LFE omitted. Order FL FR FC LFE BL BR (SL SR).
+        let k = MINUS_3DB;
+        assert_matrix(
+            6,
+            2,
+            &[&[1.0, 0.0, k, 0.0, k, 0.0], &[0.0, 1.0, k, 0.0, 0.0, k]],
+        );
+        assert_matrix(
+            8,
+            2,
+            &[
+                &[1.0, 0.0, k, 0.0, k, 0.0, k, 0.0],
+                &[0.0, 1.0, k, 0.0, 0.0, k, 0.0, k],
+            ],
+        );
+        // Mono is the mean of that stereo pair.
+        let h = 0.5;
+        assert_matrix(6, 1, &[&[h, h, k, 0.0, h * k, h * k]]);
+        assert_matrix(8, 1, &[&[h, h, k, 0.0, h * k, h * k, h * k, h * k]]);
+        assert_matrix(2, 1, &[&[h, h]]);
+        // 7.1 to 5.1: each back takes its back and side at −3 dB.
+        assert_matrix(
+            8,
+            6,
+            &[
+                &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                &[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                &[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+                &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+                &[0.0, 0.0, 0.0, 0.0, k, 0.0, k, 0.0],
+                &[0.0, 0.0, 0.0, 0.0, 0.0, k, 0.0, k],
+            ],
+        );
+    }
+
+    #[test]
+    fn up_mixes_place_without_synthesising() {
+        // Mono goes to the centre, stereo to the fronts; nothing reaches
+        // the LFE, the backs or the sides.
+        assert_matrix(1, 2, &[&[1.0], &[1.0]]);
+        for to in [6, 8] {
+            let m = matrix(1, to);
+            for (o, row) in m.iter().enumerate() {
+                assert_eq!(row[0], if o == 2 { 1.0 } else { 0.0 }, "1 → {to}");
+            }
+            let m = matrix(2, to);
+            for (o, row) in m.iter().enumerate() {
+                let want: [f32; 2] = match o {
+                    0 => [1.0, 0.0],
+                    1 => [0.0, 1.0],
+                    _ => [0.0, 0.0],
+                };
+                assert_eq!(row[..], want, "2 → {to}");
+            }
+        }
+        let m = matrix(6, 8);
+        for (o, row) in m.iter().enumerate() {
+            for (i, g) in row.iter().enumerate() {
+                assert_eq!(*g, if o == i { 1.0 } else { 0.0 }, "6 → 8");
+            }
+        }
+    }
+
+    #[test]
+    fn up_then_down_gives_the_signal_back() {
+        // Composing an up-mix with the matching down-mix is the identity
+        // wherever the up-mix only places channels.
+        for (narrow, wide) in [(1, 2), (2, 6), (2, 8)] {
+            let round = compose(&default_routes(narrow, wide), &default_routes(wide, narrow));
+            let mut m = vec![vec![0.0_f32; narrow]; narrow];
+            for (o, i, g) in round {
+                m[usize::from(o)][usize::from(i)] += g;
+            }
+            for (o, row) in m.iter().enumerate() {
+                for (i, g) in row.iter().enumerate() {
+                    let want = if o == i { 1.0 } else { 0.0 };
+                    assert!((g - want).abs() < 1e-6, "{narrow} → {wide} → {narrow}");
+                }
+            }
+        }
+        // Mono through 5.1 comes back on the centre, at −3 dB: the ITU
+        // centre coefficient, not a loss of the conversion.
+        let through = compose(&default_routes(1, 6), &default_routes(6, 1));
+        assert_eq!(through.len(), 1);
+        assert!((through[0].2 - MINUS_3DB).abs() < 1e-6);
+        // 5.1 through 7.1: fronts, centre and LFE come back as they are,
+        // the backs at −3 dB, since 7.1 to 5.1 folds back and side at
+        // −3 dB each (ADR-0021).
+        let mut through = compose(&default_routes(6, 8), &default_routes(8, 6));
+        through.sort_by_key(|r| (r.0, r.1));
+        let expected = [1.0, 1.0, 1.0, 1.0, MINUS_3DB, MINUS_3DB];
+        assert_eq!(through.len(), 6);
+        for (c, (o, i, g)) in through.into_iter().enumerate() {
+            assert_eq!((usize::from(o), usize::from(i)), (c, c));
+            assert!((g - expected[c]).abs() < 1e-6, "channel {c}: {g}");
+        }
+    }
 }

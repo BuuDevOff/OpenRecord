@@ -10,8 +10,9 @@ use openrecord_application::ports::audio_engine::{
 };
 use openrecord_application::services::audio_plan::{build_plan, node_key};
 use openrecord_domain::audio_routing::{
-    default_document, validate, BusKind, CustomMixEntry, DestinationMix, DeviceRef, InputKind,
-    MixRef, NodeRef, RoutingCommand, RoutingDocument, Strip, TapPoint,
+    default_document, encoding_issues, validate, BusId, BusKind, ChannelRoute, CustomMixEntry,
+    DestinationMix, DeviceRef, InputId, InputKind, MixRef, NodeRef, RoutingCommand,
+    RoutingDocument, RoutingIssue, Strip, TapPoint,
 };
 use openrecord_domain::ids::{AudioTrackId, DestinationId};
 use openrecord_media_core::ChannelLayout;
@@ -306,4 +307,146 @@ fn taps_deliver_their_node_layout() {
     );
     assert!(after.iter().all(|f| f.frame.data.iter().all(|b| *b == 0)));
     assert!(rig.driver.node_output(node_key(node)).is_none());
+}
+
+/// Assert that `actual` (planar) matches `expected` (planar) sample by
+/// sample.
+fn assert_block(what: &str, actual: &[Vec<f32>], expected: &[Vec<f32>]) {
+    assert_eq!(actual.len(), expected.len(), "{what}: channel count");
+    for (c, (a, e)) in actual.iter().zip(expected).enumerate() {
+        assert_eq!(a.len(), e.len(), "{what}: length");
+        for (s, (a, e)) in a.iter().zip(e).enumerate() {
+            assert!(
+                (a - e).abs() <= 1e-6,
+                "{what}: channel {c}, sample {s}: {a} ≠ {e}"
+            );
+        }
+    }
+}
+
+fn set_layout(document: &mut RoutingDocument, track: AudioTrackId, layout: ChannelLayout) {
+    let command = document.set_track_layout_command(track, layout).unwrap();
+    command.apply(document).unwrap();
+}
+
+/// Add a 5.1 submix fed by `input` through an explicit map, every
+/// channel at its own level: L to front left, R to the centre at 0.5 and
+/// to the LFE, L to the back left at 0.25.
+fn add_surround_bus(document: &mut RoutingDocument, input: InputId) -> BusId {
+    let add = document.add_bus_command("Surround", BusKind::Submix, ChannelLayout::FivePointOne);
+    add.apply(document).unwrap();
+    let surround = document.buses.last().unwrap().id;
+    connect(
+        document,
+        NodeRef::Input(input),
+        NodeRef::Bus(surround),
+        TapPoint::PostFader,
+    );
+    let mut link = document.connections.last().unwrap().clone();
+    let route = |from, to, gain| ChannelRoute { from, to, gain };
+    link.map = Some(vec![
+        route(0, 0, 1.0),
+        route(1, 2, 0.5),
+        route(1, 3, 1.0),
+        route(0, 4, 0.25),
+    ]);
+    RoutingCommand::UpdateConnection(Box::new(link))
+        .apply(document)
+        .unwrap();
+    surround
+}
+
+#[test]
+fn each_track_layout_hears_the_standard_up_or_down_mix() {
+    const K: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    let mut document = document();
+    let game = document.inputs[1].id;
+    let surround = add_surround_bus(&mut document, game);
+
+    let stereo = document.tracks[1].id;
+    let mono = document.tracks[2].id;
+    let wide = document.tracks[3].id;
+    document
+        .add_track_command("Seven")
+        .apply(&mut document)
+        .unwrap();
+    let seven = document.tracks.last().unwrap().id;
+    set_layout(&mut document, mono, ChannelLayout::Mono);
+    set_layout(&mut document, wide, ChannelLayout::FivePointOne);
+    set_layout(&mut document, seven, ChannelLayout::SevenPointOne);
+    for (from, to) in [
+        (NodeRef::Bus(surround), stereo),
+        (NodeRef::Bus(surround), mono),
+        (NodeRef::Input(game), wide),
+        (NodeRef::Bus(surround), seven),
+    ] {
+        connect(&mut document, from, NodeRef::Track(to), TapPoint::PostFader);
+    }
+    // The 5.1 track was given a 5.1 bitrate; the 7.1 one is not recorded.
+    assert_eq!(encoding_issues(&document), Vec::<RoutingIssue>::new());
+
+    let mut rig = rig();
+    start(&mut rig, &document);
+    rig.step();
+    let input = input_block(&rig, SourceKey(game.get()));
+    let (l, r) = (&input[0], &input[1]);
+    let scale = |x: &[f32], g: f32| x.iter().map(|s| s * g).collect::<Vec<f32>>();
+    let silence = vec![0.0; l.len()];
+    let five = vec![
+        l.clone(),
+        silence.clone(),
+        scale(r, 0.5),
+        r.clone(),
+        scale(l, 0.25),
+        silence.clone(),
+    ];
+    let output = |id: AudioTrackId| rig.output(NodeKey::Track(id));
+    assert_block(
+        "5.1 bus",
+        &rig.output(node_key(NodeRef::Bus(surround))),
+        &five,
+    );
+    // ITU-R BS.775 fold-down: centre and back at −3 dB, LFE dropped.
+    let left: Vec<f32> = (0..l.len())
+        .map(|i| five[0][i] + K * five[2][i] + K * five[4][i])
+        .collect();
+    let right: Vec<f32> = (0..l.len())
+        .map(|i| five[1][i] + K * five[2][i] + K * five[5][i])
+        .collect();
+    assert_block(
+        "stereo track",
+        &output(stereo),
+        &[left.clone(), right.clone()],
+    );
+    let centre: Vec<f32> = left
+        .iter()
+        .zip(&right)
+        .map(|(a, b)| 0.5 * (a + b))
+        .collect();
+    assert_block("mono track", &output(mono), &[centre]);
+    // Up-mixes place channels and synthesise none.
+    let mut fronts = vec![l.clone(), r.clone()];
+    fronts.extend(std::iter::repeat_n(silence.clone(), 4));
+    assert_block("5.1 track", &output(wide), &fronts);
+    let mut seven_expected = five.clone();
+    seven_expected.extend([silence.clone(), silence.clone()]);
+    assert_block("7.1 track", &output(seven), &seven_expected);
+
+    // The 5.1 track becomes mono while running: after the one-block ramp
+    // of its rebuilt connection, it hears both sides at half.
+    set_layout(&mut document, wide, ChannelLayout::Mono);
+    apply(&rig, &document);
+    rig.step();
+    rig.step();
+    let input = input_block(&rig, SourceKey(game.get()));
+    let half: Vec<f32> = input[0]
+        .iter()
+        .zip(&input[1])
+        .map(|(a, b)| 0.5 * (a + b))
+        .collect();
+    assert_block(
+        "track made mono",
+        &rig.output(NodeKey::Track(wide)),
+        &[half],
+    );
 }
