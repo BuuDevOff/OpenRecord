@@ -84,6 +84,25 @@ fn rig(launcher: FakeLauncher) -> Rig {
     }
 }
 
+/// Feed `count` frames ten at a time, the next ten once every channel of
+/// `ids` holds `base` plus what was fed so far. Ten frames are a third
+/// of a second of media: fed at once, more than 700 ms of it would let
+/// the congestion policy drop frames from a queue whose sender a busy
+/// machine runs late, as it should for a real stream.
+fn feed_in_steps(rig: &Rig, count: i64, ids: &[DestinationId], base: usize) {
+    let mut fed = 0;
+    while fed < count {
+        let step = (count - fed).min(10);
+        assert_eq!(rig.launcher.capture.feed(step), step);
+        fed += step;
+        let want = base + usize::try_from(fed).unwrap();
+        wait_until(&format!("{want} frames on each channel"), || {
+            ids.iter()
+                .all(|id| rig.transport.received(id.get()).len() >= want)
+        });
+    }
+}
+
 #[test]
 fn every_platform_takes_h264_and_only_a_custom_server_takes_more() {
     for platform in ["twitch", "youtube", "kick", "custom"] {
@@ -189,7 +208,7 @@ fn going_live_streams_to_every_enabled_destination_until_stopped() {
             .iter()
             .all(|status| matches!(status.status, LinkStatus::Live { .. }))
     });
-    assert_eq!(rig.launcher.capture.feed(30), 30);
+    feed_in_steps(&rig, 30, &[first, second], 0);
     wait_until("30 frames on each destination", || {
         [first, second]
             .iter()
@@ -289,7 +308,7 @@ fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on(
     assert_eq!(rig.live.retry(healthy), Err(LiveError::NotFailed));
     // 37 frames: the encoder's own keyframes fall every 15, so the frame
     // after them is not one unless something asks for it.
-    assert_eq!(rig.launcher.capture.feed(37), 37);
+    feed_in_steps(&rig, 37, &[healthy], 0);
     wait_until("37 frames on the healthy channel", || {
         rig.transport.received(healthy.get()).len() == 37
     });
@@ -320,7 +339,7 @@ fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on(
     wait_until("38 frames on the healthy channel", || {
         rig.transport.received(healthy.get()).len() == 38
     });
-    assert_eq!(rig.launcher.capture.feed(29), 29);
+    feed_in_steps(&rig, 29, &[healthy], 38);
     wait_until("67 frames on the healthy channel", || {
         rig.transport.received(healthy.get()).len() == 67
     });
