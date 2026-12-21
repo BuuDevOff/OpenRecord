@@ -12,8 +12,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::ports::audio::{
-    AudioEndpointId, AudioFlow, BufferSizeRange, DeviceRef, EndpointDetails, EndpointSelector,
-    PacketFlags, PhysicalDeviceId, StreamMode,
+    AudioEndpointId, AudioFlow, BufferSize, BufferSizeRange, DeviceRef, EndpointDetails,
+    EndpointSelector, PacketFlags, PhysicalDeviceId, StreamFormat, StreamMode,
 };
 use openrecord_application::ports::audio_engine::{
     AudioEnginePort, ChainPlan, ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind, NodePlan,
@@ -71,11 +71,22 @@ fn range(default: u32) -> BufferSizeRange {
 
 impl Harness {
     /// A laptop (its speakers, the default render device, and its
-    /// microphone are one physical device) and a USB headset.
+    /// microphone are one physical device) and a USB headset, read with
+    /// drift correction off: 48 kHz sources pass through bit-exact.
     fn new(signals: Vec<Signal>) -> Self {
+        Self::with_drift_correction(signals, false)
+    }
+
+    fn with_drift_correction(signals: Vec<Signal>, drift_correction: bool) -> Self {
         let backend = FakeDeviceBackend::new();
         let format = default_format(RATE, 2);
-        backend.add_endpoint("speakers", "Speakers", AudioFlow::Render, format);
+        // The speakers keep a 100 ms shared buffer with a 10 ms period,
+        // as WASAPI shared mode does: only the period adds latency.
+        let speakers = StreamFormat {
+            buffer_frames: RATE / 10,
+            ..format
+        };
+        backend.add_endpoint("speakers", "Speakers", AudioFlow::Render, speakers);
         backend.add_endpoint("headset", "Headset", AudioFlow::Render, format);
         backend.add_endpoint("laptop-mic", "Laptop Mic", AudioFlow::Capture, format);
         for (id, device, buffer) in [
@@ -94,7 +105,7 @@ impl Harness {
         let clock = Arc::new(ManualMediaClock::new());
         clock.set(Timestamp::from_nanos(START_NS)).unwrap();
         let config = AudioEngineConfig {
-            drift_correction: false,
+            drift_correction,
             ..AudioEngineConfig::default()
         };
         let (engine, driver) = AudioEngine::manual(
@@ -272,17 +283,34 @@ const LIMITER_FRAMES: u64 = 240;
 /// the worst case, a sample that waits for its whole block.
 const CLICK_FRAME: u64 = 2 * RATE as u64 - LIMITER_FRAMES;
 
-#[test]
-fn a_click_reaches_the_monitor_after_the_reported_latency() {
-    let mut harness = Harness::new(vec![Signal {
-        endpoint: "speakers",
-        freq: 1000.0,
-        amplitude: 0.0,
-        click_period: CLICK_FRAME,
-    }]);
-    // Desktop audio of the speakers, monitored on the headset (no
-    // feedback), through a limiter on its input strip, Master and the
-    // Monitor bus.
+/// Where and when a click captured by the speakers left the Monitor bus.
+struct ClickRun {
+    harness: Harness,
+    graph: GraphPlan,
+    output: Option<BufferSize>,
+    /// Capture time of the click.
+    click_ns: i64,
+    /// Sample index (48 kHz grid) of the loudest Monitor sample.
+    peak_sample: i64,
+    /// Its value.
+    peak: f32,
+    /// When the block holding it was rendered.
+    rendered_ns: i64,
+}
+
+/// Desktop audio of the speakers, monitored on the headset (no feedback),
+/// through a limiter on its input strip, Master and the Monitor bus; a
+/// single click captured at `CLICK_FRAME`.
+fn run_click(drift_correction: bool) -> ClickRun {
+    let mut harness = Harness::with_drift_correction(
+        vec![Signal {
+            endpoint: "speakers",
+            freq: 1000.0,
+            amplitude: 0.0,
+            click_period: CLICK_FRAME,
+        }],
+        drift_correction,
+    );
     let sources = vec![source(
         1,
         "Desktop Audio",
@@ -316,34 +344,62 @@ fn a_click_reaches_the_monitor_after_the_reported_latency() {
         Some(usize::try_from(LIMITER_FRAMES).unwrap())
     );
 
-    // Find the click on the Monitor bus.
+    // The loudest sample on the Monitor bus up to 100 ms after the click
+    // should have left it.
     let click_ns = START_NS + i64::try_from(CLICK_FRAME * 1_000_000_000 / u64::from(RATE)).unwrap();
-    let mut found = None;
-    for _ in 0..300 {
+    let (mut peak_sample, mut peak, mut rendered_ns) = (0, 0.0_f32, 0);
+    while harness.now() < click_ns + 100_000_000 {
         let pts = harness.step();
-        let block = harness.left(NodeKey::Bus(MONITOR));
-        if let Some(index) = block.iter().position(|x| x.abs() > 0.25) {
-            found = Some((pts, index, block[index], harness.now()));
-            break;
+        // The graph reaches the mixer at a block boundary after `apply`.
+        let Some(block) = harness.driver.node_output(NodeKey::Bus(MONITOR)) else {
+            continue;
+        };
+        let block = block.channel(0).to_vec();
+        for (index, value) in block.iter().enumerate() {
+            if value.abs() > peak.abs() {
+                peak = *value;
+                peak_sample = pts + i64::try_from(index).unwrap();
+                rendered_ns = harness.now();
+            }
         }
     }
-    let (pts, index, value, rendered_ns) = found.expect("the click reaches the monitor");
+    ClickRun {
+        harness,
+        graph,
+        output: output.buffer,
+        click_ns,
+        peak_sample,
+        peak,
+        rendered_ns,
+    }
+}
+
+/// Grid index of the click once delayed by the limiter: a block start.
+fn expected_peak_sample() -> i64 {
+    let start = START_NS * i64::from(RATE) / 1_000_000_000;
+    start + i64::try_from(CLICK_FRAME + LIMITER_FRAMES).unwrap()
+}
+
+#[test]
+fn a_click_reaches_the_monitor_after_the_reported_latency() {
+    let run = run_click(false);
     // Bit-exact passthrough and a limiter below its ceiling: the click
     // itself, delayed by the lookahead, at the start of its block.
-    assert_eq!(value.to_bits(), 0.5_f32.to_bits());
-    assert_eq!(index, 0);
-    assert_eq!(
-        u64::try_from(pts).unwrap(),
-        START_NS as u64 * u64::from(RATE) / 1_000_000_000 + CLICK_FRAME + LIMITER_FRAMES
-    );
-    let measured = Duration::from_nanos(u64::try_from(rendered_ns - click_ns).unwrap());
+    assert_eq!(run.peak.to_bits(), 0.5_f32.to_bits());
+    assert_eq!(run.peak_sample, expected_peak_sample());
+    assert_eq!(run.peak_sample.rem_euclid(BLOCK), 0);
+    let measured = Duration::from_nanos(u64::try_from(run.rendered_ns - run.click_ns).unwrap());
 
-    let paths = harness
+    let paths = run
+        .harness
         .engine
-        .monitor_latencies(&graph, MONITOR, output.buffer);
+        .monitor_latencies(&run.graph, MONITOR, run.output);
     assert_eq!(paths.len(), 1);
     let path = paths[0];
     assert_eq!(path.source, SourceKey(1));
+    // The period, not the 100 ms shared buffer.
+    let stream = run.harness.backend.streams()[0].format();
+    assert_eq!(stream.buffer_frames, 4800);
     assert_eq!(path.input, Some(Duration::from_millis(10)));
     assert_eq!(path.effects, Duration::from_millis(5));
     assert!(!path.input_late);
@@ -355,6 +411,24 @@ fn a_click_reaches_the_monitor_after_the_reported_latency() {
     assert_eq!(
         path.total(),
         Some(measured + Duration::from_nanos(5_333_333))
+    );
+}
+
+#[test]
+fn the_drift_corrected_resampler_adds_no_latency_to_the_path() {
+    // The default configuration steers every source through the sinc
+    // resampler; its delay is compensated in the source's pts.
+    let run = run_click(true);
+    let offset = run.peak_sample - expected_peak_sample();
+    assert!(offset.abs() <= 1, "click {offset} samples off");
+    assert!(run.peak.abs() > 0.4, "peak {}", run.peak);
+    let paths = run
+        .harness
+        .engine
+        .monitor_latencies(&run.graph, MONITOR, run.output);
+    assert_eq!(
+        paths[0].input.unwrap() + paths[0].processing,
+        Duration::from_millis(45)
     );
 }
 
