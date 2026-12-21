@@ -340,6 +340,8 @@ impl Shell {
 }
 
 #[cfg(test)]
+mod display_tests;
+#[cfg(test)]
 mod keyboard_tests;
 
 impl Render for Shell {
