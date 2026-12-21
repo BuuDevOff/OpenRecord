@@ -10,9 +10,9 @@
 //! [`ProcessLoopbackTarget::activation_params`] lays out, which mixes the
 //! render streams of the process and its children on every endpoint.
 //!
-//! A process id does not survive a restart of the application, so a
-//! saved source names the executable and [`find_application`] finds the
-//! running process again.
+//! A process id does not survive a restart of the application, so the
+//! source id ([`ApplicationSourceId`]) also names the executable, and
+//! [`ApplicationSourceId::resolve`] finds the running process again.
 //!
 //! References:
 //! <https://learn.microsoft.com/en-us/windows/win32/api/audiopolicy/nn-audiopolicy-iaudiosessionmanager2>,
@@ -31,8 +31,11 @@ use openrecord_application::ports::capture::{
 /// (`AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS`: "Windows 10 Build 20348").
 pub const PROCESS_LOOPBACK_MIN_BUILD: u32 = 20_348;
 
-/// Frames per second asked of a process loopback stream. Such a stream
-/// has no mix format of its own: the client chooses the format.
+/// Frames per second this crate will ask of a process loopback stream.
+/// The client passes its own format to `Initialize` (Microsoft's sample
+/// asks for 44.1 kHz 16-bit stereo with `AUTOCONVERTPCM` and notes that
+/// `GetMixFormat` may be used instead); which formats the engine accepts
+/// here is not verified.
 pub const PROCESS_LOOPBACK_SAMPLE_RATE: u32 = 48_000;
 
 /// Channels asked of a process loopback stream.
@@ -269,22 +272,56 @@ impl ProcessLoopbackTarget {
         bytes[8..12].copy_from_slice(&self.mode.raw().to_le_bytes());
         bytes
     }
+}
 
-    /// The capture source id: `wasapi-process:<mode>:<pid>`.
+/// The capture source id of an application:
+/// `wasapi-process:<include|exclude>:<pid>[:<executable>]`.
+///
+/// The process id names the process while it runs; the executable name
+/// survives a restart. [`resolve`](Self::resolve) uses the id only when
+/// the process with that id still runs the same executable, so a reused
+/// process id never captures another application.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ApplicationSourceId {
+    /// The process and its tree included or excluded.
+    pub target: ProcessLoopbackTarget,
+    /// The executable's file name, when it was known.
+    pub executable: Option<String>,
+}
+
+impl ApplicationSourceId {
+    /// The id of `application`'s audio and its children's.
     #[must_use]
-    pub fn source_id(&self) -> CaptureSourceId {
-        CaptureSourceId::new(format!(
-            "{SOURCE_ID_PREFIX}:{}:{}",
-            self.mode.token(),
-            self.process_id
-        ))
+    pub fn of(application: &ApplicationAudio) -> Self {
+        Self {
+            target: ProcessLoopbackTarget {
+                process_id: application.process_id,
+                mode: LoopbackMode::IncludeProcessTree,
+            },
+            executable: application.executable.clone(),
+        }
     }
 
-    /// The target a [`source_id`](Self::source_id) names, `None` for any
-    /// other id.
+    /// As a capture source id.
     #[must_use]
-    pub fn from_source_id(id: &CaptureSourceId) -> Option<Self> {
-        let mut parts = id.as_str().split(':');
+    pub fn to_source_id(&self) -> CaptureSourceId {
+        let mut id = format!(
+            "{SOURCE_ID_PREFIX}:{}:{}",
+            self.target.mode.token(),
+            self.target.process_id
+        );
+        if let Some(executable) = &self.executable {
+            id.push(':');
+            id.push_str(executable);
+        }
+        CaptureSourceId::new(id)
+    }
+
+    /// The id a [`to_source_id`](Self::to_source_id) wrote, `None` for
+    /// any other id. Everything after the process id is the executable.
+    #[must_use]
+    pub fn parse(id: &CaptureSourceId) -> Option<Self> {
+        let mut parts = id.as_str().splitn(4, ':');
         if parts.next()? != SOURCE_ID_PREFIX {
             return None;
         }
@@ -294,26 +331,58 @@ impl ProcessLoopbackTarget {
             _ => return None,
         };
         let pid = parts.next()?;
-        if parts.next().is_some() || pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
             return None;
         }
         let process_id = pid.parse().ok().filter(|&p| p != 0)?;
-        Some(Self { process_id, mode })
+        let executable = match parts.next() {
+            None => None,
+            Some(name) if name.trim().is_empty() => return None,
+            Some(name) => Some(name.to_owned()),
+        };
+        Some(Self {
+            target: ProcessLoopbackTarget { process_id, mode },
+            executable,
+        })
+    }
+
+    /// The process to capture among the running `applications`: the
+    /// saved process when it still runs the saved executable, else the
+    /// application [`find_application`] picks for that executable. An id
+    /// without an executable is used only while its process is listed.
+    #[must_use]
+    pub fn resolve(&self, applications: &[ApplicationAudio]) -> Option<ProcessLoopbackTarget> {
+        let same_executable = |application: &ApplicationAudio| match &self.executable {
+            None => true,
+            Some(saved) => application
+                .executable
+                .as_deref()
+                .is_some_and(|e| without_exe(e).eq_ignore_ascii_case(without_exe(saved))),
+        };
+        let process_id = applications
+            .iter()
+            .find(|a| a.process_id == self.target.process_id && same_executable(a))
+            .or_else(|| {
+                self.executable
+                    .as_deref()
+                    .and_then(|saved| find_application(applications, saved))
+            })?
+            .process_id;
+        Some(ProcessLoopbackTarget {
+            process_id,
+            mode: self.target.mode,
+        })
     }
 }
 
 /// The capture source of `application`'s audio and its children's. Its
-/// rate and channels are what a process loopback stream is asked for
-/// ([`PROCESS_LOOPBACK_SAMPLE_RATE`], [`PROCESS_LOOPBACK_CHANNELS`]), not
-/// a format read from a device.
+/// rate and channels are the format this crate will ask of a process
+/// loopback stream ([`PROCESS_LOOPBACK_SAMPLE_RATE`],
+/// [`PROCESS_LOOPBACK_CHANNELS`]), not a format read from a device.
 #[must_use]
 pub fn application_source(application: &ApplicationAudio) -> AudioCaptureSourceDescriptor {
-    let target = ProcessLoopbackTarget {
-        process_id: application.process_id,
-        mode: LoopbackMode::IncludeProcessTree,
-    };
     AudioCaptureSourceDescriptor {
-        id: target.source_id(),
+        id: ApplicationSourceId::of(application).to_source_id(),
         kind: AudioSourceKind::Application,
         display_name: application.display_name.clone(),
         default_sample_rate: PROCESS_LOOPBACK_SAMPLE_RATE,
@@ -489,21 +558,27 @@ mod tests {
             LoopbackMode::IncludeProcessTree,
             LoopbackMode::ExcludeProcessTree,
         ] {
-            let target = ProcessLoopbackTarget {
-                process_id: 4242,
-                mode,
-            };
-            let id = target.source_id();
-            assert_eq!(ProcessLoopbackTarget::from_source_id(&id), Some(target));
-        }
-        assert_eq!(
-            ProcessLoopbackTarget {
-                process_id: 7,
-                mode: LoopbackMode::IncludeProcessTree
+            for executable in [None, Some("Game.exe"), Some("odd:name.exe")] {
+                let id = ApplicationSourceId {
+                    target: ProcessLoopbackTarget {
+                        process_id: 4242,
+                        mode,
+                    },
+                    executable: executable.map(str::to_owned),
+                };
+                assert_eq!(ApplicationSourceId::parse(&id.to_source_id()), Some(id));
             }
-            .source_id()
-            .as_str(),
-            "wasapi-process:include:7"
+        }
+        let id = ApplicationSourceId {
+            target: ProcessLoopbackTarget {
+                process_id: 7,
+                mode: LoopbackMode::IncludeProcessTree,
+            },
+            executable: Some("Game.exe".into()),
+        };
+        assert_eq!(
+            id.to_source_id().as_str(),
+            "wasapi-process:include:7:Game.exe"
         );
         for bad in [
             "",
@@ -512,17 +587,65 @@ mod tests {
             "wasapi-process:include:",
             "wasapi-process:include:0",
             "wasapi-process:include:+7",
-            "wasapi-process:include:7:8",
+            "wasapi-process:include:7:",
+            "wasapi-process:include:7: ",
             "wasapi-process:all:7",
             "wasapi-process:include:99999999999",
             "other:include:7",
         ] {
             assert_eq!(
-                ProcessLoopbackTarget::from_source_id(&CaptureSourceId::new(bad)),
+                ApplicationSourceId::parse(&CaptureSourceId::new(bad)),
                 None,
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn a_saved_source_never_captures_another_process_that_reused_its_id() {
+        let saved = ApplicationSourceId {
+            target: ProcessLoopbackTarget {
+                process_id: 20,
+                mode: LoopbackMode::IncludeProcessTree,
+            },
+            executable: Some("game.EXE".into()),
+        };
+        let running = group_sessions(
+            &[
+                row("speakers", 20, SessionState::Active, ""),
+                row("speakers", 30, SessionState::Active, ""),
+            ],
+            0,
+            executables,
+        );
+        assert_eq!(saved.resolve(&running).unwrap().process_id, 20);
+        // After a restart: pid 20 now runs another program, the game runs
+        // as 55.
+        let restarted = group_sessions(
+            &[
+                row("speakers", 20, SessionState::Active, ""),
+                row("speakers", 55, SessionState::Inactive, ""),
+            ],
+            0,
+            |pid| match pid {
+                20 => Some("other.exe".into()),
+                55 => Some("Game.exe".into()),
+                _ => None,
+            },
+        );
+        assert_eq!(saved.resolve(&restarted).unwrap().process_id, 55);
+        // Not running at all.
+        let gone = group_sessions(&[row("speakers", 20, SessionState::Active, "")], 0, |_| {
+            Some("other.exe".into())
+        });
+        assert_eq!(saved.resolve(&gone), None);
+        // Without an executable, only the same process id is used.
+        let bare = ApplicationSourceId {
+            executable: None,
+            ..saved.clone()
+        };
+        assert_eq!(bare.resolve(&gone).unwrap().process_id, 20);
+        assert_eq!(bare.resolve(&restarted[1..]), None);
     }
 
     #[test]
@@ -535,7 +658,7 @@ mod tests {
         let source = application_source(&apps[0]);
         assert_eq!(source.kind, AudioSourceKind::Application);
         assert_eq!(source.display_name, "Game");
-        assert_eq!(source.id.as_str(), "wasapi-process:include:20");
+        assert_eq!(source.id.as_str(), "wasapi-process:include:20:Game.exe");
         assert_eq!(source.default_sample_rate, 48_000);
         assert_eq!(source.max_channels, 2);
         assert!(source.supports_loopback);

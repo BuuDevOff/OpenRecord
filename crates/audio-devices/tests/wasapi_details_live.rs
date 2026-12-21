@@ -12,7 +12,7 @@ use std::sync::Arc;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioEndpointId, EndpointState,
 };
-use openrecord_audio_devices::app_audio::{application_source, ProcessLoopbackTarget};
+use openrecord_audio_devices::app_audio::{application_source, ApplicationSourceId};
 use openrecord_audio_devices::wasapi::{MmcssThreads, WasapiBackend};
 use openrecord_media_core::SystemMediaClock;
 
@@ -55,7 +55,9 @@ fn applications_with_sessions_are_listed_without_this_process() {
         assert_ne!(application.process_id, 0);
         let source = application_source(application);
         assert_eq!(
-            ProcessLoopbackTarget::from_source_id(&source.id).map(|t| t.process_id),
+            ApplicationSourceId::parse(&source.id)
+                .and_then(|id| id.resolve(&applications))
+                .map(|t| t.process_id),
             Some(application.process_id)
         );
         println!(
