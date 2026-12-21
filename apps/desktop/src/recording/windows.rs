@@ -18,7 +18,7 @@ use openrecord_application::ports::capture::{
     VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use openrecord_application::ports::compositor::FrameConverter;
-use openrecord_application::ports::encoding::{EncodingPort, VideoCodec};
+use openrecord_application::ports::encoding::{EncodingPort, RateControlMode, VideoCodec};
 use openrecord_application::ports::recorder::LaunchError;
 use openrecord_application::services::program_output::{
     ProgramAudio, ProgramLauncher, ProgramPipeline, ProgramRate,
@@ -299,6 +299,13 @@ impl ProgramLauncher for WindowsProgram {
             warn!("the program starts again without sound");
             self.start(prepared, rate, None)
         })
+    }
+
+    /// NVENC switches its rate while it runs (ADR-0090); rav1e cannot, so
+    /// a stream never joins its constant quality.
+    fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
+        let prepared = self.prepared().as_ref().ok()?;
+        (prepared.path == VideoPath::NvencH264).then(|| prepared.path.rate_control(rate))
     }
 }
 
