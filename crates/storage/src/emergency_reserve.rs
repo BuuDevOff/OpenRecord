@@ -19,6 +19,7 @@
 //!
 //! Logs carry the kind of error only, never the folder or a file name.
 
+use std::fmt;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -122,12 +123,21 @@ impl EmergencyReserve for FsEmergencyReserve {
 }
 
 /// A reserve file, locked while held.
-#[derive(Debug)]
 struct FsSpaceReserve {
     /// `None` once released.
     file: Option<File>,
     path: PathBuf,
     bytes: u64,
+}
+
+impl fmt::Debug for FsSpaceReserve {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The path holds the account name: never printed.
+        f.debug_struct("FsSpaceReserve")
+            .field("bytes", &self.bytes)
+            .field("held", &self.file.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl FsSpaceReserve {
@@ -335,6 +345,37 @@ mod tests {
 
         held.release().unwrap();
         assert_eq!(reserves_in(dir.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn debug_never_prints_the_folder() {
+        let dir = TempDir::new("reserve-debug-private-name");
+        let held = FsEmergencyReserve.reserve(dir.path(), KIB).unwrap();
+        let printed = format!("{held:?}");
+        assert!(!printed.contains("private-name"), "{printed}");
+        assert!(!printed.contains(RESERVE_PREFIX), "{printed}");
+        assert!(printed.contains("1024"), "{printed}");
+    }
+
+    #[test]
+    fn zeros_fill_a_reserve_where_preallocation_is_not_supported() {
+        let dir = TempDir::new("reserve-zeros");
+        let path = dir.path().join("zeros.tmp");
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .unwrap();
+        // Longer than a chunk and not a multiple of one, over a file that
+        // was longer before.
+        file.set_len(5 * MIB).unwrap();
+        let bytes = 2 * MIB + 3;
+        write_zeros(&file, bytes).unwrap();
+        drop(file);
+        let written = fs::read(&path).unwrap();
+        assert_eq!(written.len() as u64, bytes);
+        assert!(written.iter().all(|&byte| byte == 0));
     }
 
     #[test]
