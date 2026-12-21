@@ -353,7 +353,8 @@ pub fn start_failure(error: &RecordingError) -> &'static str {
         RecordingError::Thread(_) => THREAD_FAILED,
         RecordingError::InvalidPlan(_)
         | RecordingError::Lifecycle(_)
-        | RecordingError::Audio(_) => PLAN_INVALID,
+        | RecordingError::Audio(_)
+        | RecordingError::Pause(_) => PLAN_INVALID,
     }
 }
 
@@ -368,6 +369,7 @@ pub fn failed_stage(error: &RecordingError) -> &'static str {
         RecordingError::InvalidPlan(_) => "plan",
         RecordingError::Lifecycle(_) => "lifecycle",
         RecordingError::Audio(_) => "audio",
+        RecordingError::Pause(_) => "pause",
     }
 }
 
@@ -436,6 +438,7 @@ mod tests {
             encode: EncodeLoopReport {
                 frames_encoded: 150,
                 frames_skipped_busy: 1,
+                frames_paused: 0,
                 packets_forwarded: 150,
                 feed_to_packet: LatencyHistogram::default(),
                 frames_over_budget: 2,
@@ -447,6 +450,7 @@ mod tests {
                 exit,
             },
             audio: None,
+            pauses: Vec::new(),
         }
     }
 

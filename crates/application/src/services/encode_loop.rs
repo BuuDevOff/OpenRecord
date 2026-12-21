@@ -47,6 +47,14 @@ pub trait EncodeSession: Send {
         let _ = input;
         None
     }
+
+    /// Whether `input` is held back from the encoder: a frame of a
+    /// paused recording (TASK.md 8.1b). The loop does not feed it and
+    /// counts it apart. `false` by default.
+    fn holds_back(&self, input: &Self::Input) -> bool {
+        let _ = input;
+        false
+    }
 }
 
 impl EncodeSession for Box<dyn VideoEncoder + Send> {
@@ -180,6 +188,9 @@ pub struct EncodeLoopReport {
     pub frames_encoded: u64,
     /// Inputs skipped because the encoder stayed busy after a drain.
     pub frames_skipped_busy: u64,
+    /// Inputs held back from the encoder while the recording was paused
+    /// ([`EncodeSession::holds_back`]).
+    pub frames_paused: u64,
     /// Packets handed to the consumer.
     pub packets_forwarded: u64,
     /// Time from the start of `feed` to the end of the `drain` (or
@@ -275,6 +286,7 @@ pub fn run_encode_loop_with<S: EncodeSession>(
         timed: VecDeque::with_capacity(TIMED_INPUTS),
         frames_encoded: 0,
         frames_skipped_busy: 0,
+        frames_paused: 0,
         packets_forwarded: 0,
         feed_to_packet: LatencyHistogram::default(),
         frames_over_budget: 0,
@@ -297,6 +309,7 @@ pub fn run_encode_loop_with<S: EncodeSession>(
     let report = EncodeLoopReport {
         frames_encoded: run.frames_encoded,
         frames_skipped_busy: run.frames_skipped_busy,
+        frames_paused: run.frames_paused,
         packets_forwarded: run.packets_forwarded,
         feed_to_packet: run.feed_to_packet,
         frames_over_budget: run.frames_over_budget,
@@ -320,6 +333,7 @@ struct Run<'a, S: EncodeSession> {
     timed: VecDeque<(Timestamp, Instant)>,
     frames_encoded: u64,
     frames_skipped_busy: u64,
+    frames_paused: u64,
     packets_forwarded: u64,
     feed_to_packet: LatencyHistogram,
     frames_over_budget: u64,
@@ -327,6 +341,10 @@ struct Run<'a, S: EncodeSession> {
 
 impl<S: EncodeSession> Run<'_, S> {
     fn encode(&mut self, frame: &S::Input) -> Result<(), EncodeLoopExit> {
+        if self.session.holds_back(frame) {
+            self.frames_paused += 1;
+            return Ok(());
+        }
         let started = Instant::now();
         let fed = match self.session.feed(frame) {
             Ok(()) => true,

@@ -12,6 +12,7 @@ pub mod encode_loop;
 pub mod live;
 pub mod multitrack_mux;
 pub mod mux_loop;
+pub mod pause;
 pub mod plugin_catalog;
 pub mod program_output;
 pub mod program_preview;

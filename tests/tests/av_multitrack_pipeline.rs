@@ -559,7 +559,7 @@ fn record(
     backend: &str,
     clock: &Arc<dyn MediaClock>,
     video: &dyn VideoCapturePort,
-    record_for: Duration,
+    run: impl FnOnce(&mut Recording),
 ) -> Recorded {
     let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file_name);
     let _ = std::fs::remove_file(&path);
@@ -586,7 +586,7 @@ fn record(
         engine: Arc::clone(engine) as Arc<dyn AudioEnginePort>,
         hub: Arc::new(AudioEncodeHub::new(encoders)),
     };
-    let recording = block_on(Recording::start_with_audio(
+    let mut recording = block_on(Recording::start_with_audio(
         plan,
         Some(audio),
         Arc::clone(clock),
@@ -601,7 +601,7 @@ fn record(
     ))
     .expect("recording starts");
     assert_eq!(recording.state(), RecordingState::Recording);
-    std::thread::sleep(record_for);
+    run(&mut recording);
     let stopping = std::time::Instant::now();
     let report = recording.stop().expect("recording stops");
     println!("{report:#?}");
@@ -913,7 +913,7 @@ fn engine_tracks_are_recorded_next_to_the_video() {
             frames: 45,
             clock: Arc::clone(&clock),
         },
-        Duration::from_millis(1700),
+        |_| std::thread::sleep(Duration::from_millis(1700)),
     );
     let clean = engine_was_clean(&engine);
     engine.shutdown();
@@ -945,30 +945,152 @@ fn engine_tracks_are_recorded_next_to_the_video() {
         );
         return;
     }
-    check_clicks(&tracks, &starts, origin, len);
+    check_clicks(&tracks, &starts, origin, len, None);
+}
+
+/// A pause in the middle of a recording cuts the same span out of the
+/// video and of every audio track: the file plays on without a gap,
+/// each track still spans the video to the sample, and every click
+/// after the pause sits where its capture time minus the pause puts it.
+#[test]
+fn a_pause_cuts_the_same_span_out_of_the_video_and_every_track() {
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let backend = tone_backend(true);
+    let feeder = Feeder::start(backend.clone(), Arc::clone(&clock));
+    let engine = engine(
+        Arc::new(backend.clone()),
+        &clock,
+        Duration::from_millis(100),
+    );
+    let routing = validate(&six_track_document()).unwrap();
+    engine.apply(build_plan(&routing)).unwrap();
+    wait_for_streams(&backend, 6);
+    std::thread::sleep(Duration::from_millis(200));
+
+    let recorded = record(
+        "av_multitrack_paused.mp4",
+        video_plan(pattern_descriptor(), SIZE),
+        SIZE,
+        &routing,
+        &engine,
+        Arc::new(PcmPort),
+        PCM_BACKEND,
+        &clock,
+        &PacedSource {
+            frames: 45,
+            clock: Arc::clone(&clock),
+        },
+        |recording| {
+            std::thread::sleep(Duration::from_millis(500));
+            recording.pause().expect("the recording pauses");
+            assert_eq!(recording.state(), RecordingState::Paused);
+            assert!(recording.pause().is_err(), "paused already");
+            std::thread::sleep(Duration::from_millis(400));
+            recording.resume().expect("the recording resumes");
+            assert_eq!(recording.state(), RecordingState::Recording);
+            std::thread::sleep(Duration::from_millis(800));
+        },
+    );
+    let clean = engine_was_clean(&engine);
+    engine.shutdown();
+    let starts = feeder.starts();
+    drop(feeder);
+
+    let report = &recorded.report;
+    let [span] = report.pauses.as_slice() else {
+        panic!("one pause: {:?}", report.pauses);
+    };
+    let to_samples = |at: Timestamp| at.rescale(RATE).unwrap().ticks;
+    let (cut_start, cut_end) = (to_samples(span.start), to_samples(span.end.unwrap()));
+    let cut_frames = (cut_end - cut_start) / FRAME_SAMPLES;
+    assert_eq!((cut_end - cut_start) % FRAME_SAMPLES, 0, "whole frames");
+    // About 400 ms: 12 frames at 30 fps, give or take the slots the two
+    // presses fall between.
+    assert!((10..=14).contains(&cut_frames), "{cut_frames} frames cut");
+    let frames = check_recording(&recorded);
+    assert_eq!(
+        u64::try_from(frames).unwrap() + report.encode.frames_paused,
+        45,
+        "every frame is in the file or in the pause"
+    );
+    assert_eq!(
+        report.encode.frames_paused,
+        u64::try_from(cut_frames).unwrap()
+    );
+
+    let audio = report.audio.as_ref().unwrap();
+    let origin = audio.gate.origin.unwrap();
+    let len = usize::try_from(audio.gate.end.unwrap() - origin).unwrap();
+    let tracks: Vec<Vec<f32>> = recorded
+        .movie
+        .audio()
+        .map(|track| pcm_track(track, len))
+        .collect();
+    check_tones(&tracks, false);
+    if !clean {
+        println!(
+            "SKIPPED click positions: the synthetic devices were not served on time \
+             (see the engine counters above)"
+        );
+        return;
+    }
+    check_clicks(&tracks, &starts, origin, len, Some((cut_start, cut_end)));
 }
 
 /// Each click of `tracks` lands where its capture time puts it on the
 /// video's timeline: sample i of a track is presented with media time
 /// `origin + i`.
-fn check_clicks(tracks: &[Vec<f32>], starts: &HashMap<String, i64>, origin: i64, len: usize) {
+///
+/// `cut`: the media samples `[start, end)` a pause cut out. Clicks inside
+/// are gone, clicks after it sit that much earlier, and the splice, where
+/// the tone jumps, may read as one more click.
+#[allow(clippy::cast_precision_loss)]
+fn check_clicks(
+    tracks: &[Vec<f32>],
+    starts: &HashMap<String, i64>,
+    origin: i64,
+    len: usize,
+    cut: Option<(i64, i64)>,
+) {
+    let (cut_from, cut_to) = cut.map_or((f64::INFINITY, f64::INFINITY), |(from, to)| {
+        (from as f64, to as f64)
+    });
+    let cut_len = if cut.is_some() {
+        cut_to - cut_from
+    } else {
+        0.0
+    };
+    // Where media sample `at` lands in a track: `None` in the pause.
+    let place = |at: f64| -> Option<f64> {
+        let at = if at < cut_from {
+            at
+        } else if at >= cut_to {
+            at - cut_len
+        } else {
+            return None;
+        };
+        Some(at - origin as f64)
+    };
+    let splice = cut.map(|_| cut_from - origin as f64);
+    let near_splice = |at: f64| splice.is_some_and(|splice| (at - splice).abs() <= CLICK_TOLERANCE);
     let mut worst = 0.0_f64;
     for (index, samples) in tracks.iter().enumerate() {
         let start_ns = starts[TONES[index].0];
-        #[allow(clippy::cast_precision_loss)]
-        let device_zero = start_ns as f64 * f64::from(RATE) / 1e9 - origin as f64;
-        #[allow(clippy::cast_precision_loss)]
+        let device_zero = start_ns as f64 * f64::from(RATE) / 1e9;
         let end = len as f64;
         // A click within the tolerance of either end may or may not be
         // found, depending on where the track starts against the click
-        // grid: it is allowed, not required.
-        #[allow(clippy::cast_precision_loss)]
+        // grid: it is allowed, not required. So is one at the splice.
         let expected: Vec<f64> = (1..)
             .map(|k| device_zero + (k * CLICK_PERIOD) as f64)
-            .skip_while(|at| *at < -CLICK_TOLERANCE)
-            .take_while(|at| *at < end + CLICK_TOLERANCE)
+            .take_while(|at| *at < origin as f64 + end + cut_len + CLICK_TOLERANCE)
+            .filter_map(place)
+            .filter(|at| *at >= -CLICK_TOLERANCE && *at < end + CLICK_TOLERANCE)
             .collect();
-        let found = clicks(samples);
+        let found: Vec<usize> = clicks(samples)
+            .into_iter()
+            .filter(|found| !near_splice(*found as f64))
+            .collect();
         // Every click found is an expected one...
         #[allow(clippy::cast_precision_loss)]
         let errors: Vec<f64> = found
@@ -983,10 +1105,9 @@ fn check_clicks(tracks: &[Vec<f32>], starts: &HashMap<String, i64>, origin: i64,
             })
             .collect();
         // ... and every expected click away from the ends is found once.
-        for at in expected
-            .iter()
-            .filter(|at| **at >= CLICK_TOLERANCE && **at < end - CLICK_TOLERANCE)
-        {
+        for at in expected.iter().filter(|at| {
+            **at >= CLICK_TOLERANCE && **at < end - CLICK_TOLERANCE && !near_splice(**at)
+        }) {
             #[allow(clippy::cast_precision_loss)]
             let near = found
                 .iter()
@@ -1096,7 +1217,7 @@ mod windows {
                 frames: 45,
                 clock: Arc::clone(&clock),
             },
-            Duration::from_millis(1700),
+            |_| std::thread::sleep(Duration::from_millis(1700)),
         );
         engine.shutdown();
         drop(feeder);
@@ -1222,7 +1343,7 @@ mod windows {
             MF_AAC_BACKEND,
             &clock,
             &port,
-            Duration::from_secs(5),
+            |_| std::thread::sleep(Duration::from_secs(5)),
         );
         let metrics = engine.metrics();
         engine.shutdown();

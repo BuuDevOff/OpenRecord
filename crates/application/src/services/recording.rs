@@ -40,6 +40,7 @@ use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
 use crate::services::mux_loop::{
     spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
+use crate::services::pause::{PauseError, PauseTimeline, PausedSession, PausedSpan};
 use crate::services::recording_audio::{
     timeline, AudioRecordingPlan, AudioRecordingReport, AudioRuntime, OpenedAudio, OriginProbe,
     RecordingAudio,
@@ -200,6 +201,9 @@ pub enum RecordingError {
     /// The audio side could not be set up (ADR-0022).
     #[error("audio: {0}")]
     Audio(String),
+    /// A pause or a resume was refused (TASK.md 8.1b).
+    #[error("pause: {0}")]
+    Pause(#[from] PauseError),
 }
 
 /// What a finished recording did.
@@ -222,6 +226,8 @@ pub struct RecordingReport {
     pub mux: MuxLoopReport,
     /// What the audio tracks did; `None` for a recording without audio.
     pub audio: Option<AudioRecordingReport>,
+    /// The spans cut out by pauses, oldest first.
+    pub pauses: Vec<PausedSpan>,
 }
 
 /// `CPU` or `GPU (<backend>)`, for error messages.
@@ -243,6 +249,8 @@ pub struct Recording {
     encode: JoinHandle<EncodeLoopReport>,
     mux: JoinHandle<MuxLoopReport>,
     audio: Option<AudioRuntime>,
+    /// The spans the recording was paused for.
+    pause: Arc<PauseTimeline>,
     canceller: Canceller,
     drain_timeout: Duration,
 }
@@ -380,12 +388,15 @@ impl Recording {
         let encode_options = EncodeLoopOptions {
             frame_budget: plan.encoder.frame_rate.frame_duration(),
         };
+        // A pause cuts its frames out before the encoder and the origin
+        // probe, and the same span out of the audio before the gate.
+        let pause = Arc::new(PauseTimeline::new(plan.encoder.frame_rate));
         let (encode, mux, audio_runtime) = if let Some(opened) = audio_side {
             let (events_tx, events_rx) = timeline();
             let probe = OriginProbe::new(encoder, plan.encoder.frame_rate, events_tx);
             let encode = spawn_encode_loop_with(
                 "openrecord-encode",
-                probe,
+                PausedSession::new(probe, Arc::clone(&pause)),
                 canvas_rx,
                 packets_tx,
                 token.clone(),
@@ -393,7 +404,7 @@ impl Recording {
             )
             .map_err(thread_error)?;
             let (runtime, audio_packets) = opened
-                .spawn(events_rx, token.clone())
+                .spawn(events_rx, Some(Arc::clone(&pause)), token.clone())
                 .map_err(thread_error)?;
             let mut inputs = vec![(0, packets_rx)];
             inputs.extend(
@@ -409,7 +420,7 @@ impl Recording {
         } else {
             let encode = spawn_encode_loop_with(
                 "openrecord-encode",
-                encoder,
+                PausedSession::new(encoder, Arc::clone(&pause)),
                 canvas_rx,
                 packets_tx,
                 token.clone(),
@@ -442,6 +453,7 @@ impl Recording {
             encode,
             mux,
             audio: audio_runtime,
+            pause,
             canceller,
             drain_timeout: plan.drain_timeout,
         })
@@ -462,6 +474,43 @@ impl Recording {
     /// Time recorded so far, pauses excluded.
     pub fn recorded(&self) -> Result<Duration, DomainError> {
         self.session.recorded_duration(self.clock.now())
+    }
+
+    /// Pause: from the next frame of the canvas on, nothing is written
+    /// until [`Self::resume`], and the file plays on from there without
+    /// a gap. The capture and the encoder keep running.
+    ///
+    /// # Errors
+    ///
+    /// When not recording, or before the first frame reached the encoder
+    /// ([`PauseError::NotStarted`]).
+    pub fn pause(&mut self) -> Result<(), RecordingError> {
+        let now = self.clock.now();
+        match self.session.state() {
+            RecordingState::Recording => {}
+            RecordingState::Paused => return Err(PauseError::Paused.into()),
+            _ => return Err(PauseError::NotStarted.into()),
+        }
+        self.pause.pause(now)?;
+        self.session.apply(RecordingCommand::Pause, now)?;
+        info!("recording paused");
+        Ok(())
+    }
+
+    /// Resume a paused recording from the next frame of the canvas.
+    ///
+    /// # Errors
+    ///
+    /// When not paused.
+    pub fn resume(&mut self) -> Result<(), RecordingError> {
+        let now = self.clock.now();
+        if self.session.state() != RecordingState::Paused {
+            return Err(PauseError::NotPaused.into());
+        }
+        self.pause.resume(now)?;
+        self.session.apply(RecordingCommand::Resume, now)?;
+        info!("recording resumed");
+        Ok(())
     }
 
     /// Stop capturing, let the pipeline drain (flush the encoder, finish
@@ -535,6 +584,7 @@ impl Recording {
             encode,
             mux,
             audio,
+            pauses: self.pause.spans(),
         })
     }
 }

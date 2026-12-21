@@ -37,6 +37,7 @@ use crate::services::audio_encode_hub::{
     AudioEncodeHub, AudioStreamHandle, AudioStreamKey, AudioSubscription, Delivery,
 };
 use crate::services::encode_loop::{EncodeLoopExit, EncodeLoopReport, EncodeSession};
+use crate::services::pause::PauseTimeline;
 use crate::services::recording::RecordingError;
 
 /// Samples per channel of an AAC-LC packet.
@@ -606,6 +607,7 @@ impl OpenedAudio {
     pub(crate) fn spawn(
         self,
         events: TimelineReceiver,
+        pause: Option<Arc<PauseTimeline>>,
         cancel: CancellationToken,
     ) -> std::io::Result<(AudioRuntime, Vec<Receiver<EncodedPacket>>)> {
         let mut packets = Vec::with_capacity(self.subscriptions.len());
@@ -620,6 +622,7 @@ impl OpenedAudio {
             events,
             hold_blocks: self.hold_blocks,
             end_grace: self.end_grace,
+            pause,
             cancel,
         }
         .spawn("openrecord-audio-gate")?;
@@ -727,6 +730,9 @@ pub struct AudioGate {
     pub hold_blocks: usize,
     /// Wait for audio up to the video's end at most this long.
     pub end_grace: Duration,
+    /// The spans a recording was paused for, cut out of every track
+    /// as they are out of the video (TASK.md 8.1b); `None`: never paused.
+    pub pause: Option<Arc<PauseTimeline>>,
     /// Cancellation.
     pub cancel: CancellationToken,
 }
@@ -737,6 +743,37 @@ impl std::fmt::Debug for AudioGate {
             .field("tracks", &self.taps.len())
             .finish_non_exhaustive()
     }
+}
+
+/// What the recording keeps of `frame` after the pauses of `pause`,
+/// each part at its place on the recording's timeline.
+fn paused_pieces(pause: &PauseTimeline, frame: CapturedAudioFrame) -> Vec<CapturedAudioFrame> {
+    let Ok(start) = frame
+        .frame
+        .pts
+        .rescale(ENGINE_SAMPLE_RATE)
+        .map(|at| at.ticks)
+    else {
+        return vec![frame];
+    };
+    let count = i64::from(frame.frame.samples_per_channel);
+    let pieces = pause.audio(start, count);
+    if let [piece] = pieces.as_slice() {
+        if piece.skip == 0 && piece.take == count && piece.start == start {
+            return vec![frame];
+        }
+    }
+    pieces
+        .into_iter()
+        .map(|piece| {
+            slice(
+                &frame,
+                piece.start - piece.skip,
+                as_index(piece.skip),
+                as_index(piece.take),
+            )
+        })
+        .collect()
 }
 
 /// The sample range `[skip, skip + take)` of `frame`, restamped.
@@ -1064,6 +1101,7 @@ impl AudioGate {
             events,
             hold_blocks,
             end_grace,
+            pause,
             cancel,
         } = self;
         let mut run = GateRun::new(taps, outputs, cancel);
@@ -1129,7 +1167,16 @@ impl AudioGate {
             let (track_index, tap) = &taps[index];
             let track_index = *track_index;
             if let Ok(frame) = operation.recv(tap) {
-                if let Sent::Cancelled = run.on_frame(track_index, frame, hold_blocks) {
+                let kept = match &pause {
+                    Some(pause) => paused_pieces(pause, frame),
+                    None => vec![frame],
+                };
+                if kept.into_iter().any(|piece| {
+                    matches!(
+                        run.on_frame(track_index, piece, hold_blocks),
+                        Sent::Cancelled
+                    )
+                }) {
                     break AudioGateExit::Cancelled;
                 }
             } else {
@@ -1227,6 +1274,7 @@ mod tests {
             events: events_rx,
             hold_blocks,
             end_grace: Duration::from_secs(5),
+            pause: None,
             cancel,
         }
         .spawn("test-gate")
@@ -1395,6 +1443,7 @@ mod tests {
             events: events_rx,
             hold_blocks: 10,
             end_grace: Duration::from_secs(5),
+            pause: None,
             cancel,
         }
         .spawn("test-gate")

@@ -806,7 +806,7 @@ impl ProgramPipeline {
             }
         };
         let (audio_runtime, audio_packets) = match opened {
-            Some(opened) => match opened.spawn(timeline_rx, token.clone()) {
+            Some(opened) => match opened.spawn(timeline_rx, None, token.clone()) {
                 Ok((runtime, packets)) => (Some(runtime), packets),
                 Err(error) => {
                     canceller.cancel();
@@ -995,6 +995,7 @@ impl ProgramPipeline {
             EncodeLoopReport {
                 frames_encoded: 0,
                 frames_skipped_busy: 0,
+                frames_paused: 0,
                 packets_forwarded: 0,
                 feed_to_packet: crate::services::encode_loop::LatencyHistogram::default(),
                 frames_over_budget: 0,
