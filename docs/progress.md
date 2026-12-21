@@ -45,6 +45,413 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-22 — Round 1 of the four workflows: design system, media output, capture and GPU, audio
+
+24 code agents (4 areas x 6 lanes) worked on branch `v1/waves`; the
+round reaches `main` only after the gate and CI. Every figure below is
+as reported by the lane and was not re-run for this entry. No lane
+opened an app window, and every Direct3D 11 test ran on WARP, never on
+the NVIDIA GPU. No `TASK.md` box is ticked here; the gate has not run
+on this round yet. Whole-crate test counts differ between lanes because
+each ran while other lanes still had uncommitted work in the tree.
+
+#### GPUI design system
+
+- **11.7, Output, Video, Audio and Recovery pages.** These pages now
+  show what their ports report instead of "not in the app yet" (the old
+  Audio page wrongly said there was no audio capture or mixing): the
+  recorder's setup sentence or why it cannot record; the routing's
+  inputs, tracks with their AAC bitrate and the stream mix; the last
+  recovery scan and the 256 MiB reserve. No controls. Commit `123970a`.
+  Tests: `settings::` 128 passed (8 new); clippy clean on the lib.
+  - Not verified: on screen; a page does not update while open.
+  - Owner: look at the four pages. Editable settings need ports wired
+    in `main.rs` (another branch); 11.7f needs a real update offered.
+- **11.8, preview quality and UI scaling.** Settings > Appearance >
+  Display has Preview quality: Full (default), Balanced or Low, which
+  draws the preview at 1, 3/4 or 1/2 of the canvas on each side through
+  the existing `ProgramPreview::start`; overlays and hit-testing keep
+  the canvas size. The choice is not saved and resets on restart. No UI
+  scale control: GPUI 0.3.0 has no production window scale, and the
+  interface follows the system scale. Reduced motion was checked and is
+  already honoured everywhere. Commits `3e806b2`, `31de1d2`, `2a54b6a`
+  (ADR-0095, proposed). Tests: 31 passed on the filter (9 new or
+  changed); whole crate 599 passed, 1 failed in another lane's
+  uncommitted work; clippy clean.
+  - Not verified: on screen; the real preview adapter at the smaller
+    sizes; GPU time saved.
+  - Owner: ADR-0095; a frozen-port change to save `preview_quality`;
+    whether Open Record gets its own interface scale.
+- **11.6, time on air and why Replay and Screenshot are off.** The
+  transport bar shows the time on air beside Go Live ("On air for
+  12:04" to screen readers), kept through reconnections and counted
+  from the longest connection when the app finds a stream already
+  live; the summary now reads "Live · 6.2 Mbps". Replay and Screenshot
+  say the replay buffer and screenshot saving are not built yet.
+  Commits `e395d9f`, `1ab7ff9`. Tests: `production::` 303 passed;
+  `transport_tests` 22 passed (the time is 58 px and whole at 1199,
+  1279 and 1440 px, clipped by its chip at 926, 1200 and 1280 px during
+  a long recording); `transport_fit` and `production_gates` 1 + 1;
+  clippy clean.
+  - Not verified: on screen; the time runs on the UI clock (the frozen
+    `LiveStatus::Live` has no start time).
+  - Owner: whether the time stays whole at the narrowest widths. 11.6
+    waits for the replay and screenshot backends (section 8).
+- **11.5c, renaming and deleting saved layouts.** The Layout menu
+  renames a saved layout (F2 or Rename; Enter keeps, Escape restores,
+  a refused name keeps the field open with the reason) and deletes one
+  after asking in its row, by pointer or keyboard. Names are trimmed,
+  1 to 64 characters and unique regardless of case. The layout rules
+  moved to the GPUI-free `workspace/state.rs`. Changes are saved through
+  `WorkspaceStore` 400 ms later, as before. Commits `6cf2adc`,
+  `52e6b6d`. Tests: `workspace` 41 passed (11 state, 1 menu and 6
+  headless window tests new); whole crate on the last run 601 passed,
+  1 failed in another lane's uncommitted `title_bar.rs`; clippy clean.
+  - Not verified: a real window; the 124 px kept for Rename and Delete;
+    screen readers and IME.
+  - Owner: nothing needs hardware. ADR-0041's Consequences bullet on
+    renaming is stale; 11.5e keeps 11.5 open.
+- **11.3b, contrast, names and tooltips.** A test
+  (`tokens/contrast.rs`) holds text to 4.5:1 and control parts to 3:1
+  on each surface, both themes, opaque and as glass over 27 backdrops.
+  Faint text (4.26:1 Dark, 3.33:1 Light) and the Light off-knob
+  (1.15:1) fell short; tokens changed only: faint `#B3B0C2` Dark and
+  `#57516D` Light, off-knob `#6E6884`. Lowest now 4.65:1 for text,
+  3.31:1 for controls. The source tree's eye, lock and chevron have
+  names and pointer tooltips, the window buttons have names, and a
+  headless audit finds a name on every control of Production (it failed
+  with the chevron's name removed). Commits `d1bcc24`, `6ea639a`,
+  `6e5b790`. Tests: 10 passed on the final filter; whole crate 599
+  passed, 1 failed in another lane's uncommitted work; clippy clean.
+  - Not verified: a real window and a screen reader; faint text at the
+    minimum panel density is still 3.65:1 Dark and 4.08:1 Light; the
+    accent switch track is not held to 3:1; Replay and Screenshot will
+    lose their tooltip once they are enabled.
+  - Owner: approve the darker faint text and the slate off-knob in
+    Light Glass; check the new names with Narrator.
+- **11.10, displays, DPI, keyboard-only and layout persistence.**
+  Headless tests draw Production, all 14 Settings pages and Marketplace
+  at 720p, 1080p, 1440p and 4K at 100 to 200 %: shared controls stay
+  inside, under the title bar and at least 24 px high. Keyboard-only
+  flows walk the Settings rail, add a custom RTMPS destination and
+  start and stop Record and Go Live; a layout saved at the widest rails
+  opens whole on smaller windows. No product code changed. Commits
+  `4a6942b`, `966174b`, `d494f50`, `e72d27e`. Tests: `display_tests` 4,
+  `keyboard_tests` 2, `keyboard_flow_tests` 1; whole crate 604 passed,
+  0 failed; clippy clean.
+  - Not verified: real fonts and DPI. Under the stand-in metrics the
+    platform picker's filter ends about 40 px past a 960 x 600 window.
+  - Owner: look at Add destination at 960 x 600, 100 and 150 %.
+
+#### Encoding and media output
+
+- **7.6, timestamp validation before muxing.** Both mux loops pass every
+  packet through `TimestampGuard`. A decode time that does not increase,
+  a presentation before decode or an unreadable time is dropped,
+  counted and logged, and video then waits for the next keyframe; a
+  forward jump over 2 s or tracks more than 5 s apart is written and
+  reported. Before, one such packet failed the whole recording. Commits
+  `e625079`, `562512b` (ADR-0100, proposed). Tests: `mux_loop
+  multitrack_mux` 30 passed (12 guard and 2 loop tests new);
+  application crate 644 passed; clippy clean.
+  - Not verified: a real file with dropped packets (fake writers only);
+    the counts reach the log only; `recording/split.rs` is not guarded;
+    no keyframe is requested after a drop; the bounds are not tuned on
+    real recordings.
+  - Owner: ADR-0100; the counts in the recording reports.
+- **Section 8, fault injection.** `crates/recovery/tests/faults.rs` runs
+  the real mux loop, fMP4 and Matroska writers, recording file and
+  journal over a sink that fails with raw OS errors (disk full, access
+  denied, device removed): mid-fragment, on sync, a simulated power cut,
+  a failed final sync and Matroska rewrite, 300 seeded damaged journals,
+  and a child process killed after 8 journaled fragments. Each case
+  checks that the error comes back unchanged, that the journal never
+  claims more than was synced, that the scan changes nothing and that
+  the repaired copy is a byte prefix of the same recording made without
+  a fault. `docs/architecture/crash-safety.md` states what is guaranteed
+  and what cannot be. Commits `18e105d`, `c655ba0`. Tests: `faults` 10
+  passed (three runs in a row); recovery crate all passed; clippy clean.
+  - Not verified: a real power cut, disk full or unplug (simulated
+    error codes, NTFS only); the multitrack mux loop; the app's
+    reaction; the full app killed.
+  - Owner: the hardware tests the document lists as not guaranteed. The
+    lane reports this box can be ticked.
+- **7.4b and 7.5i, FLAC and PCM in Matroska.** MKV takes FLAC (`A_FLAC`)
+  and PCM (`A_PCM/INT/LIT` 16, 24 or 32 bits, `A_PCM/FLOAT/IEEE` 32 or
+  64). The PCM encoder now gives an 18-byte WAVEFORMATEX as its codec
+  record, so no frozen port changed. Records are checked against the
+  track, PCM blocks must be whole frames and durations are exact. The
+  matrix: MKV writes them, MP4, fMP4 and MOV point to MKV, WebM refuses
+  them; `scan_matroska` reads a file back. Commits `2bc841f`,
+  `deeb911`, `3e51b75`, `cdf13ec` (ADR-0098, proposed), `9bdc1a4`.
+  Tests: muxing lib 99 passed (matrix 55 opened, 88 refused, 2 by
+  layout); `lossless_mkv_ffmpeg` 3 passed with ffmpeg 9.1 (PCM bit for
+  bit, FLAC equal to the PCM input); application `ports::muxing
+  services::recording` 64 passed; audio-codecs all passed; clippy clean.
+  - Not verified: players other than ffmpeg; recovery of these tracks;
+    5.1 and 7.1 channel order. Recordings still write fMP4 only.
+  - Owner: ADR-0098 (amends ADR-0080). 7.4b stays open for Opus and AAC
+    off Windows.
+- **7.8b, seeking, A/V sync, metadata and playback.**
+  `playback_ffprobe.rs` writes 7 files (fMP4, MP4, MOV, MKV and WebM;
+  AV1 with AAC or Opus) and checks them with ffprobe and ffmpeg 9.1:
+  metadata and durations, seeks landing on the right keyframe and
+  decoding hash-equal to a decode from the start, pictures at n/30 s,
+  audio at 0 with the priming hidden, `-xerror` decodes to the end. No
+  muxer bug found. Commit `cf90e86`. Tests: 5 passed (they skip without
+  ffmpeg unless `OPENRECORD_REQUIRE_FFPROBE=1`); clippy clean.
+  - Not verified: the Linux CI runner (pushes to `v1/waves` start no
+    CI); AV1 only, no B-frames, mono 48 kHz.
+  - Findings: Media Foundation AAC reports 0 samples of delay but plays
+    about 9.5 ms late in ffmpeg; ffprobe adds the priming to an fMP4
+    file's duration (3.029 s for 3.008 s).
+  - Owner: see the tests pass on Linux CI; decide the AAC delay figure.
+- **7.3, rate control on rav1e.** `services/encoder_settings.rs` checks a
+  `VideoEncoderConfig` against a backend's limits and names each refused
+  setting; rav1e now refuses through it instead of clamping. VBR fix:
+  rav1e's default quantizer cap held the rate far above the target
+  (1361 kbit/s for 150); now 177 for 150 and 632 for 600. Constant
+  quality and constant QP share one quantizer; CBR and B-frames stay
+  refused; low latency caps lookahead at 10 frames. Commits `eff423e`,
+  `fc44ed1`, `61142fb`, `c8934b1` (ADR-0097, proposed). Tests: encoding
+  27 passed (13 new rate tests; the VBR test failed with the old cap);
+  `encoder_settings` 8 passed; downstream rav1e users passed; clippy and
+  `check-architecture` clean.
+  - Not verified: an external decode of the new streams; VBR on real
+    content; picture quality per setting. NVENC does not use the shared
+    check yet; AMF, QSV, VA-API and VideoToolbox untouched.
+  - Owner: ADR-0097 (CBR refused on rav1e, VBR peak checked but not
+    held).
+- **7.7, a failed recording ends on its own.** A recording on the
+  program pipeline reports that it ended (`RecordingClock::ended()`)
+  when its muxer stops or the pipeline under it ends; the recorder's
+  next status poll stops it on its own thread, keeps the file and shows
+  the reason. A failing file leaves the stream running, and failed
+  destinations leave the recording running. The desktop `TrackedRun`
+  now passes `ended()`, pause, resume and `is_paused` through; before,
+  the app's recordings always said they could not pause. Commits
+  `0a4e6ba`, `c6502cf`, `e4bb552`. Tests: `ended_tests` 4 (15 runs);
+  `services::recorder::` 22 (10 runs); `program_output` 21; desktop
+  `recovery::` 6; clippy clean.
+  - Not verified: in the app. `ProgramRecording` (reserved
+    `program_record.rs`) does not implement `ended()` yet, so Record on
+    the NVENC pipeline does not stop on its own until it does; the rav1e
+    path has no `ended()`.
+  - Owner: that one method, then a nearly full drive with Go Live on.
+
+#### Capture and GPU pipeline
+
+- **4.7, blend modes.** The CPU reference and the Direct3D 11
+  compositor draw Normal, Additive, Multiply and Screen through a new
+  `LayerBlend` and additive `compose_blended` methods, since the port's
+  `BlendMode` is reserved. On WARP the result is bit-identical to the
+  CPU for every mode and for a mixed scene at three sizes. Commits
+  `f951f8d`, `30a8c49`, `da20699`, `8f3adb7` (ADR-0103, proposed).
+  Tests: compositor lib 111 passed, 2 ignored; `d3d11_blend` 3 passed
+  (max |Δ| 0); gpu lib 21; clippy (`--no-deps`) clean.
+  - Not verified: a hardware adapter; the preview renderers draw Normal
+    only; nothing in the scene model or the pipeline uses the modes.
+  - Owner: ADR-0103 and the `BlendMode` port change; run `d3d11_blend`,
+    `d3d11_parity` and `d3d11_transitions` on the RTX.
+- **4.7, masks, chroma key and colour correction.** Source filters
+  `ColorCorrection`, `ChromaKey` and `ImageMask`, each with a CPU
+  reference and a Direct3D 11 pass; all 112 CPU/GPU comparisons on WARP
+  are byte-equal. Commits `cdf64b6`, `09a851d`. Tests: `filters` 21;
+  compositor lib 114 passed, 2 ignored; `d3d11_filters` 6; gpu lib 21;
+  clippy clean.
+  - Not verified: a hardware GPU (gamma and key may differ by a code);
+    filters are not attached to layers; no domain model, persistence or
+    UI; no ADR written.
+  - Owner: the `ports/compositor.rs` change to attach a filter chain to
+    a layer; the parameter ranges and defaults.
+- **4.9, device loss recovery and preview throttling.**
+  `DeviceSupervisor` reports a lost device once, drops it and rebuilds
+  it after 500 ms doubling to 8 s, giving up after six attempts; the
+  preview draws on the CPU meanwhile and returns to the GPU (before, it
+  stayed on the CPU for the rest of the session). `PreviewThrottle`
+  draws one request in 1 to 4 by render time and always draws a changed
+  scene or size; `PressureGauge` turns frame losses into pressure. The
+  desktop preview runs Throttled(Timed(Recovering(D3D11, CPU))). Frame
+  pacing and lost-frame counts existed already. Commits `dbbe6a0`,
+  `d5f55e2`, `6e4addb`, `f2e3e74`, `d1e5272`, `8f2de3c` (ADR-0106,
+  proposed). Tests: gpu lib 21 (11 device loss); compositor lib 114,
+  2 ignored (19 new); `d3d11_recovering_preview` 1; desktop
+  `preview::tests` 1; clippy clean on these files.
+  - Not verified: a real device removal; the app; nothing feeds the
+    pressure signal yet.
+  - Owner: ADR-0106; a real GPU reset on hardware; feeding
+    `PressureGauge` from the reserved pipeline files.
+- **4.5c, 4.5 and 4.5b, regions, layout and source loss.** WGC captures
+  a region of a display or window, and desktop duplication a region of
+  a display, through a new `RegionCapturePort`. A region is checked at
+  open, cut to fit when the source shrinks, and reports `SignalLost`
+  and `SignalRestored` while it is outside. `display_layout` gives each
+  display's desktop position and `locate_region` maps a desktop
+  rectangle to one display, with DPI. A WGC display session reports
+  `SourceClosed` once its display has been gone 2 s. Commits `3704e58`,
+  `7ffad16`, `615e3e9`, `23ca3d8`, `e803031`, `adab742` (ADR-0107,
+  proposed), `e7c77fd`. Tests: application `ports::capture` 7; capture
+  lib 61 passed, 1 ignored; `wgc_region_live` compiled, never run;
+  clippy clean.
+  - Not verified: a real display, a monitor unplug, a resize during a
+    region capture; Linux and macOS. The app does not use regions yet;
+    each WGC display session now polls its display every 250 ms.
+  - Owner: ADR-0107; how the app reaches region capture; the live test
+    and an unplug on an interactive desktop.
+- **4.4, camera enumeration, negotiation and reconnect.** A new
+  `VideoDeviceCatalog` port. `negotiate_mode` picks a mode from size,
+  rate and format requests or refuses with a sentence;
+  `VideoDeviceLink` follows a device by its stable id across unplug and
+  replug, with capped retries; a Media Foundation catalog lists devices
+  and reads their modes without starting a stream. Commits `a77770f`,
+  `c7226ea`, `c97affd` (ADR-0108, proposed), `98c8c6d`, `00b28bf`.
+  Tests: application `video_devices` 43; application crate 644; capture
+  `video_devices` 5; capture lib 58, 1 ignored; clippy clean.
+  - Not verified: the Media Foundation adapter never ran (two live
+    tests ignored); id stability on replug. Missing: a camera session
+    that delivers frames, a hotplug notification source, wiring into
+    5.2a, Motion JPEG, V4L2 and AVFoundation.
+  - Owner: whether reading modes, which activates the media source,
+    counts as opening the camera; the webcam checks in ADR-0108.
+- **4.8b, HDR.** P010 converts to and from 8-bit BGRA or RGBA on the CPU
+  (`compositor/src/hdr/`) and on Direct3D 11: PQ and HLG with the OOTF,
+  BT.709, BT.1886 and sRGB curves, primaries converted in linear light,
+  limited and full range, tone mapping to SDR BT.709 with the BT.2390
+  EETF on the largest channel and SDR white at 203 nits. On WARP the GPU
+  is within 1 code of the CPU (at most 4 of 17,680 values). Commits
+  `a349ceb`, `48a0721`, `dc90e60`, `898f8d5`, `d80083b` (ADR-0105,
+  proposed). Tests: compositor lib 115 passed, 2 ignored (33 hdr); gpu
+  lib 24; `d3d11_hdr_parity` 3 (max difference 1); clippy clean.
+  - Not verified: a hardware GPU; a real HDR display or reference
+    images; real P010 frames; nothing in the app calls it and no HDR
+    metadata is written; the standards were cited from memory, except
+    the BT.2087 matrices.
+  - Owner: ADR-0105's tone-mapping choices. The lane reports this box
+    can be ticked.
+
+#### Professional audio engine
+
+- **6.1q and 6.5, meters and solo.** The mixer thread runs meter
+  ballistics in sample time for every metered node: a peak falling
+  24 dB/s, a 1.5 s hold, a 300 ms RMS and a clip latch per channel, read
+  lock-free through the new `AudioMeterLevels` port and
+  `AppAudio::meter_levels()`. Solo, after-fader listen at unity on the
+  Monitor bus, was not changed; a test shows it leaves the recorded,
+  streaming and destination taps bit-identical. Commits `79d8caf`,
+  `2dc317c`, `f7a9935`, `e273484`, `8881b85` (ADR-0109, proposed).
+  Tests: audio lib 102 (7 new); `meter_levels_solo` 3; `no_alloc` 1
+  (0 allocations); `clipping_meters` 2; `routing_scenarios` 6;
+  application `audio_meters` 2; desktop `sound::` 6; clippy clean.
+  - Not verified: the mixer strips do not read the port yet (no field
+    in `AudioServices`; `main.rs` is reserved); real devices; nothing
+    plays the Monitor bus.
+  - Owner: ADR-0109; solo-in-place or after-fader listen.
+- **6.7, effects.** All eight effects already existed. The limiter now
+  holds each frame to the ceiling it entered with, so lowering the
+  ceiling no longer clips a frame in its delay line (2.65 dB over
+  before, -1.0000 dB now). The noise suppressor learns its first floor
+  from the frame where sound starts after silence: the first burst
+  loses 0.12 dB instead of 2.66 to 4.12 dB. `effects_timing.rs`
+  measures attack, hold and release of the compressor, gate, expander
+  and limiter against their time constants. Commits `39371e2`,
+  `65e46af`, `d25c210`, `3080fcb` (ADR-0111, proposed), `bfb0557`,
+  `e87f6c3`. Tests: audio crate all passed (lib 102, `effects` 13,
+  `effects_chain` 24, `effects_timing` 4, `effects_no_alloc` 0
+  allocations); clippy clean on the effect targets.
+  - Not verified: a real device stream; the editor on screen; onsets
+    at 44.1 and 96 kHz.
+  - Owner: ADR-0111's two trade-offs.
+- **6.5, input gain trim.** Every input has a trim from silence to
+  +24 dB, unity by default, applied upstream of the input node so its
+  effects, fader, meter and sends hear it; `set_input_trim` makes one
+  undo step per gesture. Routing and preset files move to version 4;
+  versions 1 to 3 read at unity. Each input strip has a trim slider
+  from -24 to +24 dB. Commits `f5954d1`, `42210cf`, `0e40dc0`,
+  `26a7688` (ADR-0110, proposed), `9cd0397`. Tests: domain 228; storage
+  158; application 644; ui 604 lib plus 4 targets (mixer filter 57,
+  6 of them trim); audio all passed (`input_trim`: Master peak 0.25000
+  at trim 0.5 and 1.00000 at 2.0); `ui_mixer_meters` and
+  `ui_render_cost` 1 + 1; clippy clean.
+  - Not verified: on screen (whether "-23.5 dB" fits its 40 px); real
+    devices; per-strip monitoring, which needs a Monitor playback
+    output.
+  - Owner: ADR-0110; older builds refuse format 4 files as newer.
+- **6.10b, buffer sizes, monitor latency and feedback.**
+  `endpoint_details` (a new port method with a default) reports an
+  endpoint's period range and physical device; `validate_buffer_size`
+  refuses with the closest accepted size; `monitor_path_latencies`
+  gives the input, processing and output terms of each path to the
+  Monitor bus (a click measured 45 ms, as reported); `guard_monitoring`
+  mutes routes into Monitor carrying a loopback of the monitor device or
+  a microphone on the same device. Commits `44fe7ae`,
+  `57b6884`, `0b8a0d1`, `d889e7c` (ADR-0113, proposed), `163033d`,
+  `fc78358`, `7d861be`. Tests: application 645 (22 new); audio 229
+  passed, 3 ignored (`monitoring` 3); clippy clean.
+  - Not verified: WASAPI reports no range or physical device yet; no
+    buffer size is applied; the output term is a model; nothing in the
+    app calls the new code.
+  - Owner: ADR-0113 and a same-headset override; WASAPI
+    `endpoint_details` on real endpoints; hotplug on real hardware.
+- **6.11, 6.1u and 6.1v, robustness and benchmarks.** Offline-engine
+  tests over simulated devices: silence stays 0 bit for bit; +18 dBFS
+  passes with its sign; PCM saturates and never wraps; channels and
+  sources stay isolated; two drifting microphones stay within 2.75
+  samples over a simulated hour; a format change costs a gap of about
+  49 ms; a lost device is reopened while the other source plays on;
+  3 simulated hours keep the heap flat. Benchmarks for 1, 2, 6, 8 and
+  16 tracks in `docs/benchmarks.md`: engine 94 to 133 µs a block (1.04
+  to 1.64 % of real time), 0 allocations; encoders PCM 0.04 to 0.64 %,
+  FLAC 0.63 to 10.5 %, AAC 0.64 to 11.3 % of real time. Commits
+  `5c9b9b4`, `5e4de84`, `0180006`, `addaf5c`, `383594d`, `dad1ae9`,
+  `74c47bf`, `b9bd6e8`, `88c53d4`, `4d6ac4e`. Tests: `robustness` 8;
+  `drift_two_clocks` and `long_session` 1 each plus their release runs;
+  codecs `clipping` 4; both `bench_tracks` passed; clippy clean.
+  - Not verified: real devices, MMCSS, the threaded engine; Windows
+    only; benchmarks on a loaded machine.
+  - Findings: the gap at a format change clicks; 16 FLAC tracks on one
+    thread exceed the 10 ms block at the 95th percentile.
+  - Owner: whether a source fades at a re-anchor; 6.11b.
+- **6.1x, graph validation and swaps.** A pre-fader channel route that
+  reached past its source passed validation and crashed the mixer
+  thread; the engine and the domain now check routes against the
+  tapped signal, so the domain refuses such documents. Refusals name
+  the node, the loop path or the pre-fader route. Every compiled graph
+  is checked against its own buffers before it is sent. A sounding node
+  dropped or replaced fades out over one block before the new graph
+  fades in (largest step 0.0606, 0.497 before). Commits `f9e5823`,
+  `90745bd`, `2a0e361`, `91f20a9`, `6fd2534`, `f1b9cef`, `d00f5e6`,
+  `6db9f40` (ADR-0112, proposed). Tests: audio crate 232 passed
+  (`graph_validation` 7, `graph_crossfade` 6, `graph_fade_no_alloc`
+  0 allocations over 1,500 blocks, `graph_swap` 6); domain 229;
+  application `audio` 95; `av_multitrack_pipeline` 4, 1 ignored; desktop
+  `sound` 13; clippy clean.
+  - Not verified: listening on real devices; a removed source still
+    stops at the block boundary; a channel-map coefficient change still
+    jumps; the fade is not equal-power.
+  - Owner: ADR-0112, which amends ADR-0021.
+
+#### Not done in this round
+
+- No box is ticked. Two lanes report their box can be ticked (section 8
+  fault injection and 4.8b); the lead decides after the gate.
+- Nothing was looked at on screen or run on hardware (RTX, camera,
+  monitor unplug, GPU reset, power cut, real audio devices), and
+  `playback_ffprobe` has not run on Linux CI.
+- Wiring left to reserved files: `ProgramRecording::ended()`; meter
+  levels into `AudioServices`; blend modes, filters and regions into
+  `ports/compositor.rs`, the scene model and the pipeline; the preview
+  pressure signal; the guard's counts in the recording reports; preview
+  quality in `DisplayPreferences`.
+- Still open: 11.5e, 11.7f, the replay and screenshot backends, Opus and
+  AAC off Windows, NVENC on the shared settings check, a camera session
+  and hotplug source, WASAPI endpoint details, a Monitor playback output
+  and per-strip monitoring, 6.11b.
+- Fourteen proposed ADRs wait for the owner: 0095, 0097, 0098, 0100,
+  0103, 0105 to 0113.
+- Follow-ups from findings: the Media Foundation AAC delay, the fMP4
+  duration ffprobe reports, the click at a format change, FLAC tracks
+  sharing one thread.
+
 ### 2026-12-21 — A saved SRT passphrase can be removed from the form (9.3d gap)
 
 - Editing an SRT destination that has a saved passphrase shows Remove
