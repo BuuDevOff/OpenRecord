@@ -10,6 +10,7 @@ use openrecord_application::ports::encoding::{
     EncoderError, EncodingPort, LatencyMode, PacketFraming, QualityPreset, RateControlMode,
     RateControlModeKind, VideoCodec, VideoEncoder, VideoEncoderConfig,
 };
+use openrecord_application::services::encoder_settings::{check_video_settings, EncoderLimits};
 use openrecord_application::ApplicationError;
 use openrecord_media_core::{
     ColorPrimaries, ColorRange, MatrixCoefficients, PixelFormat, Timestamp, TransferFunction,
@@ -26,10 +27,23 @@ use rav1e::prelude::{
 pub const RAV1E_BACKEND_ID: &str = "software.rav1e";
 
 /// rav1e quantizers run from 0 to 255; the port's quality scale follows
-/// H.264 (0 to 51).
+/// H.264 (0 to 51, checked before), so each step is 5 rav1e steps.
 fn to_rav1e_quantizer(value: u8) -> usize {
-    usize::from(value.min(51)) * 255 / 51
+    usize::from(value) * 5
 }
+
+/// The rav1e quantizer that leaves its rate control uncapped. In bitrate
+/// mode rav1e reads any `quantizer` below 255 as the highest it may use,
+/// and its default is 100, so a low bitrate on busy pictures overshot.
+const UNCAPPED_QUANTIZER: usize = 255;
+
+/// The longest RDO lookahead under [`LatencyMode::LowLatency`]: the
+/// lookahead of rav1e's fastest presets (speed 8 and up), so slower
+/// presets do not add latency a low-latency output did not ask for.
+const LOW_LATENCY_LOOKAHEAD: usize = 10;
+
+/// The longest keyframe interval rav1e takes (`i32::MAX / 3`).
+const MAX_KEYFRAME_INTERVAL: u32 = 715_827_882;
 
 fn speed_preset(preset: QualityPreset) -> u8 {
     match preset {
@@ -70,35 +84,10 @@ fn color_description(config: &VideoEncoderConfig) -> ColorDescription {
     }
 }
 
-/// Check everything the rav1e backend cannot honour.
+/// Check everything the rav1e backend cannot honour, naming each refused
+/// setting (ADR-0097).
 fn validate(config: &VideoEncoderConfig) -> Result<(), EncoderError> {
-    let reject = |reason: &str| Err(EncoderError::UnsupportedConfig(reason.into()));
-    if config.codec != VideoCodec::Av1 {
-        return reject("rav1e only encodes AV1");
-    }
-    if !matches!(
-        config.input_pixel_format,
-        PixelFormat::I420 | PixelFormat::Nv12
-    ) {
-        return reject("rav1e accepts 8-bit 4:2:0 input (I420 or NV12)");
-    }
-    if config.width == 0
-        || config.height == 0
-        || !config.width.is_multiple_of(2)
-        || !config.height.is_multiple_of(2)
-    {
-        return reject("4:2:0 input needs a non-zero, even width and height");
-    }
-    if !config.frame_rate.is_valid() {
-        return reject("frame rate must be a positive rational");
-    }
-    if config.gop.max_b_frames != 0 {
-        return reject("rav1e runs without frame reordering here; set max_b_frames to 0");
-    }
-    if matches!(config.rate_control, RateControlMode::ConstantBitrate { .. }) {
-        return reject("rav1e has no strict constant-bitrate mode; use VBR or constant quality");
-    }
-    Ok(())
+    check_video_settings(&Rav1eBackend::descriptor(), &Rav1eBackend::limits(), config)
 }
 
 fn rav1e_config(config: &VideoEncoderConfig) -> EncoderConfig {
@@ -107,10 +96,14 @@ fn rav1e_config(config: &VideoEncoderConfig) -> EncoderConfig {
     if !config.gop.scene_cut_detection {
         speed.scene_detection_mode = SceneDetectionSpeed::None;
     }
-    if config.latency == LatencyMode::ZeroLatency {
-        // rav1e holds `rdo_lookahead_frames` + a few frames before it emits
-        // a packet (13 at the fastest preset); one frame is its minimum.
-        speed.rdo_lookahead_frames = 1;
+    // rav1e holds `rdo_lookahead_frames` + a few frames before it emits a
+    // packet (13 at the fastest preset); one frame is its minimum.
+    match config.latency {
+        LatencyMode::ZeroLatency => speed.rdo_lookahead_frames = 1,
+        LatencyMode::LowLatency => {
+            speed.rdo_lookahead_frames = speed.rdo_lookahead_frames.min(LOW_LATENCY_LOOKAHEAD);
+        }
+        LatencyMode::Balanced | LatencyMode::HighQuality => {}
     }
     let mut encoder = EncoderConfig {
         width: config.width as usize,
@@ -139,16 +132,21 @@ fn rav1e_config(config: &VideoEncoderConfig) -> EncoderConfig {
         ..EncoderConfig::default()
     };
     match config.rate_control {
+        // rav1e's one-pass rate control follows the average over its
+        // reservoir (1.5 GOPs, 12 to 240 frames); it holds no peak, which
+        // `Rav1eBackend::limits` states.
         RateControlMode::VariableBitrate { average_kbps, .. } => {
             encoder.bitrate = i32::try_from(u64::from(average_kbps) * 1_000).unwrap_or(i32::MAX);
+            encoder.quantizer = UNCAPPED_QUANTIZER;
         }
-        RateControlMode::ConstantQuality { quality } => {
-            encoder.quantizer = to_rav1e_quantizer(quality);
+        // rav1e has one quality mode, a flat base quantizer with fixed
+        // offsets per frame type; constant quality and constant QP both
+        // map to it, so the same value gives the same stream.
+        RateControlMode::ConstantQuality { quality: value }
+        | RateControlMode::ConstantQuantization { qp: value } => {
+            encoder.quantizer = to_rav1e_quantizer(value);
         }
-        RateControlMode::ConstantQuantization { qp } => {
-            encoder.quantizer = to_rav1e_quantizer(qp);
-            encoder.min_quantizer = u8::try_from(to_rav1e_quantizer(qp)).unwrap_or(u8::MAX);
-        }
+        // Refused by `validate`: not in the descriptor.
         RateControlMode::ConstantBitrate { .. } => {}
     }
     encoder
@@ -377,6 +375,21 @@ impl Rav1eBackend {
             supports_hdr: false,
         }
     }
+
+    /// Bounds of the backend beyond [`Self::descriptor`]: rav1e encodes
+    /// pictures of 16x16 and up, keyframe intervals up to `i32::MAX / 3`
+    /// and bitrates that fit an `i32` in bit/s, and it holds the average
+    /// of a variable bitrate but not its peak.
+    #[must_use]
+    pub const fn limits() -> EncoderLimits {
+        EncoderLimits {
+            min_width: 16,
+            min_height: 16,
+            max_keyframe_interval: MAX_KEYFRAME_INTERVAL,
+            max_bitrate_kbps: i32::MAX as u32 / 1_000,
+            holds_peak_bitrate: false,
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -395,11 +408,7 @@ impl EncodingPort for Rav1eBackend {
                 "unknown backend {backend}"
             )));
         }
-        if !Self::descriptor().accepts_video_config(&config) {
-            return Err(EncoderError::UnsupportedConfig(
-                "config outside the rav1e capability matrix".into(),
-            ));
-        }
+        // `new` names every setting rav1e refuses.
         Ok(Box::new(Rav1eVideoEncoder::new(config)?))
     }
 
@@ -413,6 +422,9 @@ impl EncodingPort for Rav1eBackend {
         ))
     }
 }
+
+#[cfg(test)]
+mod rate_tests;
 
 #[cfg(test)]
 mod tests {
