@@ -78,7 +78,8 @@ pub struct SpaceWatchedRecorder {
     monitor: Arc<Mutex<DiskSpaceMonitor>>,
     shared: Arc<Mutex<Shared>>,
     watch: Mutex<Option<Watch>>,
-    /// Held through a start or a stop, so they never interleave.
+    /// Held through a start or a stop, so they never interleave; a stop
+    /// during a start is busy.
     starting: Mutex<()>,
     interval: Duration,
 }
@@ -327,7 +328,13 @@ impl Recorder for SpaceWatchedRecorder {
     }
 
     fn stop(&self) -> Result<RecordedFile, RecorderError> {
-        let _one = lock(&self.starting);
+        // A stop during a start is busy, as the recorder says, rather than
+        // waiting for it: the exit path waits a bounded time on busy.
+        let _one = match self.starting.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return Err(RecorderError::Busy),
+        };
         self.end_watch();
         let stopped = self.inner.stop();
         lock(&self.monitor).stop();
@@ -598,6 +605,56 @@ mod tests {
             rig.recorder.stop().expect("it stops");
             assert_eq!(rig.reserves.held(), 0);
         }
+    }
+
+    /// A recorder whose start waits until it is let go.
+    struct SlowStart {
+        inner: FakeRecorder,
+        entered: crossbeam_channel::Sender<()>,
+        go: crossbeam_channel::Receiver<()>,
+    }
+
+    impl Recorder for SlowStart {
+        fn status(&self) -> RecorderStatus {
+            self.inner.status()
+        }
+
+        fn start(&self) -> Result<PathBuf, RecorderError> {
+            self.entered.send(()).unwrap();
+            self.go.recv().unwrap();
+            self.inner.start()
+        }
+
+        fn stop(&self) -> Result<RecordedFile, RecorderError> {
+            self.inner.stop()
+        }
+    }
+
+    #[test]
+    fn a_stop_during_a_start_is_busy_at_once() {
+        let (entered, started) = bounded(1);
+        let (release, go) = bounded(1);
+        let slow = Arc::new(SlowStart {
+            inner: FakeRecorder::default(),
+            entered,
+            go,
+        });
+        let monitor = DiskSpaceMonitor::new(
+            Arc::new(InMemoryVolumeSpace::new(Ok(free(100 * GIB)))),
+            Arc::new(InMemoryEmergencyReserve::new()),
+            DiskSpaceSettings::DEFAULT,
+        )
+        .unwrap();
+        let recorder = Arc::new(SpaceWatchedRecorder::new(slow, Arc::new(Folder), monitor));
+        let starting = {
+            let recorder = Arc::clone(&recorder);
+            std::thread::spawn(move || recorder.start())
+        };
+        started.recv().unwrap();
+        assert_eq!(recorder.stop(), Err(RecorderError::Busy));
+        release.send(()).unwrap();
+        starting.join().unwrap().expect("it starts");
+        assert_eq!(recorder.stop(), Ok(file()));
     }
 
     #[test]
