@@ -10,7 +10,7 @@ use openrecord_application::ports::capture::{
     CaptureError, CaptureEvent, CaptureRegion, CapturedVideoFrame, VideoCaptureMetricsSnapshot,
     VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
-use openrecord_gpu::{is_device_lost_code, GpuError};
+use openrecord_gpu::{is_device_lost_code, GpuError, TransferCounters, TransferStats};
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 use tracing::{debug, info, warn};
 use windows::core::Interface;
@@ -126,6 +126,7 @@ pub struct WgcStats {
     gpu_copy: Samples,
     gpu_copies_untimed: AtomicU64,
     pool_exhausted: AtomicU64,
+    transfers: TransferCounters,
 }
 
 impl WgcStats {
@@ -173,7 +174,17 @@ impl WgcStats {
         self.pool_exhausted.load(Ordering::Relaxed)
     }
 
-    fn record_readback(&self, elapsed: Duration) {
+    /// What this session moved per frame (ADR-0128): on the zero-copy path
+    /// one GPU copy of the delivered pixels per frame and nothing else; on
+    /// the readback path one readback per frame, with its bytes (row
+    /// padding included) and the time the frame callback spent on it,
+    /// which is the cost of the bounded CPU fallback.
+    pub fn transfers(&self) -> TransferStats {
+        self.transfers.snapshot()
+    }
+
+    fn record_readback(&self, elapsed: Duration, bytes: u64) {
+        self.transfers.record_readback(bytes, elapsed);
         let nanos = u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX);
         self.frames_read.fetch_add(1, Ordering::Relaxed);
         self.readback_nanos_total
@@ -186,6 +197,11 @@ impl WgcStats {
             Some(elapsed) => self.gpu_copy.record(elapsed),
             None => self.record_untimed_gpu_copy(),
         }
+    }
+
+    /// One frame copied on the GPU into a pooled texture, `bytes` long.
+    pub(super) fn record_delivered_copy(&self, bytes: u64) {
+        self.transfers.record_gpu_copy(bytes);
     }
 
     pub(super) fn record_untimed_gpu_copy(&self) {
@@ -383,7 +399,8 @@ impl Shared {
                 } else {
                     lock(gpu).copy_region(&texture, region)?
                 };
-                self.stats.record_readback(started.elapsed());
+                self.stats
+                    .record_readback(started.elapsed(), image.data.len() as u64);
                 Ok(Some(VideoFrame::Cpu {
                     format: PixelFormat::Bgra8,
                     width: image.width,
@@ -614,6 +631,23 @@ mod tests {
             events.try_iter().collect::<Vec<_>>(),
             vec![CaptureEvent::SourceClosed]
         );
+    }
+
+    #[test]
+    fn readbacks_count_their_bytes_and_time_as_the_cpu_fallback_cost() {
+        let stats = WgcStats::default();
+        assert!(stats.transfers().is_zero_copy());
+        stats.record_readback(Duration::from_millis(5), 3440 * 4 * 1440);
+        stats.record_readback(Duration::from_millis(7), 3440 * 4 * 1440);
+        let transfers = stats.transfers();
+        assert_eq!(transfers.readbacks, 2);
+        assert_eq!(transfers.readback_bytes, 2 * 3440 * 4 * 1440);
+        assert_eq!(transfers.readback_time, Duration::from_millis(12));
+        assert_eq!(transfers.gpu_copies, 0);
+        let per_frame = transfers.per_frame(stats.frames_read()).unwrap();
+        assert_eq!(per_frame.cpu_time, Duration::from_millis(6));
+        assert_eq!(stats.mean_readback(), Some(Duration::from_millis(6)));
+        assert_eq!(stats.max_readback(), Duration::from_millis(7));
     }
 
     #[test]
