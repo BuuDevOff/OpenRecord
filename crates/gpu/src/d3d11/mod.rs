@@ -11,6 +11,7 @@
 #![allow(unsafe_code)]
 #![warn(clippy::undocumented_unsafe_blocks)]
 
+mod blend;
 mod compose;
 mod context;
 mod copy;
@@ -22,6 +23,7 @@ mod shader;
 mod timing;
 mod upload;
 
+pub use blend::LayerBlend;
 pub use compose::{
     compile_compositor_shaders, nv12_bind_flags, ComposeEngine, FitPlacement, GpuPassTimes,
     LayerDraw, LayerFilter, LayerParams, TransitionMix, YuvMatrix, ALPHA_SCALE,

@@ -7,6 +7,7 @@
 // which for one unfiltered texel of straight alpha `a` (times the layer
 // opacity) is the Normal blend c * a + dst * (1 - a). Filtering happens on
 // premultiplied texels, so transparent texels do not bleed their color.
+// Additive, multiply and screen layers use other blend states (blend.rs).
 //
 // crates/compositor/src/cpu_scene.rs mirrors this file operation for
 // operation, in f32 and in the same order. The compile uses IEEE
@@ -25,8 +26,14 @@ cbuffer LayerConstants : register(b0)
     int4 g_crop;          // crop texel bounds: x0, y0, x1, y1 (exclusive)
     float g_opacity;      // 0..1
     uint g_filter;        // 0: area average, 1: bilinear
-    float2 g_unused;
+    uint g_blend;         // 0: normal, 1: additive, 2: multiply, 3: screen
+    float g_unused;
 };
+
+// Blend modes whose output differs from the premultiplied color; the
+// fixed-function blend state of each mode is in blend.rs (ADR-0103).
+static const uint BLEND_MULTIPLY = 2;
+static const uint BLEND_SCREEN = 3;
 
 // BGRA8 or RGBA8 UNORM, straight alpha.
 Texture2D<float4> g_source : register(t0);
@@ -117,5 +124,18 @@ float4 main(float4 position : SV_Position) : SV_Target
     {
         c = bilinear(lx, ly);
     }
-    return c * g_opacity;
+    c = c * g_opacity;
+    // Multiply and screen scale the canvas by the color, so it leaves in
+    // 0..1; screen carries 255 in alpha for the SRC_ALPHA source factor.
+    [branch]
+    if (g_blend == BLEND_MULTIPLY)
+    {
+        return float4(c.rgb * ALPHA_SCALE, c.a);
+    }
+    [branch]
+    if (g_blend == BLEND_SCREEN)
+    {
+        return float4(c.rgb * ALPHA_SCALE, 255.0);
+    }
+    return c;
 }

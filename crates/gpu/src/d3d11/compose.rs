@@ -9,8 +9,9 @@
 //!   canvas. Integer arithmetic throughout, so the result is bit-exact with
 //!   `CpuConverter` (`crates/compositor`).
 //! - **Scene**: layers drawn back to front onto an `R32G32B32A32_FLOAT`
-//!   canvas (transform, crop, scale, rotation, opacity, Normal blend), then
-//!   quantized to 8 bits.
+//!   canvas (transform, crop, scale, rotation, opacity, and the Normal,
+//!   Additive, Multiply or Screen blend of `blend.rs`), then quantized to 8
+//!   bits.
 //!
 //! The conversion writes the NV12 planes through `R8_UINT` and `R8G8_UINT`
 //! render-target views with the CPU converter's integer BT.709/BT.601
@@ -36,15 +37,13 @@ use windows::Win32::Graphics::Direct3D::{
     D3D11_SRV_DIMENSION_TEXTURE2D, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
 };
 use windows::Win32::Graphics::Direct3D11::{
-    ID3D11BlendState, ID3D11Buffer, ID3D11PixelShader, ID3D11RasterizerState,
-    ID3D11RenderTargetView, ID3D11Resource, ID3D11ShaderResourceView, ID3D11Texture2D,
-    ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET,
-    D3D11_BIND_SHADER_RESOURCE, D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE,
-    D3D11_BLEND_OP_ADD, D3D11_BUFFER_DESC, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_CPU_ACCESS_WRITE,
-    D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_FORMAT_SUPPORT, D3D11_FORMAT_SUPPORT_BLENDABLE,
-    D3D11_FORMAT_SUPPORT_RENDER_TARGET, D3D11_FORMAT_SUPPORT_SHADER_LOAD,
-    D3D11_FORMAT_SUPPORT_TEXTURE2D, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_WRITE_DISCARD,
-    D3D11_RASTERIZER_DESC, D3D11_RENDER_TARGET_BLEND_DESC, D3D11_RENDER_TARGET_VIEW_DESC,
+    ID3D11Buffer, ID3D11PixelShader, ID3D11RasterizerState, ID3D11RenderTargetView, ID3D11Resource,
+    ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader, D3D11_BIND_CONSTANT_BUFFER,
+    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BUFFER_DESC,
+    D3D11_CPU_ACCESS_WRITE, D3D11_CULL_NONE, D3D11_FILL_SOLID, D3D11_FORMAT_SUPPORT,
+    D3D11_FORMAT_SUPPORT_BLENDABLE, D3D11_FORMAT_SUPPORT_RENDER_TARGET,
+    D3D11_FORMAT_SUPPORT_SHADER_LOAD, D3D11_FORMAT_SUPPORT_TEXTURE2D, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_MAP_WRITE_DISCARD, D3D11_RASTERIZER_DESC, D3D11_RENDER_TARGET_VIEW_DESC,
     D3D11_RENDER_TARGET_VIEW_DESC_0, D3D11_RTV_DIMENSION_TEXTURE2D,
     D3D11_SHADER_RESOURCE_VIEW_DESC, D3D11_SHADER_RESOURCE_VIEW_DESC_0, D3D11_TEX2D_RTV,
     D3D11_TEX2D_SRV, D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT,
@@ -55,6 +54,7 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8_UINT,
 };
 
+use super::blend::{BlendStates, LayerBlend};
 use super::context::ContextGuard;
 use super::copy::texture_desc;
 use super::device::D3d11Device;
@@ -259,6 +259,8 @@ pub struct LayerParams {
     /// Canvas pixels the layer may cover: x0, y0, x1, y1 (end exclusive),
     /// inside the canvas. Pixels outside are not evaluated.
     pub bounds: [u32; 4],
+    /// How the layer is mixed with the canvas under it (ADR-0103).
+    pub blend: LayerBlend,
 }
 
 /// A layer to draw: its source texture and its parameters.
@@ -384,7 +386,8 @@ pub(super) struct LayerConstants {
     crop: [i32; 4],
     opacity: f32,
     filter: u32,
-    unused: [f32; 2],
+    blend: u32,
+    unused: f32,
 }
 
 const _: () = {
@@ -394,6 +397,7 @@ const _: () = {
     assert!(std::mem::size_of::<MixConstants>() == 32);
     assert!(std::mem::offset_of!(LayerConstants, crop) == 48);
     assert!(std::mem::offset_of!(LayerConstants, opacity) == 64);
+    assert!(std::mem::offset_of!(LayerConstants, blend) == 72);
 };
 
 /// Size of the one constant buffer every pass rewrites.
@@ -418,16 +422,18 @@ pub(super) struct PreparedLayer {
     view: ID3D11ShaderResourceView,
     constants: LayerConstants,
     scissor: RECT,
+    blend: LayerBlend,
 }
 
 /// What drawing scene layers needs, shared by [`ComposeEngine`] and the
 /// preview engine: the full-viewport vertex shader, the layer shader, the
-/// Normal blend, the scissoring rasterizer and one constant buffer.
+/// blend state of every mode, the scissoring rasterizer and one constant
+/// buffer.
 pub(super) struct LayerPipeline {
     pub(super) device: Arc<D3d11Device>,
     vertex: ID3D11VertexShader,
     layer: ID3D11PixelShader,
-    over: ID3D11BlendState,
+    blends: BlendStates,
     rasterizer: ID3D11RasterizerState,
     constants: ID3D11Buffer,
 }
@@ -453,7 +459,7 @@ impl LayerPipeline {
         Ok(Self {
             vertex,
             layer: pixel_shader(&device, PS_LAYER)?,
-            over: create_over_blend(&device)?,
+            blends: BlendStates::new(&device)?,
             rasterizer: create_rasterizer(&device)?,
             constants: create_constants(&device)?,
             device,
@@ -508,6 +514,7 @@ impl LayerPipeline {
                 view: self.source_view(layer.source)?,
                 constants: layer_constants(&layer.params),
                 scissor: rect(x0, y0, x1, y1),
+                blend: layer.params.blend,
             });
         }
         Ok(prepared)
@@ -539,12 +546,17 @@ impl LayerPipeline {
         unsafe {
             context.OMSetRenderTargets(Some(&[Some(canvas.clone())]), None);
             context.ClearRenderTargetView(canvas, &clear);
-            context.OMSetBlendState(&self.over, None, u32::MAX);
             context.RSSetViewports(Some(&[viewport(width, height)]));
             context.PSSetShader(&self.layer, None);
         }
+        let mut bound = None;
         for layer in prepared {
             self.write_constants(guard, &layer.constants)?;
+            if bound != Some(layer.blend) {
+                // SAFETY: as above.
+                unsafe { context.OMSetBlendState(self.blends.get(layer.blend), None, u32::MAX) };
+                bound = Some(layer.blend);
+            }
             // SAFETY: as above; the source view is never a target.
             unsafe {
                 context.RSSetScissorRects(Some(&[layer.scissor]));
@@ -1158,7 +1170,8 @@ fn layer_constants(params: &LayerParams) -> LayerConstants {
             LayerFilter::Area => 0,
             LayerFilter::Bilinear => 1,
         },
-        unused: [0.0; 2],
+        blend: params.blend.shader_value(),
+        unused: 0.0,
     }
 }
 
@@ -1218,35 +1231,6 @@ pub(super) fn check_formats(
         }
     }
     Ok(())
-}
-
-fn create_over_blend(device: &D3d11Device) -> Result<ID3D11BlendState, GpuError> {
-    let target = D3D11_RENDER_TARGET_BLEND_DESC {
-        BlendEnable: true.into(),
-        SrcBlend: D3D11_BLEND_ONE,
-        DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
-        BlendOp: D3D11_BLEND_OP_ADD,
-        SrcBlendAlpha: D3D11_BLEND_ONE,
-        DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
-        BlendOpAlpha: D3D11_BLEND_OP_ADD,
-        // The write mask is a byte; ALL is 0x0F.
-        RenderTargetWriteMask: u8::try_from(D3D11_COLOR_WRITE_ENABLE_ALL.0).unwrap_or(0x0F),
-    };
-    let desc = D3D11_BLEND_DESC {
-        AlphaToCoverageEnable: false.into(),
-        IndependentBlendEnable: false.into(),
-        RenderTarget: [target; 8],
-    };
-    let mut state = None;
-    // SAFETY: `desc` is valid and outlives the call; the out-parameter
-    // points to a local.
-    unsafe {
-        device
-            .device()
-            .CreateBlendState(&raw const desc, Some(&raw mut state))
-    }
-    .map_err(|e| device.error("CreateBlendState", &e))?;
-    state.ok_or_else(|| missing("CreateBlendState"))
 }
 
 fn create_rasterizer(device: &D3d11Device) -> Result<ID3D11RasterizerState, GpuError> {

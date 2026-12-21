@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use openrecord_application::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
 use openrecord_application::services::recording::CANVAS_QUEUE_CAPACITY;
+use openrecord_gpu::d3d11::LayerBlend as GpuBlend;
 use openrecord_gpu::d3d11::{
     ComposeEngine, D3d11Device, FitPlacement, GpuPassTimes, LayerDraw, LayerFilter, LayerParams,
     PoolStats, PooledTexture, TexturePool, TexturePoolConfig, TransitionMix, UploadSlot, YuvMatrix,
@@ -19,6 +20,7 @@ use openrecord_gpu::d3d11::{
 use openrecord_gpu::GpuError;
 use openrecord_media_core::{FrameStorage, PixelFormat, Timestamp, VideoFrame};
 
+use crate::blend::{check_blends, LayerBlend};
 use crate::cpu::{canvas_coefficients, place};
 use crate::cpu_scene::{RgbaImage, ALPHA_SCALE};
 use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
@@ -153,6 +155,31 @@ impl D3d11Compositor {
         Ok(self.publish(output, pts))
     }
 
+    /// [`compose`](Self::compose) with the blend mode of every layer given
+    /// in `blends`, one per layer of `scene` in order; empty `blends` keeps
+    /// each layer's own. Matches
+    /// [`CpuSceneCompositor::compose_blended`](crate::CpuSceneCompositor::compose_blended)
+    /// within the tolerance of ADR-0017 (ADR-0103).
+    pub fn compose_blended(
+        &mut self,
+        scene: &Scene,
+        blends: &[LayerBlend],
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let geometries = self.geometries_blended(scene, blends, sources)?;
+        let output = self.acquire_output()?;
+        let device = Arc::clone(self.engine.device());
+        let guard = device.lock_context();
+        self.upload_used(&guard, sources, &[&geometries])?;
+        let draws = Self::draws(&self.uploads, &device, sources, &geometries)?;
+        self.engine
+            .compose(&guard, scene.background, &draws, &output)
+            .map_err(gpu_error)?;
+        drop(guard);
+        Ok(self.publish(output, pts))
+    }
+
     /// [`compose`](Self::compose) of a transition from `from` to `to` of
     /// `kind` at `progress` (0 to 1), as
     /// [`CpuSceneCompositor::compose_transition`](crate::CpuSceneCompositor::compose_transition)
@@ -219,6 +246,18 @@ impl D3d11Compositor {
         scene: &Scene,
         sources: &[VideoFrame],
     ) -> Result<Vec<(usize, LayerGeometry)>, CompositorError> {
+        self.geometries_blended(scene, &[], sources)
+    }
+
+    /// [`geometries`](Self::geometries) with the blend modes of
+    /// [`compose_blended`](Self::compose_blended).
+    fn geometries_blended(
+        &self,
+        scene: &Scene,
+        blends: &[LayerBlend],
+        sources: &[VideoFrame],
+    ) -> Result<Vec<(usize, LayerGeometry)>, CompositorError> {
+        check_blends(blends, scene.layers.len())?;
         let canvas_size = (self.canvas.width, self.canvas.height);
         let mut geometries: Vec<(usize, LayerGeometry)> = Vec::with_capacity(scene.layers.len());
         for (index, layer) in scene.layers.iter().enumerate() {
@@ -230,7 +269,10 @@ impl D3d11Compositor {
                 ))
             })?;
             check_source_format(source)?;
-            let geometry = layer_geometry(index, layer, source.size(), canvas_size)?;
+            let mut geometry = layer_geometry(index, layer, source.size(), canvas_size)?;
+            if let Some(mode) = blends.get(index) {
+                geometry.blend = *mode;
+            }
             if !geometry.is_empty() {
                 geometries.push((layer.source, geometry));
             }
@@ -424,6 +466,12 @@ pub(crate) fn layer_params(g: &LayerGeometry) -> LayerParams {
             Filter::Bilinear => LayerFilter::Bilinear,
         },
         bounds: g.bounds,
+        blend: match g.blend {
+            LayerBlend::Normal => GpuBlend::Normal,
+            LayerBlend::Additive => GpuBlend::Additive,
+            LayerBlend::Multiply => GpuBlend::Multiply,
+            LayerBlend::Screen => GpuBlend::Screen,
+        },
     }
 }
 
