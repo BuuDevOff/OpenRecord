@@ -19,15 +19,18 @@ use openrecord_media_core::{FrameStorage, MediaClock};
 use thiserror::Error;
 use tracing::{info, warn};
 
-use crate::cancellation::{cancellation_pair, Canceller};
+use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use crate::ports::capture::{
     CaptureError, CaptureEvent, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
     VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
 use crate::ports::compositor::{CanvasFormat, FrameConverter};
-use crate::ports::encoding::{BackendId, EncoderError, EncodingPort, VideoEncoderConfig};
+use crate::ports::encoding::{
+    BackendId, EncodedPacket, EncoderError, EncodingPort, VideoEncoder, VideoEncoderConfig,
+};
 use crate::ports::muxing::{
-    check_codecs, Codec, Container, MuxError, MuxSink, MuxingPort, TrackConfig, VideoTrackConfig,
+    check_codecs, Codec, Container, MuxError, MuxSink, MuxingPort, TrackConfig, TrackIndex,
+    VideoTrackConfig,
 };
 use crate::ports::recovery::RecoveryJournal;
 use crate::services::canvas_loop::{
@@ -44,6 +47,13 @@ use crate::services::pause::{PauseError, PauseTimeline, PausedSession, PausedSpa
 use crate::services::recording_audio::{
     timeline, AudioRecordingPlan, AudioRecordingReport, AudioRuntime, OpenedAudio, OriginProbe,
     RecordingAudio,
+};
+
+mod split;
+
+pub use split::{
+    NextRecordingFile, RecordedFile, SplitLimits, SplitLog, SplitPlan, SplitRecordingReport,
+    MAX_HELD_AUDIO,
 };
 
 /// Timescale of recorded video tracks: the customary 90 kHz, which
@@ -253,6 +263,8 @@ pub struct Recording {
     pause: Arc<PauseTimeline>,
     canceller: Canceller,
     drain_timeout: Duration,
+    /// The files of a split recording so far; `None` when not split.
+    split: Option<Arc<std::sync::Mutex<SplitLog>>>,
 }
 
 impl Recording {
@@ -296,10 +308,75 @@ impl Recording {
     /// last frame by the gate thread, encoded through the shared encoder
     /// hub and written next to the video track. The engine must stamp
     /// its blocks on `clock`.
-    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    #[allow(clippy::too_many_arguments)]
     pub async fn start_with_audio(
         plan: RecordingPlan,
         audio: Option<RecordingAudio>,
+        clock: Arc<dyn MediaClock>,
+        capture_port: &dyn VideoCapturePort,
+        encoding_port: &dyn EncodingPort,
+        converter: Box<dyn FrameConverter>,
+        muxing_port: &dyn MuxingPort,
+        output: RecordingOutput,
+    ) -> Result<Self, RecordingError> {
+        Self::start_inner(
+            plan,
+            audio,
+            None,
+            clock,
+            capture_port,
+            encoding_port,
+            converter,
+            muxing_port,
+            output,
+        )
+        .await
+    }
+
+    /// [`Recording::start_with_audio`] into consecutive files (TASK.md
+    /// 8.1f): `output` takes the first file, and once a file reaches one
+    /// of `split`'s limits the recording goes on, at the next video
+    /// keyframe, in the file `split.next` gives. Every file is opened
+    /// through `split.muxing` with the same tracks and plays on its own;
+    /// no frame or audio packet is lost or written twice between files.
+    ///
+    /// Fails with [`RecordingError::InvalidPlan`] when no limit is set or
+    /// a limit is zero, before anything is opened.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn start_split(
+        plan: RecordingPlan,
+        audio: Option<RecordingAudio>,
+        split: SplitPlan,
+        clock: Arc<dyn MediaClock>,
+        capture_port: &dyn VideoCapturePort,
+        encoding_port: &dyn EncodingPort,
+        converter: Box<dyn FrameConverter>,
+        output: RecordingOutput,
+    ) -> Result<Self, RecordingError> {
+        split
+            .limits
+            .validate()
+            .map_err(RecordingError::InvalidPlan)?;
+        let muxing = Arc::clone(&split.muxing);
+        Self::start_inner(
+            plan,
+            audio,
+            Some(split),
+            clock,
+            capture_port,
+            encoding_port,
+            converter,
+            &*muxing,
+            output,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+    async fn start_inner(
+        plan: RecordingPlan,
+        audio: Option<RecordingAudio>,
+        split: Option<SplitPlan>,
         clock: Arc<dyn MediaClock>,
         capture_port: &dyn VideoCapturePort,
         encoding_port: &dyn EncodingPort,
@@ -339,6 +416,17 @@ impl Recording {
             codec_config: encoder.codec_config(),
             color_space: plan.encoder.color_space,
         };
+        // A split recording asks its encoder for a keyframe where each
+        // file starts.
+        let signal = Arc::new(split::KeyframeSignal::default());
+        let encoder: Box<dyn VideoEncoder + Send> = match &split {
+            Some(split) => Box::new(split::SplitKeyframes::new(
+                encoder,
+                Arc::clone(&signal),
+                split.limits.max_duration,
+            )),
+            None => encoder,
+        };
         let mut tracks = vec![TrackConfig::Video(track)];
         let mut audio_side = None;
         if let Some(audio) = &audio {
@@ -353,6 +441,7 @@ impl Recording {
             audio_side = Some(opened);
         }
         let RecordingOutput { sink, journal } = output;
+        let split_tracks = split.is_some().then(|| tracks.clone());
         let writer = muxing_port.open(plan.container, tracks, sink)?;
         let VideoCaptureOpenResult {
             session: mut capture,
@@ -391,6 +480,34 @@ impl Recording {
         // A pause cuts its frames out before the encoder and the origin
         // probe, and the same span out of the audio before the gate.
         let pause = Arc::new(PauseTimeline::new(plan.encoder.frame_rate));
+        let log = Arc::new(std::sync::Mutex::new(SplitLog::default()));
+        let setup = split
+            .zip(split_tracks)
+            .map(|(split, tracks)| split::SplitSetup {
+                plan: split,
+                container: plan.container,
+                tracks,
+                policy: plan.sync_policy,
+                signal,
+                log: Arc::clone(&log),
+            });
+        let split_log = setup.as_ref().map(|_| log);
+        let spawn_mux = |inputs: Vec<(TrackIndex, Receiver<EncodedPacket>)>,
+                         token: CancellationToken| match setup {
+            Some(setup) => split::spawn_split_mux_loop(
+                "openrecord-mux",
+                setup,
+                writer,
+                durability,
+                inputs,
+                token,
+            ),
+            None if inputs.len() == 1 => {
+                let (track, packets) = inputs.into_iter().next().expect("one input");
+                spawn_mux_loop("openrecord-mux", writer, track, packets, durability, token)
+            }
+            None => spawn_multitrack_mux_loop("openrecord-mux", writer, inputs, durability, token),
+        };
         let (encode, mux, audio_runtime) = if let Some(opened) = audio_side {
             let (events_tx, events_rx) = timeline();
             let probe = OriginProbe::new(encoder, plan.encoder.frame_rate, events_tx);
@@ -413,9 +530,7 @@ impl Recording {
                     .enumerate()
                     .map(|(index, packets)| (index + 1, packets)),
             );
-            let mux =
-                spawn_multitrack_mux_loop("openrecord-mux", writer, inputs, durability, token)
-                    .map_err(thread_error)?;
+            let mux = spawn_mux(inputs, token).map_err(thread_error)?;
             (encode, mux, Some(runtime))
         } else {
             let encode = spawn_encode_loop_with(
@@ -427,8 +542,7 @@ impl Recording {
                 encode_options,
             )
             .map_err(thread_error)?;
-            let mux = spawn_mux_loop("openrecord-mux", writer, 0, packets_rx, durability, token)
-                .map_err(thread_error)?;
+            let mux = spawn_mux(vec![(0, packets_rx)], token).map_err(thread_error)?;
             (encode, mux, None)
         };
 
@@ -456,6 +570,7 @@ impl Recording {
             pause,
             canceller,
             drain_timeout: plan.drain_timeout,
+            split: split_log,
         })
     }
 
@@ -511,6 +626,33 @@ impl Recording {
         self.session.apply(RecordingCommand::Resume, now)?;
         info!("recording resumed");
         Ok(())
+    }
+
+    /// The files of a split recording closed so far; `None` when the
+    /// recording is not split.
+    #[must_use]
+    pub fn split_log(&self) -> Option<SplitLog> {
+        self.split.as_ref().map(|log| split::lock(log).clone())
+    }
+
+    /// [`Self::stop`], with every file of a split recording. A recording
+    /// that is not split reports no file.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::stop`].
+    pub fn stop_split(self) -> Result<SplitRecordingReport, RecordingError> {
+        let log = self.split.clone();
+        let report = self.stop()?;
+        let SplitLog {
+            files,
+            open_failures,
+        } = log.map_or_else(SplitLog::default, |log| split::lock(&log).clone());
+        Ok(SplitRecordingReport {
+            report,
+            files,
+            open_failures,
+        })
     }
 
     /// Stop capturing, let the pipeline drain (flush the encoder, finish
