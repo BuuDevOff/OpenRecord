@@ -55,7 +55,9 @@ original only after a confirmation that says when the copy is partial.
   `b9f7cfd` (the keyboard test), `aaf04f7` (the timer drawn from the
   Record control), `7f3c571` (three timing tests made to wait for the
   state they check: two audio gate tests and a stream lane test had
-  slept 20 or 50 ms and failed in a full gate on a loaded machine).
+  slept 20 or 50 ms and failed in a full gate on a loaded machine),
+  `aa55a9f` (the end-to-end test reads the presses and each side of the
+  splice; see below).
 - How it cuts: the span runs from the first canvas slot at or after
   Pause to the first at or after Resume. Frames and samples are
   captured after the press that bounds them, so the video and the
@@ -69,17 +71,25 @@ original only after a confirmation that says when the copy is partial.
   the next action, the bar still fits the smallest window); two
   end-to-end tests with the real audio engine on simulated devices,
   six tracks and rav1e AV1 (`tests/tests/av_multitrack_pipeline.rs`):
-  a 400 ms pause leaves 33 of 45 frames and cuts 12, every track spans
-  the video to the sample (52,800 samples, 33 × 1600), and the 11
-  clicks of each track, those after the pause included, sit within
-  1.5 samples of their capture time minus the pause (4 runs of 4); a
+  a pause of about 430 ms cuts 13 frames and leaves 32 of 45, the cut
+  within a frame of the media time read around each press, every track
+  spans the video to the sample (51,200 samples, 32 × 1600), each side
+  of the splice holds its own tone at full level, and the clicks of
+  each track, those after the pause included, sit within 1.5 samples of
+  their capture time minus the pause (4 runs of 4); a
   recording stopped while paused ends at the pause, its tracks cut
   there to the sample (3 runs of 3).
-- Gate at `7f3c571`: fmt, clippy, architecture and deny clean; 2309
-  tests passed, 1 failed: the virtual camera's frame pacing test
-  (`the_media_source_runs_in_process`, spacing within a quarter of the
-  frame interval), unchanged since `98a88fe`, which passed 3 runs of 3
-  on its own just after. C: had run out of space during the first gate
+- The first CI run of the branch failed this test on macOS and
+  Windows, not the pause: a busy runner slept past 400 ms and cut 16
+  frames where the test expected 10 to 14, and on Windows a 13-frame
+  pause left a tone read across the splice at half its level, two
+  phases cancelling in part (12 frames had fit every tone in whole
+  periods). The test now reads the presses and each side of the splice.
+- Gate at `aa55a9f`: fmt, clippy, architecture and deny clean; 2310
+  tests passed, 0 failed. An earlier gate at `7f3c571` had 1 failure,
+  the virtual camera's frame pacing test (`the_media_source_runs_in_process`,
+  unchanged since `98a88fe`), which passed 3 runs of 3 on its own just
+  after. C: had run out of space during the first gate
   (link error 1180): two build caches left by earlier sessions
   (`.claude/worktrees/v1-int/target`, `v1-mux/target`, 25.6 GB) were
   removed.
