@@ -32,7 +32,7 @@ pub use compose::{
     MAX_TEXELS_PER_PIXEL,
 };
 pub use context::ContextGuard;
-pub use copy::{copy_region, copy_texture};
+pub use copy::{copy_region, copy_region_from, copy_texture, texture_bytes};
 pub use device::{
     enumerate_adapters, AdapterInfo, AdapterPreference, D3d11Device, DeviceId, NVIDIA_VENDOR_ID,
 };

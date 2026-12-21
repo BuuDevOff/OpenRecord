@@ -23,7 +23,7 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
 
 use super::context::{ContextGuard, ImmediateContext};
-use crate::GpuError;
+use crate::{GpuError, TransferCounters, TransferStats};
 
 /// PCI vendor id of NVIDIA, whose adapters NVENC needs (ADR-0018).
 pub const NVIDIA_VENDOR_ID: u32 = 0x10DE;
@@ -146,6 +146,7 @@ pub struct D3d11Device {
     context: ImmediateContext,
     adapter: AdapterInfo,
     feature_level: D3D_FEATURE_LEVEL,
+    transfers: TransferCounters,
 }
 
 impl fmt::Debug for D3d11Device {
@@ -229,6 +230,7 @@ impl D3d11Device {
             context: ImmediateContext::new(context, multithread),
             adapter,
             feature_level,
+            transfers: TransferCounters::new(),
         });
         tracing::info!(device = ?created, "Direct3D 11 device created");
         Ok(created)
@@ -251,6 +253,21 @@ impl D3d11Device {
     pub fn feature_level(&self) -> (u32, u32) {
         let level = self.feature_level.0.cast_unsigned();
         ((level >> 12) & 0xF, (level >> 8) & 0xF)
+    }
+
+    /// Copies, uploads and readbacks this device has run so far through
+    /// `openrecord-gpu` (ADR-0128). Take two snapshots and
+    /// [`since`](TransferStats::since) for the transfers of a run.
+    #[must_use]
+    pub fn transfers(&self) -> TransferStats {
+        self.transfers.snapshot()
+    }
+
+    /// The counters behind [`transfers`](Self::transfers), for code outside
+    /// this crate that moves data on this device by its own means.
+    #[must_use]
+    pub fn transfer_counters(&self) -> &TransferCounters {
+        &self.transfers
     }
 
     /// The free-threaded device, for creating resources.

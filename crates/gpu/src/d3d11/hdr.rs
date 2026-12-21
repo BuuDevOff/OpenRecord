@@ -299,7 +299,7 @@ impl P010Image {
 }
 
 /// Copy the P010 `texture` to the CPU. Waits for the GPU while holding
-/// `guard`.
+/// `guard`. Counted as one readback on the device (ADR-0128).
 pub fn read_p010(
     guard: &ContextGuard<'_>,
     texture: &ID3D11Texture2D,
@@ -313,6 +313,7 @@ pub fn read_p010(
         )));
     }
     let device = guard.device();
+    let started = std::time::Instant::now();
     let staging = device.create_texture_from_desc(&D3D11_TEXTURE2D_DESC {
         Usage: D3D11_USAGE_STAGING,
         BindFlags: 0,
@@ -339,6 +340,9 @@ pub fn read_p010(
     let data = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len) }.to_vec();
     // SAFETY: balances the Map above, under the same guard.
     unsafe { context.Unmap(&staging, 0) };
+    device
+        .transfer_counters()
+        .record_readback(data.len() as u64, started.elapsed());
     Ok(P010Image {
         width: source.Width,
         height: source.Height,

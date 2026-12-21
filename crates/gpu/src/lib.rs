@@ -18,6 +18,7 @@
 
 mod device_loss;
 mod error;
+mod transfer;
 
 #[cfg(windows)]
 pub mod d3d11;
@@ -31,3 +32,4 @@ pub use error::{
     is_device_lost_code, GpuError, DXGI_ERROR_DEVICE_HUNG, DXGI_ERROR_DEVICE_REMOVED,
     DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_DRIVER_INTERNAL_ERROR,
 };
+pub use transfer::{FrameTransfers, TransferCounters, TransferStats};

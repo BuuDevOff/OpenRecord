@@ -428,6 +428,11 @@ impl PreviewEngine {
         self.stats.last_copy = mapped_at.elapsed();
         drop(mapped);
         copied?;
+        // The ring's readback is the preview's one CPU transfer (ADR-0030),
+        // counted on the device with the time it took (ADR-0128).
+        device
+            .transfer_counters()
+            .record_readback(out.len() as u64, started.elapsed());
         targets.staging[ticket.slot].holds = None;
         self.stats.read += 1;
         self.stats.waited += u64::from(waited);

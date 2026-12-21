@@ -1,5 +1,9 @@
-//! CPU access to textures, for tests and diagnostics only: the pipeline
-//! itself never reads a texture back (ADR-0017).
+//! CPU access to textures, for tests, diagnostics and the bounded CPU
+//! fallback: the zero-copy pipeline itself never reads a texture back
+//! (ADR-0017). Every readback and upload is counted on the device, with
+//! its bytes and the time it took (ADR-0128).
+
+use std::time::Instant;
 
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Texture2D, D3D11_CPU_ACCESS_READ, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ,
@@ -71,7 +75,8 @@ fn texture_desc(texture: &ID3D11Texture2D) -> D3D11_TEXTURE2D_DESC {
 }
 
 /// Copy `texture` (one mip, one slice, BGRA/RGBA 8-bit, R8, R8G8 or NV12)
-/// to the CPU. Waits for the GPU while holding `guard`.
+/// to the CPU. Waits for the GPU while holding `guard`. Counted as one
+/// readback on the device.
 pub fn read_texture(
     guard: &ContextGuard<'_>,
     texture: &ID3D11Texture2D,
@@ -85,6 +90,7 @@ pub fn read_texture(
         )));
     }
     let device = guard.device();
+    let started = Instant::now();
     let staging = device.create_texture_from_desc(&D3D11_TEXTURE2D_DESC {
         Usage: D3D11_USAGE_STAGING,
         BindFlags: 0,
@@ -112,6 +118,9 @@ pub fn read_texture(
     let data = unsafe { std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len) }.to_vec();
     // SAFETY: balances the Map above, under the same guard.
     unsafe { context.Unmap(&staging, 0) };
+    device
+        .transfer_counters()
+        .record_readback(data.len() as u64, started.elapsed());
     Ok(CpuImage {
         width: source.Width,
         height: source.Height,
@@ -123,7 +132,8 @@ pub fn read_texture(
 
 /// Replace the content of `texture` (default usage, one mip, one slice,
 /// BGRA/RGBA 8-bit, R8 or R8G8; not NV12) with `data`, rows `stride` bytes
-/// apart. For tests and still images: the capture path never uploads.
+/// apart. For tests, still images and CPU frames: the capture path never
+/// uploads. Counted as one upload on the device.
 pub fn write_texture(
     guard: &ContextGuard<'_>,
     texture: &ID3D11Texture2D,
@@ -155,6 +165,7 @@ pub fn write_texture(
             desc.Format.0
         )));
     }
+    let started = Instant::now();
     // SAFETY: `texture` is a default-usage texture of the guard's device and
     // `data` holds every row the copy reads (both checked above); `data`
     // outlives the call, which copies it before returning.
@@ -163,5 +174,9 @@ pub fn write_texture(
             .context()
             .UpdateSubresource(texture, 0, None, data.as_ptr().cast(), stride, 0);
     }
+    guard
+        .device()
+        .transfer_counters()
+        .record_upload(needed as u64, started.elapsed());
     Ok(())
 }
