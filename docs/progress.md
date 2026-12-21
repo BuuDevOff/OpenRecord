@@ -62,6 +62,8 @@ original only after a confirmation that says when the copy is partial.
   tests passed; clippy `-D warnings` clean on the UI crate.
 - Not seen on screen. For the owner: edit an SRT destination with a
   passphrase, press Remove passphrase, save, reopen.
+- Gate at `a8ed5f6`: fmt, clippy, architecture and cargo-deny clean;
+  2661 tests passed, 0 failed, 42 ignored.
 
 ### 2026-12-21 — The disk space levels of Record are settings
 
