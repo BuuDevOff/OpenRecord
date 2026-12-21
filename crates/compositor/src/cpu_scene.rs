@@ -17,6 +17,7 @@ use openrecord_media_core::{PixelFormat, Timestamp, VideoFrame};
 
 use crate::cpu::{canvas_coefficients, rgb_to_yuv420, Coefficients, Placement};
 use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
+use crate::transition::{mix, MixParams, TransitionKind};
 
 /// The `f32` nearest to 1 / 255; the layer shader uses the same bits.
 pub(crate) const ALPHA_SCALE: f32 = 1.0 / 255.0;
@@ -123,22 +124,7 @@ impl CpuSceneCompositor {
         pts: Timestamp,
     ) -> Result<VideoFrame, CompositorError> {
         let rgb = self.compose_rgb(scene, sources)?;
-        let placement = Placement {
-            x: 0,
-            y: 0,
-            width: self.canvas.width as usize,
-            height: self.canvas.height as usize,
-        };
-        let out = rgb_to_yuv420(&rgb, placement, &self.canvas, &self.coefficients);
-        Ok(VideoFrame::Cpu {
-            format: self.canvas.pixel_format,
-            width: self.canvas.width,
-            height: self.canvas.height,
-            stride: self.canvas.width,
-            data: Arc::from(out.into_boxed_slice()),
-            color_space: self.canvas.color_space,
-            pts,
-        })
+        Ok(self.to_frame(&rgb, pts))
     }
 
     /// The canvas of `scene` before the conversion to Y'CbCr: quantized
@@ -148,10 +134,91 @@ impl CpuSceneCompositor {
         scene: &Scene,
         sources: &[VideoFrame],
     ) -> Result<Vec<[u8; 3]>, CompositorError> {
-        let images = sources
-            .iter()
-            .map(RgbaImage::of)
-            .collect::<Result<Vec<_>, _>>()?;
+        let images = images(sources)?;
+        let canvas = self.canvas_of(scene, &images)?;
+        Ok(canvas.iter().map(|pixel| quantize(*pixel)).collect())
+    }
+
+    /// Render the frame of a transition of `kind` at `progress` (0 to 1,
+    /// from [`Transition::progress`](crate::Transition::progress)) from
+    /// the scene `from` to the scene `to`, whose layers both name
+    /// `sources` by index, stamped `pts`.
+    ///
+    /// Both scenes are drawn and mixed before the quantization to 8 bits,
+    /// so progress 0 gives exactly [`compose`](Self::compose) of `from`
+    /// and progress 1 exactly that of `to`. Where the incoming weight is
+    /// the same everywhere and 0 or 1, the other scene is not drawn.
+    pub fn compose_transition(
+        &self,
+        kind: TransitionKind,
+        progress: f32,
+        from: &Scene,
+        to: &Scene,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let rgb = self.compose_transition_rgb(kind, progress, from, to, sources)?;
+        Ok(self.to_frame(&rgb, pts))
+    }
+
+    /// The canvas of [`compose_transition`](Self::compose_transition)
+    /// before the conversion to Y'CbCr: quantized R'G'B', row by row.
+    pub fn compose_transition_rgb(
+        &self,
+        kind: TransitionKind,
+        progress: f32,
+        from: &Scene,
+        to: &Scene,
+        sources: &[VideoFrame],
+    ) -> Result<Vec<[u8; 3]>, CompositorError> {
+        let mix_params = MixParams::new(kind, progress, (self.canvas.width, self.canvas.height))?;
+        let images = images(sources)?;
+        let canvas = match mix_params.uniform() {
+            Some(0.0) => self.canvas_of(from, &images)?,
+            Some(1.0) => self.canvas_of(to, &images)?,
+            _ => {
+                let mut outgoing = self.canvas_of(from, &images)?;
+                let incoming = self.canvas_of(to, &images)?;
+                let width = self.canvas.width as usize;
+                for (index, (a, b)) in outgoing.iter_mut().zip(&incoming).enumerate() {
+                    let position = [
+                        pixel_center(to_u32(index % width)),
+                        pixel_center(to_u32(index / width)),
+                    ];
+                    *a = mix(*a, *b, mix_params.weight(position));
+                }
+                outgoing
+            }
+        };
+        Ok(canvas.iter().map(|pixel| quantize(*pixel)).collect())
+    }
+
+    /// `rgb`, a whole canvas, converted to the canvas format.
+    fn to_frame(&self, rgb: &[[u8; 3]], pts: Timestamp) -> VideoFrame {
+        let placement = Placement {
+            x: 0,
+            y: 0,
+            width: self.canvas.width as usize,
+            height: self.canvas.height as usize,
+        };
+        let out = rgb_to_yuv420(rgb, placement, &self.canvas, &self.coefficients);
+        VideoFrame::Cpu {
+            format: self.canvas.pixel_format,
+            width: self.canvas.width,
+            height: self.canvas.height,
+            stride: self.canvas.width,
+            data: Arc::from(out.into_boxed_slice()),
+            color_space: self.canvas.color_space,
+            pts,
+        }
+    }
+
+    /// The premultiplied `f32` canvas of `scene` over `images`.
+    fn canvas_of(
+        &self,
+        scene: &Scene,
+        images: &[RgbaImage<'_>],
+    ) -> Result<Vec<[f32; 4]>, CompositorError> {
         let canvas_size = (self.canvas.width, self.canvas.height);
         let mut layers = Vec::with_capacity(scene.layers.len());
         for (index, layer) in scene.layers.iter().enumerate() {
@@ -178,8 +245,18 @@ impl CpuSceneCompositor {
         for (geometry, image) in &layers {
             draw_layer(&mut canvas, width, geometry, image);
         }
-        Ok(canvas.iter().map(|pixel| quantize(*pixel)).collect())
+        Ok(canvas)
     }
+}
+
+/// The pixels of `sources`, checked.
+fn images(sources: &[VideoFrame]) -> Result<Vec<RgbaImage<'_>>, CompositorError> {
+    sources.iter().map(RgbaImage::of).collect()
+}
+
+/// A pixel index of a canvas, which is far below 2^32 pixels wide.
+fn to_u32(value: usize) -> u32 {
+    u32::try_from(value).unwrap_or(u32::MAX)
 }
 
 /// Draw one layer onto `canvas` (`width` pixels per row): `main()` of

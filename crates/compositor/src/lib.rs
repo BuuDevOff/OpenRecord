@@ -15,6 +15,10 @@
 //!   renderer (ADR-0030).
 //! - `D3d11PreviewRenderer` (Windows, ADR-0030): the program preview drawn
 //!   on the Direct3D 11 device, read back at the preview's size only.
+//! - [`Transition`]: cut, fade and wipe between two scenes, driven by
+//!   media time, drawn by
+//!   [`CpuSceneCompositor::compose_transition`]. The Direct3D 11 pass that
+//!   mirrors it is later work (`TASK.md` 5.7b).
 //!
 //! GPU compositing on Linux and macOS, masks, chroma key and color
 //! correction are later work (`TASK.md` section 4).
@@ -31,6 +35,7 @@ mod d3d11_preview;
 mod preview;
 mod preview_timing;
 mod scene;
+mod transition;
 
 pub use cpu::CpuConverter;
 pub use cpu_scene::CpuSceneCompositor;
@@ -43,3 +48,4 @@ pub use openrecord_gpu::d3d11::{GpuPassTimes, PreviewStats, PreviewTicket, ReadW
 pub use preview::CpuPreviewRenderer;
 pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer, SUMMARY_PERIOD};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
+pub use transition::{Transition, TransitionKind, WipeDirection};
