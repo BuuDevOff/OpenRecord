@@ -44,6 +44,36 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — Go Live's sound on the app's audio engine, and the release files of `18c9f89`
+
+- Task / milestone: none ticked; 9.4b progress (ADR-0075, proposed).
+- Commit: `18c9f89`: Go Live opens the routing's streaming mix alone. It
+  had opened every recorded track too, though nothing records on its
+  pipeline yet: six engine taps and six AAC encoders for nothing beside
+  a recording's six, where the engine has room for 16 taps.
+- Evidence (`apps/desktop/src/recording/sound_tests.rs`, the app's
+  audio engine on simulated devices, the routing read from a saved
+  file, Media Foundation AAC): the program opens the Master bus alone
+  and, while a recording runs with its six tracks on the same engine,
+  encodes 132 AAC packets of it, 134,400 samples from media time 24,000
+  (the engine's clock, not zero) to the picture's last frame; the
+  recording keeps every track to its end. Gate at `18c9f89`: 2295
+  passed, 0 failed. A first gate run at full CPU load (the machine's
+  other programs) failed three timing tests outside this change
+  (`cpu_load`, `pipeline`, `recording_pipeline`); each passed three
+  runs alone and the gate passed when run again. CI 50720539053 green
+  on Windows, Linux and macOS.
+- Release files of `18c9f89`: dry run 50722222568 of the release
+  workflow on `main` green (Windows setup installed, checked and
+  uninstalled on the runner with the camera component; macOS disk
+  image; Linux AppImage; archives), publishing skipped as designed.
+  Local Windows setup built on this machine from the same commit with
+  Inno Setup 6: `OpenRecord-0.0.0-18c9f89-windows-x64-setup.exe`,
+  8,235,586 bytes, SHA-256
+  `C23BB6B59F78912217476DC42EA78810B6D2E07F6B4F78D1FD707857914B595B`.
+- Not verified: the local setup was built, not installed or run here;
+  no stream with sound was sent from the app's window.
+
 ### 2026-12-21 — Effect presets renamed, and built-in presets
 
 - Task / milestone: 6.7f ticked (rename in the editor, factory
