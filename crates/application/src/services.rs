@@ -19,6 +19,7 @@ pub mod plugin_catalog;
 pub mod program_output;
 pub mod program_preview;
 pub mod recorder;
+pub mod recorder_space;
 pub mod recording;
 pub mod recording_audio;
 pub mod recordings_folder;
