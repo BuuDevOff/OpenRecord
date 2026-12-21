@@ -4,8 +4,9 @@
 //! `Ready → Starting → Recording → Stopping → Ready`, names each file with
 //! the folder's pattern (by default after the local time it starts,
 //! `Open Record 2026-12-13 14-05-09.mp4`, then ` (2)`, ` (3)` … when that
-//! name is taken; `TASK.md` 8.1f) and leaves the pipeline to the
-//! composition root's [`RecordingLauncher`]. The lock is never held while
+//! name is taken; `TASK.md` 8.1f) with the extension of the container the
+//! folder chose (ADR-0123), and leaves the pipeline to the composition
+//! root's [`RecordingLauncher`], asked for that container. The lock is never held while
 //! the launcher opens or drains a pipeline, so the status stays readable
 //! during both.
 //!
@@ -27,7 +28,7 @@ use tracing::{info, warn};
 
 use crate::ports::recorder::{
     LaunchError, LaunchedRecording, LocalTime, RecordedFile, Recorder, RecorderError,
-    RecorderStatus, RecordingFolder, RecordingLauncher,
+    RecorderStatus, RecordingContainer, RecordingFolder, RecordingLauncher,
 };
 
 /// The highest number tried after a taken name (` (2)` up to this) with
@@ -35,8 +36,8 @@ use crate::ports::recorder::{
 /// ([`FileNameTemplate::max_attempts`]).
 pub const NAME_ATTEMPTS: u32 = openrecord_domain::naming::TIMED_ATTEMPTS;
 
-/// The extension of every recording.
-const EXTENSION: &str = "mp4";
+/// The extension of a recording in the default container.
+const EXTENSION: &str = RecordingContainer::FragmentedMp4.extension();
 
 /// What the status says after a recording that did not finish cleanly.
 pub const INCOMPLETE: &str = "The recording ended with an error; the file was kept.";
@@ -192,14 +193,18 @@ impl RecorderService {
         }
     }
 
-    /// Launch into the first free name for the current local time.
+    /// Launch into the first free name for the current local time, in
+    /// the container the folder chose, whose extension the name takes.
     fn launch(&self) -> Result<(PathBuf, Box<dyn LaunchedRecording>), RecorderError> {
         let directory = self.folder.directory().map_err(RecorderError::Folder)?;
         let fields = name_fields(self.folder.local_time());
         let template = self.folder.file_name_template();
+        let container = self.folder.recording_container();
+        info!(container = container.short_name(), "recording container");
         for attempt in 1..=template.max_attempts() {
-            let path = directory.join(template.file_name(&fields, attempt, EXTENSION));
-            match self.launcher.launch(&path) {
+            let name = template.file_name(&fields, attempt, container.extension());
+            let path = directory.join(name);
+            match self.launcher.launch_in(&path, container) {
                 Ok(run) => return Ok((path, run)),
                 Err(LaunchError::FileExists) => {}
                 Err(LaunchError::Failed(reason)) => return Err(RecorderError::Failed(reason)),
@@ -362,7 +367,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::ports::recorder::CANNOT_PAUSE;
+    use crate::ports::recorder::{CANNOT_PAUSE, ONLY_FRAGMENTED_MP4};
 
     const TIME: LocalTime = LocalTime {
         year: 2026,
@@ -996,5 +1001,116 @@ mod tests {
                 problem: Some("Could not stop recording: The muxer thread panicked.".into()),
             }
         );
+    }
+
+    /// A folder whose recordings are written in a chosen container.
+    struct Contained(RecordingContainer);
+
+    impl RecordingFolder for Contained {
+        fn directory(&self) -> Result<PathBuf, String> {
+            Ok(PathBuf::from("videos"))
+        }
+
+        fn local_time(&self) -> LocalTime {
+            TIME
+        }
+
+        fn recording_container(&self) -> RecordingContainer {
+            self.0
+        }
+    }
+
+    /// A launcher that writes every recording container and keeps which
+    /// one each launch asked for.
+    struct AnyContainer {
+        inner: Launcher,
+        asked: Mutex<Vec<(PathBuf, RecordingContainer)>>,
+    }
+
+    impl RecordingLauncher for AnyContainer {
+        fn setup(&self) -> Result<String, String> {
+            self.inner.setup()
+        }
+
+        fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            self.launch_in(path, RecordingContainer::FragmentedMp4)
+        }
+
+        fn launch_in(
+            &self,
+            path: &Path,
+            container: RecordingContainer,
+        ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+            self.asked
+                .lock()
+                .unwrap()
+                .push((path.to_owned(), container));
+            self.inner.launch(path)
+        }
+    }
+
+    #[test]
+    fn the_folders_container_names_the_extension_and_is_asked_of_the_launcher() {
+        let names = [
+            "Open Record 2026-03-07 09-05-01.mp4",
+            "Open Record 2026-03-07 09-05-01.mkv",
+            "Open Record 2026-03-07 09-05-01.webm",
+        ];
+        for (container, name) in RecordingContainer::ALL.into_iter().zip(names) {
+            let mut inner = Launcher::ready();
+            // The name of the same second in another container is free.
+            inner.taken.insert(named(&format!(
+                "Open Record 2026-03-07 09-05-01.{}",
+                if container == RecordingContainer::FragmentedMp4 {
+                    "mkv"
+                } else {
+                    "mp4"
+                }
+            )));
+            let launcher = Arc::new(AnyContainer {
+                inner,
+                asked: Mutex::new(Vec::new()),
+            });
+            let recorder = RecorderService::new(launcher.clone(), Arc::new(Contained(container)));
+            let path = recorder.start().unwrap();
+            assert_eq!(path, named(name));
+            assert_eq!(*launcher.asked.lock().unwrap(), [(named(name), container)]);
+            assert_eq!(recorder.stop().unwrap().path, named(name));
+        }
+        // A folder that names no container records fragmented MP4.
+        assert_eq!(
+            folder().recording_container(),
+            RecordingContainer::FragmentedMp4
+        );
+    }
+
+    #[test]
+    fn a_launcher_that_writes_fragmented_mp4_only_refuses_the_others_by_name() {
+        for container in [RecordingContainer::Matroska, RecordingContainer::WebM] {
+            let launcher = Arc::new(Launcher::ready());
+            let recorder = RecorderService::new(launcher.clone(), Arc::new(Contained(container)));
+            assert_eq!(
+                recorder.start(),
+                Err(RecorderError::Failed(ONLY_FRAGMENTED_MP4.into()))
+            );
+            // Refused before anything was launched, on the first name.
+            assert_eq!(launcher.launches.load(Ordering::SeqCst), 0);
+            let RecorderStatus::Ready { problem, .. } = recorder.status() else {
+                panic!("not ready");
+            };
+            let problem = problem.unwrap();
+            println!("{container}: {problem}");
+            assert_eq!(
+                problem,
+                format!("Could not start recording: {ONLY_FRAGMENTED_MP4}")
+            );
+        }
+        let launcher = Arc::new(Launcher::ready());
+        let recorder = RecorderService::new(
+            launcher.clone(),
+            Arc::new(Contained(RecordingContainer::FragmentedMp4)),
+        );
+        assert!(recorder.start().is_ok());
+        assert_eq!(launcher.launches.load(Ordering::SeqCst), 1);
     }
 }

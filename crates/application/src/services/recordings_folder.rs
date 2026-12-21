@@ -20,18 +20,25 @@
 //! preferences and also read at every start; a pattern that cannot be
 //! read names the file by default.
 //!
+//! The container recordings are written in (ADR-0123) is chosen here too:
+//! fragmented MP4 until another is chosen, and only the containers a crash
+//! leaves readable ([`RecordingContainer`]); classic MP4 and MOV are
+//! refused with the reason. The choice is kept in memory for the session:
+//! the preferences port has no field for it yet.
+//!
 //! Logs say which rule named the folder ("custom folder", "default
 //! folder") and what happened, never the path: it holds the account name.
 //! Nor do they carry the pattern, which the user typed.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use openrecord_domain::naming::FileNameTemplate;
 use tracing::{info, warn};
 
+use crate::ports::muxing::Container;
 use crate::ports::preferences::PreferencesStore;
-use crate::ports::recorder::{LocalTime, RecordingFolder};
+use crate::ports::recorder::{LocalTime, NotCrashSafe, RecordingContainer, RecordingFolder};
 use crate::ports::recordings_folder::{
     FolderCheck, FolderProblem, FolderSource, RecordingsFolderError, RecordingsFolderSettings,
     RecordingsFolderState,
@@ -75,6 +82,8 @@ pub struct RecordingsFolderService {
     default: Option<PathBuf>,
     override_dir: Option<PathBuf>,
     clock: fn() -> LocalTime,
+    /// The container of the next recording, for this session.
+    container: Mutex<RecordingContainer>,
 }
 
 impl std::fmt::Debug for RecordingsFolderService {
@@ -83,6 +92,7 @@ impl std::fmt::Debug for RecordingsFolderService {
         f.debug_struct("RecordingsFolderService")
             .field("has_default", &self.default.is_some())
             .field("overridden", &self.override_dir.is_some())
+            .field("container", &self.recording_container())
             .finish_non_exhaustive()
     }
 }
@@ -105,7 +115,39 @@ impl RecordingsFolderService {
             default,
             override_dir: None,
             clock,
+            container: Mutex::new(RecordingContainer::default()),
         }
+    }
+
+    /// Write the next recordings in `container` (ADR-0123), from the next
+    /// start on. A recording that runs keeps its container.
+    pub fn choose_recording_container(&self, container: RecordingContainer) {
+        *self
+            .container
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = container;
+        info!(
+            container = container.short_name(),
+            "the recording container was chosen"
+        );
+    }
+
+    /// Write the next recordings in `container`, if a recording may use
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// [`NotCrashSafe`] for classic MP4 and MOV, which say why; the choice
+    /// is left as it was.
+    pub fn choose_container(
+        &self,
+        container: Container,
+    ) -> Result<RecordingContainer, NotCrashSafe> {
+        let chosen = RecordingContainer::try_from(container).inspect_err(|_| {
+            warn!(%container, "a container a crash leaves unreadable was refused for recordings");
+        })?;
+        self.choose_recording_container(chosen);
+        Ok(chosen)
     }
 
     /// Recordings go to `folder` whatever the preferences say. For debug
@@ -207,6 +249,13 @@ impl RecordingFolder for RecordingsFolderService {
 
     fn file_name_template(&self) -> FileNameTemplate {
         self.template()
+    }
+
+    fn recording_container(&self) -> RecordingContainer {
+        *self
+            .container
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -666,5 +715,33 @@ mod tests {
         let Setup { service, .. } = setup(Check::default(), Some(absolute("Videos")));
         let printed = format!("{service:?}");
         assert!(!printed.contains("Videos"), "{printed}");
+    }
+
+    #[test]
+    fn recordings_go_to_the_chosen_container_and_never_to_classic_mp4_or_mov() {
+        let Setup { service, check, .. } = setup(Check::default(), Some(absolute("Videos")));
+        // Fragmented MP4 until another is chosen.
+        assert_eq!(
+            service.recording_container(),
+            RecordingContainer::FragmentedMp4
+        );
+        for container in [Container::Mkv, Container::WebM, Container::FMp4] {
+            let chosen = service.choose_container(container).unwrap();
+            assert_eq!(chosen.container(), container);
+            assert_eq!(service.recording_container(), chosen);
+        }
+        service.choose_recording_container(RecordingContainer::Matroska);
+        for container in [Container::Mp4, Container::Mov] {
+            let refused = service.choose_container(container).unwrap_err();
+            println!("{container}: {refused}");
+            assert_eq!(refused, NotCrashSafe(container));
+            assert!(refused.to_string().contains("a crash would lose all of it"));
+            // The choice is left as it was.
+            assert_eq!(service.recording_container(), RecordingContainer::Matroska);
+        }
+        // Choosing a container touches no folder.
+        assert_eq!(check.asked(), Vec::<PathBuf>::new());
+        let printed = format!("{service:?}");
+        assert!(printed.contains("Matroska"), "{printed}");
     }
 }
