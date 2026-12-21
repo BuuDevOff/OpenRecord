@@ -414,8 +414,13 @@ CI.
    program pipeline as a `VideoCapturePort` whose one session yields the
    composed frames, so pause, the audio gate's origin, a stream's
    keyframe on join and every other rule keyed on capture timestamps
-   apply unchanged. Acceptance: the 17 `program_output` tests and the
-   `program_live` hardware test pass over the canvas source.
+   apply unchanged. The frames are already in the encoder's format, so
+   the pipeline's converter hands them on (`CanvasFrames`). Acceptance:
+   a recording on the program pipeline with the canvas as its source
+   gets the canvas's frames, starts on a keyframe and leaves its pause
+   out (the `program_output` tests feed frames by hand and stay as they
+   are); the `program_live` hardware test of step 3 runs over the
+   canvas.
 3. **Wiring on NVENC.** The canvas composes with `D3d11Compositor` on
    the NVENC device and the program's converter passes its NV12 frames
    through, with no readback. rav1e keeps display capture until a CPU

@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960.00" height="760.00" viewBox="0 0 960.00 760.00" role="img" aria-labelledby="treemap-title treemap-desc" font-family="'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
-<title id="treemap-title">Open Record progress: 197 of 459 checklist items done (42.9 %)</title>
+<title id="treemap-title">Open Record progress: 198 of 459 checklist items done (43.1 %)</title>
 <desc id="treemap-desc">Treemap of TASK.md. Each tile is a section, sized by its checklist items (sub-items included) and coloured by the share of them checked.</desc>
 <rect width="960.00" height="760.00" rx="12" fill="#0A080A"/>
 <text x="24.00" y="46" font-size="22" font-weight="700" fill="#F4F1FA">Open Record progress</text>
-<text x="24.00" y="74" font-size="14" fill="#A39CB4">197 of 459 checklist items done · 42.9 %</text>
+<text x="24.00" y="74" font-size="14" fill="#A39CB4">198 of 459 checklist items done · 43.1 %</text>
 <defs><linearGradient id="treemap-ramp"><stop offset="0" stop-color="#2B2833"/><stop offset="0.5" stop-color="#7C3AED"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
 <text x="936.00" y="34" font-size="11" fill="#A39CB4" text-anchor="end">Completion</text>
 <rect x="736.00" y="44" width="200" height="10" rx="3" fill="url(#treemap-ramp)" stroke="#FFFFFF" stroke-opacity="0.14"/>
@@ -33,13 +33,13 @@
 </g>
 </g>
 <g>
-<title>2. Research and architecture: 39 of 66 items done (59 %)</title>
+<title>2. Research and architecture: 40 of 66 items done (60 %)</title>
 <clipPath id="tile-2"><rect x="26.00" y="98.00" width="234.43" height="339.20"/></clipPath>
-<rect x="26.00" y="98.00" width="234.43" height="339.20" rx="6" fill="#8449EF" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<rect x="26.00" y="98.00" width="234.43" height="339.20" rx="6" fill="#854BF0" stroke="#FFFFFF" stroke-opacity="0.14"/>
 <g clip-path="url(#tile-2)" fill="#FFFFFF">
 <text x="36.00" y="122.00" font-size="14.00" font-weight="600">2. Research and</text>
 <text x="36.00" y="140.00" font-size="14.00" font-weight="600">architecture</text>
-<text x="36.00" y="158.00" font-size="12.00" fill-opacity="0.85">39/66 · 59 %</text>
+<text x="36.00" y="158.00" font-size="12.00" fill-opacity="0.85">40/66 · 60 %</text>
 </g>
 </g>
 <g>

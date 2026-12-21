@@ -45,6 +45,35 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — The program canvas (ADR-0061 section 14, step 2)
+
+- `ProgramCanvas` (`crates/application/src/services/program_canvas.rs`)
+  is a capture port with one source, the canvas (a new
+  `VideoSourceKind::Canvas`; `ports/capture.rs` is not frozen and the UI
+  does not use it). Its session runs a thread at the frame rate that
+  lays the active scene out as the preview does, composes it with a
+  `SceneComposer` (made when the canvas opens) and delivers the frame
+  stamped with the media clock; a full queue drops and counts, as a
+  capture does. `shown()` says how many layers the last frame drew and
+  which sources were not drawn, for the note under Record.
+  `CanvasFrames` is the converter the program pipeline uses over it.
+- The preview's inputs, layers, not-drawn reasons and frame interval
+  moved to `services/scene_sources`, shared by both; the 536
+  application tests passed after the move.
+- Tests: 8 in `services/program_canvas`, five runs, all passing. The
+  recording test runs the real `ProgramOutputs` and `ProgramPipeline`
+  over the canvas with the fake encoder and muxer: 20 packets from a
+  keyframe, rising timestamps, one pause of 12 frames (10 to 22 at
+  30 fps) left out of the 0.64 s recorded. A first version read the
+  recorded time right after the pause request and failed by one frame:
+  the pause starts on the next frame of the grid, as the program tests
+  had shown. Clippy `-D warnings` clean on the workspace.
+- Gate at `2ef6b6f` (the busy stop, before this work): fmt, clippy,
+  architecture and cargo-deny clean; 2649 tests passed, 0 failed,
+  42 ignored. The first run of that gate was void: the worktree changed
+  while it compiled. Gates now run in a separate checkout of the exact
+  commit.
+
 ### 2026-12-21 — A compose port for the scene in Record and Go Live (ADR-0061 section 14, step 1)
 
 - ADR-0061 gains its implementation steps (section 14, still proposed):
