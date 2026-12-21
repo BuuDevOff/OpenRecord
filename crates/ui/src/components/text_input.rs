@@ -18,12 +18,17 @@
 //!
 //! The look follows `docs/design/visual-direction.md`: a sunken glass well
 //! as high as a button, a steady violet caret (no blinking, so nothing
-//! redraws between interactions), and the violet focus ring and glow of
-//! the other controls.
+//! redraws between interactions), the violet glow of the other controls
+//! while it has focus, and the shared focus ring ([`focus_ring`]) when the
+//! keyboard moved focus to the field or to its Show button. The ring is
+//! laid over the field, so the field keeps its size and an invalid
+//! field keeps its error border while focused.
 
 mod buffer;
 mod graphemes;
 mod keys;
+#[cfg(test)]
+mod tests;
 
 use std::fmt;
 use std::ops::Range;
@@ -41,6 +46,7 @@ use openrecord_application::ports::destinations::Secret;
 
 use self::buffer::{scroll_to_reveal, EditBuffer};
 use self::keys::{command_for, EditCommand, Os};
+use super::focus_ring::focus_ring;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{font_size, px, radius, spacing};
 
@@ -440,12 +446,22 @@ impl TextInput {
         self.set_revealed(false, cx);
     }
 
-    fn reveal_button(&self, palette: &Palette, cx: &mut Context<'_, Self>) -> impl IntoElement {
+    fn reveal_button(
+        &self,
+        palette: &Palette,
+        keyboard: bool,
+        window: &Window,
+        cx: &mut Context<'_, Self>,
+    ) -> impl IntoElement {
         let label = if self.is_revealed() { "Hide" } else { "Show" };
         let name = lowercase_first(&self.aria_label);
-        let ring = palette.focus_ring;
         let hover = palette.raised_hover;
-        let transparent = Hsla { a: 0.0, ..ring };
+        // A transparent border: the button keeps the size it had when focus
+        // coloured its border, so nothing in the field moves.
+        let transparent = Hsla {
+            a: 0.0,
+            ..palette.focus_ring
+        };
         let button = div()
             .id(ElementId::NamedInteger(
                 "text-input-reveal".into(),
@@ -453,6 +469,7 @@ impl TextInput {
             ))
             .role(Role::Button)
             .aria_label(format!("{label} {name}"))
+            .relative()
             .flex_none()
             .flex()
             .items_center()
@@ -468,14 +485,21 @@ impl TextInput {
         if !self.is_enabled() {
             return button;
         }
-        button
+        let button = button
             .track_focus(&self.reveal_focus)
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
-            .focus(move |style| style.border_color(ring))
             // Keep the press from moving the caret of the field around it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(Self::on_reveal_click))
+            .on_click(cx.listener(Self::on_reveal_click));
+        if keyboard && self.reveal_focus.is_focused(window) {
+            let ring = focus_ring(radius::SM, 1.0, palette);
+            #[cfg(test)]
+            let ring = ring.debug_selector(|| "text-input-reveal-ring".to_owned());
+            button.child(ring)
+        } else {
+            button
+        }
     }
 }
 
@@ -713,6 +737,7 @@ impl Render for TextInput {
         let shade = BoxShadow::new(px(0.0), px(1.0), palette.well_shade)
             .blur_radius(px(2.0))
             .inset();
+        let keyboard = window.last_input_was_keyboard();
         let field = div()
             .id(ElementId::NamedInteger(
                 "text-input".into(),
@@ -724,6 +749,7 @@ impl Render for TextInput {
                 Role::TextInput
             })
             .aria_label(self.aria_label.clone())
+            .relative()
             .flex()
             .items_center()
             .gap(px(spacing::XS))
@@ -738,26 +764,39 @@ impl Render for TextInput {
             .text_size(px(font_size::BODY))
             .text_color(palette.text)
             .child(div().flex_1().min_w_0().overflow_hidden().child(element));
+        #[cfg(test)]
+        let field = field.debug_selector(|| "text-input-field".to_owned());
         let field = if matches!(self.kind, InputKind::Secret { .. }) {
-            field.child(self.reveal_button(&palette, cx))
+            field.child(self.reveal_button(&palette, keyboard, window, cx))
         } else {
             field
         };
         if !self.is_enabled() {
             return field.opacity(DISABLED_OPACITY);
         }
-        let ring = palette.focus_ring;
         let glow = BoxShadow::new(px(0.0), px(0.0), shared.glow).blur_radius(shared.glow_radius);
-        field
+        let field = field
             .track_focus(&self.focus)
             .key_context("TextInput")
             .cursor(CursorStyle::IBeam)
-            .focus(move |style| style.border_color(ring).shadow(vec![shade, glow]))
+            // Any focus lights the glow; the border keeps its colour, so an
+            // invalid field stays red while it is edited.
+            .focus(move |style| style.shadow(vec![shade, glow]))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
-            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_move(cx.listener(Self::on_mouse_move));
+        // The ring follows the keyboard, as in every other control: a
+        // click into the field shows the caret and the glow, no ring.
+        if keyboard && self.focus.is_focused(window) {
+            let ring = focus_ring(radius::MD, 1.0, &palette);
+            #[cfg(test)]
+            let ring = ring.debug_selector(|| "text-input-ring".to_owned());
+            field.child(ring)
+        } else {
+            field
+        }
     }
 }
 
