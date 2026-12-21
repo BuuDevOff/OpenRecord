@@ -13,6 +13,8 @@
 //!
 //! [`SceneService`]: openrecord_application::services::scene::SceneService
 
+#[cfg(all(test, debug_assertions))]
+mod accessible_names_tests;
 #[cfg(debug_assertions)]
 mod demo;
 mod files;

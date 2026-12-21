@@ -19,7 +19,8 @@ use super::widgets::{flag_button, streak, DragPreview, ICON, ROW_GAP, SOURCE_ROW
 use super::{Pane, Removal, RenameTarget, ScenesRail};
 use crate::components::motion;
 use crate::components::{
-    chevron, empty_state, focus_ring, ghost_button, glass_panel, IconName, RING_ROOM,
+    chevron, empty_state, focus_ring, ghost_button, glass_panel, pointer_tooltip, IconName,
+    RING_ROOM,
 };
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -79,7 +80,7 @@ impl ScenesRail {
         }
         let body = match (rows, scene_name) {
             (Some(rows), Some(scene_name)) if !rows.is_empty() => self
-                .tree(&rows, &scene_name, &arriving, palette, cx)
+                .tree(&rows, &scene_name, &arriving, palette, window, cx)
                 .into_any_element(),
             (Some(_), _) => div()
                 .flex_1()
@@ -135,6 +136,7 @@ impl ScenesRail {
         scene_name: &str,
         arriving: &HashSet<u64>,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
         let ringed = self.visible_focus.as_ref() == Some(&self.focus.sources);
@@ -161,7 +163,7 @@ impl ScenesRail {
         };
         for row in rows {
             let is_cursor = cursor == Some(row.item);
-            let element = self.source_row(row, is_cursor, ringed && is_cursor, palette, cx);
+            let element = self.source_row(row, is_cursor, ringed && is_cursor, palette, window, cx);
             let key = row.item.get();
             tree = if arriving.contains(&key) {
                 tree.child(motion::arrive(element, ("source-arrive", key)))
@@ -184,6 +186,7 @@ impl ScenesRail {
         is_cursor: bool,
         ringed: bool,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> AnyElement {
         let id = row.item;
@@ -223,15 +226,15 @@ impl ScenesRail {
         if let RowKind::Group { expanded, .. } = row.kind {
             base = base
                 .aria_expanded(expanded)
-                .child(Self::chevron_button(id, expanded, palette, cx));
+                .child(Self::chevron_button(row, expanded, palette, window, cx));
         }
         if in_group {
             base = base.child(indent_guide(palette));
         }
         let mut base = base
             .child(text)
-            .child(Self::eye(row, palette, cx))
-            .child(Self::lock(row, palette, cx))
+            .child(Self::eye(row, palette, window, cx))
+            .child(Self::lock(row, palette, window, cx))
             .on_click(cx.listener(move |rail, event: &ClickEvent, window, cx| {
                 if event.click_count() >= 2 && !event.is_keyboard() {
                     if let Some(scene) = rail.active {
@@ -302,14 +305,26 @@ impl ScenesRail {
         )
     }
 
+    /// The chevron that opens or folds a group. It takes no focus: the
+    /// tree's Left and Right keys do the same.
     fn chevron_button(
-        group: SceneItemId,
+        row: &SourceRow,
         expanded: bool,
         palette: &Palette,
+        window: &mut Window,
         cx: &mut Context<'_, Self>,
     ) -> Stateful<Div> {
-        div()
+        let group = row.item;
+        let label: SharedString = if expanded {
+            format!("Collapse {}", row.name).into()
+        } else {
+            format!("Expand {}", row.name).into()
+        };
+        let button = div()
             .id(("source-group-chevron", group.get()))
+            .role(Role::Button)
+            .aria_label(label.clone())
+            .aria_expanded(expanded)
             .flex()
             .flex_none()
             .items_center()
@@ -319,10 +334,23 @@ impl ScenesRail {
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |rail, _, _, cx| rail.toggle_group(group, cx)))
-            .child(chevron(expanded, ICON, palette.text_muted))
+            .child(chevron(expanded, ICON, palette.text_muted));
+        pointer_tooltip(
+            button,
+            ("source-group-chevron-tip", group.get()),
+            label,
+            palette,
+            window,
+            cx,
+        )
     }
 
-    fn eye(row: &SourceRow, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn eye(
+        row: &SourceRow,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
         let id = row.item;
         let visible = row.visibility.flag();
         let (icon_name, color) = if visible {
@@ -330,19 +358,35 @@ impl ScenesRail {
         } else {
             (IconName::EyeOff, palette.text_faint)
         };
-        flag_button(
+        let label: SharedString = format!("Show {}", row.name).into();
+        let button = flag_button(
             ("source-eye", id.get()),
             icon_name,
             color,
-            format!("Show {}", row.name),
+            label.clone(),
             visible,
             palette,
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |rail, _, _, cx| rail.set_visible(id, !visible, cx)))
+        .on_click(cx.listener(move |rail, _, _, cx| rail.set_visible(id, !visible, cx)));
+        #[cfg(test)]
+        let button = button.debug_selector(move || format!("source-eye-{}", id.get()));
+        pointer_tooltip(
+            button,
+            ("source-eye-tip", id.get()),
+            label,
+            palette,
+            window,
+            cx,
+        )
     }
 
-    fn lock(row: &SourceRow, palette: &Palette, cx: &mut Context<'_, Self>) -> Stateful<Div> {
+    fn lock(
+        row: &SourceRow,
+        palette: &Palette,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) -> Stateful<Div> {
         let id = row.item;
         let locked = row.locked;
         let (icon_name, color) = if locked {
@@ -350,16 +394,27 @@ impl ScenesRail {
         } else {
             (IconName::LockOpen, palette.text_faint)
         };
-        flag_button(
+        let label: SharedString = format!("Lock {}", row.name).into();
+        let button = flag_button(
             ("source-lock", id.get()),
             icon_name,
             color,
-            format!("Lock {}", row.name),
+            label.clone(),
             locked,
             palette,
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |rail, _, _, cx| rail.set_locked(id, !locked, cx)))
+        .on_click(cx.listener(move |rail, _, _, cx| rail.set_locked(id, !locked, cx)));
+        #[cfg(test)]
+        let button = button.debug_selector(move || format!("source-lock-{}", id.get()));
+        pointer_tooltip(
+            button,
+            ("source-lock-tip", id.get()),
+            label,
+            palette,
+            window,
+            cx,
+        )
     }
 
     fn on_tree_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<'_, Self>) {

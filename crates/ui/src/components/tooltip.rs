@@ -10,13 +10,18 @@
 //! tooltip shown by the pointer alone watches keystrokes while it shows.
 //! The tooltip's state lives in element state; nothing runs while no
 //! tooltip shows.
+//!
+//! An icon-only control is named by its tooltip: the caller gives it the
+//! same text as its accessible name. A control that takes no focus (a
+//! button inside a tree row, whose keys the tree handles) uses
+//! [`pointer_tooltip`].
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    anchored, canvas, deferred, div, point, prelude::*, Anchor, App, Bounds, Div, FocusHandle,
-    KeyDownEvent, Pixels, Role, SharedString, Stateful, Subscription, Task, Window,
+    anchored, canvas, deferred, div, point, prelude::*, Anchor, App, Bounds, Div, ElementId,
+    FocusHandle, KeyDownEvent, Pixels, Role, SharedString, Stateful, Subscription, Task, Window,
 };
 
 use super::panel::lift;
@@ -46,20 +51,57 @@ struct TooltipState {
 }
 
 /// `element` with a tooltip saying `text`. `key` names the tooltip's
-/// state, once per view; `focus` is the control's focus handle. A static
-/// text, or one the caller keeps, costs no allocation: the bubble is
-/// built only while it shows.
+/// state, once per view (a row's control adds the row's id); `focus` is
+/// the control's focus handle. A static text, or one the caller keeps,
+/// costs no allocation: the bubble is built only while it shows.
 pub fn tooltip(
     element: Stateful<Div>,
-    key: &'static str,
+    key: impl Into<ElementId>,
     text: impl Into<SharedString>,
     focus: &FocusHandle,
     palette: &Palette,
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
-    let state = window.use_keyed_state(key, cx, |_, _| TooltipState::default());
     let focused = focus.is_focused(window);
+    with_tooltip(
+        element,
+        key.into(),
+        text.into(),
+        focused,
+        palette,
+        window,
+        cx,
+    )
+}
+
+/// `element`, a control that never takes the focus, with a tooltip
+/// saying `text` while the pointer rests on it. The keyboard reaches what
+/// it does another way (a tree row's keys); its accessible name says the
+/// same as the tooltip.
+pub fn pointer_tooltip(
+    element: Stateful<Div>,
+    key: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    with_tooltip(element, key.into(), text.into(), false, palette, window, cx)
+}
+
+/// `element` with the tooltip `text`, `focused` when the control has the
+/// focus.
+fn with_tooltip(
+    element: Stateful<Div>,
+    key: ElementId,
+    text: SharedString,
+    focused: bool,
+    palette: &Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let state = window.use_keyed_state(key, cx, |_, _| TooltipState::default());
     let by_keyboard = focused && window.last_input_was_keyboard();
     if state.read(cx).focused != focused {
         // The focus came or went: a new visit shows the tooltip again.
@@ -92,7 +134,7 @@ pub fn tooltip(
             }
         });
     if visible {
-        element.child(bubble(text.into(), laid_out, palette))
+        element.child(bubble(text, laid_out, palette))
     } else {
         element
     }
@@ -262,5 +304,58 @@ mod tests {
         // The focus is elsewhere; Escape still hides it.
         press(&mut cx, "escape");
         assert!(!shown(&mut cx), "hidden after Escape");
+    }
+
+    /// Two rows, each with a control that takes no focus and its own
+    /// tooltip, keyed by the row.
+    fn open_rows() -> VisualTestContext {
+        let palette = headless::palette();
+        let (cx, _) = headless::open((), move |(), window, cx| {
+            let mut rows = div().flex().flex_col().gap(px(control::MD));
+            for (row, selector, text) in [(1_u64, "first", "Hide Camera"), (2, "second", "Lock")] {
+                let control = div()
+                    .id(("row-control", row))
+                    .debug_selector(move || selector.to_owned())
+                    .size(px(control::SM));
+                rows = rows.child(pointer_tooltip(
+                    control,
+                    ("row-tooltip", row),
+                    text,
+                    &palette,
+                    window,
+                    cx,
+                ));
+            }
+            rows.into_any_element()
+        });
+        cx
+    }
+
+    #[test]
+    fn a_pointer_tooltip_shows_for_the_row_under_the_pointer_only() {
+        let mut cx = open_rows();
+        let first = centre(&mut cx, "first");
+        cx.simulate_mouse_move(first, None, Modifiers::none());
+        assert!(!shown(&mut cx), "not at once");
+        cx.executor().advance_clock(motion::TOOLTIP_DELAY);
+        cx.run_until_parked();
+        assert!(shown(&mut cx), "shown after the delay");
+        let bubble = cx.debug_bounds("tooltip").expect("the bubble is drawn");
+        let control = cx.debug_bounds("first").expect("the control is drawn");
+        assert!(bubble.top() >= control.bottom(), "under its own row");
+        // Escape hides it while the pointer stays.
+        press(&mut cx, "escape");
+        assert!(!shown(&mut cx), "hidden after Escape");
+        // The other row's tooltip has its own state: it waits for the delay
+        // and then shows.
+        let second = centre(&mut cx, "second");
+        cx.simulate_mouse_move(second, None, Modifiers::none());
+        assert!(!shown(&mut cx), "the second row's waits for the delay");
+        cx.executor().advance_clock(motion::TOOLTIP_DELAY);
+        cx.run_until_parked();
+        assert!(shown(&mut cx), "the second row's shows");
+        let bubble = cx.debug_bounds("tooltip").expect("the bubble is drawn");
+        let control = cx.debug_bounds("second").expect("the control is drawn");
+        assert!(bubble.top() >= control.bottom(), "under the second row");
     }
 }
