@@ -22,7 +22,10 @@
 //! steps). The strip edits of one gesture, such as a fader drag or a held
 //! key ([`EditGesture`]), make one undo step together
 //! ([`AudioRoutingService::set_strip`]), and so do the trim edits of an
-//! input ([`AudioRoutingService::set_input_trim`], ADR-0110). Removing a destination's mix (the destination was deleted)
+//! input ([`AudioRoutingService::set_input_trim`], ADR-0110) and the gain
+//! edits of one connection
+//! ([`AudioRoutingService::set_connection_gain`], the routing matrix's
+//! crosspoints). Removing a destination's mix (the destination was deleted)
 //! applies to both documents at once and clears the history, so an undo
 //! cannot bring back the mix of a destination that no longer exists.
 //!
@@ -35,9 +38,10 @@ use openrecord_domain::audio_routing::limits::{
     is_valid_gain, is_valid_name, MAX_EFFECT_CHAINS, MAX_PRESETS,
 };
 use openrecord_domain::audio_routing::{
-    default_document, validate, AudioRoutingState, CommandError, DestinationMix, Effect,
-    EffectChain, EffectError, EffectPresetId, EffectSlot, Input, InputId, NodeRef, PresetId,
-    RoutingCommand, RoutingDocument, RoutingIssue, RoutingPreset, Strip, ValidatedRouting,
+    default_document, validate, AudioRoutingState, CommandError, Connection, ConnectionId,
+    DestinationMix, Effect, EffectChain, EffectError, EffectPresetId, EffectSlot, Input, InputId,
+    NodeRef, PresetId, RoutingCommand, RoutingDocument, RoutingIssue, RoutingPreset, Strip,
+    ValidatedRouting,
 };
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
@@ -59,6 +63,13 @@ pub const MAX_HISTORY: usize = 100;
 /// a new number starts a new step.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct EditGesture(pub u64);
+
+/// What a gesture edits: a node, or one connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gestured {
+    Node(NodeRef),
+    Connection(ConnectionId),
+}
 
 /// What an edit led to.
 #[derive(Debug, Clone, PartialEq)]
@@ -124,6 +135,13 @@ pub enum AudioRoutingError {
     /// changed.
     #[error("the trim of {0} must be a gain from silence to +24 dB")]
     InvalidTrim(NodeRef),
+    /// A connection's gain is not a gain from silence to +24 dB; nothing
+    /// changed.
+    #[error("the gain of the connection from {0} to {1} must be from silence to +24 dB")]
+    InvalidConnectionGain(NodeRef, NodeRef),
+    /// No direct connection joins the two nodes; nothing changed.
+    #[error("no connection from {0} to {1}")]
+    NoConnection(NodeRef, NodeRef),
     /// The undo history is empty.
     #[error("nothing to undo")]
     NothingToUndo,
@@ -138,9 +156,9 @@ struct Inner {
     issues: Vec<RoutingIssue>,
     undo: Vec<RoutingCommand>,
     redo: Vec<RoutingCommand>,
-    /// The gesture whose step is on top of the undo history, and the node
-    /// it edits; any other change ends it.
-    gesture: Option<(EditGesture, NodeRef)>,
+    /// The gesture whose step is on top of the undo history, and what it
+    /// edits; any other change ends it.
+    gesture: Option<(EditGesture, Gestured)>,
     engine: Option<Arc<dyn AudioEnginePort>>,
 }
 
@@ -260,12 +278,12 @@ impl AudioRoutingService {
     }
 
     /// [`edit_with`](Self::edit_with) under `gesture`, a gesture on one
-    /// node: an edit that continues the gesture on top of the undo
+    /// node or connection: an edit that continues the gesture on top of the undo
     /// history adds no step, so the step it began goes back to before
     /// the gesture. `None` always adds a step and ends any gesture.
     fn edit_in(
         &self,
-        gesture: Option<(EditGesture, NodeRef)>,
+        gesture: Option<(EditGesture, Gestured)>,
         build: impl FnOnce(&mut RoutingDocument) -> Option<RoutingCommand>,
     ) -> Result<EditOutcome, AudioRoutingError> {
         let mut inner = self.lock();
@@ -301,13 +319,13 @@ impl AudioRoutingService {
         let inverse = command.apply(&mut draft)?;
         inner.draft = draft;
         let continues = gesture.is_some()
-            && inner.gesture == gesture.map(|g| (g, node))
+            && inner.gesture == gesture.map(|g| (g, Gestured::Node(node)))
             && !inner.undo.is_empty();
         if !continues {
             push_bounded(&mut inner.undo, inverse);
         }
         inner.redo.clear();
-        inner.gesture = gesture.map(|g| (g, node));
+        inner.gesture = gesture.map(|g| (g, Gestured::Node(node)));
         self.commit(&mut inner)
     }
 
@@ -329,7 +347,7 @@ impl AudioRoutingService {
             return Err(AudioRoutingError::InvalidTrim(node));
         }
         let mut unknown = false;
-        let outcome = self.edit_in(gesture.map(|g| (g, node)), |draft| {
+        let outcome = self.edit_in(gesture.map(|g| (g, Gestured::Node(node))), |draft| {
             let Some(current) = draft.inputs.iter().find(|i| i.id == input) else {
                 unknown = true;
                 return None;
@@ -344,6 +362,54 @@ impl AudioRoutingService {
         })?;
         if unknown {
             return Err(CommandError::UnknownNode(node).into());
+        }
+        Ok(outcome)
+    }
+
+    /// Set the linear gain (1.0 = unity) of the direct connection from
+    /// `from` to `to`, such as a crosspoint of the routing matrix. Edits
+    /// under the same `gesture` on the same connection, one after the
+    /// other, make one undo step, as [`set_strip`](Self::set_strip) does.
+    /// A gain outside `0..=MAX_GAIN`, or no such connection in the draft,
+    /// is refused before anything changes; the same gain again changes
+    /// nothing.
+    pub fn set_connection_gain(
+        &self,
+        from: NodeRef,
+        to: NodeRef,
+        gain: f32,
+        gesture: Option<EditGesture>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        if !is_valid_gain(gain) {
+            return Err(AudioRoutingError::InvalidConnectionGain(from, to));
+        }
+        let Some(connection) = self
+            .lock()
+            .draft
+            .connections
+            .iter()
+            .find(|c| c.from == from && c.to == to)
+            .map(|c| c.id)
+        else {
+            return Err(AudioRoutingError::NoConnection(from, to));
+        };
+        let target = gesture.map(|g| (g, Gestured::Connection(connection)));
+        let mut missing = false;
+        let outcome = self.edit_in(target, |draft| {
+            let Some(current) = draft.connection(connection) else {
+                missing = true;
+                return None;
+            };
+            if current.gain.to_bits() == gain.to_bits() {
+                return None;
+            }
+            Some(RoutingCommand::UpdateConnection(Box::new(Connection {
+                gain,
+                ..current.clone()
+            })))
+        })?;
+        if missing {
+            return Err(CommandError::UnknownConnection(connection).into());
         }
         Ok(outcome)
     }
@@ -513,7 +579,7 @@ impl AudioRoutingService {
         change: impl FnOnce(&mut EffectChain) -> Result<(), EffectError>,
     ) -> Result<EditOutcome, AudioRoutingError> {
         let mut refused = None;
-        let outcome = self.edit_in(gesture.map(|g| (g, node)), |draft| {
+        let outcome = self.edit_in(gesture.map(|g| (g, Gestured::Node(node))), |draft| {
             if !draft.contains(node) {
                 refused = Some(CommandError::UnknownNode(node).into());
                 return None;
@@ -1327,6 +1393,90 @@ pub(crate) mod tests {
         }
         assert_eq!(steps, 4);
         assert_eq!(service.document(), document);
+    }
+
+    #[test]
+    fn connection_gains_of_one_gesture_are_one_undo_step_and_reach_the_engine() {
+        let rig = rig();
+        let service = &rig.service;
+        let document = service.document();
+        let desktop = NodeRef::Input(document.inputs[0].id);
+        let track = NodeRef::Track(document.tracks[1].id);
+        service
+            .edit_with(|draft| {
+                draft.matrix_cell_command(document.inputs[0].id, document.tracks[1].id, true)
+            })
+            .unwrap();
+        let connected = service.document();
+        let gain_of = |service: &AudioRoutingService| {
+            service
+                .document()
+                .connections
+                .iter()
+                .find(|c| c.from == desktop && c.to == track)
+                .map(|c| c.gain)
+        };
+        assert_eq!(gain_of(service), Some(1.0));
+        let plans = rig.engine.count();
+        let held = Some(EditGesture(3));
+        for gain in [0.9, 0.8, 0.5] {
+            assert_eq!(
+                service
+                    .set_connection_gain(desktop, track, gain, held)
+                    .unwrap(),
+                EditOutcome::Applied
+            );
+        }
+        assert_eq!(gain_of(service), Some(0.5));
+        assert_eq!(
+            rig.engine.count(),
+            plans + 3,
+            "each edit reached the engine"
+        );
+        assert_eq!(
+            service
+                .set_connection_gain(desktop, track, 0.5, held)
+                .unwrap(),
+            EditOutcome::Unchanged
+        );
+        // One undo goes back to before the key was held.
+        service.undo().unwrap();
+        assert_eq!(service.document(), connected);
+        // A strip gesture with the same number on the track is its own
+        // step.
+        service
+            .set_connection_gain(desktop, track, 0.25, Some(EditGesture(4)))
+            .unwrap();
+        service
+            .set_strip(
+                track,
+                Strip {
+                    gain: 0.5,
+                    ..Strip::default()
+                },
+                Some(EditGesture(4)),
+            )
+            .unwrap();
+        service.undo().unwrap();
+        assert_eq!(gain_of(service), Some(0.25));
+        service.undo().unwrap();
+        assert_eq!(service.document(), connected);
+
+        // Out of range, or no connection: refused, nothing changes.
+        let saves = rig.repository.saves();
+        for gain in [-0.5, 16.0, f32::NAN] {
+            assert!(matches!(
+                service.set_connection_gain(desktop, track, gain, None),
+                Err(AudioRoutingError::InvalidConnectionGain(..))
+            ));
+        }
+        let other = NodeRef::Track(document.tracks[2].id);
+        assert!(matches!(
+            service.set_connection_gain(desktop, other, 0.5, None),
+            Err(AudioRoutingError::NoConnection(from, to)) if from == desktop && to == other
+        ));
+        assert_eq!(rig.repository.saves(), saves);
+        assert_eq!(service.document(), connected);
     }
 
     #[test]
