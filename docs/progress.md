@@ -45,6 +45,29 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — A scene source that never sends a picture is said, and when the scene tests may run
+
+- Review finding on step 3, fixed before any push: after the first
+  frame's two-second wait, a source that still sent nothing was counted
+  as waiting forever, so a scene whose only source never delivered
+  recorded black with no note under Record. Once the first frame is
+  sent, such a source is now among the sources not drawn ("This source
+  has not sent a picture yet."), laid out again at that moment so the
+  very first frame says it; the note then reads "No source of the scene
+  is drawn yet: the recording is black." Test
+  `a_source_that_never_delivers_holds_the_first_frame_no_longer_than_the_bound`
+  now asserts it. Canvas tests: 10 passed, three runs.
+- Audio during the wait: checked in `program_output.rs`, not changed.
+  A recording's branch drops audio presented before its first video
+  keyframe (`take_audio`, counted in `audio_before_start`), so a file
+  never opens on sound without a picture.
+- When the NVENC scene tests count as evidence: this desktop never reads
+  0 % GPU (Parsec, Spotify, WebView). A run counts when the NVENC
+  encoder reads 0 % and no game is in `nvidia-smi`'s compute list; a
+  pass there is evidence, a failure there is inconclusive and is run
+  again before any fix. Not run tonight: the encoder read 64 % (owner
+  recording or streaming).
+
 ### 2026-12-21 — The disk space levels of Record are settings
 
 - `TASK.md` 8.4b, part: the warning and stop levels in the preferences.
