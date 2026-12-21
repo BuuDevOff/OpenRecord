@@ -1,0 +1,784 @@
+# Instant Delay Engine — specification
+
+Status: **planned, not implemented.** Decision record:
+[ADR-0089](../adr/0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md)
+(proposed). Tasks: `TASK.md` section 17. Owner request of 2026-12-21.
+
+Instant Delay lets a streamer add, raise, lower or remove a broadcast
+delay during a live stream, without restarting the stream, the RTMP
+connections, the encoder or the app. It targets competitive games
+(stream sniping, leaked positions and voice) and live productions.
+
+Every figure in this document marked as a budget or target is a goal to
+measure, not a result. Nothing here has been measured.
+
+## 1. Product rules
+
+### 1.1 The limit
+
+| Rule | Value |
+|---|---|
+| Minimum | 0 s (off) |
+| Maximum | **1200 s = 20 minutes**, a final product decision |
+| Step | 1 second |
+| Not allowed | negative values, fractions of a second, milliseconds, an unlimited mode |
+
+The limit applies in every layer: the domain value, the services, the
+UI, configuration and preference files, shortcuts, presets, and any
+future API, Stream Deck integration or plugin. Public and saved values
+are whole seconds. Inside the pipeline, timestamps keep the media
+clock's full precision; the limit is never a reason to round them.
+
+The limit is on the delay Open Record adds. Network latency and the
+platforms' own latency (ingest, transcoding, player buffers) come on
+top and are shown separately. Storage margins (whole GOPs, queues)
+never let the configured delay exceed 1200 s.
+
+### 1.2 Entry in seconds or minutes
+
+Two synchronized entry modes:
+
+- **Seconds:** a whole number from 0 to 1200.
+- **Minutes and seconds (MM:SS):** minutes 0 to 20, seconds 0 to 59,
+  and 20 minutes only with 00 seconds (20:00 is the maximum).
+
+| Seconds | MM:SS |
+|---|---|
+| 0 | 00:00 |
+| 1 | 00:01 |
+| 15 | 00:15 |
+| 30 | 00:30 |
+| 45 | 00:45 |
+| 60 | 01:00 |
+| 90 | 01:30 |
+| 120 | 02:00 |
+| 180 | 03:00 |
+| 300 | 05:00 |
+| 600 | 10:00 |
+| 900 | 15:00 |
+| 1199 | 19:59 |
+| 1200 | 20:00 |
+
+Switching mode never changes the value. The control offers a unit
+switch, direct entry, a slider by the second, step buttons, keyboard
+use, immediate validation (a partial entry while typing is kept as
+text and not applied until it is valid), the preferred unit saved, and
+an Apply step that can be made automatic.
+
+### 1.3 Presets
+
+Built in: OFF, 15 s, 30 s, 45 s, 1 min, 1 min 30 s, 2 min, 3 min,
+5 min, 10 min, 15 min, 20 min, Custom. User presets can be added,
+renamed and bound to a shortcut; each holds whole seconds within the
+limit.
+
+### 1.4 Terms
+
+| Term | Meaning |
+|---|---|
+| Target delay | The delay the user asked for. |
+| Built delay | How far behind capture the output currently is. |
+| Effective delay | The built delay at the last splice, between the target and the target plus one GOP. |
+| Building | The phase in which filler plays and the built delay grows toward the target. |
+| Protection requested | The user turned protection on with a delay. |
+| Protection active | Every packet leaving for a protected destination satisfies the leak guard (§ 6). |
+| Output latency | Built delay plus Open Record's own queues. |
+| Network and platform latency | Outside Open Record; estimated or unknown, never added to the target. |
+
+The UI never shows protection as active while it is only requested.
+
+## 2. What exists and what is reused
+
+Read in the code on `main` at `26141b7`, 2026-12-21.
+
+| Component | Where | Reuse |
+|---|---|---|
+| `EncodedPacket` (shared `Bytes`, pts/dts, keyframe flag) | `crates/application/src/ports/encoding.rs` | stored as is, plus store metadata; the frozen port does not change |
+| Codec configuration per session | `VideoEncoder::codec_config`, `ProgramVideo` | kept per epoch in the store |
+| Program pipeline and fan-out thread | `services/program_output.rs` (ADR-0072, ADR-0075) | the store is fed from the fan-out with a non-blocking hand-off |
+| Lanes, congestion policy, workers | `services/streaming.rs`, `streaming/queue.rs`, `streaming/worker.rs` (ADR-0023) | unchanged for delay 0; a cursor feeds a delayed lane |
+| RTMP connection, rebasing, sequence headers | `crates/streaming/src/connection.rs` | unchanged; the output timeline keeps its DTS monotonic |
+| `Timestamp`, `FrameRate`, `MediaClock` | `crates/media-core/src/time.rs` | exact offsets for splices; capture times from the app-wide clock |
+| Encoded-packet rebasing | `RecordBranch::rebased` | precedent for the output timeline |
+| Pause timeline | `services/pause.rs` | precedent for cutting spans (it works on raw frames, not packets) |
+| Disk space guard, monitor, emergency reserve | `services/disk_space_*`, `ports/emergency_reserve.rs` (ADR-0084) | space check before activation and while running, once wired (8.4b) |
+| Atomic preference writes, format 7 | `crates/storage/src/preferences.rs` | delay settings and presets (a format bump) |
+| Global hotkeys port | `ports/global_hotkeys.rs` (ADR-0065) | shortcuts, once an OS adapter exists |
+| Telemetry metrics | `crates/telemetry/src/metrics.rs`, `media.rs` | delay and I/O metrics |
+| Transport bar | `crates/ui/src/views/production/transport.rs` | the quick control |
+| Settings: Recovery page ("Replay buffer, disk reserve and recovery journal") | `crates/ui/src/views/settings` | storage settings next to the replay buffer |
+
+Planned only, not built: the replay buffer (8.3, ADR-0061 §6), global
+hotkeys on any OS, per-destination audio mixes in the stream (9.4b),
+Record and Go Live on one encoder (9.6c), SRT and WHIP (9.2c).
+
+## 3. Architecture
+
+### 3.1 Overview
+
+```mermaid
+flowchart LR
+    CAP[Capture] --> CAN[Canvas and GPU composition]
+    CAN --> ENC[Encode loop]
+    AUD[Audio engine and streaming mix] --> AENC[AAC encoder]
+    ENC --> FAN[Fan-out thread]
+    AENC --> FAN
+    FAN -->|delay 0| LANE0[Lane: private server]
+    FAN -->|blocking, bounded| REC[Recording muxer]
+    FAN -->|try_send| HAND[Bounded hand-off]
+    HAND --> WR[Store writer thread]
+    WR --> STORE[(Shared encoded packet store)]
+    STORE --> SCH[Delay scheduler thread]
+    SCH --> GUARD[Leak guard]
+    GUARD --> LANE1[Lane: Twitch]
+    GUARD --> LANE2[Lane: YouTube]
+    STORE --> RB[Replay buffer cursor]
+    LANE0 --> NET[RTMP workers]
+    LANE1 --> NET
+    LANE2 --> NET
+```
+
+### 3.2 Packet flow
+
+```mermaid
+sequenceDiagram
+    participant F as Fan-out
+    participant H as Hand-off queue
+    participant W as Store writer
+    participant S as Store
+    participant C as Scheduler cursor
+    participant G as Leak guard
+    participant L as Lane
+    F->>H: try_send(packet, capture time)
+    Note over F,H: never waits, and a full queue is recorded as a gap
+    H->>W: packet
+    W->>S: append record (epoch, times, flags, payload, checksum)
+    loop every release time
+        C->>S: read next record
+        C->>C: map to output timeline
+        C->>G: packet, capture time
+        G->>L: forward when capture time + delay <= now
+    end
+```
+
+### 3.3 Circular storage
+
+```mermaid
+flowchart LR
+    subgraph RING[Preallocated ring file]
+        B0[Block 0] --> B1[Block 1] --> B2[Block 2] --> B3[...] --> BN[Block N]
+        BN -.wraps.-> B0
+    end
+    W[Writer position] --> B2
+    OLD[Oldest retained block] --> B0
+    IDX[RAM: keyframe index and block index] --- RING
+```
+
+Each block (about 1 MiB, sector aligned) holds records with inline
+headers and a checksum. The writer advances; a block is reused only
+when no cursor needs it and it is older than the retention. A cursor
+that would read an overwritten block learns it from the block's
+sequence number and goes to the fallback; it never reads stale data as
+if it were current.
+
+### 3.4 Replay buffer on the same store
+
+```mermaid
+flowchart LR
+    STORE[(Shared store)] --> D1[Cursor: Twitch at now - 120 s]
+    STORE --> D2[Cursor: YouTube at now - 90 s]
+    STORE --> RB[Replay buffer: last 15 s]
+    RB -->|save| CLIP[Clip writer, off the streaming threads]
+    STORE --> SKIP[Skipped span saved as clip]
+```
+
+The replay buffer (8.3) is a reader: "save the last N seconds" takes a
+snapshot of positions from the keyframe at or before now − N and writes
+a file through the muxing port. With no delay active, the replay buffer
+alone keeps the store awake with a RAM window only.
+
+### 3.5 Independent readers
+
+```mermaid
+flowchart TB
+    W[Writer: newest record] --- P0
+    P0[now] --> P1[now - 60 s: TikTok cursor]
+    P1 --> P2[now - 90 s: YouTube cursor]
+    P2 --> P3[now - 120 s: Twitch and Kick share a position]
+    P3 --> P4[retention limit: largest delay + GOP margin]
+```
+
+Cursors at the same position share their read-ahead. Retention follows
+the slowest active cursor and never exceeds 1200 s of content plus the
+margin. A cursor that falls behind retention (a stalled destination)
+cannot pin blocks: it is told it was overrun and goes to the fallback.
+
+### 3.6 Concurrency boundaries
+
+```mermaid
+flowchart LR
+    subgraph RT[Real-time, never blocked by the store]
+        CAPT[Capture] --> CANV[Canvas] --> ENCT[Encode] --> FANT[Fan-out]
+        AE[Audio engine]
+    end
+    subgraph IO[Store threads]
+        WRT[Writer: blocking file I/O, low I/O priority]
+        SCHT[Scheduler: timed waits, one for all cursors]
+    end
+    subgraph NETT[Existing]
+        LW[Lane workers]
+    end
+    FANT -->|try_send, bounded| WRT
+    SCHT -->|bounded lane queue| LW
+    UI[UI and commands] -->|one-slot mailbox| SCHT
+```
+
+| Thread | Exists | Blocks on | Must never block |
+|---|---|---|---|
+| Fan-out | yes | the recording's bounded send (today) | on the store: `try_send` only |
+| Store writer | new, only while active | file writes | the fan-out |
+| Delay scheduler | new, only while active | timed waits, read-ahead | the lanes (bounded push, existing policy) |
+| Lane workers | yes | sockets | unchanged |
+
+### 3.7 Layers
+
+| Part | Layer | Crate |
+|---|---|---|
+| `StreamDelay` (0..=1200 s), MM:SS parsing, presets, state types | Domain | `openrecord-domain` |
+| Controller, scheduler, cursors, output timeline, leak guard, fallback | Application service | `openrecord-application` |
+| Packet store port | Application port (new) | `openrecord-application` |
+| Ring file adapter and platform I/O | Adapter | `openrecord-storage` |
+| Metrics | Adapter | `openrecord-telemetry` |
+| Quick control, Settings, presets, shortcuts | UI | `openrecord-ui` |
+| Wiring, folder, disk space monitor | Composition root | `openrecord-desktop` |
+
+No layer rule of ADR-0002 changes, and `xtask check-architecture` must
+keep passing. The frozen ports (`encoding.rs`, `muxing.rs`,
+`program.rs`) are not changed by this design.
+
+## 4. Store model
+
+### 4.1 Record
+
+| Field | Type (indicative) | Why |
+|---|---|---|
+| epoch | u32 | encoder session and codec configuration |
+| track | u8 | video or audio track index |
+| flags | u8 | keyframe |
+| pts, dts | i64 ticks + u32 time base | the packet's own timestamps |
+| capture time | i64 ns, media clock | the leak guard and the delay |
+| length | u32 | payload size |
+| checksum | u32 (CRC-32) | detects a torn or corrupt record |
+| payload | bytes | copied once from the packet |
+
+The epoch table keeps each epoch's codec configuration (avcC, hvcC or
+av1C, AudioSpecificConfig) and frame rate.
+
+### 4.2 Sizing
+
+`storage_bytes = total_bitrate_bits_per_second × delay_seconds / 8`
+
+Video alone, decimal units (1 MB = 10⁶ bytes):
+
+| Bitrate | 1 min | 5 min | 10 min | 20 min |
+|---|---|---|---|---|
+| 4 Mbit/s | 30 MB | 150 MB | 300 MB | 600 MB |
+| 6 Mbit/s | 45 MB | 225 MB | 450 MB | 900 MB |
+| 8 Mbit/s | 60 MB | 300 MB | 600 MB | 1.2 GB |
+| 12 Mbit/s | 90 MB | 450 MB | 900 MB | 1.8 GB |
+| 20 Mbit/s | 150 MB | 750 MB | 1.5 GB | 3 GB |
+| 30 Mbit/s | 225 MB | 1.125 GB | 2.25 GB | 4.5 GB |
+| 50 Mbit/s | 375 MB | 1.875 GB | 3.75 GB | 7.5 GB |
+
+Add: the audio track (160 kbit/s is 24 MB in 20 min), record headers
+(about 40 bytes per packet: about 4 MB in 20 min at 30 fps with audio),
+whole GOPs of margin at each end (2 × 2 s at the profile's maximum
+rate), and block padding. VBR profiles are sized from their maximum
+rate and buffer size, never their average. Retention is the largest
+active delay, so a 24 h stream with a 20 min delay keeps 20 minutes.
+
+The UI shows before activation: space needed, space free on the chosen
+volume, estimated write and read rates, estimated data written per hour
+(6 Mbit/s writes 2.7 GB per hour of streaming), and the memory budget.
+
+### 4.3 Memory model
+
+Process memory is counted as private bytes. The OS file cache, mapped
+views, and memory held by consumers (packets still in lane queues) are
+reported separately.
+
+The 16 MiB competitive budget, checked against bitrates:
+
+| Part | Budget | Holds | Holds at 50 Mbit/s? |
+|---|---|---|---|
+| Write blocks | 4 MiB | 4 × 1 MiB blocks: about 5 s at 6 Mbit/s | 0.67 s; enough for sequential writes if the disk keeps up, not for a slow disk |
+| Read-ahead | 4 MiB | 2 cursors × 2 MiB | one keyframe can be over 1 MiB; still fits |
+| Prefetch for splices | 2 MiB | the next keyframe for a splice | a 50 Mbit/s keyframe may need more |
+| Indexes | 1 MiB | 600 keyframe entries and 7,500 block entries (20 min at 50 Mbit/s) | yes |
+| Hand-off queue | 2 MiB | about 2.5 s at 6 Mbit/s | 0.3 s: a disk stall longer than that makes a gap |
+| Metadata | 1 MiB | epochs, cursor state | yes |
+| Margin | 2 MiB | | |
+
+Conclusion: **16 MiB is plausible for one profile up to about
+20 Mbit/s with one or two distinct cursor positions, in SSD-first
+mode.** It is not compatible with RAM-only beyond about 10 to 15 s at
+6 Mbit/s, nor with 50 Mbit/s against a disk that stalls for seconds,
+nor with many divergent cursors. The app computes the needed budget
+from the profile and the cursors and says when it exceeds 32 MiB,
+before activation. A per-packet RAM index is rejected: at 60 fps with
+audio, 20 minutes is about 128,000 packets, over 3 MB at 24 bytes each.
+
+### 4.4 Storage modes
+
+| Mode | For | Process memory | Disk |
+|---|---|---|---|
+| RAM only | delays of a few seconds, or a user-chosen cap outside Competitive | grows with the delay | none |
+| SSD first | Competitive, any delay | bounded (§ 4.3) | ring file |
+| Hybrid | Balanced; replay buffer next to a delay | bounded RAM window plus the file | ring file |
+
+Platform I/O is chosen by benchmark, not up front: on Windows
+overlapped I/O or a dedicated thread with unbuffered writes
+(`FILE_FLAG_NO_BUFFERING`, sector-aligned blocks) and a low I/O
+priority hint; on Linux io_uring or a thread with `O_DIRECT`; on macOS
+a thread with `F_NOCACHE`. Each is measured for frame times and system
+cache growth. The ring file is preallocated (with the disk space
+monitor's check), deleted at stop, and removed at the next start if a
+crash left it.
+
+## 5. Timeline and synchronization
+
+Two time lines exist: the **capture timeline** (pts and capture time
+of each stored packet) and each cursor's **output timeline**, which is
+continuous and monotonic. Output timestamps are
+`stored timestamp + segment offset`; the offset changes only at a
+splice and is computed in exact ticks so the first output DTS of a new
+segment is the previous output DTS plus one frame duration. Offsets
+never accumulate rounding: they are recomputed from exact values at
+each splice, so a 24 h session does not drift.
+
+| Case | Without re-encoding | Needs audio work | Needs video work | Needs another encoder |
+|---|---|---|---|---|
+| Filler from stored content of the same epoch | yes | no (or silence) | no | no |
+| Resume delayed content | yes, at a keyframe | no | no | no |
+| Instant Skip | yes, at a keyframe | no | no | no |
+| GOP-tail catch-up | yes | drop matching AAC frames | no | no |
+| Splice across epochs | only if the platform accepts new sequence headers | no | no | no, otherwise slate |
+| Time-stretched catch-up, slow motion | no | decode, stretch with pitch correction, encode | decode, retime or interpolate, encode | yes |
+| REPLAY marker on the picture | no | no | composition | yes |
+
+Rules:
+
+- Video splices only at stored keyframes; with no B-frames (today's
+  setting) every frame after a keyframe depends only on earlier ones.
+  If a profile enables B-frames, PTS − DTS is kept and splices stay at
+  closed-GOP keyframes; open GOPs are not spliced.
+- Audio splices at AAC frame boundaries (1024 samples, 21.33 ms at
+  48 kHz), the nearest one not newer than the video splice; the
+  difference is kept under one audio frame. A short fade is impossible
+  without re-encoding; a splice may click, which the tests measure.
+- AAC priming: the Media Foundation encoder measured 0 samples of delay
+  (ADR-0022); the store keeps whatever a profile reports so splices
+  stay aligned.
+- Rounding of a splice always goes toward older content: the effective
+  delay is never below the target.
+- Frame rates tested where the pipeline supports them: 23.976, 24, 25,
+  29.97, 30, 50, 59.94, 60 and 120 fps; 44.1 and 48 kHz audio; H.264
+  and HEVC through NVENC, AV1 through rav1e (custom servers only over
+  RTMP today).
+
+## 6. Changing the delay
+
+### 6.1 Activation
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant C as Controller
+    participant K as Cursor
+    participant G as Leak guard
+    participant L as Lane
+    U->>C: delay 90 s
+    C->>C: boundary T_a = capture time now
+    C->>L: purge queued packets captured at or after T_a (option)
+    C->>K: start filler at next splice, hold read position at T_a
+    loop until built delay reaches 90 s
+        K->>G: filler packets (Replay Loop or slate)
+        G->>L: forwarded
+    end
+    K->>K: resume at keyframe with capture time <= now - 90 s
+    K->>G: delayed packets
+    G->>L: forwarded when capture time + 90 s <= now
+    C->>U: protection active, effective delay 90 to 92 s
+```
+
+Building 90 s takes 90 s of filler when nothing else fills it. The
+protection itself starts at once for everything captured after T_a,
+within what Open Record still holds.
+
+### 6.2 Increase
+
+From 60 to 180 s: the cursor stops advancing at its next splice, the
+output plays 120 s of filler, then the cursor resumes where it stopped.
+Data already stored is reused; nothing is lost.
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant K as Cursor at now - 60 s
+    participant L as Lane
+    U->>K: target 180 s
+    K->>K: hold position P at the next keyframe
+    loop 120 s of wall time
+        K->>L: filler from content already broadcast
+    end
+    K->>L: resume at P, now 180 s behind capture
+```
+
+### 6.3 Decrease and return to live
+
+```mermaid
+flowchart TD
+    REQ[Lower the delay or return to live] --> CONF{Large drop in protection?}
+    CONF -->|yes| ASK[Confirmation]
+    CONF -->|no| STRAT
+    ASK --> STRAT{Strategy}
+    STRAT -->|Instant Skip| SK[Jump to keyframe at now - new delay, rounded older]
+    STRAT -->|GOP-tail catch-up| GT[Drop GOP tails until built delay = target]
+    STRAT -->|Time-stretch, optional profiles| TS[Decode, speed up, encode]
+    SK --> SAVE[Optional: save skipped span as clip, off the streaming threads]
+    GT --> DONE[Built delay = target]
+    TS --> DONE
+    SAVE --> DONE
+```
+
+`catch_up_duration = delay_to_remove / (playback_speed − 1)`: removing
+60 s at ×1.10 takes 600 s; at ×1.25, 240 s; at ×2, 60 s. GOP-tail
+trimming gives an effective speed; dropping 10 % of each GOP is about
+×1.11.
+
+### 6.4 Changes during a transition
+
+One-slot mailbox, latest target wins:
+
+| Sequence | Result |
+|---|---|
+| 0 → 120 → 300 s | filler continues until 300 s are built |
+| 300 → 60 → 180 s | one skip, to 180 s |
+| 0 → 1200 → 0 s | filler stops; the output resumes at the held position or skips to live, per the return policy and its confirmation |
+| on, off, on repeatedly | each command replaces the pending one; idempotent; no queue grows |
+
+## 7. State machine
+
+The state is three independent parts, to avoid one state per
+combination: **output** (what the cursor plays), **protection**
+(requested and active) and **storage health**.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Disabled
+    Disabled --> Armed: delay set, stream not live
+    Armed --> Priming: stream goes live
+    Disabled --> Priming: delay set while live
+    Priming --> Delayed: target built
+    Delayed --> IncreasingDelay: higher target
+    IncreasingDelay --> Delayed: target built
+    Delayed --> DecreasingDelay: lower target, skip
+    Delayed --> CatchingUp: lower target, gradual
+    DecreasingDelay --> Delayed
+    CatchingUp --> Delayed
+    Delayed --> ReturningToLive: return to live confirmed
+    ReturningToLive --> Disabled
+    Delayed --> Reconnecting: connection lost
+    Reconnecting --> Delayed: reconnected at stored keyframe
+    Delayed --> ProtectedFallback: data unusable
+    ProtectedFallback --> Delayed: data valid again
+    ProtectedFallback --> Failed: no fallback left
+    Failed --> Stopping
+    Delayed --> Stopping: stream stops
+    Stopping --> Disabled
+```
+
+| Part | States |
+|---|---|
+| Output | Disabled, Armed, Priming, Delayed, IncreasingDelay, DecreasingDelay, CatchingUp, ReturningToLive, Reconnecting, ProtectedFallback, Failed, Stopping |
+| Protection | Off, Requested, Active, Violated (guard refused a packet) |
+| Storage health | Healthy, Degraded (gaps, slow reads), Failed |
+
+Forbidden transitions: any state to live output while protection is
+Requested or Active, except by ReturningToLive after the user's
+command; Failed to Delayed without new valid data; Reconnecting to a
+live keyframe request. Degraded storage puts the output in
+ProtectedFallback when a cursor reaches a gap; it never skips to newer
+content than the delay allows.
+
+## 8. Protection
+
+### 8.1 Guarantee
+
+For a protected destination with boundary T_a and delay D, every packet
+with capture time ≥ T_a leaves the lane's queue no earlier than
+capture time + D. The leak guard checks this on every packet, after the
+scheduler, so a scheduler bug cannot break it. Applies to everything in
+the stream: video (game, webcam, overlays, alerts drawn on the canvas)
+and the streamed audio mix (game, microphone, voice chat, alerts).
+
+What it cannot cover, stated in the UI and the user guide: packets
+written to a socket before activation, the platform's buffers, a
+lowered delay (viewers then see content sooner), destinations the user
+keeps at 0, and future plugins that send data outside the program
+output.
+
+### 8.2 Failure handling
+
+```mermaid
+flowchart TD
+    E[Fault: disk full, disk lost, slow read, corrupt block, worker crash, memory cap, epoch change, reconnect, missing history] --> V{Delayed data still valid?}
+    V -->|yes| CONT[Continue delayed]
+    V -->|no| FB{Allowed flashback available?}
+    FB -->|yes| FL[Play flashback]
+    FB -->|no| SL{Emergency slate ready?}
+    SL -->|yes| SLATE[Play slate with silent audio]
+    SL -->|no| SUS[Suspend the destination]
+    CONT --> REP[Report state in the UI]
+    FL --> REP
+    SLATE --> REP
+    SUS --> REP
+```
+
+Never: a silent return to live. The emergency slate is pre-encoded when
+the stream profile is set (not during the live), with the live codec
+configuration; whether its sequence header must be sent is ADR-0089's
+open question 2.
+
+### 8.3 Privacy of temporary data
+
+```mermaid
+flowchart LR
+    LIVE[Content captured] --> RING[(Ring file, user folder)]
+    RING -->|stop| DEL[Deleted]
+    RING -->|crash| NEXT[Removed at next start]
+    RING -->|skip, optional| CLIP[Clip saved only if the user asked]
+```
+
+The ring file holds the stream's media; it is not part of recordings,
+logs or crash reports. Encryption with a session key is an open
+question.
+
+## 9. Multistream
+
+```mermaid
+flowchart LR
+    STORE[(Store: H.264 + AAC profile)] --> TW[Twitch cursor 120 s]
+    STORE --> YT[YouTube cursor 90 s]
+    STORE --> KI[Kick cursor 120 s]
+    STORE --> TT[TikTok cursor 60 s]
+    FAN[Fan-out] --> PRIV[Private RTMP server, 0 s]
+    FAN --> REC[Local recording, 0 s]
+```
+
+One store per compatible encoded profile; today all destinations share
+one. Each destination has a delay and a cursor; a global mode sets one
+delay for all. Competitive Protection sets a minimum delay for public
+destinations and warns when one is below it. A slow or failed
+destination keeps today's isolation (its own lane and worker) and can
+never block the store, the other cursors, the encoder or the audio; a
+cursor that falls behind retention is overrun and goes to its fallback.
+A destination enabled while protection is on starts behind its cursor
+at a stored keyframe, never at live.
+
+## 10. Audio
+
+Default: everything delayed, because the stream carries one AAC mix
+stored with the video. Options for later profiles, each behind a
+privacy warning and off in Competitive:
+
+| Option | Needs | Cost |
+|---|---|---|
+| Microphone kept live | a live mic mix, decoded delayed mix, mixed, re-encoded | one AAC decode and encode, about 1 % of a core (to measure) |
+| Music or alerts kept live | same, per source | same |
+| A delay per audio bus | buses encoded separately, mixed after the delay | more tracks, decode and encode |
+| A routing per destination | per-destination mixes (9.4b) | one encode per mix |
+
+## 11. Profiles
+
+| | Competitive | Balanced | Cinematic |
+|---|---|---|---|
+| Storage | SSD first | Hybrid | Hybrid |
+| Filler | Replay Loop, slate | + Smart Flashback, Custom Media, BRB scene | + slow motion, highlights |
+| Decrease | Instant Skip, GOP-tail catch-up | + adaptive read-ahead | + time-stretch with pitch correction |
+| Extra encoder or GPU work | none | none by default | allowed |
+| Memory target | 8–16 MiB, at most 32 MiB | user cap | user cap |
+
+Cinematic features run only when chosen; with them off, the engine's
+cost is the Competitive cost. With no delay and no replay buffer, the
+engine is dormant: no thread, no memory, no file.
+
+## 12. User interface
+
+- **Quick control** in the transport bar, next to Go Live: one button
+  with the current and target delay, time left to build, the protection
+  state in words ("Protected, 90 s", "Building, 45 s left",
+  "Degraded", "Off"), an icon as well as a colour, Return to live, and
+  the presets in a popover. No permanent panel over the preview.
+- **Settings:** a page beside the Recovery page's replay buffer
+  settings: global or per-destination delay, unit, storage mode and
+  folder, RAM and disk budgets with the size estimate, filler,
+  emergency media, return policy, audio options, profile, failure
+  behaviour.
+- **Shortcuts:** last delay on, off, increase, decrease, apply a
+  preset, emergency protection, return to live. In-app first; global
+  shortcuts need the global hotkeys OS adapter.
+- A configurable confirmation before a large drop in protection.
+- Uses the existing tokens, focus ring, tooltips and the slider and
+  text field components.
+
+## 13. Stopping a stream with delayed content
+
+| Choice | Behaviour |
+|---|---|
+| Stop immediately | output stops; delayed content is dropped |
+| Finish delayed stream | capture stops; the output plays out the remaining delay with a countdown, cancellable |
+| Save remaining content | the remaining span is saved as a local clip |
+| Emergency stop | everything stops at once, before any other operation |
+
+Per destination, with an estimate of what remains and a configurable
+confirmation. Today `stop_drain` is 2 s; "Finish delayed stream" needs
+its own stop path. The ring file is deleted afterwards.
+
+## 14. Tests and acceptance
+
+### 14.1 Limits and units
+
+Accept 0, 1, 15, 60, 90, 300, 600, 900, 1199 and 1200 s. Refuse 1201,
+negative values, fractions, numeric overflow, 20:01 and anything above
+20:00. Seconds to MM:SS and back for every value of § 1.2; switching
+unit keeps the value.
+
+### 14.2 Unit tests
+
+Capacity computation; block and keyframe indexes; wrap-around;
+independent cursors; eviction and overrun; output timeline offsets;
+effective delay; keyframe choice (never newer); state machine,
+including the sequences of § 6.4; mailbox (bounded, latest wins);
+error paths; memory budget accounting.
+
+### 14.3 Integration tests
+
+Activation while live; increase; decrease; return to live; 0 → 1200 s
+and 1200 → 0 s (with a shortened clock in tests); Replay Loop; empty
+history; scene change; streaming and recording together; multistream
+with different delays; network saturation; reconnect; disk full; store
+failure; fast repeated changes; stop with content pending. Over
+loopback RTMP receivers, as the existing streaming tests do.
+
+### 14.4 Synchronization
+
+The frame rates and sample rates of § 5, with and without B-frames
+where the encoder supports them; output DTS monotonic; A/V offset at
+each splice under one audio frame; no cumulative drift over a
+simulated 24 h.
+
+### 14.5 Robustness
+
+2 h, 8 h and 24 h sessions; 20 minutes of delay held for 24 h;
+hundreds of changes; many ring wraps; no memory growth; peak-bitrate
+bursts within the budget; low disk space.
+
+### 14.6 Privacy
+
+Test media carries a visible and an audible time marker. A receiver
+decodes the output and checks that no marker newer than the allowed
+boundary arrives early, under every fault of § 8.2, on reconnects,
+configuration changes and newly enabled destinations.
+
+## 15. Benchmark protocol
+
+Goal: isolate the cost of Instant Delay from capture, encoding and
+streaming.
+
+Scenarios: B1 game alone; B2 game and streaming; B3 to B8 streaming
+with 15 s, 30 s, 120 s, 5 min, 10 min and 20 min of delay; B9 repeated
+on and off; B10 multistream with different delays; B11 recording and
+Instant Delay; B12 replay buffer and Instant Delay; B13 a full disk
+during play.
+
+Measures: average FPS, 1 % and 0.1 % lows, frame time p50, p95, p99,
+p99.9 and spikes, CPU, GPU, private bytes, resident memory, VRAM,
+allocations per second, SSD throughput and I/O latency, command
+response time, dropped frames, A/V drift, input latency where
+measurable, use after hours, time to build the delay, gap between
+target and effective delay.
+
+Method: the same game benchmark sequence (built-in benchmark or a
+replayed demo), fixed resolution and settings, background apps closed;
+at least 5 runs per scenario in alternating order; report median and
+spread (interquartile range) and run-to-run variance; CPU normalised to
+logical cores; system and process figures kept apart; OS, driver,
+hardware, Open Record commit and settings recorded with raw results in
+`bench-results/`, as `docs/benchmarks.md` requires. Machines: modest,
+mid-range and high end; NVIDIA, AMD, Intel and software encoding; SATA
+and NVMe SSDs; game and ring file on the same disk and on different
+disks; low-RAM machines; Windows first, then Linux and macOS.
+
+Budgets to confirm or revise (Competitive, feature alone):
+
+| Resource | Target | Maximum |
+|---|---|---|
+| Extra RAM | 8–16 MiB | 32 MiB |
+| Extra VRAM | 0 MiB | 8 MiB |
+| Extra CPU | < 0.2 % | 0.5 % |
+| Extra GPU | 0 % | 0.5 % |
+| Extra encoder sessions | 0 | 0 |
+| Extra threads | 1 | 2 |
+| Average FPS loss | < 0.1 % | 0.5 % |
+| 1 % low loss | < 0.5 % | 1 % |
+| Hot-path allocations once warm | 0 | 0 |
+
+A 0.1 % FPS difference is below the run-to-run noise of most game
+benchmarks; the protocol reports whether a difference is distinguishable
+from noise rather than claiming it.
+
+## 16. Dependencies, conflicts and risks
+
+Dependencies: 9.6c and the rate control of a stream that shares a
+recording's encoder (sizing needs a bounded bitrate); 8.4b (disk space
+monitor in the app); 8.3 (built on the store, not before it); 9.4b for
+per-destination profiles and mixes; the global hotkeys OS adapter for
+global shortcuts; a preferences format bump.
+
+Conflicts with the current code:
+
+- Lanes' `go_live` and resync ask the live encoder for a keyframe; a
+  delayed lane must seek the store instead.
+- Lanes refuse backwards DTS; the output timeline must stay monotonic
+  across every splice.
+- The congestion thresholds (700 and 900 ms) would treat a catch-up
+  burst as congestion; the scheduler releases at wall pace.
+- The fan-out's blocking send to a slow recording muxer can stall the
+  stream today; the store's hand-off must not add another stall.
+- Codec configuration is per session; an epoch change behind a delayed
+  cursor needs new sequence headers or the slate.
+- `stop_drain` is 2 s; "Finish delayed stream" needs its own path.
+- NVENC arenas would be pinned by stored `Bytes`; the store copies.
+
+Main risks: platform behaviour on mid-connection sequence headers and
+on long filler; disk stalls on the game's disk hurting frame times; OS
+file cache growth with cached I/O; the 16 MiB budget at high bitrates;
+audio clicks at splices; user trust if the protection state is ever
+shown wrongly.
+
+## 17. First version and later
+
+First usable version: the delay value and its entry (17.1b), the store
+with SSD-first storage on Windows (17.2a to 17.2c, 17.3a, 17.3b,
+17.3e), the output timeline and RTMP integration (17.4), activation,
+increase, Instant Skip, return to live and stop choices (17.5), the
+leak guard, fallback and slate (17.6), per-destination delays and
+Competitive Protection (17.8), the quick control, Settings and presets
+(17.10a to 17.10c), and the benchmarks on Windows (17.11a).
+
+Later: Smart Flashback, Custom Media, BRB scene and Smart Skip (17.7a
+to 17.7c), slow motion and time-stretch (17.7d), live audio exceptions
+(17.9b), hybrid storage (17.3d), Linux and macOS I/O (17.3c), global
+shortcuts (17.10d), and the long-session and cross-platform validation
+(17.11b, 17.11c).

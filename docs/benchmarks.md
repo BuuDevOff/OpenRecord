@@ -94,6 +94,7 @@ in this document.
 | S-06 | 4K60 recording (hardware-dependent)        | 3840×2160  | 60  | 300 s    |
 | S-07 | Multistream to 3 local sinks               | 1920×1080  | 60  | 300 s    |
 | S-08 | Long soak (resource growth check)          | 1920×1080  | 60  | 4 h      |
+| S-09 | Instant Delay: protocol B1 to B13 of [`architecture/instant-delay.md`](architecture/instant-delay.md) § 15 | 1920×1080  | 60  | per scenario |
 
 ## Component measurements so far
 
