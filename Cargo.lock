@@ -4237,6 +4237,8 @@ dependencies = [
 name = "openrecord-telemetry"
 version = "0.0.0"
 dependencies = [
+ "openrecord-application",
+ "openrecord-domain",
  "tracing",
  "tracing-subscriber",
 ]

@@ -1,0 +1,545 @@
+//! Media pipeline figures: encode and render latency, frame drops, audio
+//! underruns and network throughput (`TASK.md` 13.1e).
+//!
+//! [`MediaMetrics`] is fed from the reports the pipeline already makes:
+//! the encode loop's report and the canvas pacer's counters when a
+//! recording or a program pipeline stops, the audio engine's counters
+//! and the stream destinations' counters each time a sampler reads them.
+//! It keeps only sums over sources and destinations: no source key, no
+//! destination, no endpoint, no track name, nothing that names a device,
+//! a window or an account.
+//!
+//! Recording a figure is an atomic update. The audio and network samplers
+//! keep a small baseline behind a mutex taken once per reading.
+
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use openrecord_application::ports::audio_engine::{AudioEngineMetrics, SourceMetrics};
+use openrecord_application::ports::capture::VideoCaptureMetricsSnapshot;
+use openrecord_application::ports::streaming::DestinationStatus;
+use openrecord_application::services::canvas_loop::PacingStats;
+use openrecord_application::services::encode_loop::EncodeLoopReport;
+use openrecord_application::services::program_output::PipelineReport;
+use openrecord_application::services::recording::RecordingReport;
+use openrecord_application::services::recording_audio::AudioRecordingReport;
+
+use crate::metrics::{Counter, Histogram, LatencySummary, RollingRate, TotalDelta};
+
+/// Window of the network throughput rate.
+pub const THROUGHPUT_WINDOW: Duration = Duration::from_secs(5);
+
+/// Frames lost between capture and encoder: dropped at the capture queue,
+/// late for a slot already presented (except frames of a slot presented
+/// on arrival, discarded by policy), slots left empty, and inputs skipped
+/// while the encoder was busy. Superseded frames are policy, not loss
+/// (ADR-0050). The desktop's recording log counts the same frames.
+#[must_use]
+pub fn lost_frames(
+    capture: &VideoCaptureMetricsSnapshot,
+    pacing: &PacingStats,
+    encode: &EncodeLoopReport,
+) -> u64 {
+    capture
+        .frames_dropped
+        .saturating_add(
+            pacing
+                .frames_late
+                .saturating_sub(pacing.frames_late_same_slot),
+        )
+        .saturating_add(pacing.slots_skipped)
+        .saturating_add(encode.frames_skipped_busy)
+}
+
+/// Baselines of the audio engine's running totals.
+#[derive(Debug, Default)]
+struct AudioBaseline {
+    underrun_blocks: TotalDelta,
+    overrun_frames: TotalDelta,
+    late_blocks: TotalDelta,
+    tap_overflow_blocks: TotalDelta,
+}
+
+/// Baselines of the destinations' running totals and the byte rate.
+#[derive(Debug)]
+struct NetworkBaseline {
+    bytes_sent: TotalDelta,
+    frames_dropped: TotalDelta,
+    audio_dropped: TotalDelta,
+    rate: RollingRate,
+}
+
+impl Default for NetworkBaseline {
+    fn default() -> Self {
+        Self {
+            bytes_sent: TotalDelta::new(),
+            frames_dropped: TotalDelta::new(),
+            audio_dropped: TotalDelta::new(),
+            rate: RollingRate::new(THROUGHPUT_WINDOW),
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    // A sampler that panicked left whole numbers behind: keep using them.
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Encode and render latency, frame drops, audio underruns and network
+/// throughput, for the life of the app. Share it behind an `Arc`.
+#[derive(Debug, Default)]
+pub struct MediaMetrics {
+    encode_latency: Histogram,
+    render_latency: Histogram,
+    frames_encoded: Counter,
+    frames_over_budget: Counter,
+    frames_lost: Counter,
+    audio_underrun_blocks: Counter,
+    audio_overrun_frames: Counter,
+    audio_late_blocks: Counter,
+    audio_tap_overflow_blocks: Counter,
+    audio_gate_blocks_dropped: Counter,
+    network_bytes_sent: Counter,
+    network_frames_dropped: Counter,
+    network_audio_dropped: Counter,
+    audio: Mutex<AudioBaseline>,
+    network: Mutex<NetworkBaseline>,
+}
+
+/// The figures of a [`MediaMetrics`] at one moment. Only numbers.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MediaMetricsSnapshot {
+    /// Video encode time, from the start of `feed` to the packet
+    /// (ADR-0050).
+    pub encode_latency: LatencySummary,
+    /// Render time, as given to [`MediaMetrics::record_render_latency`].
+    pub render_latency: LatencySummary,
+    /// Video frames the encoder accepted.
+    pub frames_encoded: u64,
+    /// Video frames the encoder took longer than a frame to encode.
+    pub frames_over_budget: u64,
+    /// Video frames lost between capture and encoder ([`lost_frames`]).
+    pub frames_lost: u64,
+    /// Blocks an audio capture source had too little data for (filled
+    /// with silence), over every source.
+    pub audio_underrun_blocks: u64,
+    /// Audio frames dropped at a device thread because its ring was full.
+    pub audio_overrun_frames: u64,
+    /// Blocks the audio mixer produced after their deadline.
+    pub audio_late_blocks: u64,
+    /// Blocks an audio tap could not take because its ring was full.
+    pub audio_tap_overflow_blocks: u64,
+    /// Audio blocks a recording dropped because the video's first frame
+    /// was too long in coming (not an underrun).
+    pub audio_gate_blocks_dropped: u64,
+    /// Payload bytes sent to every stream destination.
+    pub network_bytes_sent: u64,
+    /// Video frames the destinations dropped under congestion.
+    pub network_frames_dropped: u64,
+    /// Audio packets the destinations dropped under congestion.
+    pub network_audio_dropped: u64,
+    /// Bytes per second sent over the last [`THROUGHPUT_WINDOW`], over
+    /// every destination; `None` until two readings are apart in time.
+    pub network_bytes_per_second: Option<f64>,
+}
+
+impl MediaMetrics {
+    /// Empty figures.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Count one render (a frame drawn or converted).
+    pub fn record_render_latency(&self, latency: Duration) {
+        self.render_latency.record(latency);
+    }
+
+    /// Add what a video encode loop did. Feed each report once.
+    pub fn observe_encode(&self, report: &EncodeLoopReport) {
+        self.encode_latency.merge(&report.feed_to_packet);
+        self.frames_encoded.add(report.frames_encoded);
+        self.frames_over_budget.add(report.frames_over_budget);
+    }
+
+    /// Add what the video stages of a stopped pipeline did: the encode
+    /// loop and the frames lost on the way.
+    pub fn observe_video_stages(
+        &self,
+        capture: &VideoCaptureMetricsSnapshot,
+        pacing: &PacingStats,
+        encode: &EncodeLoopReport,
+    ) {
+        self.observe_encode(encode);
+        self.frames_lost.add(lost_frames(capture, pacing, encode));
+    }
+
+    /// Add what the audio gate of a stopped recording dropped.
+    pub fn observe_audio_recording(&self, report: &AudioRecordingReport) {
+        let dropped = report.gate.tracks.iter().fold(0_u64, |sum, track| {
+            sum.saturating_add(track.blocks_dropped_waiting)
+        });
+        self.audio_gate_blocks_dropped.add(dropped);
+    }
+
+    /// Add what a stopped recording did. Feed each report once.
+    pub fn observe_recording(&self, report: &RecordingReport) {
+        self.observe_video_stages(&report.capture, &report.canvas.pacing, &report.encode);
+        if let Some(audio) = &report.audio {
+            self.observe_audio_recording(audio);
+        }
+    }
+
+    /// Add what a stopped program pipeline did. Feed each report once.
+    pub fn observe_pipeline(&self, report: &PipelineReport) {
+        self.observe_video_stages(&report.capture, &report.canvas.pacing, &report.encode);
+        if let Some(audio) = &report.audio {
+            self.observe_audio_recording(audio);
+        }
+    }
+
+    /// Read the audio engine's counters: what grew since the previous
+    /// reading is added. Totals are summed over sources and taps first,
+    /// so a source taken out of the plan makes that reading a new
+    /// baseline instead of a spike.
+    pub fn observe_audio_engine(&self, metrics: &AudioEngineMetrics) {
+        let sum = |field: fn(&SourceMetrics) -> u64| {
+            metrics
+                .sources
+                .iter()
+                .fold(0_u64, |sum, source| sum.saturating_add(field(source)))
+        };
+        let underruns = sum(|source| source.underrun_blocks);
+        let overruns = sum(|source| source.overrun_frames);
+        let tap_overflows = metrics
+            .taps
+            .iter()
+            .fold(0_u64, |sum, tap| sum.saturating_add(tap.overflow_blocks));
+        let mut baseline = lock(&self.audio);
+        self.audio_underrun_blocks
+            .add(baseline.underrun_blocks.delta(underruns));
+        self.audio_overrun_frames
+            .add(baseline.overrun_frames.delta(overruns));
+        self.audio_late_blocks
+            .add(baseline.late_blocks.delta(metrics.mixer.late_blocks));
+        self.audio_tap_overflow_blocks
+            .add(baseline.tap_overflow_blocks.delta(tap_overflows));
+    }
+
+    /// Read the stream destinations' counters at `at` (time since any
+    /// fixed origin, the same for every reading). What grew since the
+    /// previous reading is added and counts in the byte rate. A new
+    /// stream starts its counters at zero again: that reading becomes the
+    /// new baseline.
+    pub fn observe_streams(&self, at: Duration, statuses: &[DestinationStatus]) {
+        let mut bytes = 0_u64;
+        let mut frames = 0_u64;
+        let mut audio = 0_u64;
+        for status in statuses {
+            bytes = bytes.saturating_add(status.counters.bytes_sent);
+            frames = frames.saturating_add(status.counters.dropped_frames());
+            audio = audio.saturating_add(status.counters.dropped_audio);
+        }
+        let mut baseline = lock(&self.network);
+        let sent = baseline.bytes_sent.delta(bytes);
+        baseline.rate.add(at, sent);
+        self.network_bytes_sent.add(sent);
+        self.network_frames_dropped
+            .add(baseline.frames_dropped.delta(frames));
+        self.network_audio_dropped
+            .add(baseline.audio_dropped.delta(audio));
+    }
+
+    /// The figures now.
+    #[must_use]
+    pub fn snapshot(&self) -> MediaMetricsSnapshot {
+        MediaMetricsSnapshot {
+            encode_latency: self.encode_latency.summary(),
+            render_latency: self.render_latency.summary(),
+            frames_encoded: self.frames_encoded.get(),
+            frames_over_budget: self.frames_over_budget.get(),
+            frames_lost: self.frames_lost.get(),
+            audio_underrun_blocks: self.audio_underrun_blocks.get(),
+            audio_overrun_frames: self.audio_overrun_frames.get(),
+            audio_late_blocks: self.audio_late_blocks.get(),
+            audio_tap_overflow_blocks: self.audio_tap_overflow_blocks.get(),
+            audio_gate_blocks_dropped: self.audio_gate_blocks_dropped.get(),
+            network_bytes_sent: self.network_bytes_sent.get(),
+            network_frames_dropped: self.network_frames_dropped.get(),
+            network_audio_dropped: self.network_audio_dropped.get(),
+            network_bytes_per_second: lock(&self.network).rate.per_second(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_application::ports::audio::AudioStreamMetrics;
+    use openrecord_application::ports::audio_engine::{
+        SourceKey, SourceStatus, SourceSyncMetrics, TapId, TapMetrics,
+    };
+    use openrecord_application::ports::streaming::{LinkStatus, OutputCounters};
+    use openrecord_application::services::encode_loop::{EncodeLoopExit, LatencyHistogram};
+    use openrecord_application::services::recording_audio::{
+        AudioGateExit, AudioGateReport, AudioGateTrackReport,
+    };
+    use openrecord_domain::ids::DestinationId;
+
+    use super::*;
+
+    fn ms(millis: u64) -> Duration {
+        Duration::from_millis(millis)
+    }
+
+    fn encode_report(latencies: &[Duration], over_budget: u64, busy: u64) -> EncodeLoopReport {
+        let mut feed_to_packet = LatencyHistogram::default();
+        for latency in latencies {
+            feed_to_packet.record(*latency);
+        }
+        EncodeLoopReport {
+            frames_encoded: latencies.len() as u64,
+            frames_skipped_busy: busy,
+            frames_paused: 0,
+            packets_forwarded: latencies.len() as u64,
+            feed_to_packet,
+            frames_over_budget: over_budget,
+            exit: EncodeLoopExit::InputClosed,
+        }
+    }
+
+    fn source(key: u64, underruns: u64, overruns: u64) -> SourceMetrics {
+        SourceMetrics {
+            key: SourceKey(key),
+            status: SourceStatus::Running,
+            endpoint: None,
+            matched_by_name: false,
+            format: None,
+            device: AudioStreamMetrics::default(),
+            packets: 0,
+            frames: 0,
+            overrun_frames: overruns,
+            underrun_blocks: underruns,
+            idle_blocks: 0,
+            idle_resumes: 0,
+            gap_frames: 0,
+            discontinuities: 0,
+            timestamp_errors: 0,
+            resyncs: 0,
+            reopens: 0,
+            open_failures: 0,
+            sync: SourceSyncMetrics::default(),
+        }
+    }
+
+    fn engine(sources: Vec<SourceMetrics>, late: u64, tap_overflows: u64) -> AudioEngineMetrics {
+        let mut metrics = AudioEngineMetrics {
+            sources,
+            taps: vec![TapMetrics {
+                tap: TapId::Master,
+                frames_delivered: 0,
+                overflow_blocks: tap_overflows,
+                filled_blocks: 0,
+            }],
+            ..AudioEngineMetrics::default()
+        };
+        metrics.mixer.late_blocks = late;
+        metrics
+    }
+
+    fn destination(
+        id: u64,
+        bytes: u64,
+        disposable: u64,
+        gop: u64,
+        audio: u64,
+    ) -> DestinationStatus {
+        DestinationStatus {
+            destination: DestinationId::from_raw(id),
+            status: LinkStatus::Live {
+                bitrate_kbps: 6_000,
+                dropped_frames: disposable + gop,
+                congested: false,
+            },
+            counters: OutputCounters {
+                bytes_sent: bytes,
+                dropped_disposable: disposable,
+                dropped_gop: gop,
+                dropped_audio: audio,
+                ..OutputCounters::default()
+            },
+            live_for: Some(ms(1_000)),
+        }
+    }
+
+    #[test]
+    fn a_new_set_of_figures_is_empty() {
+        let snapshot = MediaMetrics::new().snapshot();
+        assert_eq!(snapshot, MediaMetricsSnapshot::default());
+        assert_eq!(snapshot.encode_latency.p99, None);
+        assert_eq!(snapshot.network_bytes_per_second, None);
+    }
+
+    #[test]
+    fn encode_reports_add_their_latency_and_counts() {
+        let metrics = MediaMetrics::new();
+        metrics.observe_encode(&encode_report(&[ms(4), ms(5), ms(6)], 0, 0));
+        metrics.observe_encode(&encode_report(&[ms(30)], 1, 0));
+        let snapshot = metrics.snapshot();
+        assert_eq!(snapshot.frames_encoded, 4);
+        assert_eq!(snapshot.frames_over_budget, 1);
+        let latency = snapshot.encode_latency;
+        assert_eq!(latency.count, 4);
+        assert_eq!(latency.p50, Some(ms(5)));
+        assert_eq!(latency.p95, Some(ms(30)));
+        assert_eq!(latency.p99, Some(ms(30)));
+        assert_eq!(latency.max, Some(ms(30)));
+        assert_eq!(latency.mean, Some(Duration::from_micros(11_250)));
+    }
+
+    #[test]
+    fn lost_frames_count_drops_but_not_policy_discards() {
+        let capture = VideoCaptureMetricsSnapshot {
+            frames_delivered: 600,
+            frames_dropped: 2,
+            signal_losses: 0,
+        };
+        let pacing = PacingStats {
+            frames_in: 600,
+            frames_presented: 580,
+            frames_superseded: 9,
+            frames_late: 7,
+            frames_late_same_slot: 4,
+            repeats: 3,
+            slots_skipped: 1,
+        };
+        let encode = encode_report(&[ms(5)], 0, 5);
+        // 2 at capture, 7 - 4 late, 1 slot skipped, 5 skipped busy; the 9
+        // superseded and the 4 late of a slot presented on arrival are not
+        // lost.
+        assert_eq!(lost_frames(&capture, &pacing, &encode), 11);
+        let metrics = MediaMetrics::new();
+        metrics.observe_video_stages(&capture, &pacing, &encode);
+        metrics.observe_video_stages(&capture, &pacing, &encode);
+        assert_eq!(metrics.snapshot().frames_lost, 22);
+        assert_eq!(metrics.snapshot().frames_encoded, 2);
+    }
+
+    #[test]
+    fn the_audio_gate_counts_blocks_dropped_waiting_apart_from_underruns() {
+        let metrics = MediaMetrics::new();
+        let track = |dropped| AudioGateTrackReport {
+            blocks_dropped_waiting: dropped,
+            ..AudioGateTrackReport::default()
+        };
+        let report = AudioRecordingReport {
+            gate: AudioGateReport {
+                exit: AudioGateExit::Cancelled,
+                origin: None,
+                end: None,
+                tracks: vec![track(3), track(2)],
+            },
+            tracks: Vec::new(),
+        };
+        metrics.observe_audio_recording(&report);
+        let snapshot = metrics.snapshot();
+        assert_eq!(snapshot.audio_gate_blocks_dropped, 5);
+        assert_eq!(snapshot.audio_underrun_blocks, 0);
+    }
+
+    #[test]
+    fn audio_engine_readings_add_what_grew() {
+        let metrics = MediaMetrics::new();
+        metrics.observe_audio_engine(&engine(vec![source(1, 2, 10), source(2, 1, 0)], 0, 0));
+        metrics.observe_audio_engine(&engine(vec![source(1, 4, 10), source(2, 1, 6)], 3, 2));
+        let snapshot = metrics.snapshot();
+        assert_eq!(snapshot.audio_underrun_blocks, 5);
+        assert_eq!(snapshot.audio_overrun_frames, 16);
+        assert_eq!(snapshot.audio_late_blocks, 3);
+        assert_eq!(snapshot.audio_tap_overflow_blocks, 2);
+        // The same reading again adds nothing.
+        metrics.observe_audio_engine(&engine(vec![source(1, 4, 10), source(2, 1, 6)], 3, 2));
+        assert_eq!(metrics.snapshot(), snapshot);
+    }
+
+    #[test]
+    fn a_source_leaving_the_plan_is_a_new_baseline_not_a_spike() {
+        let metrics = MediaMetrics::new();
+        metrics.observe_audio_engine(&engine(vec![source(1, 5, 0), source(2, 7, 0)], 0, 0));
+        // Source 2 left: the sum went back from 12 to 6.
+        metrics.observe_audio_engine(&engine(vec![source(1, 6, 0)], 0, 0));
+        assert_eq!(metrics.snapshot().audio_underrun_blocks, 12);
+        metrics.observe_audio_engine(&engine(vec![source(1, 9, 0)], 0, 0));
+        assert_eq!(metrics.snapshot().audio_underrun_blocks, 15);
+    }
+
+    #[test]
+    fn stream_readings_sum_destinations_and_measure_throughput() {
+        let metrics = MediaMetrics::new();
+        metrics.observe_streams(
+            ms(0),
+            &[destination(1, 0, 0, 0, 0), destination(2, 0, 0, 0, 0)],
+        );
+        assert_eq!(metrics.snapshot().network_bytes_per_second, None);
+        // One second later: 750 KB and 250 KB sent, 3 + 2 frames and one
+        // audio packet dropped.
+        metrics.observe_streams(
+            ms(1_000),
+            &[
+                destination(1, 750_000, 1, 2, 1),
+                destination(2, 250_000, 0, 0, 0),
+            ],
+        );
+        let snapshot = metrics.snapshot();
+        assert_eq!(snapshot.network_bytes_sent, 1_000_000);
+        assert_eq!(snapshot.network_frames_dropped, 3);
+        assert_eq!(snapshot.network_audio_dropped, 1);
+        assert_eq!(snapshot.network_bytes_per_second, Some(1_000_000.0));
+        // Two seconds on, 1 MB more in each.
+        metrics.observe_streams(
+            ms(3_000),
+            &[
+                destination(1, 1_750_000, 1, 2, 1),
+                destination(2, 1_250_000, 0, 0, 0),
+            ],
+        );
+        let snapshot = metrics.snapshot();
+        assert_eq!(snapshot.network_bytes_sent, 3_000_000);
+        assert_eq!(snapshot.network_bytes_per_second, Some(1_000_000.0));
+    }
+
+    #[test]
+    fn a_new_stream_starts_a_new_baseline() {
+        let metrics = MediaMetrics::new();
+        metrics.observe_streams(ms(0), &[destination(1, 500_000, 0, 4, 0)]);
+        // A new stream: its counters start again near zero.
+        metrics.observe_streams(ms(1_000), &[destination(1, 20_000, 0, 0, 0)]);
+        metrics.observe_streams(ms(2_000), &[destination(1, 520_000, 0, 1, 0)]);
+        let snapshot = metrics.snapshot();
+        assert_eq!(snapshot.network_bytes_sent, 1_000_000);
+        assert_eq!(snapshot.network_frames_dropped, 5);
+        // 500 KB over the last two seconds, the restart counting nothing.
+        assert_eq!(snapshot.network_bytes_per_second, Some(250_000.0));
+    }
+
+    #[test]
+    fn render_latency_is_recorded_as_given() {
+        let metrics = MediaMetrics::new();
+        for millis in [2, 2, 3, 9] {
+            metrics.record_render_latency(ms(millis));
+        }
+        let render = metrics.snapshot().render_latency;
+        assert_eq!(render.count, 4);
+        assert_eq!(render.p50, Some(ms(2)));
+        assert_eq!(render.p99, Some(ms(9)));
+    }
+
+    #[test]
+    fn the_figures_carry_no_identifier() {
+        let metrics = MediaMetrics::new();
+        metrics.observe_streams(ms(0), &[destination(987_654_321, 1_000, 0, 0, 0)]);
+        metrics.observe_audio_engine(&engine(vec![source(123_456_789, 1, 0)], 0, 0));
+        let printed = format!("{metrics:?} {:?}", metrics.snapshot());
+        assert!(!printed.contains("987654321"), "{printed}");
+        assert!(!printed.contains("123456789"), "{printed}");
+    }
+}
