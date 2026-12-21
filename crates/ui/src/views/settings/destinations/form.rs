@@ -12,7 +12,11 @@
 //!   for a caller:
 //!   <https://github.com/Haivision/srt/blob/master/docs/apps/srt-live-transmit.md>.
 
-use openrecord_application::services::destinations::DestinationDraft;
+use openrecord_application::ports::destinations::Secret;
+use openrecord_application::services::destinations::{
+    validate_srt_passphrase, DestinationDraft, PassphraseProblem, MAX_SRT_PASSPHRASE_BYTES,
+    MIN_SRT_PASSPHRASE_BYTES,
+};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{AuthMethod, IngestEndpoint, PlatformId, PlatformInfo};
 use openrecord_domain::stream::{Destination, Protocol};
@@ -28,6 +32,11 @@ pub(in crate::views::settings) const KEY_MAX_LEN: usize = 1024;
 /// The message shown when a server address carries what looks like a
 /// secret: the address is stored and shown in clear.
 const SECRET_IN_URL: &str = "Put secrets in the key field, not here.";
+
+/// An SRT address that carries a passphrase or a stream ID: each has a
+/// field of its own (TASK.md 9.3d).
+const SRT_SECRET_IN_URL: &str =
+    "Put the passphrase in its field and the stream ID in the key field, not here.";
 
 /// Every protocol, in the order the custom server offers them.
 pub(in crate::views::settings) const ALL_PROTOCOLS: [Protocol; 4] = [
@@ -243,12 +252,17 @@ pub(in crate::views::settings) struct FieldErrors {
     pub url: Option<String>,
     /// The key.
     pub key: Option<String>,
+    /// The SRT passphrase.
+    pub passphrase: Option<String>,
 }
 
 impl FieldErrors {
     /// Whether no field has an error.
     pub fn is_empty(&self) -> bool {
-        self.channel.is_none() && self.url.is_none() && self.key.is_none()
+        self.channel.is_none()
+            && self.url.is_none()
+            && self.key.is_none()
+            && self.passphrase.is_none()
     }
 }
 
@@ -264,6 +278,8 @@ pub(in crate::views::settings) struct Valid {
     pub ingest_url: Option<String>,
     /// Whether the key field holds a key to save.
     pub key_given: bool,
+    /// Whether the passphrase field holds an SRT passphrase to save.
+    pub passphrase_given: bool,
 }
 
 impl Valid {
@@ -309,6 +325,18 @@ pub(in crate::views::settings) struct FormModel {
     /// Whether a failed save cleared the key the user had entered, which
     /// must then be entered again.
     pub key_cleared: bool,
+    /// The SRT passphrase field.
+    pub passphrase: PassphraseState,
+}
+
+/// What the form knows of the SRT passphrase.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(in crate::views::settings) struct PassphraseState {
+    /// When editing: whether a passphrase is saved for the destination.
+    pub saved: bool,
+    /// Whether a failed save cleared the passphrase the user had entered,
+    /// which must then be entered again.
+    pub cleared: bool,
 }
 
 impl FormModel {
@@ -327,6 +355,7 @@ impl FormModel {
             save_error: None,
             key_saved: false,
             key_cleared: false,
+            passphrase: PassphraseState::default(),
         }
     }
 
@@ -353,6 +382,7 @@ impl FormModel {
             save_error: None,
             key_saved,
             key_cleared: false,
+            passphrase: PassphraseState::default(),
         };
         (model, url)
     }
@@ -404,6 +434,11 @@ impl FormModel {
         }
     }
 
+    /// Whether the SRT passphrase field is shown: for SRT only.
+    pub fn passphrase_shown(&self) -> bool {
+        self.protocol == Protocol::Srt
+    }
+
     /// The identifier of the destination being edited.
     pub fn editing(&self) -> Option<DestinationId> {
         match self.mode {
@@ -415,6 +450,7 @@ impl FormModel {
     /// Check the fields: `channel` and `url` as typed, `key` borrowed from
     /// its field, against the `existing` destinations. Records the errors
     /// and returns what to save when there are none.
+    #[cfg(test)]
     pub fn validate(
         &mut self,
         channel: &str,
@@ -422,6 +458,20 @@ impl FormModel {
         key: &str,
         existing: &[Destination],
     ) -> Result<Valid, FieldErrors> {
+        self.validate_with_passphrase(channel, url, key, "", existing)
+    }
+
+    /// [`Self::validate`], with the SRT passphrase borrowed from its
+    /// field; it is checked only while the field is shown.
+    pub fn validate_with_passphrase(
+        &mut self,
+        channel: &str,
+        url: &str,
+        key: &str,
+        passphrase: &str,
+        existing: &[Destination],
+    ) -> Result<Valid, FieldErrors> {
+        let shown = self.passphrase_shown();
         let errors = FieldErrors {
             channel: channel_error(
                 channel,
@@ -440,6 +490,13 @@ impl FormModel {
             } else {
                 key_error(key, self.key_need(), self.protocol)
             },
+            passphrase: if !shown {
+                None
+            } else if self.passphrase.cleared && passphrase.is_empty() {
+                Some("Saving failed. Paste the passphrase again.".to_owned())
+            } else {
+                passphrase_error(passphrase)
+            },
         };
         self.errors = errors.clone();
         if !errors.is_empty() {
@@ -450,6 +507,7 @@ impl FormModel {
             protocol: self.protocol,
             ingest_url: ingest_url(&self.platform, self.endpoint, url),
             key_given: self.key_need() != KeyNeed::NotUsed && !key.is_empty(),
+            passphrase_given: shown && !passphrase.is_empty(),
         })
     }
 }
@@ -531,7 +589,14 @@ pub(in crate::views::settings) fn url_error(url: &str, protocol: Protocol) -> Op
         return Some(message);
     }
     if query_has_secret(tail) {
-        return Some(SECRET_IN_URL.to_owned());
+        return Some(
+            if protocol == Protocol::Srt {
+                SRT_SECRET_IN_URL
+            } else {
+                SECRET_IN_URL
+            }
+            .to_owned(),
+        );
     }
     None
 }
@@ -618,6 +683,23 @@ fn query_has_secret(tail: &str) -> bool {
     query.split('&').any(|parameter| {
         let name = parameter.split('=').next().unwrap_or_default();
         name.eq_ignore_ascii_case("passphrase") || name.eq_ignore_ascii_case("streamid")
+    })
+}
+
+/// What is wrong with an SRT passphrase, if anything; empty is fine (no
+/// passphrase, or the saved one kept). The service's own check, so the
+/// form refuses what a save would. The message never quotes it.
+pub(in crate::views::settings) fn passphrase_error(passphrase: &str) -> Option<String> {
+    if passphrase.is_empty() {
+        return None;
+    }
+    let problem = validate_srt_passphrase(Secret::new(passphrase)).err()?;
+    Some(match problem {
+        PassphraseProblem::Empty => "Enter a passphrase, or leave the field empty.".to_owned(),
+        PassphraseProblem::TooShort | PassphraseProblem::TooLong => {
+            format!("Use {MIN_SRT_PASSPHRASE_BYTES} to {MAX_SRT_PASSPHRASE_BYTES} characters.")
+        }
+        PassphraseProblem::ControlCharacter => "Remove control characters.".to_owned(),
     })
 }
 
@@ -881,6 +963,13 @@ mod tests {
         for (protocol, url) in [
             (Protocol::Rtmp, "rtmp://user:pass@live.example.com/app"),
             (Protocol::Whip, "https://token@whip.example.com/x"),
+            (Protocol::Srt, "srt://user@srt.example.com:9000"),
+        ] {
+            assert_eq!(url_error(url, protocol).as_deref(), expected, "{url}");
+        }
+        // SRT has a field for each of its two secrets.
+        let expected = Some(SRT_SECRET_IN_URL);
+        for (protocol, url) in [
             (
                 Protocol::Srt,
                 "srt://srt.example.com:9000?passphrase=abcdefghij",
@@ -1144,6 +1233,7 @@ mod tests {
                 protocol: Protocol::Srt,
                 ingest_url: Some("srt://srt.example.com:9000".to_owned()),
                 key_given: false,
+                passphrase_given: false,
             }
         );
         assert!(form.errors.is_empty());
@@ -1153,7 +1243,103 @@ mod tests {
         assert!(valid.key_given);
     }
 
+    // ----- SRT passphrase -----
+
+    #[test]
+    fn the_passphrase_is_asked_for_srt_only_and_checked_as_the_service_does() {
+        let mut form = FormModel::add(&CUSTOM);
+        assert!(!form.passphrase_shown());
+        // Not SRT: whatever the hidden field holds is neither checked nor
+        // saved.
+        let valid = form
+            .validate_with_passphrase("mine", "rtmp://live.example.com/app", "", "short", &[])
+            .unwrap();
+        assert!(!valid.passphrase_given);
+
+        form.set_protocol(Protocol::Srt);
+        assert!(form.passphrase_shown());
+        let url = "srt://srt.example.com:9000";
+        // Empty: no passphrase, or the saved one kept.
+        let valid = form
+            .validate_with_passphrase("mine", url, "", "", &[])
+            .unwrap();
+        assert!(!valid.passphrase_given);
+        let range = Some("Use 10 to 80 characters.");
+        let long = "x".repeat(81);
+        let longest = "x".repeat(80);
+        for (passphrase, expected) in [
+            ("123456789", range),
+            (long.as_str(), range),
+            ("   ", Some("Enter a passphrase, or leave the field empty.")),
+            ("0123456789\u{7}", Some("Remove control characters.")),
+            ("0123456789", None),
+            (" spaced out passphrase ", None),
+            (longest.as_str(), None),
+        ] {
+            let result = form.validate_with_passphrase("mine", url, "", passphrase, &[]);
+            assert_eq!(
+                form.errors.passphrase.as_deref(),
+                expected,
+                "{passphrase:?}"
+            );
+            assert_eq!(result.is_ok(), expected.is_none());
+            if let Ok(valid) = result {
+                assert!(valid.passphrase_given);
+            }
+            // The service refuses exactly what the form refuses.
+            assert_eq!(
+                validate_srt_passphrase(Secret::new(passphrase)).is_err(),
+                expected.is_some(),
+                "{passphrase:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_failed_save_asks_for_the_passphrase_again() {
+        let mut form = FormModel::add(&CUSTOM);
+        form.set_protocol(Protocol::Srt);
+        form.passphrase.cleared = true;
+        let url = "srt://srt.example.com:9000";
+        form.validate_with_passphrase("mine", url, "", "", &[])
+            .unwrap_err();
+        assert_eq!(
+            form.errors.passphrase.as_deref(),
+            Some("Saving failed. Paste the passphrase again.")
+        );
+        assert!(
+            form.validate_with_passphrase("mine", url, "", PASSPHRASE, &[])
+                .unwrap()
+                .passphrase_given
+        );
+    }
+
     // ----- Secrets -----
+
+    /// A passphrase no test message may print.
+    const PASSPHRASE: &str = "kiwi-7d1e-passphrase";
+
+    #[test]
+    fn the_passphrase_never_reaches_the_model_its_errors_or_their_debug_output() {
+        let mut form = FormModel::add(&CUSTOM);
+        form.set_protocol(Protocol::Srt);
+        let url = "srt://srt.example.com:9000";
+        let bad = format!("{PASSPHRASE}\u{7}");
+        let errors = form
+            .validate_with_passphrase("mine", url, "", &bad, &[])
+            .unwrap_err();
+        let valid = form
+            .validate_with_passphrase("mine", url, "", PASSPHRASE, &[])
+            .unwrap();
+        for printed in [
+            format!("{form:?}"),
+            format!("{errors:?}"),
+            format!("{valid:?}"),
+            errors.passphrase.clone().unwrap_or_default(),
+        ] {
+            assert!(!printed.contains("kiwi"), "{printed}");
+        }
+    }
 
     #[test]
     fn the_key_never_reaches_the_model_its_errors_or_their_debug_output() {
@@ -1216,21 +1402,26 @@ mod tests {
                     };
                     let channel = format!("Channel {}", expected.len() + 1);
                     let listed = service.list().unwrap();
-                    let valid =
-                        form.validate(&channel, typed, KEY, &listed)
-                            .unwrap_or_else(|errors| {
-                                panic!("{} {protocol:?} {endpoint:?}: {errors:?}", platform.id)
-                            });
+                    let valid = form
+                        .validate_with_passphrase(&channel, typed, KEY, PASSPHRASE, &listed)
+                        .unwrap_or_else(|errors| {
+                            panic!("{} {protocol:?} {endpoint:?}: {errors:?}", platform.id)
+                        });
+                    assert_eq!(valid.passphrase_given, protocol == Protocol::Srt);
                     let server = match endpoint_of(platform, protocol, endpoint) {
                         Some(documented) => documented.url.to_owned(),
                         None => typed.to_owned(),
                     };
-                    let key_given = valid.key_given;
+                    let (key_given, srt) = (valid.key_given, valid.passphrase_given);
                     let draft = valid.into_draft(form.platform_id.clone());
                     let id = service
-                        .add(&draft, key_given.then(|| Secret::new(KEY)))
+                        .add_with_srt_passphrase(
+                            &draft,
+                            key_given.then(|| Secret::new(KEY)),
+                            srt.then(|| Secret::new(PASSPHRASE)),
+                        )
                         .unwrap_or_else(|error| panic!("{} {protocol:?}: {error}", platform.id));
-                    expected.push((id, server, key_given));
+                    expected.push((id, server, key_given, srt));
                 }
             }
         }
@@ -1238,13 +1429,23 @@ mod tests {
 
         let resolved = service.resolve_enabled().unwrap();
         assert_eq!(resolved.len(), expected.len());
-        for ((id, outcome), (expected_id, server, key_given)) in resolved.into_iter().zip(expected)
+        let mut srt_saved = 0;
+        for ((id, outcome), (expected_id, server, key_given, srt)) in
+            resolved.into_iter().zip(expected)
         {
             assert_eq!(id, expected_id);
             let target = outcome.unwrap_or_else(|error| panic!("{id:?}: {error}"));
             assert_eq!(target.server_url, server, "{id:?}");
             assert!(key_given, "{id:?}");
             assert_eq!(target.stream_key.unwrap().expose(), KEY, "{id:?}");
+            // What the SRT adapter reads for SRTO_PASSPHRASE.
+            assert_eq!(
+                target.srt_passphrase.as_ref().map(Secret::expose),
+                srt.then_some(PASSPHRASE),
+                "{id:?}"
+            );
+            srt_saved += usize::from(srt);
         }
+        assert!(srt_saved > 0, "the catalog has SRT servers");
     }
 }

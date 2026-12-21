@@ -3,7 +3,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, Context, Div, FontWeight, KeyDownEvent, Role, SharedString, Stateful, Toggled,
+    div, prelude::*, Context, Div, Entity, FontWeight, KeyDownEvent, Role, SharedString, Stateful,
+    Toggled,
+};
+use openrecord_application::services::destinations::{
+    MAX_SRT_PASSPHRASE_BYTES, MIN_SRT_PASSPHRASE_BYTES,
 };
 use openrecord_domain::platform::{IngestEndpoint, PlatformInfo};
 
@@ -15,6 +19,7 @@ use super::list::transparent;
 use super::Flow;
 use crate::components::{
     button, field, glass_panel, platform_badge, segmented, ButtonKind, FieldMessage, OnChange,
+    TextInput,
 };
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
@@ -47,6 +52,54 @@ fn key_help(model: &FormModel) -> String {
             model.platform.name
         ),
     }
+}
+
+/// The help line under the SRT passphrase field.
+fn passphrase_help(model: &FormModel) -> String {
+    let editing = matches!(model.mode, FormMode::Edit(_));
+    if editing && model.passphrase.saved {
+        "Leave empty to keep the saved passphrase.".to_owned()
+    } else {
+        format!(
+            "Only if the server encrypts. {MIN_SRT_PASSPHRASE_BYTES} to {MAX_SRT_PASSPHRASE_BYTES} characters."
+        )
+    }
+}
+
+/// The key field, or the note of a sign-in only platform, then the SRT
+/// passphrase field when the protocol is SRT.
+fn secret_fields(
+    mut panel: Stateful<Div>,
+    model: &FormModel,
+    key: Entity<TextInput>,
+    passphrase: Entity<TextInput>,
+    palette: &Palette,
+) -> Stateful<Div> {
+    let errors = &model.errors;
+    panel = match model.key_need() {
+        KeyNeed::NotUsed => panel.child(note(
+            format!(
+                "{} is sign-in only. Not available yet.",
+                model.platform.name
+            ),
+            palette,
+        )),
+        KeyNeed::Required | KeyNeed::Optional => panel.child(field(
+            key_label(model.protocol),
+            key,
+            FieldMessage::error_or_help(errors.key.clone(), key_help(model)),
+            palette,
+        )),
+    };
+    if model.passphrase_shown() {
+        panel = panel.child(field(
+            "Passphrase",
+            passphrase,
+            FieldMessage::error_or_help(errors.passphrase.clone(), passphrase_help(model)),
+            palette,
+        ));
+    }
+    panel
 }
 
 /// The help line under the server address field.
@@ -90,6 +143,7 @@ impl SettingsView {
         let model = form.model.clone();
         let form_saving = form.saving;
         let (channel, url, key) = (form.channel.clone(), form.url.clone(), form.key.clone());
+        let passphrase = form.passphrase.clone();
         let adding = model.mode == FormMode::Add;
         let platform = model.platform;
 
@@ -162,18 +216,7 @@ impl SettingsView {
                 palette,
             ));
         panel = panel.child(self.server_field(&model, url, palette, cx));
-        panel = match model.key_need() {
-            KeyNeed::NotUsed => panel.child(note(
-                format!("{} is sign-in only. Not available yet.", platform.name),
-                palette,
-            )),
-            KeyNeed::Required | KeyNeed::Optional => panel.child(field(
-                key_label(model.protocol),
-                key,
-                FieldMessage::error_or_help(errors.key.clone(), key_help(&model)),
-                palette,
-            )),
-        };
+        panel = secret_fields(panel, &model, key, passphrase, palette);
         if let Some(notes) = self.platform_notes(&platform, palette, cx) {
             panel = panel.child(notes);
         }

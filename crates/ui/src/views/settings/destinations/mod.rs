@@ -30,7 +30,9 @@ mod tests_background;
 use std::fmt;
 
 use gpui::{prelude::*, App, Context, Entity, Focusable, Subscription};
-use openrecord_application::services::destinations::{DestinationError, StreamKeyChange};
+use openrecord_application::services::destinations::{
+    DestinationError, SrtPassphraseChange, StreamKeyChange, MAX_SRT_PASSPHRASE_BYTES,
+};
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::{PlatformCategory, PlatformInfo};
 use openrecord_domain::stream::{Destination, Protocol};
@@ -70,6 +72,9 @@ const CHANNEL_FIELD_BYTES: usize = 2 * 4 * form::CHANNEL_MAX_CHARS;
 const URL_FIELD_BYTES: usize = 2 * URL_MAX_LEN;
 /// See [`CHANNEL_FIELD_BYTES`].
 const KEY_FIELD_BYTES: usize = 2 * form::KEY_MAX_LEN;
+/// Longest text the SRT passphrase field takes, in bytes: more than the
+/// service accepts, so a passphrase too long is said, not cut.
+const PASSPHRASE_FIELD_BYTES: usize = 2 * MAX_SRT_PASSPHRASE_BYTES;
 /// Longest search the picker accepts, in bytes.
 const SEARCH_MAX_BYTES: usize = 80;
 
@@ -157,13 +162,17 @@ struct Form {
     channel: Entity<TextInput>,
     url: Entity<TextInput>,
     key: Entity<TextInput>,
+    /// The SRT passphrase, shown for SRT only.
+    passphrase: Entity<TextInput>,
     _events: Vec<Subscription>,
 }
 
 impl Form {
-    /// Overwrite the key typed into the form, before the form is dropped.
+    /// Overwrite the secrets typed into the form, before the form is
+    /// dropped.
     fn wipe(&self, cx: &mut App) {
         self.key.update(cx, TextInput::wipe);
+        self.passphrase.update(cx, TextInput::wipe);
     }
 
     /// Show the fields of the last validation as valid or invalid.
@@ -173,6 +182,7 @@ impl Form {
             (&self.channel, errors.channel.is_some()),
             (&self.url, errors.url.is_some()),
             (&self.key, errors.key.is_some()),
+            (&self.passphrase, errors.passphrase.is_some()),
         ] {
             let state = if invalid {
                 FieldState::Invalid
@@ -389,7 +399,11 @@ impl SettingsView {
         cx.spawn(async move |view, cx| {
             let saved = cx
                 .background_executor()
-                .spawn(async move { service.has_stream_key(id) })
+                .spawn(async move {
+                    service
+                        .has_stream_key(id)
+                        .map(|key| (key, service.has_srt_passphrase(id).unwrap_or(true)))
+                })
                 .await;
             view.update(cx, |view, cx| {
                 view.finish_open_edit(number, &destination, &saved, cx);
@@ -403,14 +417,14 @@ impl SettingsView {
         &mut self,
         number: u64,
         destination: &Destination,
-        saved: &Result<bool, DestinationError>,
+        saved: &Result<(bool, bool), DestinationError>,
         cx: &mut Context<'_, Self>,
     ) {
         if self.destinations.awaited_edit != Some(number) {
             return;
         }
         self.destinations.awaited_edit = None;
-        let key_saved = match saved {
+        let (key_saved, passphrase_saved) = match saved {
             Ok(saved) => *saved,
             Err(DestinationError::NotFound(_)) => {
                 // Removed meanwhile; the list shows it gone.
@@ -420,14 +434,15 @@ impl SettingsView {
             }
             // If the check fails, assume a key is saved: an empty field
             // then keeps whatever is there rather than forcing the key
-            // again.
-            Err(_) => true,
+            // again. The same for the passphrase.
+            Err(_) => (true, true),
         };
         let platform = find_in(self.catalog, &destination.platform)
             .copied()
             .unwrap_or(UNKNOWN_PLATFORM);
         self.destinations.close(cx);
-        let (model, url) = FormModel::edit(destination, &platform, key_saved);
+        let (mut model, url) = FormModel::edit(destination, &platform, key_saved);
+        model.passphrase.saved = passphrase_saved;
         self.open_form(model, &destination.channel, &url, cx);
     }
 
@@ -465,7 +480,15 @@ impl SettingsView {
                 cx,
             )
         });
-        let events = [&channel, &url, &key]
+        let passphrase = cx.new(|cx| {
+            TextInput::secret(
+                "Paste the passphrase",
+                "SRT passphrase",
+                PASSPHRASE_FIELD_BYTES,
+                cx,
+            )
+        });
+        let events = [&channel, &url, &key, &passphrase]
             .into_iter()
             .map(|input| {
                 cx.subscribe(input, |view, _, event: &TextInputEvent, cx| {
@@ -482,6 +505,7 @@ impl SettingsView {
             channel,
             url,
             key,
+            passphrase,
             _events: events,
         }));
         self.destinations.notice = None;
@@ -564,10 +588,12 @@ impl SettingsView {
         let channel = form.channel.read(cx).text().to_owned();
         let url = form.url.read(cx).text().to_owned();
         let model = &mut form.model;
-        let result = form
-            .key
-            .read(cx)
-            .with_secret(|key| model.validate(&channel, &url, key, existing));
+        let passphrase = form.passphrase.read(cx);
+        let result = form.key.read(cx).with_secret(|key| {
+            passphrase.with_secret(|passphrase| {
+                model.validate_with_passphrase(&channel, &url, key, passphrase, existing)
+            })
+        });
         form.show_field_states(cx);
         result.ok()
     }
@@ -590,7 +616,7 @@ impl SettingsView {
             return;
         };
         let Some(services) = services(cx) else {
-            self.form_failed(NO_STORAGE.to_owned(), false, cx);
+            self.form_failed(NO_STORAGE.to_owned(), (false, false), cx);
             return;
         };
         let Flow::Form(form) = &mut self.destinations.flow else {
@@ -601,7 +627,11 @@ impl SettingsView {
         let key = valid
             .key_given
             .then(|| form.key.update(cx, TextInput::take_secret));
+        let passphrase = valid
+            .passphrase_given
+            .then(|| form.passphrase.update(cx, TextInput::take_secret));
         let key_taken = key.is_some();
+        let passphrase_taken = passphrase.is_some();
         let mode = form.model.mode;
         let draft = valid.into_draft(form.model.platform_id.clone());
         let number = form.number;
@@ -613,12 +643,18 @@ impl SettingsView {
                 .background_executor()
                 .spawn(async move {
                     match mode {
-                        FormMode::Add => service.add(&draft, key).map(|_id| ()),
-                        // The switch stays as it is stored now.
-                        FormMode::Edit(id) => service.edit(
+                        FormMode::Add => service
+                            .add_with_srt_passphrase(&draft, key, passphrase)
+                            .map(|_id| ()),
+                        // The switch stays as it is stored now. A
+                        // destination that leaves SRT loses its
+                        // passphrase (`Keep` deletes it then).
+                        FormMode::Edit(id) => service.edit_with_srt_passphrase(
                             id,
                             &draft,
                             key.map_or(StreamKeyChange::Keep, StreamKeyChange::Replace),
+                            passphrase
+                                .map_or(SrtPassphraseChange::Keep, SrtPassphraseChange::Replace),
                         ),
                     }
                 })
@@ -627,7 +663,7 @@ impl SettingsView {
                 view.finish_save(
                     number,
                     result.map_err(|error| save_failure(&error)),
-                    key_taken,
+                    (key_taken, passphrase_taken),
                     cx,
                 );
             })
@@ -643,7 +679,7 @@ impl SettingsView {
         &mut self,
         number: u64,
         result: Result<(), String>,
-        key_taken: bool,
+        taken: (bool, bool),
         cx: &mut Context<'_, Self>,
     ) {
         self.destinations.wrote();
@@ -656,7 +692,7 @@ impl SettingsView {
         };
         match (result, open) {
             (Ok(()), true) => self.close_destination_flow(cx),
-            (Err(message), true) => self.form_failed(message, key_taken, cx),
+            (Err(message), true) => self.form_failed(message, taken, cx),
             (Ok(()), false) => cx.notify(),
             (Err(message), false) => {
                 self.destinations.notice = Some(message);
@@ -665,16 +701,23 @@ impl SettingsView {
         }
     }
 
-    /// Keep the form open after a failed save, saying why. If the key had
-    /// been moved out of its field, the field is empty now: it must be
-    /// entered again, or an edit would quietly keep the old key.
-    fn form_failed(&mut self, message: String, key_taken: bool, cx: &mut Context<'_, Self>) {
+    /// Keep the form open after a failed save, saying why. If the key or
+    /// the passphrase had been moved out of its field, the field is empty
+    /// now: it must be entered again, or an edit would quietly keep the
+    /// old one.
+    fn form_failed(
+        &mut self,
+        message: String,
+        (key_taken, passphrase_taken): (bool, bool),
+        cx: &mut Context<'_, Self>,
+    ) {
         let Flow::Form(form) = &mut self.destinations.flow else {
             return;
         };
         form.model.save_error = Some(message);
-        if key_taken {
-            form.model.key_cleared = true;
+        form.model.key_cleared |= key_taken;
+        form.model.passphrase.cleared |= passphrase_taken;
+        if key_taken || passphrase_taken {
             self.validate_form(cx);
         }
         cx.notify();

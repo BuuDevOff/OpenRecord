@@ -236,7 +236,7 @@ impl fmt::Display for UrlProblem {
             ),
             Self::Fragment => f.write_str("the URL contains a # fragment"),
             Self::SrtSecretInQuery => f.write_str(
-                "the SRT URL contains a passphrase or streamid; put it in the stream key field",
+                "the SRT URL contains a passphrase or streamid; put the passphrase in its field and the stream ID in the stream key field",
             ),
         }
     }

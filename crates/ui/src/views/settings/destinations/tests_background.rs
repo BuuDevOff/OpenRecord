@@ -509,3 +509,78 @@ fn a_failed_add_takes_its_stored_key_back() {
     assert!(form_open(&cx, &view));
     assert_eq!(stream_targets(&mut cx), []);
 }
+
+/// A stand-in SRT passphrase, which no message may quote.
+const PASSPHRASE: &str = "srt_pass_NEVER_SHOWN";
+
+fn saved_passphrase(recorder: &Recorder, id: DestinationId) -> Option<String> {
+    recorder
+        .credentials
+        .load(CredentialKey {
+            destination: id,
+            kind: CredentialKind::SrtPassphrase,
+        })
+        .unwrap()
+        .map(|secret| secret.expose().to_owned())
+}
+
+#[test]
+fn an_srt_passphrase_is_saved_kept_on_edit_and_dropped_when_srt_is_left() {
+    let recorder = Arc::new(Recorder::default());
+    let (mut cx, view) = open(&recorder);
+    view.update(&mut cx, |view, cx| {
+        view.open_form(
+            FormModel::add(&CUSTOM),
+            "Sample SRT feed",
+            "srt://srt.example.invalid:9000",
+            cx,
+        );
+        view.set_form_protocol(Protocol::Srt, cx);
+    });
+    retype(&mut cx, &view, |form| form.key.clone(), KEY);
+    retype(&mut cx, &view, |form| form.passphrase.clone(), PASSPHRASE);
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    assert!(!form_open(&cx, &view));
+    let id = listed(&cx, &view)[0].id;
+    assert_eq!(saved_passphrase(&recorder, id).as_deref(), Some(PASSPHRASE));
+    // What a stream start reads for this destination.
+    let service = cx.update(|_, cx| Arc::clone(&cx.global::<UiServices>().destination_service));
+    let targets = service.resolve_enabled().unwrap();
+    let target = targets[0].1.as_ref().unwrap();
+    assert_eq!(
+        target.srt_passphrase.as_ref().map(Secret::expose),
+        Some(PASSPHRASE)
+    );
+
+    // Edited with the field left empty: the saved passphrase stays, and
+    // the form says so.
+    view.update(&mut cx, |view, cx| view.open_edit(id, cx));
+    frame(&mut cx);
+    let saved = view.read_with(&cx, |view, _| match &view.destinations.flow {
+        Flow::Form(form) => form.model.passphrase.saved,
+        _ => panic!("the form is open"),
+    });
+    assert!(saved);
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    assert!(!form_open(&cx, &view));
+    assert_eq!(saved_passphrase(&recorder, id).as_deref(), Some(PASSPHRASE));
+
+    // Moved to RTMPS: the passphrase has no use any more and is deleted.
+    view.update(&mut cx, |view, cx| view.open_edit(id, cx));
+    frame(&mut cx);
+    view.update(&mut cx, |view, cx| {
+        view.set_form_protocol(Protocol::Rtmps, cx);
+    });
+    retype(
+        &mut cx,
+        &view,
+        |form| form.url.clone(),
+        "rtmps://live.example.invalid/app",
+    );
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    assert!(!form_open(&cx, &view));
+    assert_eq!(saved_passphrase(&recorder, id), None);
+}
