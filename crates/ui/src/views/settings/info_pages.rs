@@ -1,7 +1,8 @@
-//! The pages of the categories that have no settings yet. Each says what
-//! is true of this build and what will come, and shows no control that
-//! would do nothing. Every statement was checked against the code; keep
-//! them true when the features land.
+//! The pages of the categories that have no settings and no port to read
+//! yet. Each says what is true of this build and what will come, and
+//! shows no control that would do nothing. Every statement was checked
+//! against the code; keep them true when the features land. The Output,
+//! Video, Audio and Recovery pages read their ports (`status_pages.rs`).
 
 use gpui::{div, prelude::*, Div};
 
@@ -27,29 +28,17 @@ fn info(category: SettingsCategory) -> Option<InfoPage> {
         | SettingsCategory::Appearance
         | SettingsCategory::Updates
         | SettingsCategory::Recording
-        | SettingsCategory::VirtualCamera => return None,
+        | SettingsCategory::VirtualCamera
+        | SettingsCategory::Output
+        | SettingsCategory::Video
+        | SettingsCategory::Audio
+        | SettingsCategory::Recovery => return None,
         SettingsCategory::General => InfoPage {
             now: &[
                 "English only for now.",
                 "Theme and glass are under Appearance.",
             ],
             later: &["Language and startup."],
-        },
-        SettingsCategory::Output => InfoPage {
-            now: &["Encoder settings are not in the app yet."],
-            later: &["Encoders, rate control, bitrate and keyframes."],
-        },
-        SettingsCategory::Recovery => InfoPage {
-            now: &["No recovery options yet."],
-            later: &["Replay buffer, disk reserve and recovery journal."],
-        },
-        SettingsCategory::Video => InfoPage {
-            now: &["Video settings are not in the app yet."],
-            later: &["Canvases, resolutions, frame rates and colour."],
-        },
-        SettingsCategory::Audio => InfoPage {
-            now: &["No audio capture or mixing yet."],
-            later: &["Devices, tracks, routing and monitoring."],
         },
         SettingsCategory::Advanced => InfoPage {
             now: &[
@@ -122,6 +111,10 @@ mod tests {
                     | SettingsCategory::Updates
                     | SettingsCategory::Recording
                     | SettingsCategory::VirtualCamera
+                    | SettingsCategory::Output
+                    | SettingsCategory::Video
+                    | SettingsCategory::Audio
+                    | SettingsCategory::Recovery
             );
             match info(category) {
                 None => assert!(has_own_view, "{category:?} has no page"),
@@ -168,11 +161,5 @@ mod tests {
         assert!(!persistence_note(Persistence::Saved).contains("lost"));
         assert!(saving_note(Persistence::Memory).contains("reset when Open Record closes"));
         assert!(saving_note(Persistence::Saved).contains("saved"));
-    }
-
-    #[test]
-    fn the_audio_page_promises_no_controls_yet() {
-        let audio = info(SettingsCategory::Audio).unwrap();
-        assert_eq!(audio.later, ["Devices, tracks, routing and monitoring."]);
     }
 }

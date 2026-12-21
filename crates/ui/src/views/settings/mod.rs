@@ -26,6 +26,7 @@ mod rail;
 mod recording;
 mod recording_names;
 mod recording_space;
+mod status_pages;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 mod updates;
@@ -68,6 +69,8 @@ pub struct SettingsView {
     space: recording_space::SpaceSection,
     /// The Virtual camera page (ADR-0033).
     camera: virtual_camera::CameraPage,
+    /// The Audio page: the applied audio routing, once read.
+    audio_summary: status_pages::AudioSummary,
     /// Focus handles of the page controls.
     focus: FocusPool,
     /// Where to move keyboard focus once the frame is drawn: state changes
@@ -98,6 +101,7 @@ impl SettingsView {
             names: recording_names::NamesSection::default(),
             space: recording_space::SpaceSection::default(),
             camera: virtual_camera::CameraPage::default(),
+            audio_summary: status_pages::AudioSummary::default(),
             focus: FocusPool::default(),
             pending_focus: None,
             visible_focus: None,
@@ -117,7 +121,8 @@ impl SettingsView {
     /// Show the page of `category`. Leaving the Destinations page closes
     /// its form, wiping the key typed into it; selecting Destinations
     /// again keeps the form open. Selecting Recording reads the folder
-    /// again, and leaving Virtual camera resets that page.
+    /// again, selecting Audio reads the audio routing again, and leaving
+    /// Virtual camera resets that page.
     pub fn select(&mut self, category: SettingsCategory, cx: &mut Context<'_, Self>) {
         if self.category == category {
             return;
@@ -127,6 +132,9 @@ impl SettingsView {
         }
         if category == SettingsCategory::Recording {
             self.read_recording_folder(cx);
+        }
+        if category == SettingsCategory::Audio {
+            self.read_audio_routing(cx);
         }
         // The camera page reads its state again each time it is shown.
         if self.category == SettingsCategory::VirtualCamera {
@@ -171,6 +179,12 @@ impl Render for SettingsView {
             SettingsCategory::Updates => self.render_updates(&palette, cx),
             SettingsCategory::Recording => self.render_recording(&palette, cx),
             SettingsCategory::VirtualCamera => self.render_virtual_camera(&palette, cx),
+            category @ (SettingsCategory::Output
+            | SettingsCategory::Video
+            | SettingsCategory::Audio
+            | SettingsCategory::Recovery) => self
+                .render_status_page(category, &palette, cx)
+                .unwrap_or_else(|| div().into_any_element()),
             category => info_pages::render(
                 category,
                 info_pages::StorageNotes {
