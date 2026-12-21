@@ -13,15 +13,23 @@
 //! status, the statuses or the action in flight change, for both "some
 //! channel on" and "every channel off", not on every frame: the
 //! Production view renders with every preview frame.
+//!
+//! The time on air (TASK.md 11.6) leads the summary: it counts from the
+//! first read that found the stream live, on the view's clock, and goes
+//! on through every channel's reconnections, which start a channel's own
+//! time again. A stream found live when the view opens counts at least
+//! from the start of its longest connection. Its text is made at each
+//! sample, when the shown second changes.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use gpui::Context;
+use gpui::{Context, SharedString};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::streaming::DestinationStatus;
 use openrecord_domain::ids::DestinationId;
 
-use super::controls::{GoLiveControl, LiveAction};
+use super::controls::{elapsed, GoLiveControl, LiveAction};
 use super::stream_status::{summary, LiveSummary};
 use super::ProductionView;
 use crate::services::UiServices;
@@ -43,6 +51,8 @@ pub(super) struct LiveState {
     shown_off: GoLiveControl,
     /// The stream summed up from the last statuses, while it runs.
     summary: Option<LiveSummary>,
+    /// The time on air, while the stream runs.
+    on_air: Option<OnAir>,
 }
 
 impl Default for LiveState {
@@ -54,7 +64,48 @@ impl Default for LiveState {
             shown_on: GoLiveControl::from_status(None, None, 1),
             shown_off: GoLiveControl::from_status(None, None, 0),
             summary: None,
+            on_air: None,
         }
+    }
+}
+
+/// How long the stream has been on air, as the transport bar shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct OnAir {
+    /// When the stream went on air, on the view's clock.
+    since: Instant,
+    /// The whole seconds shown.
+    seconds: u64,
+    /// The time, "12:04" or "1:02:05", in tabular figures.
+    pub text: SharedString,
+    /// Its accessible name: "On air for 12:04".
+    pub label: SharedString,
+}
+
+impl OnAir {
+    fn new(since: Instant, now: Instant) -> Self {
+        let mut on_air = Self {
+            since,
+            seconds: u64::MAX,
+            text: SharedString::default(),
+            label: SharedString::default(),
+        };
+        on_air.show(now);
+        on_air
+    }
+
+    /// Show the time at `now`. Returns whether the shown second changed.
+    fn show(&mut self, now: Instant) -> bool {
+        let on_air = now.saturating_duration_since(self.since);
+        let seconds = on_air.as_secs();
+        if seconds == self.seconds {
+            return false;
+        }
+        self.seconds = seconds;
+        let text = elapsed(on_air);
+        self.label = format!("On air for {text}").into();
+        self.text = text.into();
+        true
     }
 }
 
@@ -128,11 +179,44 @@ impl LiveState {
 
     /// The summary beside Go Live, while the stream runs or ends.
     pub fn summary(&self) -> Option<&LiveSummary> {
-        let running = matches!(
+        self.summary.as_ref().filter(|_| self.is_running())
+    }
+
+    /// The time on air, while the stream runs or ends.
+    pub fn on_air(&self) -> Option<&OnAir> {
+        self.on_air.as_ref().filter(|_| self.is_running())
+    }
+
+    /// Count the time on air at `now`: from the first call that finds the
+    /// stream running, or earlier when a channel has been live longer.
+    /// Forgotten once the stream ended. Returns whether what is shown
+    /// changed.
+    pub fn count_on_air(&mut self, now: Instant) -> bool {
+        if !self.is_running() {
+            return self.on_air.take().is_some();
+        }
+        let longest = self
+            .summary
+            .as_ref()
+            .and_then(|summary| summary.longest_live)
+            .unwrap_or(Duration::ZERO);
+        let earliest = now.checked_sub(longest).unwrap_or(now);
+        match &mut self.on_air {
+            Some(on_air) if on_air.since <= earliest => on_air.show(now),
+            on_air => {
+                *on_air = Some(OnAir::new(earliest, now));
+                true
+            }
+        }
+    }
+
+    /// Whether the stream runs or ends: live, stopping, or a stop in
+    /// flight.
+    fn is_running(&self) -> bool {
+        matches!(
             self.status,
             Some(LiveStatus::Live { .. } | LiveStatus::Stopping)
-        ) || self.pending == Some(LiveAction::Stop);
-        self.summary.as_ref().filter(|_| running)
+        ) || self.pending == Some(LiveAction::Stop)
     }
 
     /// The failed channels the summary's Retry connects again, when it is
@@ -190,6 +274,7 @@ impl ProductionView {
             this.update(cx, |view, cx| {
                 view.live.finish(status);
                 view.show_destinations(statuses);
+                view.live.count_on_air(cx.background_executor().now());
                 view.request_redraw(cx);
             })
             .ok();
@@ -250,7 +335,90 @@ impl ProductionView {
 
 #[cfg(test)]
 mod tests {
+    use openrecord_application::ports::streaming::{LinkStatus, OutputCounters};
+
     use super::*;
+
+    /// One destination live on its connection for `seconds`.
+    fn live_for(seconds: u64) -> DestinationStatus {
+        DestinationStatus {
+            destination: DestinationId::from_raw(1),
+            status: LinkStatus::Live {
+                bitrate_kbps: 6_000,
+                dropped_frames: 0,
+                congested: false,
+            },
+            counters: OutputCounters::default(),
+            live_for: Some(Duration::from_secs(seconds)),
+        }
+    }
+
+    fn shown(live: &LiveState) -> Option<(&str, &str)> {
+        live.on_air()
+            .map(|on_air| (on_air.text.as_ref(), on_air.label.as_ref()))
+    }
+
+    #[test]
+    fn the_time_on_air_counts_from_the_start_and_changes_once_a_second() {
+        let start = Instant::now();
+        let at = |millis: u64| start + Duration::from_millis(millis);
+        let mut live = LiveState::default();
+        live.apply_refresh(0, ready());
+        assert!(!live.count_on_air(at(0)), "not on air while ready");
+        assert_eq!(shown(&live), None);
+
+        assert!(live.begin(LiveAction::Start));
+        assert!(!live.count_on_air(at(0)), "not while starting");
+        live.finish(LiveStatus::Live { destinations: 1 });
+        assert!(live.count_on_air(at(0)));
+        assert_eq!(shown(&live), Some(("0:00", "On air for 0:00")));
+        assert!(!live.count_on_air(at(999)), "the same second");
+        assert!(live.count_on_air(at(1_000)));
+        assert_eq!(shown(&live), Some(("0:01", "On air for 0:01")));
+        assert!(live.count_on_air(at(3_725_000)));
+        assert_eq!(shown(&live), Some(("1:02:05", "On air for 1:02:05")));
+
+        // A channel that reconnected has a shorter time of its own: the
+        // time on air goes on.
+        live.apply_destinations(&[live_for(2)]);
+        assert!(live.count_on_air(at(3_726_000)));
+        assert_eq!(shown(&live).map(|(text, _)| text), Some("1:02:06"));
+
+        // It goes on while the stream ends, and goes once it ended.
+        assert!(live.begin(LiveAction::Stop));
+        assert!(live.count_on_air(at(3_727_000)));
+        assert_eq!(shown(&live).map(|(text, _)| text), Some("1:02:07"));
+        live.finish(ready());
+        live.apply_destinations(&[]);
+        assert_eq!(shown(&live), None);
+        assert!(live.count_on_air(at(3_728_000)), "forgotten");
+        assert!(!live.count_on_air(at(3_729_000)));
+
+        // The next stream starts from nothing.
+        assert!(live.begin(LiveAction::Start));
+        live.finish(LiveStatus::Live { destinations: 1 });
+        assert!(live.count_on_air(at(4_000_000)));
+        assert_eq!(shown(&live).map(|(text, _)| text), Some("0:00"));
+    }
+
+    #[test]
+    fn a_stream_found_live_counts_at_least_from_its_longest_connection() {
+        let start = Instant::now() + Duration::from_secs(3_600);
+        let mut live = LiveState::default();
+        live.apply_refresh(0, LiveStatus::Live { destinations: 1 });
+        // Before any channel reports, from the first read.
+        assert!(live.count_on_air(start));
+        assert_eq!(shown(&live).map(|(text, _)| text), Some("0:00"));
+        // A channel live for longer moves the start back.
+        live.apply_destinations(&[live_for(125)]);
+        assert!(live.count_on_air(start + Duration::from_secs(1)));
+        assert_eq!(shown(&live).map(|(text, _)| text), Some("2:05"));
+        // A later read of the same connection changes nothing but the
+        // second.
+        live.apply_destinations(&[live_for(126)]);
+        assert!(live.count_on_air(start + Duration::from_secs(2)));
+        assert_eq!(shown(&live).map(|(text, _)| text), Some("2:06"));
+    }
 
     fn ready() -> LiveStatus {
         LiveStatus::Ready { problem: None }

@@ -64,6 +64,18 @@ fn live_text(live_for: std::time::Duration, kbps: u32) -> String {
     }
 }
 
+/// "Live · 6.2 Mbps", the summary's text while some channel is live: the
+/// bitrate once one was measured. The time on air leads the summary in
+/// the transport bar (see [`super::live::OnAir`]), kept through each
+/// channel's reconnections; a row keeps the time of its own connection.
+fn summary_live_text(kbps: u32) -> String {
+    if kbps == 0 {
+        "Live".to_owned()
+    } else {
+        format!("Live · {}", bitrate(kbps))
+    }
+}
+
 /// What a channel's row says about its connection, besides its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkLine {
@@ -115,13 +127,18 @@ pub struct LiveSummary {
     pub tone: StatusTone,
     /// The destinations that failed, which its Retry connects again.
     pub failed: Vec<DestinationId>,
+    /// The longest time a destination has been live on its current
+    /// connection, while one is: the stream has been on air at least
+    /// this long.
+    pub longest_live: Option<std::time::Duration>,
 }
 
 /// The summary of `statuses`; `None` when none of them is streaming,
 /// connecting, reconnecting, stopping or failed.
 ///
-/// With some destination live it reads the longest time live and the
-/// bitrate of them all; otherwise what the others are doing, in this
+/// With some destination live it reads the bitrate of them all, and
+/// keeps the longest time live for the time on air
+/// ([`LiveSummary::longest_live`]); otherwise what the others are doing, in this
 /// order: reconnecting (the highest attempt), connecting, stopping,
 /// failed. The dot is red while one failed, amber while one is not live,
 /// lit otherwise.
@@ -164,7 +181,7 @@ pub fn summary(statuses: &[DestinationStatus]) -> Option<LiveSummary> {
         }
     };
     let (text, label) = if live > 0 {
-        let text = live_text(longest, kbps);
+        let text = summary_live_text(kbps);
         let label = format!("{text}, on {live} of {}", channels(total));
         (text, label)
     } else if let Some(attempt) = attempt {
@@ -196,6 +213,7 @@ pub fn summary(statuses: &[DestinationStatus]) -> Option<LiveSummary> {
         label: label.into(),
         tone,
         failed,
+        longest_live: (live > 0).then_some(longest),
     })
 }
 
@@ -310,8 +328,9 @@ mod tests {
             status(2, live(2_500), Some(64)),
         ])
         .unwrap();
-        assert_eq!(all_live.text, "Live 1:05 · 8.5 Mbps");
-        assert_eq!(all_live.label, "Live 1:05 · 8.5 Mbps, on 2 of 2 channels");
+        assert_eq!(all_live.text, "Live · 8.5 Mbps");
+        assert_eq!(all_live.label, "Live · 8.5 Mbps, on 2 of 2 channels");
+        assert_eq!(all_live.longest_live, Some(Duration::from_secs(65)));
         assert_eq!(all_live.tone, StatusTone::Accent);
         assert_eq!(all_live.failed, Vec::<DestinationId>::new());
 
@@ -320,7 +339,7 @@ mod tests {
             status(2, reconnecting(2), None),
         ])
         .unwrap();
-        assert_eq!(partly.text, "Live 1:05 · 6.0 Mbps");
+        assert_eq!(partly.text, "Live · 6.0 Mbps");
         assert_eq!(partly.tone, StatusTone::Warning);
 
         let reconnecting_only = summary(&[
@@ -330,6 +349,7 @@ mod tests {
         ])
         .unwrap();
         assert_eq!(reconnecting_only.text, "Reconnecting (attempt 4)");
+        assert_eq!(reconnecting_only.longest_live, None);
         assert_eq!(reconnecting_only.tone, StatusTone::Danger);
         assert_eq!(reconnecting_only.failed, [DestinationId::from_raw(3)]);
 
@@ -347,6 +367,10 @@ mod tests {
         .unwrap();
         assert_eq!(mixed.text, "Failed on 2 channels");
         assert_eq!(mixed.failed.len(), 2);
+
+        let unmeasured = summary(&[status(1, live(0), Some(2))]).unwrap();
+        assert_eq!(unmeasured.text, "Live");
+        assert_eq!(unmeasured.label, "Live, on 1 of 1 channel");
 
         let stopping = summary(&[status(1, LinkStatus::Stopping, None)]).unwrap();
         assert_eq!(stopping.text, "Stopping…");

@@ -10,10 +10,10 @@
 //! tooltip, on hover after the delay and at once on keyboard focus, as
 //! well as in the status line. Go Live starts and ends the stream
 //! (ADR-0072).
-//! While the stream runs, a summary of its channels follows Go Live
-//! (connecting, live with the time and the bitrate, reconnecting with the
-//! attempt, failed with a short reason), and a Retry while a channel
-//! failed.
+//! While the stream runs, its time on air follows Go Live, kept through
+//! the channels' reconnections, with a summary of its channels
+//! (connecting, live with the bitrate, reconnecting with the attempt,
+//! failed with a short reason), and a Retry while a channel failed.
 //! Drawing the bar builds no text: labels, hints and shortcuts are static
 //! or kept by the view, and the timer's and the summary's texts are made
 //! once a second, when a sample changes them (see [`super::record`] and
@@ -32,13 +32,14 @@ use super::controls::{
     Availability, Hint, LiveAction, RecordControl, RecordFollowUp, StatusLine,
     VirtualCameraControl, REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
+use super::live::OnAir;
 use super::stream_status::LiveSummary;
 use super::surfaces::Drawer;
 use super::workspace::LayoutBar;
 use super::{camera_setup, ProductionView};
 use crate::components::{
     button, content_color, focus_ring, ghost_button, glass_panel, icon, icon_only_button, stat,
-    status_dot, tooltip, ButtonKind, IconName,
+    status_dot, tooltip, ButtonKind, IconName, StatusTone,
 };
 use crate::theme::Palette;
 use crate::tokens::{control, font_size, icon_size, line_height, px, radius, spacing};
@@ -57,6 +58,10 @@ const RETRY_ALL: &str = "Retry the channels that failed";
 /// keeps CPU and RAM, and GPU and video memory stay in the Performance
 /// panel, so every control fits at the minimum window width.
 const COMPACT_BELOW: f32 = 1200.0;
+
+/// How readily the time on air gives way, beside the summary's text
+/// (which shrinks at 1): it keeps its width until that text is gone.
+const TIME_SHRINK: f32 = 0.001;
 
 /// Tabular figures, so the timer's digits keep their width as they change.
 /// Built once: a feature list is shared, and cloning it allocates nothing.
@@ -181,11 +186,7 @@ pub(super) fn render(
         .items_center()
         .gap(px(spacing::S))
         .child(go_live_button)
-        .children(
-            view.live
-                .summary()
-                .map(|summary| live_chip(summary, palette)),
-        )
+        .children(live_chip(view.live.summary(), view.live.on_air(), palette))
         .children(
             view.live
                 .retry_all()
@@ -534,12 +535,51 @@ fn timer(
     )
 }
 
-/// The stream summed up beside Go Live while it runs (`TASK.md` 9.5a):
-/// a dot in the colour of the most telling state and its text, read out
-/// as a status with the channels counted. Where the bar is short of
-/// room it gives way first, with the status line, down to an ellipsis;
-/// its text stays in its accessible name and each channel's row.
-fn live_chip(summary: &LiveSummary, palette: &Palette) -> Stateful<Div> {
+/// The stream summed up beside Go Live while it runs (`TASK.md` 9.5a),
+/// led by its time on air (11.6): a dot in the colour of the most
+/// telling state, the time in tabular figures, read out as a timer, and
+/// the summary's text, read out as a status with the channels counted.
+/// `None` while neither is shown.
+///
+/// Where the bar is short of room the chip gives way first, with the
+/// status line: the summary's text down to an ellipsis, then the time.
+/// Both stay in their accessible names, and each channel's row keeps its
+/// own state.
+fn live_chip(
+    summary: Option<&LiveSummary>,
+    on_air: Option<&OnAir>,
+    palette: &Palette,
+) -> Option<Stateful<Div>> {
+    if summary.is_none() && on_air.is_none() {
+        return None;
+    }
+    let tone = summary.map_or(StatusTone::Accent, |summary| summary.tone);
+    let time = on_air.map(|on_air| {
+        let time = div()
+            .id("live-time")
+            .flex_shrink(TIME_SHRINK)
+            .min_w(px(0.0))
+            .truncate()
+            .role(Role::Timer)
+            .aria_label(on_air.label.clone())
+            .text_size(px(font_size::LABEL))
+            .line_height(px(line_height::LABEL))
+            .text_color(palette.text)
+            .font_features(TABULAR.clone())
+            .child(on_air.text.clone());
+        #[cfg(test)]
+        let time = time.debug_selector(|| "live-time".to_owned());
+        time
+    });
+    let text = summary.map(|summary| {
+        div()
+            .min_w(px(0.0))
+            .truncate()
+            .text_size(px(font_size::LABEL))
+            .line_height(px(line_height::LABEL))
+            .text_color(palette.text)
+            .child(summary.text.clone())
+    });
     let chip = div()
         .id("live-summary")
         .flex()
@@ -554,22 +594,16 @@ fn live_chip(summary: &LiveSummary, palette: &Palette) -> Stateful<Div> {
         .bg(palette.well)
         .border_1()
         .border_color(palette.control_border)
-        .role(Role::Status)
-        .aria_label(summary.label.clone())
-        .child(status_dot(summary.tone, palette))
-        .child(
-            div()
-                .min_w(px(0.0))
-                .truncate()
-                .text_size(px(font_size::LABEL))
-                .line_height(px(line_height::LABEL))
-                .text_color(palette.text)
-                .font_features(TABULAR.clone())
-                .child(summary.text.clone()),
-        );
+        .child(status_dot(tone, palette))
+        .children(time)
+        .children(text);
+    let chip = match summary {
+        Some(summary) => chip.role(Role::Status).aria_label(summary.label.clone()),
+        None => chip,
+    };
     #[cfg(test)]
     let chip = chip.debug_selector(|| "live-summary".to_owned());
-    chip
+    Some(chip)
 }
 
 /// Retry beside the summary while a channel failed: it connects every

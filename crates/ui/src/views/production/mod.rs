@@ -441,7 +441,8 @@ impl ProductionView {
                     let current = view.live.is_current(live_actions);
                     let stream = view.live.apply_refresh(live_actions, status);
                     let destinations = current && view.show_destinations(statuses);
-                    if record || stream || destinations {
+                    let on_air = view.live.count_on_air(cx.background_executor().now());
+                    if record || stream || destinations || on_air {
                         view.request_redraw(cx);
                     }
                 });

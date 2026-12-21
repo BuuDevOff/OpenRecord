@@ -770,13 +770,13 @@ fn each_channel_draws_its_stream_status_and_the_bar_sums_them_up() {
             LinkStatus::Connecting,
             None,
             "Connecting · Custom server · RTMP",
-            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+            "Live · 6.2 Mbps, on 1 of 2 channels",
         ),
         (
             live_at(2_500),
             Some(3_725),
             "Live 1:02:05 · 2.5 Mbps",
-            "Live 1:02:05 · 8.7 Mbps, on 2 of 2 channels",
+            "Live · 8.7 Mbps, on 2 of 2 channels",
         ),
         (
             LinkStatus::Reconnecting {
@@ -786,7 +786,7 @@ fn each_channel_draws_its_stream_status_and_the_bar_sums_them_up() {
             },
             None,
             "Reconnecting (attempt 3)",
-            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+            "Live · 6.2 Mbps, on 1 of 2 channels",
         ),
         (
             LinkStatus::Failed {
@@ -794,19 +794,19 @@ fn each_channel_draws_its_stream_status_and_the_bar_sums_them_up() {
             },
             None,
             "Failed: Connection refused",
-            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+            "Live · 6.2 Mbps, on 1 of 2 channels",
         ),
         (
             LinkStatus::Stopping,
             None,
             "Stopping · Custom server · RTMP",
-            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+            "Live · 6.2 Mbps, on 1 of 2 channels",
         ),
         (
             LinkStatus::Stopped,
             None,
             "Stopped · Custom server · RTMP",
-            "Live 1:05 · 6.2 Mbps, on 1 of 2 channels",
+            "Live · 6.2 Mbps, on 1 of 2 channels",
         ),
     ];
     for (status, live_for, row, summary) in cases {
@@ -1091,11 +1091,139 @@ fn the_bar_fits_with_a_stream_and_a_recording_running_down_to_the_smallest_windo
         if let Some(retry) = retry {
             assert!(summary.right() <= retry.left(), "{summary:?} {retry:?}");
         }
+        // The time on air is laid out in the chip; a chip narrower than
+        // the time clips it (measured: whole at 1199, 1279 and 1440 px).
+        let time = cx.debug_bounds("live-time").expect("the time is drawn");
+        assert!(time.left() >= summary.left(), "{time:?} {summary:?}");
         println!(
-            "{width} px window: summary {:.0} px wide, retry {:?} px, layout menu ends at {:.0} px",
+            "{width} px window: summary {:.0} px wide, time on air {:.0} px, retry {:?} px, \
+             layout menu ends at {:.0} px",
             f32::from(summary.size.width),
+            f32::from(time.size.width),
             retry.map(|retry| f32::from(retry.size.width).round()),
             f32::from(menu.right())
         );
     }
+}
+
+// ----- the time on air (TASK.md 11.6) ----------------------------------------
+
+/// The time on air the bar shows, if it shows one.
+fn shown_on_air(view: &Entity<ProductionView>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |view, _| {
+        view.live.on_air().map(|on_air| on_air.text.to_string())
+    })
+}
+
+/// The whole seconds of a time read "M:SS" or "H:MM:SS".
+fn seconds_of(time: &str) -> u64 {
+    time.split(':')
+        .map(|part| part.parse::<u64>().expect("a number"))
+        .fold(0, |total, part| total * 60 + part)
+}
+
+#[test]
+fn the_time_on_air_counts_from_go_live_through_a_reconnection() {
+    let live = FakeLive::ready();
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) = open_channels(&live, &recorder, &[true], (1440.0, 900.0));
+    cx.simulate_accessibility_activation();
+    let id = ids[0];
+    assert_eq!(shown_on_air(&view, &mut cx), None, "not before Go Live");
+    assert_eq!(cx.debug_bounds("live-time"), None);
+
+    let button = cx.debug_bounds("go-live").expect("Go Live is drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(shown_on_air(&view, &mut cx).as_deref(), Some("0:00"));
+    // Before any channel reports, the chip shows the time alone.
+    assert!(cx.debug_bounds("live-time").is_some(), "the time is drawn");
+    assert!(drawn(&mut cx).contains("\"On air for 0:00\""));
+
+    live.stream.set(id, live_at(6_000), Some(0));
+    for _ in 0..3 {
+        sample(&mut cx);
+    }
+    // The first sample may come before a whole second has passed.
+    let before = seconds_of(&shown_on_air(&view, &mut cx).expect("on air"));
+    assert!((2..=4).contains(&before), "{before} s after three samples");
+    assert_eq!(
+        shown_summary(&view, &mut cx).as_deref(),
+        Some("Live · 6.0 Mbps, on 1 of 1 channel")
+    );
+
+    // The channel reconnects: the stream stays on air and its time goes
+    // on, while the channel's own time starts again.
+    live.stream.set(
+        id,
+        LinkStatus::Reconnecting {
+            attempt: 1,
+            next_delay: Duration::from_secs(1),
+            reason: StreamFailure::ConnectionLost,
+        },
+        None,
+    );
+    sample(&mut cx);
+    let reconnecting = seconds_of(&shown_on_air(&view, &mut cx).expect("on air"));
+    assert_eq!(reconnecting, before + 1);
+    assert_eq!(
+        shown_summary(&view, &mut cx).as_deref(),
+        Some("Reconnecting (attempt 1)")
+    );
+    live.stream.set(id, live_at(6_000), Some(0));
+    sample(&mut cx);
+    let back = shown_on_air(&view, &mut cx).expect("on air");
+    assert_eq!(seconds_of(&back), reconnecting + 1, "not reset");
+    assert_eq!(row_detail(&view, &mut cx, 0), "Live 0:00 · 6.0 Mbps");
+    // Read out as a timer, with what it counts.
+    let tree = drawn(&mut cx);
+    assert!(tree.contains(&format!("\"On air for {back}\"")), "{tree}");
+
+    // The stream ends: the time goes, and the next stream starts again.
+    let button = cx.debug_bounds("go-live").expect("End Live is drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(shown_on_air(&view, &mut cx), None);
+    assert_eq!(cx.debug_bounds("live-time"), None);
+    live.stream.set(id, LinkStatus::Stopped, None);
+    sample(&mut cx);
+    let button = cx.debug_bounds("go-live").expect("Go Live is drawn");
+    cx.simulate_click(button.center(), Modifiers::none());
+    frames(&mut cx, 2);
+    assert_eq!(shown_on_air(&view, &mut cx).as_deref(), Some("0:00"));
+}
+
+#[test]
+fn a_stream_found_live_counts_from_its_longest_connection() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 2 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, view }, ids) =
+        open_channels(&live, &recorder, &[true, true], (1440.0, 900.0));
+    live.stream.set(ids[0], live_at(3_000), Some(125));
+    live.stream.set(ids[1], live_at(3_000), Some(40));
+    sample(&mut cx);
+    assert_eq!(shown_on_air(&view, &mut cx).as_deref(), Some("2:05"));
+    // The bar sums the bitrates up; each row keeps its own time.
+    assert_eq!(
+        shown_summary(&view, &mut cx).as_deref(),
+        Some("Live · 6.0 Mbps, on 2 of 2 channels")
+    );
+    assert_eq!(row_detail(&view, &mut cx, 1), "Live 0:40 · 3.0 Mbps");
+}
+
+#[test]
+fn the_time_on_air_keeps_its_width_until_the_summary_is_gone() {
+    let live = FakeLive::with(LiveStatus::Live { destinations: 1 });
+    let recorder = FakeRecorder::with(FakeRecorder::ready());
+    let (Opened { mut cx, .. }, ids) = open_channels(&live, &recorder, &[true], (1440.0, 900.0));
+    live.stream.set(ids[0], live_at(50_000), Some(10 * 3_600));
+    sample(&mut cx);
+    let time = cx.debug_bounds("live-time").expect("the time is drawn");
+    let chip = cx
+        .debug_bounds("live-summary")
+        .expect("the summary is drawn");
+    assert!(time.left() >= chip.left() && time.right() <= chip.right());
+    // "10:00:00" in tabular figures at the label size needs more than
+    // 30 px with GPUI's test fonts; it is not cut to an ellipsis.
+    assert!(f32::from(time.size.width) > 30.0, "{time:?}");
 }
