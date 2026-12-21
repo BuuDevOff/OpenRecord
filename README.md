@@ -102,14 +102,14 @@ On Windows 11, from a source build of `main`:
 
 ### Not there yet
 
-- **Going live.** Go Live streams the primary display, video only, to every
-  enabled destination over RTMP or RTMPS, with each channel's status and a
+- **Going live.** Go Live streams the primary display with the routed sound
+  (the Master mix by default) to every enabled destination over RTMP or RTMPS, with each channel's status and a
   Retry for a failed one. Tested against local servers only; no real platform
   has been tried. Recording and streaming at the same time use two captures
   and two encoders.
 - **Audio in the app.** Recording with sound is covered by tests with
   simulated devices; no recording with sound has been made from the app's
-  window yet, no microphone has been opened, the stream has no sound, and
+  window yet, no microphone has been opened, no stream with sound has been sent, and
   effect presets cannot be renamed, exported or imported from the app.
 - **Recording the scene.** Record captures the display, not the composed
   scene; no pause, splitting, or choice of encoder.

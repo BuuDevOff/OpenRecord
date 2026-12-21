@@ -44,6 +44,44 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — Sound in Go Live, the camera component in the setup, studio mode planned
+
+- Task / milestone: none ticked. 9.4b and 9.6c progress (ADR-0075,
+  proposed); 7.9d stays open; 5.7a to 5.7c opened.
+- Commits: `ba3e530` (the opening and running of audio tracks shared by
+  `Recording` and the program pipeline), `de64ce6` (audio tracks on the
+  program pipeline: recorded tracks to a recording's muxer, the
+  streamed track to the stream), `593c2eb` (the routing's streaming mix
+  added to an audio plan), `6701702` (Go Live opens the routed sound of
+  the app's engine, on the engine's clock), `76a13ff` (the Windows setup
+  ships the camera component), `8156bdd` (studio mode in TASK.md).
+- Evidence (application, fake ports): a recording alone on the program
+  pipeline holds two tracks cut to its video's two seconds, every
+  sample from zero to the end without a gap; a stream carries its track
+  from within its first frame to the video's end; a recording joining a
+  stream starts its audio within one block of its first keyframe; six
+  runs of the 12 program pipeline tests at once passed; the streamed mix
+  follows the routing (Master bus by default, a recorded track as it is,
+  the default track without a streaming mix).
+- Evidence (release): the release workflow's dry run 50713492325 on
+  `76a13ff` built the camera component next to the program on the
+  Windows runner, made the setup, installed it silently, found
+  `openrecord_virtual_camera_source.dll` next to `openrecord.exe` and
+  checked the uninstaller removed it; Linux and macOS builds green.
+  The owner approved shipping the component in the setup (2026-12-21).
+- Owner evidence (2026-12-15): in the release build, the virtual camera's
+  Install went through on the owner's machine, and the app opened and
+  ran, the first run of the build with the OLE initialisation fix. The
+  camera has not been seen in another application yet, so 7.9d stays
+  open.
+- Not verified: a stream with sound from the app's window (it needs the
+  engine's devices; the owner runs it), any real platform, and Record
+  and Go Live on one capture in the app (ADR-0075 section 5: a stream
+  joining a recording would not be bitrate-bounded yet).
+- The owner asked for a studio mode as in OBS on both canvases (PC 16:9
+  and Mobile 9:16), Transition switching both together by default:
+  TASK 5.7a to 5.7c.
+
 ### 2026-12-15 — The camera component found by builds outside `target`
 
 - Task / milestone: none ticked; a fix to the developer command of

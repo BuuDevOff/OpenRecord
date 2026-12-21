@@ -13,6 +13,14 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Sound in Go Live (ADR-0075, proposed): the program pipeline encodes the
+  routed audio tracks once and streams the routing's streaming mix (the
+  Master mix by default) with the picture, on the audio engine's clock.
+  When the engine is not running, Go Live streams the picture alone and
+  logs why.
+- The Windows setup installs the virtual camera component next to
+  `openrecord.exe`; Open Record still asks Windows to install the camera
+  the first time it is turned on.
 - Audio effects in the audio engine (ADR-0071, proposed): parametric EQ,
   compressor, lookahead limiter, noise gate and expander, delay, reverb
   and noise suppression, in chains of up to 16 on any mixer node, with
@@ -23,7 +31,7 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   over 20 ms, and a NaN or infinite sample becomes silence before the
   first effect.
 - Go Live (ADR-0072, proposed): the Go Live control streams the primary
-  display, video only, to every enabled destination over RTMP or RTMPS,
+  display to every enabled destination over RTMP or RTMPS,
   H.264 to every platform and AV1 only to a custom server, at the lowest
   bitrate the destinations' platforms document. The Channels panel shows
   each channel's status (connecting, live with its time and bitrate,

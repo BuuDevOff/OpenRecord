@@ -61,6 +61,7 @@ supersede an earlier one; we never edit history.
 | [0072](0072-go-live-on-the-program-shared-with-the-recording.md) | Go Live on the program shared with the recording | proposed |
 | [0073](0073-salvage-progress-and-fragment-checksums.md) | Salvage past damage, recovery progress and fragment checksums | proposed |
 | [0074](0074-audio-in-the-app.md) | Audio in the app | proposed |
+| [0075](0075-sound-on-the-program-pipeline.md) | Sound on the program pipeline | proposed |
 
 ## Writing a new ADR
 
