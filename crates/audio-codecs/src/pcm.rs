@@ -1,9 +1,10 @@
-//! A continuous 16-bit PCM stream built from timestamped audio frames.
+//! A continuous PCM stream built from timestamped audio frames.
 //!
 //! An encoder that stamps its output from a sample count (as the AAC
 //! encoder does: one packet per 1024 samples) needs input without gaps
 //! or overlaps. [`PcmTimeline`] keeps that promise: it converts each
-//! frame to interleaved signed 16-bit samples, fills a gap before a frame
+//! frame to interleaved samples (signed 16-bit by default, or any
+//! [`PcmSample`]: [`I24`] and `f32` too), fills a gap before a frame
 //! with silence and drops the part of a frame that overlaps what was
 //! already taken, counting each.
 
@@ -52,6 +53,69 @@ fn to_i16(sample: f32) -> (i16, bool) {
     (value, clipped)
 }
 
+/// A sample type [`PcmTimeline`] produces.
+pub trait PcmSample: Copy + Default {
+    /// The sample a signed 16-bit input sample becomes.
+    fn from_i16(value: i16) -> Self;
+
+    /// The sample a float input sample becomes, and `true` when it had to
+    /// be clipped or replaced (a value that is not a number).
+    fn from_f32(value: f32) -> (Self, bool);
+}
+
+impl PcmSample for i16 {
+    fn from_i16(value: i16) -> Self {
+        value
+    }
+
+    fn from_f32(value: f32) -> (Self, bool) {
+        to_i16(value)
+    }
+}
+
+/// A signed 24-bit sample, held in the low bits of an `i32`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct I24(pub i32);
+
+impl I24 {
+    /// Largest value: 2^23 - 1.
+    pub const MAX: i32 = 8_388_607;
+}
+
+impl PcmSample for I24 {
+    fn from_i16(value: i16) -> Self {
+        Self(i32::from(value) << 8)
+    }
+
+    fn from_f32(value: f32) -> (Self, bool) {
+        if !value.is_finite() {
+            return (Self(0), true);
+        }
+        let clipped = !(-1.0..=1.0).contains(&value);
+        // Clamped to [-2^23 + 1, 2^23 - 1] first, so the cast is exact.
+        #[allow(clippy::cast_possible_truncation)]
+        let scaled = (f64::from(value.clamp(-1.0, 1.0)) * f64::from(Self::MAX)).round() as i32;
+        (Self(scaled), clipped)
+    }
+}
+
+/// Floats pass through unchanged (a float stream has headroom above full
+/// scale); only values that are not numbers are replaced by silence and
+/// counted. 16-bit input is scaled by 1/32768.
+impl PcmSample for f32 {
+    fn from_i16(value: i16) -> Self {
+        f32::from(value) / 32_768.0
+    }
+
+    fn from_f32(value: f32) -> (Self, bool) {
+        if value.is_finite() {
+            (value, false)
+        } else {
+            (0.0, true)
+        }
+    }
+}
+
 impl PcmTimeline {
     /// A timeline for `channels` channels at `sample_rate` hertz.
     #[must_use]
@@ -80,7 +144,8 @@ impl PcmTimeline {
     }
 
     /// Samples (single values, every channel counted) that had to be
-    /// clipped to 16 bits.
+    /// clipped to the output range, or replaced because they were not
+    /// numbers.
     #[must_use]
     pub fn clipped_samples(&self) -> u64 {
         self.clipped
@@ -98,9 +163,20 @@ impl PcmTimeline {
         self.dropped
     }
 
-    /// Append `frame` to `out`, after any silence its gap needs. Returns
-    /// the number of sample frames appended.
+    /// Append `frame` to `out` as signed 16-bit samples, after any
+    /// silence its gap needs. Returns the number of sample frames
+    /// appended.
     pub fn push(&mut self, frame: &AudioFrame, out: &mut Vec<i16>) -> Result<u64, PcmError> {
+        self.push_samples(frame, out)
+    }
+
+    /// Append `frame` to `out` as `S` samples, after any silence its gap
+    /// needs. Returns the number of sample frames appended.
+    pub fn push_samples<S: PcmSample>(
+        &mut self,
+        frame: &AudioFrame,
+        out: &mut Vec<S>,
+    ) -> Result<u64, PcmError> {
         if frame.sample_rate != self.sample_rate {
             return Err(PcmError(format!(
                 "frame rate {} Hz, encoder {} Hz",
@@ -146,7 +222,7 @@ impl PcmTimeline {
                 )));
             }
             let gap_len = usize::try_from(gap).unwrap_or(0);
-            out.resize(out.len() + gap_len * channels, 0);
+            out.resize(out.len() + gap_len * channels, S::default());
             let gap = gap_len as u64;
             self.silence += gap;
             self.next = at;
@@ -162,7 +238,7 @@ impl PcmTimeline {
                 let value = match frame.format {
                     SampleFormat::I16Interleaved => {
                         let at = (index * channels + channel) * 2;
-                        i16::from_le_bytes([frame.data[at], frame.data[at + 1]])
+                        S::from_i16(i16::from_le_bytes([frame.data[at], frame.data[at + 1]]))
                     }
                     SampleFormat::F32Interleaved | SampleFormat::F32Planar => {
                         let at = if frame.format == SampleFormat::F32Planar {
@@ -176,7 +252,7 @@ impl PcmTimeline {
                             frame.data[at + 2],
                             frame.data[at + 3],
                         ];
-                        let (value, clipped) = to_i16(f32::from_le_bytes(raw));
+                        let (value, clipped) = S::from_f32(f32::from_le_bytes(raw));
                         self.clipped += u64::from(clipped);
                         value
                     }
@@ -281,6 +357,41 @@ mod tests {
         planar.format = SampleFormat::F32Planar;
         timeline.push(&planar, &mut out).unwrap();
         assert_eq!(out, vec![1, -1, 16_384, -16_384, 8192, -8192]);
+    }
+
+    #[test]
+    fn wider_and_float_samples_are_produced() {
+        assert_eq!(I24::from_f32(1.0), (I24(I24::MAX), false));
+        assert_eq!(I24::from_f32(-2.0), (I24(-I24::MAX), true));
+        assert_eq!(I24::from_f32(0.5), (I24(4_194_304), false));
+        assert_eq!(I24::from_f32(f32::INFINITY), (I24(0), true));
+        assert_eq!(I24::from_i16(-1), I24(-256));
+        assert_eq!(f32::from_i16(-32_768), -1.0);
+        assert_eq!(f32::from_f32(1.5), (1.5, false));
+        assert_eq!(f32::from_f32(f32::NAN), (0.0, true));
+
+        let mut timeline = PcmTimeline::new(48_000, 1);
+        let mut wide: Vec<I24> = Vec::new();
+        timeline
+            .push_samples(&frame(0, &[0.25, 3.0], ChannelLayout::Mono), &mut wide)
+            .unwrap();
+        timeline
+            .push_samples(&frame(3, &[-0.25], ChannelLayout::Mono), &mut wide)
+            .unwrap();
+        assert_eq!(
+            wide,
+            vec![I24(2_097_152), I24(I24::MAX), I24(0), I24(-2_097_152)]
+        );
+        assert_eq!(timeline.clipped_samples(), 1);
+        assert_eq!(timeline.silence_inserted(), 1);
+
+        let mut timeline = PcmTimeline::new(48_000, 1);
+        let mut floats: Vec<f32> = Vec::new();
+        timeline
+            .push_samples(&frame(0, &[0.25, 3.0], ChannelLayout::Mono), &mut floats)
+            .unwrap();
+        assert_eq!(floats, vec![0.25, 3.0]);
+        assert_eq!(timeline.clipped_samples(), 0);
     }
 
     #[test]
