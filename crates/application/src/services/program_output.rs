@@ -43,8 +43,9 @@ use tracing::{info, warn};
 
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use crate::ports::capture::{
-    CaptureEvent, CapturedVideoFrame, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
-    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
+    open_with_consent, CaptureEvent, CapturedVideoFrame, VideoCaptureConfig,
+    VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession,
+    VideoCaptureSourceDescriptor,
 };
 use crate::ports::compositor::FrameConverter;
 use crate::ports::encoding::{
@@ -59,7 +60,8 @@ use crate::ports::streaming::{
     AudioTrackInfo, NalFraming, StreamLayout, StreamPacket, VideoTrackInfo,
 };
 use crate::services::canvas_loop::{
-    CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMode,
+    CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
+    PacingStats,
 };
 use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
@@ -684,6 +686,8 @@ pub struct ProgramPipeline {
     capture: Box<dyn VideoCaptureSession>,
     events: Receiver<CaptureEvent>,
     canvas: JoinHandle<CanvasLoopReport>,
+    /// The canvas pacer's counters while it runs.
+    pacing: Arc<PacingMeter>,
     encode: JoinHandle<EncodeLoopReport>,
     fanout: JoinHandle<FanOutReport>,
     branches: Arc<Mutex<Branches>>,
@@ -797,14 +801,13 @@ impl ProgramPipeline {
             session: mut capture,
             frames,
             events,
-        } = capture_port
-            .open(&plan.source, plan.capture.clone())
-            .await?;
+        } = open_with_consent(capture_port, &plan.source, plan.capture.clone()).await?;
 
         let thread_error = |error: std::io::Error| RecordingError::Thread(error.to_string());
         let (canvas_tx, canvas_rx) = bounded(CANVAS_QUEUE_CAPACITY);
         let (packets_tx, packets_rx) = bounded(plan.packet_queue_capacity);
         let (canceller, token) = cancellation_pair();
+        let pacing = Arc::new(PacingMeter::new());
         let canvas = CanvasLoop {
             converter,
             pacing: PacingConfig {
@@ -817,7 +820,7 @@ impl ProgramPipeline {
             output: canvas_tx,
             cancel: token.clone(),
         }
-        .spawn("openrecord-canvas")
+        .spawn_metered("openrecord-canvas", Arc::clone(&pacing))
         .map_err(thread_error)?;
         let keyframe = Arc::new(AtomicBool::new(false));
         let keyframe_requests = Arc::new(AtomicU64::new(0));
@@ -924,6 +927,7 @@ impl ProgramPipeline {
             capture,
             events,
             canvas,
+            pacing,
             encode,
             fanout,
             branches,
@@ -977,6 +981,25 @@ impl ProgramPipeline {
     #[must_use]
     pub fn capture_metrics(&self) -> VideoCaptureMetricsSnapshot {
         self.capture.metrics()
+    }
+
+    /// The canvas pacer's counters so far: frames presented and
+    /// repeated, and the frames it lost ([`PacingStats::frames_lost`]),
+    /// while the pipeline runs (ADR-0132).
+    #[must_use]
+    pub fn pacing_metrics(&self) -> PacingStats {
+        self.pacing.snapshot()
+    }
+
+    /// Video frames lost so far between the capture and the encoder's
+    /// input: dropped at the capture queue, or lost by the canvas. Frames
+    /// a busy encoder skipped are counted in the stop report only
+    /// (`lost_frames` in the telemetry crate).
+    #[must_use]
+    pub fn frames_lost_so_far(&self) -> u64 {
+        self.capture_metrics()
+            .frames_dropped
+            .saturating_add(self.pacing_metrics().frames_lost())
     }
 
     /// The tracks a replay of this pipeline holds: the video, then the
@@ -2016,6 +2039,8 @@ pub use ended::RecordingEnd;
 mod ended_tests;
 #[cfg(test)]
 pub(crate) mod fakes;
+#[cfg(test)]
+mod pacing_tests;
 #[cfg(test)]
 mod replay_tests;
 #[cfg(test)]
