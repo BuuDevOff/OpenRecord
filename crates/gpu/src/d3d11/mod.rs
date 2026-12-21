@@ -12,6 +12,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 mod blend;
+mod bridge;
 mod compose;
 mod context;
 mod copy;
@@ -26,6 +27,7 @@ mod timing;
 mod upload;
 
 pub use blend::LayerBlend;
+pub use bridge::{BridgeMode, DeviceBridge, DEFAULT_SYNC_TIMEOUT_MS};
 pub use compose::{
     compile_compositor_shaders, nv12_bind_flags, ComposeEngine, FitPlacement, GpuPassTimes,
     LayerDraw, LayerFilter, LayerParams, TransitionMix, YuvMatrix, ALPHA_SCALE,
