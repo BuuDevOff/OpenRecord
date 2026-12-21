@@ -50,13 +50,18 @@ not been read on real hardware.
 
 ### 2. Buffer sizes
 
+A buffer size is the device's period: what it hands over or takes at
+once, the delay it adds. It is not the capacity of a shared buffer
+(`StreamFormat::buffer_frames`): WASAPI keeps a 100 ms buffer with a
+10 ms period, and only the period counts.
+
 `BufferSizeRange::check` accepts `min + k * step` up to `max` and refuses
 anything else with the reason and the closest accepted size.
 `validate_buffer_size` adds two rules:
 
 - a device that reports no range keeps its default: an explicit size is
   refused rather than guessed;
-- an input buffer (default included) must not be longer than the
+- an input period (default included) must not be longer than the
   engine's fixed latency (20 to 200 ms, 30 by default), or the mixer
   renders each block before the input's packets arrive and plays
   silence.
@@ -79,7 +84,9 @@ unmuted connections, the report gives:
 `input + processing + output` is the worst case: a sample at the start
 of a block waits for the whole block. When the input period is longer
 than the latency, the input is flagged as late and counted as is. The
-resampler's delay is compensated in the source's pts and adds nothing.
+resampler's delay is compensated in the source's pts and adds nothing
+(measured: a click through the drift-corrected resampler peaks on the
+same sample as through the bit-exact passthrough).
 The graph does not align parallel routes, so the slowest one counts.
 
 The output term is a model: no output plays yet, and a playback output
@@ -113,6 +120,12 @@ whenever the plan is applied or a default device changes.
   and explain a refusal.
 - A latency figure exists for every monitored source before any output
   is written; its output term is declared, not measured.
+  `AudioEngine::monitor_latencies` reads the stream periods and effect
+  chains the engine runs but takes the graph from its caller, which must
+  pass the graph of the plan it applied.
+- Nothing in the app calls the guard or offers a buffer size yet; the
+  engine follows a new default device on its own, so the guard's verdict
+  is stale until it runs again.
 - A monitor on the default speakers can no longer hear desktop audio of
   the same speakers. Monitoring a headset microphone on the same headset
   is refused too, which some users want for themselves; an override is
@@ -127,11 +140,15 @@ whenever the plan is applied or a default device changes.
 - `crates/application/src/services/audio_plan/monitoring/tests.rs`:
   buffer validation (input against the engine latency), monitor output
   resolution and refusals, both feedback cases, the change of default
-  device, direct and transitive feeds, and path latency on parallel
-  routes with effects, late inputs and unknown outputs.
+  device, direct and transitive feeds, a plan built from a routing
+  document with and without solo, and path latency on parallel routes
+  with effects, late inputs and unknown outputs.
 - `crates/audio/tests/monitoring.rs`, on the fake backend: a click
   through a 5 ms limiter reaches the Monitor bus 45 ms after its capture
-  time, the reported input plus processing; with monitoring on the
+  time, the reported input plus processing, with a 100 ms shared buffer
+  and a 10 ms period counted as 10 ms; through the drift-corrected
+  resampler the click peaks on the same sample (0.447 instead of 0.5);
+  with monitoring on the
   default speakers, desktop audio and the laptop microphone are absent
   from the Monitor bus (below 1e-6) and present in the track, and after
   the headset becomes the default the loopbacks of the headset are muted
