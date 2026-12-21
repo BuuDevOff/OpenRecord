@@ -22,7 +22,8 @@ use crate::ports::encoding::{
 use crate::ports::muxing::VideoTrackConfig;
 use crate::services::audio_encode_hub::AudioEncodeHub;
 use crate::services::program_output::fakes::{
-    self, wait_until, AudioSeen, FakeEncoding, FakeEngine, KeepingMuxing, ManualCapture, GOP,
+    self, wait_until, AudioSeen, FakeEncoding, FakeEngine, KeepingMuxing, ManualCapture,
+    AUDIO_BLOCK, GOP,
 };
 use crate::services::recording::{Recording, RecordingError, RecordingPlan};
 use crate::services::recording_audio::{
@@ -716,14 +717,16 @@ fn a_paused_recording_splits_on_its_recorded_time_with_audio_whole() {
     .expect("the split recording starts");
     wait_until("both taps to open", || engine.taps() == 2);
 
-    // 40 frames, then a pause over frames 40 to 59, then 40 more.
+    // 40 frames, then a pause over frames 40 to 59, then 40 more. Audio
+    // is captured after its time: no block that reaches past a press is
+    // fed before the press.
     assert_eq!(capture.feed(40), 40);
-    engine.feed_until(samples(40));
+    engine.feed_until(samples(40) - AUDIO_BLOCK);
     wait_until("39 frames to be written", || video_written(&muxing) >= 39);
     clock.set(frame_time(40)).unwrap();
     recording.pause().unwrap();
     assert_eq!(capture.feed(20), 20);
-    engine.feed_until(samples(60));
+    engine.feed_until(samples(60) - AUDIO_BLOCK);
     clock.set(frame_time(60)).unwrap();
     recording.resume().unwrap();
     assert_eq!(capture.feed(40), 40);
