@@ -33,7 +33,10 @@ use crate::ports::recordings_folder::{
     FolderSource, RecordingsFolderError, RecordingsFolderSettings, RecordingsFolderState,
 };
 use crate::ports::resources::{ResourceMonitor, ResourceSnapshot};
-use crate::ports::scenes::{SceneCollectionFiles, SceneCollectionRepository, SceneDocument};
+use crate::ports::scenes::{
+    CollectionKey, CollectionSummary, SceneCollectionFiles, SceneCollectionLibrary,
+    SceneCollectionRepository, SceneDocument,
+};
 use crate::ports::startup_recovery::{
     ConfirmedRemoval, RecordingKey, RecoveryActionError, RecoveryStatus, StartupRecovery,
 };
@@ -692,6 +695,114 @@ impl SceneCollectionRepository for InMemorySceneRepository {
     }
 }
 
+#[derive(Debug, Default)]
+struct Library {
+    /// `None` stands for a file that cannot be read.
+    collections: std::collections::BTreeMap<CollectionKey, Option<SceneDocument>>,
+    current: Option<CollectionKey>,
+    next_key: u64,
+}
+
+/// Several scene collections kept in memory: they are lost when the
+/// process exits. Keys are `collection-1`, `collection-2`… in creation
+/// order, which is also the listing order.
+#[derive(Debug, Default)]
+pub struct InMemorySceneLibrary {
+    library: Mutex<Library>,
+}
+
+impl InMemorySceneLibrary {
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Library>, ApplicationError> {
+        self.library.lock().map_err(|_| poisoned())
+    }
+
+    /// Add a collection whose file cannot be read, as a corrupt or newer
+    /// file would be, and return its key.
+    pub fn add_unreadable(&self) -> Result<CollectionKey, ApplicationError> {
+        let mut library = self.lock()?;
+        let key = Self::next_key(&mut library);
+        library.collections.insert(key.clone(), None);
+        Ok(key)
+    }
+
+    fn next_key(library: &mut Library) -> CollectionKey {
+        library.next_key += 1;
+        CollectionKey::new(format!("collection-{:06}", library.next_key))
+    }
+
+    fn unknown() -> ApplicationError {
+        ApplicationError::Adapter("no scene collection has this key".into())
+    }
+}
+
+impl SceneCollectionLibrary for InMemorySceneLibrary {
+    fn list(&self) -> Result<Vec<CollectionSummary>, ApplicationError> {
+        Ok(self
+            .lock()?
+            .collections
+            .iter()
+            .map(|(key, document)| CollectionSummary {
+                key: key.clone(),
+                name: document
+                    .as_ref()
+                    .map(|document| document.collection.name().to_owned()),
+            })
+            .collect())
+    }
+
+    fn load(&self, key: &CollectionKey) -> Result<SceneDocument, ApplicationError> {
+        match self.lock()?.collections.get(key) {
+            Some(Some(document)) => Ok(document.clone()),
+            Some(None) => Err(ApplicationError::Adapter(
+                "the scene collection file cannot be read".into(),
+            )),
+            None => Err(Self::unknown()),
+        }
+    }
+
+    fn save(&self, key: &CollectionKey, document: &SceneDocument) -> Result<(), ApplicationError> {
+        let mut library = self.lock()?;
+        let slot = library.collections.get_mut(key).ok_or_else(Self::unknown)?;
+        *slot = Some(document.clone());
+        Ok(())
+    }
+
+    fn create(&self, document: &SceneDocument) -> Result<CollectionKey, ApplicationError> {
+        let mut library = self.lock()?;
+        let key = Self::next_key(&mut library);
+        library
+            .collections
+            .insert(key.clone(), Some(document.clone()));
+        Ok(key)
+    }
+
+    fn delete(&self, key: &CollectionKey) -> Result<(), ApplicationError> {
+        let mut library = self.lock()?;
+        library
+            .collections
+            .remove(key)
+            .map(drop)
+            .ok_or_else(Self::unknown)?;
+        if library.current.as_ref() == Some(key) {
+            library.current = None;
+        }
+        Ok(())
+    }
+
+    fn current(&self) -> Result<Option<CollectionKey>, ApplicationError> {
+        Ok(self.lock()?.current.clone())
+    }
+
+    fn set_current(&self, key: &CollectionKey) -> Result<(), ApplicationError> {
+        let mut library = self.lock()?;
+        if !library.collections.contains_key(key) {
+            return Err(Self::unknown());
+        }
+        library.current = Some(key.clone());
+        Ok(())
+    }
+}
+
 /// Scene import and export that are not available on this build.
 #[derive(Debug, Clone)]
 pub struct UnavailableSceneFiles {
@@ -776,6 +887,48 @@ mod tests {
                 .unwrap(),
             Some(document)
         );
+    }
+
+    #[test]
+    fn the_scene_library_keeps_collections_and_the_current_one() {
+        let library = InMemorySceneLibrary::default();
+        assert_eq!(library.list().unwrap(), []);
+        assert_eq!(library.current().unwrap(), None);
+        let document = SceneDocument::empty();
+        let first = library.create(&document).unwrap();
+        let broken = library.add_unreadable().unwrap();
+        let second = library.create(&document).unwrap();
+        assert_ne!(first, second);
+        let listed = library.list().unwrap();
+        assert_eq!(
+            listed,
+            [
+                CollectionSummary {
+                    key: first.clone(),
+                    name: Some("Untitled".into()),
+                },
+                CollectionSummary {
+                    key: broken.clone(),
+                    name: None,
+                },
+                CollectionSummary {
+                    key: second.clone(),
+                    name: Some("Untitled".into()),
+                },
+            ]
+        );
+        assert!(library.load(&broken).is_err());
+        assert_eq!(library.load(&first).unwrap(), document);
+        library.set_current(&second).unwrap();
+        assert_eq!(library.current().unwrap(), Some(second.clone()));
+        library.delete(&second).unwrap();
+        assert_eq!(library.current().unwrap(), None);
+        assert!(library.load(&second).is_err());
+        assert!(library.save(&second, &document).is_err());
+        assert!(library.set_current(&second).is_err());
+        assert!(library.delete(&second).is_err());
+        // A key is never handed out again.
+        assert!(library.create(&document).unwrap() > second);
     }
 
     #[test]

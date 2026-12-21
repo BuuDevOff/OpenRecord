@@ -1,8 +1,9 @@
-//! Scene collection ports (TASK.md 5.1, ADR-0026).
+//! Scene collection ports (TASK.md 5.1, ADR-0026, ADR-0129).
 //!
 //! [`SceneCollectionRepository`] keeps the user's one scene collection
-//! between runs. [`SceneCollectionFiles`] reads and writes collection
-//! files the user picks, for import and export. Both exchange a
+//! between runs. [`SceneCollectionLibrary`] keeps several of them, one of
+//! which is open (ADR-0129). [`SceneCollectionFiles`] reads and writes
+//! collection files the user picks, for import and export. All exchange a
 //! [`SceneDocument`]: the collection plus the bookkeeping that must
 //! survive a restart (the active scene and the identifier allocator).
 //!
@@ -67,6 +68,70 @@ pub trait SceneCollectionRepository: Send + Sync {
 
     /// Save `document`, replacing what was saved.
     fn save(&self, document: &SceneDocument) -> Result<(), ApplicationError>;
+}
+
+/// Names one collection of a [`SceneCollectionLibrary`]. The adapter
+/// chooses it (a file stem, say) and never reuses one while the
+/// collection it named exists; the application only compares and stores
+/// it. It is not shown to the user, who sees the collection's name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CollectionKey(String);
+
+impl CollectionKey {
+    /// The key `raw`.
+    #[must_use]
+    pub fn new(raw: impl Into<String>) -> Self {
+        Self(raw.into())
+    }
+
+    /// The key as the adapter wrote it.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// One collection of a [`SceneCollectionLibrary`], as listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionSummary {
+    /// The collection.
+    pub key: CollectionKey,
+    /// Its name, or `None` when its file could not be read (corrupt,
+    /// written by a newer version, or unreadable): it is listed so that
+    /// the user can see it is there, but it cannot be opened.
+    pub name: Option<String>,
+}
+
+/// Several scene collections, one of which is open (ADR-0129).
+///
+/// Every call may block on the disk: the application calls them off the
+/// UI thread. `load` treats every stored collection as untrusted, like
+/// [`SceneCollectionFiles::read`], and never moves, renames or changes a
+/// file it cannot read.
+pub trait SceneCollectionLibrary: Send + Sync {
+    /// Every collection, in an order that does not change between calls
+    /// while no collection is added or removed.
+    fn list(&self) -> Result<Vec<CollectionSummary>, ApplicationError>;
+
+    /// The collection `key`. Fails for an unknown key and for a file that
+    /// is corrupt, too large or written by a newer version.
+    fn load(&self, key: &CollectionKey) -> Result<SceneDocument, ApplicationError>;
+
+    /// Replace the collection `key` with `document`, atomically.
+    fn save(&self, key: &CollectionKey, document: &SceneDocument) -> Result<(), ApplicationError>;
+
+    /// Store `document` as a new collection, under a key no collection
+    /// has, and return that key.
+    fn create(&self, document: &SceneDocument) -> Result<CollectionKey, ApplicationError>;
+
+    /// Remove the collection `key`.
+    fn delete(&self, key: &CollectionKey) -> Result<(), ApplicationError>;
+
+    /// The collection to open at the next start, if one was recorded.
+    fn current(&self) -> Result<Option<CollectionKey>, ApplicationError>;
+
+    /// Record `key` as the collection to open at the next start.
+    fn set_current(&self, key: &CollectionKey) -> Result<(), ApplicationError>;
 }
 
 /// Collection files the user picks, for import and export.
