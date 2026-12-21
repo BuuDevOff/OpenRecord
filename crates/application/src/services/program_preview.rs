@@ -13,8 +13,6 @@
 //! the sources the active scene shows, and closed as soon as it stops
 //! showing them.
 
-mod inputs;
-mod layers;
 #[cfg(test)]
 mod tests;
 
@@ -23,7 +21,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Wake, Waker};
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use crossbeam_channel::Sender;
 use futures::channel::mpsc;
@@ -34,14 +32,15 @@ use openrecord_domain::source::CaptureTarget;
 use openrecord_media_core::FrameRate;
 use tracing::warn;
 
-use self::inputs::{InputPorts, Inputs};
-use self::layers::preview_scene;
 use crate::ports::capture::{VideoCapturePort, VideoSourceKind};
 use crate::ports::program::{
-    CaptureTargets, DrawnFrame, FrameSubscription, NotDrawn, PreviewFrame, PreviewRenderer,
-    PreviewStatus, ProgramPreview, StillImageLoader,
+    CaptureTargets, DrawnFrame, FrameSubscription, PreviewFrame, PreviewRenderer, PreviewStatus,
+    ProgramPreview, StillImageLoader,
 };
 use crate::services::scene::SceneService;
+use crate::services::scene_sources::inputs::{InputPorts, Inputs};
+use crate::services::scene_sources::layers::preview_scene;
+use crate::services::scene_sources::{frame_interval, reasons};
 
 /// How the preview draws.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -461,29 +460,6 @@ fn scene_changes(scenes: &SceneService) -> Pin<Box<dyn Stream<Item = ()>>> {
     )
 }
 
-/// The sources that are not drawn: those whose input reports a problem,
-/// then the layers that could not be drawn for another reason than a
-/// missing first frame. One entry per source, in source order.
-fn reasons(inputs: &Inputs, skipped: Vec<(SourceId, layers::Skipped)>) -> Vec<NotDrawn> {
-    let mut by_source: HashMap<SourceId, String> = inputs
-        .problems()
-        .map(|(source, reason)| (source, reason.to_owned()))
-        .collect();
-    for (source, why) in skipped {
-        if why != layers::Skipped::NoFrame {
-            by_source
-                .entry(source)
-                .or_insert_with(|| why.reason().to_owned());
-        }
-    }
-    let mut not_drawn: Vec<NotDrawn> = by_source
-        .into_iter()
-        .map(|(source, reason)| NotDrawn { source, reason })
-        .collect();
-    not_drawn.sort_by_key(|entry| entry.source);
-    not_drawn
-}
-
 /// `size` scaled down, keeping its aspect ratio, to fit `max`; at least
 /// 2 × 2.
 fn fit(size: Size, max: Size) -> Size {
@@ -509,13 +485,4 @@ fn scale_of(size: Size, canvas: Size) -> f64 {
     let x = f64::from(size.width) / f64::from(canvas.width.max(1));
     let y = f64::from(size.height) / f64::from(canvas.height.max(1));
     x.min(y)
-}
-
-/// Time between two frames at `rate`; 30 fps for an invalid rate.
-fn frame_interval(rate: FrameRate) -> Duration {
-    if rate.is_valid() {
-        Duration::from_secs_f64(f64::from(rate.den) / f64::from(rate.num))
-    } else {
-        Duration::from_secs(1) / 30
-    }
 }

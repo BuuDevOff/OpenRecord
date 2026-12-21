@@ -1,5 +1,5 @@
-//! What feeds the preview: one input per source of the active scene
-//! (ADR-0028).
+//! What feeds the preview and the program canvas: one input per source
+//! of the active scene (ADR-0028, ADR-0061 section 14).
 //!
 //! A colour is a small uniform frame. An image is decoded once, on a
 //! thread of its own. A display or a window is captured through the
@@ -31,7 +31,7 @@ use crate::ports::program::StillImageLoader;
 const COLOR_FRAME_SIDE: u32 = 2;
 
 /// What the inputs are built with.
-pub(super) struct InputPorts {
+pub(crate) struct InputPorts {
     /// Display capture, if this build has it.
     pub capture: Option<Arc<dyn VideoCapturePort>>,
     /// Why there is no display capture, for the user.
@@ -96,7 +96,7 @@ struct Input {
 }
 
 /// The inputs of the sources the preview shows.
-pub(super) struct Inputs {
+pub(crate) struct Inputs {
     ports: InputPorts,
     entries: HashMap<SourceId, Input>,
     /// Grows whenever a frame, a state or the set of inputs changes.
@@ -104,7 +104,7 @@ pub(super) struct Inputs {
 }
 
 impl Inputs {
-    pub(super) fn new(ports: InputPorts) -> Self {
+    pub(crate) fn new(ports: InputPorts) -> Self {
         Self {
             ports,
             entries: HashMap::new(),
@@ -113,13 +113,13 @@ impl Inputs {
     }
 
     /// Grows whenever what the inputs would draw changes.
-    pub(super) fn generation(&self) -> u64 {
+    pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
     /// Take what the helper threads and the captures delivered since the
     /// last call.
-    pub(super) fn poll(&mut self) {
+    pub(crate) fn poll(&mut self) {
         let mut changed = false;
         for input in self.entries.values_mut() {
             changed |= input.poll();
@@ -131,7 +131,7 @@ impl Inputs {
 
     /// Keep exactly the inputs of `needed`, built from their settings in
     /// `collection`.
-    pub(super) fn reconcile(&mut self, collection: &SceneCollection, needed: &HashSet<SourceId>) {
+    pub(crate) fn reconcile(&mut self, collection: &SceneCollection, needed: &HashSet<SourceId>) {
         let before = self.entries.len();
         self.entries.retain(|id, input| {
             let keep = needed.contains(id)
@@ -162,7 +162,7 @@ impl Inputs {
 
     /// Size of the pixels `source` delivers, for the sources that are not
     /// sized by their settings.
-    pub(super) fn size_of(&self, source: SourceId) -> Option<Size> {
+    pub(crate) fn size_of(&self, source: SourceId) -> Option<Size> {
         let input = self.entries.get(&source)?;
         if input.kind.intrinsic_size().is_some() {
             return None;
@@ -171,7 +171,7 @@ impl Inputs {
     }
 
     /// The frames to draw, and where each source's frame is among them.
-    pub(super) fn frames(&self) -> (Vec<VideoFrame>, HashMap<SourceId, FrameInfo>) {
+    pub(crate) fn frames(&self) -> (Vec<VideoFrame>, HashMap<SourceId, FrameInfo>) {
         let mut frames = Vec::with_capacity(self.entries.len());
         let mut infos = HashMap::with_capacity(self.entries.len());
         for (id, input) in &self.entries {
@@ -191,7 +191,7 @@ impl Inputs {
     }
 
     /// The sources that are not drawn, and why.
-    pub(super) fn problems(&self) -> impl Iterator<Item = (SourceId, &str)> {
+    pub(crate) fn problems(&self) -> impl Iterator<Item = (SourceId, &str)> {
         self.entries
             .iter()
             .filter_map(|(id, input)| match &input.state {
@@ -201,7 +201,7 @@ impl Inputs {
     }
 
     /// Close every capture.
-    pub(super) fn close_all(&mut self) {
+    pub(crate) fn close_all(&mut self) {
         for input in self.entries.values_mut() {
             input.close();
         }

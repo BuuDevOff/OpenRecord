@@ -25,6 +25,7 @@ pub mod recording_audio;
 pub mod recordings_folder;
 pub mod recovery;
 pub mod scene;
+pub(crate) mod scene_sources;
 pub mod startup_recovery;
 pub mod stay_awake;
 pub mod streaming;
