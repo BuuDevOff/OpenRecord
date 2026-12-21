@@ -43,6 +43,10 @@ pub const DESTINATIONS_UNREADABLE: &str = "The channels could not be read.";
 /// Why the stream could not start, when nothing more precise applies.
 pub const STREAM_FAILED: &str = "The stream could not start.";
 
+/// Why Go Live is refused while the recording is paused: the stream
+/// would share the encoder the pause holds back (ADR-0090).
+pub const RESUME_FIRST: &str = "Resume the recording before going live.";
+
 /// Why a channel could not be connected again.
 pub const RETRY_FAILED: &str = "The channel could not be connected again.";
 
@@ -167,6 +171,9 @@ fn start_failure(error: &OutputError) -> LiveError {
         OutputError::Launch(reason) => LiveError::Failed(reason.clone()),
         OutputError::AlreadyStreaming
         | OutputError::Streaming(StreamingError::AlreadyStreaming) => LiveError::Busy,
+        OutputError::Paused => LiveError::Failed(RESUME_FIRST.to_owned()),
+        // A sentence for the user already (ADR-0090).
+        OutputError::RateSwitch(reason) => LiveError::Failed(reason.clone()),
         other => {
             warn!(error = %other, "the stream could not start");
             LiveError::Failed(STREAM_FAILED.to_owned())

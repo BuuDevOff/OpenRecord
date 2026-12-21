@@ -372,3 +372,41 @@ fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on(
     );
     assert_eq!(rig.muxing.len(0), 67, "the recording kept every frame");
 }
+
+#[test]
+fn going_live_while_the_recording_is_paused_says_to_resume_first() {
+    let clock = Arc::new(openrecord_media_core::ManualMediaClock::new());
+    let mut launcher = FakeLauncher::new(VideoCodec::H264);
+    launcher.clock = Some(Arc::clone(&clock));
+    let rig = rig(launcher);
+    rig.destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("key-one")),
+        )
+        .unwrap();
+    rig.outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .expect("the recording starts");
+    assert_eq!(rig.launcher.capture.feed(5), 5);
+    wait_until("5 recorded packets", || rig.muxing.len(0) == 5);
+    clock
+        .set(openrecord_media_core::FrameRate::FPS_30.pts(5))
+        .unwrap();
+    rig.outputs.pause_recording().expect("it pauses");
+
+    assert_eq!(
+        rig.live.start(),
+        Err(LiveError::Failed(super::RESUME_FIRST.to_owned()))
+    );
+    assert!(matches!(rig.live.status(), LiveStatus::Ready { .. }));
+    assert!(rig.outputs.is_paused(), "the recording stays paused");
+    rig.outputs.stop_recording().expect("the recording stops");
+}
