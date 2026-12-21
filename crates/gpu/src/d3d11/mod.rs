@@ -20,6 +20,7 @@ mod pool;
 mod preview;
 mod readback;
 mod shader;
+mod source_filter;
 mod timing;
 mod upload;
 
@@ -40,6 +41,9 @@ pub use preview::{
     MAX_RING_DEPTH,
 };
 pub use readback::{read_texture, write_texture, CpuImage};
+pub use source_filter::{
+    filter_output_bind_flags, ChromaKeyParams, ColorFilterParams, MaskParams, SourceFilterEngine,
+};
 pub use timing::{GpuTimer, TimerSpan};
 pub use upload::{upload_image, UploadSlot};
 
