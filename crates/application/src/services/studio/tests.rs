@@ -194,7 +194,10 @@ fn transition_sends_each_preview_on_air_with_the_current_transition() {
         for change in &changes {
             assert_eq!(change.from, Some(show.live));
             assert_eq!(change.transition, wipe);
-            assert_eq!(studio.last_change(change.canvas), Some(*change));
+            assert_eq!(
+                studio.last_change(change.canvas).map(|last| last.change),
+                Some(*change)
+            );
         }
         let expected = |canvas: StudioCanvas, scene: SceneId| {
             if target.includes(canvas) {
@@ -272,7 +275,13 @@ fn removing_the_program_cuts_to_the_active_scene() {
             transition: Transition::CUT,
         }]
     );
-    assert_eq!(studio.last_change(MOBILE), Some(changes[0]));
+    assert_eq!(
+        studio.last_change(MOBILE),
+        Some(LastChange {
+            revision: studio.revision(),
+            change: changes[0]
+        })
+    );
     assert_eq!(programs(studio), [Some(show.live); 2]);
     assert_eq!(studio.reconcile(), Vec::new());
 }
@@ -339,4 +348,30 @@ fn a_subscription_ends_with_its_service() {
     let mut subscription = show.studio.subscribe();
     drop(show.studio);
     assert_eq!(block_on(subscription.changed()), None);
+}
+
+#[test]
+fn the_last_change_is_stamped_with_the_revision_that_made_it() {
+    let show = show();
+    let studio = &show.studio;
+    studio.enter();
+    studio.set_preview(PC.into(), show.next).unwrap();
+    studio.transition(PC.into()).unwrap();
+    let first = studio.last_change(PC).unwrap();
+    assert_eq!(first.revision, studio.revision());
+    assert_eq!(studio.last_change(MOBILE), None);
+    // A Preview pick and a new transition value raise the revision, not
+    // the stamp.
+    studio.set_preview(PC.into(), show.live).unwrap();
+    studio.set_transition(Transition::CUT);
+    assert!(studio.revision() > first.revision);
+    assert_eq!(studio.last_change(PC).unwrap().revision, first.revision);
+    // Back and forth: the same change as the first gets a new stamp.
+    studio.transition(PC.into()).unwrap();
+    studio.set_transition(first.change.transition);
+    studio.set_preview(PC.into(), show.next).unwrap();
+    studio.transition(PC.into()).unwrap();
+    let again = studio.last_change(PC).unwrap();
+    assert_eq!(again.change, first.change);
+    assert!(again.revision > first.revision);
 }

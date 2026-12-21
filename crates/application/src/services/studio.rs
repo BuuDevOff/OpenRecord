@@ -58,11 +58,22 @@ impl StudioSubscription {
     }
 }
 
+/// The last Program change of a canvas, stamped with the revision that
+/// made it, so a poller tells a new change from one it has seen even
+/// when both are alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LastChange {
+    /// The [`StudioService::revision`] the change was made at.
+    pub revision: u64,
+    /// The change.
+    pub change: ProgramChange,
+}
+
 #[derive(Debug)]
 struct State {
     studio: Studio,
     /// The last Program change of each canvas, PC first.
-    last: [Option<ProgramChange>; 2],
+    last: [Option<LastChange>; 2],
 }
 
 /// Studio mode on the PC and Mobile canvases. See the module
@@ -128,8 +139,10 @@ impl StudioService {
     }
 
     /// The last Program change of `canvas`, and so the transition to
-    /// show it with; `None` before the first change.
-    pub fn last_change(&self, canvas: StudioCanvas) -> Option<ProgramChange> {
+    /// show it with, stamped with its revision; `None` before the first
+    /// change. Other changes (a Preview pick, the transition value) raise
+    /// [`revision`](Self::revision) but not this stamp.
+    pub fn last_change(&self, canvas: StudioCanvas) -> Option<LastChange> {
         self.state().last[index(canvas)]
     }
 
@@ -189,10 +202,13 @@ impl StudioService {
             return Ok((value, changes));
         }
         state.studio = studio;
+        let revision = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
         for change in &changes {
-            state.last[index(change.canvas)] = Some(*change);
+            state.last[index(change.canvas)] = Some(LastChange {
+                revision,
+                change: *change,
+            });
         }
-        self.revision.fetch_add(1, Ordering::AcqRel);
         drop(state);
         self.notify();
         Ok((value, changes))

@@ -57,8 +57,10 @@ scene.
    seeds both Programs from the scene service's active scene. It checks
    scene ids against the collection and reconciles before every command,
    so a removed scene never goes on air. It keeps the last change of
-   each canvas and exposes a lock-free revision and a subscription, for
-   a canvas loop that polls. `SceneService::active` stays what the user
+   each canvas, stamped with the revision that made it, and exposes a
+   lock-free revision and a subscription, for a canvas loop that polls.
+   The stamp lets that loop tell a new change from one it has already
+   drawn, even when the two are alike. `SceneService::active` stays what the user
    edits.
 4. **The Preview costs no capture and no encoder.** A Preview is a scene
    id. Drawing it is at most a second compose of that scene on the
