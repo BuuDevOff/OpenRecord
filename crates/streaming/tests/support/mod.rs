@@ -74,6 +74,7 @@ pub fn target(protocol: Protocol, url: &str, key: Option<&str>) -> PublishTarget
         protocol,
         server_url: url.to_owned(),
         stream_key: key.map(Secret::new),
+        srt_passphrase: None,
     }
 }
 

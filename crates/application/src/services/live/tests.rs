@@ -41,6 +41,7 @@ fn resolved(platform: &str) -> ResolvedTarget {
             protocol: Protocol::Rtmp,
             server_url: "rtmp://127.0.0.1/live".into(),
             stream_key: None,
+            srt_passphrase: None,
         }),
     )
 }

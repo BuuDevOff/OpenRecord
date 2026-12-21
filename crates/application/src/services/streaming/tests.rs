@@ -247,6 +247,7 @@ fn target(destination: u64, protocol: Protocol) -> ResolvedTarget {
             protocol,
             server_url: format!("{}://127.0.0.1/app", protocol.scheme()),
             stream_key: Some(Secret::new("sk_unit_test")),
+            srt_passphrase: None,
         }),
     )
 }

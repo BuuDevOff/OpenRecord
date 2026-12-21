@@ -287,6 +287,7 @@ fn publish(
         protocol: Protocol::Rtmp,
         server_url,
         stream_key: Some(Secret::new(key)),
+        srt_passphrase: None,
     };
     let session = service
         .start(vec![(destination, Ok(target))], layout)

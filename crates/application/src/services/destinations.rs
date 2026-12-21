@@ -16,8 +16,8 @@
 //!
 //! # Secrets
 //!
-//! Stream keys enter as [`Secret`] and leave only in a [`PublishTarget`],
-//! resolved when a stream starts. Error messages never repeat a channel
+//! Stream keys and SRT passphrases enter as [`Secret`] and leave only in
+//! a [`PublishTarget`], resolved when a stream starts. Error messages never repeat a channel
 //! name, a URL or a key, so they can be logged and shown as they are.
 //!
 //! # Identifiers
@@ -53,6 +53,12 @@ pub const MAX_INGEST_URL_BYTES: usize = 2048;
 /// and 1024 UTF-8 bytes never take more than 2048 bytes as UTF-16.
 pub const MAX_STREAM_KEY_BYTES: usize = 1024;
 
+/// Shortest accepted SRT passphrase, in bytes (libsrt's `SRTO_PASSPHRASE`).
+pub const MIN_SRT_PASSPHRASE_BYTES: usize = 10;
+
+/// Longest accepted SRT passphrase, in bytes (libsrt's `SRTO_PASSPHRASE`).
+pub const MAX_SRT_PASSPHRASE_BYTES: usize = 80;
+
 /// What the user entered for a destination, before it is checked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DestinationDraft {
@@ -80,11 +86,25 @@ pub enum StreamKeyChange {
     Remove,
 }
 
+/// What [`DestinationService::update_with_srt_passphrase`] does with the
+/// stored SRT passphrase.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SrtPassphraseChange {
+    /// Leave the stored passphrase as it is. When the destination no longer
+    /// uses SRT, the passphrase is deleted instead.
+    Keep,
+    /// Store this passphrase instead. Only an SRT destination accepts one.
+    Replace(Secret),
+    /// Delete the stored passphrase.
+    Remove,
+}
+
 /// Everything a streaming adapter needs to publish to one destination.
 ///
 /// The server URL and the stream key stay separate: the adapter composes
 /// them as its protocol requires (an RTMP path segment, an SRT `streamid`,
-/// a WHIP bearer token). The URL was checked to carry no user name,
+/// a WHIP bearer token). An SRT destination may also carry the passphrase
+/// its ingest encrypts with. The URL was checked to carry no user name,
 /// password, SRT passphrase or SRT stream ID, but a key the user pasted
 /// into the URL path cannot be told apart from the path (ADR-0014), so do
 /// not log the URL either. The `Debug` output redacts the key, and shows
@@ -100,6 +120,9 @@ pub struct PublishTarget {
     pub server_url: String,
     /// The stream key. `None` only for a custom server that needs none.
     pub stream_key: Option<Secret>,
+    /// The SRT passphrase, if one is stored. Always `None` for a protocol
+    /// other than SRT.
+    pub srt_passphrase: Option<Secret>,
 }
 
 impl fmt::Debug for PublishTarget {
@@ -110,6 +133,7 @@ impl fmt::Debug for PublishTarget {
             .field("protocol", &self.protocol)
             .field("server_url", &ServerOrigin(&self.server_url))
             .field("stream_key", &self.stream_key)
+            .field("srt_passphrase", &self.srt_passphrase)
             .finish()
     }
 }
@@ -212,7 +236,7 @@ impl fmt::Display for UrlProblem {
             ),
             Self::Fragment => f.write_str("the URL contains a # fragment"),
             Self::SrtSecretInQuery => f.write_str(
-                "the SRT URL contains a passphrase or streamid; put it in the stream key field",
+                "the SRT URL contains a passphrase or streamid; put the stream ID in the stream key field and the passphrase in the passphrase field",
             ),
         }
     }
@@ -242,8 +266,32 @@ impl fmt::Display for KeyProblem {
     }
 }
 
+/// Why an SRT passphrase was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PassphraseProblem {
+    /// Empty, or only whitespace.
+    Empty,
+    /// Shorter than [`MIN_SRT_PASSPHRASE_BYTES`].
+    TooShort,
+    /// Longer than [`MAX_SRT_PASSPHRASE_BYTES`].
+    TooLong,
+    /// Contains a control character.
+    ControlCharacter,
+}
+
+impl fmt::Display for PassphraseProblem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "the SRT passphrase is empty",
+            Self::TooShort => "the SRT passphrase is shorter than 10 bytes",
+            Self::TooLong => "the SRT passphrase is longer than 80 bytes",
+            Self::ControlCharacter => "the SRT passphrase contains a control character",
+        })
+    }
+}
+
 /// Errors of [`DestinationService`]. No message contains a channel name, a
-/// URL or a stream key.
+/// URL, a stream key or a passphrase.
 #[derive(Debug, Error)]
 pub enum DestinationError {
     /// No destination has this identifier.
@@ -273,6 +321,12 @@ pub enum DestinationError {
     /// The stream key was rejected.
     #[error("invalid stream key: {0}")]
     InvalidStreamKey(KeyProblem),
+    /// The SRT passphrase was rejected.
+    #[error("invalid SRT passphrase: {0}")]
+    InvalidSrtPassphrase(PassphraseProblem),
+    /// A passphrase was given for a destination that does not use SRT.
+    #[error("only an SRT destination takes a passphrase")]
+    SrtPassphraseNeedsSrt,
     /// The platform only accepts an OAuth sign-in, which is not available
     /// yet.
     #[error("this platform needs an account sign-in, which is not available yet")]
@@ -430,6 +484,34 @@ pub fn validate_stream_key(key: Secret) -> Result<Secret, KeyProblem> {
     }
 }
 
+/// Check an SRT passphrase and return it with surrounding whitespace
+/// removed.
+///
+/// The passphrase must be [`MIN_SRT_PASSPHRASE_BYTES`] to
+/// [`MAX_SRT_PASSPHRASE_BYTES`] bytes, the range libsrt accepts, without
+/// control characters. Spaces between other characters are kept: libsrt
+/// takes any string, and a passphrase is chosen on the receiving side.
+pub fn validate_srt_passphrase(passphrase: Secret) -> Result<Secret, PassphraseProblem> {
+    let trimmed = passphrase.expose().trim();
+    if trimmed.is_empty() {
+        return Err(PassphraseProblem::Empty);
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(PassphraseProblem::ControlCharacter);
+    }
+    if trimmed.len() < MIN_SRT_PASSPHRASE_BYTES {
+        return Err(PassphraseProblem::TooShort);
+    }
+    if trimmed.len() > MAX_SRT_PASSPHRASE_BYTES {
+        return Err(PassphraseProblem::TooLong);
+    }
+    if trimmed.len() == passphrase.expose().len() {
+        Ok(passphrase)
+    } else {
+        Ok(Secret::new(trimmed))
+    }
+}
+
 /// Check a server URL for `protocol`.
 ///
 /// The URL must be ASCII, at most [`MAX_INGEST_URL_BYTES`] bytes, without
@@ -567,8 +649,7 @@ fn credential(destination: DestinationId, kind: CredentialKind) -> CredentialKey
 }
 
 /// Every kind of secret a destination can own.
-const SECRET_KINDS: [CredentialKind; 2] =
-    [CredentialKind::StreamKey, CredentialKind::OAuthRefreshToken];
+const SECRET_KINDS: [CredentialKind; 3] = CredentialKind::ALL;
 
 /// Adds, edits, removes and resolves the user's streaming destinations.
 pub struct DestinationService {
@@ -641,35 +722,65 @@ impl DestinationService {
         draft: &DestinationDraft,
         stream_key: Option<Secret>,
     ) -> Result<DestinationId, DestinationError> {
+        self.add_with_srt_passphrase(draft, stream_key, None)
+    }
+
+    /// [`Self::add`], with the passphrase of an SRT destination.
+    ///
+    /// A passphrase is refused unless `draft` uses SRT. The secrets are
+    /// stored before the destination, the stream key first; if one of them
+    /// or the destination then fails to save, the secrets already stored
+    /// are deleted again.
+    pub fn add_with_srt_passphrase(
+        &self,
+        draft: &DestinationDraft,
+        stream_key: Option<Secret>,
+        srt_passphrase: Option<Secret>,
+    ) -> Result<DestinationId, DestinationError> {
         let checked = validate_draft(draft)?;
         let stream_key = stream_key
             .map(validate_stream_key)
             .transpose()
             .map_err(DestinationError::InvalidStreamKey)?;
+        let srt_passphrase = srt_passphrase
+            .map(|passphrase| checked_srt_passphrase(checked.protocol, passphrase))
+            .transpose()?;
 
         let _guard = self.lock();
         let id = next_id(&self.list()?)?;
         self.delete_secrets(id)?;
-        if let Some(key) = &stream_key {
-            self.credentials
-                .store(credential(id, CredentialKind::StreamKey), key)
-                .map_err(DestinationError::Storage)?;
+        let secrets = [
+            (CredentialKind::StreamKey, stream_key.as_ref()),
+            (CredentialKind::SrtPassphrase, srt_passphrase.as_ref()),
+        ];
+        let mut stored = Vec::with_capacity(secrets.len());
+        for (kind, secret) in secrets {
+            let Some(secret) = secret else { continue };
+            if let Err(error) = self.credentials.store(credential(id, kind), secret) {
+                self.forget(id, &stored);
+                return Err(DestinationError::Storage(error));
+            }
+            stored.push(kind);
         }
         if let Err(error) = self.repository.upsert(checked.into_destination(id)) {
-            if stream_key.is_some()
-                && self
-                    .credentials
-                    .delete(credential(id, CredentialKind::StreamKey))
-                    .is_err()
-            {
-                warn!(
-                    destination = id.get(),
-                    "a destination failed to save and its stream key could not be deleted"
-                );
-            }
+            self.forget(id, &stored);
             return Err(DestinationError::Storage(error));
         }
         Ok(id)
+    }
+
+    /// Delete the secrets of `kinds` that [`Self::add_with_srt_passphrase`]
+    /// just stored under `id`, after the destination failed to save.
+    fn forget(&self, id: DestinationId, kinds: &[CredentialKind]) {
+        for &kind in kinds {
+            if self.credentials.delete(credential(id, kind)).is_err() {
+                warn!(
+                    destination = id.get(),
+                    secret = ?kind,
+                    "a destination failed to save and one of its secrets could not be deleted"
+                );
+            }
+        }
     }
 
     /// Replace destination `id` with `draft` and apply `stream_key`.
@@ -682,7 +793,24 @@ impl DestinationService {
         draft: &DestinationDraft,
         stream_key: StreamKeyChange,
     ) -> Result<(), DestinationError> {
-        self.replace(id, draft, stream_key, false)
+        self.replace(id, draft, stream_key, SrtPassphraseChange::Keep, false)
+    }
+
+    /// [`Self::update`], with a change of the SRT passphrase.
+    ///
+    /// A new passphrase is refused unless `draft` uses SRT. When the
+    /// destination stops using SRT, its stored passphrase is deleted even
+    /// with [`SrtPassphraseChange::Keep`]. The stream key change is applied
+    /// first, then the passphrase change, then the destination is saved; if
+    /// a later step fails, the earlier changes stay.
+    pub fn update_with_srt_passphrase(
+        &self,
+        id: DestinationId,
+        draft: &DestinationDraft,
+        stream_key: StreamKeyChange,
+        srt_passphrase: SrtPassphraseChange,
+    ) -> Result<(), DestinationError> {
+        self.replace(id, draft, stream_key, srt_passphrase, false)
     }
 
     /// [`Self::update`], except that destination `id` stays enabled or
@@ -696,7 +824,19 @@ impl DestinationService {
         draft: &DestinationDraft,
         stream_key: StreamKeyChange,
     ) -> Result<(), DestinationError> {
-        self.replace(id, draft, stream_key, true)
+        self.replace(id, draft, stream_key, SrtPassphraseChange::Keep, true)
+    }
+
+    /// [`Self::edit`], with a change of the SRT passphrase as
+    /// [`Self::update_with_srt_passphrase`] applies it.
+    pub fn edit_with_srt_passphrase(
+        &self,
+        id: DestinationId,
+        draft: &DestinationDraft,
+        stream_key: StreamKeyChange,
+        srt_passphrase: SrtPassphraseChange,
+    ) -> Result<(), DestinationError> {
+        self.replace(id, draft, stream_key, srt_passphrase, true)
     }
 
     fn replace(
@@ -704,6 +844,7 @@ impl DestinationService {
         id: DestinationId,
         draft: &DestinationDraft,
         stream_key: StreamKeyChange,
+        srt_passphrase: SrtPassphraseChange,
         keep_enabled: bool,
     ) -> Result<(), DestinationError> {
         let mut checked = validate_draft(draft)?;
@@ -713,17 +854,40 @@ impl DestinationService {
             ),
             other => other,
         };
+        let srt_passphrase = match srt_passphrase {
+            SrtPassphraseChange::Replace(passphrase) => {
+                SrtPassphraseChange::Replace(checked_srt_passphrase(checked.protocol, passphrase)?)
+            }
+            other => other,
+        };
 
         let _guard = self.lock();
         let current = self.find(id)?;
         if keep_enabled {
             checked.enabled = current.enabled;
         }
+        // A destination that leaves SRT drops its passphrase. One that never
+        // used SRT does not touch the store, so editing it works without one.
+        let srt_passphrase = match srt_passphrase {
+            SrtPassphraseChange::Keep
+                if current.protocol == Protocol::Srt && checked.protocol != Protocol::Srt =>
+            {
+                SrtPassphraseChange::Remove
+            }
+            other => other,
+        };
         let key = credential(id, CredentialKind::StreamKey);
         match &stream_key {
             StreamKeyChange::Keep => Ok(()),
             StreamKeyChange::Replace(secret) => self.credentials.store(key, secret),
             StreamKeyChange::Remove => self.credentials.delete(key),
+        }
+        .map_err(DestinationError::Storage)?;
+        let passphrase = credential(id, CredentialKind::SrtPassphrase);
+        match &srt_passphrase {
+            SrtPassphraseChange::Keep => Ok(()),
+            SrtPassphraseChange::Replace(secret) => self.credentials.store(passphrase, secret),
+            SrtPassphraseChange::Remove => self.credentials.delete(passphrase),
         }
         .map_err(DestinationError::Storage)?;
         self.repository
@@ -775,8 +939,21 @@ impl DestinationService {
             .is_some())
     }
 
-    /// Server URL and stream key of destination `id`, for a stream that is
-    /// starting. The stored destination is checked again first, so a hand
+    /// Whether an SRT passphrase is stored for destination `id`. Reads the
+    /// credential store, which may prompt the user on some systems, under
+    /// the service lock as [`Self::has_stream_key`] does.
+    pub fn has_srt_passphrase(&self, id: DestinationId) -> Result<bool, DestinationError> {
+        let _guard = self.lock();
+        self.find(id)?;
+        Ok(self
+            .credentials
+            .load(credential(id, CredentialKind::SrtPassphrase))
+            .map_err(DestinationError::Storage)?
+            .is_some())
+    }
+
+    /// Server URL, stream key and, for SRT, passphrase of destination `id`,
+    /// for a stream that is starting. The stored destination is checked again first, so a hand
     /// edited settings file cannot slip an unchecked URL through.
     ///
     /// The service lock is held from the lookup to the key read, so the
@@ -831,14 +1008,35 @@ impl DestinationService {
         if stream_key.is_none() && !info.is_custom() {
             return Err(DestinationError::MissingStreamKey(destination.id));
         }
+        // Only SRT reads the passphrase, so other protocols cost no extra
+        // store read (each one can prompt on macOS and Linux).
+        let srt_passphrase = if destination.protocol == Protocol::Srt {
+            self.credentials
+                .load(credential(destination.id, CredentialKind::SrtPassphrase))
+                .map_err(DestinationError::Storage)?
+        } else {
+            None
+        };
         Ok(PublishTarget {
             destination: destination.id,
             platform: checked.platform,
             protocol: destination.protocol,
             server_url,
             stream_key,
+            srt_passphrase,
         })
     }
+}
+
+/// Check `passphrase` for a destination over `protocol`: only SRT takes one.
+fn checked_srt_passphrase(
+    protocol: Protocol,
+    passphrase: Secret,
+) -> Result<Secret, DestinationError> {
+    if protocol != Protocol::Srt {
+        return Err(DestinationError::SrtPassphraseNeedsSrt);
+    }
+    validate_srt_passphrase(passphrase).map_err(DestinationError::InvalidSrtPassphrase)
 }
 
 /// The identifier after the largest one in use, or 1.
@@ -1591,6 +1789,446 @@ mod tests {
             Err(DestinationError::Storage(_))
         ));
         assert_eq!(repository.list().unwrap().len(), 1);
+    }
+
+    // ----- SRT passphrases --------------------------------------------------
+
+    const PASSPHRASE: &str = "srt-pass-0123456789";
+
+    fn restream_srt() -> DestinationDraft {
+        draft("restream", Protocol::Srt, None)
+    }
+
+    fn passphrase(id: DestinationId) -> CredentialKey {
+        credential(id, CredentialKind::SrtPassphrase)
+    }
+
+    /// A credential store that refuses to store an SRT passphrase.
+    #[derive(Debug, Default)]
+    struct PassphraseRefusingCredentials {
+        inner: InMemoryCredentialStore,
+    }
+
+    impl CredentialStore for PassphraseRefusingCredentials {
+        fn store(&self, key: CredentialKey, secret: &Secret) -> Result<(), ApplicationError> {
+            if key.kind == CredentialKind::SrtPassphrase {
+                return Err(ApplicationError::Adapter("credential store locked".into()));
+            }
+            self.inner.store(key, secret)
+        }
+
+        fn load(&self, key: CredentialKey) -> Result<Option<Secret>, ApplicationError> {
+            self.inner.load(key)
+        }
+
+        fn delete(&self, key: CredentialKey) -> Result<(), ApplicationError> {
+            self.inner.delete(key)
+        }
+    }
+
+    /// A credential store that fails every call, as one that is missing.
+    #[derive(Debug, Default)]
+    struct MissingCredentials;
+
+    impl CredentialStore for MissingCredentials {
+        fn store(&self, _: CredentialKey, _: &Secret) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter(
+                "credential store unavailable".into(),
+            ))
+        }
+
+        fn load(&self, _: CredentialKey) -> Result<Option<Secret>, ApplicationError> {
+            Err(ApplicationError::Adapter(
+                "credential store unavailable".into(),
+            ))
+        }
+
+        fn delete(&self, _: CredentialKey) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter(
+                "credential store unavailable".into(),
+            ))
+        }
+    }
+
+    #[test]
+    fn srt_passphrases_are_checked_without_echoing_them() {
+        let check = |value: &str| validate_srt_passphrase(Secret::new(value));
+        assert_eq!(check("  \n").unwrap_err(), PassphraseProblem::Empty);
+        assert_eq!(check("tooshort9").unwrap_err(), PassphraseProblem::TooShort);
+        assert_eq!(
+            check(&"p".repeat(MAX_SRT_PASSPHRASE_BYTES + 1)).unwrap_err(),
+            PassphraseProblem::TooLong
+        );
+        assert_eq!(
+            check("abcdefghij\u{7}klm").unwrap_err(),
+            PassphraseProblem::ControlCharacter
+        );
+        // Bytes are counted, not characters: five two-byte letters are 10.
+        assert!(check(&"é".repeat(5)).is_ok());
+        assert!(check(&"p".repeat(MIN_SRT_PASSPHRASE_BYTES)).is_ok());
+        assert!(check(&"p".repeat(MAX_SRT_PASSPHRASE_BYTES)).is_ok());
+        assert_eq!(
+            check(&format!("  {PASSPHRASE}\r\n")).unwrap().expose(),
+            PASSPHRASE
+        );
+        assert_eq!(
+            check("words with spaces").unwrap().expose(),
+            "words with spaces"
+        );
+
+        let f = fixture();
+        for (value, problem) in [
+            ("tooshort9", PassphraseProblem::TooShort),
+            ("abcdefghij\u{7}klm", PassphraseProblem::ControlCharacter),
+        ] {
+            let error = f
+                .service
+                .add_with_srt_passphrase(
+                    &restream_srt(),
+                    Some(Secret::new(KEY)),
+                    Some(Secret::new(value)),
+                )
+                .unwrap_err();
+            assert!(
+                matches!(error, DestinationError::InvalidSrtPassphrase(p) if p == problem),
+                "{error:?}"
+            );
+            assert!(!error.to_string().contains(value), "{error}");
+        }
+        assert_eq!(f.service.list().unwrap(), Vec::<Destination>::new());
+        assert!(f
+            .credentials
+            .load(stream_key(DestinationId::from_raw(1)))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn only_srt_destinations_take_a_passphrase() {
+        let f = fixture();
+        let error = f
+            .service
+            .add_with_srt_passphrase(
+                &twitch(),
+                Some(Secret::new(KEY)),
+                Some(Secret::new(PASSPHRASE)),
+            )
+            .unwrap_err();
+        assert!(matches!(error, DestinationError::SrtPassphraseNeedsSrt));
+        assert_eq!(f.service.list().unwrap(), Vec::<Destination>::new());
+        let first = DestinationId::from_raw(1);
+        assert!(f.credentials.load(stream_key(first)).unwrap().is_none());
+        assert!(f.credentials.load(passphrase(first)).unwrap().is_none());
+
+        let id = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        let error = f
+            .service
+            .update_with_srt_passphrase(
+                id,
+                &twitch(),
+                StreamKeyChange::Keep,
+                SrtPassphraseChange::Replace(Secret::new(PASSPHRASE)),
+            )
+            .unwrap_err();
+        assert!(matches!(error, DestinationError::SrtPassphraseNeedsSrt));
+        assert!(!f.service.has_srt_passphrase(id).unwrap());
+        assert_eq!(
+            error.to_string(),
+            "only an SRT destination takes a passphrase"
+        );
+    }
+
+    #[test]
+    fn the_passphrase_is_stored_apart_and_resolved_with_the_key() {
+        let f = fixture();
+        let id = f
+            .service
+            .add_with_srt_passphrase(
+                &restream_srt(),
+                Some(Secret::new(KEY)),
+                Some(Secret::new(format!(" {PASSPHRASE}\n"))),
+            )
+            .unwrap();
+        let destination = &f.service.list().unwrap()[0];
+        assert!(!format!("{destination:?}").contains(PASSPHRASE));
+        assert_eq!(
+            f.credentials
+                .load(passphrase(id))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            PASSPHRASE,
+            "stored trimmed"
+        );
+        assert!(f.service.has_srt_passphrase(id).unwrap());
+        assert!(f.service.has_stream_key(id).unwrap());
+
+        let target = f.service.resolve_publish_target(id).unwrap();
+        assert_eq!(target.protocol, Protocol::Srt);
+        assert_eq!(target.server_url, "srt://live.restream.io:2010");
+        assert_eq!(target.stream_key.as_ref().unwrap().expose(), KEY);
+        assert_eq!(target.srt_passphrase.as_ref().unwrap().expose(), PASSPHRASE);
+
+        // A passphrase is optional: an SRT ingest may run unencrypted.
+        let plain = f
+            .service
+            .add(&restream_srt(), Some(Secret::new(KEY)))
+            .unwrap();
+        assert!(!f.service.has_srt_passphrase(plain).unwrap());
+        let target = f.service.resolve_publish_target(plain).unwrap();
+        assert!(target.srt_passphrase.is_none());
+
+        let resolved = f.service.resolve_enabled().unwrap();
+        assert_eq!(resolved.len(), 2);
+        let with = resolved[0].1.as_ref().unwrap();
+        assert_eq!(with.srt_passphrase.as_ref().unwrap().expose(), PASSPHRASE);
+    }
+
+    #[test]
+    fn other_protocols_never_read_or_carry_a_passphrase() {
+        let f = fixture();
+        let id = f.service.add(&twitch(), Some(Secret::new(KEY))).unwrap();
+        // A passphrase left under this identifier, for example by a hand
+        // edited settings file that changed the protocol.
+        f.credentials
+            .store(passphrase(id), &Secret::new(PASSPHRASE))
+            .unwrap();
+        let target = f.service.resolve_publish_target(id).unwrap();
+        assert!(target.srt_passphrase.is_none());
+        f.service.remove(id).unwrap();
+        assert!(f.credentials.load(passphrase(id)).unwrap().is_none());
+    }
+
+    #[test]
+    fn update_keeps_replaces_or_removes_the_passphrase() {
+        let f = fixture();
+        let id = f
+            .service
+            .add_with_srt_passphrase(
+                &restream_srt(),
+                Some(Secret::new(KEY)),
+                Some(Secret::new(PASSPHRASE)),
+            )
+            .unwrap();
+        let load = || f.credentials.load(passphrase(id)).unwrap();
+
+        f.service
+            .update(id, &restream_srt(), StreamKeyChange::Keep)
+            .unwrap();
+        assert_eq!(load().unwrap().expose(), PASSPHRASE);
+
+        f.service
+            .update_with_srt_passphrase(
+                id,
+                &restream_srt(),
+                StreamKeyChange::Keep,
+                SrtPassphraseChange::Replace(Secret::new("another-passphrase")),
+            )
+            .unwrap();
+        assert_eq!(load().unwrap().expose(), "another-passphrase");
+        assert_eq!(
+            f.credentials
+                .load(stream_key(id))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            KEY
+        );
+
+        let mut disabled = restream_srt();
+        disabled.enabled = false;
+        f.service
+            .edit_with_srt_passphrase(
+                id,
+                &disabled,
+                StreamKeyChange::Keep,
+                SrtPassphraseChange::Remove,
+            )
+            .unwrap();
+        assert!(load().is_none());
+        assert!(f.service.list().unwrap()[0].enabled, "edit keeps enabled");
+
+        f.service
+            .edit_with_srt_passphrase(
+                id,
+                &restream_srt(),
+                StreamKeyChange::Keep,
+                SrtPassphraseChange::Replace(Secret::new(PASSPHRASE)),
+            )
+            .unwrap();
+        assert_eq!(load().unwrap().expose(), PASSPHRASE);
+
+        // Leaving SRT drops the passphrase, even when asked to keep it.
+        let rtmp = draft("restream", Protocol::Rtmp, None);
+        f.service.update(id, &rtmp, StreamKeyChange::Keep).unwrap();
+        assert!(load().is_none());
+        assert_eq!(f.service.list().unwrap()[0].protocol, Protocol::Rtmp);
+        assert_eq!(
+            f.credentials
+                .load(stream_key(id))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            KEY
+        );
+
+        // A rejected passphrase changes nothing, the key included.
+        let error = f
+            .service
+            .update_with_srt_passphrase(
+                id,
+                &restream_srt(),
+                StreamKeyChange::Replace(Secret::new("new-key-0001")),
+                SrtPassphraseChange::Replace(Secret::new("short")),
+            )
+            .unwrap_err();
+        assert!(matches!(
+            error,
+            DestinationError::InvalidSrtPassphrase(PassphraseProblem::TooShort)
+        ));
+        assert_eq!(f.service.list().unwrap()[0].protocol, Protocol::Rtmp);
+        assert_eq!(
+            f.credentials
+                .load(stream_key(id))
+                .unwrap()
+                .unwrap()
+                .expose(),
+            KEY
+        );
+    }
+
+    #[test]
+    fn destinations_that_never_used_srt_are_edited_without_a_store() {
+        let repository = Arc::new(InMemoryDestinationRepository::with(vec![stored(
+            2, "twitch", None,
+        )]));
+        let service = DestinationService::new(repository.clone(), Arc::new(MissingCredentials));
+        let id = DestinationId::from_raw(2);
+        let mut renamed = twitch();
+        renamed.channel = "renamed".into();
+        service.update(id, &renamed, StreamKeyChange::Keep).unwrap();
+        service.edit(id, &renamed, StreamKeyChange::Keep).unwrap();
+        assert_eq!(repository.list().unwrap()[0].channel, "renamed");
+    }
+
+    #[test]
+    fn a_new_destination_never_inherits_a_stale_passphrase() {
+        let f = fixture();
+        let stale = DestinationId::from_raw(1);
+        f.credentials
+            .store(passphrase(stale), &Secret::new("stale-passphrase"))
+            .unwrap();
+        let id = f
+            .service
+            .add(&restream_srt(), Some(Secret::new(KEY)))
+            .unwrap();
+        assert_eq!(id, stale);
+        assert!(!f.service.has_srt_passphrase(id).unwrap());
+        assert!(f
+            .service
+            .resolve_publish_target(id)
+            .unwrap()
+            .srt_passphrase
+            .is_none());
+    }
+
+    #[test]
+    fn remove_deletes_the_passphrase_with_the_other_secrets() {
+        let f = fixture();
+        let id = f
+            .service
+            .add_with_srt_passphrase(
+                &restream_srt(),
+                Some(Secret::new(KEY)),
+                Some(Secret::new(PASSPHRASE)),
+            )
+            .unwrap();
+        f.service.remove(id).unwrap();
+        assert_eq!(f.service.list().unwrap(), Vec::<Destination>::new());
+        for kind in CredentialKind::ALL {
+            assert!(f.credentials.load(credential(id, kind)).unwrap().is_none());
+        }
+    }
+
+    #[test]
+    fn a_failed_save_deletes_the_key_and_the_passphrase_it_just_stored() {
+        let credentials = Arc::new(InMemoryCredentialStore::default());
+        let service =
+            DestinationService::new(Arc::new(ReadOnlyRepository::default()), credentials.clone());
+        let error = service
+            .add_with_srt_passphrase(
+                &restream_srt(),
+                Some(Secret::new(KEY)),
+                Some(Secret::new(PASSPHRASE)),
+            )
+            .unwrap_err();
+        assert!(matches!(error, DestinationError::Storage(_)));
+        let id = DestinationId::from_raw(1);
+        assert!(credentials.load(stream_key(id)).unwrap().is_none());
+        assert!(credentials.load(passphrase(id)).unwrap().is_none());
+    }
+
+    #[test]
+    fn a_passphrase_that_fails_to_store_takes_the_key_back() {
+        let repository = Arc::new(InMemoryDestinationRepository::default());
+        let credentials = Arc::new(PassphraseRefusingCredentials::default());
+        let service = DestinationService::new(repository.clone(), credentials.clone());
+        let error = service
+            .add_with_srt_passphrase(
+                &restream_srt(),
+                Some(Secret::new(KEY)),
+                Some(Secret::new(PASSPHRASE)),
+            )
+            .unwrap_err();
+        assert!(matches!(error, DestinationError::Storage(_)));
+        assert_eq!(repository.list().unwrap(), Vec::<Destination>::new());
+        assert!(credentials
+            .load(stream_key(DestinationId::from_raw(1)))
+            .unwrap()
+            .is_none());
+    }
+
+    #[test]
+    fn passphrases_never_print() {
+        let f = fixture();
+        let id = f
+            .service
+            .add_with_srt_passphrase(
+                &restream_srt(),
+                Some(Secret::new(KEY)),
+                Some(Secret::new(PASSPHRASE)),
+            )
+            .unwrap();
+        let target = f.service.resolve_publish_target(id).unwrap();
+        let change = SrtPassphraseChange::Replace(Secret::new(PASSPHRASE));
+        let rejected = f
+            .service
+            .add_with_srt_passphrase(&twitch(), None, Some(Secret::new(PASSPHRASE)))
+            .unwrap_err();
+        for text in [
+            format!("{target:?}"),
+            format!("{change:?}"),
+            format!("{rejected:?}"),
+            rejected.to_string(),
+            format!("{:?}", f.service.list().unwrap()),
+        ] {
+            assert!(!text.contains(PASSPHRASE), "{text}");
+            assert!(!text.contains(KEY), "{text}");
+        }
+        assert!(format!("{target:?}").contains("srt_passphrase: Some(Secret(<redacted>))"));
+        for problem in [
+            PassphraseProblem::Empty,
+            PassphraseProblem::TooShort,
+            PassphraseProblem::TooLong,
+            PassphraseProblem::ControlCharacter,
+        ] {
+            let error = DestinationError::InvalidSrtPassphrase(problem);
+            assert!(error.to_string().starts_with("invalid SRT passphrase: "));
+            assert!(matches!(
+                ApplicationError::from(error),
+                ApplicationError::Domain(DomainError::InvariantViolated(_))
+            ));
+        }
     }
 
     // ----- redaction and mapping --------------------------------------------

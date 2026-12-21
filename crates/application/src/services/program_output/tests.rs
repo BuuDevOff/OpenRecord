@@ -37,6 +37,7 @@ fn target(destination: u64) -> ResolvedTarget {
             protocol: Protocol::Rtmp,
             server_url: "rtmp://127.0.0.1/live".into(),
             stream_key: Some(Secret::new("test-key")),
+            srt_passphrase: None,
         }),
     )
 }

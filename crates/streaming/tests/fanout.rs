@@ -43,6 +43,7 @@ fn resolved(destination: u64, url: String) -> ResolvedTarget {
             protocol: Protocol::Rtmp,
             server_url: url,
             stream_key: Some(Secret::new(KEY)),
+            srt_passphrase: None,
         }),
     )
 }

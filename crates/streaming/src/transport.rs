@@ -169,6 +169,7 @@ mod tests {
             protocol,
             server_url: url.into(),
             stream_key: Some(Secret::new("sk_TEST")),
+            srt_passphrase: None,
         }
     }
 
