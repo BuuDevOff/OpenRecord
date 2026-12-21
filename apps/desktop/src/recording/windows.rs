@@ -14,7 +14,9 @@
 use std::sync::{Arc, OnceLock};
 
 use futures::executor::block_on;
-use openrecord_application::ports::capture::{VideoCapturePort, VideoCaptureSourceDescriptor};
+use openrecord_application::ports::capture::{
+    VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
+};
 use openrecord_application::ports::compositor::FrameConverter;
 use openrecord_application::ports::encoding::{EncodingPort, VideoCodec};
 use openrecord_application::ports::recorder::LaunchError;
@@ -184,10 +186,14 @@ fn assemble(prepared: &Prepared, clock: &Arc<dyn MediaClock>) -> Result<Assembly
         warn!(%error, "the canvas could not be prepared");
         NO_CANVAS
     })?;
-    // Displays are listed primary first.
+    // Displays are listed primary first, windows after them.
     let source = block_on(capture.enumerate())
         .ok()
-        .and_then(|sources| sources.into_iter().next())
+        .and_then(|sources| {
+            sources
+                .into_iter()
+                .find(|source| source.kind == VideoSourceKind::Display)
+        })
         .ok_or(NO_DISPLAY)?;
     Ok(Assembly {
         capture,
