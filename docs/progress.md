@@ -61,6 +61,8 @@ original only after a confirmation that says when the copy is partial.
   9 passed, three runs.
 - 9.3d gap written in `TASK.md`: a saved SRT passphrase cannot be
   removed from the form.
+- Gate at `601d9ac`: fmt, clippy `-D warnings`, architecture and
+  cargo-deny clean; 2648 tests passed, 0 failed, 42 ignored.
 
 ### 2026-12-21 — SRT passphrase field in Settings > Destinations (9.3d)
 
