@@ -70,6 +70,57 @@ impl AppearancePreferences {
     }
 }
 
+/// The free-space levels of Record (ADR-0084), in whole GiB: a note under
+/// Record below `warn_below_gib`, and a stop before the disk is full below
+/// `stop_below_gib`. The time terms of the thresholds (ten minutes and one
+/// minute of writing) and the 256 MiB reserve are not settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct DiskSpaceLimits {
+    /// Record says space is low below this many GiB.
+    pub warn_below_gib: u16,
+    /// Record stops below this many GiB, before the disk is full.
+    pub stop_below_gib: u16,
+}
+
+impl DiskSpaceLimits {
+    /// The largest level, in GiB.
+    pub const MAX_GIB: u16 = 1024;
+
+    /// The levels of `SpaceThresholds::DEFAULT`: 4 GiB and 1 GiB.
+    pub const DEFAULT: Self = Self {
+        warn_below_gib: 4,
+        stop_below_gib: 1,
+    };
+
+    /// Whether `1 <= stop < warn <= MAX_GIB`: Record stops at 1 GiB at
+    /// least, and warns before it stops.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        1 <= self.stop_below_gib
+            && self.stop_below_gib < self.warn_below_gib
+            && self.warn_below_gib <= Self::MAX_GIB
+    }
+
+    /// The thresholds of these levels, with the default time terms.
+    #[must_use]
+    pub fn thresholds(&self) -> crate::ports::volume_space::SpaceThresholds {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let defaults = crate::ports::volume_space::SpaceThresholds::DEFAULT;
+        crate::ports::volume_space::SpaceThresholds {
+            low_floor: u64::from(self.warn_below_gib) * GIB,
+            low_seconds: defaults.low_seconds,
+            critical_floor: u64::from(self.stop_below_gib) * GIB,
+            critical_seconds: defaults.critical_seconds,
+        }
+    }
+}
+
+impl Default for DiskSpaceLimits {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Whether `folder` may be kept as the recordings folder: an absolute
 /// path. A relative one would depend on the working directory of each
 /// launch.
@@ -123,11 +174,44 @@ pub trait PreferencesStore: Send + Sync {
 
     /// Save the name of the virtual camera, replacing the saved one.
     fn save_camera_name(&self, name: &CameraName) -> Result<(), ApplicationError>;
+
+    /// The free-space levels of Record, or `None` when the user kept the
+    /// defaults. Never an invalid value: an adapter refuses to store or
+    /// return one.
+    fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError>;
+
+    /// Keep `limits`, or go back to the defaults with `None`.
+    fn save_disk_space_limits(
+        &self,
+        limits: Option<DiskSpaceLimits>,
+    ) -> Result<(), ApplicationError>;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disk_space_limits_warn_before_they_stop_at_one_gib_at_least() {
+        assert!(DiskSpaceLimits::DEFAULT.is_valid());
+        assert_eq!(
+            DiskSpaceLimits::DEFAULT.thresholds(),
+            crate::ports::volume_space::SpaceThresholds::DEFAULT
+        );
+        let limits = |warn, stop| DiskSpaceLimits {
+            warn_below_gib: warn,
+            stop_below_gib: stop,
+        };
+        assert!(limits(2, 1).is_valid());
+        assert!(limits(1024, 1023).is_valid());
+        for invalid in [limits(4, 0), limits(4, 4), limits(3, 4), limits(1025, 1)] {
+            assert!(!invalid.is_valid(), "{invalid:?}");
+        }
+        let thresholds = limits(20, 5).thresholds();
+        assert_eq!(thresholds.low_floor, 20 * 1024 * 1024 * 1024);
+        assert_eq!(thresholds.critical_floor, 5 * 1024 * 1024 * 1024);
+        assert!(thresholds.is_valid());
+    }
 
     #[test]
     fn a_percentage_above_one_hundred_is_invalid() {

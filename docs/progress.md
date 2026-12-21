@@ -45,6 +45,41 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — The disk space levels of Record are settings
+
+- `TASK.md` 8.4b, part: the warning and stop levels in the preferences.
+  - Application: `DiskSpaceLimits` (whole GiB, `1 <= stop < warn <=
+    1024`, 4 and 1 by default) in the preferences port;
+    `SpaceWatchedRecorder::with_thresholds` reads them before each
+    start, outside the monitor lock. Tests
+    `each_start_takes_the_thresholds_of_its_moment` (3 GiB free: a
+    warning with a 1 GiB stop, a refusal once the stop is raised, the
+    last good levels kept when the source gives invalid ones) and
+    `a_start_refused_during_a_recording_leaves_its_levels_alone` (levels
+    that would stop the recording are saved and Start pressed again: it
+    keeps recording). Three runs.
+  - Storage: preferences format 8 with `disk_space`; format 7 files read
+    with no levels; invalid levels make the file corrupt, set aside like
+    any other invalid preference. 25 preference tests passed.
+  - Desktop: the space watch reads the saved levels, the defaults when
+    none are saved or they cannot be read.
+  - UI: Settings > Recording > Disk space, two fields in GB, Save and Use
+    defaults, checked as typed (`parse_levels` tests: a field that is not
+    a whole number, a stop under 1 GB, a warning not above the stop, over
+    1024 GB). 119 settings tests passed; clippy `-D warnings` clean on
+    the workspace.
+  - The messages no longer say "almost full", untrue with a high level:
+    a refused start says free space is under the stop level and points
+    at Settings; a stop says free space fell under it. ADR-0084 updated
+    (still Proposed).
+- Not verified: the section on screen (no app window is opened in these
+  sessions) and a real disk filling up in the app. For the owner: open
+  Settings > Recording, set 20 and 5, check the messages under the
+  fields for "abc", "0" and "5 / 5", save, restart Open Record and see
+  the levels kept; then Record on a disk with less free space than the
+  stop level and read the refusal.
+- Gate at `9124777`: fmt, clippy, architecture and cargo-deny clean;
+  2659 tests passed, 0 failed, 42 ignored.
 ### 2026-12-21 — The scene program waits for its sources and keeps the display without a scene
 
 - Review findings on step 3, fixed before any push:

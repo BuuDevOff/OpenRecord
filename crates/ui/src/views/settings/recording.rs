@@ -326,6 +326,7 @@ impl SettingsView {
             ))
             .child(self.folder_section(palette, cx))
             .child(self.names_section(palette, cx))
+            .child(self.space_section(palette, cx))
             .child(fact_list("In this build", &IN_THIS_BUILD, palette))
             .child(fact_list("Coming later", &LATER, palette))
             .into_any_element()

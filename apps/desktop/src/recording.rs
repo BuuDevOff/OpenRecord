@@ -39,7 +39,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::live::{GoLive, LiveError};
-use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::preferences::{DiskSpaceLimits, PreferencesStore};
 #[cfg(not(windows))]
 use openrecord_application::ports::recorder::{LaunchError, LaunchedRecording};
 use openrecord_application::ports::recorder::{
@@ -142,19 +142,30 @@ pub fn launcher(
 }
 
 /// `inner`, stopped before the disk that holds `folder` is full, with
-/// the 256 MiB emergency reserve held while it records and the default
-/// thresholds of ADR-0063 (ADR-0084).
+/// the 256 MiB emergency reserve held while it records (ADR-0084). The
+/// levels are read from `preferences` at each start, the defaults of
+/// ADR-0063 when none are saved or they cannot be read.
 #[must_use]
 pub fn watch_space(
     inner: Arc<dyn Recorder>,
     folder: Arc<dyn RecordingFolder>,
+    preferences: Arc<dyn PreferencesStore>,
 ) -> Arc<dyn Recorder> {
+    let thresholds = move || match preferences.disk_space_limits() {
+        Ok(limits) => limits.unwrap_or_default().thresholds(),
+        Err(error) => {
+            tracing::warn!(%error, "the disk space levels could not be read; using the defaults");
+            DiskSpaceLimits::DEFAULT.thresholds()
+        }
+    };
     match DiskSpaceMonitor::new(
         Arc::new(FsVolumeSpace),
         Arc::new(FsEmergencyReserve),
         DiskSpaceSettings::DEFAULT,
     ) {
-        Ok(monitor) => Arc::new(SpaceWatchedRecorder::new(inner, folder, monitor)),
+        Ok(monitor) => Arc::new(
+            SpaceWatchedRecorder::new(inner, folder, monitor).with_thresholds(Arc::new(thresholds)),
+        ),
         Err(error) => {
             tracing::warn!(%error, "the disk space watch could not start");
             inner

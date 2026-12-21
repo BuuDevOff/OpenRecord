@@ -104,6 +104,23 @@ impl DiskSpaceGuard {
         self.thresholds
     }
 
+    /// Use `thresholds` from the next start on.
+    ///
+    /// # Errors
+    ///
+    /// Thresholds whose critical level is not below the low one; the
+    /// current ones are kept.
+    pub fn set_thresholds(&mut self, thresholds: SpaceThresholds) -> Result<(), ApplicationError> {
+        if !thresholds.is_valid() {
+            return Err(DomainError::InvariantViolated(
+                "the critical space thresholds must be below the low ones".into(),
+            )
+            .into());
+        }
+        self.thresholds = thresholds;
+        Ok(())
+    }
+
     /// The level of the last successful read; ample before the first.
     #[must_use]
     pub fn level(&self) -> SpaceLevel {

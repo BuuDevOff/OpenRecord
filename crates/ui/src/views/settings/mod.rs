@@ -25,6 +25,7 @@ mod page;
 mod rail;
 mod recording;
 mod recording_names;
+mod recording_space;
 #[cfg(any(test, debug_assertions))]
 mod test_catalog;
 mod updates;
@@ -63,6 +64,8 @@ pub struct SettingsView {
     recording: RecordingPage,
     /// The Recording page: the file name pattern.
     names: recording_names::NamesSection,
+    /// The Recording page: the disk space levels.
+    space: recording_space::SpaceSection,
     /// The Virtual camera page (ADR-0033).
     camera: virtual_camera::CameraPage,
     /// Focus handles of the page controls.
@@ -93,6 +96,7 @@ impl SettingsView {
             updates: updates::UpdatesPage::default(),
             recording: RecordingPage::default(),
             names: recording_names::NamesSection::default(),
+            space: recording_space::SpaceSection::default(),
             camera: virtual_camera::CameraPage::default(),
             focus: FocusPool::default(),
             pending_focus: None,

@@ -74,9 +74,9 @@ own or offered in the recovery report.
 - The composition root still has to build a `DiskSpaceMonitor` per
   recording with `FsVolumeSpace` and `FsEmergencyReserve`, poll it every
   2 seconds off the mux thread, stop the outputs on `StopWithReserve`,
-  show `Warn` through the notifier and show `status()` in Production;
-  the thresholds and the reserve size are not yet in the preferences
-  file or on the Settings > Recording page.
+  show `Warn` through the notifier and show `status()` in Production.
+  The levels are in the preferences since; the reserve size is not (see
+  "Levels in the preferences" below).
 - Between `create_new` and the lock there is a short window in which a
   concurrent `clear_stale` of another process could remove a new
   reserve; the holder's release then finds it gone and succeeds.
@@ -103,17 +103,17 @@ own or offered in the recovery report.
 `services::recorder_space::SpaceWatchedRecorder` wraps the Record
 control's recorder, so the recorder port does not change. Before a
 start it runs `DiskSpaceMonitor::start` on the recordings folder: a
-refusal is a folder problem ("The disk is almost full: free some space
-or choose another folder.", with the Settings link), a warning is the
+refusal is a folder problem (worded since as "Too little free space to
+record…", with the Settings link), a warning is the
 line under Record. While the recording runs, a thread of its own polls
 every 2 seconds at the rate the file grew since the last read (50 Mb/s
 assumed before it grows); `Warn` sets the line under Record,
 `StopWithReserve` stops the recording through the recorder, which
 finishes the file and its journal, and the next status says why it
 stopped. A stop ends the thread and releases the reserve. A folder
-whose space cannot be read records without the watch. The app uses
-the default thresholds and a 256 MiB reserve; the thresholds are not
-in the preferences yet.
+whose space cannot be read records without the watch. The app used
+the default thresholds and a 256 MiB reserve; the levels are now
+saved, below.
 
 Verified by `recorder_space` tests over the stand-ins (refused start,
 reserve held to the stop, warning at the start and while recording,
@@ -123,3 +123,24 @@ stop, unreadable space, the measured rate) and a storage test with
 refused under a critical level above any disk; a real 1 MiB reserve
 file held from start to stop). Not verified: a real disk filling up
 under a running recording in the app.
+
+## Levels in the preferences (2026-12-21, `TASK.md` 8.4b)
+
+The two floors are settings: `DiskSpaceLimits { warn_below_gib,
+stop_below_gib }` in the preferences port, saved as `disk_space` in
+`preferences.json` format 8 (format 7 files read with no levels, so the
+defaults). Whole GiB, `1 <= stop < warn <= 1024`; the defaults are 4
+and 1, the floors of `SpaceThresholds::DEFAULT`. A file holding levels
+outside that rule is corrupt and set aside, as for any other invalid
+preference. The time terms (ten minutes and one minute of writing) and
+the 256 MiB reserve stay fixed, so the level a recording stops at can
+be above the typed one while the file grows fast.
+
+`SpaceWatchedRecorder::with_thresholds` reads the levels at each start,
+before it locks the monitor (a preferences write may be in progress),
+so a change applies to the next recording and never to the running
+one; a Start refused because a recording runs leaves its levels alone.
+Levels that cannot be read give the defaults. The messages no longer
+say the disk is "almost full", which a high level would make untrue:
+a refused start says free space is under the stop level and points at
+Settings, and a stop says free space fell under it.

@@ -25,7 +25,7 @@ use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
-    is_valid_recordings_folder, AppearancePreferences, PreferencesStore,
+    is_valid_recordings_folder, AppearancePreferences, DiskSpaceLimits, PreferencesStore,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{RecordedFile, Recorder, RecorderError, RecorderStatus};
@@ -128,9 +128,27 @@ pub struct InMemoryPreferencesStore {
     recordings_folder: Mutex<Option<PathBuf>>,
     file_name_template: Mutex<Option<FileNameTemplate>>,
     camera_name: Mutex<Option<CameraName>>,
+    disk_space_limits: Mutex<Option<DiskSpaceLimits>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn disk_space_limits(&self) -> Result<Option<DiskSpaceLimits>, ApplicationError> {
+        Ok(*self.disk_space_limits.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_disk_space_limits(
+        &self,
+        limits: Option<DiskSpaceLimits>,
+    ) -> Result<(), ApplicationError> {
+        if limits.is_some_and(|limits| !limits.is_valid()) {
+            return Err(ApplicationError::Adapter(
+                "the disk space levels are not valid".into(),
+            ));
+        }
+        *self.disk_space_limits.lock().map_err(|_| poisoned())? = limits;
+        Ok(())
+    }
+
     fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
         Ok(*self.appearance.lock().map_err(|_| poisoned())?)
     }

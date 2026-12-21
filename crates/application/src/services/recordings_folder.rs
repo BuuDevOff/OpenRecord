@@ -323,6 +323,19 @@ mod tests {
     struct Unreadable;
 
     impl PreferencesStore for Unreadable {
+        fn disk_space_limits(
+            &self,
+        ) -> Result<Option<crate::ports::preferences::DiskSpaceLimits>, ApplicationError> {
+            Err(ApplicationError::Adapter("unreadable".into()))
+        }
+
+        fn save_disk_space_limits(
+            &self,
+            _: Option<crate::ports::preferences::DiskSpaceLimits>,
+        ) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter("unreadable".into()))
+        }
+
         fn appearance(&self) -> Result<Option<AppearancePreferences>, ApplicationError> {
             Ok(None)
         }
