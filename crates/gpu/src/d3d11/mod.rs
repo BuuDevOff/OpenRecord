@@ -16,6 +16,7 @@ mod compose;
 mod context;
 mod copy;
 mod device;
+mod hdr;
 mod pool;
 mod preview;
 mod readback;
@@ -34,6 +35,9 @@ pub use context::ContextGuard;
 pub use copy::{copy_region, copy_texture};
 pub use device::{
     enumerate_adapters, AdapterInfo, AdapterPreference, D3d11Device, DeviceId, NVIDIA_VENDOR_ID,
+};
+pub use hdr::{
+    create_p010_texture, p010_bind_flags, read_p010, HdrCurve, P010Engine, P010Image, P010Params,
 };
 pub use pool::{dxgi_format, PoolStats, PooledTexture, TexturePool, TexturePoolConfig};
 pub use preview::{
