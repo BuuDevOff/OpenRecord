@@ -1,7 +1,9 @@
 //! Compositor port (ADR-0011, ADR-0017, ADR-0028).
 //!
 //! [`FrameConverter`] renders one captured frame onto a canvas in the
-//! encoder's format, for single-source recordings. [`Scene`] and [`Layer`]
+//! encoder's format, for single-source recordings. [`SceneComposer`]
+//! renders a whole scene onto a canvas in the encoder's format, for the
+//! program canvas (ADR-0061 section 14). [`Scene`] and [`Layer`]
 //! describe what the layer compositor draws: sources back to front, each
 //! with a rectangle, a crop, a rotation and an opacity. They are plain
 //! values so the program preview use case can build them; the compositor
@@ -53,6 +55,34 @@ pub trait FrameConverter: Send + fmt::Debug {
     /// plans where they differ (ADR-0017). CPU by default.
     ///
     /// [`VideoEncoder::input_storage`]: crate::ports::encoding::VideoEncoder::input_storage
+    fn output_storage(&self) -> FrameStorage {
+        FrameStorage::Cpu
+    }
+}
+
+/// Renders a [`Scene`] onto a canvas in the encoder's format: the layers
+/// back to front over the scene's background, converted to the canvas
+/// pixel format and color space (ADR-0061 section 14).
+pub trait SceneComposer: Send + fmt::Debug {
+    /// The canvas this composer renders.
+    fn canvas(&self) -> CanvasFormat;
+
+    /// Render `scene`, whose layers name `sources` by index, into a frame
+    /// of the canvas stamped `pts`.
+    ///
+    /// # Errors
+    ///
+    /// A source or a layer this composer cannot draw.
+    fn compose(
+        &mut self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        pts: openrecord_media_core::Timestamp,
+    ) -> Result<VideoFrame, CompositorError>;
+
+    /// Where the frames returned by [`compose`](Self::compose) live; the
+    /// encoder fed by them must take frames from the same storage
+    /// (ADR-0017). CPU by default.
     fn output_storage(&self) -> FrameStorage {
         FrameStorage::Cpu
     }
