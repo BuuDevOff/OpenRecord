@@ -36,11 +36,11 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   still draws a scene or size change at once.
 - The Matroska (MKV) writer takes FLAC and PCM audio tracks. Recordings
   still use fragmented MP4, so no recording writes them yet.
-- A recording that ends on its own (its file can no longer be written,
-  or the capture or encoder failed) is stopped by the recorder, keeps
-  its file and says why, while Go Live goes on. The app's Record control
-  does not report that end yet, so in this build it does not stop on its
-  own.
+- A recording whose file can no longer be written, or whose capture or
+  encoder failed, is stopped by the recorder, keeps its file and says
+  why, while Go Live goes on. The app's Record control does not report
+  such a failure yet, so in this build a write error or a capture or
+  encoder failure does not stop it.
 
 - Settings > Recording has a Disk space section: under how many GB of
   free space Record says space is low (4 by default), and under how many
@@ -567,8 +567,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - A pre-fader send with a channel route beyond its source could crash
   the audio mixer; such a route is now refused with the reason.
 - Removing a bus, or changing a bus or track between stereo and mono,
-  while it carries sound no longer clicks: the old path fades out over
-  one 10 ms block first.
+  while it carries sound made the signal jump at once; the old path now
+  fades out over one 10 ms block first (in tests the largest step fell
+  from 0.497 to 0.061).
 - The software AV1 encoder at a variable bitrate wrote far above its
   target (about 1.4 Mbit/s for 150 kbit/s); it now stays near it, and a
   setting it cannot honour is refused by name.

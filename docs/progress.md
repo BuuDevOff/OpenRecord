@@ -50,8 +50,10 @@ original only after a confirmation that says when the copy is partial.
 24 code agents (4 areas x 6 lanes) worked on branch `v1/waves`; the
 round reaches `main` only after the gate and CI. Every figure below is
 as reported by the lane and was not re-run for this entry. No lane
-opened an app window, and every Direct3D 11 test ran on WARP, never on
-the NVIDIA GPU. No `TASK.md` box is ticked here; the gate has not run
+opened an app window; the lanes' new Direct3D 11 tests ran on WARP
+only, and the existing hardware-adapter suites (`d3d11_parity`,
+`d3d11_transitions`, `d3d11_device`) were left unrun on purpose. No
+`TASK.md` box is ticked here; the gate has not run
 on this round yet. Whole-crate test counts differ between lanes because
 each ran while other lanes still had uncommitted work in the tree.
 
