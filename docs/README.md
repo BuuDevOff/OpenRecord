@@ -4,6 +4,8 @@ This directory contains all non-code project documentation.
 
 - [`progress.md`](progress.md) — per-task evidence log. Every TASK.md
   checkbox gets an entry here before it is marked complete.
+- [`owner-checks.md`](owner-checks.md) — what only the owner can check
+  or decide: runs in the app's window, installs, ADR acceptance.
 - [`benchmarks.md`](benchmarks.md) — benchmark methodology, scenarios
   and the rules for publishing numbers.
 - [`adr/`](adr/) — Architecture Decision Records.
