@@ -531,7 +531,8 @@ mod tests {
         assert_eq!(reserves_in(dir.path()), Vec::<String>::new());
     }
 
-    /// A recorder that records nothing, for the watch around it.
+    /// A recorder that records nothing, for the watch around it: ready
+    /// when idle, starting (forever) once started.
     #[derive(Debug, Default)]
     struct Idle {
         running: std::sync::Mutex<bool>,
@@ -539,7 +540,16 @@ mod tests {
 
     impl openrecord_application::ports::recorder::Recorder for Idle {
         fn status(&self) -> openrecord_application::ports::recorder::RecorderStatus {
-            openrecord_application::ports::recorder::RecorderStatus::Starting
+            use openrecord_application::ports::recorder::RecorderStatus;
+            if *self.running.lock().unwrap() {
+                RecorderStatus::Starting
+            } else {
+                RecorderStatus::Ready {
+                    setup: "nothing".into(),
+                    last: None,
+                    problem: None,
+                }
+            }
         }
 
         fn start(&self) -> Result<PathBuf, openrecord_application::ports::recorder::RecorderError> {
