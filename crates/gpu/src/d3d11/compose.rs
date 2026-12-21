@@ -68,6 +68,7 @@ const FIT_SCALE_HLSL: &str = include_str!("shaders/fit_scale.hlsl");
 const TO_NV12_HLSL: &str = include_str!("shaders/to_nv12.hlsl");
 const LAYER_HLSL: &str = include_str!("shaders/layer.hlsl");
 const TO_BGRA_HLSL: &str = include_str!("shaders/to_bgra.hlsl");
+const MIX_HLSL: &str = include_str!("shaders/mix.hlsl");
 
 /// Most source texels one canvas pixel may average (1024 × 1024). Scaling
 /// down averages every texel under a pixel in one shader thread; past this,
@@ -100,7 +101,9 @@ const PS_SCENE_CHROMA: usize = 5;
 const PS_LAYER: usize = 6;
 /// The preview's float canvas to BGRA rows (`to_bgra.hlsl`).
 pub(super) const PS_TO_BGRA: usize = 7;
-const SHADER_COUNT: usize = 8;
+/// Two scene canvases mixed by a transition (`mix.hlsl`).
+const PS_MIX: usize = 8;
+const SHADER_COUNT: usize = 9;
 
 const SHADERS: [ShaderSource; SHADER_COUNT] = [
     ShaderSource {
@@ -155,6 +158,13 @@ const SHADERS: [ShaderSource; SHADER_COUNT] = [
     ShaderSource {
         name: c"to_bgra.hlsl",
         text: TO_BGRA_HLSL,
+        entry: c"main",
+        target: c"ps_5_0",
+        defines: &[],
+    },
+    ShaderSource {
+        name: c"mix.hlsl",
+        text: MIX_HLSL,
         entry: c"main",
         target: c"ps_5_0",
         defines: &[],
@@ -280,6 +290,78 @@ struct FitConstants {
     source: [u32; 4],
 }
 
+/// The incoming scene's weight at each pixel of a transition (ADR-0079),
+/// computed once per frame on the CPU, as the CPU reference computes it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TransitionMix {
+    /// The same weight everywhere: a fade.
+    Uniform(f32),
+    /// A wipe: with `s` the pixel center's coordinate on `axis` (0 for x,
+    /// 1 for y), measured from the far side (`extent − coordinate`) when
+    /// `reversed`, the weight is `clamp((front − s) · inverse_band, 0,
+    /// 1)`, or for a hard edge (`inverse_band == 0`) 1 where `s < front`
+    /// and 0 elsewhere.
+    Wipe {
+        /// 0 for x, 1 for y.
+        axis: u32,
+        /// Measured from the far side.
+        reversed: bool,
+        /// The canvas's size along the axis, in pixels.
+        extent: f32,
+        /// Where the front is, in pixels.
+        front: f32,
+        /// One over the soft band's width; 0 for a hard edge.
+        inverse_band: f32,
+    },
+}
+
+/// `cbuffer MixConstants` of mix.hlsl.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MixConstants {
+    weight: f32,
+    wipe: u32,
+    axis: u32,
+    reversed: u32,
+    extent: f32,
+    front: f32,
+    inverse_band: f32,
+    unused: f32,
+}
+
+impl From<TransitionMix> for MixConstants {
+    fn from(mix: TransitionMix) -> Self {
+        match mix {
+            TransitionMix::Uniform(weight) => Self {
+                weight,
+                wipe: 0,
+                axis: 0,
+                reversed: 0,
+                extent: 0.0,
+                front: 0.0,
+                inverse_band: 0.0,
+                unused: 0.0,
+            },
+            TransitionMix::Wipe {
+                axis,
+                reversed,
+                extent,
+                front,
+                inverse_band,
+            } => Self {
+                weight: 0.0,
+                wipe: 1,
+                axis,
+                reversed: u32::from(reversed),
+                extent,
+                front,
+                inverse_band,
+                unused: 0.0,
+            },
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct YuvConstants {
@@ -309,6 +391,7 @@ const _: () = {
     assert!(std::mem::size_of::<FitConstants>() == 32);
     assert!(std::mem::size_of::<YuvConstants>() == 48);
     assert!(std::mem::size_of::<LayerConstants>() == 80);
+    assert!(std::mem::size_of::<MixConstants>() == 32);
     assert!(std::mem::offset_of!(LayerConstants, crop) == 48);
     assert!(std::mem::offset_of!(LayerConstants, opacity) == 64);
 };
@@ -594,8 +677,11 @@ pub struct ComposeEngine {
     chroma: ID3D11PixelShader,
     scene_luma: ID3D11PixelShader,
     scene_chroma: ID3D11PixelShader,
+    mix: ID3D11PixelShader,
     fit_canvas: Target,
     scene_canvas: Option<Target>,
+    /// The incoming scene of a transition, and the two mixed.
+    transition_canvases: Option<[Target; 2]>,
     timers: Option<PassTimers>,
 }
 
@@ -633,6 +719,7 @@ impl ComposeEngine {
         let chroma = pixel_shader(&device, PS_CHROMA)?;
         let scene_luma = pixel_shader(&device, PS_SCENE_LUMA)?;
         let scene_chroma = pixel_shader(&device, PS_SCENE_CHROMA)?;
+        let mix = pixel_shader(&device, PS_MIX)?;
         let fit_canvas = create_target(&device, width, height, DXGI_FORMAT_R8G8B8A8_UINT)?;
         // Fail now, not on the first frame, when NV12 planes cannot be
         // render targets through integer views.
@@ -653,8 +740,10 @@ impl ComposeEngine {
             chroma,
             scene_luma,
             scene_chroma,
+            mix,
             fit_canvas,
             scene_canvas: None,
+            transition_canvases: None,
             timers: None,
         })
     }
@@ -831,6 +920,92 @@ impl ComposeEngine {
             self.convert(
                 guard,
                 &canvas.srv,
+                [&self.scene_luma, &self.scene_chroma],
+                &luma_view,
+                &chroma_view,
+            )?;
+            end(&mut timers, guard, open.take())?;
+            Ok(())
+        })();
+        abandon(&mut timers, guard, open);
+        self.timers = timers;
+        LayerPipeline::unbind(guard);
+        result?;
+        guard.flush();
+        Ok(())
+    }
+
+    /// Draw `from` and `to`, each a background and its layers, mix them
+    /// with `mix` and convert the result into `output`, an NV12 texture
+    /// of this engine's device and size (ADR-0079).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::compose`].
+    pub fn compose_transition(
+        &mut self,
+        guard: &ContextGuard<'_>,
+        from: ([u8; 3], &[LayerDraw<'_>]),
+        to: ([u8; 3], &[LayerDraw<'_>]),
+        mix: TransitionMix,
+        output: &PooledTexture,
+    ) -> Result<(), GpuError> {
+        self.pipeline.check_guard(guard)?;
+        let (width, height) = (self.width, self.height);
+        let outgoing = self.pipeline.prepare(from.1, (width, height))?;
+        let incoming = self.pipeline.prepare(to.1, (width, height))?;
+        let (luma_view, chroma_view) = self.output_views(output)?;
+        let float_target = |device: &D3d11Device| {
+            create_target(device, width, height, DXGI_FORMAT_R32G32B32A32_FLOAT)
+        };
+        if self.scene_canvas.is_none() {
+            self.scene_canvas = Some(float_target(&self.pipeline.device)?);
+        }
+        if self.transition_canvases.is_none() {
+            self.transition_canvases = Some([
+                float_target(&self.pipeline.device)?,
+                float_target(&self.pipeline.device)?,
+            ]);
+        }
+        let constants = MixConstants::from(mix);
+        let mut timers = self.timers.take();
+        let mut open = None;
+        let result = (|| {
+            let (Some(first), Some([second, mixed])) =
+                (&self.scene_canvas, &self.transition_canvases)
+            else {
+                unreachable!("created above");
+            };
+            open = begin(&mut timers, guard, Pass::Composite)?;
+            self.pipeline
+                .draw(guard, &first.rtv, (width, height), from.0, &outgoing)?;
+            self.pipeline
+                .draw(guard, &second.rtv, (width, height), to.0, &incoming)?;
+            self.pipeline.write_constants(guard, &constants)?;
+            let context = guard.context();
+            // SAFETY: neither scene canvas is bound as a target any more
+            // (`draw` unbinds it); the mixed canvas, the views and the
+            // shader belong to the guard's device; the guard gives this
+            // thread the context.
+            unsafe {
+                context.OMSetBlendState(None, None, u32::MAX);
+                context.OMSetRenderTargets(Some(&[Some(mixed.rtv.clone())]), None);
+                context.RSSetViewports(Some(&[viewport(width, height)]));
+                context.RSSetScissorRects(Some(&[rect(0, 0, width, height)]));
+                context.PSSetShaderResources(
+                    0,
+                    Some(&[Some(first.srv.clone()), Some(second.srv.clone())]),
+                );
+                context.PSSetShader(&self.mix, None);
+                context.Draw(3, 0);
+                context.OMSetRenderTargets(None, None);
+                context.PSSetShaderResources(0, Some(&[None, None]));
+            }
+            end(&mut timers, guard, open.take())?;
+            open = begin(&mut timers, guard, Pass::Convert)?;
+            self.convert(
+                guard,
+                &mixed.srv,
                 [&self.scene_luma, &self.scene_chroma],
                 &luma_view,
                 &chroma_view,

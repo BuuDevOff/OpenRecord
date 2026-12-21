@@ -24,7 +24,8 @@ mod upload;
 
 pub use compose::{
     compile_compositor_shaders, nv12_bind_flags, ComposeEngine, FitPlacement, GpuPassTimes,
-    LayerDraw, LayerFilter, LayerParams, YuvMatrix, ALPHA_SCALE, MAX_TEXELS_PER_PIXEL,
+    LayerDraw, LayerFilter, LayerParams, TransitionMix, YuvMatrix, ALPHA_SCALE,
+    MAX_TEXELS_PER_PIXEL,
 };
 pub use context::ContextGuard;
 pub use copy::{copy_region, copy_texture};
