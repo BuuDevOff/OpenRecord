@@ -17,6 +17,12 @@ use thiserror::Error;
 
 use crate::errors::ApplicationError;
 
+mod region;
+
+pub use region::{
+    locate_region, CaptureRegion, CaptureRegionError, DesktopRect, DisplayLayout, RegionCapturePort,
+};
+
 // ---------------------------------------------------------------------------
 // Source identifiers and permissions
 // ---------------------------------------------------------------------------
