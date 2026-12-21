@@ -35,6 +35,7 @@ mod d3d11_preview;
 mod preview;
 mod preview_throttle;
 mod preview_timing;
+mod recovering_preview;
 mod scene;
 mod transition;
 
@@ -52,5 +53,8 @@ pub use preview_throttle::{
     ThrottledPreviewRenderer,
 };
 pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer, SUMMARY_PERIOD};
+#[cfg(windows)]
+pub use recovering_preview::D3d11PreviewFactory;
+pub use recovering_preview::{RecoveringPreviewRenderer, RecoveryStats};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
 pub use transition::{Transition, TransitionKind, WipeDirection};
