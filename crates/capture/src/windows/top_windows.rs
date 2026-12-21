@@ -78,12 +78,53 @@ pub(super) fn enumerate() -> Vec<TopWindow> {
     let own = std::process::id();
     handles
         .into_iter()
-        .filter_map(|handle| {
-            let window = describe(handle)?;
-            let facts = facts(handle, &window, own);
-            facts.capturable().then_some(window)
-        })
+        .filter_map(|handle| listed(handle, own))
         .collect()
+}
+
+/// The window `handle`, if a user could pick it. The facts are read from
+/// the cheapest to the dearest and the window is refused at the first
+/// that fails; the ones not read yet count as passing. The title comes
+/// last, and never for this process's own windows: reading the title of
+/// one of them sends `WM_GETTEXT` to its thread, which may be busy.
+fn listed(handle: isize, own_process: u32) -> Option<TopWindow> {
+    let hwnd = hwnd(handle);
+    let process_id = process_of(hwnd)?;
+    // SAFETY: plain queries on a window handle; a vanished window reads as
+    // invisible and without styles.
+    let (visible, style, ex_style) = unsafe {
+        (
+            IsWindowVisible(hwnd).as_bool(),
+            GetWindowLongW(hwnd, GWL_STYLE).cast_unsigned(),
+            GetWindowLongW(hwnd, GWL_EXSTYLE).cast_unsigned(),
+        )
+    };
+    let mut facts = Facts {
+        visible,
+        cloaked: false,
+        tool: ex_style & WS_EX_TOOLWINDOW.0 != 0,
+        child: style & WS_CHILD.0 != 0,
+        own_process: process_id == own_process,
+        has_title: true,
+        has_area: true,
+    };
+    if !facts.capturable() {
+        return None;
+    }
+    facts.cloaked = cloaked(hwnd);
+    let size = frame_size(hwnd);
+    facts.has_area = size.is_some_and(|(width, height)| width > 0 && height > 0);
+    if !facts.capturable() {
+        return None;
+    }
+    let title = title(hwnd);
+    facts.has_title = !title.trim().is_empty();
+    facts.capturable().then_some(TopWindow {
+        handle,
+        process_id,
+        title,
+        size,
+    })
 }
 
 /// Any top-level window that still exists, whether or not it would be
@@ -93,25 +134,29 @@ pub(super) fn describe(handle: isize) -> Option<TopWindow> {
     if !exists(hwnd) {
         return None;
     }
-    let mut process_id = 0_u32;
-    // SAFETY: `hwnd` names a window (it may vanish meanwhile, in which case
-    // the call returns 0) and the out-pointer is valid for one write.
-    let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut process_id)) };
-    if thread == 0 {
-        return None;
-    }
     Some(TopWindow {
         handle,
-        process_id,
+        process_id: process_of(hwnd)?,
         title: title(hwnd),
         size: frame_size(hwnd),
     })
 }
 
 /// Whether the window `handle` still exists and still belongs to
-/// `process_id`.
+/// `process_id`: two plain user32 queries, cheap enough to repeat a few
+/// times a second.
 pub(super) fn still_open(handle: isize, process_id: u32) -> bool {
-    describe(handle).is_some_and(|window| window.process_id == process_id)
+    let hwnd = hwnd(handle);
+    exists(hwnd) && process_of(hwnd) == Some(process_id)
+}
+
+/// The process that owns `hwnd`, or `None` when it names no window.
+fn process_of(hwnd: HWND) -> Option<u32> {
+    let mut process_id = 0_u32;
+    // SAFETY: the call accepts any handle (it returns 0 for one that names
+    // no window) and the out-pointer is valid for one write.
+    let thread = unsafe { GetWindowThreadProcessId(hwnd, Some(&raw mut process_id)) };
+    (thread != 0).then_some(process_id)
 }
 
 /// The window handle `handle` stands for.
@@ -123,30 +168,6 @@ fn exists(hwnd: HWND) -> bool {
     // SAFETY: IsWindow accepts any value and only reports whether it names
     // a window.
     unsafe { IsWindow(Some(hwnd)) }.as_bool()
-}
-
-fn facts(handle: isize, window: &TopWindow, own_process: u32) -> Facts {
-    let hwnd = hwnd(handle);
-    // SAFETY: plain queries on a window handle; a vanished window reads as
-    // invisible and without styles.
-    let (visible, style, ex_style) = unsafe {
-        (
-            IsWindowVisible(hwnd).as_bool(),
-            GetWindowLongW(hwnd, GWL_STYLE).cast_unsigned(),
-            GetWindowLongW(hwnd, GWL_EXSTYLE).cast_unsigned(),
-        )
-    };
-    Facts {
-        visible,
-        cloaked: cloaked(hwnd),
-        tool: ex_style & WS_EX_TOOLWINDOW.0 != 0,
-        child: style & WS_CHILD.0 != 0,
-        own_process: window.process_id == own_process,
-        has_title: !window.title.trim().is_empty(),
-        has_area: window
-            .size
-            .is_some_and(|(width, height)| width > 0 && height > 0),
-    }
 }
 
 unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {

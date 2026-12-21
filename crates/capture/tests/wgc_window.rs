@@ -186,6 +186,13 @@ fn centre_bgr(frame: &VideoFrame) -> [u8; 3] {
     [data[at], data[at + 1], data[at + 2]]
 }
 
+/// Whether `bgr` is the fill colour, within 2 per channel.
+fn is_fill(bgr: [u8; 3]) -> bool {
+    bgr.iter()
+        .zip(FILL_BGR)
+        .all(|(got, want)| got.abs_diff(want) <= 2)
+}
+
 fn port() -> WindowsCapturePort {
     WindowsCapturePort::new(Arc::new(SystemMediaClock::new()))
 }
@@ -294,16 +301,15 @@ fn a_window_is_captured_until_it_closes() {
         assert_eq!(captured.source, descriptor.id);
         let centre = centre_bgr(&captured.frame);
         last = Some(centre);
-        if centre
-            .iter()
-            .zip(FILL_BGR)
-            .all(|(got, want)| got.abs_diff(want) <= 2)
-        {
+        if is_fill(centre) {
             break;
         }
     }
     println!("{frames} frames until the fill colour, last centre BGR {last:02x?}");
-    assert_eq!(last, Some(FILL_BGR), "the window's colour was not captured");
+    assert!(
+        last.is_some_and(is_fill),
+        "the window's colour was not captured"
+    );
 
     // Closing the window ends the capture as a lost source.
     let closing = Instant::now();

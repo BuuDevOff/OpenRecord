@@ -5,7 +5,8 @@
 //! session also checks, a few times a second on a thread of its own,
 //! whether its window still exists and still belongs to the same process.
 //! That also covers a process that exits without destroying its windows.
-//! The check is two plain user32 queries.
+//! The check is two plain user32 queries (`IsWindow` and
+//! `GetWindowThreadProcessId`); it never reads the title.
 
 use std::sync::Arc;
 use std::thread::JoinHandle;
