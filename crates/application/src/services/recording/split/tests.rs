@@ -130,6 +130,17 @@ struct Rig {
 
 impl Rig {
     fn new(limits: SplitLimits, audio_tracks: usize, refuse: usize) -> Self {
+        Self::over(limits, audio_tracks, refuse, |muxing| muxing)
+    }
+
+    /// A rig whose later files are opened through what `split_muxing`
+    /// makes of the keeping muxer.
+    fn over(
+        limits: SplitLimits,
+        audio_tracks: usize,
+        refuse: usize,
+        split_muxing: impl FnOnce(Arc<KeepingMuxing>) -> Arc<dyn MuxingPort>,
+    ) -> Self {
         let muxing = Arc::new(KeepingMuxing::default());
         let asked = Asked::default();
         let log = Arc::new(Mutex::new(SplitLog::default()));
@@ -141,7 +152,7 @@ impl Rig {
             plan: SplitPlan {
                 limits,
                 next: naming(&asked, refuse),
-                muxing: Arc::clone(&muxing) as Arc<dyn MuxingPort>,
+                muxing: split_muxing(Arc::clone(&muxing)),
             },
             container: Container::FMp4,
             tracks: tracks(audio_tracks),
@@ -476,6 +487,112 @@ fn a_file_that_cannot_be_opened_is_asked_for_again_at_the_next_keyframe() {
     assert_eq!(starts, [0, 45], "refused at 30, opened at 45");
     assert_eq!(rig.frames().concat(), (0..frames).collect::<Vec<_>>());
     check_audio(&rig, frames);
+}
+
+#[test]
+fn a_size_limit_routes_audio_that_comes_early_or_late() {
+    let frames = 100;
+    // Reached about three frames before a keyframe, closer than track 1
+    // leads the video: audio past that keyframe has come already.
+    let limits = SplitLimits {
+        max_bytes: Some((KEY_BYTES * 3 + INTER_BYTES * 40) as u64),
+        max_duration: None,
+    };
+    let mut rig = Rig::new(limits, 2, 0);
+    for (track, packet) in interleaved(frames, 9_600, 14_400) {
+        rig.write(track, packet);
+    }
+    for track in 0..3 {
+        rig.mux().close_track(track).unwrap();
+    }
+    finished(&rig.finish());
+
+    let starts: Vec<i64> = rig.frames().iter().map(|file| file[0]).collect();
+    println!("files start at frames {starts:?}");
+    assert!(starts.len() >= 3, "{starts:?}");
+    assert_eq!(rig.frames().concat(), (0..frames).collect::<Vec<_>>());
+    check_audio(&rig, frames);
+}
+
+/// Opens the keeping muxer's files, except the first one asked, whose
+/// container refuses every packet.
+#[derive(Debug)]
+struct RefusingFirst {
+    inner: Arc<KeepingMuxing>,
+    refused: AtomicBool,
+}
+
+#[derive(Debug)]
+struct Refusing;
+
+impl ContainerWriter for Refusing {
+    fn write_packet(
+        &mut self,
+        _track: TrackIndex,
+        _packet: &EncodedPacket,
+    ) -> Result<(), MuxError> {
+        Err(MuxError::InvalidPacket("refused".into()))
+    }
+
+    fn finish(&mut self) -> Result<MuxSummary, MuxError> {
+        Ok(MuxSummary::default())
+    }
+
+    fn checkpoint(&self) -> crate::ports::muxing::Checkpoint {
+        crate::ports::muxing::Checkpoint::default()
+    }
+
+    fn sync(&mut self) -> Result<(), MuxError> {
+        Ok(())
+    }
+}
+
+impl MuxingPort for RefusingFirst {
+    fn supported_containers(&self) -> Vec<Container> {
+        vec![Container::FMp4]
+    }
+
+    fn open(
+        &self,
+        container: Container,
+        tracks: Vec<TrackConfig>,
+        sink: crate::ports::muxing::MuxSink,
+    ) -> Result<Box<dyn ContainerWriter>, MuxError> {
+        if self.refused.swap(true, Ordering::SeqCst) {
+            self.inner.open(container, tracks, sink)
+        } else {
+            Ok(Box::new(Refusing))
+        }
+    }
+}
+
+#[test]
+fn a_container_that_refuses_the_keyframe_is_retried_at_the_next_one() {
+    let frames = 70;
+    let mut rig = Rig::over(limit(1), 1, 0, |inner| {
+        Arc::new(RefusingFirst {
+            inner,
+            refused: AtomicBool::new(false),
+        })
+    });
+    for (track, packet) in interleaved(frames, 4_800, 4_800)
+        .into_iter()
+        .filter(|(track, _)| *track < 2)
+    {
+        rig.write(track, packet);
+    }
+    for track in 0..2 {
+        rig.mux().close_track(track).unwrap();
+    }
+    finished(&rig.finish());
+
+    assert_eq!(*rig.asked.lock().unwrap(), [2, 2]);
+    assert_eq!(rig.log.lock().unwrap().open_failures, 1);
+    let starts: Vec<i64> = rig.frames().iter().map(|file| file[0]).collect();
+    assert_eq!(starts, [0, 45], "refused at 30, started at 45");
+    assert_eq!(rig.frames().concat(), (0..frames).collect::<Vec<_>>());
+    let numbers: Vec<u32> = rig.files().iter().map(|file| file.number).collect();
+    assert_eq!(numbers, [1, 2], "the refused container is not a file");
 }
 
 #[test]

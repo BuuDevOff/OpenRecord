@@ -44,6 +44,9 @@ writer for the life of the loop.
    The application layer sees no path. When it fails, or the muxer
    refuses the sink, the recording goes on in the current file and asks
    again for the same number at the next keyframe; failures are counted.
+   A container that refuses the split keyframe is a failure too: the
+   output it was given is dropped, and whatever the port already created
+   (an empty file) stays.
 
 3. **Files change at a video keyframe.** The keyframe and every video
    packet after it, in decoding order, go to the new file. Each file is a
@@ -53,12 +56,14 @@ writer for the life of the loop.
 4. **Audio goes by its time.** An audio packet presented before the
    keyframe's time `K` belongs to the old file, any other to the new one.
    Since packets of different tracks reach the mux thread in any order:
-   - audio presented at or after the earliest time a split can happen
-     (the file's start plus the duration limit, or the newest video time
-     when the size limit was reached) is held until the keyframe comes,
-     at most 4096 packets; past that bound the held audio is written
-     into the current file and the files may overlap a little in audio,
-     still without loss or repetition;
+   - audio that may belong to the next file is held until the video
+     catches up with it or the keyframe comes: with a size limit, any
+     audio presented after the newest video (the limit may be reached at
+     any packet); with a duration limit, audio presented at or after the
+     file's start plus the limit. At most 4096 packets are held; past
+     that bound the held audio is written into the current file and the
+     files may overlap a little in audio, still without loss or
+     repetition;
    - the old file stays open until every audio track has delivered a
      packet presented at or after `K`, or closed, so late audio lands in
      it; then it is finished.

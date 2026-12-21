@@ -12,9 +12,11 @@
 //! new one, so no packet is written twice or lost. Packets of different
 //! tracks reach the mux thread in any order, so:
 //!
-//! - audio that might belong to the next file (presented at or after the
-//!   earliest time a split can happen) is held until the split keyframe
-//!   comes, then routed; held audio is bounded by [`MAX_HELD_AUDIO`];
+//! - audio that might belong to the next file is held until the video
+//!   catches up with it or the split keyframe comes, then routed: with a
+//!   size limit, any audio presented after the newest video; with a
+//!   duration limit, audio presented at or after the file's start plus
+//!   the limit. Held audio is bounded by [`MAX_HELD_AUDIO`];
 //! - after a split, the old file stays open until every audio track has
 //!   delivered a packet presented at or after `K` (or closed), so audio
 //!   that comes late still lands in it.
@@ -74,12 +76,17 @@ const NANOS_PER_SECOND: i128 = 1_000_000_000;
 pub trait NextRecordingFile: Send {
     /// The output for file `number` of the recording: 2 for the file that
     /// follows the first, then 3, and so on. Called on the mux thread when
-    /// a split is due, at most once per number, in order.
+    /// a split is due, numbers in order.
+    ///
+    /// The same number is asked again at the next keyframe when the
+    /// previous attempt failed: when this returned an error, or when the
+    /// muxer could not start a container in the output returned, which
+    /// is then dropped (whatever it already created, such as an empty
+    /// file, stays). Meanwhile the recording goes on in the current file.
     ///
     /// # Errors
     ///
-    /// When the file cannot be made. The recording goes on in the current
-    /// file and asks again, for the same number, at the next keyframe.
+    /// When the file cannot be made.
     fn open(&mut self, number: u32) -> io::Result<RecordingOutput>;
 }
 
@@ -588,6 +595,19 @@ impl SplitMux {
             self.video_newest = Some(packet.pts);
         }
         self.check_size();
+        // The video moved on: held audio behind it stays in this file.
+        self.release_held()
+    }
+
+    /// Route the held audio again, keeping what may still move on.
+    fn release_held(&mut self) -> Result<(), MuxError> {
+        if self.held.is_empty() {
+            return Ok(());
+        }
+        let held = std::mem::take(&mut self.held);
+        for (track, packet) in held {
+            self.route_audio(track, packet)?;
+        }
         Ok(())
     }
 
@@ -624,20 +644,26 @@ impl SplitMux {
     }
 
     /// Where held audio starts: at or after the earliest time the next
-    /// file can start; `None` when nothing is held.
+    /// file can start, and never behind the newest video (a later
+    /// keyframe is presented after it); `None` when nothing is held. With
+    /// a size limit, the next keyframe can start a file once the limit is
+    /// reached, so audio ahead of the video is held.
     fn hold_from(&self) -> Option<i128> {
         if self.overflowed {
             return None;
         }
         let start = self.open.back()?.start?;
+        let newest = self.video_newest.map(floor_nanos);
         let by_duration = self.limits.max_duration.map(|limit| {
             floor_nanos(start) + i128::try_from(limit.as_nanos()).unwrap_or(i128::MAX / 4)
         });
-        let by_size = self.size_reached_at.map(floor_nanos);
-        match (by_duration, by_size) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        let by_size = self.limits.max_bytes.and(newest);
+        let earliest = match (by_duration, by_size) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => return None,
+        };
+        Some(newest.map_or(earliest, |newest| earliest.max(newest)))
     }
 
     fn write_audio(&mut self, track: TrackIndex, packet: EncodedPacket) -> Result<(), MuxError> {
@@ -689,61 +715,55 @@ impl SplitMux {
         Ok(())
     }
 
-    /// Open the next file at `keyframe`. When it cannot be opened, the
-    /// keyframe goes on in the current file and the next one tries again.
+    /// Open the next file at `keyframe`. When it cannot be opened, or
+    /// its container refuses the keyframe, the keyframe goes on in the
+    /// current file and the next keyframe tries again.
     fn split(&mut self, keyframe: &EncodedPacket) -> Result<(), MuxError> {
         let at = keyframe.pts;
         let number = self.next_number;
-        let opened = self
-            .next
-            .open(number)
-            .map_err(MuxError::from)
-            .and_then(|output| {
-                let writer = self
-                    .muxing
-                    .open(self.container, self.tracks.clone(), output.sink)?;
-                Ok((writer, output.journal))
-            });
-        let (writer, journal) = match opened {
-            Ok(opened) => opened,
+        match self.open_next(number, keyframe) {
+            Ok(file) => {
+                self.next_number += 1;
+                self.current().end = Some(at);
+                self.open.push_back(file);
+                self.size_reached_at = None;
+                self.overflowed = false;
+                self.signal.started(at);
+                info!(file = number, "the recording goes on in the next file");
+            }
             Err(error) => {
                 // No path in the message: the error is the muxer's or the
                 // naming's, described by its kind.
-                warn!(file = number, kind = ?error_kind(&error), "could not open the next file; the recording goes on in the current one");
+                warn!(
+                    file = number,
+                    kind = ?error_kind(&error),
+                    "could not open the next file; the recording goes on in the current one"
+                );
                 lock(&self.log).open_failures += 1;
                 self.current().write(VIDEO, keyframe)?;
-                // What was held before the keyframe stays in this file.
-                let held = std::mem::take(&mut self.held);
-                for (track, packet) in held {
-                    if before(packet.pts, at) {
-                        self.current().write(track, &packet)?;
-                        self.packets_written += 1;
-                    } else {
-                        self.held.push_back((track, packet));
-                    }
-                }
-                return Ok(());
             }
-        };
-        self.next_number += 1;
-        self.current().end = Some(at);
+        }
+        Ok(())
+    }
+
+    /// Open file `number` and start it with `keyframe`.
+    fn open_next(&mut self, number: u32, keyframe: &EncodedPacket) -> Result<Segment, MuxError> {
+        let output = self.next.open(number)?;
+        let writer = self
+            .muxing
+            .open(self.container, self.tracks.clone(), output.sink)?;
         let durability = Durability {
             policy: self.policy,
-            journal,
+            journal: output.journal,
         };
         let mut file = Segment::new(number, writer, durability);
         // The keyframe first: the container's timing starts with it.
-        file.write(VIDEO, keyframe)?;
-        self.open.push_back(file);
-        self.size_reached_at = None;
-        self.overflowed = false;
-        self.signal.started(at);
-        info!(file = number, "the recording goes on in the next file");
-        let held = std::mem::take(&mut self.held);
-        for (track, packet) in held {
-            self.route_audio(track, packet)?;
+        if let Err(error) = file.write(VIDEO, keyframe) {
+            let (_, stats) = file.abandon();
+            add_stats(&mut self.stats, &stats);
+            return Err(error);
         }
-        Ok(())
+        Ok(file)
     }
 
     /// Finish the older files that no audio can still reach.
