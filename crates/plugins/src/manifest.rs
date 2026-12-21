@@ -21,30 +21,38 @@
 //! }
 //! ```
 //!
-//! [`decode`] reads it strictly, stopping at the first rule broken:
+//! [`decode`] reads it strictly, stopping at the first rule broken, in
+//! this order:
 //!
 //! - at most 64 KiB of UTF-8 JSON, no byte order mark, no key twice in
 //!   one object, nothing after the value;
 //! - the envelope of ADR-0063 (`format`, then `version`; a newer version
 //!   is refused before anything else is read);
-//! - every field of format 1, with its type, and no other field: unlike
-//!   ADR-0063's settings files, a manifest is a signed promise from a
-//!   third party, so a field this build does not understand is refused
-//!   rather than ignored;
-//! - `kind` is `component` or `media-process`; `capabilities` are the
-//!   names of [`Capability`] in kebab case, storage written as
-//!   `{"storage": {"quota_bytes": n}}`; an unknown name is refused;
-//! - `host_api` is one version, read as
-//!   [`VersionRange::compatible_with`];
-//! - `limits` may be left out, as may either of its fields, for
-//!   [`PluginLimits::DEFAULT`];
+//! - the fields of format 1 one by one, each present and of its type, in
+//!   the order of the example: `id` (a [`PluginId`]), `name`,
+//!   `plugin_version`, `publisher`, `license`, `kind` (`component` or
+//!   `media-process`), `host_api` (one version, read as
+//!   [`VersionRange::compatible_with`]), `capabilities` (the names of
+//!   [`Capability`] in kebab case, storage written as
+//!   `{"storage": {"quota_bytes": n}}`; an unknown name is refused),
+//!   `limits` (may be left out, as may either of its fields, for
+//!   [`PluginLimits::DEFAULT`]), `entry` (a component has exactly
+//!   `{"any": path}`; a media plugin one path per target such as
+//!   `windows-x86_64`, and no `any`), then `files` (at most 1,024, each
+//!   with a [`PackagePath`], a size up to 256 MiB and a SHA-256 in 64
+//!   lower-case hexadecimal digits; no two paths equal when case is
+//!   ignored, and no file where another file needs a folder);
+//! - no other field at the top level: unlike ADR-0063's settings files,
+//!   a manifest is a signed promise from a third party, so a field this
+//!   build does not understand is refused rather than ignored (inside
+//!   `limits`, a capability or a file, an unknown field is refused as
+//!   that object is read);
 //! - [`PluginManifest::validate`];
-//! - `entry`: a component has exactly `{"any": path}`; a media plugin one
-//!   path per target such as `windows-x86_64`, and no `any`;
-//! - `files`: at most 1,024, each with a [`PackagePath`], a size up to
-//!   256 MiB and a SHA-256 in 64 lower-case hexadecimal digits; no two
-//!   paths equal when case is ignored, and no file where another file
-//!   needs a folder; every entry path is listed.
+//! - every entry path is listed in `files`.
+//!
+//! The 64 KiB cap holds about 660 file entries at the shortest, so a
+//! valid manifest never reaches 1,024 files; the count is still checked
+//! first, before any item is read.
 //!
 //! Whether the plugin runs on this host is a separate question
 //! ([`crate::compatibility`]), as is whether the files listed are the

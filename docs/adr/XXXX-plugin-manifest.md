@@ -39,39 +39,45 @@ first broken rule:
 3. The envelope: `format` must be `openrecord.plugin` (otherwise "not a
    manifest"), `version` a whole number; 0 is refused, and a version
    above 1 is refused as newer before any other field is read.
-4. Every field of format 1 with its type. **A field format 1 does not
-   define is refused**, unlike ADR-0063 rule 1: a new field raises the
-   format version, and a newer manifest is refused as such.
-   Numbers must be whole and not negative where a count is meant: `1.0`,
-   `-1` and `1e2` are refused.
-5. Names on the wire, each from an exhaustive `match`, so a capability
-   added to the domain does not build without one:
-   - `kind`: `component`, `media-process`;
-   - capabilities: `read-scenes`, `switch-scenes`, `read-output-state`,
-     `control-outputs`, `read-chat`, `send-chat`, `notify`,
-     `video-source`, `audio-source`, `audio-effect`, `video-filter`, and
+4. The fields of format 1 one by one, each present and of its type, in
+   the order of ADR-0064's example (`id`, `name`, `plugin_version`,
+   `publisher`, `license`, `kind`, `host_api`, `capabilities`, `limits`,
+   `entry`, `files`), each with the rules below. Numbers must be whole
+   and not negative where a count is meant: `1.0`, `-1` and `1e2` are
+   refused. Inside `limits`, a capability object or a file, a field
+   format 1 does not define is refused as that object is read.
+   - Names on the wire, each from an exhaustive `match`, so a capability
+     added to the domain does not build without one: `kind` is
+     `component` or `media-process`; capabilities are `read-scenes`,
+     `switch-scenes`, `read-output-state`, `control-outputs`,
+     `read-chat`, `send-chat`, `notify`, `video-source`, `audio-source`,
+     `audio-effect`, `video-filter`, and
      `{"storage": {"quota_bytes": n}}`. An unknown name is refused, not
-     skipped: a plugin asking for a power this build cannot show the user
-     is not installed.
+     skipped: a plugin asking for a power this build cannot show the
+     user is not installed.
    - `host_api`: one version, read as `VersionRange::compatible_with`.
    - `limits` may be left out, as may either of its fields, for the
      domain defaults (64 MiB, 50 ms).
+   - `entry`: a component has exactly `{"any": path}`; a media plugin
+     one path per target and no `any`. Targets are `<os>-<arch>` with
+     `os` in `windows`, `linux`, `macos` and `arch` in `x86_64`,
+     `aarch64`; any other key is refused.
+   - `files`: at most 1,024 (counted before any item is read), each
+     `{"path", "size", "sha256"}`: a size up to 256 MiB, a SHA-256 in 64
+     lower-case hexadecimal digits (one spelling per digest). Paths
+     follow ADR-0064 (relative, `/`, no `.` or `..` segment, no colon,
+     no backslash, no control character, unique without case) and,
+     because packages are unpacked on Windows too, refuse what Windows
+     would rename or refuse: `<>"|?*`, a segment ending in a dot or a
+     space, and the device names `CON`, `PRN`, `AUX`, `NUL`,
+     `COM1`-`COM9`, `LPT1`-`LPT9` with any extension (so `con.d/x` is
+     refused). A path is at most 255 bytes. A file may not sit where
+     another file needs a folder (`bin` and `bin/x`).
+5. **No other field at the top level**, unlike ADR-0063 rule 1: a new
+   field raises the format version, and a newer manifest is refused as
+   such.
 6. `PluginManifest::validate`.
-7. `entry`: a component has exactly `{"any": path}`; a media plugin one
-   path per target and no `any`. Targets are `<os>-<arch>` with `os` in
-   `windows`, `linux`, `macos` and `arch` in `x86_64`, `aarch64`; any
-   other key is refused. Every entry path must be listed in `files`,
-   compared exactly.
-8. `files`: at most 1,024 (counted before any item is read), each
-   `{"path", "size", "sha256"}`: a size up to 256 MiB, a SHA-256 in 64
-   lower-case hexadecimal digits (one spelling per digest). Paths follow
-   ADR-0064 (relative, `/`, no `.` or `..` segment, no colon, no
-   backslash, no control character, unique without case) and, because
-   packages are unpacked on Windows too, refuse what Windows would
-   rename or refuse: `<>"|?*`, a segment ending in a dot or a space, and
-   the device names `CON`, `PRN`, `AUX`, `NUL`, `COM1`-`COM9`,
-   `LPT1`-`LPT9` with any extension. A path at most 255 bytes. A file may
-   not sit where another file needs a folder (`bin` and `bin/x`).
+7. Every entry path is listed in `files`, compared exactly.
 
 Errors name the place in the format (`files[3].sha256`) and never repeat
 what the manifest holds: serde_json's messages quote the input, so only
@@ -115,8 +121,10 @@ grant kept from an earlier version, or a larger quota, gives nothing
 - A manifest that works today keeps working: format 1 is frozen, and a
   new field or capability raises the format version, refused as newer by
   older builds.
-- 64 KiB holds about 600 file entries of typical length, so the 1,024
-  file limit is reached only with short paths.
+- The caps of ADR-0064 do not agree: a file entry with its 64-digit
+  digest takes about 98 bytes at the shortest, so 64 KiB holds about
+  660 of them and no valid manifest reaches 1,024 files. The count is
+  still checked first. Which cap to change is the owner's call.
 - Not done here: hashing the files against `files` and reading the
   package container (`TASK.md` 12.4), the signature, the WIT world and
   linking (12.2, 12.3), and writing manifests (the SDK, 12.5).
