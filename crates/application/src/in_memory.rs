@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 use openrecord_domain::audio_routing::{AudioRoutingState, RoutingPreset};
 use openrecord_domain::ids::DestinationId;
+use openrecord_domain::naming::FileNameTemplate;
 use openrecord_domain::source::CaptureTarget;
 use openrecord_domain::stream::Destination;
 use openrecord_media_core::VideoFrame;
@@ -125,6 +126,7 @@ pub struct InMemoryPreferencesStore {
     /// `None` until the user changes it: on.
     checks_for_updates: Mutex<Option<bool>>,
     recordings_folder: Mutex<Option<PathBuf>>,
+    file_name_template: Mutex<Option<FileNameTemplate>>,
     camera_name: Mutex<Option<CameraName>>,
 }
 
@@ -171,6 +173,22 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.recordings_folder.lock().map_err(|_| poisoned())? = folder.map(Path::to_path_buf);
+        Ok(())
+    }
+
+    fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError> {
+        Ok(self
+            .file_name_template
+            .lock()
+            .map_err(|_| poisoned())?
+            .clone())
+    }
+
+    fn save_file_name_template(
+        &self,
+        template: Option<&FileNameTemplate>,
+    ) -> Result<(), ApplicationError> {
+        *self.file_name_template.lock().map_err(|_| poisoned())? = template.cloned();
         Ok(())
     }
 
@@ -605,6 +623,17 @@ impl RecordingsFolderSettings for UnavailableRecordingsFolder {
     }
 
     fn reset(&self) -> Result<RecordingsFolderState, RecordingsFolderError> {
+        Err(RecordingsFolderError::Unavailable)
+    }
+
+    fn file_name_template(&self) -> FileNameTemplate {
+        FileNameTemplate::default()
+    }
+
+    fn save_file_name_template(
+        &self,
+        _template: &FileNameTemplate,
+    ) -> Result<FileNameTemplate, RecordingsFolderError> {
         Err(RecordingsFolderError::Unavailable)
     }
 }

@@ -16,12 +16,18 @@
 //! another folder. Going back to the default keeps no path, so the
 //! default follows a Videos folder that moves.
 //!
+//! The pattern files are named with (`TASK.md` 8.1f) is kept in the same
+//! preferences and also read at every start; a pattern that cannot be
+//! read names the file by default.
+//!
 //! Logs say which rule named the folder ("custom folder", "default
 //! folder") and what happened, never the path: it holds the account name.
+//! Nor do they carry the pattern, which the user typed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use openrecord_domain::naming::FileNameTemplate;
 use tracing::{info, warn};
 
 use crate::ports::preferences::PreferencesStore;
@@ -148,6 +154,16 @@ impl RecordingsFolderService {
         }
     }
 
+    /// The pattern saved, else the default.
+    fn template(&self) -> FileNameTemplate {
+        if let Ok(template) = self.preferences.file_name_template() {
+            template.unwrap_or_default()
+        } else {
+            warn!("the file name pattern setting could not be read; default names are used");
+            FileNameTemplate::default()
+        }
+    }
+
     /// Save `folder` (`None` for the default) and return the new state.
     fn save(&self, folder: Option<&Path>) -> Result<RecordingsFolderState, RecordingsFolderError> {
         self.preferences
@@ -188,6 +204,10 @@ impl RecordingFolder for RecordingsFolderService {
     fn local_time(&self) -> LocalTime {
         (self.clock)()
     }
+
+    fn file_name_template(&self) -> FileNameTemplate {
+        self.template()
+    }
 }
 
 impl RecordingsFolderSettings for RecordingsFolderService {
@@ -216,6 +236,26 @@ impl RecordingsFolderSettings for RecordingsFolderService {
         let state = self.save(None)?;
         info!("the recordings folder is the default folder again");
         Ok(state)
+    }
+
+    fn file_name_template(&self) -> FileNameTemplate {
+        self.template()
+    }
+
+    fn save_file_name_template(
+        &self,
+        template: &FileNameTemplate,
+    ) -> Result<FileNameTemplate, RecordingsFolderError> {
+        let kept = (!template.is_default()).then_some(template);
+        self.preferences
+            .save_file_name_template(kept)
+            .map_err(|error| {
+                // The error names the preferences file: shown, not logged.
+                warn!("the file name pattern could not be saved");
+                RecordingsFolderError::NotSaved(error.to_string())
+            })?;
+        info!(default = kept.is_none(), "the file name pattern was saved");
+        Ok(template.clone())
     }
 }
 
@@ -304,6 +344,19 @@ mod tests {
         }
 
         fn save_recordings_folder(&self, _: Option<&Path>) -> Result<(), ApplicationError> {
+            Err(ApplicationError::Adapter(
+                "cannot access C:\\Users\\someone\\preferences.json".into(),
+            ))
+        }
+
+        fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError> {
+            Err(ApplicationError::Adapter("unreadable".into()))
+        }
+
+        fn save_file_name_template(
+            &self,
+            _: Option<&FileNameTemplate>,
+        ) -> Result<(), ApplicationError> {
             Err(ApplicationError::Adapter(
                 "cannot access C:\\Users\\someone\\preferences.json".into(),
             ))
@@ -520,6 +573,52 @@ mod tests {
             clock,
         );
         let Err(RecordingsFolderError::NotSaved(reason)) = service.reset() else {
+            panic!("saved");
+        };
+        assert!(reason.contains("preferences.json"), "{reason}");
+    }
+
+    #[test]
+    fn a_saved_pattern_names_the_next_recording_and_the_default_keeps_nothing() {
+        let Setup {
+            preferences,
+            service,
+            ..
+        } = setup(Check::default(), Some(absolute("Videos")));
+        let settings: &dyn RecordingsFolderSettings = &service;
+        let recorder: &dyn RecordingFolder = &service;
+        assert!(settings.file_name_template().is_default());
+        assert!(recorder.file_name_template().is_default());
+
+        let take = FileNameTemplate::parse("Take {counter}").unwrap();
+        assert_eq!(settings.save_file_name_template(&take), Ok(take.clone()));
+        assert_eq!(
+            preferences.file_name_template().unwrap(),
+            Some(take.clone())
+        );
+        assert_eq!(settings.file_name_template(), take);
+        assert_eq!(recorder.file_name_template(), take);
+
+        // Going back to the default keeps no pattern.
+        let default = FileNameTemplate::default();
+        assert_eq!(settings.save_file_name_template(&default), Ok(default));
+        assert_eq!(preferences.file_name_template().unwrap(), None);
+        assert!(recorder.file_name_template().is_default());
+    }
+
+    #[test]
+    fn an_unreadable_pattern_gives_default_names_and_a_failed_save_says_why() {
+        let service = RecordingsFolderService::new(
+            Arc::new(Unreadable),
+            Arc::new(Check::default()),
+            None,
+            clock,
+        );
+        assert!(RecordingFolder::file_name_template(&service).is_default());
+        assert!(RecordingsFolderSettings::file_name_template(&service).is_default());
+        let take = FileNameTemplate::parse("Take {counter}").unwrap();
+        let Err(RecordingsFolderError::NotSaved(reason)) = service.save_file_name_template(&take)
+        else {
             panic!("saved");
         };
         assert!(reason.contains("preferences.json"), "{reason}");

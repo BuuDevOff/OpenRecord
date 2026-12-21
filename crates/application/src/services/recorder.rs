@@ -1,9 +1,10 @@
 //! The recorder use case behind the Record control (ADR-0027).
 //!
 //! [`RecorderService`] keeps one recording at a time through
-//! `Ready → Starting → Recording → Stopping → Ready`, names each file after
-//! the local time it starts (`Open Record 2026-12-13 14-05-09.mp4`, then
-//! ` (2)`, ` (3)` … when that name is taken) and leaves the pipeline to the
+//! `Ready → Starting → Recording → Stopping → Ready`, names each file with
+//! the folder's pattern (by default after the local time it starts,
+//! `Open Record 2026-12-13 14-05-09.mp4`, then ` (2)`, ` (3)` … when that
+//! name is taken; `TASK.md` 8.1f) and leaves the pipeline to the
 //! composition root's [`RecordingLauncher`]. The lock is never held while
 //! the launcher opens or drains a pipeline, so the status stays readable
 //! during both.
@@ -14,6 +15,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use openrecord_domain::naming::{FileNameTemplate, NameFields};
 use tracing::{info, warn};
 
 use crate::ports::recorder::{
@@ -21,8 +23,13 @@ use crate::ports::recorder::{
     RecorderStatus, RecordingFolder, RecordingLauncher,
 };
 
-/// The highest number tried after a taken name (` (2)` up to this).
-pub const NAME_ATTEMPTS: u32 = 99;
+/// The highest number tried after a taken name (` (2)` up to this) with
+/// the default pattern; other patterns may try more
+/// ([`FileNameTemplate::max_attempts`]).
+pub const NAME_ATTEMPTS: u32 = openrecord_domain::naming::TIMED_ATTEMPTS;
+
+/// The extension of every recording.
+const EXTENSION: &str = "mp4";
 
 /// What the status says after a recording that did not finish cleanly.
 pub const INCOMPLETE: &str = "The recording ended with an error; the file was kept.";
@@ -31,18 +38,26 @@ pub const INCOMPLETE: &str = "The recording ended with an error; the file was ke
 /// after "Could not start recording: ", so kept short.
 pub const NAMES_TAKEN: &str = "Every name is taken; try again.";
 
-/// The file name of a recording started at `time`. `attempt` 1 is the plain
-/// name; later attempts add ` (attempt)`.
+/// The default file name of a recording started at `time`. `attempt` 1
+/// is the plain name; later attempts add ` (attempt)`.
 #[must_use]
 pub fn recording_file_name(time: LocalTime, attempt: u32) -> String {
-    let base = format!(
-        "Open Record {:04}-{:02}-{:02} {:02}-{:02}-{:02}",
-        time.year, time.month, time.day, time.hour, time.minute, time.second
-    );
-    if attempt <= 1 {
-        format!("{base}.mp4")
-    } else {
-        format!("{base} ({attempt}).mp4")
+    FileNameTemplate::default().file_name(&name_fields(time), attempt, EXTENSION)
+}
+
+/// What a recording started at `time` is named after. This build records
+/// the primary display, neither a canvas nor a scene, so both are empty.
+#[must_use]
+pub fn name_fields(time: LocalTime) -> NameFields<'static> {
+    NameFields {
+        year: time.year,
+        month: time.month,
+        day: time.day,
+        hour: time.hour,
+        minute: time.minute,
+        second: time.second,
+        canvas: None,
+        scene: None,
     }
 }
 
@@ -135,9 +150,10 @@ impl RecorderService {
     /// Launch into the first free name for the current local time.
     fn launch(&self) -> Result<(PathBuf, Box<dyn LaunchedRecording>), RecorderError> {
         let directory = self.folder.directory().map_err(RecorderError::Folder)?;
-        let time = self.folder.local_time();
-        for attempt in 1..=NAME_ATTEMPTS {
-            let path = directory.join(recording_file_name(time, attempt));
+        let fields = name_fields(self.folder.local_time());
+        let template = self.folder.file_name_template();
+        for attempt in 1..=template.max_attempts() {
+            let path = directory.join(template.file_name(&fields, attempt, EXTENSION));
             match self.launcher.launch(&path) {
                 Ok(run) => return Ok((path, run)),
                 Err(LaunchError::FileExists) => {}
@@ -426,6 +442,66 @@ mod tests {
             recording_file_name(TIME, 2),
             "Open Record 2026-03-07 09-05-01 (2).mp4"
         );
+    }
+
+    #[test]
+    fn the_default_pattern_keeps_the_names_recordings_always_had() {
+        assert_eq!(
+            recording_file_name(TIME, NAME_ATTEMPTS),
+            "Open Record 2026-03-07 09-05-01 (99).mp4"
+        );
+        assert_eq!(NAME_ATTEMPTS, FileNameTemplate::default().max_attempts());
+        // A folder that names no pattern gives the default.
+        assert!(folder().file_name_template().is_default());
+    }
+
+    /// A folder whose recordings are named with a pattern.
+    struct Patterned(FileNameTemplate);
+
+    impl RecordingFolder for Patterned {
+        fn directory(&self) -> Result<PathBuf, String> {
+            Ok(PathBuf::from("videos"))
+        }
+
+        fn local_time(&self) -> LocalTime {
+            TIME
+        }
+
+        fn file_name_template(&self) -> FileNameTemplate {
+            self.0.clone()
+        }
+    }
+
+    fn patterned(launcher: Launcher, pattern: &str) -> RecorderService {
+        let template = FileNameTemplate::parse(pattern).unwrap();
+        RecorderService::new(Arc::new(launcher), Arc::new(Patterned(template)))
+    }
+
+    #[test]
+    fn the_folders_pattern_names_the_file() {
+        let recorder = patterned(Launcher::ready(), "{date} {scene} capture {time}");
+        assert_eq!(
+            recorder.start().unwrap(),
+            named("2026-03-07 capture 09-05-01.mp4")
+        );
+    }
+
+    #[test]
+    fn a_counter_takes_the_first_free_number_even_past_99() {
+        let mut launcher = Launcher::ready();
+        for take in 1..=150 {
+            launcher.taken.insert(named(&format!("Take {take:03}.mp4")));
+        }
+        let recorder = patterned(launcher, "Take {counter}");
+        assert_eq!(recorder.start().unwrap(), named("Take 151.mp4"));
+    }
+
+    #[test]
+    fn a_fixed_pattern_never_overwrites_a_file() {
+        let mut launcher = Launcher::ready();
+        launcher.taken.insert(named("Gameplay.mp4"));
+        let recorder = patterned(launcher, "Gameplay");
+        assert_eq!(recorder.start().unwrap(), named("Gameplay (2).mp4"));
     }
 
     #[test]

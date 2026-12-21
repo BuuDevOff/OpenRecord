@@ -3,12 +3,15 @@
 //! The window's appearance, which the Appearance page of Settings edits,
 //! whether Open Record looks for a newer version when it starts
 //! (ADR-0036), which the Updates page edits, the folder chosen for
-//! recordings, which the Recording page edits, and the virtual camera's
+//! recordings and the pattern their files are named with, which the
+//! Recording page edits, and the virtual camera's
 //! name (ADR-0033), which the Virtual camera page edits. The types are
 //! plain data, so that the storage adapter can validate and version them
 //! without knowing the UI's theme types.
 
 use std::path::{Path, PathBuf};
+
+use openrecord_domain::naming::FileNameTemplate;
 
 use crate::errors::ApplicationError;
 use crate::ports::virtual_camera::CameraName;
@@ -102,6 +105,17 @@ pub trait PreferencesStore: Send + Sync {
     /// with `None`. Fails without changing anything when the folder is not
     /// [valid](is_valid_recordings_folder) or cannot be stored.
     fn save_recordings_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError>;
+
+    /// The pattern recordings are named with, or `None` when none was
+    /// chosen and they get the default names.
+    fn file_name_template(&self) -> Result<Option<FileNameTemplate>, ApplicationError>;
+
+    /// Keep `template` as the pattern recordings are named with, or go
+    /// back to the default names with `None`.
+    fn save_file_name_template(
+        &self,
+        template: Option<&FileNameTemplate>,
+    ) -> Result<(), ApplicationError>;
 
     /// The saved name of the virtual camera, or `None` when none was
     /// saved.

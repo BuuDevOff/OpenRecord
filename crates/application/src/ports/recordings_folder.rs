@@ -14,6 +14,7 @@
 
 use std::path::{Path, PathBuf};
 
+use openrecord_domain::naming::FileNameTemplate;
 use thiserror::Error;
 
 /// Why a folder cannot take recordings.
@@ -119,10 +120,10 @@ pub enum RecordingsFolderError {
 }
 
 /// The Recording page's port: the folder recordings go to, chosen or
-/// reset to the default.
+/// reset to the default, and the pattern their files are named with.
 ///
-/// `choose` and `reset` check the disk and save the preferences: call them
-/// from a background executor.
+/// `choose`, `reset` and `save_file_name_template` check the disk or save
+/// the preferences: call them from a background executor.
 pub trait RecordingsFolderSettings: Send + Sync {
     /// The folder as it stands. Nothing is created or checked.
     ///
@@ -146,6 +147,22 @@ pub trait RecordingsFolderSettings: Send + Sync {
     ///
     /// When the choice could not be saved.
     fn reset(&self) -> Result<RecordingsFolderState, RecordingsFolderError>;
+
+    /// The pattern the next recording is named with: the one saved, else
+    /// the default. A setting that cannot be read gives the default.
+    fn file_name_template(&self) -> FileNameTemplate;
+
+    /// Keep `template` as the pattern recordings are named with and
+    /// return the pattern now used. The default is kept as no choice, so
+    /// a later default applies.
+    ///
+    /// # Errors
+    ///
+    /// When the pattern could not be saved.
+    fn save_file_name_template(
+        &self,
+        template: &FileNameTemplate,
+    ) -> Result<FileNameTemplate, RecordingsFolderError>;
 }
 
 #[cfg(test)]

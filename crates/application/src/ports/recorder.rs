@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use openrecord_domain::naming::FileNameTemplate;
 use thiserror::Error;
 
 /// What one recording left on disk.
@@ -238,4 +239,10 @@ pub trait RecordingFolder: Send + Sync {
 
     /// The local date and time, for file names.
     fn local_time(&self) -> LocalTime;
+
+    /// The pattern the next recording is named with. Asked once per
+    /// start; the default names files as recordings always were.
+    fn file_name_template(&self) -> FileNameTemplate {
+        FileNameTemplate::default()
+    }
 }
