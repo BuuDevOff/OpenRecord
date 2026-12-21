@@ -315,11 +315,26 @@ impl WindowsProgram {
     }
 
     /// Compose the active scene of `scene` with NVENC instead of capturing
-    /// the primary display (ADR-0061 section 14). rav1e keeps the display.
+    /// the primary display (ADR-0061 section 14), once there is an active
+    /// scene with at least one item: a new installation, which has no
+    /// scene, keeps recording the display. rav1e keeps the display.
     #[must_use]
     pub fn with_scene(mut self, scene: SceneSource) -> Self {
         self.scene = Some(scene);
         self
+    }
+
+    /// The scene to compose when the program starts now: with NVENC, and
+    /// an active scene that holds an item.
+    fn scene_in_use(&self, prepared: &Prepared) -> Option<&SceneSource> {
+        prepared.device.as_ref()?;
+        let scene = self.scene.as_ref()?;
+        let active = scene.scenes.active()?;
+        let collection = scene.scenes.snapshot();
+        let holds_items = collection
+            .scene(active)
+            .is_some_and(|scene| !scene.items.is_empty());
+        holds_items.then_some(scene)
     }
 
     /// What Record should say of the picture: that the scene shows
@@ -334,6 +349,8 @@ impl WindowsProgram {
             .clone()?;
         let shown = canvas.shown();
         match (shown.layers, shown.not_drawn.len()) {
+            // Sources still opening are not a black picture yet.
+            (0, 0) if shown.waiting > 0 => None,
             (0, 0) => Some(SCENE_EMPTY.to_owned()),
             (0, _) => Some(SCENE_NOT_DRAWN.to_owned()),
             (_, 0) => None,
@@ -369,7 +386,9 @@ impl WindowsProgram {
         rate: ProgramRate,
         audio: Option<ProgramAudio>,
     ) -> Result<ProgramPipeline, String> {
-        let parts = match (&prepared.device, &self.scene) {
+        let in_use = self.scene_in_use(prepared);
+        *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let parts = match (&prepared.device, in_use) {
             (Some(device), Some(scene)) => {
                 let (parts, canvas) = assemble_scene(prepared, device, &self.clock, scene);
                 *self.canvas.lock().unwrap_or_else(PoisonError::into_inner) = Some(canvas);
@@ -402,7 +421,7 @@ impl ProgramLauncher for WindowsProgram {
         self.prepared()
             .as_ref()
             .map(|prepared| {
-                if prepared.device.is_some() && self.scene.is_some() {
+                if self.scene_in_use(prepared).is_some() {
                     prepared.path.scene_setup().to_owned()
                 } else {
                     prepared.path.setup().to_owned()

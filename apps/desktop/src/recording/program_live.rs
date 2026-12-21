@@ -43,7 +43,7 @@ use openrecord_recovery::{journal_path_for, read_journal};
 use super::folder_service;
 use super::launch::AvLauncher;
 use super::program_record::{ProgramRecorder, NO_PAUSE_LIVE};
-use super::windows::{EncoderChoice, SceneSource, WgcVideo, WindowsProgram, SCENE_EMPTY};
+use super::windows::{EncoderChoice, SceneSource, WgcVideo, WindowsProgram, SCENE_NOT_DRAWN};
 
 /// The stream's rate cap, below the program's own.
 const STREAM_KBPS: u32 = 2_500;
@@ -314,9 +314,19 @@ fn records_on_the_program_while_a_stream_joins_and_leaves() {
     check_journal(&file.path, file.bytes, file.frames, scan.fragments);
 }
 
-/// The scenes of the scene test: one active scene, the primary display
-/// with an opaque colour over its top-left corner; or an empty one.
-fn scene_source(with_sources: bool) -> SceneSource {
+/// What the active scene of a scene test shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shows {
+    /// The primary display with an opaque colour over a corner.
+    DisplayAndColor,
+    /// Nothing: the program keeps the display.
+    Nothing,
+    /// A window that is not open: nothing can be drawn.
+    ClosedWindow,
+}
+
+/// The scenes of a scene test: one active scene showing `shows`.
+fn scene_source(shows: Shows) -> SceneSource {
     use openrecord_application::ports::capture::{VideoCapturePort, VideoSourceKind};
     use openrecord_application::services::scene::SceneService;
     use openrecord_capture::windows::WindowsCapturePort;
@@ -325,7 +335,22 @@ fn scene_source(with_sources: bool) -> SceneSource {
     let scenes = Arc::new(SceneService::in_memory());
     let scene = scenes.add_scene(Some("Live test")).unwrap();
     scenes.set_active(scene).unwrap();
-    if with_sources {
+    if shows == Shows::ClosedWindow {
+        scenes
+            .add_source(
+                scene,
+                SourceKind::Window {
+                    target: Some(CaptureTarget {
+                        key: "window:not-open".into(),
+                        label: "Not open".into(),
+                    }),
+                    cursor: true,
+                },
+                None,
+            )
+            .unwrap();
+    }
+    if shows == Shows::DisplayAndColor {
         let capture = WindowsCapturePort::new(Arc::new(SystemMediaClock::new()));
         let display = futures::executor::block_on(capture.enumerate())
             .expect("the displays are listed")
@@ -374,7 +399,7 @@ fn records_the_active_scene_on_the_program() {
     let _ = std::fs::remove_dir_all(&scratch.0);
     let folder = scratch.0.join("Open Record");
     let Some((recorder, _outputs)) =
-        recorder_on_the_program(folder.clone(), Some(scene_source(true)))
+        recorder_on_the_program(folder.clone(), Some(scene_source(Shows::DisplayAndColor)))
     else {
         println!("SKIPPED: no NVENC here, Record keeps a pipeline of its own");
         return;
@@ -405,35 +430,54 @@ fn records_the_active_scene_on_the_program() {
     );
     assert_eq!(note, None, "every source of the scene is drawn");
     assert!(file.complete, "{file:?}");
+    assert_eq!(file.dropped, 0, "frames lost");
     assert_eq!(scan.samples, file.frames);
     assert!((4.5..5.6).contains(&in_file), "{in_file:.2} s in the file");
     // 30 frames a second, a still screen included: the canvas composes on
-    // every slot.
-    let per_second = f64::from(u32::try_from(file.frames).unwrap()) / in_file;
-    assert!((27.0..=31.0).contains(&per_second), "{per_second:.1} fps");
+    // every slot, so the file holds every frame its length implies.
+    let expected = (in_file * 30.0).round();
+    let frames = f64::from(u32::try_from(file.frames).unwrap());
+    assert!(
+        (frames - expected).abs() <= 1.0,
+        "{frames} frames for {in_file:.3} s"
+    );
     check_journal(&file.path, file.bytes, file.frames, scan.fragments);
 }
 
 #[test]
-#[ignore = "records an empty scene for about 2 s with NVENC; run by hand"]
-fn an_empty_scene_records_black_and_says_so() {
+#[ignore = "records two short clips with NVENC: an empty scene and a scene of a closed window; run by hand"]
+fn an_empty_scene_keeps_the_display_and_an_undrawn_one_records_black_and_says_so() {
     let scratch = Scratch(
-        std::env::temp_dir().join(format!("openrecord-empty-scene-{}", std::process::id())),
+        std::env::temp_dir().join(format!("openrecord-scene-cases-{}", std::process::id())),
     );
     let _ = std::fs::remove_dir_all(&scratch.0);
-    let Some((recorder, _outputs)) =
-        recorder_on_the_program(scratch.0.join("Open Record"), Some(scene_source(false)))
-    else {
-        println!("SKIPPED: no NVENC here");
-        return;
-    };
-    recorder.start().expect("the recording starts");
-    std::thread::sleep(Duration::from_secs(2));
-    let RecorderStatus::Recording { note, .. } = recorder.status() else {
-        panic!("not recording: {:?}", recorder.status());
-    };
-    let file = recorder.stop().expect("the recording stops");
-    println!("empty scene: note {note:?}; {} frames", file.frames);
-    assert_eq!(note.as_deref(), Some(SCENE_EMPTY));
-    assert!(file.complete && file.frames > 40, "{file:?}");
+    for shows in [Shows::Nothing, Shows::ClosedWindow] {
+        let Some((recorder, _outputs)) =
+            recorder_on_the_program(scratch.0.join("Open Record"), Some(scene_source(shows)))
+        else {
+            println!("SKIPPED: no NVENC here");
+            return;
+        };
+        let RecorderStatus::Ready { setup, .. } = recorder.status() else {
+            panic!("nothing can be recorded: {:?}", recorder.status());
+        };
+        recorder.start().expect("the recording starts");
+        std::thread::sleep(Duration::from_secs(3));
+        let RecorderStatus::Recording { note, .. } = recorder.status() else {
+            panic!("not recording: {:?}", recorder.status());
+        };
+        let file = recorder.stop().expect("the recording stops");
+        println!(
+            "{shows:?}: setup {setup}; note {note:?}; {} frames",
+            file.frames
+        );
+        assert!(file.complete && file.frames > 60, "{file:?}");
+        if shows == Shows::Nothing {
+            assert!(setup.starts_with("Primary display"), "{setup}");
+            assert_eq!(note, None);
+        } else {
+            assert!(setup.starts_with("The active scene"), "{setup}");
+            assert_eq!(note.as_deref(), Some(SCENE_NOT_DRAWN));
+        }
+    }
 }
