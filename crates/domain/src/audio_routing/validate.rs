@@ -24,7 +24,7 @@ use super::limits::{
     MAX_NODES, MAX_TRACKS,
 };
 use super::model::{
-    BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip,
+    BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip, TapPoint,
 };
 use super::routes::{AudioCodecChoice, DestinationMix, MixRef};
 use crate::ids::{AudioTrackId, DestinationId};
@@ -483,9 +483,13 @@ fn check_connections(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>)
             });
         }
         if let (true, Some(map)) = (known, &connection.map) {
-            let from = document
-                .output_layout(connection.from)
-                .map_or(0, ChannelLayout::channel_count);
+            // The engine reads the source node's input layout before its
+            // fader and its output layout after.
+            let from = match connection.tap {
+                TapPoint::PreFader => document.input_layout(connection.from),
+                TapPoint::PostFader => document.output_layout(connection.from),
+            }
+            .map_or(0, ChannelLayout::channel_count);
             let to = document
                 .input_layout(connection.to)
                 .map_or(0, ChannelLayout::channel_count);
@@ -725,7 +729,6 @@ mod tests {
     use crate::audio_routing::ids::{GroupId, ProcessorId};
     use crate::audio_routing::model::{
         Bus, ChannelMap, Connection, Input, InputKind, NodeGroup, Point, Processor, Rgb, Strip,
-        TapPoint,
     };
     use crate::audio_routing::routes::CustomMixEntry;
 
@@ -949,6 +952,52 @@ mod tests {
             .unwrap_err()
             .iter()
             .any(|i| matches!(i, RoutingIssue::ChannelOutOfRange { index: 0, .. })));
+    }
+
+    #[test]
+    fn a_pre_fader_route_fits_the_signal_before_the_fader() {
+        // A stereo-to-5.1 map carries two channels before its fader.
+        let mut document = default_document();
+        let pid = ProcessorId::from_raw(document.allocate_id());
+        document.processors.push(Processor {
+            id: pid,
+            name: "Upmix".into(),
+            layout: ChannelLayout::Stereo,
+            kind: ProcessorKind::ChannelMap(ChannelMap {
+                output: ChannelLayout::FivePointOne,
+                routes: vec![
+                    ChannelRoute {
+                        from: 0,
+                        to: 0,
+                        gain: 1.0,
+                    },
+                    ChannelRoute {
+                        from: 1,
+                        to: 1,
+                        gain: 1.0,
+                    },
+                ],
+            }),
+        });
+        let track = NodeRef::Track(document.tracks[0].id);
+        let id = connect(&mut document, NodeRef::Processor(pid), track);
+        let last = document.connections.len() - 1;
+        document.connections[last].tap = TapPoint::PreFader;
+        document.connections[last].map = Some(vec![ChannelRoute {
+            from: 4,
+            to: 0,
+            gain: 1.0,
+        }]);
+        assert_eq!(
+            validate(&document).unwrap_err(),
+            vec![RoutingIssue::ChannelOutOfRange {
+                subject: id.to_string(),
+                index: 0
+            }]
+        );
+        // After its fader the same route reads the back left channel.
+        document.connections[last].tap = TapPoint::PostFader;
+        validate(&document).unwrap();
     }
 
     #[test]
