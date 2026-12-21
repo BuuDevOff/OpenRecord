@@ -335,18 +335,24 @@ mod tests {
     fn a_waiting_worker_wakes_for_a_packet_and_for_the_close() {
         let lane = Arc::new(lane());
         assert!(lane.go_live());
+        let (taken_tx, taken) = crossbeam_channel::bounded(1);
         let worker = {
             let lane = Arc::clone(&lane);
             std::thread::spawn(move || {
                 // A timeout too long to add to an instant must not panic.
                 let first = lane.next(Duration::MAX);
+                let _ = taken_tx.send(());
                 let second = lane.next(Duration::from_secs(10));
                 (first, second)
             })
         };
         std::thread::sleep(Duration::from_millis(20));
         assert_eq!(lane.push(key(0)), Pushed::Queued);
-        std::thread::sleep(Duration::from_millis(20));
+        // The close comes once the worker has the packet: a fixed sleep
+        // here failed on a loaded machine.
+        taken
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the worker takes the packet");
         assert!(lane.close(false), "the lane was live");
         let (first, second) = worker.join().unwrap();
         assert!(

@@ -1253,6 +1253,15 @@ mod tests {
         _canceller: crate::cancellation::Canceller,
     }
 
+    /// Wait until `done` holds, at most 10 s; panics with `what`.
+    fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     fn harness(tracks: usize, hold_blocks: usize) -> Harness {
         let mut taps = Vec::new();
         let mut tap_rx = Vec::new();
@@ -1337,7 +1346,10 @@ mod tests {
         for start in (0..4800).step_by(480) {
             h.taps[0].send(block(start)).unwrap();
         }
-        std::thread::sleep(Duration::from_millis(20));
+        // Every block reaches the gate before the origin: the gate takes
+        // a block and holds or drops it in one step, so an empty tap is
+        // one it has handled (a fixed sleep failed on a loaded machine).
+        wait_for("the gate to take every block", || h.taps[0].is_empty());
         h.events
             .send(TimelineEvent::Origin(Timestamp::new(0, ENGINE_SAMPLE_RATE)));
         h.events
@@ -1412,11 +1424,21 @@ mod tests {
         // The video has reached 0.1 s (4800 samples) only.
         h.events
             .send(TimelineEvent::Progress(Timestamp::new(3, 30)));
-        std::thread::sleep(Duration::from_millis(50));
-        let early: u32 = h.outputs[0]
+        // Wait for what the video allows rather than for a fixed time,
+        // which failed on a loaded machine; then the gate has taken every
+        // block and still holds the rest.
+        let mut early: u32 = 0;
+        wait_for("the audio up to the video", || {
+            early += h.outputs[0]
+                .try_iter()
+                .map(|frame| frame.frame.samples_per_channel)
+                .sum::<u32>();
+            early >= 4800 && h.taps[0].is_empty()
+        });
+        early += h.outputs[0]
             .try_iter()
             .map(|frame| frame.frame.samples_per_channel)
-            .sum();
+            .sum::<u32>();
         assert_eq!(early, 4800);
         // It ends at 0.15 s: 7200 samples in all, and the track closes.
         h.events

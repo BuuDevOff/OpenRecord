@@ -1104,7 +1104,11 @@ fn a_recording_stopped_while_paused_ends_at_the_pause() {
 /// `cut`: the media samples `[start, end)` a pause cut out. Clicks inside
 /// are gone, clicks after it sit that much earlier, and the splice, where
 /// the tone jumps, may read as one more click.
-#[allow(clippy::cast_precision_loss)]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
 fn check_clicks(
     tracks: &[Vec<f32>],
     starts: &HashMap<String, i64>,
@@ -1141,9 +1145,13 @@ fn check_clicks(
         // A click within the tolerance of either end may or may not be
         // found, depending on where the track starts against the click
         // grid: it is allowed, not required. So is one at the splice.
-        let expected: Vec<f64> = (1..)
+        // The clicks up to the end of the track, the pause added back.
+        let last = ((origin as f64 + end + cut_len + CLICK_TOLERANCE - device_zero)
+            / CLICK_PERIOD as f64)
+            .ceil()
+            .max(0.0) as u64;
+        let expected: Vec<f64> = (1..=last)
             .map(|k| device_zero + (k * CLICK_PERIOD) as f64)
-            .take_while(|at| *at < origin as f64 + end + cut_len + CLICK_TOLERANCE)
             .filter_map(place)
             .filter(|at| *at >= -CLICK_TOLERANCE && *at < end + CLICK_TOLERANCE)
             .collect();
