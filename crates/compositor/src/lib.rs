@@ -63,8 +63,8 @@ pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
 pub use openrecord_gpu::d3d11::{GpuPassTimes, PreviewStats, PreviewTicket, ReadWait};
 pub use preview::CpuPreviewRenderer;
 pub use preview_throttle::{
-    PreviewPressure, PreviewPressureSignal, PreviewThrottle, ThrottleConfig, ThrottleStats,
-    ThrottledPreviewRenderer,
+    GaugeConfig, PressureGauge, PreviewPressure, PreviewPressureSignal, PreviewThrottle,
+    ThrottleConfig, ThrottleStats, ThrottledPreviewRenderer,
 };
 pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer, SUMMARY_PERIOD};
 #[cfg(windows)]

@@ -18,11 +18,15 @@
 //!   a request it skips returns the frame drawn last, so the preview keeps
 //!   its picture. A changed scene or size is always drawn, so an edit
 //!   shows at once.
+//! - [`PressureGauge`] turns the running totals of a pipeline that writes
+//!   files (frames delivered and frames lost, as `lost_frames` in the
+//!   telemetry counts them) into a [`PreviewPressure`].
 //!
 //! A hidden, covered or minimised preview is not drawn at all: the preview
 //! stage stops the preview (ADR-0034), so this module handles only the
 //! load of a preview that is seen.
 
+use std::collections::VecDeque;
 use std::fmt;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -391,6 +395,124 @@ impl PreviewRenderer for ThrottledPreviewRenderer {
     }
 }
 
+/// How [`PressureGauge`] reads the drop counters.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GaugeConfig {
+    /// The share of lost frames is measured over this window.
+    pub window: Duration,
+    /// Share of frames lost over the window at or above which the pressure
+    /// is [`PreviewPressure::High`].
+    pub high: f64,
+    /// Share at or above which it is [`PreviewPressure::Critical`].
+    pub critical: f64,
+    /// How long the share must stay under a level's threshold before the
+    /// pressure falls by one level.
+    pub calm_after: Duration,
+}
+
+impl GaugeConfig {
+    /// A two-second window: 1 % lost is High, 5 % Critical, three calm
+    /// seconds to fall by one level.
+    pub const DEFAULT: Self = Self {
+        window: Duration::from_secs(2),
+        high: 0.01,
+        critical: 0.05,
+        calm_after: Duration::from_secs(3),
+    };
+}
+
+impl Default for GaugeConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// Turns a pipeline's running totals of delivered and lost frames into a
+/// [`PreviewPressure`]: it rises at once to the level the share of lost
+/// frames over the window reaches, and falls one level at a time once the
+/// share stayed under that level's threshold for
+/// [`GaugeConfig::calm_after`]. Totals that go down (a new pipeline) start
+/// the window again. `now` is the time since any fixed origin on a
+/// monotonic clock.
+#[derive(Debug, Clone)]
+pub struct PressureGauge {
+    config: GaugeConfig,
+    /// `(now, delivered, lost)` readings within the window, oldest first.
+    readings: VecDeque<(Duration, u64, u64)>,
+    level: PreviewPressure,
+    calm_since: Option<Duration>,
+}
+
+impl PressureGauge {
+    /// A gauge at [`PreviewPressure::Normal`].
+    #[must_use]
+    pub fn new(config: GaugeConfig) -> Self {
+        Self {
+            config,
+            readings: VecDeque::new(),
+            level: PreviewPressure::Normal,
+            calm_since: None,
+        }
+    }
+
+    /// The pressure now.
+    #[must_use]
+    pub fn level(&self) -> PreviewPressure {
+        self.level
+    }
+
+    /// Read the totals at `now`: frames delivered to the encoder and
+    /// frames lost on the way, both since the pipeline started. Returns
+    /// the pressure.
+    pub fn observe(&mut self, now: Duration, delivered: u64, lost: u64) -> PreviewPressure {
+        if self
+            .readings
+            .back()
+            .is_some_and(|&(_, d, l)| delivered < d || lost < l)
+        {
+            self.readings.clear();
+        }
+        self.readings.push_back((now, delivered, lost));
+        // Keep one reading at or before the window's start, so the window
+        // is covered.
+        while self.readings.len() > 2
+            && self.readings[1].0 <= now.saturating_sub(self.config.window)
+        {
+            self.readings.pop_front();
+        }
+        let &(_, first_delivered, first_lost) = &self.readings[0];
+        let lost_now = lost - first_lost;
+        let total = (delivered - first_delivered).saturating_add(lost_now);
+        #[allow(clippy::cast_precision_loss)] // Frame counts, far below 2^52.
+        let share = if total == 0 {
+            0.0
+        } else {
+            lost_now as f64 / total as f64
+        };
+        let measured = if share >= self.config.critical {
+            PreviewPressure::Critical
+        } else if share >= self.config.high {
+            PreviewPressure::High
+        } else {
+            PreviewPressure::Normal
+        };
+        if measured >= self.level {
+            self.level = measured;
+            self.calm_since = None;
+            return self.level;
+        }
+        let since = *self.calm_since.get_or_insert(now);
+        if now.saturating_sub(since) >= self.config.calm_after {
+            self.level = match self.level {
+                PreviewPressure::Critical => PreviewPressure::High,
+                PreviewPressure::High | PreviewPressure::Normal => PreviewPressure::Normal,
+            };
+            self.calm_since = (self.level > measured).then_some(now);
+        }
+        self.level
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::AtomicU64;
@@ -664,5 +786,90 @@ mod tests {
             rig.throttled.state().throttle.smoothed_render(),
             Some(ms(1))
         );
+    }
+
+    fn secs(value: f64) -> Duration {
+        Duration::from_secs_f64(value)
+    }
+
+    /// Feeds 60 frames a second, `lost` of each 100 lost, from `from` to
+    /// `to` seconds, read every 100 ms; the levels seen.
+    fn feed(
+        gauge: &mut PressureGauge,
+        totals: &mut (u64, u64),
+        from: f64,
+        to: f64,
+        lost: u64,
+    ) -> Vec<PreviewPressure> {
+        let mut levels = Vec::new();
+        let mut at = from;
+        while at < to {
+            // Six frames per 100 ms; `lost` per 100 frames on average.
+            for _ in 0..6 {
+                totals.0 += 1;
+                if (totals.0 * lost) % 100 < lost {
+                    totals.1 += 1;
+                }
+            }
+            levels.push(gauge.observe(secs(at), totals.0, totals.1));
+            at += 0.1;
+        }
+        levels
+    }
+
+    #[test]
+    fn the_gauge_follows_the_share_of_lost_frames() {
+        let mut gauge = PressureGauge::new(GaugeConfig::DEFAULT);
+        let mut totals = (0, 0);
+        let calm = feed(&mut gauge, &mut totals, 0.0, 5.0, 0);
+        assert!(calm.iter().all(|level| *level == PreviewPressure::Normal));
+        // 3 % lost: High within the window.
+        feed(&mut gauge, &mut totals, 5.0, 8.0, 3);
+        assert_eq!(gauge.level(), PreviewPressure::High);
+        // 20 % lost: Critical.
+        feed(&mut gauge, &mut totals, 8.0, 10.0, 20);
+        assert_eq!(gauge.level(), PreviewPressure::Critical);
+        // Nothing lost: the window empties of losses after 2 s, then 3 s
+        // of calm per level.
+        let levels = feed(&mut gauge, &mut totals, 10.0, 20.0, 0);
+        let first_high = levels
+            .iter()
+            .position(|level| *level == PreviewPressure::High)
+            .unwrap();
+        let first_normal = levels
+            .iter()
+            .position(|level| *level == PreviewPressure::Normal)
+            .unwrap();
+        // Calm from about 12 s (the window), High at about 15 s, Normal
+        // at about 18 s.
+        assert!((45..=55).contains(&first_high), "{first_high}");
+        assert!((75..=85).contains(&first_normal), "{first_normal}");
+        assert_eq!(gauge.level(), PreviewPressure::Normal);
+    }
+
+    #[test]
+    fn a_short_calm_does_not_lower_the_pressure() {
+        let mut gauge = PressureGauge::new(GaugeConfig::DEFAULT);
+        let mut totals = (0, 0);
+        feed(&mut gauge, &mut totals, 0.0, 3.0, 20);
+        assert_eq!(gauge.level(), PreviewPressure::Critical);
+        // One calm second, then losses again: no fall in between.
+        let levels = feed(&mut gauge, &mut totals, 3.0, 4.0, 0);
+        assert!(levels
+            .iter()
+            .all(|level| *level == PreviewPressure::Critical));
+        feed(&mut gauge, &mut totals, 4.0, 6.0, 20);
+        assert_eq!(gauge.level(), PreviewPressure::Critical);
+    }
+
+    #[test]
+    fn totals_that_go_down_start_a_new_window() {
+        let mut gauge = PressureGauge::new(GaugeConfig::DEFAULT);
+        assert_eq!(gauge.observe(secs(0.0), 1_000, 0), PreviewPressure::Normal);
+        assert_eq!(gauge.observe(secs(0.5), 1_030, 0), PreviewPressure::Normal);
+        // A new pipeline: totals from zero, not a huge negative delta.
+        assert_eq!(gauge.observe(secs(1.0), 10, 0), PreviewPressure::Normal);
+        assert_eq!(gauge.observe(secs(1.5), 40, 0), PreviewPressure::Normal);
+        assert_eq!(gauge.observe(secs(2.0), 60, 10), PreviewPressure::Critical);
     }
 }
