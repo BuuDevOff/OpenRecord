@@ -5,8 +5,10 @@
 //! - [`CpuConverter`] (ADR-0011): the bounded CPU fallback that scales and
 //!   converts one captured frame onto a canvas.
 //! - [`Scene`] and [`CpuSceneCompositor`]: layers with transform, crop,
-//!   scale, rotation, opacity and Normal blending, rendered on the CPU. It
-//!   is the reference the GPU compositor is tested against.
+//!   scale, rotation, opacity and blending, rendered on the CPU. It is the
+//!   reference the GPU compositor is tested against. [`LayerBlend`] adds
+//!   the Additive, Multiply and Screen modes (ADR-0103), given per layer
+//!   to `compose_blended` until the port's `BlendMode` carries them.
 //! - `D3d11Compositor` (Windows, ADR-0017): the same fit conversion and
 //!   scenes on the shared Direct3D 11 device, producing NV12 textures for
 //!   the hardware encoder without leaving the GPU.
@@ -26,6 +28,7 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
+mod blend;
 mod cpu;
 mod cpu_scene;
 #[cfg(windows)]
@@ -39,6 +42,7 @@ mod recovering_preview;
 mod scene;
 mod transition;
 
+pub use blend::LayerBlend;
 pub use cpu::CpuConverter;
 pub use cpu_scene::CpuSceneCompositor;
 #[cfg(windows)]

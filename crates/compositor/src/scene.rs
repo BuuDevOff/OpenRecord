@@ -7,6 +7,8 @@
 //! numbers.
 
 use openrecord_application::ports::compositor::CompositorError;
+
+use crate::blend::LayerBlend;
 pub use openrecord_application::ports::compositor::{BlendMode, Crop, Layer, Rect, Scene};
 
 /// How a layer samples its source.
@@ -44,6 +46,8 @@ pub(crate) struct LayerGeometry {
     /// Canvas pixels the layer may cover: x0, y0, x1, y1 (end exclusive),
     /// clamped to the canvas. Empty when the layer is off the canvas.
     pub bounds: [u32; 4],
+    /// How the layer is mixed with the canvas under it (ADR-0103).
+    pub blend: LayerBlend,
 }
 
 impl LayerGeometry {
@@ -154,6 +158,7 @@ pub(crate) fn layer_geometry(
         opacity: layer.opacity,
         filter,
         bounds: bounds(center, half_size, rotation, canvas),
+        blend: LayerBlend::from(layer.blend),
     })
 }
 

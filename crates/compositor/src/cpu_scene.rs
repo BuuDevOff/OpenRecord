@@ -15,6 +15,7 @@ use std::sync::Arc;
 use openrecord_application::ports::compositor::{CanvasFormat, CompositorError};
 use openrecord_media_core::{PixelFormat, Timestamp, VideoFrame};
 
+use crate::blend::{blend, check_blends, LayerBlend};
 use crate::cpu::{canvas_coefficients, rgb_to_yuv420, Coefficients, Placement};
 use crate::scene::{layer_geometry, Filter, LayerGeometry, Scene};
 use crate::transition::{mix, MixParams, TransitionKind};
@@ -139,6 +140,34 @@ impl CpuSceneCompositor {
         Ok(canvas.iter().map(|pixel| quantize(*pixel)).collect())
     }
 
+    /// [`compose`](Self::compose) with the blend mode of every layer given
+    /// in `blends`, one per layer of `scene` in order; empty `blends` keeps
+    /// each layer's own (ADR-0103). Additive, Multiply and Screen reach the
+    /// compositor this way until the port's `BlendMode` carries them.
+    pub fn compose_blended(
+        &self,
+        scene: &Scene,
+        blends: &[LayerBlend],
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        let rgb = self.compose_blended_rgb(scene, blends, sources)?;
+        Ok(self.to_frame(&rgb, pts))
+    }
+
+    /// The canvas of [`compose_blended`](Self::compose_blended) before
+    /// the conversion to Y'CbCr: quantized R'G'B', row by row.
+    pub fn compose_blended_rgb(
+        &self,
+        scene: &Scene,
+        blends: &[LayerBlend],
+        sources: &[VideoFrame],
+    ) -> Result<Vec<[u8; 3]>, CompositorError> {
+        let images = images(sources)?;
+        let canvas = self.canvas_blended(scene, blends, &images)?;
+        Ok(canvas.iter().map(|pixel| quantize(*pixel)).collect())
+    }
+
     /// Render the frame of a transition of `kind` at `progress` (0 to 1,
     /// from [`Transition::progress`](crate::Transition::progress)) from
     /// the scene `from` to the scene `to`, whose layers both name
@@ -219,6 +248,18 @@ impl CpuSceneCompositor {
         scene: &Scene,
         images: &[RgbaImage<'_>],
     ) -> Result<Vec<[f32; 4]>, CompositorError> {
+        self.canvas_blended(scene, &[], images)
+    }
+
+    /// [`canvas_of`](Self::canvas_of) with the blend modes of
+    /// [`compose_blended`](Self::compose_blended).
+    fn canvas_blended(
+        &self,
+        scene: &Scene,
+        blends: &[LayerBlend],
+        images: &[RgbaImage<'_>],
+    ) -> Result<Vec<[f32; 4]>, CompositorError> {
+        check_blends(blends, scene.layers.len())?;
         let canvas_size = (self.canvas.width, self.canvas.height);
         let mut layers = Vec::with_capacity(scene.layers.len());
         for (index, layer) in scene.layers.iter().enumerate() {
@@ -229,7 +270,11 @@ impl CpuSceneCompositor {
                     images.len()
                 ))
             })?;
-            let geometry = layer_geometry(index, layer, (image.width, image.height), canvas_size)?;
+            let mut geometry =
+                layer_geometry(index, layer, (image.width, image.height), canvas_size)?;
+            if let Some(mode) = blends.get(index) {
+                geometry.blend = *mode;
+            }
             // Off the canvas: nothing to draw (the GPU skips it too).
             if !geometry.is_empty() {
                 layers.push((geometry, image));
@@ -260,7 +305,8 @@ fn to_u32(value: usize) -> u32 {
 }
 
 /// Draw one layer onto `canvas` (`width` pixels per row): `main()` of
-/// layer.hlsl for every pixel of the layer's bounds, then the blend.
+/// layer.hlsl for every pixel of the layer's bounds, then the blend of
+/// its mode.
 fn draw_layer(canvas: &mut [[f32; 4]], width: usize, g: &LayerGeometry, image: &RgbaImage<'_>) {
     let [x0, y0, x1, y1] = g.bounds;
     for py in y0..y1 {
@@ -278,11 +324,11 @@ fn draw_layer(canvas: &mut [[f32; 4]], width: usize, g: &LayerGeometry, image: &
                 Filter::Bilinear => bilinear(g, image, lx, ly),
             };
             let source = color.map(|value| value * g.opacity);
-            let destination = &mut canvas[py as usize * width + px as usize];
-            let keep = 1.0 - source[3];
-            for channel in 0..4 {
-                destination[channel] = source[channel] + destination[channel] * keep;
-            }
+            blend(
+                g.blend,
+                source,
+                &mut canvas[py as usize * width + px as usize],
+            );
         }
     }
 }
