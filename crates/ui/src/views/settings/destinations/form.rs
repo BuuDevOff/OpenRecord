@@ -280,6 +280,9 @@ pub(in crate::views::settings) struct Valid {
     pub key_given: bool,
     /// Whether the passphrase field holds an SRT passphrase to save.
     pub passphrase_given: bool,
+    /// Whether the saved SRT passphrase is to be deleted: asked for, and
+    /// no new one typed.
+    pub passphrase_removed: bool,
 }
 
 impl Valid {
@@ -337,6 +340,9 @@ pub(in crate::views::settings) struct PassphraseState {
     /// Whether a failed save cleared the passphrase the user had entered,
     /// which must then be entered again.
     pub cleared: bool,
+    /// When editing: whether the user asked to delete the saved
+    /// passphrase. A passphrase typed in the field replaces it instead.
+    pub remove: bool,
 }
 
 impl FormModel {
@@ -439,6 +445,12 @@ impl FormModel {
         self.protocol == Protocol::Srt
     }
 
+    /// Whether the saved passphrase can be removed here: an edit of an
+    /// SRT destination that has one.
+    pub fn passphrase_removable(&self) -> bool {
+        self.editing().is_some() && self.passphrase.saved && self.passphrase_shown()
+    }
+
     /// The identifier of the destination being edited.
     pub fn editing(&self) -> Option<DestinationId> {
         match self.mode {
@@ -490,7 +502,7 @@ impl FormModel {
             } else {
                 key_error(key, self.key_need(), self.protocol)
             },
-            passphrase: if !shown {
+            passphrase: if !shown || (self.passphrase.remove && passphrase.is_empty()) {
                 None
             } else if self.passphrase.cleared && passphrase.is_empty() {
                 Some("Saving failed. Paste the passphrase again.".to_owned())
@@ -508,6 +520,9 @@ impl FormModel {
             ingest_url: ingest_url(&self.platform, self.endpoint, url),
             key_given: self.key_need() != KeyNeed::NotUsed && !key.is_empty(),
             passphrase_given: shown && !passphrase.is_empty(),
+            passphrase_removed: self.passphrase_removable()
+                && self.passphrase.remove
+                && passphrase.is_empty(),
         })
     }
 }
@@ -1234,6 +1249,7 @@ mod tests {
                 ingest_url: Some("srt://srt.example.com:9000".to_owned()),
                 key_given: false,
                 passphrase_given: false,
+                passphrase_removed: false,
             }
         );
         assert!(form.errors.is_empty());
@@ -1293,6 +1309,45 @@ mod tests {
                 "{passphrase:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_saved_passphrase_is_removed_only_when_asked_and_nothing_is_typed() {
+        const KEY: &str = "live_4815162342_abcdefghijkl";
+        let mut stored = destination(3, "test-13", "nova");
+        stored.protocol = Protocol::Srt;
+        stored.ingest_url = Some("srt://srt.example.com:9000".into());
+        let (mut form, _) = FormModel::edit(&stored, entry("test-13"), true);
+        let url = "srt://srt.example.com:9000";
+        // Nothing saved: nothing to remove, whatever was asked.
+        form.passphrase.remove = true;
+        assert!(!form.passphrase_removable());
+        let valid = form
+            .validate_with_passphrase("mine", url, KEY, "", &[])
+            .unwrap();
+        assert!(!valid.passphrase_removed);
+
+        form.passphrase.saved = true;
+        assert!(form.passphrase_removable());
+        let valid = form
+            .validate_with_passphrase("mine", url, KEY, "", &[])
+            .unwrap();
+        assert!(valid.passphrase_removed && !valid.passphrase_given);
+        // A passphrase typed after all replaces the saved one.
+        let valid = form
+            .validate_with_passphrase("mine", url, KEY, PASSPHRASE, &[])
+            .unwrap();
+        assert!(valid.passphrase_given && !valid.passphrase_removed);
+        // Not asked: an empty field keeps it.
+        form.passphrase.remove = false;
+        let valid = form
+            .validate_with_passphrase("mine", url, KEY, "", &[])
+            .unwrap();
+        assert!(!valid.passphrase_removed && !valid.passphrase_given);
+        // Off SRT the field is gone; the service drops the passphrase.
+        form.passphrase.remove = true;
+        form.set_protocol(Protocol::Rtmp);
+        assert!(!form.passphrase_removable());
     }
 
     #[test]

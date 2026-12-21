@@ -57,7 +57,9 @@ fn key_help(model: &FormModel) -> String {
 /// The help line under the SRT passphrase field.
 fn passphrase_help(model: &FormModel) -> String {
     let editing = matches!(model.mode, FormMode::Edit(_));
-    if editing && model.passphrase.saved {
+    if model.passphrase_removable() && model.passphrase.remove {
+        "The saved passphrase is deleted when you save. Type one to replace it instead.".to_owned()
+    } else if editing && model.passphrase.saved {
         "Leave empty to keep the saved passphrase.".to_owned()
     } else {
         format!(
@@ -217,6 +219,9 @@ impl SettingsView {
             ));
         panel = panel.child(self.server_field(&model, url, palette, cx));
         panel = secret_fields(panel, &model, key, passphrase, palette);
+        if model.passphrase_removable() {
+            panel = panel.child(self.passphrase_removal(model.passphrase.remove, palette, cx));
+        }
         if let Some(notes) = self.platform_notes(&platform, palette, cx) {
             panel = panel.child(notes);
         }
@@ -389,6 +394,36 @@ impl SettingsView {
             );
         }
         Some(notes)
+    }
+
+    /// Remove passphrase, or Keep passphrase once removal was asked for.
+    fn passphrase_removal(
+        &mut self,
+        removing: bool,
+        palette: &Palette,
+        cx: &mut Context<'_, Self>,
+    ) -> Div {
+        let id = "remove-srt-passphrase";
+        let focus = self.focus.get(id, 0, cx);
+        let label = if removing {
+            "Keep passphrase"
+        } else {
+            "Remove passphrase"
+        };
+        let toggle = self
+            .focusable(
+                button(id, label, ButtonKind::Secondary, false, palette),
+                &focus,
+                radius::MD,
+                palette,
+            )
+            .on_click(cx.listener(move |view, _, _, cx| {
+                if let Flow::Form(form) = &mut view.destinations.flow {
+                    form.model.passphrase.remove = !removing;
+                    cx.notify();
+                }
+            }));
+        div().flex().child(toggle)
     }
 
     /// Cancel and Add or Save, which shows the save running.

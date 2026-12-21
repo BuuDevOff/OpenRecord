@@ -632,6 +632,7 @@ impl SettingsView {
             .then(|| form.passphrase.update(cx, TextInput::take_secret));
         let key_taken = key.is_some();
         let passphrase_taken = passphrase.is_some();
+        let passphrase_removed = valid.passphrase_removed;
         let mode = form.model.mode;
         let draft = valid.into_draft(form.model.platform_id.clone());
         let number = form.number;
@@ -653,8 +654,11 @@ impl SettingsView {
                             id,
                             &draft,
                             key.map_or(StreamKeyChange::Keep, StreamKeyChange::Replace),
-                            passphrase
-                                .map_or(SrtPassphraseChange::Keep, SrtPassphraseChange::Replace),
+                            match passphrase {
+                                Some(passphrase) => SrtPassphraseChange::Replace(passphrase),
+                                None if passphrase_removed => SrtPassphraseChange::Remove,
+                                None => SrtPassphraseChange::Keep,
+                            },
                         ),
                     }
                 })

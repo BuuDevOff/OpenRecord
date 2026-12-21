@@ -584,3 +584,55 @@ fn an_srt_passphrase_is_saved_kept_on_edit_and_dropped_when_srt_is_left() {
     assert!(!form_open(&cx, &view));
     assert_eq!(saved_passphrase(&recorder, id), None);
 }
+
+#[test]
+fn a_saved_srt_passphrase_can_be_removed_from_the_form() {
+    let recorder = Arc::new(Recorder::default());
+    let (mut cx, view) = open(&recorder);
+    view.update(&mut cx, |view, cx| {
+        view.open_form(
+            FormModel::add(&CUSTOM),
+            "Sample SRT feed",
+            "srt://srt.example.invalid:9000",
+            cx,
+        );
+        view.set_form_protocol(Protocol::Srt, cx);
+    });
+    retype(&mut cx, &view, |form| form.key.clone(), KEY);
+    retype(&mut cx, &view, |form| form.passphrase.clone(), PASSPHRASE);
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    let id = listed(&cx, &view)[0].id;
+    assert_eq!(saved_passphrase(&recorder, id).as_deref(), Some(PASSPHRASE));
+
+    // Edited, removal asked for, the field left empty.
+    view.update(&mut cx, |view, cx| view.open_edit(id, cx));
+    frame(&mut cx);
+    view.update(&mut cx, |view, cx| {
+        let Flow::Form(form) = &mut view.destinations.flow else {
+            panic!("the form is open");
+        };
+        assert!(form.model.passphrase_removable());
+        form.model.passphrase.remove = true;
+        cx.notify();
+    });
+    view.update(&mut cx, SettingsView::save_form);
+    frame(&mut cx);
+    assert!(!form_open(&cx, &view));
+    assert_eq!(saved_passphrase(&recorder, id), None);
+    // The key stays, and a stream start reads no passphrase.
+    let service = cx.update(|_, cx| Arc::clone(&cx.global::<UiServices>().destination_service));
+    let targets = service.resolve_enabled().unwrap();
+    let target = targets[0].1.as_ref().unwrap();
+    assert!(target.srt_passphrase.is_none());
+    assert!(service.has_stream_key(id).unwrap());
+
+    // Opened again: nothing saved, so nothing to remove.
+    view.update(&mut cx, |view, cx| view.open_edit(id, cx));
+    frame(&mut cx);
+    let removable = view.read_with(&cx, |view, _| match &view.destinations.flow {
+        Flow::Form(form) => form.model.passphrase_removable(),
+        _ => panic!("the form is open"),
+    });
+    assert!(!removable);
+}
