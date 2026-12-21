@@ -25,6 +25,7 @@ pub mod recording;
 pub mod recording_audio;
 pub mod recordings_folder;
 pub mod recovery;
+pub mod replay_buffer;
 pub mod scene;
 pub mod startup_recovery;
 pub mod stay_awake;
