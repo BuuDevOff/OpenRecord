@@ -445,6 +445,61 @@ _The first item is a one-time action. The others are standing rules that apply t
 - [ ] Review all unchecked tasks, open issues, licensing and release criteria; do not silently drop scope.
 - [ ] Publish alpha, beta and stable only when their respective acceptance gates pass; tag releases and push documentation.
 
+## 17. Instant Delay Engine
+Planned, not implemented (owner request, 2026-12-21). A broadcast delay changed while live without restarting the stream, the connections or the encoder, on a shared store of encoded packets. Design: ADR-0089 (proposed) and `docs/architecture/instant-delay.md`. Hard limit for every layer: 0 to 1200 whole seconds (20:00), entered in seconds or MM:SS, 1-second steps, no milliseconds, no unlimited mode. Budgets in the specification are targets to measure, not results. Depends on 9.6c (bounded stream bitrate when Record and Go Live share the encoder), 8.4b (disk space monitor in the app) and, for per-destination profiles and mixes, 9.4b; the replay buffer (8.3) is built on the store of 17.2.
+- [ ] Phase 1: architecture and specification.
+  - [ ] 17.1a ADR-0089 accepted by the owner, with answers to its open questions (sequence headers mid-connection, slate parameters, cached or unbuffered I/O, ring file encryption, lane purge at activation, GOP-tail trimming limits, filler audio, which destinations are public).
+  - [ ] 17.1b Domain value for the delay: whole seconds 0..=1200, seconds and MM:SS parsing and formatting (minutes 0-20, seconds 0-59, 20:00 only with 00), refusing negatives, fractions, overflow, 1201 and 20:01; built-in presets (OFF, 15 s, 30 s, 45 s, 1 min, 1 min 30 s, 2, 3, 5, 10, 15 and 20 min). Unit tests cover every value of the specification's table (§ 1.2, § 14.1).
+- [ ] Phase 2: shared encoded packet store (depends on 17.1b).
+  - [ ] 17.2a Store core and its port: one writer, records with epoch, track, keyframe flag, pts/dts, capture time, length and checksum, a keyframe index, independent cursors; a non-blocking hand-off from the fan-out that records a gap when full; fixed pools, no allocation per packet once warm; payloads copied out of encoder arenas. Unit tests: capacity, wrap-around, eviction, overrun cursor, gaps, epochs.
+  - [ ] 17.2b Retention and accounting: retention is the largest active delay plus a GOP margin, at most 1200 s of content; bytes held per cursor counted; a cursor behind retention is told it was overrun and cannot pin memory.
+  - [ ] 17.2c Program pipeline hook: the fan-out feeds the store only while a delay or the replay buffer is active; no thread, memory or file while dormant, measured.
+  - [ ] 17.2d The replay buffer of 8.3 delivered as a cursor of the store (save the last N seconds from the keyframe at or before now - N), with no second ring.
+- [ ] Phase 3: persistent circular storage (depends on 17.2a).
+  - [ ] 17.3a Ring file adapter in `openrecord-storage`: preallocated file, sector-aligned blocks of about 1 MiB with inline headers and checksums, block sequence numbers to detect overwritten blocks, bounded read-ahead per cursor position.
+  - [ ] 17.3b Windows I/O chosen by benchmark (overlapped I/O or an I/O thread, unbuffered or cached, low I/O priority), with frame times and system file cache growth measured.
+  - [ ] 17.3c Linux and macOS I/O chosen by benchmark (io_uring or a thread with `O_DIRECT`; `F_NOCACHE` on macOS); no new dependency without a licence check and owner approval.
+  - [ ] 17.3d Hybrid storage: a short RAM window for the newest packets beside the ring file.
+  - [ ] 17.3e Folder choice, size estimate and free-space check before activation (with 8.4b), deletion at stop, removal of a file left by a crash at the next start, and the ring file kept out of recordings, logs and crash reports.
+- [ ] Phase 4: timeline and synchronization (depends on 17.2a).
+  - [ ] 17.4a Output timeline per cursor: continuous, monotonic DTS and PTS across splices in exact ticks, PTS - DTS kept, no drift over a simulated 24 h. Tests at 23.976, 24, 25, 29.97, 30, 50, 59.94 and 60 fps (120 fps where supported) with 44.1 and 48 kHz audio, for the codec pairs the pipeline supports.
+  - [ ] 17.4b Splice rules: video at stored keyframes of the connection's epoch, audio at AAC frame boundaries within one frame of the video splice, rounding always toward older content; tests check effective delay between target and target plus one GOP.
+  - [ ] 17.4c Lanes fed by a cursor: (re)connect and resync seek a stored keyframe instead of asking the live encoder; the lane's DTS check and congestion levels hold; loopback RTMP tests.
+- [ ] Phase 5: core Instant Delay (depends on 17.2, 17.3a and 17.4).
+  - [ ] 17.5a Controller and state machine (output, protection and storage health kept separate), a one-slot mailbox where the latest target wins, idempotent commands; tests of every allowed and forbidden transition and of 0 -> 120 -> 300 s, 300 -> 60 -> 180 s, 0 -> 1200 -> 0 s and repeated on and off.
+  - [ ] 17.5b Activation and increase: protection boundary at the command, filler (Replay Loop of already broadcast content, then the slate) until the target is built, the cursor resuming where it stopped; target, built and effective delay reported.
+  - [ ] 17.5c Decrease: Instant Skip to a keyframe and GOP-tail catch-up with its duration estimate; the skipped span optionally saved as a clip off the streaming threads.
+  - [ ] 17.5d Return to live, immediate or gradual, behind a configurable confirmation.
+  - [ ] 17.5e Stopping with content pending: stop immediately, finish the delayed stream (countdown, cancellable), save the remaining content, emergency stop; per destination.
+- [ ] Phase 6: protection and fallback (depends on 17.5a).
+  - [ ] 17.6a Leak guard between cursor and lane, independent of the scheduler; privacy tests with time-marked test media decoded at a loopback receiver, under faults, reconnects, configuration changes and newly enabled destinations.
+  - [ ] 17.6b Fail-closed fallback order (valid delayed data, allowed flashback, emergency slate, suspend the destination); never a silent return to live.
+  - [ ] 17.6c Emergency slate and silent AAC frames prepared when the stream profile is set, matching the live codec configuration (or with its own sequence header if 17.1a allows).
+  - [ ] 17.6d Fault injection: hand-off full, disk full, disk removed, slow reads, corrupt block, worker crash, memory cap exceeded, profile change, reconnect with no stored keyframe.
+- [ ] Phase 7: flashbacks and transitions (optional for the first version; depends on 17.5).
+  - [ ] 17.7a Smart Flashback: choice of compatible segments, repetition limits, already-broadcast-only option, user-excluded spans; a REPLAY marker on the picture only in profiles that allow composition.
+  - [ ] 17.7b Custom Media and a BRB scene as filler, pre-encoded to the stream profile or composed with its cost measured.
+  - [ ] 17.7c Smart Skip of marked or detected spans (menus, matchmaking, loading, BRB); optional, no permanent heavy analysis in the Competitive profile.
+  - [ ] 17.7d Slow motion and time-stretched catch-up (x1.05 to x2) with pitch-corrected audio; decoding and re-encoding, Cinematic profile only, cost measured.
+- [ ] Phase 8: multistream (depends on 17.5 and 17.6).
+  - [ ] 17.8a A delay and a cursor per destination over one store per compatible profile, and a global synchronized mode.
+  - [ ] 17.8b Competitive Protection: a minimum delay for public destinations, a warning when one is below it; custom servers and the local recording may stay at 0.
+  - [ ] 17.8c Isolation: a slow or failed destination never blocks the store, other cursors, the encoder or the audio, and never pins storage beyond retention; a newly enabled destination starts behind its cursor.
+- [ ] Phase 9: audio (depends on 17.5).
+  - [ ] 17.9a Every routed source delayed with the video by default (the streamed AAC mix stored with it); A/V offset at splices measured.
+  - [ ] 17.9b Sources kept live (microphone, music, alerts), per bus or per destination, behind a privacy warning: a separate mix, decode and re-encode path, off in the Competitive profile, cost measured (needs 9.4b for per-destination mixes).
+- [ ] Phase 10: GPUI (depends on 17.1b and 17.5).
+  - [ ] 17.10a Quick control in the transport bar: current and target delay, time left to build, protection state in words and not by colour alone, degraded indicator, Return to live, presets in a popover.
+  - [ ] 17.10b Settings: seconds and MM:SS entry kept in sync, slider by the second, steppers, validation while typing, preferred unit saved; global or per-destination delay, storage mode and folder, RAM and disk budgets with the size estimate, filler, emergency media, return policy, audio options, profile, failure behaviour; preferences format raised with a migration.
+  - [ ] 17.10c User presets: add, rename, bind to a shortcut, saved with the preferences, each within 0..=1200 s.
+  - [ ] 17.10d Shortcuts: last delay on, off, increase, decrease, apply a preset, emergency protection, return to live; in-app first, global shortcuts with an OS adapter for the global hotkeys port (ADR-0065).
+  - [ ] 17.10e Keyboard navigation, screen reader labels and a confirmation before a large drop in protection.
+- [ ] Phase 11: performance and validation (depends on the phases it measures).
+  - [ ] 17.11a Benchmark protocol of the specification (§ 15, scenarios B1 to B13) run on Windows reference machines, raw results in `bench-results/` and a section in `docs/benchmarks.md`; the budgets confirmed or revised from the evidence.
+  - [ ] 17.11b Long sessions of 2, 8 and 24 h with a 20-minute delay: no memory growth, no drift, many ring wraps, hundreds of delay changes.
+  - [ ] 17.11c Linux and macOS, and NVIDIA, AMD, Intel and software encoders, each verified or marked untested.
+  - [ ] 17.11d User guide: what the protection covers and what it cannot (data already sent, platform buffers, lowered delays, destinations at 0).
+
 ## Task completion evidence template
 
 ```text
