@@ -29,9 +29,9 @@ use crate::tokens::{font_size, px, radius, spacing};
 
 /// What the page says about the recordings in this build. Keep it true.
 const IN_THIS_BUILD: [&str; 4] = [
-    "Record captures the primary display, video only, on Windows.",
+    "On Windows, Record captures the primary display; with NVENC, the active scene once it holds a source.",
     "Recordings are MP4 files named by the pattern under File names, by default after the date and time they start.",
-    "Record captures no canvas or scene yet, so {canvas} and {scene} stay empty.",
+    "File names do not take the canvas or the scene yet, so {canvas} and {scene} stay empty.",
     "If the chosen folder cannot be reached, recording does not start; nothing is written elsewhere.",
 ];
 /// What the page will hold.
