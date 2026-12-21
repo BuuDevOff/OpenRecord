@@ -8,7 +8,8 @@
 //!   levels, against the formulas;
 //! - limiter: no output sample above the ceiling over loud bursts,
 //!   impulses, steps from silence, a reset and a ceiling lowered
-//!   mid-burst;
+//!   mid-burst (each frame held to the ceiling it entered with, so a
+//!   loud frame already in the delay line is scaled, not clipped);
 //! - gate: it opens and closes at its thresholds;
 //! - every effect: reported latency equals the measured delay, parameter
 //!   changes leave no click, and silence decays to exact zeros with no
@@ -431,10 +432,13 @@ fn the_limiter_never_exceeds_its_ceiling_over_loud_bursts() {
 fn a_ceiling_lowered_mid_burst_is_never_exceeded() {
     let mut limiter = Limiter::new(5.0, LimiterParams::default());
     limiter.prepare(ProcessSpec::engine());
+    let latency = limiter.latency();
     let left = noise(3.0, 48_000, 7);
     let right = sine(440.0, 3.0, 48_000.0, 48_000);
-    // From -1 dB to -12 dB at frame 24 000: the ramp lasts 20 ms, so the
-    // allowed level is the higher ceiling only before the change.
+    // From -1 dB to -12 dB at input frame 24 000: the ramp lasts 20 ms.
+    // A frame is held to the ceiling in force when it entered, so the
+    // output at `n` is held to the ceiling of input frame `n - latency`
+    // (ADR-0111).
     let high = 10.0_f64.powf(-1.0 / 20.0);
     let changes = [(
         24_000,
@@ -443,7 +447,7 @@ fn a_ceiling_lowered_mid_burst_is_never_exceeded() {
             release_ms: 100.0,
         },
     )];
-    let ceiling = |n: usize| {
+    let entered = |n: usize| {
         if n < 24_000 {
             high
         } else {
@@ -451,6 +455,7 @@ fn a_ceiling_lowered_mid_burst_is_never_exceeded() {
             10.0_f64.powf((-1.0 - 11.0 * t) / 20.0) * (1.0 + 1e-12)
         }
     };
+    let ceiling = |n: usize| entered(n.saturating_sub(latency));
     let out_peak = limit_stereo(&mut limiter, &left, &right, &ceiling, &changes);
     println!(
         "limiter ceiling change: output peak {:.4} dB, clamped samples {}, largest clamp {:.3e}",
@@ -459,29 +464,35 @@ fn a_ceiling_lowered_mid_burst_is_never_exceeded() {
         limiter.backstop_excess()
     );
     assert!(out_peak <= high);
-    // Under a sustained burst the frames entering at the lower ceiling
-    // pull the averaged gain down for the frames already in the delay
-    // line: the clamp only absorbs rounding.
     assert!(limiter.backstop_excess() < 1e-9);
 
-    // A known limit: a loud frame already in the delay line when the
-    // ceiling is lowered, followed by quiet, is held to the ceiling in
-    // force only by the final clamp, which clips it.
+    // A loud frame already in the delay line when the ceiling is
+    // lowered, followed by quiet: it leaves at the ceiling it entered
+    // with, scaled by the gain like its neighbours, not clipped.
     let mut limiter = Limiter::new(5.0, LimiterParams::default());
     limiter.prepare(ProcessSpec::engine());
     let mut left = sine(440.0, 0.01, 48_000.0, 48_000);
     left[23_990] = 4.0;
     let right = left.clone();
-    let out_peak = limit_stereo(&mut limiter, &left, &right, &ceiling, &changes);
+    let mut output = left.clone();
+    run(&mut limiter, &mut output[..24_000], 480);
+    limiter.set_params(changes[0].1);
+    run(&mut limiter, &mut output[24_000..], 480);
+    let loud = f64::from(output[23_990 + latency]);
     println!(
-        "limiter ceiling change with a loud frame in flight: output peak {:.4} dB, clamped \
-         samples {}, largest clamp {:.3e} ({:.2} dB)",
-        db(out_peak),
+        "limiter ceiling change with a loud frame in flight: that frame leaves at {:.4} dB \
+         (entered at -1 dB), clamped samples {}, largest clamp {:.3e}",
+        db(loud.abs()),
         limiter.backstop_samples(),
         limiter.backstop_excess(),
-        db(1.0 + limiter.backstop_excess())
     );
-    assert!(out_peak <= high);
+    assert!(limiter.backstop_excess() < 1e-9);
+    assert!(loud <= high && loud > high * (1.0 - 1e-6), "{loud}");
+    // The stereo run checks every sample against its entry ceiling.
+    let mut limiter = Limiter::new(5.0, LimiterParams::default());
+    limiter.prepare(ProcessSpec::engine());
+    limit_stereo(&mut limiter, &left, &right, &ceiling, &changes);
+    assert!(limiter.backstop_excess() < 1e-9);
 }
 
 // ------------------------------------------------------------- gate

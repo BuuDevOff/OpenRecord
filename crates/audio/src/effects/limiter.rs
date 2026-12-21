@@ -13,14 +13,17 @@
 //! Every `r[k]` with `k` in `n−L..=n` is at most `g_req[n−L]`, because
 //! each of those windows contains frame `n−L`. Their average is too, so
 //! the delayed frame `x[n−L]` leaves at or below the ceiling: the
-//! guarantee is structural, not tuned. A final clamp to the ceiling
-//! absorbs floating-point rounding of the product. It also holds a frame
-//! that was already in the delay line when the ceiling was lowered: under
-//! a sustained signal the frames entering at the lower ceiling pull the
-//! averaged gain down in time, but a loud frame followed by quiet is
-//! clipped by the clamp (2.65 dB for a 5 ms lookahead and a ceiling
-//! lowered from −1 to −12 dB just after it). [`Limiter::backstop_samples`]
-//! and [`Limiter::backstop_excess`] count what the clamp touches.
+//! guarantee is structural, not tuned.
+//!
+//! The ceiling a frame is held to is the one in force when it **entered**
+//! the delay line (ADR-0111): each frame keeps its entry ceiling beside
+//! it in the line. A ceiling change therefore reaches the output one
+//! latency later, on the same frames it reached at the input, and a
+//! frame already in the line when the ceiling is lowered leaves at the
+//! ceiling it was limited for instead of being clipped. A final clamp to
+//! that entry ceiling absorbs floating-point rounding of the product;
+//! [`Limiter::backstop_samples`] and [`Limiter::backstop_excess`] count
+//! what it touches.
 //!
 //! The lookahead is configuration, fixed at [`Limiter::new`]: it sets the
 //! latency and the size of the delay lines that [`Effect::prepare`]
@@ -125,6 +128,8 @@ pub struct Limiter {
     channels: usize,
     /// Planar delay lines, `lookahead` samples per channel.
     delay: Vec<f32>,
+    /// The ceiling (a gain) each frame in the delay line entered with.
+    delay_ceiling: Vec<f64>,
     delay_pos: usize,
     minimum: SlidingMin,
     /// The last `lookahead + 1` released gains and their sum.
@@ -155,6 +160,7 @@ impl Limiter {
             sample_rate: 0.0,
             channels: 0,
             delay: Vec::new(),
+            delay_ceiling: Vec::new(),
             delay_pos: 0,
             minimum: SlidingMin::default(),
             average: Vec::new(),
@@ -208,6 +214,7 @@ impl Limiter {
         self.ceiling = db_to_gain(self.ceiling_db.value());
         self.ceiling_target = self.ceiling;
         self.delay.fill(0.0);
+        self.delay_ceiling.fill(self.ceiling);
         self.delay_pos = 0;
         self.minimum.clear();
         self.average.fill(1.0);
@@ -228,6 +235,7 @@ impl Effect for Limiter {
         self.ceiling_db.prepare(self.sample_rate, SMOOTHING_SECONDS);
         self.release = one_pole(f64::from(self.params.release_ms) / 1000.0, self.sample_rate);
         self.delay = vec![0.0; self.channels * self.lookahead];
+        self.delay_ceiling = vec![1.0; self.lookahead];
         self.average = vec![1.0; self.lookahead + 1];
         self.minimum.prepare(self.lookahead + 1);
         self.backstop = 0;
@@ -254,10 +262,9 @@ impl Effect for Limiter {
             if !self.ceiling_db.is_settled() {
                 self.ceiling = db_to_gain(self.ceiling_db.next_value());
             }
-            let ceiling = self.ceiling;
             // While the ceiling moves, frames entering the delay line
             // are held to the lower of where it is and where it goes.
-            let entry = ceiling.min(self.ceiling_target);
+            let entry = self.ceiling.min(self.ceiling_target);
             let peak = block.frame_peak(n, channels);
             let required = if peak > entry { entry / peak } else { 1.0 };
             let minimum = self.minimum.push(self.frame, required);
@@ -278,6 +285,15 @@ impl Effect for Limiter {
             }
             let gain = (self.sum / window).min(1.0);
             self.gain = gain;
+            // The frame leaving the line is held to the ceiling it
+            // entered with: `gain ≤ entry / peak` for that frame.
+            let limit = if lookahead == 0 {
+                entry
+            } else {
+                let held = self.delay_ceiling[self.delay_pos];
+                self.delay_ceiling[self.delay_pos] = entry;
+                held
+            };
 
             for c in 0..channels {
                 let input = block.get(c, n);
@@ -290,14 +306,14 @@ impl Effect for Limiter {
                     out
                 };
                 let mut y = f64::from(delayed) * gain;
-                if y.abs() > ceiling {
-                    self.backstop_excess = self.backstop_excess.max(y.abs() / ceiling - 1.0);
-                    y = ceiling.copysign(y);
+                if y.abs() > limit {
+                    self.backstop_excess = self.backstop_excess.max(y.abs() / limit - 1.0);
+                    y = limit.copysign(y);
                     self.backstop += 1;
                 }
                 let mut sample = y as f32;
                 // Rounding to `f32` may land one ulp above the ceiling.
-                while f64::from(sample.abs()) > ceiling {
+                while f64::from(sample.abs()) > limit {
                     sample = f32::from_bits(sample.to_bits() - 1);
                 }
                 block.set(c, n, sample);
