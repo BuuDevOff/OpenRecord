@@ -45,6 +45,24 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — A saved SRT passphrase can be removed from the form (9.3d gap)
+
+- Editing an SRT destination that has a saved passphrase shows Remove
+  passphrase (then Keep passphrase to undo); saved with the field empty,
+  the form sends `SrtPassphraseChange::Remove`, which the destination
+  service already handled. A passphrase typed after all replaces the
+  saved one instead.
+- Tests: `a_saved_passphrase_is_removed_only_when_asked_and_nothing_is_typed`
+  (form model: nothing to remove without a saved passphrase or off SRT,
+  a typed passphrase wins, an empty field without the ask keeps it) and
+  `a_saved_srt_passphrase_can_be_removed_from_the_form` (through the
+  page and the real service over the in-memory credential store: the
+  passphrase is deleted, the stream key stays, a stream start resolves
+  no passphrase, and the reopened form offers no removal). 6 passphrase
+  tests passed; clippy `-D warnings` clean on the UI crate.
+- Not seen on screen. For the owner: edit an SRT destination with a
+  passphrase, press Remove passphrase, save, reopen.
+
 ### 2026-12-21 — The disk space levels of Record are settings
 
 - `TASK.md` 8.4b, part: the warning and stop levels in the preferences.

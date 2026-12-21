@@ -21,7 +21,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - An SRT destination takes a passphrase in Settings > Destinations, kept
   in the system's credential store like the stream key. An SRT address
   that carries a passphrase or stream ID says which field each belongs
-  in.
+  in. A saved passphrase is removed with Remove passphrase when the
+  destination is edited.
 - Record does not start when the disk is almost full, says when space
   runs low, and stops on its own before the disk is full, keeping the
   file; a 256 MiB reserve is held while it records so the last fragment
