@@ -13,6 +13,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- Effect presets can be renamed from the effects editor, and four built-in
+  presets (Voice, Voice in a noisy room, Even levels, No clipping) can be
+  applied to any mixer strip as one undo step.
 - Sound in Go Live (ADR-0075, proposed): the program pipeline encodes the
   routed audio tracks once and streams the routing's streaming mix (the
   Master mix by default) with the picture, on the audio engine's clock.

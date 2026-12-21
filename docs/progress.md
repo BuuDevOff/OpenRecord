@@ -44,6 +44,23 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — Effect presets renamed, and built-in presets
+
+- Task / milestone: 6.7f ticked (rename in the editor, factory
+  presets); 6.7g opened (export and import as files).
+- Commits: `9c9fda2` (four factory chains in the domain, applied by the
+  routing service as one undoable edit), `4b0fc2b` (Rename on each saved
+  preset and the Built in list in the effects editor).
+- Evidence: headless GPUI tests (48 mixer tests passed): a preset
+  renamed from its row is kept by the routing and not saved twice, a
+  blank name is refused, Escape keeps the name; a built-in preset
+  applied to Desktop Audio and undone in one step; the Tab order with
+  Rename and the built-in presets. Domain: every factory preset is well
+  formed, named once and ends on the limiter. Service: a factory preset
+  applies once, a second time changes nothing, an unknown index is
+  refused, and nothing is stored with the user's presets.
+- Not verified: the editor on screen; the presets' sound on real audio.
+
 ### 2026-12-21 — Sound in Go Live, the camera component in the setup, studio mode planned
 
 - Task / milestone: none ticked. 9.4b and 9.6c progress (ADR-0075,

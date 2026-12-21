@@ -601,8 +601,9 @@ values tuned on real microphones, which no test here has.
     passes transients (a click, a hard-gated tone's edges), and holds
     the bins a sound opened for about 50 ms after it, so the noise just
     after a word is reduced less (21.1 dB instead of 30 at 100 ms);
-  - no factory presets, and effect presets cannot be exported or
-    imported as files; no sidechain input, no true-peak limiting;
+  - effect presets cannot be exported or imported as files; the four
+    factory presets (6.7f) are fixed chains that were not tuned on real
+    voices; no sidechain input, no true-peak limiting;
   - only sample rates and blocks generated in tests and the simulated
     devices of the engine tests were exercised; no effect has processed
     a real device stream;
@@ -768,8 +769,14 @@ values tuned on real microphones, which no test here has.
   pointer; Ctrl+Z typed in the name field leaves the routing's undo
   alone; a delete the routing refuses shows the reason and the list is
   read again. Saving reads the applied routing, which is the draft
-  unless the routing has issues. Not looked at on screen; no rename
-  from the editor.
+  unless the routing has issues. Not looked at on screen.
+- Rename and factory presets (6.7f), same file: a preset renamed from
+  its row is kept by the routing and not saved twice, a blank name is
+  refused and Escape keeps the name; a built-in preset applied to
+  Desktop Audio and undone in one step. `effect_preset.rs`: every
+  factory preset is well formed, named once and ends on the limiter;
+  `effect_presets.rs`: a factory preset applies as one undoable edit
+  and is not stored with the user's presets.
 - Measured (`cargo test -p openrecord-audio --test effects --
   --nocapture`, debug build, Windows 11): EQ worst error 2.89e-7 dB
   over the 185 points; EQ bands in series 8.75e-8 dB; compressor curve
