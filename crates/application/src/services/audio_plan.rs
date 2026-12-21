@@ -17,6 +17,10 @@
 //! - The effect chain of each node (ADR-0071) becomes a [`ChainPlan`]
 //!   on the node's key; the plan lists them all, so a chain removed
 //!   from the document is removed from the engine.
+//!
+//! [`monitoring`] then checks the plan against the monitor device: buffer
+//! sizes, the latency of each path to the Monitor bus, and the
+//! connections into it muted to prevent feedback (ADR-0113).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,6 +36,8 @@ use crate::ports::audio_engine::{
     ChainPlan, ConnectionPlan, GraphPlan, MixPlan, NodeKey, NodeKind, NodePlan, SourceKey,
     SourcePlan, TapId,
 };
+
+pub mod monitoring;
 
 /// The engine key of a document node.
 #[must_use]
