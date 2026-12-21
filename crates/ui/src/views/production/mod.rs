@@ -33,6 +33,8 @@ mod stream_status;
 mod surfaces;
 mod transport;
 #[cfg(test)]
+mod keyboard_flow_tests;
+#[cfg(test)]
 mod transport_tests;
 mod workspace;
 
