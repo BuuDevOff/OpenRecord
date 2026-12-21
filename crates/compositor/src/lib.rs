@@ -22,8 +22,12 @@
 //!   [`CpuSceneCompositor::compose_transition`]. The Direct3D 11 pass that
 //!   mirrors it is later work (`TASK.md` 5.7b).
 //!
-//! GPU compositing on Linux and macOS, masks, chroma key and color
-//! correction are later work (`TASK.md` section 4).
+//! - [`filters`]: color correction, chroma key and image mask on one
+//!   source image, the CPU reference of `D3d11SourceFilters` (Windows),
+//!   which runs them on the Direct3D 11 device.
+//!
+//! GPU compositing on Linux and macOS, and filters attached to scene
+//! layers, are later work (`TASK.md` section 4).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -34,7 +38,10 @@ mod cpu_scene;
 #[cfg(windows)]
 mod d3d11;
 #[cfg(windows)]
+mod d3d11_filters;
+#[cfg(windows)]
 mod d3d11_preview;
+pub mod filters;
 pub mod hdr;
 mod preview;
 mod preview_throttle;
@@ -48,6 +55,8 @@ pub use cpu::CpuConverter;
 pub use cpu_scene::CpuSceneCompositor;
 #[cfg(windows)]
 pub use d3d11::{D3d11Compositor, DEFAULT_OUTPUT_TEXTURES, MAX_OUTPUT_TEXTURES};
+#[cfg(windows)]
+pub use d3d11_filters::D3d11SourceFilters;
 #[cfg(windows)]
 pub use d3d11_preview::{D3d11PreviewRenderer, D3d11PreviewStats};
 #[cfg(windows)]

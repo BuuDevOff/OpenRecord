@@ -1,0 +1,198 @@
+//! Source filters on the shared Direct3D 11 device (`TASK.md` 4.7): the
+//! GPU passes of [`crate::filters`], from the constants the CPU reference
+//! derives, so both compute the same thing.
+//!
+//! Input and output are `"d3d11"` GPU frames of the device, BGRA8 or
+//! RGBA8 of straight alpha. Outputs come from a small pool per pixel
+//! format; a frame returns its texture to the pool when its last clone
+//! drops.
+
+use std::sync::Arc;
+
+use openrecord_application::ports::compositor::CompositorError;
+use openrecord_gpu::d3d11::{
+    dxgi_format, filter_output_bind_flags, ChromaKeyParams, ColorFilterParams, D3d11Device,
+    MaskParams, PooledTexture, SourceFilterEngine, TexturePool, TexturePoolConfig,
+};
+use openrecord_media_core::{PixelFormat, VideoFrame};
+
+use crate::d3d11::{gpu_error, gpu_source};
+use crate::filters::{
+    ChromaKey, ChromaKeyConstants, ColorConstants, ColorCorrection, ImageMask, MaskChannel,
+    MaskConstants,
+};
+
+/// Output textures kept per pixel format.
+const POOL_CAPACITY: usize = 2;
+/// Output textures of one format alive at once, in use or free.
+const POOL_MAX_TEXTURES: usize = 8;
+
+/// Color correction, chroma key and image mask on the Direct3D 11 device.
+#[derive(Debug)]
+pub struct D3d11SourceFilters {
+    engine: SourceFilterEngine,
+    /// Output pools, created on first use: BGRA8 then RGBA8.
+    pools: [Option<TexturePool>; 2],
+}
+
+impl D3d11SourceFilters {
+    /// The filters on `device`, compiling their shaders if needed.
+    pub fn new(device: Arc<D3d11Device>) -> Result<Self, CompositorError> {
+        Ok(Self {
+            engine: SourceFilterEngine::new(device).map_err(gpu_error)?,
+            pools: [None, None],
+        })
+    }
+
+    /// The device the filters run on.
+    #[must_use]
+    pub fn device(&self) -> &Arc<D3d11Device> {
+        self.engine.device()
+    }
+
+    /// `source` color-corrected, as [`crate::filters::color_correct`].
+    pub fn color_correct(
+        &mut self,
+        correction: &ColorCorrection,
+        source: &VideoFrame,
+    ) -> Result<VideoFrame, CompositorError> {
+        let params = color_params(&correction.constants()?);
+        self.run(source, |engine, guard, input, output| {
+            engine.color_correct(guard, &params, input, output)
+        })
+    }
+
+    /// `source` keyed, as [`crate::filters::chroma_key`].
+    pub fn chroma_key(
+        &mut self,
+        key: &ChromaKey,
+        source: &VideoFrame,
+    ) -> Result<VideoFrame, CompositorError> {
+        let params = chroma_key_params(&key.constants()?);
+        self.run(source, |engine, guard, input, output| {
+            engine.chroma_key(guard, &params, input, output)
+        })
+    }
+
+    /// `source` masked by `mask`, a GPU BGRA8 or RGBA8 frame of the same
+    /// device and any size, as [`crate::filters::image_mask`].
+    pub fn image_mask(
+        &mut self,
+        params: &ImageMask,
+        source: &VideoFrame,
+        mask: &VideoFrame,
+    ) -> Result<VideoFrame, CompositorError> {
+        let device = Arc::clone(self.engine.device());
+        let mask = gpu_source(mask, &device)?;
+        let source_size = gpu_source(source, &device)?.size();
+        let constants = params.constants(source_size, mask.size())?;
+        let params = mask_params(&constants);
+        self.run(source, |engine, guard, input, output| {
+            engine.image_mask(guard, &params, input, mask, output)
+        })
+    }
+
+    /// Run `pass` from the texture of `source` into a pooled texture and
+    /// wrap the result as a frame like `source`.
+    fn run(
+        &mut self,
+        source: &VideoFrame,
+        pass: impl FnOnce(
+            &SourceFilterEngine,
+            &openrecord_gpu::d3d11::ContextGuard<'_>,
+            &PooledTexture,
+            &PooledTexture,
+        ) -> Result<(), openrecord_gpu::GpuError>,
+    ) -> Result<VideoFrame, CompositorError> {
+        let device = Arc::clone(self.engine.device());
+        let input = gpu_source(source, &device)?;
+        let VideoFrame::Gpu {
+            format,
+            width,
+            height,
+            color_space,
+            pts,
+            ..
+        } = source
+        else {
+            unreachable!("gpu_source accepts GPU frames only");
+        };
+        let slot = match format {
+            PixelFormat::Bgra8 => 0,
+            PixelFormat::Rgba8 => 1,
+            other => {
+                return Err(CompositorError::Unsupported(format!(
+                    "filters take BGRA8 or RGBA8 frames, not {other:?}"
+                )))
+            }
+        };
+        if self.pools[slot].is_none() {
+            let config = TexturePoolConfig {
+                format: dxgi_format(*format).ok_or_else(|| {
+                    CompositorError::Unsupported(format!("no texture format for {format:?}"))
+                })?,
+                bind_flags: filter_output_bind_flags(),
+                misc_flags: 0,
+                capacity: POOL_CAPACITY,
+                max_textures: POOL_MAX_TEXTURES,
+            };
+            self.pools[slot] =
+                Some(TexturePool::new(Arc::clone(&device), config).map_err(gpu_error)?);
+        }
+        let Some(pool) = &self.pools[slot] else {
+            unreachable!("created above");
+        };
+        let output = pool.acquire(*width, *height).map_err(gpu_error)?;
+        {
+            let guard = device.lock_context();
+            pass(&self.engine, &guard, input, &output).map_err(gpu_error)?;
+        }
+        Ok(VideoFrame::Gpu {
+            format: *format,
+            width: *width,
+            height: *height,
+            handle: output.into_handle(),
+            color_space: *color_space,
+            pts: *pts,
+        })
+    }
+}
+
+fn color_params(c: &ColorConstants) -> ColorFilterParams {
+    let row = |r: [f32; 3]| [r[0], r[1], r[2], 0.0];
+    ColorFilterParams {
+        matrix: [row(c.matrix[0]), row(c.matrix[1]), row(c.matrix[2])],
+        inverse_gamma: c.inverse_gamma,
+        apply_gamma: u32::from(c.apply_gamma),
+        contrast: c.contrast,
+        brightness: c.brightness,
+    }
+}
+
+fn chroma_key_params(k: &ChromaKeyConstants) -> ChromaKeyParams {
+    ChromaKeyParams {
+        luma: [k.luma[0], k.luma[1], k.luma[2], 0.0],
+        to_chroma: k.to_chroma,
+        from_chroma: k.from_chroma,
+        key_chroma: k.key_chroma,
+        spill_direction: k.spill_direction,
+        similarity: k.similarity,
+        inverse_smoothness: k.inverse_smoothness,
+        spill: k.spill,
+        inverse_green: k.inverse_green,
+    }
+}
+
+fn mask_params(m: &MaskConstants) -> MaskParams {
+    MaskParams {
+        luma: [m.luma[0], m.luma[1], m.luma[2], 0.0],
+        channel: match m.channel {
+            MaskChannel::Alpha => 0,
+            MaskChannel::Luma => 1,
+        },
+        invert: u32::from(m.invert),
+        source_size: m.source_size,
+        mask_size: m.mask_size,
+        unused: [0; 2],
+    }
+}
