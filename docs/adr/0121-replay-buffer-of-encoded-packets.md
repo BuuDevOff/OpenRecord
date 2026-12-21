@@ -51,8 +51,11 @@ the packet is kept. That store (17.2a) does not exist yet.
    rest still span the length (so the buffer holds between the length
    and the length plus one GOP), then while the bytes exceed the cap. A
    GOP larger than the cap alone is dropped and the next keyframe
-   awaited, so the cap is never exceeded, at the price of an empty
-   buffer until then (counted as oversized).
+   awaited, so what the buffer holds never exceeds the cap, at the
+   price of an empty buffer until then (counted as oversized). A save in
+   progress is not counted: its snapshot keeps the packets it took alive
+   until it is written, so each concurrent save can add up to one more
+   buffer's worth of memory for its duration.
 5. **Sessions.** A video decode time that goes backwards (a new encoder
    session) empties the buffer; attaching to a new pipeline does too, as
    its codec configuration may differ.
