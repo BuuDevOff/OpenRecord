@@ -26,6 +26,7 @@ pub mod recordings_folder;
 pub mod recovery;
 pub mod resources;
 pub mod scenes;
+pub mod screenshot;
 pub mod startup_recovery;
 pub mod storage;
 pub mod streaming;
