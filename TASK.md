@@ -83,7 +83,7 @@ _The first item is a one-time action. The others are standing rules that apply t
     - [x] 2.6c.1 Recording use case (one source into one file) with the frame converter and muxing ports (ADR-0010, ADR-0011).
     - [ ] 2.6c.2 Scene and streaming use cases; audio, streaming, recovery, storage, platform and plugin ports.
       - [x] 2.6c.2a The `VolumeSpaceProbe` port and the `DiskSpaceGuard` use case (ADR-0063); the notifications, keep-awake, global hotkeys and system permissions ports and the `StayAwake` use case (ADR-0065); the plugin domain types, `PluginHostPort` and the `PluginCatalog` use case (ADR-0064); each port with an in-memory stand-in, 58 unit tests in all. None of these ports has an adapter yet (2.6d).
-      - [ ] 2.6c.2b The storage ports of ADR-0063 not written yet: `EmergencyReserve`, `SettingsArchive` and `RecordingLibrary`, planned with 8.4, 3.4 and 8.7.
+      - [ ] 2.6c.2b The storage ports of ADR-0063 not written yet: `SettingsArchive` and `RecordingLibrary`, planned with 3.4 and 8.7. `EmergencyReserve` was written with 8.4a (`ports/emergency_reserve.rs`, ADR-0084).
   - [ ] 2.6d Adapters for the storage, platform and plugin ports of ADR-0063 to ADR-0065, and their wiring in the composition root.
 - [x] Define typed errors, cancellation, lifecycle state machines, resource ownership, bounded queues, backpressure and structured tracing.
   - [x] 2.7a Typed errors (`DomainError`, `ApplicationError`, `EncoderError`, `CaptureError`), bounded queues with an explicit backpressure policy (ADR-0006), structured tracing with `tracing`.
