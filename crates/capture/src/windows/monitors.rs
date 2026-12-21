@@ -1,5 +1,6 @@
 //! Display enumeration through GDI.
 
+use openrecord_application::ports::capture::DesktopRect;
 use windows::core::{BOOL, PCWSTR};
 use windows::Win32::Foundation::{LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -22,6 +23,10 @@ pub(super) struct Monitor {
     pub width: u32,
     pub height: u32,
     pub refresh_hz: u32,
+    /// The display's rectangle on the virtual desktop, in the coordinates
+    /// the calling thread's DPI awareness sees: physical pixels for a
+    /// per-monitor aware thread, scaled ones otherwise.
+    pub bounds: DesktopRect,
 }
 
 /// Every attached display, primary first.
@@ -93,5 +98,18 @@ fn describe(handle: HMONITOR) -> Option<Monitor> {
         width: mode.dmPelsWidth,
         height: mode.dmPelsHeight,
         refresh_hz: mode.dmDisplayFrequency,
+        bounds: desktop_rect(info.monitorInfo.rcMonitor),
     })
+}
+
+/// `rect` as a desktop rectangle; an inverted rectangle is empty.
+pub(super) fn desktop_rect(rect: RECT) -> DesktopRect {
+    let width = i64::from(rect.right) - i64::from(rect.left);
+    let height = i64::from(rect.bottom) - i64::from(rect.top);
+    DesktopRect::new(
+        rect.left,
+        rect.top,
+        u32::try_from(width.max(0)).unwrap_or(u32::MAX),
+        u32::try_from(height.max(0)).unwrap_or(u32::MAX),
+    )
 }

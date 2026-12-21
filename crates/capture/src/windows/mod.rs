@@ -30,6 +30,7 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 mod d3d;
+mod displays;
 pub mod duplication;
 mod gpu_delivery;
 mod monitors;
@@ -43,8 +44,9 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use crossbeam_channel::bounded;
 use openrecord_application::ports::capture::{
-    CaptureError, CaptureSourceId, PermissionKind, PermissionState, VideoCaptureConfig,
-    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSourceDescriptor, VideoSourceKind,
+    CaptureError, CaptureRegion, CaptureSourceId, DisplayLayout, PermissionKind, PermissionState,
+    RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult, VideoCapturePort,
+    VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use openrecord_application::ApplicationError;
 use openrecord_gpu::d3d11::D3d11Device;
@@ -56,6 +58,7 @@ use windows::Graphics::Capture::{
     Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::SizeInt32;
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
@@ -63,7 +66,9 @@ use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 pub use session::{TimingSummary, WgcCaptureSession, WgcStats};
 
+use crate::region::RegionTracker;
 use crate::shared::{require_queue_capacity, DropNewestProducer, Lifecycle};
+use displays::DisplayWatch;
 use gpu_delivery::{GpuDelivery, TEXTURES_BEYOND_QUEUE};
 use session::{FrameSink, Shared, FRAME_BUFFERS, PIXEL_FORMAT};
 use window_watch::WindowWatch;
@@ -245,12 +250,43 @@ impl WindowsCapturePort {
         }
     }
 
+    /// Where each display sits on the virtual desktop, primary first, in
+    /// the order [`VideoCapturePort::enumerate`] lists them (ADR-0107).
+    #[must_use]
+    pub fn display_layout() -> Vec<DisplayLayout> {
+        displays::layout(&monitors::enumerate())
+    }
+
     /// Open `source` and also return its per-frame statistics.
     /// [`VideoCapturePort::open`] calls this and discards the statistics.
     pub fn open_with_stats(
         &self,
         source: &VideoCaptureSourceDescriptor,
         config: &VideoCaptureConfig,
+    ) -> Result<(VideoCaptureOpenResult, Arc<WgcStats>), CaptureError> {
+        self.open_capture(source, config, None)
+    }
+
+    /// Open `source` to deliver only `region` of it, and also return its
+    /// per-frame statistics (ADR-0107). Only the region is copied, on
+    /// either delivery path. The region must lie inside the source's
+    /// current size; when the source is resized it is clamped, and while
+    /// none of it is left the session delivers nothing and reports
+    /// `SignalLost`, then `SignalRestored`.
+    pub fn open_region_with_stats(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: &VideoCaptureConfig,
+        region: CaptureRegion,
+    ) -> Result<(VideoCaptureOpenResult, Arc<WgcStats>), CaptureError> {
+        self.open_capture(source, config, Some(region))
+    }
+
+    fn open_capture(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: &VideoCaptureConfig,
+        region: Option<CaptureRegion>,
     ) -> Result<(VideoCaptureOpenResult, Arc<WgcStats>), CaptureError> {
         require_queue_capacity("frame", config.frame_queue_capacity)?;
         require_queue_capacity("event", config.event_queue_capacity)?;
@@ -296,6 +332,9 @@ impl WindowsCapturePort {
         };
         let (item, size, pool, session) = open().map_err(|error| backend_error(&error))?;
         drop(winrt);
+        let region = region
+            .map(|region| region_tracker(region, size))
+            .transpose()?;
 
         // Cap the delivery rate where the OS supports it (Windows 11 24H2
         // and later); older builds ignore the request and deliver on
@@ -327,6 +366,7 @@ impl WindowsCapturePort {
             stats: Arc::clone(&stats),
             device_lost_reported: std::sync::atomic::AtomicBool::new(false),
             source_closed_reported: std::sync::atomic::AtomicBool::new(false),
+            region,
         });
 
         let on_frame = Arc::clone(&shared);
@@ -343,6 +383,11 @@ impl WindowsCapturePort {
             )
             .map_err(|error| backend_error(&error))?;
         let (closed_token, window_watch) = watch_for_closing(&item, target, &shared)?;
+        let display_watch = watch_display(target, &shared).map_err(|error| {
+            let _ = item.RemoveClosed(closed_token);
+            let _ = pool.RemoveFrameArrived(frame_token);
+            CaptureError::InitializationFailed(error.to_string())
+        })?;
 
         let session = WgcCaptureSession {
             shared,
@@ -352,6 +397,7 @@ impl WindowsCapturePort {
             frame_token,
             closed_token,
             window_watch,
+            display_watch,
         };
         let opened = VideoCaptureOpenResult {
             session: Box::new(session),
@@ -415,6 +461,51 @@ impl VideoCapturePort for WindowsCapturePort {
         self.open_with_stats(source, &config)
             .map(|(opened, _stats)| opened)
     }
+}
+
+#[async_trait]
+impl RegionCapturePort for WindowsCapturePort {
+    async fn display_layout(&self) -> Result<Vec<DisplayLayout>, ApplicationError> {
+        Ok(Self::display_layout())
+    }
+
+    async fn open_region(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+        region: CaptureRegion,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        self.open_region_with_stats(source, &config, region)
+            .map(|(opened, _stats)| opened)
+    }
+}
+
+/// The tracker of `region` on a source of `size`, checked against it.
+fn region_tracker(
+    region: CaptureRegion,
+    size: SizeInt32,
+) -> Result<Mutex<RegionTracker>, CaptureError> {
+    let source_size = (
+        u32::try_from(size.Width).unwrap_or(0),
+        u32::try_from(size.Height).unwrap_or(0),
+    );
+    Ok(Mutex::new(RegionTracker::new(region, source_size)?))
+}
+
+/// For a display, a watch that reports `SourceClosed` through `shared` once
+/// the display is detached (see `displays`); `None` for a window.
+fn watch_display(target: Target, shared: &Arc<Shared>) -> std::io::Result<Option<DisplayWatch>> {
+    let Target::Display(_) = target else {
+        return Ok(None);
+    };
+    let device_name = shared
+        .descriptor
+        .id
+        .as_str()
+        .strip_prefix(DISPLAY_ID_PREFIX)
+        .unwrap_or_default()
+        .to_owned();
+    DisplayWatch::start(device_name, Arc::clone(shared)).map(Some)
 }
 
 /// Report `SourceClosed` through `shared` when the captured item closes:

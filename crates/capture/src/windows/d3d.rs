@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
+use openrecord_application::ports::capture::CaptureRegion;
 use windows::core::Interface;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Win32::Foundation::E_INVALIDARG;
 use windows::Win32::Foundation::HMODULE;
-use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE, D3D_DRIVER_TYPE_HARDWARE};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
-    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
-    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BOX,
+    D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE,
+    D3D11_MAP_READ, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
 };
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::WinRT::Direct3D11::CreateDirect3D11DeviceFromDXGIDevice;
@@ -23,6 +25,12 @@ pub(super) struct D3dDevice {
 
 /// Create a hardware device with BGRA support, as WGC requires.
 pub(super) fn create_device() -> windows::core::Result<D3dDevice> {
+    create_device_of(D3D_DRIVER_TYPE_HARDWARE)
+}
+
+/// Create a device of `driver_type` with BGRA support. The tests use the
+/// WARP software rasterizer.
+fn create_device_of(driver_type: D3D_DRIVER_TYPE) -> windows::core::Result<D3dDevice> {
     let mut device = None;
     let mut context = None;
     // SAFETY: every out-parameter points to a local Option that lives for
@@ -30,7 +38,7 @@ pub(super) fn create_device() -> windows::core::Result<D3dDevice> {
     unsafe {
         D3D11CreateDevice(
             None,
-            D3D_DRIVER_TYPE_HARDWARE,
+            driver_type,
             HMODULE::default(),
             D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             None,
@@ -124,6 +132,63 @@ impl GpuContext {
         })
     }
 
+    /// Copy `region` of `source` into a new CPU buffer that keeps the GPU
+    /// row pitch of a `region`-sized staging texture: only the region is
+    /// copied and read back (ADR-0107).
+    pub(super) fn copy_region(
+        &mut self,
+        source: &ID3D11Texture2D,
+        region: CaptureRegion,
+    ) -> windows::core::Result<CpuImage> {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: `desc` is a valid out-parameter for the description.
+        unsafe { source.GetDesc(&raw mut desc) };
+        if region.validate((desc.Width, desc.Height)).is_err() {
+            return Err(windows::core::Error::new(
+                E_INVALIDARG,
+                "the capture region does not fit the captured texture",
+            ));
+        }
+        let staging = self.staging_for(&D3D11_TEXTURE2D_DESC {
+            Width: region.width,
+            Height: region.height,
+            ..desc
+        })?;
+        let copy_box = region_box(region);
+
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: both textures belong to `self.device` and share format and
+        // sample count; the box was checked to lie inside `source` and has
+        // the staging texture's size, so it fits at its origin. The staging
+        // texture is CPU-readable and is unmapped below before anyone else
+        // uses it.
+        let data = unsafe {
+            self.context.CopySubresourceRegion(
+                &staging,
+                0,
+                0,
+                0,
+                0,
+                source,
+                0,
+                Some(&raw const copy_box),
+            );
+            self.context
+                .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&raw mut mapped))?;
+            let len = mapped.RowPitch as usize * region.height as usize;
+            let bytes = std::slice::from_raw_parts(mapped.pData.cast::<u8>(), len);
+            let data: Arc<[u8]> = Arc::from(bytes);
+            self.context.Unmap(&staging, 0);
+            data
+        };
+        Ok(CpuImage {
+            width: region.width,
+            height: region.height,
+            stride: mapped.RowPitch,
+            data,
+        })
+    }
+
     /// The staging texture matching `source`, recreated when the size or
     /// format changes.
     fn staging_for(
@@ -160,5 +225,107 @@ impl GpuContext {
         let texture = texture.ok_or_else(windows::core::Error::empty)?;
         self.staging = Some((texture.clone(), desc));
         Ok(texture)
+    }
+}
+
+/// The copy box of `region`: one slice deep (an empty depth range copies
+/// nothing).
+pub(super) fn region_box(region: CaptureRegion) -> D3D11_BOX {
+    D3D11_BOX {
+        left: region.x,
+        top: region.y,
+        front: 0,
+        right: region.x + region.width,
+        bottom: region.y + region.height,
+        back: 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+    use windows::Win32::Graphics::Direct3D11::{D3D11_SUBRESOURCE_DATA, D3D11_USAGE_DEFAULT};
+    use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+
+    use super::*;
+
+    fn byte(value: u32) -> u8 {
+        u8::try_from(value).unwrap()
+    }
+
+    /// A BGRA texture on `device` whose pixel (x, y) is [x, y, 0x5A, 0xFF].
+    fn patterned(device: &ID3D11Device, width: u32, height: u32) -> ID3D11Texture2D {
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                pixels.extend_from_slice(&[byte(x), byte(y), 0x5A, 0xFF]);
+            }
+        }
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: width,
+            Height: height,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Usage: D3D11_USAGE_DEFAULT,
+            BindFlags: 0,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let initial = D3D11_SUBRESOURCE_DATA {
+            pSysMem: pixels.as_ptr().cast(),
+            SysMemPitch: width * 4,
+            SysMemSlicePitch: 0,
+        };
+        let mut texture = None;
+        // SAFETY: `desc` and `initial` describe `pixels`, which outlives the
+        // call; `texture` is a valid out-parameter.
+        unsafe {
+            device
+                .CreateTexture2D(
+                    &raw const desc,
+                    Some(&raw const initial),
+                    Some(&raw mut texture),
+                )
+                .unwrap();
+        }
+        texture.unwrap()
+    }
+
+    #[test]
+    fn only_the_region_is_read_back_on_warp() {
+        let device = create_device_of(D3D_DRIVER_TYPE_WARP).unwrap();
+        let source = patterned(&device.device, 64, 48);
+        let mut gpu = GpuContext::new(device);
+
+        let image = gpu
+            .copy_region(&source, CaptureRegion::new(10, 20, 7, 5))
+            .unwrap();
+        assert_eq!((image.width, image.height), (7, 5));
+        assert!(image.stride >= 7 * 4);
+        for row in 0..5_u32 {
+            for column in 0..7_u32 {
+                let at = (row * image.stride + column * 4) as usize;
+                assert_eq!(
+                    &image.data[at..at + 4],
+                    &[byte(10 + column), byte(20 + row), 0x5A, 0xFF],
+                    "pixel ({column}, {row})"
+                );
+            }
+        }
+
+        // The whole texture through the same path, then a region past an
+        // edge, which is refused before any copy.
+        let whole = gpu
+            .copy_region(&source, CaptureRegion::whole(64, 48))
+            .unwrap();
+        assert_eq!((whole.width, whole.height), (64, 48));
+        assert!(gpu
+            .copy_region(&source, CaptureRegion::new(60, 0, 5, 1))
+            .is_err());
     }
 }

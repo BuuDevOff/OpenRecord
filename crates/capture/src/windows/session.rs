@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
 use openrecord_application::ports::capture::{
-    CaptureError, CaptureEvent, CapturedVideoFrame, VideoCaptureMetricsSnapshot,
+    CaptureError, CaptureEvent, CaptureRegion, CapturedVideoFrame, VideoCaptureMetricsSnapshot,
     VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
 use openrecord_gpu::{is_device_lost_code, GpuError};
@@ -24,8 +24,10 @@ use windows::Win32::System::WinRT::Direct3D11::IDirect3DDxgiInterfaceAccess;
 
 use super::backend_error;
 use super::d3d::GpuContext;
+use super::displays::DisplayWatch;
 use super::gpu_delivery::{Copied, GpuDelivery};
 use super::window_watch::WindowWatch;
+use crate::region::RegionTracker;
 use crate::shared::{DropNewestProducer, Lifecycle};
 
 /// Buffers in the WGC frame pool. Two lets the compositor render one frame
@@ -252,6 +254,9 @@ pub(super) struct Shared {
     pub stats: Arc<WgcStats>,
     pub device_lost_reported: AtomicBool,
     pub source_closed_reported: AtomicBool,
+    /// The region a region capture keeps, clamped to the content size
+    /// (ADR-0107); `None` captures the whole content.
+    pub region: Option<Mutex<RegionTracker>>,
 }
 
 impl Shared {
@@ -349,6 +354,14 @@ impl Shared {
             }
         }
 
+        let content_size = (
+            u32::try_from(content.Width).unwrap_or(0),
+            u32::try_from(content.Height).unwrap_or(0),
+        );
+        let Some(region) = self.region_of(content_size) else {
+            return Ok(None);
+        };
+
         let relative_100ns = frame.SystemRelativeTime()?.duration;
         let pts = Timestamp::from_nanos(
             relative_100ns
@@ -363,7 +376,11 @@ impl Shared {
         match &self.sink {
             FrameSink::Readback(gpu) => {
                 let started = Instant::now();
-                let image = lock(gpu).copy(&texture)?;
+                let image = if region.covers(content_size) {
+                    lock(gpu).copy(&texture)?
+                } else {
+                    lock(gpu).copy_region(&texture, region)?
+                };
                 self.stats.record_readback(started.elapsed());
                 Ok(Some(VideoFrame::Cpu {
                     format: PixelFormat::Bgra8,
@@ -375,32 +392,44 @@ impl Shared {
                     pts,
                 }))
             }
-            FrameSink::Gpu(delivery) => {
-                let (width, height) = (
-                    u32::try_from(content.Width).unwrap_or(0),
-                    u32::try_from(content.Height).unwrap_or(0),
-                );
-                match delivery.copy(&texture, width, height, &self.stats)? {
-                    Copied::Texture(pooled) => Ok(Some(VideoFrame::Gpu {
-                        format: PixelFormat::Bgra8,
-                        width,
-                        height,
-                        handle: pooled.into_handle(),
-                        color_space: ColorSpace::SRGB,
-                        pts,
-                    })),
-                    Copied::PoolExhausted => {
-                        self.stats.pool_exhausted.fetch_add(1, Ordering::Relaxed);
-                        self.frames.record_drop();
-                        debug!(
-                            source = %self.descriptor.id,
-                            "every capture texture is held downstream; frame dropped"
-                        );
-                        Ok(None)
-                    }
+            FrameSink::Gpu(delivery) => match delivery.copy(&texture, region, &self.stats)? {
+                Copied::Texture(pooled) => Ok(Some(VideoFrame::Gpu {
+                    format: PixelFormat::Bgra8,
+                    width: region.width,
+                    height: region.height,
+                    handle: pooled.into_handle(),
+                    color_space: ColorSpace::SRGB,
+                    pts,
+                })),
+                Copied::PoolExhausted => {
+                    self.stats.pool_exhausted.fetch_add(1, Ordering::Relaxed);
+                    self.frames.record_drop();
+                    debug!(
+                        source = %self.descriptor.id,
+                        "every capture texture is held downstream; frame dropped"
+                    );
+                    Ok(None)
                 }
-            }
+            },
         }
+    }
+}
+
+impl Shared {
+    /// The part of the content of `content_size` to deliver: all of it, or
+    /// for a region capture the region clamped to it. `None` while no pixel
+    /// of the region is inside the content; `SignalLost` and
+    /// `SignalRestored` are emitted as the region leaves and comes back.
+    fn region_of(&self, content_size: (u32, u32)) -> Option<CaptureRegion> {
+        let Some(tracker) = &self.region else {
+            return Some(CaptureRegion::whole(content_size.0, content_size.1));
+        };
+        let mut tracker = lock(tracker);
+        if let Some(event) = tracker.resize(content_size) {
+            info!(source = %self.descriptor.id, ?event, "capture region changed visibility");
+            self.emit(event);
+        }
+        tracker.effective()
     }
 }
 
@@ -418,6 +447,8 @@ pub struct WgcCaptureSession {
     pub(super) closed_token: i64,
     /// Watches a captured window for closing (windows only).
     pub(super) window_watch: Option<WindowWatch>,
+    /// Watches a captured display for being detached (displays only).
+    pub(super) display_watch: Option<DisplayWatch>,
 }
 
 impl fmt::Debug for WgcCaptureSession {
@@ -438,6 +469,9 @@ impl WgcCaptureSession {
         let _ = self.pool.RemoveFrameArrived(self.frame_token);
         let _ = self.item.RemoveClosed(self.closed_token);
         if let Some(mut watch) = self.window_watch.take() {
+            watch.stop();
+        }
+        if let Some(mut watch) = self.display_watch.take() {
             watch.stop();
         }
         let _ = self.session.Close();

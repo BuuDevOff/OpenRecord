@@ -4,14 +4,17 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
+use openrecord_application::ports::capture::CaptureRegion;
 use openrecord_gpu::d3d11::{
-    copy_region, D3d11Device, GpuTimer, PooledTexture, TexturePool, TexturePoolConfig,
+    copy_region, ContextGuard, D3d11Device, GpuTimer, PooledTexture, TexturePool, TexturePoolConfig,
 };
 use openrecord_gpu::GpuError;
 use tracing::debug;
+use windows::core::Interface;
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Direct3D11::{ID3D11Texture2D, D3D11_TEXTURE2D_DESC};
 
+use super::d3d::region_box;
 use super::session::WgcStats;
 
 /// Timestamp-query sets in flight. Results arrive a frame or two after the
@@ -61,18 +64,18 @@ impl GpuDelivery {
         self.device.winrt_device()
     }
 
-    /// Copy the top-left `width` × `height` of the WGC `surface` into a
-    /// pooled texture and submit the copy, so the surface can go back to
+    /// Copy `region` of the WGC `surface` (the whole content, or the part a
+    /// region capture keeps, ADR-0107) into a pooled texture of the
+    /// region's size and submit the copy, so the surface can go back to
     /// WGC right after. GPU copy times that finished meanwhile are recorded
     /// in `stats`.
     pub(super) fn copy(
         &self,
         surface: &ID3D11Texture2D,
-        width: u32,
-        height: u32,
+        region: CaptureRegion,
         stats: &WgcStats,
     ) -> Result<Copied, GpuError> {
-        let texture = match self.pool.acquire(width, height) {
+        let texture = match self.pool.acquire(region.width, region.height) {
             Ok(texture) => texture,
             Err(GpuError::PoolExhausted { .. }) => return Ok(Copied::PoolExhausted),
             Err(error) => return Err(error),
@@ -81,7 +84,7 @@ impl GpuDelivery {
         let mut timer = self.timer.lock().unwrap_or_else(PoisonError::into_inner);
         // The timer and the pool belong to this device, whose guard is held.
         let span = timer.begin(&guard)?;
-        let copied = copy_region(&guard, texture.texture(), surface, width, height);
+        let copied = copy_rect(&guard, texture.texture(), surface, region);
         match (span, &copied) {
             (Some(span), Ok(())) => timer.end(&guard, span)?,
             (Some(span), Err(_)) => timer.abandon(&guard, span)?,
@@ -104,5 +107,164 @@ impl GpuDelivery {
             Err(error) => debug!(%error, "GPU copy timing unavailable"),
         }
         Ok(Copied::Texture(texture))
+    }
+}
+
+/// Copy `region` of `source` to the top-left of `destination`. The top-left
+/// part of a texture goes through `openrecord_gpu`'s checked copy; a region
+/// elsewhere is checked the same way here: both textures of the guard's
+/// device, one format, single-sampled, the region inside both.
+fn copy_rect(
+    guard: &ContextGuard<'_>,
+    destination: &ID3D11Texture2D,
+    source: &ID3D11Texture2D,
+    region: CaptureRegion,
+) -> Result<(), GpuError> {
+    if region.x == 0 && region.y == 0 {
+        return copy_region(guard, destination, source, region.width, region.height);
+    }
+    let device = guard.device();
+    for texture in [destination, source] {
+        // SAFETY: GetDevice only returns the creating device, with a
+        // reference.
+        let owner = unsafe { texture.GetDevice() }
+            .map_err(|error| device.error("ID3D11DeviceChild::GetDevice", &error))?;
+        if owner.as_raw() != device.device().as_raw() {
+            return Err(GpuError::WrongDevice(format!(
+                "a texture of another Direct3D 11 device than {}",
+                device.id()
+            )));
+        }
+    }
+    let (to, from) = (texture_desc(destination), texture_desc(source));
+    if to.Format != from.Format
+        || to.SampleDesc.Count != 1
+        || from.SampleDesc.Count != 1
+        || region.validate((from.Width, from.Height)).is_err()
+        || region.width > to.Width
+        || region.height > to.Height
+    {
+        return Err(GpuError::Invalid(format!(
+            "cannot copy {}x{} at ({}, {}) from a {}x{} texture of format {} into a {}x{} \
+             texture of format {}",
+            region.width,
+            region.height,
+            region.x,
+            region.y,
+            from.Width,
+            from.Height,
+            from.Format.0,
+            to.Width,
+            to.Height,
+            to.Format.0
+        )));
+    }
+    let copy_box = region_box(region);
+    // SAFETY: both textures were checked to belong to the guard's device and
+    // to share format and sample count; the box lies inside `source` and has
+    // a size that fits `destination` at its origin. Subresource 0 exists in
+    // every texture. The guard gives this thread the context.
+    unsafe {
+        guard.context().CopySubresourceRegion(
+            destination,
+            0,
+            0,
+            0,
+            0,
+            source,
+            0,
+            Some(&raw const copy_box),
+        );
+    }
+    Ok(())
+}
+
+/// The description of `texture`.
+fn texture_desc(texture: &ID3D11Texture2D) -> D3D11_TEXTURE2D_DESC {
+    let mut desc = D3D11_TEXTURE2D_DESC::default();
+    // SAFETY: `desc` is a valid out-parameter for the description.
+    unsafe { texture.GetDesc(&raw mut desc) };
+    desc
+}
+
+#[cfg(test)]
+mod tests {
+    use openrecord_gpu::d3d11::{read_texture, write_texture, AdapterPreference};
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+
+    use super::*;
+
+    fn byte(value: u32) -> u8 {
+        u8::try_from(value).unwrap()
+    }
+
+    /// A BGRA texture on `device` whose pixel (x, y) is [x, y, 0x3C, 0xFF].
+    fn patterned(device: &D3d11Device, width: u32, height: u32) -> ID3D11Texture2D {
+        let texture = device
+            .create_texture(width, height, DXGI_FORMAT_B8G8R8A8_UNORM, 0, 0)
+            .unwrap();
+        let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                pixels.extend_from_slice(&[byte(x), byte(y), 0x3C, 0xFF]);
+            }
+        }
+        write_texture(&device.lock_context(), &texture, &pixels, width * 4).unwrap();
+        texture
+    }
+
+    #[test]
+    fn a_region_of_the_surface_lands_in_a_pooled_texture_of_its_size_on_warp() {
+        let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
+        let surface = patterned(&device, 96, 64);
+        let delivery = GpuDelivery::new(Arc::clone(&device), 2).unwrap();
+        let stats = WgcStats::default();
+
+        let region = CaptureRegion::new(30, 12, 9, 6);
+        let Copied::Texture(pooled) = delivery.copy(&surface, region, &stats).unwrap() else {
+            panic!("the pool had a free texture");
+        };
+        assert_eq!(pooled.size(), (9, 6));
+        let image = read_texture(&device.lock_context(), pooled.texture()).unwrap();
+        for row in 0..6_u32 {
+            assert_eq!(
+                image.row(row)[..4],
+                [30, byte(12 + row), 0x3C, 0xFF],
+                "first pixel of row {row}"
+            );
+            assert_eq!(
+                image.row(row)[8 * 4..9 * 4],
+                [38, byte(12 + row), 0x3C, 0xFF],
+                "last pixel of row {row}"
+            );
+        }
+
+        // The top-left corner goes through the shared checked copy.
+        let Copied::Texture(corner) = delivery
+            .copy(&surface, CaptureRegion::new(0, 0, 4, 4), &stats)
+            .unwrap()
+        else {
+            panic!("the pool had a free texture");
+        };
+        let image = read_texture(&device.lock_context(), corner.texture()).unwrap();
+        assert_eq!(image.row(3)[12..16], [3, 3, 0x3C, 0xFF]);
+    }
+
+    #[test]
+    fn a_region_past_the_surface_is_refused() {
+        let device = D3d11Device::create(AdapterPreference::Warp).unwrap();
+        let surface = patterned(&device, 16, 16);
+        let delivery = GpuDelivery::new(Arc::clone(&device), 2).unwrap();
+        let stats = WgcStats::default();
+        assert!(matches!(
+            delivery.copy(&surface, CaptureRegion::new(10, 10, 8, 4), &stats),
+            Err(GpuError::Invalid(_))
+        ));
+        let other = D3d11Device::create(AdapterPreference::Warp).unwrap();
+        let foreign = patterned(&other, 16, 16);
+        assert!(matches!(
+            delivery.copy(&foreign, CaptureRegion::new(1, 1, 4, 4), &stats),
+            Err(GpuError::WrongDevice(_))
+        ));
     }
 }
