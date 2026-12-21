@@ -697,15 +697,22 @@ fn a_power_cut_keeps_what_was_synced() {
             let journal = journal_of(&dir, NAME);
             assert!(journaled(&journal) <= synced);
 
-            let Some(expected) = reference.checkpoint_at(synced) else {
-                // Not even the init segment was synced (the durability
-                // thread can lag behind): nothing can be recovered, and
-                // nothing is claimed.
+            // A checkpoint of the init segment alone holds no media.
+            let media = reference
+                .checkpoint_at(synced)
+                .filter(|checkpoint| checkpoint.fragments > 0);
+            let Some(expected) = media else {
+                // Not even the first fragment was synced (the durability
+                // thread can lag behind, more so on a loaded machine):
+                // nothing can be recovered, and nothing is claimed.
                 assert!(handle);
                 let session = scan_session(&recovery(), &dir, NAME);
                 assert!(!session.status.is_repairable(), "{}", session.status);
-                assert_eq!(session.confirmed, None);
-                println!("power cut before the first sync ({lost:?})");
+                // The journal may confirm the init segment, never media.
+                assert!(session
+                    .confirmed
+                    .is_none_or(|content| content.bytes <= reference.init_len()));
+                println!("power cut before the first synced fragment ({lost:?})");
                 continue;
             };
             let session = recover_prefix(&dir, NAME, &reference, expected);

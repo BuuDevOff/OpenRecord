@@ -1,0 +1,109 @@
+# ADR-0121: Replay buffer of encoded packets
+
+- **Status:** Proposed
+- **Date:** 2026-12-22
+- **Authors:** BuuDevOff
+- **Related:** `TASK.md` 8.3 (replay buffer), 8.7 (replay save), 17.2c and
+  17.2d (the program pipeline hook and the replay buffer as a cursor of
+  the shared packet store). Code:
+  `crates/application/src/services/replay_buffer.rs` (`ReplayBuffer`,
+  `ReplaySettings`, `ReplayClip`, `spawn_save`), the hook in
+  `crates/application/src/services/program_output.rs`
+  (`ProgramPipeline::attach_replay`, `ProgramOutputs::set_replay`,
+  `ProgramOutputs::save_replay`). Builds on ADR-0061 §6 (replay ring),
+  ADR-0089 (shared encoded packet store, §4 on copies), ADR-0050 (NVENC
+  arenas), ADR-0072 and ADR-0075 (program pipeline and its sound).
+- **Supersedes / superseded by:** none. Meant to be folded into ADR-0089's
+  store when 17.2a exists.
+
+## Context
+
+TASK.md 8.3 asks for a 15-second replay buffer of encoded packets with
+an explicit memory cap, without keeping raw frames. ADR-0061 §6
+designed a RAM ring that holds the packets' `Bytes` by reference count;
+ADR-0089 later decided that the replay buffer is a reader (a cursor) of
+a shared packet store, and that the store copies each payload because a
+held `Bytes` can pin an NVENC output arena (4 MiB each) for as long as
+the packet is kept. That store (17.2a) does not exist yet.
+
+## Decision
+
+1. **An application service of its own, until the store exists.**
+   `ReplayBuffer` keeps its own memory, with a push and snapshot surface
+   a store cursor can take over later (17.2d). It is not a second ring
+   beside the store: when 17.2a lands, the buffer becomes a cursor and
+   this memory goes away.
+2. **Copies, not references.** Each payload is copied once on push
+   (`Bytes::copy_from_slice`), following ADR-0089 §4 rather than the
+   reference counts of ADR-0061 §6, so the cap bounds the real memory.
+   Only `EncodedPacket` values are taken: no frame, texture or sample
+   buffer can enter the buffer.
+3. **Whole GOPs.** Packets are held in groups, each from a video
+   keyframe; a video packet before the first keyframe is left out
+   (counted). Audio goes with the GOP whose keyframe presents at or
+   before it, so audio that reaches the fan-out a little late still
+   lands where it plays; audio before the oldest keyframe is left out.
+4. **Length and cap.** Settings: 1 to 1200 whole seconds (15 by
+   default, the content limit of ADR-0089), and a cap of 1 MiB to
+   4 GiB (64 MiB by default: 15 s and a GOP up to about 30 Mbit/s). What
+   counts against the cap is every payload plus a fixed bookkeeping cost
+   per packet. After every push, GOPs leave from the front while the
+   rest still span the length (so the buffer holds between the length
+   and the length plus one GOP), then while the bytes exceed the cap. A
+   GOP larger than the cap alone is dropped and the next keyframe
+   awaited, so the cap is never exceeded, at the price of an empty
+   buffer until then (counted as oversized).
+5. **Sessions.** A video decode time that goes backwards (a new encoder
+   session) empties the buffer; attaching to a new pipeline does too, as
+   its codec configuration may differ.
+6. **Save.** A snapshot is taken under the buffer's lock (reference
+   counts on the buffer's own copies, sorted by decode time and rebased
+   to zero at the first keyframe outside the lock), then written through
+   the existing `MuxingPort`, on the caller's thread or on a thread of
+   its own (`openrecord-replay-save`). Pushes go on meanwhile; nothing
+   stops. Fragmented MP4 and Matroska are the intended containers; the
+   port refuses what a container does not take.
+7. **Hook.** The fan-out pushes the video and the recorded audio tracks
+   (the tracks a recording's file has) while a buffer is attached; with
+   none attached it costs one check per packet and holds nothing. The
+   replay rides along a recording or a stream: `set_replay` never starts
+   or keeps a pipeline on its own, and the buffer keeps what it holds
+   when the outputs stop, so it can still be saved.
+
+## Options considered
+
+- **The reference-counted ring of ADR-0061 §6:** no copy, but a held
+  packet can pin a 4 MiB encoder arena, so a byte cap on payloads would
+  not bound memory. Rejected for the reason ADR-0089 §4 gives.
+- **Wait for the store of 17.2a:** nothing usable for 8.3 until phase 2
+  of section 17 is done. Rejected; the surface is kept small so the
+  store can take it over.
+- **A pipeline of its own for the replay:** a second capture and encoder
+  would double the GPU and CPU cost. Rejected; the replay is fed by the
+  program pipeline that already runs.
+
+## Consequences
+
+- One copy of each held payload: at 6 Mbit/s about 750 kB/s of copying
+  on the fan-out thread, under the buffer's lock. The lock is otherwise
+  held only for a snapshot's reference counts.
+- One allocation per held packet; ADR-0089's fixed pools (17.2a) are not
+  part of this buffer.
+- Holding at least the length means the memory to plan for is the
+  length plus one GOP at the stream's peak rate.
+- The app does not offer it yet: no Replay button action, no settings
+  page, no preferences format change, no hotkey. Those belong to 8.7 and
+  to the desktop wiring.
+
+## Open questions
+
+1. Should a replay feed the stream's audio track rather than the
+   recorded tracks when they differ?
+2. Should the replay keep a pipeline running on its own (an always-on
+   replay without recording or streaming)? Today it does not.
+3. Default cap: a fixed 64 MiB, or derived from the stream's bitrate?
+
+## Compliance and license notes
+
+No new dependency. Uses `bytes`, `thiserror` and the standard library,
+which the application crate already depends on.

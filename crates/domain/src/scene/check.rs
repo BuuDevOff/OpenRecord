@@ -16,11 +16,12 @@ use crate::errors::DomainError;
 use crate::ids::{SceneId, SceneItemId, SourceId};
 use crate::source::{CaptureTarget, Source, SourceKind};
 
+use super::effects::{BlendMode, ChromaKey, ColorCorrection, EffectProblem, SourceFilter};
 use super::item::{ItemContent, Scene, SceneItem};
 use super::limits::{
-    MAX_CAPTURE_KEY_BYTES, MAX_CAPTURE_LABEL_BYTES, MAX_EDGE, MAX_ITEMS, MAX_ITEMS_PER_SCENE,
-    MAX_NAME_CHARS, MAX_NESTING_DEPTH, MAX_PATH_BYTES, MAX_POSITION, MAX_ROTATION_DEG, MAX_SCALE,
-    MAX_SCENES, MAX_SOURCES, MAX_TEXT_CHARS, MAX_TEXT_SIZE_PX,
+    MAX_CAPTURE_KEY_BYTES, MAX_CAPTURE_LABEL_BYTES, MAX_EDGE, MAX_FILTERS, MAX_ITEMS,
+    MAX_ITEMS_PER_SCENE, MAX_NAME_CHARS, MAX_NESTING_DEPTH, MAX_PATH_BYTES, MAX_POSITION,
+    MAX_ROTATION_DEG, MAX_SCALE, MAX_SCENES, MAX_SOURCES, MAX_TEXT_CHARS, MAX_TEXT_SIZE_PX,
 };
 use super::transform::{Alignment, Transform, Vec2};
 
@@ -192,6 +193,9 @@ pub enum SceneError {
     /// The settings of a source were refused.
     #[error("invalid source settings: {0}")]
     InvalidSource(SourceProblem),
+    /// A blend mode or a filter was refused (ADR-0127).
+    #[error("invalid blend mode or filter: {0}")]
+    InvalidEffect(EffectProblem),
     /// A count limit would be exceeded.
     #[error("too many items: {0}")]
     TooMany(Limit),
@@ -405,10 +409,86 @@ struct Context<'a> {
     scenes: &'a HashSet<SceneId>,
 }
 
+fn effect_range(
+    value: f32,
+    range: std::ops::RangeInclusive<f32>,
+    problem: EffectProblem,
+) -> Result<(), EffectProblem> {
+    if !value.is_finite() {
+        Err(EffectProblem::NotFinite)
+    } else if range.contains(&value) {
+        Ok(())
+    } else {
+        Err(problem)
+    }
+}
+
+fn color_correction(value: &ColorCorrection) -> Result<(), EffectProblem> {
+    effect_range(value.brightness, -1.0..=1.0, EffectProblem::Brightness)?;
+    effect_range(value.contrast, 0.0..=4.0, EffectProblem::Contrast)?;
+    effect_range(value.saturation, 0.0..=4.0, EffectProblem::Saturation)?;
+    effect_range(value.gamma, 0.1..=10.0, EffectProblem::Gamma)?;
+    effect_range(
+        value.hue_shift_degrees,
+        -180.0..=180.0,
+        EffectProblem::HueShift,
+    )
+}
+
+fn chroma_key(value: &ChromaKey) -> Result<(), EffectProblem> {
+    effect_range(value.similarity, 0.0..=1.0, EffectProblem::Similarity)?;
+    effect_range(value.smoothness, 0.0..=1.0, EffectProblem::Smoothness)?;
+    effect_range(value.spill, 0.0..=1.0, EffectProblem::Spill)
+}
+
+fn filter(value: &SourceFilter) -> Result<(), EffectProblem> {
+    match value {
+        SourceFilter::ColorCorrection(correction) => color_correction(correction),
+        SourceFilter::ChromaKey(key) => chroma_key(key),
+        SourceFilter::ImageMask(mask) => {
+            mask.file
+                .as_deref()
+                .map_or(Ok(()), |file| match image_path(file) {
+                    Ok(()) => Ok(()),
+                    Err(SourceProblem::PathEmpty) => Err(EffectProblem::MaskPathEmpty),
+                    Err(SourceProblem::PathTooLong) => Err(EffectProblem::MaskPathTooLong),
+                    Err(_) => Err(EffectProblem::MaskPathControlCharacter),
+                })
+        }
+    }
+}
+
+/// Check a filter chain, as an item showing a source may hold it.
+pub(crate) fn filters(chain: &[SourceFilter]) -> Result<(), SceneError> {
+    if chain.len() > MAX_FILTERS {
+        return Err(SceneError::InvalidEffect(EffectProblem::TooManyFilters));
+    }
+    chain
+        .iter()
+        .try_for_each(filter)
+        .map_err(SceneError::InvalidEffect)
+}
+
+/// Check the blend mode and filters of `item`: any valid chain on an item
+/// showing a source; Normal and no filter on a group or a nested scene.
+pub(crate) fn effects(item: &SceneItem) -> Result<(), SceneError> {
+    match item.content {
+        ItemContent::Source(_) => filters(&item.filters),
+        ItemContent::Scene(_) | ItemContent::Group(_) => {
+            if item.blend == BlendMode::Normal && item.filters.is_empty() {
+                Ok(())
+            } else {
+                Err(SceneError::InvalidEffect(EffectProblem::NotASource))
+            }
+        }
+    }
+}
+
 fn item(item: &SceneItem, in_group: bool, context: &Context<'_>) -> Result<(), SceneError> {
     if let Some(name) = &item.name {
         stored_name(name)?;
     }
+    effects(item)?;
     match &item.content {
         ItemContent::Source(id) => {
             transform(&item.transform)?;

@@ -26,6 +26,7 @@ use super::limits::{
 use super::model::{
     BusKind, ChannelRoute, EditorLayout, NodeRef, ProcessorKind, RoutingDocument, Strip, TapPoint,
 };
+use super::outputs::{check_separation, Output};
 use super::routes::{AudioCodecChoice, DestinationMix, MixRef};
 use crate::ids::{AudioTrackId, DestinationId};
 
@@ -155,6 +156,16 @@ pub enum RoutingIssue {
     /// A destination has two mixes.
     #[error("destination {} has more than one mix", .0.get())]
     DuplicateDestinationMix(DestinationId),
+    /// A monitoring bus feeds an output that leaves the program, which
+    /// solo and the monitor's own fader would then change (TASK.md 6.1i,
+    /// ADR-0136).
+    #[error("{bus} is a monitoring bus and feeds {output}")]
+    MonitorFeedsOutput {
+        /// The monitoring bus.
+        bus: BusId,
+        /// The output it feeds.
+        output: Output,
+    },
     /// The editor layout names a node that does not exist.
     #[error("the editor layout refers to {0}, which does not exist")]
     UnknownEditorNode(NodeRef),
@@ -269,6 +280,7 @@ pub fn validate(document: &RoutingDocument) -> Result<ValidatedRouting, Vec<Rout
     check_connections(document, &mut issues);
     let order = topological_order(document, &mut issues);
     check_routes(document, &mut issues);
+    check_separation(document, &mut issues);
     check_editor(document, &document.editor, &mut issues);
     check_effects(document, &mut issues);
     if issues.is_empty() {

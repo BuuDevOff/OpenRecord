@@ -8,8 +8,9 @@ use std::time::Duration;
 use super::*;
 use crate::cancellation::CancellationToken;
 use crate::ports::recovery::{
-    Content, Discarded, FileFingerprint, Fingerprints, JournalFinding, LostBasis, LostTail,
-    RecoveryScan, StopReason, TrackContent, TrackKind, UnrecoverableReason, ValidationMismatch,
+    Content, Discarded, Dismissal, FileFingerprint, Fingerprints, JournalFinding, LostBasis,
+    LostTail, RecoveryProblem, RecoveryScan, StopReason, TrackContent, TrackKind,
+    UnrecoverableReason, ValidationMismatch,
 };
 use crate::ports::startup_recovery::OutputsInProgress;
 
@@ -73,6 +74,7 @@ fn session(name: &str, status: SessionStatus) -> SessionScan {
         leftovers: Vec::new(),
         recently_modified: false,
         problems: Vec::new(),
+        dismissal: Dismissal::None,
     }
 }
 
@@ -151,6 +153,10 @@ struct Port {
     discard_errors: Mutex<VecDeque<RecoveryError>>,
     /// When set, a repair waits for a message.
     gate: Option<Mutex<mpsc::Receiver<()>>>,
+    /// Copies of the confirmed part only, which their check finds partial.
+    confirmed_copies: Mutex<Vec<PathBuf>>,
+    /// Answers to the dismissals in turn; none left means success.
+    dismiss_errors: Mutex<VecDeque<RecoveryError>>,
 }
 
 impl Port {
@@ -212,7 +218,13 @@ impl RecoveryPort for Port {
         extent: RepairExtent,
         _cancel: &CancellationToken,
     ) -> Result<RepairOutput, RecoveryError> {
-        self.log(format!("repair {}", session.media_name()));
+        let confirmed_only = extent == RepairExtent::ConfirmedOnly;
+        let call = if confirmed_only {
+            "repair-confirmed"
+        } else {
+            "repair"
+        };
+        self.log(format!("{call} {}", session.media_name()));
         if let Some(gate) = &self.gate {
             gate.lock().unwrap().recv().unwrap();
         }
@@ -220,10 +232,16 @@ impl RecoveryPort for Port {
             return Err(error.clone());
         }
         let stem = session.media_name().trim_end_matches(".mp4").to_owned();
+        let output = path(&format!("{stem}.recovered.mp4"));
+        if confirmed_only {
+            self.confirmed_copies.lock().unwrap().push(output.clone());
+        }
         Ok(RepairOutput {
             media: session.media.clone(),
-            output: path(&format!("{stem}.recovered.mp4")),
-            content: if self.check == Check::PassPartOnly {
+            output,
+            content: if confirmed_only {
+                session.confirmed.clone().unwrap()
+            } else if self.check == Check::PassPartOnly {
                 content(2)
             } else {
                 session.recoverable.clone().unwrap()
@@ -240,7 +258,15 @@ impl RecoveryPort for Port {
         _cancel: &CancellationToken,
     ) -> Result<Validation, RecoveryError> {
         self.log(format!("validate {}", display_name(output)));
-        let found = if self.check == Check::PassPartOnly {
+        let confirmed_only = self
+            .confirmed_copies
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|copy| copy == output);
+        let found = if confirmed_only {
+            session.confirmed.clone()
+        } else if self.check == Check::PassPartOnly {
             Some(content(2))
         } else {
             session.recoverable.clone()
@@ -252,7 +278,7 @@ impl RecoveryPort for Port {
             passed: self.check != Check::Fail,
             expected: found.clone(),
             found,
-            complete: self.check != Check::PassPartOnly,
+            complete: self.check != Check::PassPartOnly && !confirmed_only,
             mismatches: if self.check == Check::Fail {
                 vec![ValidationMismatch::Bytes { offset: 812 }]
             } else {
@@ -279,6 +305,14 @@ impl RecoveryPort for Port {
             removed,
             kept: vec![validation.output.clone()],
         })
+    }
+
+    fn dismiss(&self, session: &SessionScan) -> Result<PathBuf, RecoveryError> {
+        self.log(format!("dismiss {}", session.media_name()));
+        if let Some(error) = self.dismiss_errors.lock().unwrap().pop_front() {
+            return Err(error);
+        }
+        Ok(path(&format!("{}.ordismissed", session.media_name())))
     }
 }
 
@@ -967,4 +1001,250 @@ fn earlier_copies_holding_less_or_failing_their_check_lead_to_a_new_one() {
             "{check:?}"
         );
     }
+}
+
+/// An interrupted recording after a power cut: 3 complete fragments, the
+/// journal confirms the first only.
+fn power_cut() -> SessionScan {
+    let mut power = session("power.mp4", SessionStatus::Recoverable);
+    power.confirmed = Some(content(1));
+    power.problems = vec![RecoveryProblem::NotConfirmed {
+        duration: Duration::from_secs(4),
+    }];
+    power
+}
+
+fn folder_with_power_cut() -> RecoveryScan {
+    let mut scan = folder();
+    scan.sessions.push(power_cut());
+    scan
+}
+
+#[test]
+fn choices_offer_dismissal_and_a_shorter_confirmed_part_only_where_they_apply() {
+    let (service, _) = service(Port::answering(folder_with_power_cut()));
+    assert_eq!(service.choices(), Vec::new(), "nothing before a scan");
+    service.scan().unwrap();
+    let key = |index| RecordingKey { scan: 1, index };
+    assert_eq!(
+        service.choices(),
+        [
+            // Its journal confirms every complete fragment: nothing shorter.
+            RecordingChoices {
+                key: key(0),
+                dismiss: false,
+                confirmed_part: None,
+            },
+            RecordingChoices {
+                key: key(1),
+                dismiss: true,
+                confirmed_part: None,
+            },
+            RecordingChoices {
+                key: key(2),
+                dismiss: false,
+                confirmed_part: None,
+            },
+            RecordingChoices {
+                key: key(3),
+                dismiss: false,
+                confirmed_part: Some(ConfirmedPart {
+                    duration: Duration::from_secs(2),
+                    fragments: 1,
+                    unconfirmed_fragments: 2,
+                }),
+            },
+        ]
+    );
+    let names: Vec<String> = listed(&service)
+        .recordings
+        .into_iter()
+        .map(|item| item.name)
+        .collect();
+    assert_eq!(names, ["cut.mp4", "empty.mp4", "whole.mp4", "power.mp4"]);
+}
+
+#[test]
+fn a_repair_of_the_confirmed_part_writes_a_partial_copy_that_lets_the_original_go() {
+    let mut power = power_cut();
+    // An earlier copy of every complete fragment is not what was asked.
+    power.outputs = vec![path("power.recovered-2.mp4")];
+    let mut scan = folder();
+    scan.sessions.push(power);
+    let (service, port) = service(Port::answering(scan));
+    service.scan().unwrap();
+    let key = item(&service, "power.mp4").key;
+    service.repair_confirmed(key).unwrap();
+    assert_eq!(
+        port.calls(),
+        [
+            "scan []",
+            "repair-confirmed power.mp4",
+            "validate power.recovered.mp4"
+        ]
+    );
+    let RecoveryStep::Repaired(copy) = item(&service, "power.mp4").step else {
+        panic!("not repaired");
+    };
+    assert_eq!(copy.name, "power.recovered.mp4");
+    assert_eq!(copy.kept, Duration::from_secs(2));
+    // The 2 unconfirmed fragments (4 s) and the cut end (0.3 s), and every
+    // byte after the confirmed fragment.
+    assert_eq!(
+        copy.missing,
+        Some(MissingEnd {
+            at_least: Some(Duration::from_millis(4_300)),
+            bytes: 2 * 100_000 + CUT_TAIL,
+        })
+    );
+    let answer = confirmed(&item(&service, "power.mp4"));
+    assert!(answer.partial);
+    service.remove_original(&answer).unwrap();
+    assert_eq!(
+        item(&service, "power.mp4").step,
+        RecoveryStep::Removed {
+            copy: "power.recovered.mp4".into()
+        }
+    );
+    assert_eq!(port.calls().last().unwrap(), "discard power.mp4");
+}
+
+#[test]
+fn a_repair_of_the_confirmed_part_needs_a_shorter_confirmed_part() {
+    let (service, port) = service(Port::answering(folder_with_power_cut()));
+    service.scan().unwrap();
+    assert_eq!(
+        service.repair_confirmed(item(&service, "cut.mp4").key),
+        Err(RecoveryActionError::NoConfirmedPart)
+    );
+    assert_eq!(
+        service.repair_confirmed(item(&service, "empty.mp4").key),
+        Err(RecoveryActionError::NotRepairable)
+    );
+    assert_eq!(
+        service.repair_confirmed(RecordingKey { scan: 9, index: 0 }),
+        Err(RecoveryActionError::UnknownRecording)
+    );
+    // After a repair of everything, not again.
+    let power = item(&service, "power.mp4").key;
+    service.repair(power).unwrap();
+    assert_eq!(
+        service.repair_confirmed(power),
+        Err(RecoveryActionError::AlreadyRepaired)
+    );
+    assert!(!port
+        .calls()
+        .iter()
+        .any(|call| call.starts_with("repair-confirmed")));
+}
+
+fn dismissal(item: &RecoveryItem) -> ConfirmedDismissal {
+    ConfirmedDismissal {
+        key: item.key,
+        name: item.name.clone(),
+    }
+}
+
+#[test]
+fn an_unrecoverable_recording_is_dismissed_as_confirmed_and_nothing_is_removed() {
+    let (service, port) = service(Port::answering(folder()));
+    service.scan().unwrap();
+    let empty = item(&service, "empty.mp4");
+    // A question that named another file reaches nothing.
+    let other = ConfirmedDismissal {
+        name: "cut.mp4".into(),
+        ..dismissal(&empty)
+    };
+    assert_eq!(
+        service.dismiss(&other),
+        Err(RecoveryActionError::ConfirmationOutdated)
+    );
+    service.dismiss(&dismissal(&empty)).unwrap();
+    assert_eq!(item(&service, "empty.mp4").step, RecoveryStep::Dismissed);
+    assert_eq!(port.calls(), ["scan []", "dismiss empty.mp4"]);
+    assert!(!listed(&service).busy());
+    // Once only; never a recording something can be recovered from.
+    assert_eq!(
+        service.dismiss(&dismissal(&empty)),
+        Err(RecoveryActionError::NotDismissable)
+    );
+    for name in ["cut.mp4", "whole.mp4"] {
+        assert_eq!(
+            service.dismiss(&dismissal(&item(&service, name))),
+            Err(RecoveryActionError::NotDismissable),
+            "{name}"
+        );
+    }
+    assert_eq!(port.calls(), ["scan []", "dismiss empty.mp4"]);
+    // A new scan gives new keys: the earlier answer reaches nothing.
+    service.scan().unwrap();
+    assert_eq!(
+        service.dismiss(&dismissal(&empty)),
+        Err(RecoveryActionError::UnknownRecording)
+    );
+}
+
+#[test]
+fn a_failed_dismissal_leaves_the_recording_listed_and_can_be_tried_again() {
+    let (service, port) = service(Port {
+        dismiss_errors: Mutex::new(VecDeque::from([RecoveryError::Io {
+            name: "empty.mp4.ordismissed".into(),
+            kind: io::ErrorKind::PermissionDenied,
+        }])),
+        ..Port::answering(folder())
+    });
+    service.scan().unwrap();
+    let empty = item(&service, "empty.mp4");
+    service.dismiss(&dismissal(&empty)).unwrap();
+    assert_eq!(
+        item(&service, "empty.mp4").step,
+        RecoveryStep::DismissFailed {
+            reason: "\"empty.mp4.ordismissed\" could not be read, written or removed \
+                     (permission denied)"
+                .into()
+        }
+    );
+    service.dismiss(&dismissal(&empty)).unwrap();
+    assert_eq!(item(&service, "empty.mp4").step, RecoveryStep::Dismissed);
+    assert_eq!(
+        port.calls(),
+        ["scan []", "dismiss empty.mp4", "dismiss empty.mp4"]
+    );
+}
+
+#[test]
+fn a_recording_being_written_or_a_step_running_is_not_dismissed() {
+    let outputs = Arc::new(Outputs::default());
+    let (open, gate) = mpsc::channel();
+    let (service, port) = service_over(
+        Port {
+            gate: Some(Mutex::new(gate)),
+            ..Port::answering(folder())
+        },
+        Arc::clone(&outputs),
+    );
+    let service = Arc::new(service);
+    service.scan().unwrap();
+    let empty = item(&service, "empty.mp4");
+    let cut = item(&service, "cut.mp4").key;
+    let repairing = {
+        let service = Arc::clone(&service);
+        std::thread::spawn(move || service.repair(cut))
+    };
+    while item(&service, "cut.mp4").step != RecoveryStep::Repairing {
+        std::thread::yield_now();
+    }
+    assert_eq!(
+        service.dismiss(&dismissal(&empty)),
+        Err(RecoveryActionError::Busy)
+    );
+    open.send(()).unwrap();
+    repairing.join().unwrap().unwrap();
+    outputs.start(path("empty.mp4"));
+    assert_eq!(
+        service.dismiss(&dismissal(&empty)),
+        Err(RecoveryActionError::InProgress)
+    );
+    assert!(!port.calls().iter().any(|call| call.starts_with("dismiss")));
+    assert_eq!(item(&service, "empty.mp4").step, RecoveryStep::Found);
 }

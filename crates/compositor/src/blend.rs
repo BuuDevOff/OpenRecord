@@ -13,10 +13,9 @@
 //! - Screen: `s.a · (cs + d − cs · d / 255) + (1 − s.a) · d`, that is
 //!   `s + d · (1 − s / 255)`.
 //!
-//! The port's [`BlendMode`] has only `Normal` so far, and the port is not
-//! this crate's to change: until it carries the other modes, a caller
-//! gives them per layer to the `compose_blended` methods of the
-//! compositors.
+//! The port's [`BlendMode`] carries the four modes (ADR-0127), so a layer
+//! brings its own to `compose` and transitions; the `compose_blended`
+//! methods of the compositors still override them per layer.
 
 use openrecord_application::ports::compositor::{BlendMode, CompositorError};
 
@@ -47,6 +46,9 @@ impl From<BlendMode> for LayerBlend {
     fn from(mode: BlendMode) -> Self {
         match mode {
             BlendMode::Normal => Self::Normal,
+            BlendMode::Additive => Self::Additive,
+            BlendMode::Multiply => Self::Multiply,
+            BlendMode::Screen => Self::Screen,
         }
     }
 }
@@ -176,8 +178,25 @@ mod tests {
     }
 
     #[test]
-    fn the_port_mode_maps_to_normal() {
-        assert_eq!(LayerBlend::from(BlendMode::Normal), LayerBlend::Normal);
+    fn every_port_and_scene_mode_maps_to_its_own() {
+        use openrecord_domain::scene::BlendMode as SceneMode;
+        for (scene, port, layer) in [
+            (SceneMode::Normal, BlendMode::Normal, LayerBlend::Normal),
+            (
+                SceneMode::Additive,
+                BlendMode::Additive,
+                LayerBlend::Additive,
+            ),
+            (
+                SceneMode::Multiply,
+                BlendMode::Multiply,
+                LayerBlend::Multiply,
+            ),
+            (SceneMode::Screen, BlendMode::Screen, LayerBlend::Screen),
+        ] {
+            assert_eq!(BlendMode::from(scene), port);
+            assert_eq!(LayerBlend::from(BlendMode::from(scene)), layer);
+        }
         assert_eq!(LayerBlend::default(), LayerBlend::Normal);
     }
 

@@ -14,6 +14,8 @@
 //!   editor layout;
 //! - [`routes`]: recording, streaming, VOD, monitoring and destination
 //!   mixes;
+//! - [`outputs`]: what each of those outputs hears, and monitoring kept
+//!   apart from the others;
 //! - [`validate()`](validate::validate): the checks that make a document
 //!   safe to run (unique ids, existing references, an acyclic graph,
 //!   channel bounds, limits);
@@ -24,6 +26,8 @@
 //! - [`effect_preset`]: named effect chains, applied to any node;
 //! - [`commands`]: edits that return their inverse, for undo and redo;
 //! - [`matrix`]: the inputs × tracks view of Simple mode;
+//! - [`node_editor`]: the node editor's geometry, selection, clipboard
+//!   and layout, without a toolkit (ADR-0135);
 //! - [`preset`]: named snapshots;
 //! - [`defaults`]: the document a new profile starts with.
 //!
@@ -48,6 +52,8 @@ pub mod ids;
 pub mod limits;
 pub mod matrix;
 pub mod model;
+pub mod node_editor;
+pub mod outputs;
 pub mod preset;
 pub mod routes;
 pub mod validate;
@@ -70,6 +76,7 @@ pub use model::{
     TapPoint, Track, Viewport,
 };
 pub use openrecord_media_core::ChannelLayout;
+pub use outputs::{Output, OutputMix};
 pub use preset::{AudioRoutingState, RoutingPreset};
 pub use routes::{
     AudioCodecChoice, CustomMixEntry, DestinationMix, MixRef, Monitoring, RecordingTrack, Routes,

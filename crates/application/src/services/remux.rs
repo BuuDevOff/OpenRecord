@@ -1,0 +1,362 @@
+//! The remux use case (`TASK.md` 8.7): a finished recording copied into
+//! another container, by hand or automatically after each recording.
+//!
+//! [`RemuxService::remux`], in order:
+//!
+//! 1. asks the remuxer for a plan, which reads the recording and gives
+//!    the exact length of the new file;
+//! 2. reads the free space of the recording's folder and refuses when
+//!    the new file would leave less than the headroom (by default the
+//!    critical level of ADR-0063, so a remux never brings a running
+//!    recording to its low-space stop);
+//! 3. has the remuxer write the new file next to the recording. The
+//!    recording itself is never changed or removed.
+//!
+//! [`AutoRemux`] is the optional automatic remux: off by default, or one
+//! container every finished recording is copied to.
+//!
+//! Blocking: call it from a background thread. Logs never carry a path.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use thiserror::Error;
+use tracing::{info, warn};
+
+use crate::cancellation::CancellationToken;
+use crate::ports::muxing::Container;
+use crate::ports::remux::{RemuxError, Remuxed, Remuxer};
+use crate::ports::volume_space::{SpaceThresholds, VolumeSpaceError, VolumeSpaceProbe};
+
+/// Whether finished recordings are remuxed on their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum AutoRemux {
+    /// Recordings stay as they were written.
+    #[default]
+    Off,
+    /// Each finished recording is also copied to this container.
+    To(Container),
+}
+
+/// Why a remux did not happen.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RemuxFailure {
+    /// The remuxer refused or failed.
+    #[error("{0}")]
+    Remux(RemuxError),
+    /// The recording has no folder to write next to.
+    #[error("The recording's folder is not known.")]
+    NoFolder,
+    /// Free space could not be read.
+    #[error("{0}")]
+    Space(VolumeSpaceError),
+    /// The new file and the headroom do not fit.
+    #[error("There is not enough free disk space to convert the recording.")]
+    NotEnoughSpace {
+        /// Bytes free on the volume.
+        available: u64,
+        /// Bytes the new file and the headroom need together.
+        needed: u64,
+    },
+}
+
+/// Remuxes recordings after a free-space check.
+pub struct RemuxService {
+    remuxer: Arc<dyn Remuxer>,
+    space: Arc<dyn VolumeSpaceProbe>,
+    headroom: u64,
+}
+
+impl std::fmt::Debug for RemuxService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemuxService")
+            .field("headroom", &self.headroom)
+            .finish_non_exhaustive()
+    }
+}
+
+impl RemuxService {
+    /// Remuxes with `remuxer` once `space` says the new file fits with
+    /// the default headroom ([`SpaceThresholds::DEFAULT`]'s critical
+    /// floor).
+    #[must_use]
+    pub fn new(remuxer: Arc<dyn Remuxer>, space: Arc<dyn VolumeSpaceProbe>) -> Self {
+        Self {
+            remuxer,
+            space,
+            headroom: SpaceThresholds::DEFAULT.critical_floor,
+        }
+    }
+
+    /// Keep at least `bytes` free after a remux, rather than the default.
+    #[must_use]
+    pub fn with_headroom(mut self, bytes: u64) -> Self {
+        self.headroom = bytes;
+        self
+    }
+
+    /// The containers recordings can be remuxed to.
+    #[must_use]
+    pub fn targets(&self) -> Vec<Container> {
+        self.remuxer.targets()
+    }
+
+    /// Copy `source` into a new file of `target` next to it. See the
+    /// module documentation for the order of the checks.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written.
+    pub fn remux(
+        &self,
+        source: &Path,
+        target: Container,
+        cancel: &CancellationToken,
+    ) -> Result<Remuxed, RemuxFailure> {
+        if !self.remuxer.targets().contains(&target) {
+            return Err(RemuxFailure::Remux(RemuxError::TargetUnsupported));
+        }
+        let plan = self.remuxer.plan(source, target).map_err(|error| {
+            warn!(%error, "remux refused");
+            RemuxFailure::Remux(error)
+        })?;
+        let folder = source
+            .parent()
+            .filter(|folder| !folder.as_os_str().is_empty())
+            .ok_or(RemuxFailure::NoFolder)?;
+        let available = self
+            .space
+            .space(folder)
+            .map_err(RemuxFailure::Space)?
+            .available;
+        let needed = plan.output_len.saturating_add(self.headroom);
+        if available < needed {
+            warn!(available, needed, "remux refused: not enough free space");
+            return Err(RemuxFailure::NotEnoughSpace { available, needed });
+        }
+        let remuxed = self.remuxer.remux(&plan, cancel).map_err(|error| {
+            warn!(%error, "remux failed");
+            RemuxFailure::Remux(error)
+        })?;
+        info!(
+            bytes = remuxed.bytes,
+            tracks = plan.tracks,
+            samples = plan.samples,
+            "recording remuxed"
+        );
+        Ok(remuxed)
+    }
+
+    /// What `policy` does with a recording that just finished: nothing
+    /// when it is off, else [`Self::remux`].
+    ///
+    /// # Errors
+    ///
+    /// Why the automatic remux did not happen; the recording is kept as
+    /// it is.
+    pub fn after_recording(
+        &self,
+        policy: AutoRemux,
+        finished: &Path,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Remuxed>, RemuxFailure> {
+        match policy {
+            AutoRemux::Off => Ok(None),
+            AutoRemux::To(target) => self.remux(finished, target, cancel).map(Some),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::cancellation::cancellation_pair;
+    use crate::ports::remux::RemuxPlan;
+    use crate::ports::volume_space::VolumeSpace;
+    use crate::stand_ins::InMemoryVolumeSpace;
+
+    /// Plans `len` bytes and records what it was asked.
+    struct Fake {
+        len: u64,
+        plan_error: Option<RemuxError>,
+        calls: Mutex<Vec<&'static str>>,
+    }
+
+    impl Fake {
+        fn new(len: u64) -> Arc<Self> {
+            Arc::new(Self {
+                len,
+                plan_error: None,
+                calls: Mutex::new(Vec::new()),
+            })
+        }
+        fn calls(&self) -> Vec<&'static str> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Remuxer for Fake {
+        fn targets(&self) -> Vec<Container> {
+            vec![Container::Mp4]
+        }
+        fn plan(&self, source: &Path, target: Container) -> Result<RemuxPlan, RemuxError> {
+            self.calls.lock().unwrap().push("plan");
+            if let Some(error) = self.plan_error {
+                return Err(error);
+            }
+            Ok(RemuxPlan {
+                source: source.to_path_buf(),
+                target,
+                output_len: self.len,
+                tracks: 2,
+                samples: 90,
+                duration: Duration::from_secs(3),
+            })
+        }
+        fn remux(
+            &self,
+            plan: &RemuxPlan,
+            cancel: &CancellationToken,
+        ) -> Result<Remuxed, RemuxError> {
+            self.calls.lock().unwrap().push("remux");
+            if cancel.is_cancelled() {
+                return Err(RemuxError::Cancelled);
+            }
+            Ok(Remuxed {
+                source: plan.source.clone(),
+                output: plan.source.with_extension("remuxed.mp4"),
+                bytes: plan.output_len,
+            })
+        }
+    }
+
+    fn space(available: u64) -> Arc<InMemoryVolumeSpace> {
+        Arc::new(InMemoryVolumeSpace::new(Ok(VolumeSpace {
+            available,
+            total: u64::MAX,
+        })))
+    }
+
+    fn source() -> PathBuf {
+        PathBuf::from("rec").join("clip.mp4")
+    }
+
+    #[test]
+    fn a_recording_is_remuxed_when_it_fits_with_the_headroom() {
+        let fake = Fake::new(500);
+        let probe = space(1_500);
+        let service = RemuxService::new(fake.clone(), probe.clone()).with_headroom(1_000);
+        let (_keep, cancel) = cancellation_pair();
+        let done = service.remux(&source(), Container::Mp4, &cancel).unwrap();
+        assert_eq!(done.bytes, 500);
+        assert_eq!(done.source, source());
+        assert_eq!(fake.calls(), ["plan", "remux"]);
+        assert_eq!(probe.asked(), vec![PathBuf::from("rec")]);
+    }
+
+    #[test]
+    fn too_little_space_stops_before_anything_is_written() {
+        let fake = Fake::new(500);
+        let service = RemuxService::new(fake.clone(), space(1_499)).with_headroom(1_000);
+        let (_keep, cancel) = cancellation_pair();
+        assert_eq!(
+            service.remux(&source(), Container::Mp4, &cancel),
+            Err(RemuxFailure::NotEnoughSpace {
+                available: 1_499,
+                needed: 1_500
+            })
+        );
+        assert_eq!(fake.calls(), ["plan"]);
+
+        let probe = space(0);
+        probe.set(Err(VolumeSpaceError::Unavailable));
+        let service = RemuxService::new(fake.clone(), probe);
+        assert_eq!(
+            service.remux(&source(), Container::Mp4, &cancel),
+            Err(RemuxFailure::Space(VolumeSpaceError::Unavailable))
+        );
+        assert_eq!(fake.calls(), ["plan", "plan"]);
+    }
+
+    #[test]
+    fn the_default_headroom_is_the_critical_floor() {
+        let floor = SpaceThresholds::DEFAULT.critical_floor;
+        let (_keep, cancel) = cancellation_pair();
+        let service = RemuxService::new(Fake::new(10), space(floor + 9));
+        assert!(matches!(
+            service.remux(&source(), Container::Mp4, &cancel),
+            Err(RemuxFailure::NotEnoughSpace { .. })
+        ));
+        let service = RemuxService::new(Fake::new(10), space(floor + 10));
+        assert!(service.remux(&source(), Container::Mp4, &cancel).is_ok());
+    }
+
+    #[test]
+    fn refusals_of_the_remuxer_and_unknown_targets_are_reported() {
+        let (_keep, cancel) = cancellation_pair();
+        let fake = Fake::new(10);
+        let service = RemuxService::new(fake.clone(), space(u64::MAX));
+        assert_eq!(service.targets(), [Container::Mp4]);
+        assert_eq!(
+            service.remux(&source(), Container::Mkv, &cancel),
+            Err(RemuxFailure::Remux(RemuxError::TargetUnsupported))
+        );
+        assert_eq!(
+            fake.calls().len(),
+            0,
+            "nothing is read for a target it lacks"
+        );
+
+        let refusing = Arc::new(Fake {
+            len: 10,
+            plan_error: Some(RemuxError::NotFinished),
+            calls: Mutex::new(Vec::new()),
+        });
+        let service = RemuxService::new(refusing.clone(), space(u64::MAX));
+        assert_eq!(
+            service.remux(&source(), Container::Mp4, &cancel),
+            Err(RemuxFailure::Remux(RemuxError::NotFinished))
+        );
+        assert_eq!(refusing.calls(), ["plan"]);
+
+        let service = RemuxService::new(Fake::new(10), space(u64::MAX));
+        assert_eq!(
+            service.remux(Path::new("clip.mp4"), Container::Mp4, &cancel),
+            Err(RemuxFailure::NoFolder)
+        );
+    }
+
+    #[test]
+    fn a_cancelled_remux_is_reported() {
+        let (canceller, cancel) = cancellation_pair();
+        canceller.cancel();
+        let service = RemuxService::new(Fake::new(10), space(u64::MAX));
+        assert_eq!(
+            service.remux(&source(), Container::Mp4, &cancel),
+            Err(RemuxFailure::Remux(RemuxError::Cancelled))
+        );
+    }
+
+    #[test]
+    fn the_automatic_remux_is_off_by_default_and_runs_when_chosen() {
+        assert_eq!(AutoRemux::default(), AutoRemux::Off);
+        let (_keep, cancel) = cancellation_pair();
+        let fake = Fake::new(10);
+        let service = RemuxService::new(fake.clone(), space(u64::MAX));
+        assert_eq!(
+            service.after_recording(AutoRemux::Off, &source(), &cancel),
+            Ok(None)
+        );
+        assert_eq!(fake.calls().len(), 0);
+        let done = service
+            .after_recording(AutoRemux::To(Container::Mp4), &source(), &cancel)
+            .unwrap()
+            .unwrap();
+        assert_eq!(done.bytes, 10);
+        assert_eq!(fake.calls(), ["plan", "remux"]);
+    }
+}

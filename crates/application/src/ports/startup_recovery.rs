@@ -1,9 +1,10 @@
 //! What the desktop app's recovery report drives (ADR-0025, `TASK.md`
 //! 8.6d).
 //!
-//! The UI sees [`StartupRecovery`]: a status it can show and four
-//! blocking calls (scan, repair, remove the original, keep a whole
-//! recording as it is) that it runs on the background executor. Behind it,
+//! The UI sees [`StartupRecovery`]: a status it can show and blocking
+//! calls (scan, repair, remove the original, keep a whole recording as it
+//! is, repair only the confirmed part, dismiss a recording nothing can be
+//! recovered from) that it runs on the background executor. Behind it,
 //! [`crate::services::startup_recovery::StartupRecoveryService`] keeps the
 //! last scan and each repair's validation, and applies the rules of
 //! ADR-0025. The composition root supplies the recordings folder, the
@@ -87,7 +88,10 @@ impl RecoveryList {
         self.recordings.iter().any(|item| {
             matches!(
                 item.step,
-                RecoveryStep::Repairing | RecoveryStep::Removing(_) | RecoveryStep::Keeping
+                RecoveryStep::Repairing
+                    | RecoveryStep::Removing(_)
+                    | RecoveryStep::Keeping
+                    | RecoveryStep::Dismissing
             )
         })
     }
@@ -151,6 +155,17 @@ pub enum RecoveryStep {
     /// Checked whole and kept as it is: only its journal was removed, so
     /// it is a finished recording now.
     Kept,
+    /// A recording nothing can be recovered from is being dismissed: a
+    /// marker is written next to it (ADR-0126).
+    Dismissing,
+    /// Not dismissed: it is still listed, untouched.
+    DismissFailed {
+        /// Why, as a clause for the user.
+        reason: String,
+    },
+    /// Dismissed: the recording and its journal stay on disk as they are,
+    /// and later scans do not list it while they stay so.
+    Dismissed,
 }
 
 /// A repaired copy that passed its check.
@@ -198,6 +213,44 @@ pub struct ConfirmedRemoval {
     pub partial: bool,
 }
 
+/// The user's answer to the question shown before a recording is
+/// dismissed. [`StartupRecovery::dismiss`] refuses it unless it still
+/// names the recording listed under `key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfirmedDismissal {
+    /// The recording.
+    pub key: RecordingKey,
+    /// The recording's file name, as the question named it.
+    pub name: String,
+}
+
+/// What a listed recording offers besides the actions its status already
+/// tells (ADR-0126). Read with [`StartupRecovery::choices`]; it does not
+/// change until the next scan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordingChoices {
+    /// The recording.
+    pub key: RecordingKey,
+    /// It can be dismissed: nothing can be recovered from it.
+    pub dismiss: bool,
+    /// A repair can copy only the part its journal confirms as saved to
+    /// disk, which is shorter than every complete fragment; `None` when
+    /// that part is all of it, or nothing.
+    pub confirmed_part: Option<ConfirmedPart>,
+}
+
+/// The part of a recording its journal confirms as saved to disk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfirmedPart {
+    /// How long it lasts.
+    pub duration: Duration,
+    /// How many fragments it holds.
+    pub fragments: u64,
+    /// How many complete fragments come after it, written but never
+    /// confirmed.
+    pub unconfirmed_fragments: u64,
+}
+
 /// Why a recovery action was refused. Messages are clauses for the user.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum RecoveryActionError {
@@ -233,6 +286,18 @@ pub enum RecoveryActionError {
     /// The recording was already kept as it is.
     #[error("this recording was already kept as it is")]
     AlreadyKept,
+    /// Only a recording nothing can be recovered from can be dismissed,
+    /// once.
+    #[error("only a recording nothing can be recovered from can be dismissed")]
+    NotDismissable,
+    /// The journal confirms no part of the recording, or all of it: a
+    /// repair of the confirmed part would copy nothing, or every complete
+    /// fragment.
+    #[error("no shorter part of it is confirmed as saved to disk")]
+    NoConfirmedPart,
+    /// This build cannot do it.
+    #[error("this cannot be done here")]
+    Unsupported,
 }
 
 /// The recovery report's port.
@@ -263,4 +328,31 @@ pub trait StartupRecovery: Send + Sync {
     /// recording. Never touches the recording itself. Refused unless the
     /// recording is whole and has no copy made by this session.
     fn keep_as_is(&self, key: RecordingKey) -> Result<(), RecoveryActionError>;
+
+    /// What each recording of the current list offers besides what its
+    /// status tells. Cheap; never reads the disk. Keys of an earlier list
+    /// are never returned.
+    fn choices(&self) -> Vec<RecordingChoices> {
+        Vec::new()
+    }
+
+    /// Copy only the part of the recording `key` its journal confirms as
+    /// saved to disk to a new file next to it, and check the copy, as
+    /// [`StartupRecovery::repair`] does for every complete fragment. The
+    /// copy is partial: the fragments after that part stay in the
+    /// original only. Never removes anything.
+    fn repair_confirmed(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        let _ = key;
+        Err(RecoveryActionError::Unsupported)
+    }
+
+    /// Dismiss the recording `dismissal` names, as the user confirmed:
+    /// nothing can be recovered from it, and later scans no longer list it
+    /// while it and its journal stay as they are (ADR-0126). Never
+    /// removes or changes the recording or its journal. Refused unless the
+    /// recording is unrecoverable and `dismissal` still names it.
+    fn dismiss(&self, dismissal: &ConfirmedDismissal) -> Result<(), RecoveryActionError> {
+        let _ = dismissal;
+        Err(RecoveryActionError::Unsupported)
+    }
 }

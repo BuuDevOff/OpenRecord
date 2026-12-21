@@ -7,9 +7,12 @@
 //! Subscribers are woken through a [`SceneSubscription`], and
 //! [`SceneService::flush`] saves through the
 //! [`SceneCollectionRepository`](crate::ports::scenes::SceneCollectionRepository).
+//! [`SceneCollections`] keeps several collections in a library and
+//! switches the service between them (ADR-0129).
 //!
 //! See the type documentation for threading.
 
+mod collections;
 mod edit;
 mod history;
 mod import;
@@ -17,6 +20,7 @@ mod items;
 mod notify;
 mod service;
 
+pub use collections::{CollectionError, OpenedCollections, SceneCollections};
 pub use edit::Edit;
 pub use history::{CoalesceKey, CoalesceTarget, EditLabel, GestureId, HISTORY_CAPACITY};
 pub use notify::{SceneEvent, SceneSubscription};
@@ -28,6 +32,7 @@ const _: () = {
     const fn shared_across_threads<T: Send + Sync>() {}
     const fn sent_across_threads<T: Send>() {}
     shared_across_threads::<SceneService>();
+    shared_across_threads::<SceneCollections>();
     sent_across_threads::<SceneSubscription>();
 };
 

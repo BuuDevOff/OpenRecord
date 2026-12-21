@@ -21,6 +21,8 @@ use std::sync::Arc;
 use openrecord_application::ports::audio::{AudioDeviceBackend, RealtimeThreads};
 use openrecord_media_core::MediaClock;
 
+pub mod app_audio;
+pub mod details;
 pub mod format;
 pub mod unsupported;
 #[cfg(windows)]

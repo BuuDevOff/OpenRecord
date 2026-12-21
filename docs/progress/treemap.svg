@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960.00" height="760.00" viewBox="0 0 960.00 760.00" role="img" aria-labelledby="treemap-title treemap-desc" font-family="'Segoe UI', Inter, 'Helvetica Neue', Arial, sans-serif">
-<title id="treemap-title">Open Record progress: 198 of 459 checklist items done (43.1 %)</title>
+<title id="treemap-title">Open Record progress: 199 of 459 checklist items done (43.3 %)</title>
 <desc id="treemap-desc">Treemap of TASK.md. Each tile is a section, sized by its checklist items (sub-items included) and coloured by the share of them checked.</desc>
 <rect width="960.00" height="760.00" rx="12" fill="#0A080A"/>
 <text x="24.00" y="46" font-size="22" font-weight="700" fill="#F4F1FA">Open Record progress</text>
-<text x="24.00" y="74" font-size="14" fill="#A39CB4">198 of 459 checklist items done · 43.1 %</text>
+<text x="24.00" y="74" font-size="14" fill="#A39CB4">199 of 459 checklist items done · 43.3 %</text>
 <defs><linearGradient id="treemap-ramp"><stop offset="0" stop-color="#2B2833"/><stop offset="0.5" stop-color="#7C3AED"/><stop offset="1" stop-color="#A78BFA"/></linearGradient></defs>
 <text x="936.00" y="34" font-size="11" fill="#A39CB4" text-anchor="end">Completion</text>
 <rect x="736.00" y="44" width="200" height="10" rx="3" fill="url(#treemap-ramp)" stroke="#FFFFFF" stroke-opacity="0.14"/>
@@ -94,14 +94,14 @@
 </g>
 </g>
 <g>
-<title>8. Recording and Smart Recovery: 15 of 26 items done (57 %)</title>
+<title>8. Recording and Smart Recovery: 16 of 26 items done (61 %)</title>
 <clipPath id="tile-8"><rect x="473.06" y="282.00" width="142.53" height="216.00"/></clipPath>
-<rect x="473.06" y="282.00" width="142.53" height="216.00" rx="6" fill="#8346EF" stroke="#FFFFFF" stroke-opacity="0.14"/>
-<g clip-path="url(#tile-8)" fill="#FFFFFF">
+<rect x="473.06" y="282.00" width="142.53" height="216.00" rx="6" fill="#864DF0" stroke="#FFFFFF" stroke-opacity="0.14"/>
+<g clip-path="url(#tile-8)" fill="#110E16">
 <text x="483.06" y="306.00" font-size="14.00" font-weight="600">8. Recording</text>
 <text x="483.06" y="324.00" font-size="14.00" font-weight="600">and Smart</text>
 <text x="483.06" y="342.00" font-size="14.00" font-weight="600">Recovery</text>
-<text x="483.06" y="360.00" font-size="12.00" fill-opacity="0.85">15/26 · 57 %</text>
+<text x="483.06" y="360.00" font-size="12.00" fill-opacity="0.85">16/26 · 61 %</text>
 </g>
 </g>
 <g>

@@ -43,8 +43,9 @@ use tracing::{info, warn};
 
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use crate::ports::capture::{
-    CaptureEvent, CapturedVideoFrame, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
-    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
+    open_with_consent, CaptureEvent, CapturedVideoFrame, VideoCaptureConfig,
+    VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession,
+    VideoCaptureSourceDescriptor,
 };
 use crate::ports::compositor::FrameConverter;
 use crate::ports::encoding::{
@@ -52,21 +53,26 @@ use crate::ports::encoding::{
     VideoEncoder, VideoEncoderConfig,
 };
 use crate::ports::muxing::{
-    check_codecs, AudioTrackConfig, Codec, Container, MuxingPort, TrackConfig, VideoTrackConfig,
+    check_codecs, AudioTrackConfig, Codec, Container, MuxSink, MuxSummary, MuxingPort, TrackConfig,
+    VideoTrackConfig,
 };
 use crate::ports::streaming::{
     AudioTrackInfo, NalFraming, StreamLayout, StreamPacket, VideoTrackInfo,
 };
 use crate::services::canvas_loop::{
-    CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMode,
+    CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
+    PacingStats,
 };
 use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
     spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeSession,
 };
-use crate::services::multitrack_mux::spawn_multitrack_mux_loop;
+use crate::services::multitrack_mux::spawn_guarded_multitrack_mux_loop;
+use crate::services::mux_loop::timestamp_guard::{
+    TimestampGuard, TimestampReport, TimestampReportHandle,
+};
 use crate::services::mux_loop::{
-    spawn_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
+    spawn_guarded_mux_loop, Durability, MuxLoopExit, MuxLoopReport, SyncPolicy,
 };
 use crate::services::pause::{PauseError, PauseTimeline, PausedSession, PausedSpan};
 use crate::services::recording::{
@@ -75,6 +81,7 @@ use crate::services::recording::{
 use crate::services::recording_audio::{
     timeline, AudioRecordingReport, AudioRuntime, OpenedAudio, OriginProbe, RecordingAudio,
 };
+use crate::services::replay_buffer::{spawn_save, ReplayBuffer, ReplayError};
 use crate::services::streaming::{
     RetryError, StreamReport, StreamSession, StreamSink, StreamingError, TargetGate,
 };
@@ -412,6 +419,9 @@ fn rebased(packet: &EncodedPacket, origin: Timestamp) -> EncodedPacket {
 struct Branches {
     recording: Option<RecordBranch>,
     stream: Option<StreamSink>,
+    /// The replay buffer (TASK.md 8.3, ADR-0121): fed the video and the
+    /// recorded audio tracks while it is attached, nothing otherwise.
+    replay: Option<Arc<ReplayBuffer>>,
     /// The fan-out ended: nothing can join any more.
     closed: bool,
 }
@@ -563,6 +573,7 @@ fn run_fanout(
     // Closing the recording's queues lets its muxer finish.
     branches.recording = None;
     branches.stream = None;
+    branches.replay = None;
     branches.closed = true;
     report
 }
@@ -583,6 +594,10 @@ fn fan_video(
         if sink.wants_keyframe() {
             keyframe.store(true, Ordering::Release);
         }
+    }
+    if let Some(replay) = &branches.replay {
+        // A copy of the payload under the buffer's short lock.
+        replay.push(0, packet);
     }
     branches.recording.as_mut().and_then(|branch| {
         branch.take(packet).map(|packet| {
@@ -615,6 +630,9 @@ fn fan_audio(
     }
     if track >= routes.recorded {
         return None;
+    }
+    if let Some(replay) = &branches.replay {
+        replay.push(track + 1, packet);
     }
     branches.recording.as_ref().and_then(|branch| {
         let sender = branch.audio.get(track)?.clone();
@@ -668,6 +686,8 @@ pub struct ProgramPipeline {
     capture: Box<dyn VideoCaptureSession>,
     events: Receiver<CaptureEvent>,
     canvas: JoinHandle<CanvasLoopReport>,
+    /// The canvas pacer's counters while it runs.
+    pacing: Arc<PacingMeter>,
     encode: JoinHandle<EncodeLoopReport>,
     fanout: JoinHandle<FanOutReport>,
     branches: Arc<Mutex<Branches>>,
@@ -781,14 +801,13 @@ impl ProgramPipeline {
             session: mut capture,
             frames,
             events,
-        } = capture_port
-            .open(&plan.source, plan.capture.clone())
-            .await?;
+        } = open_with_consent(capture_port, &plan.source, plan.capture.clone()).await?;
 
         let thread_error = |error: std::io::Error| RecordingError::Thread(error.to_string());
         let (canvas_tx, canvas_rx) = bounded(CANVAS_QUEUE_CAPACITY);
         let (packets_tx, packets_rx) = bounded(plan.packet_queue_capacity);
         let (canceller, token) = cancellation_pair();
+        let pacing = Arc::new(PacingMeter::new());
         let canvas = CanvasLoop {
             converter,
             pacing: PacingConfig {
@@ -801,7 +820,7 @@ impl ProgramPipeline {
             output: canvas_tx,
             cancel: token.clone(),
         }
-        .spawn("openrecord-canvas")
+        .spawn_metered("openrecord-canvas", Arc::clone(&pacing))
         .map_err(thread_error)?;
         let keyframe = Arc::new(AtomicBool::new(false));
         let keyframe_requests = Arc::new(AtomicU64::new(0));
@@ -908,6 +927,7 @@ impl ProgramPipeline {
             capture,
             events,
             canvas,
+            pacing,
             encode,
             fanout,
             branches,
@@ -961,6 +981,57 @@ impl ProgramPipeline {
     #[must_use]
     pub fn capture_metrics(&self) -> VideoCaptureMetricsSnapshot {
         self.capture.metrics()
+    }
+
+    /// The canvas pacer's counters so far: frames presented and
+    /// repeated, and the frames it lost ([`PacingStats::frames_lost`]),
+    /// while the pipeline runs (ADR-0132).
+    #[must_use]
+    pub fn pacing_metrics(&self) -> PacingStats {
+        self.pacing.snapshot()
+    }
+
+    /// Video frames lost so far between the capture and the encoder's
+    /// input: dropped at the capture queue, or lost by the canvas. Frames
+    /// a busy encoder skipped are counted in the stop report only
+    /// (`lost_frames` in the telemetry crate).
+    #[must_use]
+    pub fn frames_lost_so_far(&self) -> u64 {
+        self.capture_metrics()
+            .frames_dropped
+            .saturating_add(self.pacing_metrics().frames_lost())
+    }
+
+    /// The tracks a replay of this pipeline holds: the video, then the
+    /// recorded audio tracks, as a recording's file has them.
+    #[must_use]
+    pub fn replay_tracks(&self) -> Vec<TrackConfig> {
+        std::iter::once(TrackConfig::Video(self.video.track()))
+            .chain(self.sound.recorded.iter().cloned().map(TrackConfig::Audio))
+            .collect()
+    }
+
+    /// Feed `replay` the video and the recorded audio tracks from now on
+    /// (TASK.md 8.3, ADR-0121). It lets go of what it held, as that came
+    /// from another encoder session, and starts at the next keyframe,
+    /// which is asked for at once. `false` when the fan-out has ended.
+    /// Costs the fan-out one check per packet while nothing is attached.
+    pub fn attach_replay(&self, replay: &Arc<ReplayBuffer>) -> bool {
+        let mut branches = lock(&self.branches);
+        if branches.closed {
+            return false;
+        }
+        if replay.begin(self.replay_tracks()).is_err() {
+            return false;
+        }
+        branches.replay = Some(Arc::clone(replay));
+        self.keyframe.store(true, Ordering::Release);
+        true
+    }
+
+    /// Stop feeding the replay buffer; it keeps what it holds.
+    pub fn detach_replay(&self) {
+        lock(&self.branches).replay = None;
     }
 
     /// Attach a recording branch; it starts at the next keyframe, which
@@ -1091,6 +1162,7 @@ impl ProgramPipeline {
             let mut branches = lock(&self.branches);
             branches.recording = None;
             branches.stream = None;
+            branches.replay = None;
             branches.closed = true;
             FanOutReport {
                 cancelled: true,
@@ -1249,6 +1321,8 @@ pub struct RecordingClock {
     /// whether it ended on its own ([`RecordingClock::ended`]).
     counters: Arc<BranchCounters>,
     branches: Arc<Mutex<Branches>>,
+    /// What its muxer's timestamp guard left out or reported (ADR-0100).
+    timestamps: TimestampReportHandle,
 }
 
 impl fmt::Debug for RecordingClock {
@@ -1288,6 +1362,15 @@ impl RecordingClock {
         }
         Duration::from_nanos(u64::try_from(now - started - cut).unwrap_or(0))
     }
+
+    /// What the timestamp guard before its muxer has left out of the file
+    /// or reported so far (ADR-0100), read without any lock the pipeline
+    /// waits on. Brought up to date at each anomaly; a recording whose
+    /// packets are all in order reads a clean report.
+    #[must_use]
+    pub fn timestamps(&self) -> TimestampReport {
+        self.timestamps.get()
+    }
 }
 
 /// What a recording on the program pipeline did.
@@ -1312,6 +1395,10 @@ pub struct ProgramRecordingReport {
     pub capture_dropped: u64,
     /// The spans cut out by its pauses, oldest first.
     pub pauses: Vec<PausedSpan>,
+    /// Packets its timestamp guard left out of the file and anomalies it
+    /// reported (ADR-0100). A packet left out does not fail the
+    /// recording.
+    pub timestamps: TimestampReport,
     /// The pipeline's report, when the pipeline stopped with the
     /// recording (no stream was running) or had ended on its own under
     /// it, an encoder or capture failure, which cut the recording short.
@@ -1325,6 +1412,8 @@ struct AttachedRecording {
     mux: JoinHandle<MuxLoopReport>,
     /// Cancels the muxer when it does not finish in time.
     canceller: Canceller,
+    /// Its muxer's timestamp guard.
+    timestamps: TimestampReportHandle,
     counters: Arc<BranchCounters>,
     capture_dropped_at_start: u64,
     drain_timeout: Duration,
@@ -1378,6 +1467,7 @@ impl AttachedRecording {
             audio_before_start: self.counters.audio_before_start.load(Ordering::Relaxed),
             capture_dropped: capture_dropped_now.saturating_sub(self.capture_dropped_at_start),
             pauses: self.pause.spans().split_off(self.earlier_pauses),
+            timestamps: self.timestamps.get(),
             pipeline,
         })
     }
@@ -1392,6 +1482,10 @@ struct Outputs {
     stream: Option<StreamSession>,
     /// Identifier of the last recording, for its lifecycle.
     recordings: u64,
+    /// The replay buffer fed by every pipeline while it is set. It rides
+    /// along a recording or a stream and never starts or keeps a
+    /// pipeline on its own.
+    replay: Option<Arc<ReplayBuffer>>,
 }
 
 /// One program pipeline shared by a recording and a stream; see the
@@ -1521,6 +1615,49 @@ impl ProgramOutputs {
         lock(&self.outputs).stream.is_some()
     }
 
+    /// Feed `replay` from the running pipeline and every later one, or
+    /// with `None` stop feeding the one set (TASK.md 8.3, ADR-0121). The
+    /// replay never starts a pipeline: it fills while a recording or a
+    /// stream runs, and keeps what it holds when they stop.
+    pub fn set_replay(&self, replay: Option<Arc<ReplayBuffer>>) {
+        let mut outputs = lock(&self.outputs);
+        if let Some(pipeline) = &outputs.pipeline {
+            match &replay {
+                Some(replay) => {
+                    pipeline.attach_replay(replay);
+                }
+                None => pipeline.detach_replay(),
+            }
+        }
+        outputs.replay = replay;
+    }
+
+    /// The replay buffer set, if any.
+    #[must_use]
+    pub fn replay(&self) -> Option<Arc<ReplayBuffer>> {
+        lock(&self.outputs).replay.clone()
+    }
+
+    /// Save what the replay buffer holds into `sink` as `container`, on a
+    /// thread of its own through this service's muxer: the recording, the
+    /// stream and the buffer go on meanwhile. Join the handle for the
+    /// summary.
+    ///
+    /// # Errors
+    ///
+    /// [`ReplayError::Empty`] when no replay is set or it holds nothing
+    /// yet; [`ReplayError::Thread`].
+    pub fn save_replay(
+        &self,
+        container: Container,
+        sink: MuxSink,
+    ) -> Result<JoinHandle<Result<MuxSummary, ReplayError>>, ReplayError> {
+        let replay = self.replay().ok_or(ReplayError::Empty)?;
+        let clip = replay.snapshot()?;
+        spawn_save(clip, Arc::clone(&self.muxing), container, sink)
+            .map_err(|error| ReplayError::Thread(error.to_string()))
+    }
+
     /// The running pipeline, started for `rate` when there is none or the
     /// last one ended on its own.
     fn pipeline<'a>(
@@ -1547,6 +1684,9 @@ impl ProgramOutputs {
             self.launcher.setup().map_err(OutputError::Unavailable)?;
             let pipeline = self.launcher.launch(rate).map_err(OutputError::Launch)?;
             outputs.rate = Some((rate, pipeline.video().bitrate_kbps));
+            if let Some(replay) = &outputs.replay {
+                pipeline.attach_replay(replay);
+            }
             outputs.pipeline = Some(pipeline);
         }
         outputs.pipeline.as_ref().ok_or(OutputError::PipelineEnded)
@@ -1628,8 +1768,10 @@ impl ProgramOutputs {
             journal,
         };
         let mut audio_senders = Vec::with_capacity(sound.recorded.len());
+        let guard = TimestampGuard::default();
+        let timestamps = guard.handle();
         let mux = if sound.recorded.is_empty() {
-            spawn_mux_loop(MUX_THREAD, writer, 0, packets, durability, token)
+            spawn_guarded_mux_loop(MUX_THREAD, writer, 0, packets, durability, token, guard)
         } else {
             let mut inputs = vec![(0, packets)];
             for index in 0..sound.recorded.len() {
@@ -1637,7 +1779,7 @@ impl ProgramOutputs {
                 audio_senders.push(sender);
                 inputs.push((index + 1, packets));
             }
-            spawn_multitrack_mux_loop(MUX_THREAD, writer, inputs, durability, token)
+            spawn_guarded_multitrack_mux_loop(MUX_THREAD, writer, inputs, durability, token, guard)
         }
         .map_err(|error| RecordingError::Thread(error.to_string()))?;
         let counters = Arc::new(BranchCounters::default());
@@ -1669,6 +1811,7 @@ impl ProgramOutputs {
             clock: Arc::clone(&clock),
             mux,
             canceller,
+            timestamps: timestamps.clone(),
             counters,
             capture_dropped_at_start,
             drain_timeout,
@@ -1683,6 +1826,7 @@ impl ProgramOutputs {
             earlier_pauses,
             counters: outputs_counters,
             branches: outputs_branches,
+            timestamps,
         })
     }
 
@@ -1727,6 +1871,7 @@ impl ProgramOutputs {
             state = ?report.state,
             sent = report.sent,
             joined_after = report.joined_after,
+            timestamps_rejected = report.timestamps.rejected(),
             "recording stopped"
         );
         Ok(report)
@@ -1895,4 +2040,10 @@ mod ended_tests;
 #[cfg(test)]
 pub(crate) mod fakes;
 #[cfg(test)]
+mod pacing_tests;
+#[cfg(test)]
+mod replay_tests;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod timestamps_tests;

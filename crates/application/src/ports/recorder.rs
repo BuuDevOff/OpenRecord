@@ -14,6 +14,10 @@ use std::time::Duration;
 use openrecord_domain::naming::FileNameTemplate;
 use thiserror::Error;
 
+mod container;
+
+pub use container::{NotCrashSafe, RecordingContainer};
+
 /// What one recording left on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedFile {
@@ -218,7 +222,34 @@ pub trait RecordingLauncher: Send + Sync {
     /// [`LaunchError::FileExists`] when `path` exists; otherwise
     /// [`LaunchError::Failed`].
     fn launch(&self, path: &Path) -> Result<Box<dyn LaunchedRecording>, LaunchError>;
+
+    /// Start a recording written to `path` in `container` (ADR-0123).
+    /// `path` ends in the container's extension. By default a launcher
+    /// writes fragmented MP4 only: it launches that and refuses the others
+    /// with [`ONLY_FRAGMENTED_MP4`], so that no file is ever written in a
+    /// container other than its extension says.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::launch`]; [`LaunchError::Failed`] when the launcher does
+    /// not write `container` or the container does not take the codecs.
+    fn launch_in(
+        &self,
+        path: &Path,
+        container: RecordingContainer,
+    ) -> Result<Box<dyn LaunchedRecording>, LaunchError> {
+        match container {
+            RecordingContainer::FragmentedMp4 => self.launch(path),
+            RecordingContainer::Matroska | RecordingContainer::WebM => {
+                Err(LaunchError::Failed(ONLY_FRAGMENTED_MP4.to_owned()))
+            }
+        }
+    }
 }
+
+/// Why a launcher that writes fragmented MP4 only refused another
+/// container. Shown after "Could not start recording: ".
+pub const ONLY_FRAGMENTED_MP4: &str = "This encoder records MP4 only.";
 
 /// A local date and time, to the second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -254,5 +285,12 @@ pub trait RecordingFolder: Send + Sync {
     /// start; the default names files as recordings always were.
     fn file_name_template(&self) -> FileNameTemplate {
         FileNameTemplate::default()
+    }
+
+    /// The container the next recording is written in (ADR-0123). Asked
+    /// once per start; the default is fragmented MP4, as recordings always
+    /// were.
+    fn recording_container(&self) -> RecordingContainer {
+        RecordingContainer::default()
     }
 }

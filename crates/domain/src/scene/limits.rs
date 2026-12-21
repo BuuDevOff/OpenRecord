@@ -58,3 +58,6 @@ pub const MAX_RENDER_LAYERS: usize = 4096;
 /// every level multiplies the work, so this bounds it even when nothing
 /// is drawn.
 pub const MAX_RENDER_VISITS: usize = 65_536;
+
+/// Most filters in the chain of one item (ADR-0127).
+pub const MAX_FILTERS: usize = 16;

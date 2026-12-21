@@ -10,14 +10,19 @@
 //!   finite floats, and the [`limits`].
 //! - A [`Scene`] lists [`SceneItem`]s back to front. An item shows a
 //!   source, another scene, or a group of items; it carries a
-//!   [`Transform`], a visibility flag and a lock flag.
-//! - [`render_list`] flattens a scene into ordered layers.
+//!   [`Transform`], a visibility flag and a lock flag; an item showing a
+//!   source also carries a [`BlendMode`] and a chain of
+//!   [`SourceFilter`]s (ADR-0127).
+//! - [`render_list`] flattens a scene into ordered layers;
+//!   [`render_list_with_effects`] also gives each layer's blend mode and
+//!   filters.
 //!
 //! The model is pure: no serde, no I/O, no clock. Identifiers are
 //! allocated by the application.
 
 pub mod check;
 mod collection;
+mod effects;
 mod item;
 pub mod limits;
 mod render;
@@ -25,6 +30,10 @@ mod transform;
 
 pub use check::{normalize_name, Limit, NameProblem, SceneError, SourceProblem, TransformProblem};
 pub use collection::{Placement, SceneCollection};
+pub use effects::{
+    BlendMode, ChromaKey, ColorCorrection, EffectProblem, ImageMask, LayerEffects, MaskChannel,
+    SourceFilter,
+};
 pub use item::{find, locate, walk, ItemContent, ItemLocation, Scene, SceneItem};
-pub use render::{render_list, Clip, RenderLayer, RenderList};
+pub use render::{render_list, render_list_with_effects, Clip, RenderLayer, RenderList};
 pub use transform::{Affine2, Alignment, Bounds, BoundsFit, Crop, PointF, RectF, Transform, Vec2};

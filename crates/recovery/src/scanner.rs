@@ -18,12 +18,14 @@ use std::time::{Duration, SystemTime};
 
 use openrecord_application::ports::recovery::{
     display_name, FileFingerprint, Fingerprints, RecoveryError, RecoveryScan, SessionScan,
+    SessionStatus,
 };
 
 use crate::classify::{
     classify, interpret_journal, journal_boundaries, matches_file, media_needed, Inputs,
     JournalRead, MediaRead,
 };
+use crate::dismissal::{self, is_marker, DISMISSAL_EXTENSION};
 use crate::journal::{journal_path_for, FragmentChecksum, JOURNAL_EXTENSION};
 use crate::naming::{is_media, media_of_journal, output_of, partial_of};
 use crate::walk::{walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
@@ -86,7 +88,10 @@ fn sort_names(names: &BTreeSet<String>) -> Listing {
         }
     }
     for name in names {
-        if listing.sessions.contains_key(name) || media_of_journal(name).is_some() {
+        if listing.sessions.contains_key(name)
+            || media_of_journal(name).is_some()
+            || is_marker(name)
+        {
             continue;
         }
         let source = partial_of(name)
@@ -222,7 +227,7 @@ impl FolderWalk<'_> {
         for (media, has_journal) in listing.sessions {
             let copies = linked.remove(&media).unwrap_or_default();
             let in_progress = recording.contains(&media.to_ascii_lowercase());
-            self.found.sessions.push(read_session(
+            let mut session = read_session(
                 limits,
                 directory,
                 &media,
@@ -230,7 +235,14 @@ impl FolderWalk<'_> {
                 in_progress,
                 &copies,
                 self.now,
-            ));
+            );
+            let marked = names.contains(&format!("{media}.{DISMISSAL_EXTENSION}"));
+            if marked && session.status != SessionStatus::InProgress {
+                let (found, problem) = dismissal::finding(limits.max_journal, &session);
+                session.dismissal = found;
+                session.problems.extend(problem);
+            }
+            self.found.sessions.push(session);
         }
     }
 }

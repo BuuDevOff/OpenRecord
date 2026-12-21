@@ -10,6 +10,7 @@ use openrecord_application::ports::recovery::{
     RepairExtent, RepairOutput, SessionScan, Validation,
 };
 
+use crate::dismissal;
 use crate::repair::{repair, RepairSettings};
 use crate::scanner::{scan, Limits};
 use crate::space::{SpaceProbe, SystemSpace};
@@ -212,5 +213,9 @@ impl RecoveryPort for FileRecovery {
             session,
             validation,
         )
+    }
+
+    fn dismiss(&self, session: &SessionScan) -> Result<PathBuf, RecoveryError> {
+        dismissal::dismiss(self.config.max_journal, session, SystemTime::now())
     }
 }

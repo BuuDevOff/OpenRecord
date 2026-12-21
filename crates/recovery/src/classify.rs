@@ -9,8 +9,8 @@ use std::io;
 use std::path::PathBuf;
 
 use openrecord_application::ports::recovery::{
-    Content, Fingerprints, JournalFinding, LostBasis, LostTail, RecoveryProblem, SessionScan,
-    SessionStatus, StopReason, UnrecoverableReason,
+    Content, Dismissal, Fingerprints, JournalFinding, LostBasis, LostTail, RecoveryProblem,
+    SessionScan, SessionStatus, StopReason, UnrecoverableReason,
 };
 
 use crate::journal::{
@@ -140,6 +140,7 @@ pub(crate) fn classify(inputs: Inputs) -> SessionScan {
         leftovers: inputs.leftovers,
         recently_modified: inputs.recently_modified,
         problems: Vec::new(),
+        dismissal: Dismissal::None,
     };
     scan.status = status(
         inputs.in_progress,

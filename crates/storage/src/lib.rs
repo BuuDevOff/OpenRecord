@@ -24,7 +24,9 @@
 //!   versioned JSON file, and the preset export format (ADR-0021);
 //! - [`volume_space`] and [`emergency_reserve`]: free space on the volume
 //!   of an output folder and the reserve file held there while recording
-//!   (ADR-0063).
+//!   (ADR-0063);
+//! - [`png`] and [`screenshot`]: a minimal PNG encoder and the screenshot
+//!   files written with it (`TASK.md` 8.7).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -37,8 +39,10 @@ pub mod destinations;
 pub mod emergency_reserve;
 pub mod folder_check;
 pub mod paths;
+pub mod png;
 pub mod preferences;
 pub mod scenes;
+pub mod screenshot;
 pub mod volume_space;
 pub mod workspace;
 
@@ -53,6 +57,7 @@ pub use folder_check::FsFolderCheck;
 pub use paths::config_dir;
 pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};
 pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
+pub use screenshot::FsScreenshotWriter;
 pub use volume_space::FsVolumeSpace;
 
 /// Placeholder for the storage facade.

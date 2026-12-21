@@ -7,16 +7,19 @@
 //! after ([`clock::local_time`]), the compositor settings that keep the
 //! window's blurred backdrop ([`SystemWindowBackdrop`]) and the tracker
 //! that tells whether a part of a window can be seen
-//! ([`SystemExposureTracker`]).
+//! ([`SystemExposureTracker`]) and the display languages the user prefers
+//! ([`SystemDisplayLanguages`]).
 //!
 //! See `TASK.md` sections 3 and 13.
 //!
 //! `unsafe` is denied crate-wide. Only the FFI modules of the resource
 //! monitor (`resources/windows/ffi.rs`, `resources/macos/ffi.rs`), of the
-//! clock (`clock/win32.rs`), of the window backdrop (`backdrop/win32.rs`)
-//! and of the exposure tracker (`exposure/windows/ffi.rs`) allow it, with
+//! clock (`clock/win32.rs`), of the window backdrop (`backdrop/win32.rs`),
+//! of the exposure tracker (`exposure/windows/ffi.rs`) and of the display
+//! languages (`languages/win32.rs`) allow it, with
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
-//! ADR-0032, ADR-0034, same policy as ADR-0008 for the capture crate).
+//! ADR-0032, ADR-0034, ADR-0118, same policy as ADR-0008 for the capture
+//! crate).
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
@@ -24,10 +27,12 @@
 pub mod backdrop;
 pub mod clock;
 pub mod exposure;
+pub mod languages;
 pub mod resources;
 
 pub use backdrop::SystemWindowBackdrop;
 pub use exposure::SystemExposureTracker;
+pub use languages::SystemDisplayLanguages;
 pub use resources::SystemResourceMonitor;
 
 #[cfg(target_os = "windows")]

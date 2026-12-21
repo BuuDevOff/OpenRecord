@@ -6,6 +6,8 @@
 //! The service never removes anything on its own: [`RecoveryService::repair`]
 //! repairs and validates, and only [`RecoveryService::discard`], called
 //! with a passing [`Validation`], removes a recording or its journal.
+//! [`RecoveryService::dismiss`] leaves a marker next to a recording nothing
+//! can be recovered from, so later reports no longer list it (ADR-0126).
 //!
 //! Every method blocks on file I/O: call them from a background thread,
 //! never from the UI thread. The texts of the report name files by their
@@ -149,6 +151,20 @@ impl RecoveryService {
             });
         }
         self.port.discard(session, validation)
+    }
+
+    /// Dismiss the `Unrecoverable` recording of `session`: a marker next
+    /// to it makes later scans report it as dismissed while it and its
+    /// journal stay as they are (ADR-0126). Nothing is removed. Returns
+    /// the marker.
+    pub fn dismiss(&self, session: &SessionScan) -> Result<PathBuf, RecoveryError> {
+        if !matches!(session.status, SessionStatus::Unrecoverable(_)) {
+            return Err(RecoveryError::NotDismissable {
+                name: session.media_name(),
+                status: session.status,
+            });
+        }
+        self.port.dismiss(session)
     }
 }
 
@@ -321,7 +337,8 @@ pub struct SessionReport {
     pub problems: Vec<String>,
     /// Whether the user should look at it: a recording that was not
     /// stopped cleanly (it has a journal and is not clean), or one that
-    /// can be repaired. Never a recording in progress.
+    /// can be repaired. Never a recording in progress, nor one the user
+    /// dismissed (ADR-0126).
     pub needs_attention: bool,
 }
 
@@ -332,6 +349,7 @@ impl SessionReport {
         let status = scan.status;
         let repairable = status.is_repairable();
         let needs_attention = status != SessionStatus::InProgress
+            && !scan.dismissal.is_dismissed()
             && ((scan.journal.is_some() && status != SessionStatus::Clean)
                 || status == SessionStatus::Recoverable);
         let names: Vec<String> = scan
@@ -419,6 +437,9 @@ fn found(scan: &SessionScan) -> String {
         SessionStatus::Recoverable => format!(
             "\"{name}\" was interrupted; its complete fragments can be copied to a new file."
         ),
+        SessionStatus::Unrecoverable(reason) if scan.dismissal.is_dismissed() => format!(
+            "\"{name}\" cannot be recovered: {reason}. It was dismissed and is no longer listed."
+        ),
         SessionStatus::Unrecoverable(reason) => {
             format!("\"{name}\" cannot be recovered: {reason}.")
         }
@@ -457,8 +478,8 @@ mod tests {
     use super::*;
     use crate::cancellation::cancellation_pair;
     use crate::ports::recovery::{
-        Fingerprints, JournalFinding, LostBasis, RecoveryPhase, RecoveryProblem, StopReason,
-        TrackContent, TrackKind, UnrecoverableReason, ValidationMismatch,
+        Dismissal, Fingerprints, JournalFinding, LostBasis, RecoveryPhase, RecoveryProblem,
+        StopReason, TrackContent, TrackKind, UnrecoverableReason, ValidationMismatch,
     };
 
     const DIR: &str = "/home/someone/Private Videos";
@@ -503,6 +524,7 @@ mod tests {
             leftovers: Vec::new(),
             recently_modified: false,
             problems: Vec::new(),
+            dismissal: Dismissal::None,
         }
     }
 
@@ -888,5 +910,83 @@ Unfinished repair files of no recording were left alone: \"gone.recovered.mp4.or
             assert!(!text.contains("someone"), "{text}");
             assert!(!text.contains('/') && !text.contains('\\'), "{text}");
         }
+    }
+    #[test]
+    fn a_dismissed_recording_is_reported_as_such_and_needs_no_attention() {
+        let empty = SessionStatus::Unrecoverable(UnrecoverableReason::Empty);
+        let mut dismissed = session("dismissed.mp4", empty, true);
+        dismissed.dismissal = Dismissal::Dismissed;
+        let mut outdated = session("outdated.mp4", empty, true);
+        outdated.dismissal = Dismissal::Outdated;
+        outdated.problems = vec![RecoveryProblem::DismissalOutdated];
+        let mut unreadable = session("unreadable.mp4", empty, true);
+        unreadable.dismissal = Dismissal::Unreadable;
+        unreadable.problems = vec![RecoveryProblem::DismissalIgnored];
+        let (service, _) = service(FakePort {
+            scan: Some(RecoveryScan {
+                orphan_leftovers: Vec::new(),
+                ..scan_of(vec![dismissed, outdated, unreadable])
+            }),
+            ..FakePort::default()
+        });
+        let report = service.scan(Path::new(DIR), &[]).unwrap();
+        let attention: Vec<String> = report
+            .attention()
+            .map(|session| session.scan.media_name())
+            .collect();
+        assert_eq!(attention, ["outdated.mp4", "unreadable.mp4"]);
+        assert_eq!(
+            report.to_string(),
+            "The folder \"Private Videos\" holds 3 recordings; 2 need attention.
+- \"dismissed.mp4\" cannot be recovered: the file is empty. It was dismissed and is no \
+             longer listed.
+
+\"outdated.mp4\" cannot be recovered: the file is empty.
+  - It was dismissed earlier, but it changed since or can be recovered now, so it is listed \
+             again.
+
+\"unreadable.mp4\" cannot be recovered: the file is empty.
+  - A note that it was dismissed earlier could not be read, so it is listed again.
+"
+        );
+    }
+
+    #[test]
+    fn only_an_unrecoverable_recording_is_dismissed_and_the_port_decides_how() {
+        let (service, _) = service(FakePort::default());
+        for status in [
+            SessionStatus::Recoverable,
+            SessionStatus::Whole,
+            SessionStatus::Clean,
+            SessionStatus::InProgress,
+            SessionStatus::NewerVersion { version: 9 },
+        ] {
+            let listed = session("a.mp4", status, true);
+            assert_eq!(
+                service.dismiss(&listed),
+                Err(RecoveryError::NotDismissable {
+                    name: "a.mp4".into(),
+                    status
+                })
+            );
+        }
+        // The fake port has no markers: the trait's default refuses.
+        let empty = session(
+            "empty.mp4",
+            SessionStatus::Unrecoverable(UnrecoverableReason::Empty),
+            true,
+        );
+        assert_eq!(
+            service.dismiss(&empty),
+            Err(RecoveryError::DismissUnsupported)
+        );
+        assert_eq!(
+            RecoveryError::NotDismissable {
+                name: "a.mp4".into(),
+                status: SessionStatus::Whole
+            }
+            .to_string(),
+            "\"a.mp4\" cannot be dismissed: it is complete but was not stopped cleanly"
+        );
     }
 }

@@ -239,11 +239,14 @@ pub(crate) fn v0_to_v1(value: &mut Value) -> Result<(), ()> {
     Ok(())
 }
 
-/// A migration table with the test-only step.
-pub(crate) const TEST_MIGRATIONS: &[Migration] = &[Migration {
-    from: 0,
-    apply: v0_to_v1,
-}];
+/// A migration table with the test-only step, then this build's.
+pub(crate) const TEST_MIGRATIONS: &[Migration] = &[
+    Migration {
+        from: 0,
+        apply: v0_to_v1,
+    },
+    schema::V1_TO_V2,
+];
 
 /// Every item transform of `document`, scene by scene, groups before
 /// their members.

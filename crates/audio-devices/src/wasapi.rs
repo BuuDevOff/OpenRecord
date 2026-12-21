@@ -28,9 +28,11 @@
 
 mod clock;
 mod com;
+mod details;
 mod enumerate;
 mod mmcss;
 mod notify;
+mod sessions;
 mod stream;
 
 use std::sync::Arc;
@@ -38,9 +40,12 @@ use std::sync::Arc;
 use crossbeam_channel::Sender;
 use openrecord_application::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioDeviceEvent, AudioDeviceSubscription,
-    AudioEndpointId, AudioEndpointInfo, PendingAudioStream, RealtimeThreads, StreamMode,
+    AudioEndpointId, AudioEndpointInfo, EndpointDetails, PendingAudioStream, RealtimeThreads,
+    StreamMode,
 };
 use openrecord_media_core::MediaClock;
+
+use crate::app_audio::{group_sessions, ApplicationAudio};
 
 pub use mmcss::MmcssThreads;
 
@@ -75,6 +80,20 @@ impl WasapiBackend {
         )?;
         Ok(Box::new(pending))
     }
+
+    /// The applications that have audio sessions on an active render
+    /// endpoint, one per process, this process left out (ADR-0137).
+    /// Reads the audio policy only: no stream is opened. Each can be
+    /// described as a capture source with
+    /// [`application_source`](crate::app_audio::application_source).
+    pub fn applications(&self) -> Result<Vec<ApplicationAudio>, AudioDeviceError> {
+        let rows = com::with_mta(sessions::list)?;
+        Ok(group_sessions(
+            &rows,
+            std::process::id(),
+            sessions::executable_of,
+        ))
+    }
 }
 
 impl AudioDeviceBackend for WasapiBackend {
@@ -105,6 +124,13 @@ impl AudioDeviceBackend for WasapiBackend {
         events: Sender<AudioDeviceEvent>,
     ) -> Result<Box<dyn AudioDeviceSubscription>, AudioDeviceError> {
         Ok(Box::new(notify::subscribe(events)?))
+    }
+
+    /// The container id from the property store and the shared-mode
+    /// periods of an activated, never initialised, audio client
+    /// (ADR-0137).
+    fn endpoint_details(&self, id: &AudioEndpointId) -> Result<EndpointDetails, AudioDeviceError> {
+        com::with_mta(|| details::read(id))
     }
 }
 

@@ -4207,6 +4207,7 @@ dependencies = [
  "async-trait",
  "dirs",
  "fs4",
+ "image",
  "keyring-core",
  "openrecord-application",
  "openrecord-domain",

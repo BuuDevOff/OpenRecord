@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Select, Sender};
 use openrecord_domain::audio_routing::{AudioCodecChoice, MixRef, ValidatedRouting};
-use openrecord_media_core::{AudioFrame, FrameRate, SampleFormat, Timestamp};
+use openrecord_media_core::{AudioFrame, ChannelLayout, FrameRate, SampleFormat, Timestamp};
 use tracing::{debug, warn};
 
 use crate::cancellation::CancellationToken;
@@ -39,6 +39,8 @@ use crate::services::audio_encode_hub::{
 use crate::services::encode_loop::{EncodeLoopExit, EncodeLoopReport, EncodeSession};
 use crate::services::pause::PauseTimeline;
 use crate::services::recording::RecordingError;
+
+mod track_layouts;
 
 /// Samples per channel of an AAC-LC packet.
 pub const AAC_FRAME_SAMPLES: u32 = 1024;
@@ -109,8 +111,17 @@ impl AudioRecordingPlan {
     /// The recorded tracks of a validated routing document, in their
     /// route order, encoded by `backend` at the engine rate with each
     /// track's layout and bitrate. The default playback track is the
-    /// default; without one, the first. Fails on a codec this layer does
-    /// not know.
+    /// default; without one, the first.
+    ///
+    /// Each track's layout is read here, once: it is the track's channel
+    /// count in the file for the whole recording (ADR-0138). A layout
+    /// changed while the recording runs reaches the next recording; until
+    /// then the track's tap keeps the layout it opened with.
+    ///
+    /// Fails on a codec this layer does not know. A track the encoder
+    /// cannot take (a 7.1 track, a bitrate that does not suit its layout)
+    /// is planned as it is and refused by [`validate`](Self::validate),
+    /// so a plan that keeps only the streamed mix still starts.
     pub fn from_routing(routing: &ValidatedRouting, backend: BackendId) -> Result<Self, String> {
         let document = routing.document();
         let routes = &document.routes;
@@ -199,8 +210,12 @@ impl AudioRecordingPlan {
             .then_some(index)
     }
 
-    /// Check the plan's own consistency; encoder settings are checked by
-    /// the encoder when it opens.
+    /// Check the plan's own consistency and, for AAC tracks, that the
+    /// encoder takes each track's channel count and bitrate (ADR-0081,
+    /// [`check_encodable`]), so a recording whose routing has a track the
+    /// encoder refuses fails here, before any tap or encoder opens, and
+    /// names the track. Other encoder settings are checked by the encoder
+    /// when it opens.
     pub fn validate(&self) -> Result<(), String> {
         if self.tracks.is_empty() || self.tracks.len() > MAX_RECORDED_AUDIO_TRACKS {
             return Err(format!(
@@ -221,6 +236,7 @@ impl AudioRecordingPlan {
             if track.frame_samples == 0 {
                 return Err(format!("track {} has no packet size", track.name));
             }
+            check_encodable(track)?;
         }
         if self.encoder_queue_blocks == 0 || self.packet_queue_capacity == 0 {
             return Err("audio queues need room for at least one item".into());
@@ -254,6 +270,75 @@ impl AudioRecordingPlan {
             max_bitrate: bitrate,
         }
     }
+}
+
+/// The routing layout with `channels` channels.
+fn layout_of(channels: u8) -> Option<ChannelLayout> {
+    [
+        ChannelLayout::Mono,
+        ChannelLayout::Stereo,
+        ChannelLayout::FivePointOne,
+        ChannelLayout::SevenPointOne,
+    ]
+    .into_iter()
+    .find(|layout| layout.channel_count() == channels)
+}
+
+/// A layout as the routing names it.
+fn layout_name(layout: ChannelLayout) -> &'static str {
+    match layout {
+        ChannelLayout::Mono => "mono",
+        ChannelLayout::Stereo => "stereo",
+        ChannelLayout::FivePointOne => "5.1",
+        ChannelLayout::SevenPointOne => "7.1",
+    }
+}
+
+/// Whether the encoder of an AAC track takes its channel count and its
+/// bitrate: the limits the routing document checks
+/// ([`encoding_issues`](openrecord_domain::audio_routing::encoding_issues),
+/// ADR-0081), checked again on the plan because a plan reaches the
+/// recording without its document. Tracks in other codecs are left to
+/// their encoder.
+///
+/// # Errors
+///
+/// What the encoder would refuse, naming the track.
+pub fn check_encodable(track: &AudioTrackPlan) -> Result<(), String> {
+    if track.encoder.codec != AudioCodec::Aac {
+        return Ok(());
+    }
+    let codec = AudioCodecChoice::AacLc;
+    let channels = track.encoder.channels;
+    let Some(layout) = layout_of(channels) else {
+        return Err(format!(
+            "track {} has {channels} channels, which {} cannot encode",
+            track.name,
+            codec.name()
+        ));
+    };
+    if !codec.accepts_layout(layout) {
+        return Err(format!(
+            "track {} is {}, which {} cannot encode",
+            track.name,
+            layout_name(layout),
+            codec.name()
+        ));
+    }
+    let bitrates = codec.bitrates_kbps(layout);
+    if !bitrates.contains(&track.encoder.bitrate_kbps) {
+        let taken: Vec<String> = bitrates.iter().map(ToString::to_string).collect();
+        return Err(format!(
+            "track {} is recorded at {} kbit/s, which {} does not accept for {}: \
+             it takes {} kbit/s",
+            track.name,
+            track.encoder.bitrate_kbps,
+            codec.name(),
+            layout_name(layout),
+            taken.join(", ")
+        ));
+    }
+    Ok(())
 }
 
 /// What a recording needs for its audio tracks.
@@ -1592,5 +1677,90 @@ mod tests {
         let index = default.tracks.iter().position(|t| t.default).unwrap();
         assert_eq!(streamed, Some(index));
         assert_eq!(default.tracks.len(), recorded);
+    }
+
+    #[test]
+    fn each_track_is_planned_in_its_layout_and_one_the_encoder_refuses_is_named() {
+        let backend = || BackendId::new("windows.mf.aac");
+        let mut document = default_document();
+        let (mono, surround) = (document.tracks[1].id, document.tracks[2].id);
+        for (track, layout) in [
+            (mono, ChannelLayout::Mono),
+            (surround, ChannelLayout::FivePointOne),
+        ] {
+            let command = document.set_track_layout_command(track, layout).unwrap();
+            command.apply(&mut document).unwrap();
+        }
+        let plan = |document: &openrecord_domain::audio_routing::RoutingDocument| {
+            AudioRecordingPlan::from_routing(&validate(document).unwrap(), backend()).unwrap()
+        };
+        let planned = plan(&document);
+        planned.validate().unwrap();
+        let settings: Vec<(u8, u32)> = planned
+            .tracks
+            .iter()
+            .map(|track| (track.encoder.channels, track.encoder.bitrate_kbps))
+            .collect();
+        // Stereo keeps 160 kbit/s, which mono takes too; 5.1 got 768.
+        assert_eq!(settings[..3], [(2, 160), (1, 160), (6, 768)]);
+        for (index, channels) in [(0, 2), (1, 1), (2, 6)] {
+            let track = planned.container_track(index, None, 0);
+            assert_eq!(track.channels, channels);
+            assert_eq!(track.avg_bitrate, settings[index].1 * 1000);
+        }
+
+        // 7.1: the routing is valid and runs, but a recording of it is
+        // refused by the plan, naming the track.
+        let name = document.tracks[2].name.clone();
+        let command = document
+            .set_track_layout_command(surround, ChannelLayout::SevenPointOne)
+            .unwrap();
+        command.apply(&mut document).unwrap();
+        let wide = plan(&document);
+        assert_eq!(wide.tracks[2].encoder.channels, 8);
+        assert_eq!(
+            wide.validate(),
+            Err(format!("track {name} is 7.1, which AAC-LC cannot encode"))
+        );
+        // A plan that keeps the streamed mix alone (Go Live without
+        // Record) still starts.
+        let mut streamed = wide.clone();
+        streamed.tracks.truncate(1);
+        streamed.validate().unwrap();
+
+        // A bitrate the encoder does not take for the layout.
+        let command = document
+            .set_track_layout_command(surround, ChannelLayout::Stereo)
+            .unwrap();
+        command.apply(&mut document).unwrap();
+        let entry = document
+            .routes
+            .recording
+            .iter_mut()
+            .find(|entry| entry.track == mono)
+            .unwrap();
+        entry.encoding.bitrate_kbps = 100;
+        let name = document.tracks[1].name.clone();
+        assert_eq!(
+            plan(&document).validate(),
+            Err(format!(
+                "track {name} is recorded at 100 kbit/s, which AAC-LC does not accept for \
+                 mono: it takes 96, 128, 160, 192 kbit/s"
+            ))
+        );
+
+        // A channel count no layout has, and a codec this check leaves to
+        // its encoder.
+        let mut odd = planned.tracks[0].clone();
+        odd.encoder.channels = 3;
+        assert_eq!(
+            check_encodable(&odd),
+            Err(format!(
+                "track {} has 3 channels, which AAC-LC cannot encode",
+                odd.name
+            ))
+        );
+        odd.encoder.codec = AudioCodec::Flac;
+        assert_eq!(check_encodable(&odd), Ok(()));
     }
 }

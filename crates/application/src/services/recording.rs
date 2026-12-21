@@ -21,7 +21,7 @@ use tracing::{info, warn};
 
 use crate::cancellation::{cancellation_pair, CancellationToken, Canceller};
 use crate::ports::capture::{
-    CaptureError, CaptureEvent, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
+    open_with_consent, CaptureError, CaptureEvent, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
     VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
 };
 use crate::ports::compositor::{CanvasFormat, FrameConverter};
@@ -447,9 +447,7 @@ impl Recording {
             session: mut capture,
             frames,
             events,
-        } = capture_port
-            .open(&plan.source, plan.capture.clone())
-            .await?;
+        } = open_with_consent(capture_port, &plan.source, plan.capture.clone()).await?;
 
         let thread_error = |error: std::io::Error| RecordingError::Thread(error.to_string());
         let (canvas_tx, canvas_rx) = bounded(CANVAS_QUEUE_CAPACITY);
@@ -952,6 +950,8 @@ mod tests {
     #[derive(Debug, Default)]
     struct SilentCapture {
         opened: AtomicUsize,
+        /// The system refuses screen capture.
+        denied: bool,
     }
 
     #[async_trait]
@@ -964,7 +964,11 @@ mod tests {
             &self,
             _kind: PermissionKind,
         ) -> Result<PermissionState, ApplicationError> {
-            Ok(PermissionState::Granted)
+            Ok(if self.denied {
+                PermissionState::Denied
+            } else {
+                PermissionState::Granted
+            })
         }
 
         async fn open(
@@ -1088,6 +1092,38 @@ mod tests {
             encoder_opened: encoding.opened.load(Ordering::SeqCst),
             muxer_opened: muxing.opened.load(Ordering::SeqCst),
         }
+    }
+
+    #[test]
+    fn a_display_the_system_refuses_is_never_opened() {
+        let mut display = plan();
+        display.source.kind = VideoSourceKind::Display;
+        let capture = SilentCapture {
+            denied: true,
+            ..SilentCapture::default()
+        };
+        let result = block_on(Recording::start(
+            display,
+            Arc::new(ManualMediaClock::new()),
+            &capture,
+            &StubEncoding::new(None),
+            Box::new(StubConverter(FrameStorage::Cpu)),
+            &StubMuxing::default(),
+            RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        ));
+        assert!(
+            matches!(
+                result,
+                Err(RecordingError::Capture(CaptureError::PermissionDenied(
+                    PermissionKind::ScreenCapture
+                )))
+            ),
+            "{result:?}"
+        );
+        assert_eq!(capture.opened.load(Ordering::SeqCst), 0);
     }
 
     fn invalid_plan_message(outcome: Outcome) -> String {

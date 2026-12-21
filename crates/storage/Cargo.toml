@@ -42,5 +42,10 @@ apple-native-keyring-store = { version = "1", features = ["keychain"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus-secret-service-keyring-store = { version = "1", features = ["crypto-rust"] }
 
+[dev-dependencies]
+# An independent PNG reader for the screenshot tests. Already in the
+# build through GPUI and the capture adapter; the `png` feature only.
+image = { workspace = true, features = ["png"] }
+
 [lints]
 workspace = true

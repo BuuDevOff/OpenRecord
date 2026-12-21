@@ -6,7 +6,10 @@
 //! words what can be recovered. It then copies what can be kept to a new
 //! file ([`RepairOutput`]), checks a copy against its recording
 //! ([`Validation`]), and, only when asked after a passing validation,
-//! removes the recording and its journal ([`Discarded`]).
+//! removes the recording and its journal ([`Discarded`]). A recording
+//! nothing can be recovered from can be dismissed: a small marker next to
+//! it says so, and later scans report it as [`Dismissal::Dismissed`]
+//! instead of offering it again (ADR-0126).
 //!
 //! # Threading
 //!
@@ -251,6 +254,40 @@ impl fmt::Display for SessionStatus {
     }
 }
 
+/// What a scan found of the marker the user leaves when dismissing a
+/// recording nothing can be recovered from (ADR-0126). The marker only
+/// ever hides a recording that is still unrecoverable and whose files are
+/// as they were when it was dismissed; anything else lists it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Dismissal {
+    /// No marker, or the recording was not read (it is being recorded).
+    #[default]
+    None,
+    /// Dismissed by the user, and unchanged since: it is not offered
+    /// again.
+    Dismissed,
+    /// Dismissed earlier, but the recording or its journal changed since,
+    /// or it can be recovered now: it is listed again.
+    Outdated,
+    /// A marker that is damaged, cannot be read or names another file: it
+    /// is ignored and left as it is.
+    Unreadable,
+    /// A marker written by a newer version of Open Record: it is ignored
+    /// and left as it is.
+    NewerVersion {
+        /// The marker's format version.
+        version: u32,
+    },
+}
+
+impl Dismissal {
+    /// Whether the recording is hidden from the report.
+    #[must_use]
+    pub fn is_dismissed(self) -> bool {
+        self == Self::Dismissed
+    }
+}
+
 /// Why a fragment was rejected.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Defect {
@@ -444,6 +481,12 @@ pub enum RecoveryProblem {
         /// What the operating system said.
         kind: io::ErrorKind,
     },
+    /// It was dismissed earlier, but it changed since or can be recovered
+    /// now, so it is listed again (ADR-0126).
+    DismissalOutdated,
+    /// A dismissal marker next to it could not be used and was ignored
+    /// (ADR-0126).
+    DismissalIgnored,
 }
 
 impl fmt::Display for RecoveryProblem {
@@ -522,7 +565,9 @@ impl fmt::Display for RecoveryProblem {
             | Self::JournalAheadOfFile
             | Self::JournalDisagrees
             | Self::FinishedButChanged
-            | Self::RecentlyModified => f.write_str(self.fixed_sentence()),
+            | Self::RecentlyModified
+            | Self::DismissalOutdated
+            | Self::DismissalIgnored => f.write_str(self.fixed_sentence()),
             Self::NotConfirmed { duration } => write!(
                 f,
                 "The last {} were written but not confirmed as saved to disk; they may show \
@@ -642,6 +687,13 @@ impl RecoveryProblem {
             Self::RecentlyModified => {
                 "This file changed a few seconds ago and may still be recording."
             }
+            Self::DismissalOutdated => {
+                "It was dismissed earlier, but it changed since or can be recovered now, so it is \
+                 listed again."
+            }
+            Self::DismissalIgnored => {
+                "A note that it was dismissed earlier could not be read, so it is listed again."
+            }
             _ => "",
         }
     }
@@ -680,6 +732,8 @@ pub struct SessionScan {
     pub recently_modified: bool,
     /// Everything worth telling, in plain words.
     pub problems: Vec<RecoveryProblem>,
+    /// Whether the user dismissed it earlier (ADR-0126).
+    pub dismissal: Dismissal,
 }
 
 impl SessionScan {
@@ -1034,6 +1088,17 @@ pub enum RecoveryError {
         /// The file's name.
         name: String,
     },
+    /// Only a recording nothing can be recovered from can be dismissed.
+    #[error("\"{name}\" cannot be dismissed: {status}")]
+    NotDismissable {
+        /// The recording's name.
+        name: String,
+        /// Its state.
+        status: SessionStatus,
+    },
+    /// This recovery cannot dismiss recordings.
+    #[error("recordings cannot be dismissed here")]
+    DismissUnsupported,
     /// A file could not be read, written or removed.
     #[error("\"{name}\" could not be read, written or removed ({kind})")]
     Io {
@@ -1182,6 +1247,20 @@ pub trait RecoveryPort: Send + Sync {
         session: &SessionScan,
         validation: &Validation,
     ) -> Result<Discarded, RecoveryError>;
+
+    /// Leave a marker next to the recording of an `Unrecoverable`
+    /// `session` saying the user dismissed it, so later scans report it as
+    /// [`Dismissal::Dismissed`] while it and its journal stay as they are
+    /// now (ADR-0126). Never writes to, renames or removes the recording
+    /// or its journal; an earlier marker of the same recording is
+    /// replaced. Refused with [`RecoveryError::ChangedSinceScan`] when
+    /// either changed since the scan of `session`. Returns the marker.
+    /// An adapter without markers refuses with
+    /// [`RecoveryError::DismissUnsupported`].
+    fn dismiss(&self, session: &SessionScan) -> Result<PathBuf, RecoveryError> {
+        let _ = session;
+        Err(RecoveryError::DismissUnsupported)
+    }
 }
 
 /// The last component of `path`, for messages that must not show where
@@ -1431,6 +1510,7 @@ mod tests {
             leftovers: Vec::new(),
             recently_modified: false,
             problems: Vec::new(),
+            dismissal: Dismissal::None,
         };
         assert_eq!(scan.media_name(), "clip.mp4");
 

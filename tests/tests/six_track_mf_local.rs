@@ -97,7 +97,7 @@ fn video_config() -> VideoEncoderConfig {
         height: SIZE.1,
         frame_rate: FrameRate::FPS_30,
         color_space: ColorSpace::BT709_SDR,
-        rate_control: RateControlMode::ConstantQuality { quality: 60 },
+        rate_control: RateControlMode::ConstantQuality { quality: 51 },
         gop: GopConfig {
             keyframe_interval_frames: 30,
             max_b_frames: 0,
