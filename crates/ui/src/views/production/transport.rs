@@ -29,7 +29,7 @@ use gpui::{
 use super::actions::{CHAT, PERFORMANCE, RECORD};
 use super::channels::{RETRY, RETRYING};
 use super::controls::{
-    Availability, Hint, LiveAction, PauseToggle, RecordControl, RecordFollowUp, StatusLine,
+    Availability, Hint, LiveAction, RecordControl, RecordFollowUp, StatusLine,
     VirtualCameraControl, REPLAY_UNWIRED, SCREENSHOT_UNWIRED,
 };
 use super::stream_status::LiveSummary;
@@ -196,16 +196,7 @@ pub(super) fn render(
                 .map(|_| retry_all_button(view, palette, window, cx)),
         )
         .child(record_button(record, &focus.record, palette, window, cx))
-        .children(record.elapsed.as_ref().map(|elapsed| {
-            timer(
-                elapsed,
-                record.pause.as_ref(),
-                &focus.pause,
-                palette,
-                window,
-                cx,
-            )
-        }))
+        .children(timer(record, &focus.pause, palette, window, cx))
         .child(hairline(palette))
         .child(
             // The setup dialog floats above the control it belongs to.
@@ -462,19 +453,21 @@ fn record_button(
     }
 }
 
-/// The time recorded, beside Record while a recording runs, in tabular
+/// The time recorded, beside Record while a recording runs (`None`
+/// otherwise), in tabular
 /// figures so the digits do not shift as they count. It is also Pause,
 /// or Resume while paused (TASK.md 8.1b): a red pause sign leads the
 /// time while it records, a play sign while it is paused, and a press
 /// toggles it. The file goes on without a gap.
 fn timer(
-    elapsed: &SharedString,
-    toggle: Option<&PauseToggle>,
+    record: &RecordControl,
     focus: &FocusHandle,
     palette: &Palette,
     window: &mut Window,
     cx: &mut Context<'_, ProductionView>,
-) -> Stateful<Div> {
+) -> Option<Stateful<Div>> {
+    let elapsed = record.elapsed.as_ref()?;
+    let toggle = record.pause.as_ref();
     let paused = toggle.is_some_and(|toggle| toggle.paused);
     let (glyph, colour) = if paused {
         (IconName::Play, palette.text_muted)
@@ -507,7 +500,7 @@ fn timer(
     #[cfg(test)]
     let chip = chip.debug_selector(|| "record-timer".to_owned());
     let Some(toggle) = toggle else {
-        return chip;
+        return Some(chip);
     };
     let chip = chip
         .role(Role::Button)
@@ -530,11 +523,15 @@ fn timer(
         window,
         cx,
     );
-    div()
-        .id("record-timer-area")
-        .flex_none()
-        .on_hover(cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Pause, *hovered, cx)))
-        .child(chip)
+    Some(
+        div()
+            .id("record-timer-area")
+            .flex_none()
+            .on_hover(
+                cx.listener(|view, hovered: &bool, _, cx| view.hover(Hint::Pause, *hovered, cx)),
+            )
+            .child(chip),
+    )
 }
 
 /// The stream summed up beside Go Live while it runs (`TASK.md` 9.5a):
