@@ -286,6 +286,10 @@ fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on(
         .unwrap();
     // No key yet: it fails as the stream starts.
     let keyless = rig.destinations.add(&draft("twitch", None), None).unwrap();
+    // Live first, then the recording joins at the stream's rate: a stream
+    // joining a recording would switch the encoder's rate on a frame
+    // (ADR-0090), which the program output tests cover.
+    assert_eq!(rig.live.start(), Ok(2));
     rig.outputs
         .start_recording(RecordingTarget {
             container: Container::FMp4,
@@ -296,7 +300,6 @@ fn a_retry_connects_one_failed_channel_while_the_others_and_the_recording_go_on(
             },
         })
         .expect("the recording starts");
-    assert_eq!(rig.live.start(), Ok(2));
     wait_until("the healthy channel to go live", || {
         matches!(status_of(&rig, healthy), LinkStatus::Live { .. })
     });
