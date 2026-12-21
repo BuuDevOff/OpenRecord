@@ -2,6 +2,11 @@
 //! the buffer sizes it accepts and the physical device it belongs to
 //! (ADR-0113).
 //!
+//! A buffer size here is what a device hands over or takes at once, its
+//! period: the delay it adds. It is not the capacity of the endpoint's
+//! shared buffer (`StreamFormat::buffer_frames`), which may be much
+//! longer without adding latency.
+//!
 //! Both are read without opening a stream. A backend that cannot tell
 //! leaves them unknown; callers then refuse an explicit buffer size and
 //! cannot match endpoints of one physical device.
@@ -25,17 +30,17 @@ impl PhysicalDeviceId {
     }
 }
 
-/// A buffer size, in frames at the endpoint's rate.
+/// A buffer size: frames per device period, at the endpoint's rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BufferSize {
-    /// Frames per buffer.
+    /// Frames per period.
     pub frames: u32,
     /// Frames per second of the endpoint.
     pub sample_rate: u32,
 }
 
 impl BufferSize {
-    /// How long the buffer lasts.
+    /// How long one period lasts.
     #[must_use]
     pub fn duration(&self) -> Duration {
         frames_to_duration(self.frames, self.sample_rate)
@@ -53,8 +58,8 @@ pub fn frames_to_duration(frames: u32, sample_rate: u32) -> Duration {
     Duration::from_nanos(nanos)
 }
 
-/// The buffer sizes an endpoint accepts: every size from `min_frames` to
-/// `max_frames` in steps of `step_frames`.
+/// The buffer sizes (periods) an endpoint accepts: every size from
+/// `min_frames` to `max_frames` in steps of `step_frames`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BufferSizeRange {
     /// Frames per second of the endpoint.
@@ -100,9 +105,13 @@ impl BufferSizeRange {
         }
     }
 
-    /// The accepted size closest to `frames` (the shorter one on a tie).
+    /// The accepted size closest to `frames` (the shorter one on a tie),
+    /// or `None` when the range is not well formed.
     #[must_use]
-    pub fn nearest(&self, frames: u32) -> BufferSize {
+    pub fn nearest(&self, frames: u32) -> Option<BufferSize> {
+        if !self.is_well_formed() {
+            return None;
+        }
         let step = self.step_frames.max(1);
         let clamped = frames.clamp(self.min_frames, self.max_frames);
         let offset = clamped - self.min_frames;
@@ -113,7 +122,7 @@ impl BufferSizeRange {
         } else {
             below
         };
-        self.size(frames)
+        Some(self.size(frames))
     }
 
     /// Check `frames` against the range.
@@ -145,7 +154,7 @@ impl BufferSizeRange {
                 frames,
                 step: self.step_frames,
                 min: self.min_frames,
-                nearest: self.nearest(frames).frames,
+                nearest: self.nearest(frames).map_or(self.min_frames, |s| s.frames),
             });
         }
         Ok(self.size(frames))
@@ -193,15 +202,15 @@ pub enum BufferSizeError {
     /// The device reported a range that cannot be used.
     #[error("this device reports buffer sizes that cannot be used")]
     InvalidRange,
-    /// An input buffer longer than the engine's fixed latency: the mixer
+    /// An input period longer than the engine's fixed latency: the mixer
     /// would render blocks before the input's packets arrive.
     #[error(
-        "an input buffer of {buffer:?} is longer than the audio engine's latency of {latency:?}; \
+        "an input buffer of {period:?} is longer than the audio engine's latency of {latency:?}; \
          the mixer would play silence instead of this input"
     )]
     LongerThanEngineLatency {
-        /// Duration of the asked buffer.
-        buffer: Duration,
+        /// Duration of the asked period.
+        period: Duration,
         /// The engine's fixed latency.
         latency: Duration,
     },
@@ -289,18 +298,22 @@ mod tests {
     #[test]
     fn the_nearest_size_is_clamped_and_on_a_step() {
         let range = range();
-        assert_eq!(range.nearest(0).frames, 128);
-        assert_eq!(range.nearest(10_000).frames, 2048);
-        assert_eq!(range.nearest(143).frames, 128);
-        assert_eq!(range.nearest(144).frames, 128, "a tie goes to the shorter");
-        assert_eq!(range.nearest(145).frames, 160);
+        assert_eq!(range.nearest(0).unwrap().frames, 128);
+        assert_eq!(range.nearest(10_000).unwrap().frames, 2048);
+        assert_eq!(range.nearest(143).unwrap().frames, 128);
+        assert_eq!(
+            range.nearest(144).unwrap().frames,
+            128,
+            "a tie goes to the shorter"
+        );
+        assert_eq!(range.nearest(145).unwrap().frames, 160);
         // The last step may be shorter than `step_frames`.
         let odd = BufferSizeRange {
             max_frames: 200,
             default_frames: 128,
             ..range
         };
-        assert_eq!(odd.nearest(199).frames, 192);
+        assert_eq!(odd.nearest(199).unwrap().frames, 192);
         assert_eq!(
             odd.check(200),
             Err(BufferSizeError::NotAStep {
@@ -338,6 +351,7 @@ mod tests {
         ] {
             assert!(!broken.is_well_formed());
             assert_eq!(broken.check(480), Err(BufferSizeError::InvalidRange));
+            assert_eq!(broken.nearest(480), None);
         }
     }
 

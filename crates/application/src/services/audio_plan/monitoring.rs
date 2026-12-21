@@ -2,8 +2,9 @@
 //! latency of each path to the monitor and feedback prevention
 //! (ADR-0113).
 //!
-//! - **Buffer sizes** are checked against the range the endpoint reports
-//!   ([`validate_buffer_size`]). An input buffer must also fit in the
+//! - **Buffer sizes** (device periods, not the capacity of a shared
+//!   buffer) are checked against the range the endpoint reports
+//!   ([`validate_buffer_size`]). An input period must also fit in the
 //!   engine's fixed latency, or the mixer renders its blocks before the
 //!   input's packets arrive.
 //! - **Latency** of a path from a source to the Monitor bus
@@ -66,7 +67,7 @@ pub enum BufferRole {
 /// What [`BufferSizeRange::check`] refuses;
 /// [`BufferSizeError::RangeUnknown`] for an explicit size on a device
 /// that reports no range; [`BufferSizeError::LongerThanEngineLatency`]
-/// for an input buffer, default included, longer than `engine_latency`.
+/// for an input period, default included, longer than `engine_latency`.
 pub fn validate_buffer_size(
     range: Option<&BufferSizeRange>,
     role: BufferRole,
@@ -86,7 +87,7 @@ pub fn validate_buffer_size(
     };
     if role == BufferRole::Input && size.duration() > engine_latency {
         return Err(BufferSizeError::LongerThanEngineLatency {
-            buffer: size.duration(),
+            period: size.duration(),
             latency: engine_latency,
         });
     }

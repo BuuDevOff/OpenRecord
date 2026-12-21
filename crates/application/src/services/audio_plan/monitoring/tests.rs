@@ -302,7 +302,7 @@ fn an_input_buffer_must_fit_in_the_engine_latency() {
     assert_eq!(
         error,
         BufferSizeError::LongerThanEngineLatency {
-            buffer: Duration::from_nanos(30_020_833),
+            period: Duration::from_nanos(30_020_833),
             latency
         }
     );
@@ -710,4 +710,74 @@ fn only_unmuted_routes_to_the_monitor_count() {
 #[test]
 fn an_engine_block_is_ten_milliseconds() {
     assert_eq!(engine_block(), 10 * MS);
+}
+
+#[test]
+fn the_guard_runs_on_a_plan_built_from_a_document_with_solo() {
+    use openrecord_domain::audio_routing::{
+        default_document, validate, NodeRef, RoutingCommand, Strip,
+    };
+
+    use crate::services::audio_plan::{build_plan, node_key};
+
+    let devices = devices();
+    let output = resolve_monitor_output(
+        &devices,
+        &EndpointSelector::Default(AudioFlow::Render),
+        None,
+    )
+    .unwrap();
+    let mut document = default_document();
+    let master = NodeRef::Bus(document.master().unwrap().id);
+    let desktop = NodeRef::Input(document.inputs[0].id);
+    document
+        .add_bus_command("Monitor", BusKind::Monitor, ChannelLayout::Stereo)
+        .apply(&mut document)
+        .unwrap();
+    let monitor_bus = document.buses[1].id;
+    let monitor = NodeRef::Bus(monitor_bus);
+    document
+        .connect_command(master, monitor, TapPoint::PostFader)
+        .apply(&mut document)
+        .unwrap();
+
+    // Master into the Monitor bus carries desktop audio of the default
+    // speakers, which the monitor plays on.
+    let mut plan = build_plan(&validate(&document).unwrap());
+    let muted = guard_monitoring(&devices, &mut plan, monitor_bus, &output).unwrap();
+    assert_eq!(muted.len(), 1);
+    assert_eq!(muted[0].from, node_key(master));
+    assert_eq!(
+        muted[0].causes[0].reason,
+        FeedbackReason::LoopbackOfMonitorOutput
+    );
+    plan.validate().unwrap();
+
+    // Solo replaces what the Monitor bus hears with the soloed input; the
+    // guard still finds it.
+    RoutingCommand::SetStrip {
+        node: desktop,
+        strip: Strip {
+            gain: 1.0,
+            muted: false,
+            solo: true,
+            pan: 0.0,
+        },
+    }
+    .apply(&mut document)
+    .unwrap();
+    let mut plan = build_plan(&validate(&document).unwrap());
+    let muted = guard_monitoring(&devices, &mut plan, monitor_bus, &output).unwrap();
+    assert_eq!(muted.len(), 1);
+    assert_eq!(muted[0].from, node_key(desktop));
+    let into_monitor: Vec<bool> = plan
+        .graph
+        .as_ref()
+        .unwrap()
+        .connections
+        .iter()
+        .filter(|c| c.to == node_key(monitor))
+        .map(|c| c.muted)
+        .collect();
+    assert_eq!(into_monitor, vec![true]);
 }
