@@ -9,7 +9,10 @@
 //! the complete part, so a second copy is not written. A whole recording
 //! the user keeps as it is is checked in place,
 //! then only its journal is removed. It never removes anything on its
-//! own.
+//! own. A recording nothing can be recovered from can be dismissed after
+//! a question: a marker next to it keeps later scans from listing it
+//! (ADR-0126). An interrupted recording whose journal confirms less than
+//! all of its complete fragments can be copied up to that point only.
 //!
 //! The outputs being recorded ([`ActiveOutputs`]) are passed to every scan
 //! as in progress, read just before it. If one starts or ends while the
@@ -37,8 +40,9 @@ use crate::ports::recovery::{
     SessionStatus, Validation,
 };
 use crate::ports::startup_recovery::{
-    ActiveOutputs, ConfirmedRemoval, MissingEnd, RecordingKey, RecoveryActionError, RecoveryItem,
-    RecoveryList, RecoveryStatus, RecoveryStep, RepairedCopy, StartupRecovery,
+    ActiveOutputs, ConfirmedDismissal, ConfirmedPart, ConfirmedRemoval, MissingEnd,
+    RecordingChoices, RecordingKey, RecoveryActionError, RecoveryItem, RecoveryList,
+    RecoveryStatus, RecoveryStep, RepairedCopy, StartupRecovery,
 };
 use crate::services::recovery::{RecoveryReport, RecoveryService, RepairResult, SessionReport};
 
@@ -252,49 +256,78 @@ impl StartupRecovery for StartupRecoveryService {
     }
 
     fn repair(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        self.repair_with(key, RepairExtent::AllComplete)
+    }
+
+    fn repair_confirmed(&self, key: RecordingKey) -> Result<(), RecoveryActionError> {
+        self.repair_with(key, RepairExtent::ConfirmedOnly)
+    }
+
+    fn choices(&self) -> Vec<RecordingChoices> {
+        let state = self.lock();
+        let Phase::Scanned(listed) = &state.phase else {
+            return Vec::new();
+        };
+        listed
+            .entries
+            .iter()
+            .map(|entry| RecordingChoices {
+                key: entry.key,
+                dismiss: matches!(entry.report.scan.status, SessionStatus::Unrecoverable(_)),
+                confirmed_part: confirmed_part(&entry.report.scan),
+            })
+            .collect()
+    }
+
+    fn dismiss(&self, dismissal: &ConfirmedDismissal) -> Result<(), RecoveryActionError> {
         let session = {
             let mut state = self.lock();
             if state.busy {
                 return Err(RecoveryActionError::Busy);
             }
-            let entry = state.entry_mut(key)?;
-            if !entry.report.scan.status.is_repairable() {
-                return Err(RecoveryActionError::NotRepairable);
+            let entry = state.entry_mut(dismissal.key)?;
+            if !matches!(entry.report.scan.status, SessionStatus::Unrecoverable(_))
+                || !matches!(
+                    entry.step,
+                    RecoveryStep::Found | RecoveryStep::DismissFailed { .. }
+                )
+            {
+                return Err(RecoveryActionError::NotDismissable);
             }
-            match entry.step {
-                RecoveryStep::Found
-                | RecoveryStep::RepairFailed { .. }
-                | RecoveryStep::KeepFailed { .. } => {}
-                RecoveryStep::Kept => return Err(RecoveryActionError::AlreadyKept),
-                _ => return Err(RecoveryActionError::AlreadyRepaired),
+            if entry.report.scan.media_name() != dismissal.name {
+                return Err(RecoveryActionError::ConfirmationOutdated);
             }
             if self.in_progress(&entry.report.scan.media) {
                 return Err(RecoveryActionError::InProgress);
             }
-            entry.step = RecoveryStep::Repairing;
+            entry.step = RecoveryStep::Dismissing;
             let session = entry.report.scan.clone();
             state.busy = true;
             session
         };
-        let (step, validation) = if let Some((copy, validation)) = self.earlier_copy(&session) {
-            (RecoveryStep::Repaired(copy), Some(validation))
-        } else {
-            let (_canceller, cancel) = cancellation_pair();
-            let result = self
-                .recovery
-                .repair(&[&session], RepairExtent::AllComplete, &cancel)
-                .pop();
-            repaired(&session, result)
+        let step = match self.recovery.dismiss(&session) {
+            Ok(_) => {
+                info!("a recording nothing can be recovered from was dismissed");
+                RecoveryStep::Dismissed
+            }
+            Err(error) => {
+                warn!(
+                    error = error_kind(&error),
+                    io = ?io_kind(&error),
+                    "a recording was not dismissed"
+                );
+                RecoveryStep::DismissFailed {
+                    reason: error.to_string(),
+                }
+            }
         };
         let mut state = self.lock();
         state.busy = false;
-        if let Ok(entry) = state.entry_mut(key) {
+        if let Ok(entry) = state.entry_mut(dismissal.key) {
             entry.step = step;
-            entry.validation = validation;
         }
         Ok(())
     }
-
     fn remove_original(&self, removal: &ConfirmedRemoval) -> Result<(), RecoveryActionError> {
         let (session, validation, copy) = {
             let mut state = self.lock();
@@ -394,6 +427,63 @@ impl StartupRecovery for StartupRecoveryService {
 }
 
 impl StartupRecoveryService {
+    /// Repair `key` to a new copy of `extent`, or reuse a copy an earlier
+    /// session made of every complete fragment, then check it.
+    fn repair_with(
+        &self,
+        key: RecordingKey,
+        extent: RepairExtent,
+    ) -> Result<(), RecoveryActionError> {
+        let session = {
+            let mut state = self.lock();
+            if state.busy {
+                return Err(RecoveryActionError::Busy);
+            }
+            let entry = state.entry_mut(key)?;
+            if !entry.report.scan.status.is_repairable() {
+                return Err(RecoveryActionError::NotRepairable);
+            }
+            if extent == RepairExtent::ConfirmedOnly && confirmed_part(&entry.report.scan).is_none()
+            {
+                return Err(RecoveryActionError::NoConfirmedPart);
+            }
+            match entry.step {
+                RecoveryStep::Found
+                | RecoveryStep::RepairFailed { .. }
+                | RecoveryStep::KeepFailed { .. } => {}
+                RecoveryStep::Kept => return Err(RecoveryActionError::AlreadyKept),
+                _ => return Err(RecoveryActionError::AlreadyRepaired),
+            }
+            if self.in_progress(&entry.report.scan.media) {
+                return Err(RecoveryActionError::InProgress);
+            }
+            entry.step = RecoveryStep::Repairing;
+            let session = entry.report.scan.clone();
+            state.busy = true;
+            session
+        };
+        // An earlier copy holds every complete fragment: it is no copy of
+        // the confirmed part only, which is always written anew.
+        let earlier = match extent {
+            RepairExtent::AllComplete => self.earlier_copy(&session),
+            RepairExtent::ConfirmedOnly => None,
+        };
+        let (step, validation) = if let Some((copy, validation)) = earlier {
+            (RecoveryStep::Repaired(copy), Some(validation))
+        } else {
+            let (_canceller, cancel) = cancellation_pair();
+            let result = self.recovery.repair(&[&session], extent, &cancel).pop();
+            repaired(&session, result)
+        };
+        let mut state = self.lock();
+        state.busy = false;
+        if let Ok(entry) = state.entry_mut(key) {
+            entry.step = step;
+            entry.validation = validation;
+        }
+        Ok(())
+    }
+
     /// The first copy an earlier session made of `session`, in the scan's
     /// order, that passes its check and holds all of the complete part,
     /// with that validation. Any such copy holds the same fragments.
@@ -480,6 +570,11 @@ impl StartupRecoveryService {
 fn listed(scan: u64, report: RecoveryReport) -> Listed {
     let total = report.sessions.len();
     let leftovers = report.orphan_leftovers.len();
+    let dismissed = report
+        .sessions
+        .iter()
+        .filter(|session| session.scan.dismissal.is_dismissed())
+        .count();
     let entries: Vec<Entry> = report
         .sessions
         .into_iter()
@@ -508,10 +603,29 @@ fn listed(scan: u64, report: RecoveryReport) -> Listed {
         whole = count(|status| status == SessionStatus::Whole),
         unrecoverable = count(|status| matches!(status, SessionStatus::Unrecoverable(_))),
         newer = count(|status| matches!(status, SessionStatus::NewerVersion { .. })),
+        dismissed,
         leftovers,
         "recovery scan finished"
     );
     Listed { entries, leftovers }
+}
+
+/// The part of `session` its journal confirms as saved to disk, when a
+/// repair of that part only would hold some but not all of its complete
+/// fragments.
+fn confirmed_part(session: &SessionScan) -> Option<ConfirmedPart> {
+    if !session.status.is_repairable() {
+        return None;
+    }
+    let confirmed = session.confirmed.as_ref()?;
+    let recoverable = session.recoverable.as_ref()?;
+    (confirmed.fragments > 0 && confirmed.fragments < recoverable.fragments).then(|| {
+        ConfirmedPart {
+            duration: confirmed.held(),
+            fragments: confirmed.fragments,
+            unconfirmed_fragments: recoverable.fragments - confirmed.fragments,
+        }
+    })
 }
 
 /// `report` without the recordings listed in `files`.
@@ -647,6 +761,8 @@ fn error_kind(error: &RecoveryError) -> &'static str {
         RecoveryError::NotValidated { .. } => "not validated",
         RecoveryError::ChangedSinceValidation { .. } => "changed since the validation",
         RecoveryError::RecentlyModified { .. } => "recently modified",
+        RecoveryError::NotDismissable { .. } => "not dismissable",
+        RecoveryError::DismissUnsupported => "dismissal unsupported",
         RecoveryError::Io { .. } => "input or output error",
     }
 }

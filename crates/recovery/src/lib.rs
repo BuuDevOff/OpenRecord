@@ -33,6 +33,10 @@
 //! - Classic MP4 and MOV files cut before their `moov` are reported as
 //!   not recoverable, with the reason ([`journal_container`] names their
 //!   journals; `Recording::start` refuses them).
+//! - Dismissal of a recording nothing can be recovered from (ADR-0126): a
+//!   small versioned marker, `<recording>.ordismissed`, binds the choice
+//!   to the recording and its journal as they were, and later scans report
+//!   the recording as dismissed while both stay so.
 //!
 //! The desktop app scans its recordings folder with one [`FileRecovery`]
 //! at startup and shows the report, with a confirmation before any
@@ -53,6 +57,7 @@
 mod adapter;
 mod bmff;
 mod classify;
+mod dismissal;
 mod ebml;
 mod journal;
 mod matroska;
