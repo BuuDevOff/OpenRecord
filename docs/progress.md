@@ -45,6 +45,37 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — The scene in Record and Go Live on NVENC (ADR-0061 section 14, step 3, not yet run on hardware)
+
+- `WindowsProgram::with_scene` (the app passes its scene service and
+  image loader): with NVENC, the program's capture source is a
+  `ProgramCanvas` whose composer is a `D3d11Compositor` on the NVENC
+  device and whose display and window sources are captured on that same
+  device; `CanvasFrames` hands its NV12 textures to NVENC, with no
+  readback. Without NVENC, Record and Go Live keep the primary display.
+- Record's setup line reads "The active scene, 1920×1080 at 30 fps,
+  H.264 (NVENC)."; the note under Record says "The scene shows nothing:
+  the recording is black." or that its sources are not drawn, ahead of
+  the sound note.
+- Two hardware tests are written and ignored by default
+  (`records_the_active_scene_on_the_program`: the primary display with
+  a colour over a corner for 5 s, about 30 frames a second, no note;
+  `an_empty_scene_records_black_and_says_so`). Not run: `nvidia-smi`
+  read 100 % GPU use and the encoder in use (6 to 7 %) by another
+  program, twice five seconds apart, so the machine was busy. They run
+  on an idle GPU before this box is ticked.
+- Checked: desktop tests 39 passed (5 ignored), clippy `-D warnings`
+  clean on the desktop and application crates. The non-Windows test
+  that builds the program was updated by hand (that target is not
+  compiled here).
+- Owner's manual test in the app, once merged: Record with a scene
+  (display, image, colour) and check the file shows the scene; Record an
+  empty scene (black, with the note); Go Live while recording; the
+  preview and the recording side by side (each opens its own capture of
+  a display for now).
+- Gate at `cc3b306` failed on `fmt` only: a module line added after the
+  last `cargo fmt`; fixed in `35c9538`.
+
 ### 2026-12-21 — The program canvas (ADR-0061 section 14, step 2)
 
 - `ProgramCanvas` (`crates/application/src/services/program_canvas.rs`)

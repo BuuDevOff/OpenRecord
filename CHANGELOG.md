@@ -419,6 +419,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- With NVENC, Record and Go Live capture the active scene, composed on
+  the GPU, instead of the primary display. A scene that shows nothing
+  records black, and the line under Record says so; so does a scene
+  whose sources are not drawn yet.
 - With an NVIDIA GPU, Record and Go Live share one capture and one
   encoder: a stream joining a recording switches the encoder to the
   stream's bitrate and back when it leaves. Pause is not available while
