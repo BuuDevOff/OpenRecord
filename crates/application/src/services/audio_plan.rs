@@ -18,6 +18,9 @@
 //!   on the node's key; the plan lists them all, so a chain removed
 //!   from the document is removed from the engine.
 //!
+//! [`outputs`] names the tap each output reads (monitoring, recording,
+//! streaming, VOD and each destination) and the tracks a stream carries.
+//!
 //! [`monitoring`] then checks the plan against the monitor device: buffer
 //! sizes, the latency of each path to the Monitor bus, and the
 //! connections into it muted to prevent feedback (ADR-0113).
@@ -38,6 +41,7 @@ use crate::ports::audio_engine::{
 };
 
 pub mod monitoring;
+pub mod outputs;
 
 /// The engine key of a document node.
 #[must_use]
