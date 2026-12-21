@@ -64,6 +64,7 @@ pub fn default_document() -> RoutingDocument {
         id: desktop,
         name: "Desktop Audio".into(),
         kind: InputKind::DefaultLoopback,
+        trim: Input::UNITY_TRIM,
         strip: Strip::default(),
     });
     let master = BusId::from_raw(document.allocate_id());

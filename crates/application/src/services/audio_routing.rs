@@ -21,7 +21,8 @@
 //! Undo and redo walk the draft's history (at most [`MAX_HISTORY`]
 //! steps). The strip edits of one gesture, such as a fader drag or a held
 //! key ([`EditGesture`]), make one undo step together
-//! ([`AudioRoutingService::set_strip`]). Removing a destination's mix (the destination was deleted)
+//! ([`AudioRoutingService::set_strip`]), and so do the trim edits of an
+//! input ([`AudioRoutingService::set_input_trim`], ADR-0110). Removing a destination's mix (the destination was deleted)
 //! applies to both documents at once and clears the history, so an undo
 //! cannot bring back the mix of a destination that no longer exists.
 //!
@@ -30,11 +31,13 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_EFFECT_CHAINS, MAX_PRESETS};
+use openrecord_domain::audio_routing::limits::{
+    is_valid_gain, is_valid_name, MAX_EFFECT_CHAINS, MAX_PRESETS,
+};
 use openrecord_domain::audio_routing::{
     default_document, validate, AudioRoutingState, CommandError, DestinationMix, Effect,
-    EffectChain, EffectError, EffectPresetId, EffectSlot, NodeRef, PresetId, RoutingCommand,
-    RoutingDocument, RoutingIssue, RoutingPreset, Strip, ValidatedRouting,
+    EffectChain, EffectError, EffectPresetId, EffectSlot, Input, InputId, NodeRef, PresetId,
+    RoutingCommand, RoutingDocument, RoutingIssue, RoutingPreset, Strip, ValidatedRouting,
 };
 use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
@@ -117,6 +120,10 @@ pub enum AudioRoutingError {
     /// The node has no effect to save as a preset.
     #[error("{0} has no effect to save")]
     NoEffects(NodeRef),
+    /// An input trim is not a gain from silence to +24 dB; nothing
+    /// changed.
+    #[error("the trim of {0} must be a gain from silence to +24 dB")]
+    InvalidTrim(NodeRef),
     /// The undo history is empty.
     #[error("nothing to undo")]
     NothingToUndo,
@@ -302,6 +309,43 @@ impl AudioRoutingService {
         inner.redo.clear();
         inner.gesture = gesture.map(|g| (g, node));
         self.commit(&mut inner)
+    }
+
+    /// Set the gain trim of `input` (linear, 1.0 = unity), which the
+    /// engine applies to the device's signal before anything else of the
+    /// input (ADR-0110). Edits under the same `gesture` on the same input,
+    /// one after the other, make one undo step, as
+    /// [`set_strip`](Self::set_strip) does. A trim outside
+    /// `0..=MAX_GAIN`, or an input the draft does not have, is refused
+    /// before anything changes; the same trim again changes nothing.
+    pub fn set_input_trim(
+        &self,
+        input: InputId,
+        trim: f32,
+        gesture: Option<EditGesture>,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        let node = NodeRef::Input(input);
+        if !is_valid_gain(trim) {
+            return Err(AudioRoutingError::InvalidTrim(node));
+        }
+        let mut unknown = false;
+        let outcome = self.edit_in(gesture.map(|g| (g, node)), |draft| {
+            let Some(current) = draft.inputs.iter().find(|i| i.id == input) else {
+                unknown = true;
+                return None;
+            };
+            if current.trim.to_bits() == trim.to_bits() {
+                return None;
+            }
+            Some(RoutingCommand::UpdateInput(Box::new(Input {
+                trim,
+                ..current.clone()
+            })))
+        })?;
+        if unknown {
+            return Err(CommandError::UnknownNode(node).into());
+        }
+        Ok(outcome)
     }
 
     /// Undo the last edit of the draft.
@@ -1282,6 +1326,74 @@ pub(crate) mod tests {
             steps += 1;
         }
         assert_eq!(steps, 4);
+        assert_eq!(service.document(), document);
+    }
+
+    #[test]
+    fn input_trims_of_one_gesture_are_one_undo_step_and_reach_the_engine() {
+        let rig = rig();
+        let service = &rig.service;
+        let document = service.document();
+        let input = document.inputs[0].id;
+        let trim_of = |service: &AudioRoutingService| service.document().inputs[0].trim;
+        let drag = Some(EditGesture(9));
+        for trim in [1.5, 2.0, 2.5] {
+            assert_eq!(
+                service.set_input_trim(input, trim, drag).unwrap(),
+                EditOutcome::Applied
+            );
+        }
+        assert_eq!(trim_of(service).to_bits(), 2.5_f32.to_bits());
+        // The engine's source carries the trim.
+        assert_eq!(
+            rig.engine.last().sources[0].gain.to_bits(),
+            2.5_f32.to_bits()
+        );
+        // The same trim again changes nothing.
+        assert_eq!(
+            service.set_input_trim(input, 2.5, drag).unwrap(),
+            EditOutcome::Unchanged
+        );
+        service.undo().unwrap();
+        assert_eq!(trim_of(service).to_bits(), 1.0_f32.to_bits());
+        assert!(!service.can_undo(), "the drag was one step");
+        assert_eq!(
+            rig.engine.last().sources[0].gain.to_bits(),
+            1.0_f32.to_bits()
+        );
+
+        // Out of range or an unknown input: refused, nothing changes.
+        let saves = rig.repository.saves();
+        for trim in [-0.5, 16.0, f32::NAN] {
+            assert!(matches!(
+                service.set_input_trim(input, trim, None),
+                Err(AudioRoutingError::InvalidTrim(NodeRef::Input(id))) if id == input
+            ));
+        }
+        let missing = InputId::from_raw(999);
+        assert!(matches!(
+            service.set_input_trim(missing, 2.0, None),
+            Err(AudioRoutingError::Command(CommandError::UnknownNode(_)))
+        ));
+        assert_eq!(rig.repository.saves(), saves);
+        assert_eq!(service.document(), document);
+        assert!(service.can_redo(), "a refused edit keeps the redo");
+
+        // A fader gesture and a trim gesture on the same input with
+        // different numbers are two steps.
+        service
+            .set_input_trim(input, 2.0, Some(EditGesture(10)))
+            .unwrap();
+        let strip = Strip {
+            gain: 0.5,
+            ..Strip::default()
+        };
+        service
+            .set_strip(NodeRef::Input(input), strip, Some(EditGesture(11)))
+            .unwrap();
+        service.undo().unwrap();
+        assert_eq!(trim_of(service).to_bits(), 2.0_f32.to_bits());
+        service.undo().unwrap();
         assert_eq!(service.document(), document);
     }
 

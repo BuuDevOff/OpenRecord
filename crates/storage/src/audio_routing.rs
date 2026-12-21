@@ -235,7 +235,7 @@ impl AudioPresetCodec for JsonAudioPresetCodec {
 /// The largest effect preset file read: 16 effects take a few KiB.
 const MAX_EFFECT_PRESET_BYTES: u64 = 1024 * 1024;
 
-/// Effect preset files as JSON (`openrecord.effect-preset`, version 3).
+/// Effect preset files as JSON (`openrecord.effect-preset`, version 4).
 /// Every file read is untrusted: at most 1 MiB, the format and version
 /// checked, the chain checked as a stored preset's; the file is never
 /// changed. Writing replaces the target atomically.
@@ -400,14 +400,14 @@ mod tests {
     fn a_newer_file_is_neither_read_nor_written() {
         let dir = TempDir::new("routing-newer");
         let path = dir.path().join(AUDIO_ROUTING_FILE);
-        let newer = b"{\"format\":\"openrecord.audio-routing\",\"version\":4,\"document\":{}}";
+        let newer = b"{\"format\":\"openrecord.audio-routing\",\"version\":5,\"document\":{}}";
         fs::write(&path, newer).unwrap();
         let error = JsonAudioRoutingRepository::open(&path).unwrap_err();
         assert!(matches!(
             error,
             AudioRoutingFileError::NewerSchema {
-                found: 4,
-                supported: 3,
+                found: 5,
+                supported: 4,
                 ..
             }
         ));
@@ -450,7 +450,7 @@ mod tests {
         drop(service);
 
         let bytes = fs::read_to_string(&path).unwrap();
-        assert!(bytes.contains("\"version\": 3"));
+        assert!(bytes.contains("\"version\": 4"));
         assert!(bytes.contains("\"type\": \"reverb\""));
         let state = open(&path).load().unwrap();
         assert_eq!(state.document, expected);
@@ -555,7 +555,7 @@ mod tests {
             })
             .unwrap();
         refused("routing.json", &routing, "not an Open Record effect preset");
-        let newer = text.replace("\"version\": 3", "\"version\": 99");
+        let newer = text.replace("\"version\": 4", "\"version\": 99");
         refused("newer.json", newer.as_bytes(), "newer Open Record");
         let empty = text.replace(&text[text.find("\"chain\"").unwrap()..], "\"chain\": []}}");
         refused(

@@ -471,6 +471,7 @@ impl RoutingDocument {
                 id: InputId::from_raw(self.allocate_id()),
                 name: name.into(),
                 kind,
+                trim: Input::UNITY_TRIM,
                 strip: Strip::default(),
             },
             index: None,

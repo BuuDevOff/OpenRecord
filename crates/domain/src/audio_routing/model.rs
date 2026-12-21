@@ -175,6 +175,11 @@ pub struct Input {
     pub name: String,
     /// What it captures.
     pub kind: InputKind,
+    /// Linear gain trim of the device's signal (1.0 = unity), in
+    /// `0..=MAX_GAIN`. It comes before everything else of the input: its
+    /// effects, its fader, its meter and its pre-fader sends. A reserved
+    /// kind keeps it without effect until its capture exists.
+    pub trim: f32,
     /// Fader, mute and solo.
     pub strip: Strip,
 }
@@ -182,6 +187,9 @@ pub struct Input {
 impl Input {
     /// Layout of every input's signal.
     pub const LAYOUT: ChannelLayout = ChannelLayout::Stereo;
+
+    /// The trim of a new input: unity.
+    pub const UNITY_TRIM: f32 = 1.0;
 }
 
 /// An output track: recorded, streamed, kept for VOD, or monitored.

@@ -1,5 +1,5 @@
-//! On-disk format of the audio routing, version 3 (ADR-0021, ADR-0071,
-//! ADR-0074).
+//! On-disk format of the audio routing, version 4 (ADR-0021, ADR-0071,
+//! ADR-0074, ADR-0110).
 //!
 //! The routing file holds the current document, the user's presets and
 //! their effect presets:
@@ -7,11 +7,12 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 3,
+//!   "version": 4,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
 //!       { "id": 7, "name": "Desktop Audio", "kind": { "type": "default_loopback" },
+//!         "trim": 1.0,
 //!         "strip": { "gain": 1.0, "muted": false, "solo": false, "pan": 0.0 } }
 //!     ],
 //!     "tracks": [
@@ -45,7 +46,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 3, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 4, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -60,6 +61,10 @@
 //!   the document. A version 1 or 2 file or preset is still read, with
 //!   every strip centred and no effect preset; writing always produces
 //!   version 3. Both additions were made before version 3 reached `main`.
+//! - **4** adds `trim` to every input, its linear gain trim in
+//!   `0..=MAX_GAIN` (ADR-0110). A file or preset of an earlier version is
+//!   still read, with every input at unity trim; writing always produces
+//!   version 4.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -98,7 +103,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 3;
+pub(super) const VERSION: u64 = 4;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -111,6 +116,9 @@ const PAN_VERSION: u64 = 3;
 
 /// The first version with effect presets.
 const EFFECT_PRESETS_VERSION: u64 = 3;
+
+/// The first version with a trim on every input.
+const TRIM_VERSION: u64 = 4;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -227,7 +235,15 @@ struct InputV1 {
     id: u64,
     name: String,
     kind: InputKindV1,
+    /// Since version 4; absent before, which is unity.
+    #[serde(default = "unity_trim")]
+    trim: f32,
     strip: StripV1,
+}
+
+/// The trim of an input written before version 4.
+fn unity_trim() -> f32 {
+    Input::UNITY_TRIM
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy)]
@@ -426,11 +442,16 @@ fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
 }
 
 /// A document of a file in `version`: before version 2 there are no
-/// effects and before version 3 every strip is centred, whatever the file
-/// holds.
+/// effects, before version 3 every strip is centred and before version 4
+/// every input is at unity trim, whatever the file holds.
 fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
     if version < EFFECTS_VERSION {
         document.effects.clear();
+    }
+    if version < TRIM_VERSION {
+        for input in &mut document.inputs {
+            input.trim = Input::UNITY_TRIM;
+        }
     }
     if version < PAN_VERSION {
         let strips = document
@@ -603,6 +624,7 @@ fn document_to(document: &RoutingDocument) -> Result<DocumentV1, EncodeError> {
                     id: input.id.get(),
                     name: input.name.clone(),
                     kind: input_kind_to(&input.kind)?,
+                    trim: input.trim,
                     strip: strip_to(input.strip),
                 })
             })
@@ -861,6 +883,7 @@ fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
             id: InputId::from_raw(input.id),
             name: input.name,
             kind: input_kind_from(input.kind),
+            trim: input.trim,
             strip: strip_from(input.strip),
         })
         .collect();
@@ -1208,6 +1231,7 @@ mod tests {
             pan: -0.25,
         };
         document.inputs[0].strip.pan = 0.6;
+        document.inputs[1].trim = 1.995_262;
         document.routes.monitoring = Monitoring {
             bus: Some(monitor),
             device: Some(DeviceRef {
@@ -1436,7 +1460,8 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 3",
+            "\"version\": 4",
+            "\"trim\": 1.995262",
             "\"pan\": -0.25",
             "\"type\": \"denoise\"",
             "\"expander\": {",
@@ -1556,10 +1581,10 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 4.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(4)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":4}}");
-        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(4)));
+        let newer = edit(&state(), |v| v["version"] = 5.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(5)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":5}}");
+        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(5)));
     }
 
     /// A routing file in version 1, written by hand from the version 1
@@ -1617,10 +1642,11 @@ mod tests {
         assert_eq!(old.presets.len(), 1);
         assert!(old.presets[0].document.effects.is_empty());
 
-        // Written back, the file is version 3 and reads the same.
+        // Written back, the file is version 4 and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 3"), "{text}");
+        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(text.contains("\"trim\": 1.0"), "{text}");
         assert!(text.contains("\"pan\": 0.0"), "{text}");
         assert!(text.contains("\"effects\": []"), "{text}");
         assert_eq!(decode(&bytes).unwrap(), old);
@@ -1670,12 +1696,14 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 3"));
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 4"));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
     }
 
-    /// `state` with every strip of every document centred.
-    fn centred(mut state: AudioRoutingState) -> AudioRoutingState {
+    /// `state` with every strip of every document centred and every
+    /// input at unity trim, as a version 1 or 2 file reads.
+    fn centred(state: AudioRoutingState) -> AudioRoutingState {
+        let mut state = untrimmed(state);
         let documents = std::iter::once(&mut state.document)
             .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
         for document in documents {
@@ -1754,6 +1782,68 @@ mod tests {
             }
             serde_json::Value::Array(items) => items.iter_mut().for_each(remove_pans),
             _ => {}
+        }
+    }
+
+    /// `state` with every input of every document at unity trim, as a
+    /// file before version 4 reads.
+    fn untrimmed(mut state: AudioRoutingState) -> AudioRoutingState {
+        let documents = std::iter::once(&mut state.document)
+            .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
+        for document in documents {
+            for input in &mut document.inputs {
+                input.trim = Input::UNITY_TRIM;
+            }
+        }
+        state
+    }
+
+    #[test]
+    fn trims_round_trip_bit_for_bit_and_version_3_reads_at_unity() {
+        let state = state();
+        let back = decode(&encode(&state).unwrap()).unwrap();
+        assert_eq!(
+            back.document.inputs[1].trim.to_bits(),
+            1.995_262_f32.to_bits()
+        );
+        let preset = decode_preset(&encode_preset(&state.presets[0]).unwrap()).unwrap();
+        assert_eq!(
+            preset.document.inputs[1].trim.to_bits(),
+            1.995_262_f32.to_bits()
+        );
+
+        // Written as version 3, with the trims a version 3 build could not
+        // have written: they are ignored, as any unknown field.
+        let bytes = edit(&state, |v| v["version"] = 3.into());
+        assert_eq!(decode(&bytes).unwrap(), untrimmed(state.clone()));
+        // Without the field at all, as version 3 wrote it.
+        let bytes = edit(&state, |v| {
+            v["version"] = 3.into();
+            for input in v["document"]["inputs"].as_array_mut().unwrap() {
+                input.as_object_mut().unwrap().remove("trim");
+            }
+            for preset in v["presets"].as_array_mut().unwrap() {
+                for input in preset["document"]["inputs"].as_array_mut().unwrap() {
+                    input.as_object_mut().unwrap().remove("trim");
+                }
+            }
+        });
+        assert!(!String::from_utf8_lossy(&bytes).contains("\"trim\""));
+        assert_eq!(decode(&bytes).unwrap(), untrimmed(state.clone()));
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode_preset(&state.presets[0]).unwrap()).unwrap();
+        value["version"] = 3.into();
+        let read = decode_preset(&serde_json::to_vec(&value).unwrap()).unwrap();
+        assert_eq!(read.document.inputs[1].trim, Input::UNITY_TRIM);
+    }
+
+    #[test]
+    fn a_trim_out_of_range_is_corrupt() {
+        for trim in [-0.5_f64, 16.0] {
+            let bytes = edit(&state(), |v| {
+                v["document"]["inputs"][1]["trim"] = trim.into();
+            });
+            assert_eq!(decode(&bytes), Err(DecodeError::Corrupt));
         }
     }
 

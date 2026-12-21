@@ -90,7 +90,7 @@ fn source_of(input: &openrecord_domain::audio_routing::Input) -> Option<SourcePl
         label: input.name.clone(),
         endpoint,
         mode,
-        gain: 1.0,
+        gain: input.trim,
         muted: false,
     })
 }
@@ -313,6 +313,26 @@ mod tests {
             graph.tap_node(TapId::Master).map(|n| n.key),
             Some(NodeKey::Bus(master))
         );
+    }
+
+    #[test]
+    fn an_input_trim_is_its_source_trim_and_the_fader_stays_on_the_node() {
+        let mut document = default_document();
+        let plan = plan_of(&document);
+        assert_eq!(plan.sources[0].gain.to_bits(), 1.0_f32.to_bits());
+
+        document.inputs[0].trim = 2.0;
+        document.inputs[0].strip.gain = 0.5;
+        let plan = plan_of(&document);
+        assert_eq!(plan.sources[0].gain.to_bits(), 2.0_f32.to_bits());
+        assert!(!plan.sources[0].muted);
+        let graph = plan.graph.unwrap();
+        let node = graph
+            .nodes
+            .iter()
+            .find(|node| node.key == node_key(NodeRef::Input(document.inputs[0].id)))
+            .unwrap();
+        assert_eq!(node.gain.to_bits(), 0.5_f32.to_bits());
     }
 
     #[test]

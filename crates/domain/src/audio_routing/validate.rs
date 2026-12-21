@@ -347,6 +347,12 @@ fn check_strip(
 fn check_nodes(document: &RoutingDocument, issues: &mut Vec<RoutingIssue>) {
     for input in &document.inputs {
         check_strip(|| input.id.to_string(), &input.name, input.strip, issues);
+        if !is_valid_gain(input.trim) {
+            issues.push(RoutingIssue::InvalidValue {
+                subject: input.id.to_string(),
+                reason: "trim is not a gain from silence to +24 dB",
+            });
+        }
     }
     for track in &document.tracks {
         let subject = || format!("track {}", track.id.get());
@@ -967,6 +973,7 @@ mod tests {
                 id,
                 name: "Extra".into(),
                 kind: InputKind::DefaultLoopback,
+                trim: Input::UNITY_TRIM,
                 strip: Strip::default(),
             });
         }
@@ -1117,5 +1124,25 @@ mod tests {
             })
             .count();
         assert_eq!(pans, 2, "{issues:?}");
+    }
+
+    #[test]
+    fn an_input_trim_outside_its_range_is_reported() {
+        let trim_issue = |trim: f32| {
+            let mut document = default_document();
+            document.inputs[0].trim = trim;
+            validate(&document).err().map(|issues| {
+                issues.contains(&RoutingIssue::InvalidValue {
+                    subject: document.inputs[0].id.to_string(),
+                    reason: "trim is not a gain from silence to +24 dB",
+                })
+            })
+        };
+        for trim in [0.0, 0.5, 1.0, MAX_GAIN] {
+            assert_eq!(trim_issue(trim), None, "{trim}");
+        }
+        for trim in [-0.1, MAX_GAIN * 1.01, f32::NAN, f32::INFINITY] {
+            assert_eq!(trim_issue(trim), Some(true), "{trim}");
+        }
     }
 }
