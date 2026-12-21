@@ -708,3 +708,73 @@ fn the_rename_and_delete_buttons_of_a_saved_row_work_by_pointer() {
     assert_eq!(saved_names(&view, &mut cx), ["Interview"]);
     assert!(layout(&view, &mut cx).collapsed.left_rail);
 }
+
+#[test]
+fn a_press_outside_or_elsewhere_in_the_menu_keeps_an_accepted_name() {
+    let Opened { mut cx, view, .. } = open();
+    // A field closes on a focus-out only in the window the user is in.
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(cx.update(|window, _| window.is_window_active()));
+    save_layouts(&view, 2, &mut cx);
+    let button = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(button, Modifiers::none());
+    cx.simulate_keystrokes("down down down f2");
+    frames(&mut cx, 1);
+    cx.simulate_input("Gaming");
+    // A press on the preview closes the menu and keeps the name.
+    let stage = bounds(&mut cx, "stage-host").center();
+    cx.simulate_click(stage, Modifiers::none());
+    assert!(!menu_open(&view, &mut cx));
+    assert_eq!(renaming(&view, &mut cx), None);
+    assert_eq!(saved_names(&view, &mut cx), ["Gaming", "Layout 2"]);
+
+    // The focus moving elsewhere in the menu closes the field: an accepted
+    // name is kept, a refused one is not, and the menu's keys work again.
+    cx.simulate_click(button, Modifiers::none());
+    cx.simulate_keystrokes("down down down down f2");
+    frames(&mut cx, 1);
+    cx.simulate_input("Studio");
+    let to_menu = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            let focus = view.read(cx).workspace.focus.menu.clone();
+            window.focus(&focus, cx);
+        });
+        frames(cx, 1);
+    };
+    to_menu(&mut cx);
+    assert_eq!(renaming(&view, &mut cx), None);
+    assert_eq!(saved_names(&view, &mut cx), ["Gaming", "Studio"]);
+    cx.simulate_keystrokes("f2");
+    frames(&mut cx, 1);
+    cx.simulate_input("gaming");
+    to_menu(&mut cx);
+    assert_eq!(renaming(&view, &mut cx), None);
+    assert_eq!(saved_names(&view, &mut cx), ["Gaming", "Studio"]);
+    cx.simulate_keystrokes("escape");
+    assert!(!menu_open(&view, &mut cx));
+}
+
+#[test]
+fn the_row_buttons_hide_while_a_name_field_is_open() {
+    let Opened { mut cx, view, .. } = open();
+    save_layouts(&view, 2, &mut cx);
+    let button = bounds(&mut cx, "layout-menu-button").center();
+    cx.simulate_click(button, Modifiers::none());
+    cx.simulate_keystrokes("down down down");
+    assert!(cx.debug_bounds("layout-rename-0").is_some());
+    cx.simulate_keystrokes("f2");
+    frames(&mut cx, 1);
+    // The other saved layout under the highlight shows no buttons.
+    view.update(&mut cx, |view, cx| {
+        view.workspace.menu = Some(super::LayoutMenu {
+            highlighted: Some(3),
+            confirm_delete: None,
+        });
+        view.redraw_workspace(cx);
+    });
+    frames(&mut cx, 1);
+    assert_eq!(cx.debug_bounds("layout-rename-1"), None);
+    assert_eq!(cx.debug_bounds("layout-delete-1"), None);
+    assert_eq!(renaming(&view, &mut cx), Some((0, None)));
+}

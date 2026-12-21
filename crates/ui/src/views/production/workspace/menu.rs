@@ -13,7 +13,8 @@
 //! keeps the field open with the reason), Escape keeps the old name. The
 //! Delete or Backspace key, like the Delete button, asks first in the row:
 //! Enter or the row's Delete button deletes it, Escape or Keep keeps it.
-//! Closing the menu while the field is open keeps a name it accepts.
+//! Closing the menu, or a press elsewhere in it, while the field is open
+//! keeps a name it accepts.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -41,6 +42,9 @@ const WINDOW_MARGIN: f32 = 8.0;
 /// Height of the Rename, Delete and Keep buttons inside a row: the
 /// smallest target, inside the 28 px row.
 const ROW_BUTTON_HEIGHT: f32 = 24.0;
+/// Room kept at the end of a row for its two buttons: the name stops,
+/// cut short, before them.
+const ROW_BUTTONS_ROOM: f32 = 124.0;
 /// Room the name field takes, in bytes: more than the longest name, so an
 /// over-long paste is refused with its reason rather than cut short.
 const NAME_FIELD_BYTES: usize = 1024;
@@ -79,7 +83,7 @@ pub(super) struct LayoutRename {
     input: Entity<TextInput>,
     /// Why the last name was refused.
     error: Option<SharedString>,
-    _events: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 /// The entry index of the saved layout at `saved`: after Reset and Save.
@@ -251,21 +255,21 @@ impl MenuData {
         let MenuCommand::Apply(at) = command else {
             return item;
         };
-        let item = item.relative();
-        if !confirming && !highlighted {
+        // No buttons while a name field is open: they would drop the name
+        // typed.
+        if self.rename.is_some() || (!confirming && !highlighted) {
             return item;
         }
-        // Over the end of a long name, on the row's own fill.
-        item.child(
+        item.relative().pr(px(ROW_BUTTONS_ROOM)).child(
             div()
                 .absolute()
                 .top_0()
                 .right(px(spacing::XS))
+                .w(px(ROW_BUTTONS_ROOM - spacing::XS))
                 .h_full()
-                .pl(px(spacing::XS))
-                .bg(palette.selected)
                 .flex()
                 .items_center()
+                .justify_end()
                 .gap(px(spacing::XS))
                 .children(self.saved_buttons(at, confirming, production, palette)),
         )
@@ -504,11 +508,20 @@ impl ProductionView {
             },
         );
         let focus = input.read(cx).focus_handle(cx);
+        let blur = cx.on_focus_out(&focus, window, |view, _, window, cx| {
+            // A press elsewhere in the menu takes the focus: the field
+            // closes, keeping a name it accepts. GPUI also reports a
+            // focus-out when the window goes to the background; the field
+            // stays open then, for when the user comes back.
+            if window.is_window_active() {
+                view.leave_layout_rename(cx);
+            }
+        });
         self.workspace.rename = Some(LayoutRename {
             index,
             input,
             error: None,
-            _events: events,
+            _subscriptions: [events, blur],
         });
         // The field is drawn by the next frame; it takes the focus then.
         window.defer(cx, move |window, cx| window.focus(&focus, cx));
@@ -540,6 +553,20 @@ impl ProductionView {
                     .update(cx, |input, cx| input.set_state(FieldState::Invalid, cx));
                 self.redraw_workspace(cx);
             }
+        }
+    }
+
+    /// The focus left the name field: close it, keeping the name typed if
+    /// it is accepted and the old one if not.
+    fn leave_layout_rename(&mut self, cx: &mut Context<'_, Self>) {
+        let Some(rename) = self.workspace.rename.take() else {
+            return;
+        };
+        let text = rename.input.read(cx).text().to_owned();
+        if state::rename_saved(&mut self.workspace.state, rename.index, &text) == Ok(true) {
+            self.workspace_changed(cx);
+        } else {
+            self.redraw_workspace(cx);
         }
     }
 
