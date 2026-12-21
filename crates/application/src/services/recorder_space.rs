@@ -36,21 +36,27 @@ use crate::services::disk_space_monitor::DiskSpaceMonitor;
 /// How often free space is read while recording (ADR-0063).
 pub const POLL_INTERVAL: Duration = Duration::from_secs(2);
 
+/// Gives the thresholds of the next start, such as from the preferences.
+pub type ThresholdSource =
+    Arc<dyn Fn() -> crate::ports::volume_space::SpaceThresholds + Send + Sync>;
+
 /// The rate assumed before the file has grown: 50 Mb/s, more than a
 /// 1080p60 recording at constant quality writes, so the first decisions
 /// err on the safe side.
 pub const ASSUMED_BYTES_PER_SECOND: u64 = 50_000_000 / 8;
 
-/// Why Record does not start on a nearly full disk. Shown with the link
-/// to the recordings folder in Settings.
-pub const DISK_FULL: &str = "The disk is almost full: free some space or choose another folder.";
+/// Why Record does not start: free space is under the stop level. Shown
+/// with the link to the recordings folder in Settings, where the levels
+/// are too.
+pub const DISK_FULL: &str = "Too little free space to record: free some space, choose another \
+                             folder, or lower the stop level in Settings.";
 
 /// The line under Record while space is low.
 pub const SPACE_LOW: &str = "Disk space is low: the recording stops before the disk is full.";
 
 /// Why the recording stopped on its own.
 pub const STOPPED_FULL: &str =
-    "The disk was almost full, so the recording stopped; the file was kept.";
+    "Free space fell under the stop level, so the recording stopped; the file was kept.";
 
 /// What the watch thread and the control share.
 #[derive(Debug, Default)]
@@ -78,6 +84,9 @@ pub struct SpaceWatchedRecorder {
     monitor: Arc<Mutex<DiskSpaceMonitor>>,
     shared: Arc<Mutex<Shared>>,
     watch: Mutex<Option<Watch>>,
+    /// Where the thresholds of each start come from; the monitor's own
+    /// when `None`.
+    thresholds: Option<ThresholdSource>,
     /// Held through a start or a stop, so they never interleave; a stop
     /// during a start is busy.
     starting: Mutex<()>,
@@ -112,11 +121,20 @@ impl SpaceWatchedRecorder {
             shared: Arc::default(),
             watch: Mutex::new(None),
             starting: Mutex::new(()),
+            thresholds: None,
             interval: POLL_INTERVAL,
         }
     }
 
     /// Tests: read free space every `interval`.
+    /// Read the thresholds from `source` at each start, so a change in
+    /// the settings applies to the next recording.
+    #[must_use]
+    pub fn with_thresholds(mut self, source: ThresholdSource) -> Self {
+        self.thresholds = Some(source);
+        self
+    }
+
     #[cfg(test)]
     #[must_use]
     fn with_interval(mut self, interval: Duration) -> Self {
@@ -127,7 +145,17 @@ impl SpaceWatchedRecorder {
     /// Ask the monitor before a start on `folder`; `Ok(true)` when the
     /// recording runs watched.
     fn before_start(&self, folder: &Path) -> Result<bool, RecorderError> {
-        let decision = lock(&self.monitor).start(folder, ASSUMED_BYTES_PER_SECOND);
+        // Read before the monitor is locked: the source may wait on a
+        // preferences write.
+        let thresholds = self.thresholds.as_ref().map(|source| source());
+        let mut monitor = lock(&self.monitor);
+        if let Some(thresholds) = thresholds {
+            if let Err(error) = monitor.set_thresholds(thresholds) {
+                warn!(%error, "the disk space levels were not valid; the last ones are kept");
+            }
+        }
+        let decision = monitor.start(folder, ASSUMED_BYTES_PER_SECOND);
+        drop(monitor);
         match decision {
             Ok(StartDecision::Start) => Ok(true),
             Ok(StartDecision::StartAndWarn) => {
@@ -586,6 +614,77 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         assert_eq!(rig.probe.asked().len(), asked, "no watch runs");
         assert_eq!(rig.recorder.stop(), Ok(file()));
+    }
+
+    #[test]
+    fn a_start_refused_during_a_recording_leaves_its_levels_alone() {
+        use crate::ports::volume_space::SpaceThresholds;
+        let inner = Arc::new(FakeRecorder::default());
+        let monitor = DiskSpaceMonitor::new(
+            Arc::new(InMemoryVolumeSpace::new(Ok(free(3 * GIB)))),
+            Arc::new(InMemoryEmergencyReserve::new()),
+            DiskSpaceSettings::DEFAULT,
+        )
+        .unwrap();
+        let stop_below = Arc::new(Mutex::new(GIB));
+        let source = Arc::clone(&stop_below);
+        let recorder = SpaceWatchedRecorder::new(inner.clone(), Arc::new(Folder), monitor)
+            .with_interval(Duration::from_millis(5))
+            .with_thresholds(Arc::new(move || SpaceThresholds {
+                low_floor: 4 * GIB,
+                low_seconds: 600,
+                critical_floor: *lock(&source),
+                critical_seconds: 60,
+            }));
+        recorder.start().expect("it starts");
+        // Levels that would stop it now are saved, and Start is pressed
+        // again: the running recording keeps the levels it started with.
+        *lock(&stop_below) = 3 * GIB + 1;
+        assert_eq!(recorder.start(), Err(RecorderError::Busy));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(inner.stops.load(Ordering::SeqCst), 0);
+        assert!(*lock(&inner.running));
+        recorder.stop().expect("it stops");
+    }
+
+    #[test]
+    fn each_start_takes_the_thresholds_of_its_moment() {
+        use crate::ports::volume_space::SpaceThresholds;
+        let inner = Arc::new(FakeRecorder::default());
+        let probe = Arc::new(InMemoryVolumeSpace::new(Ok(free(3 * GIB))));
+        let monitor = DiskSpaceMonitor::new(
+            probe,
+            Arc::new(InMemoryEmergencyReserve::new()),
+            DiskSpaceSettings::DEFAULT,
+        )
+        .unwrap();
+        let stop_below = Arc::new(Mutex::new(GIB));
+        let source = Arc::clone(&stop_below);
+        let recorder = SpaceWatchedRecorder::new(inner.clone(), Arc::new(Folder), monitor)
+            .with_interval(Duration::from_millis(5))
+            .with_thresholds(Arc::new(move || SpaceThresholds {
+                low_floor: 4 * GIB,
+                low_seconds: 600,
+                critical_floor: *lock(&source),
+                critical_seconds: 60,
+            }));
+        // 3 GiB free: below the 4 GiB warning, above the 1 GiB stop.
+        recorder.start().expect("it starts");
+        assert_eq!(note(&recorder).as_deref(), Some(SPACE_LOW));
+        recorder.stop().expect("it stops");
+        // The setting changed meanwhile: 3 GiB is now below the stop.
+        *lock(&stop_below) = 3 * GIB + 1;
+        assert_eq!(
+            recorder.start(),
+            Err(RecorderError::Folder(DISK_FULL.to_owned()))
+        );
+        // Levels that are not valid keep the last ones.
+        *lock(&stop_below) = 5 * GIB;
+        assert_eq!(
+            recorder.start(),
+            Err(RecorderError::Folder(DISK_FULL.to_owned()))
+        );
+        assert_eq!(inner.starts.load(Ordering::SeqCst), 1);
     }
 
     #[test]

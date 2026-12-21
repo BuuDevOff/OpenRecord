@@ -135,6 +135,16 @@ impl DiskSpaceMonitor {
         })
     }
 
+    /// Use `thresholds` from the next [`start`](Self::start) on.
+    ///
+    /// # Errors
+    ///
+    /// Thresholds whose critical level is not below the low one; the
+    /// current ones are kept.
+    pub fn set_thresholds(&mut self, thresholds: SpaceThresholds) -> Result<(), ApplicationError> {
+        self.guard.set_thresholds(thresholds)
+    }
+
     /// The state to show.
     #[must_use]
     pub fn status(&self) -> DiskSpaceStatus {
