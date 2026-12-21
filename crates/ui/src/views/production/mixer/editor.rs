@@ -18,7 +18,7 @@ use gpui::{AppContext as _, Context, Focusable as _, Window};
 use openrecord_application::services::audio_routing::{AudioRoutingService, EditGesture};
 use openrecord_domain::audio_routing::limits::is_valid_name;
 use openrecord_domain::audio_routing::{
-    Effect, EffectKind, EffectPreset, EffectSlot, NodeRef, RoutingDocument,
+    Effect, EffectKind, EffectPreset, EffectPresetId, EffectSlot, NodeRef, RoutingDocument,
 };
 
 use super::effects::{Control, EffectEdit, EffectsEditor, Job, PresetField, Stop, BAD_NAME};
@@ -53,6 +53,14 @@ fn send(
             .delete_effect_preset(id)
             .map(|()| Some(routing.effect_presets()))
             .map_err(|error| format!("The preset was not deleted: {error}")),
+        Job::Rename(id, name) => routing
+            .rename_effect_preset(id, &name)
+            .map(|()| Some(routing.effect_presets()))
+            .map_err(|error| format!("The preset was not renamed: {error}")),
+        Job::ApplyFactory(index) => routing
+            .apply_factory_effect_preset(index, node)
+            .map(|_| None)
+            .map_err(|error| format!("The preset was not applied: {error}")),
     }
 }
 
@@ -276,9 +284,39 @@ impl MixerPanel {
             return;
         }
         let offered = editor.preset_name.clone();
+        self.open_name_field(&offered, None, window, cx);
+    }
+
+    /// Show the field preset `index` is renamed in, its name selected,
+    /// and focus it.
+    pub(super) fn start_renaming(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
+        let Some(row) = self
+            .effects
+            .as_ref()
+            .and_then(|editor| editor.presets.as_ref())
+            .and_then(|presets| presets.get(index))
+        else {
+            return;
+        };
+        let (name, id) = (row.name.clone(), row.id);
+        self.open_name_field(&name, Some(id), window, cx);
+    }
+
+    fn open_name_field(
+        &mut self,
+        offered: &str,
+        renaming: Option<EffectPresetId>,
+        window: &mut Window,
+        cx: &mut Context<'_, Self>,
+    ) {
         let input = cx.new(|cx| {
             TextInput::plain("Preset name", "Preset name", NAME_FIELD_BYTES, cx)
-                .with_text(&offered)
+                .with_text(offered)
                 .with_all_selected()
         });
         let events =
@@ -296,6 +334,7 @@ impl MixerPanel {
             editor.deleting = None;
             editor.naming = Some(PresetField {
                 input,
+                renaming,
                 error: None,
                 _subscriptions: vec![events],
             });
@@ -343,6 +382,7 @@ impl MixerPanel {
             return;
         };
         let name = field.input.read(cx).text().trim().to_owned();
+        let renaming = field.renaming;
         if !is_valid_name(&name) {
             field.error = Some(BAD_NAME.into());
             let input = field.input.clone();
@@ -350,8 +390,40 @@ impl MixerPanel {
             cx.notify();
             return;
         }
+        let job = match renaming {
+            Some(id) => {
+                // The new name is shown at once.
+                if let Some(row) = self
+                    .effects
+                    .as_mut()
+                    .and_then(|editor| editor.presets.as_mut())
+                    .and_then(|presets| presets.iter_mut().find(|row| row.id == id))
+                {
+                    row.name = name.clone().into();
+                }
+                Job::Rename(id, name)
+            }
+            None => Job::Save(name),
+        };
         self.stop_naming(cx);
-        self.queue_effect_job(Job::Save(name), None, cx);
+        self.queue_effect_job(job, None, cx);
+    }
+
+    /// Put the chain of factory preset `index` in place of the open
+    /// node's, shown at once.
+    pub(super) fn apply_factory_preset(&mut self, index: usize, cx: &mut Context<'_, Self>) {
+        let Some(editor) = self.effects.as_mut() else {
+            return;
+        };
+        let Some(row) = editor.factory.get(index).cloned() else {
+            return;
+        };
+        editor.deleting = None;
+        editor.gesture = None;
+        editor.deferred = None;
+        editor.show(row.chain);
+        editor.keep_stops(cx);
+        self.queue_effect_job(Job::ApplyFactory(index), None, cx);
     }
 
     /// Put the chain of preset `index` in place of the open node's, shown

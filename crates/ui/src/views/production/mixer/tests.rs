@@ -1033,3 +1033,60 @@ fn a_preset_the_routing_refuses_says_why_and_lists_what_is_left() {
     assert!(error.starts_with("The preset was not deleted"), "{error}");
     assert_eq!(listed, Some(Vec::new()));
 }
+
+#[test]
+fn a_preset_is_renamed_from_its_row_and_the_name_kept_by_the_routing() {
+    let mut rig = open(default_document());
+    master_with(&mut rig, "effect-kind-1");
+    click(&mut rig, "effect-presets");
+    click(&mut rig, "effect-preset-save-start");
+    press(&mut rig.cx, "enter");
+    frames(&mut rig.cx, 2);
+    assert_eq!(preset_names(&rig), ["Master effects"]);
+
+    // Rename offers the current name, selected: typing replaces it.
+    click(&mut rig, "effect-preset-rename-0");
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_some());
+    rig.cx.simulate_input("Voice");
+    press(&mut rig.cx, "enter");
+    frames(&mut rig.cx, 2);
+    assert_eq!(preset_names(&rig), ["Voice"]);
+    assert_eq!(rig.routing.effect_presets()[0].name, "Voice");
+    assert_eq!(
+        rig.routing.effect_presets().len(),
+        1,
+        "renamed, not saved again"
+    );
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_none());
+
+    // Escape keeps the name; a blank one is refused.
+    click(&mut rig, "effect-preset-rename-0");
+    press(&mut rig.cx, "backspace");
+    press(&mut rig.cx, "enter");
+    frames(&mut rig.cx, 2);
+    assert!(rig.cx.debug_bounds("effect-preset-name").is_some());
+    press(&mut rig.cx, "escape");
+    frames(&mut rig.cx, 2);
+    assert_eq!(rig.routing.effect_presets()[0].name, "Voice");
+    assert!(editor_focused(&mut rig, Stop::SaveStart));
+}
+
+#[test]
+fn a_built_in_preset_applies_to_a_strip_as_one_undo_step() {
+    let mut rig = open(default_document());
+    let input = NodeRef::Input(rig.routing.document().inputs[0].id);
+    assert_eq!(index_of(&rig, input), 0);
+    click(&mut rig, "mixer-effects-0");
+    click(&mut rig, "effect-presets");
+    // Listed with no preset saved, and none of them is a saved preset.
+    assert!(rig.cx.debug_bounds("effect-factory-apply-3").is_some());
+    click(&mut rig, "effect-factory-apply-0");
+    frames(&mut rig.cx, 2);
+    let voice = openrecord_domain::audio_routing::factory_effect_presets()
+        .remove(0)
+        .chain;
+    assert_eq!(chain_of(&rig, input), Some(voice));
+    assert_eq!(rig.routing.effect_presets(), Vec::new());
+    rig.routing.undo().expect("the apply");
+    assert!(no_effects(&rig, input));
+}

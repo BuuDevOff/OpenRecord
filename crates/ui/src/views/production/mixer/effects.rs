@@ -22,9 +22,9 @@ use gpui::{App, Bounds, Entity, FocusHandle, Pixels, SharedString, Subscription}
 use openrecord_application::services::audio_routing::EditGesture;
 use openrecord_domain::audio_routing::limits::MAX_CHAIN_EFFECTS;
 use openrecord_domain::audio_routing::{
-    CompressorSettings, Detector, Effect, EffectChain, EffectError, EffectKind, EffectPreset,
-    EffectPresetId, EffectSlot, EqBand, FilterKind, GateMode, GateSettings, NodeRef, Parameter,
-    ParameterId, Scale, Unit, EQ_BANDS,
+    factory_effect_presets, CompressorSettings, Detector, Effect, EffectChain, EffectError,
+    EffectKind, EffectPreset, EffectPresetId, EffectSlot, EqBand, FilterKind, GateMode,
+    GateSettings, NodeRef, Parameter, ParameterId, Scale, Unit, EQ_BANDS,
 };
 
 /// The title of `effect`: its kind, or "Expander" for a gate in expander
@@ -434,6 +434,10 @@ pub(super) enum Job {
     Save(String),
     /// The preset deleted.
     Delete(EffectPresetId),
+    /// The preset renamed.
+    Rename(EffectPresetId, String),
+    /// The factory preset of this index in place of the node's chain.
+    ApplyFactory(usize),
 }
 
 /// The jobs of the editor on their way to the routing, in order, one with
@@ -487,6 +491,8 @@ pub(super) struct PresetRow {
     pub(super) chain: EffectChain,
     /// What a screen reader says of its Apply button.
     pub(super) apply_spoken: SharedString,
+    /// Of its Rename button.
+    pub(super) rename_spoken: SharedString,
     /// Of its Delete button.
     pub(super) delete_spoken: SharedString,
     /// Of its Delete button once pressed, waiting for a second press.
@@ -502,15 +508,42 @@ pub(super) fn preset_rows(presets: &[EffectPreset]) -> Vec<PresetRow> {
             name: preset.name.clone().into(),
             chain: preset.chain.clone(),
             apply_spoken: format!("Apply the preset {}", preset.name).into(),
+            rename_spoken: format!("Rename the preset {}", preset.name).into(),
             delete_spoken: format!("Delete the preset {}", preset.name).into(),
             confirm_spoken: format!("Press again to delete the preset {}", preset.name).into(),
         })
         .collect()
 }
 
-/// The field a new preset is named in, while it is shown.
+/// A preset Open Record ships with, as listed.
+#[derive(Debug, Clone)]
+pub(super) struct FactoryRow {
+    /// Its name.
+    pub(super) name: SharedString,
+    /// Its chain, shown at once when it is applied.
+    pub(super) chain: EffectChain,
+    /// What a screen reader says of its Apply button.
+    pub(super) apply_spoken: SharedString,
+}
+
+/// The rows of the factory presets, in the order they ship.
+pub(super) fn factory_rows() -> Vec<FactoryRow> {
+    factory_effect_presets()
+        .into_iter()
+        .map(|preset| FactoryRow {
+            name: preset.name.into(),
+            chain: preset.chain,
+            apply_spoken: format!("Apply the built-in preset {}", preset.name).into(),
+        })
+        .collect()
+}
+
+/// The field a preset is named in, while it is shown: a new preset's,
+/// or the new name of a saved one.
 pub(super) struct PresetField {
     pub(super) input: Entity<crate::components::TextInput>,
+    /// The preset being renamed; `None` for a new one.
+    pub(super) renaming: Option<EffectPresetId>,
     /// Why the name typed was refused, until it changes.
     pub(super) error: Option<SharedString>,
     pub(super) _subscriptions: Vec<Subscription>,
@@ -576,8 +609,12 @@ pub(super) enum Stop {
     SaveCancel,
     /// The button that applies preset `0` of the list.
     Apply(usize),
+    /// The button that renames preset `0` of the list.
+    Rename(usize),
     /// The button that deletes preset `0` of the list.
     Delete(usize),
+    /// The button that applies factory preset `0`.
+    ApplyFactory(usize),
 }
 
 /// Where a control was laid out in the last frame, for a press: a press
@@ -606,6 +643,8 @@ pub(super) struct EffectsEditor {
     pub(super) presets_open: bool,
     /// The saved effect presets; `None` until read.
     pub(super) presets: Option<Vec<PresetRow>>,
+    /// The presets Open Record ships with.
+    pub(super) factory: Vec<FactoryRow>,
     /// The field a new preset is being named in.
     pub(super) naming: Option<PresetField>,
     /// The preset whose Delete button was pressed once.
@@ -636,6 +675,7 @@ impl EffectsEditor {
             adding: false,
             presets_open: false,
             presets: None,
+            factory: factory_rows(),
             naming: None,
             deleting: None,
             preset_name: SharedString::default(),
@@ -700,8 +740,9 @@ impl EffectsEditor {
             }
             let count = self.presets.as_ref().map_or(0, Vec::len);
             for index in 0..count {
-                stops.extend([Stop::Apply(index), Stop::Delete(index)]);
+                stops.extend([Stop::Apply(index), Stop::Rename(index), Stop::Delete(index)]);
             }
+            stops.extend((0..self.factory.len()).map(Stop::ApplyFactory));
         }
         for (slot, row) in self.rows.iter().enumerate() {
             stops.extend([
@@ -1129,7 +1170,8 @@ mod tests {
         editor.adding = true;
         assert!(editor.stops().contains(&Stop::Kind(EffectKind::Denoise)));
 
-        // The presets follow the effects to add, Apply then Delete per row.
+        // The presets follow the effects to add, Apply, Rename then Delete
+        // per row, then Apply per built-in preset.
         editor.adding = false;
         editor.presets_open = true;
         let voice = EffectPreset {
@@ -1138,15 +1180,30 @@ mod tests {
             chain: EffectChain::of(&[Effect::default_of(EffectKind::Eq)]),
         };
         editor.set_presets(std::slice::from_ref(&voice));
+        let built_in = editor.factory.len();
         assert_eq!(
-            editor.stops()[3..6],
-            [Stop::SaveStart, Stop::Apply(0), Stop::Delete(0)]
+            editor.stops()[3..7],
+            [
+                Stop::SaveStart,
+                Stop::Apply(0),
+                Stop::Rename(0),
+                Stop::Delete(0)
+            ]
+        );
+        assert_eq!(editor.stops()[7..8], [Stop::ApplyFactory(0)]);
+        assert_eq!(
+            editor.stops()[6 + built_in],
+            Stop::ApplyFactory(built_in - 1)
         );
         assert_eq!(editor.presets.as_ref().expect("read")[0].name, "Voice");
         // A Delete pressed on a preset that went away is forgotten.
         editor.deleting = Some(voice.id);
         editor.set_presets(&[]);
         assert_eq!(editor.deleting, None);
-        assert_eq!(editor.stops()[3..5], [Stop::SaveStart, Stop::Bypass(0)]);
+        assert_eq!(
+            editor.stops()[3..5],
+            [Stop::SaveStart, Stop::ApplyFactory(0)]
+        );
+        assert_eq!(editor.stops()[4 + built_in], Stop::Bypass(0));
     }
 }

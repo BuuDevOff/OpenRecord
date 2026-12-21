@@ -18,7 +18,8 @@ use gpui::{
 
 use super::draw::{keep_focus, pan_position, reachable, NoPreview, PAN_KNOB};
 use super::effects::{
-    kind_title, Control, EffectRow, EffectsEditor, PresetRow, Stop, Track, KINDS, NO_PRESETS,
+    kind_title, Control, EffectRow, EffectsEditor, FactoryRow, PresetRow, Stop, Track, KINDS,
+    NO_PRESETS,
 };
 use super::panel::MixerPanel;
 use crate::components::{ghost_button, menu_fill};
@@ -623,16 +624,25 @@ fn save_row(
             window,
         ));
     };
+    let renaming = field.renaming.is_some();
     let save = text_button("effect-preset-save", false, false, palette)
         .debug_selector(|| "effect-preset-save".to_owned())
         .role(Role::Button)
-        .aria_label("Save the preset")
+        .aria_label(if renaming {
+            "Rename the preset"
+        } else {
+            "Save the preset"
+        })
         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.save_preset(cx)))
-        .child("Save");
+        .child(if renaming { "Rename" } else { "Save" });
     let cancel = text_button("effect-preset-cancel", false, false, palette)
         .debug_selector(|| "effect-preset-cancel".to_owned())
         .role(Role::Button)
-        .aria_label("Cancel the new preset")
+        .aria_label(if renaming {
+            "Keep the preset's name"
+        } else {
+            "Cancel the new preset"
+        })
         .on_click(cx.listener(|panel, _: &ClickEvent, _, cx| panel.stop_naming(cx)))
         .child("Cancel");
     row.child(
@@ -687,6 +697,14 @@ fn preset_row(
         .aria_label(row.apply_spoken.clone())
         .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| panel.apply_preset(index, cx)))
         .child("Apply");
+    let rename = text_button(("effect-preset-rename", index), false, false, palette)
+        .debug_selector(move || format!("effect-preset-rename-{index}"))
+        .role(Role::Button)
+        .aria_label(row.rename_spoken.clone())
+        .on_click(cx.listener(move |panel, _: &ClickEvent, window, cx| {
+            panel.start_renaming(index, window, cx);
+        }))
+        .child("Rename");
     let delete = text_button(("effect-preset-delete", index), asking, false, palette)
         .debug_selector(move || format!("effect-preset-delete-{index}"))
         .role(Role::Button)
@@ -718,6 +736,14 @@ fn preset_row(
             keep_focus(apply),
             editor,
             Stop::Apply(index),
+            keyboard,
+            palette,
+            window,
+        ))
+        .child(stop_of(
+            keep_focus(rename),
+            editor,
+            Stop::Rename(index),
             keyboard,
             palette,
             window,
@@ -766,6 +792,58 @@ fn presets_section(
         .border_color(palette.border)
         .child(save)
         .children(list)
+        .child(caption("Built in".into(), palette.text_muted))
+        .children(
+            editor
+                .factory
+                .iter()
+                .enumerate()
+                .map(|(index, row)| factory_row(editor, index, row, keyboard, palette, window, cx)),
+        )
+}
+
+/// The row of factory preset `index`: its name and Apply.
+#[allow(clippy::too_many_arguments)]
+fn factory_row(
+    editor: &EffectsEditor,
+    index: usize,
+    row: &FactoryRow,
+    keyboard: bool,
+    palette: &Palette,
+    window: &Window,
+    cx: &mut Context<'_, MixerPanel>,
+) -> Div {
+    let apply = text_button(("effect-factory-apply", index), false, false, palette)
+        .debug_selector(move || format!("effect-factory-apply-{index}"))
+        .role(Role::Button)
+        .aria_label(row.apply_spoken.clone())
+        .on_click(cx.listener(move |panel, _: &ClickEvent, _, cx| {
+            panel.apply_factory_preset(index, cx);
+        }))
+        .child("Apply");
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(spacing::XS))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .truncate()
+                .text_size(px(font_size::CAPTION))
+                .line_height(px(line_height::CAPTION))
+                .text_color(palette.text)
+                .child(row.name.clone()),
+        )
+        .child(stop_of(
+            keep_focus(apply),
+            editor,
+            Stop::ApplyFactory(index),
+            keyboard,
+            palette,
+            window,
+        ))
 }
 
 /// The effects editor of `editor`'s node.
