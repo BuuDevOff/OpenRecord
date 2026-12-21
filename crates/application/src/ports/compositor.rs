@@ -3,9 +3,11 @@
 //! [`FrameConverter`] renders one captured frame onto a canvas in the
 //! encoder's format, for single-source recordings. [`Scene`] and [`Layer`]
 //! describe what the layer compositor draws: sources back to front, each
-//! with a rectangle, a crop, a rotation and an opacity. They are plain
-//! values so the program preview use case can build them; the compositor
-//! adapter draws them.
+//! with a rectangle, a crop, a rotation, an opacity and a [`BlendMode`].
+//! They are plain values so the program preview use case can build them;
+//! the compositor adapter draws them. [`LayerFilter`]s, the source filters
+//! of a layer (ADR-0127), are given beside a scene, one chain per layer,
+//! since [`Layer`] is `Copy`.
 
 use std::fmt;
 
@@ -58,13 +60,81 @@ pub trait FrameConverter: Send + fmt::Debug {
     }
 }
 
-/// How a layer is mixed with what lies under it.
+/// How a layer is mixed with what lies under it (ADR-0103). With `s` the
+/// layer pixel (premultiplied, times the layer opacity), `cs = s.rgb /
+/// s.a` its straight colour and `d` the canvas under it, in 0..255:
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum BlendMode {
     /// Source over: `color · alpha + below · (1 − alpha)`, where `alpha` is
     /// the source's straight alpha times the layer opacity.
     #[default]
     Normal,
+    /// Linear dodge: `s + d`. Sums above 255 are kept until the canvas is
+    /// quantized.
+    Additive,
+    /// `s.a · (cs · d / 255) + (1 − s.a) · d`: white keeps the canvas,
+    /// black makes it black.
+    Multiply,
+    /// `s + d · (1 − s / 255)`: black keeps the canvas, white makes it
+    /// white.
+    Screen,
+}
+
+impl From<openrecord_domain::scene::BlendMode> for BlendMode {
+    fn from(mode: openrecord_domain::scene::BlendMode) -> Self {
+        use openrecord_domain::scene::BlendMode as Scene;
+        match mode {
+            Scene::Normal => Self::Normal,
+            Scene::Additive => Self::Additive,
+            Scene::Multiply => Self::Multiply,
+            Scene::Screen => Self::Screen,
+        }
+    }
+}
+
+/// A filter applied to a layer's source before the layer is drawn
+/// (ADR-0127). The parameters are those of the scene model, whose ranges
+/// the compositors accept.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LayerFilter {
+    /// Colour correction.
+    ColorCorrection(openrecord_domain::scene::ColorCorrection),
+    /// Chroma key.
+    ChromaKey(openrecord_domain::scene::ChromaKey),
+    /// Image mask: the image is source `mask` of the slice given to the
+    /// compositor (BGRA8 or RGBA8, any size, stretched over the layer's
+    /// source).
+    ImageMask {
+        /// Index of the mask image among the sources.
+        mask: usize,
+        /// Which part of the image is the mask.
+        channel: openrecord_domain::scene::MaskChannel,
+        /// Show where the mask hides, and hide where it shows.
+        invert: bool,
+    },
+}
+
+impl LayerFilter {
+    /// The compositor filter of a scene item's `filter`. An image mask
+    /// needs the index of its image among the sources, `mask`; without
+    /// one (no image chosen, or it could not be read) there is no filter
+    /// and `None` is returned, so the layer is drawn unmasked.
+    #[must_use]
+    pub fn from_scene(
+        filter: &openrecord_domain::scene::SourceFilter,
+        mask: Option<usize>,
+    ) -> Option<Self> {
+        use openrecord_domain::scene::SourceFilter;
+        match filter {
+            SourceFilter::ColorCorrection(correction) => Some(Self::ColorCorrection(*correction)),
+            SourceFilter::ChromaKey(key) => Some(Self::ChromaKey(*key)),
+            SourceFilter::ImageMask(image) => mask.map(|mask| Self::ImageMask {
+                mask,
+                channel: image.channel,
+                invert: image.invert,
+            }),
+        }
+    }
 }
 
 /// A rectangle on the canvas, in pixels. It may be fractional and may
