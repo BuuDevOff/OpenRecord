@@ -71,6 +71,10 @@ original only after a confirmation that says when the copy is partial.
   note). Still not run: the GPU was busy.
 - Canvas tests: 10 passed, three runs; clippy `-D warnings` clean on the
   application and desktop crates.
+- Gate at `7c61f80` (steps 1 to 3 with these fixes): fmt, clippy,
+  architecture and cargo-deny clean; 2661 tests passed, 0 failed,
+  44 ignored (the hardware tests among them). The branch is not merged
+  until the hardware tests run on an idle GPU.
 
 ### 2026-12-21 — The scene in Record and Go Live on NVENC (ADR-0061 section 14, step 3, not yet run on hardware)
 
