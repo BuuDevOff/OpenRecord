@@ -13,9 +13,9 @@ use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, Video
 use super::*;
 use crate::errors::ApplicationError;
 use crate::ports::capture::{
-    CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
-    VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCaptureSession,
-    VideoCaptureSourceDescriptor, VideoSourceKind,
+    CaptureError, CaptureEvent, CaptureSourceId, CapturedVideoFrame, PermissionKind,
+    PermissionState, VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult,
+    VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use crate::ports::compositor::{CompositorError, Scene};
 
@@ -107,11 +107,13 @@ impl VideoCaptureSession for Session {
     }
 }
 
-/// What one open kept: its config, its frame sender, its stop flag.
+/// What one open kept: its config, its frame sender, its stop flag, its
+/// event sender.
 type OpenedCapture = (
     VideoCaptureConfig,
     Sender<CapturedVideoFrame>,
     Arc<AtomicBool>,
+    Sender<CaptureEvent>,
 );
 
 /// One display and one window; opening keeps the frame sender.
@@ -139,7 +141,7 @@ impl Capture {
 
     fn push(&self, width: u32, height: u32) {
         let opened = self.opened.lock().unwrap();
-        let (_, sender, _) = opened.last().expect("a capture was opened");
+        let (_, sender, ..) = opened.last().expect("a capture was opened");
         sender
             .send(CapturedVideoFrame {
                 frame: frame(width, height),
@@ -154,7 +156,14 @@ impl Capture {
         let opened = self.opened.lock().unwrap();
         opened
             .last()
-            .is_some_and(|(_, _, stopped)| stopped.load(Ordering::SeqCst))
+            .is_some_and(|(_, _, stopped, _)| stopped.load(Ordering::SeqCst))
+    }
+
+    /// Tell the last capture opened that its source went away.
+    fn close_source(&self) {
+        let opened = self.opened.lock().unwrap();
+        let (.., events) = opened.last().expect("a capture was opened");
+        events.send(CaptureEvent::SourceClosed).unwrap();
     }
 }
 
@@ -180,12 +189,12 @@ impl VideoCapturePort for Capture {
         config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
         let (frames_tx, frames) = crossbeam_channel::bounded(4);
-        let (_events_tx, events) = crossbeam_channel::bounded(4);
+        let (events_tx, events) = crossbeam_channel::bounded(4);
         let stopped = Arc::new(AtomicBool::new(false));
         self.opened
             .lock()
             .unwrap()
-            .push((config, frames_tx, Arc::clone(&stopped)));
+            .push((config, frames_tx, Arc::clone(&stopped), events_tx));
         Ok(VideoCaptureOpenResult {
             session: Box::new(Session {
                 descriptor: source.clone(),
@@ -437,7 +446,7 @@ fn sources_without_a_target_and_kinds_not_drawn_yet_say_why() {
             "Choose a display.",
             "Choose an image file.",
             "Text is not drawn yet.",
-            "Window capture is not available yet.",
+            "Choose a window.",
         ]
     );
     assert_eq!(f.capture.opened(), 0);
@@ -583,6 +592,60 @@ fn a_missing_display_says_so() {
     );
     assert_eq!(not_drawn(&f.preview), ["This display is not connected."]);
     f.preview.stop();
+}
+
+#[test]
+fn a_window_is_captured_until_it_closes() {
+    let f = fixture();
+    let window = |key: &str| SourceKind::Window {
+        target: Some(CaptureTarget {
+            key: key.into(),
+            label: "A window title".into(),
+        }),
+        cursor: true,
+    };
+    f.scenes
+        .add_source(f.scene, window("window:one"), None)
+        .unwrap();
+    f.preview.start(192, 108);
+    wait_for("the capture", || f.capture.opened() == 1);
+    assert!(f.capture.opened.lock().unwrap()[0].0.capture_cursor);
+    f.capture.push(640, 360);
+    wait_for("the window layer", || {
+        f.renderer
+            .last()
+            .is_some_and(|(scene, ..)| scene.layers.len() == 1)
+    });
+
+    f.capture.close_source();
+    wait_for(
+        "the closing",
+        || matches!(f.preview.status(), PreviewStatus::Running { ref not_drawn, .. } if !not_drawn.is_empty()),
+    );
+    assert_eq!(not_drawn(&f.preview), ["The window was closed."]);
+    assert!(f.capture.stopped());
+    f.preview.stop();
+
+    // A window that is not open is not mistaken for a display, nor a
+    // display key for a window.
+    let g = fixture();
+    g.scenes
+        .add_source(g.scene, window("window:gone"), None)
+        .unwrap();
+    g.scenes
+        .add_source(g.scene, window(DISPLAY_KEY), None)
+        .unwrap();
+    g.preview.start(192, 108);
+    wait_for(
+        "the reasons",
+        || matches!(g.preview.status(), PreviewStatus::Running { ref not_drawn, .. } if not_drawn.len() == 2),
+    );
+    assert_eq!(
+        not_drawn(&g.preview),
+        ["This window is not open.", "This window is not open."]
+    );
+    assert_eq!(g.capture.opened(), 0);
+    g.preview.stop();
 }
 
 #[test]

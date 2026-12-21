@@ -2,10 +2,10 @@
 //! (ADR-0028).
 //!
 //! A colour is a small uniform frame. An image is decoded once, on a
-//! thread of its own. A display is captured through the capture port,
-//! opened on a thread of its own so the preview never waits for it, and
-//! closed as soon as the active scene stops showing it. The other kinds
-//! are reported as not drawn.
+//! thread of its own. A display or a window is captured through the
+//! capture port, opened on a thread of its own so the preview never waits
+//! for it, and closed as soon as the active scene stops showing it or the
+//! source goes away. The other kinds are reported as not drawn.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -238,29 +238,15 @@ impl Input {
                 })
             }
             SourceKind::Display { target: None, .. } => State::Problem("Choose a display.".into()),
+            SourceKind::Window { target: None, .. } => State::Problem("Choose a window.".into()),
             SourceKind::Display {
                 target: Some(target),
                 cursor,
-            } => match &ports.capture {
-                None => State::Problem(ports.capture_unavailable.clone()),
-                Some(capture) => {
-                    let capture = Arc::clone(capture);
-                    let target = target.clone();
-                    let config = VideoCaptureConfig {
-                        frame_rate: ports.frame_rate,
-                        capture_cursor: *cursor,
-                        frame_queue_capacity: 2,
-                        event_queue_capacity: 8,
-                    };
-                    helper("openrecord-preview-capture", move || {
-                        open_display(capture.as_ref(), &target, config)
-                            .map(|opened| Opened::Capture(Box::new(Live::new(opened))))
-                    })
-                }
-            },
-            SourceKind::Window { .. } => {
-                State::Problem("Window capture is not available yet.".into())
-            }
+            } => open_capture(ports, &DISPLAY, target, *cursor),
+            SourceKind::Window {
+                target: Some(target),
+                cursor,
+            } => open_capture(ports, &WINDOW, target, *cursor),
             SourceKind::VideoDevice { .. } => {
                 State::Problem("Video devices are not available yet.".into())
             }
@@ -298,8 +284,12 @@ impl Input {
                     matches!(event, CaptureEvent::SourceClosed | CaptureEvent::DeviceLost)
                 });
                 if ended {
+                    let lost = match self.kind {
+                        SourceKind::Window { .. } => WINDOW.lost,
+                        _ => DISPLAY.lost,
+                    };
                     self.close();
-                    self.state = State::Problem("The display is no longer available.".into());
+                    self.state = State::Problem(lost.into());
                     return true;
                 }
                 match live.frames.drain_to_latest() {
@@ -347,30 +337,84 @@ fn helper(name: &str, work: impl FnOnce() -> Result<Opened, String> + Send + 'st
     }
 }
 
-/// Find the display `target` names and start capturing it.
-fn open_display(
+/// A kind of capture source, and what the user is told about it.
+struct CaptureKind {
+    kind: VideoSourceKind,
+    /// For logs: never the label, which can be a window title.
+    noun: &'static str,
+    not_listed: &'static str,
+    missing: &'static str,
+    failed: &'static str,
+    lost: &'static str,
+}
+
+const DISPLAY: CaptureKind = CaptureKind {
+    kind: VideoSourceKind::Display,
+    noun: "display",
+    not_listed: "The displays could not be listed.",
+    missing: "This display is not connected.",
+    failed: "The display could not be captured.",
+    lost: "The display is no longer available.",
+};
+
+const WINDOW: CaptureKind = CaptureKind {
+    kind: VideoSourceKind::Window,
+    noun: "window",
+    not_listed: "The windows could not be listed.",
+    missing: "This window is not open.",
+    failed: "The window could not be captured.",
+    lost: "The window was closed.",
+};
+
+/// Open the capture of `target` on a helper thread, if this build has
+/// capture.
+fn open_capture(
+    ports: &InputPorts,
+    what: &'static CaptureKind,
+    target: &CaptureTarget,
+    cursor: bool,
+) -> State {
+    let Some(capture) = &ports.capture else {
+        return State::Problem(ports.capture_unavailable.clone());
+    };
+    let capture = Arc::clone(capture);
+    let target = target.clone();
+    let config = VideoCaptureConfig {
+        frame_rate: ports.frame_rate,
+        capture_cursor: cursor,
+        frame_queue_capacity: 2,
+        event_queue_capacity: 8,
+    };
+    helper("openrecord-preview-capture", move || {
+        start_capture(capture.as_ref(), what, &target, config)
+            .map(|opened| Opened::Capture(Box::new(Live::new(opened))))
+    })
+}
+
+/// Find the display or window `target` names and start capturing it.
+fn start_capture(
     capture: &dyn VideoCapturePort,
+    what: &CaptureKind,
     target: &CaptureTarget,
     config: VideoCaptureConfig,
 ) -> Result<VideoCaptureOpenResult, String> {
+    let noun = what.noun;
     futures::executor::block_on(async {
         let sources = capture.enumerate().await.map_err(|error| {
-            warn!(%error, "listing displays for the preview failed");
-            "The displays could not be listed.".to_owned()
+            warn!(%error, noun, "listing capture sources for the preview failed");
+            what.not_listed.to_owned()
         })?;
         let descriptor = sources
             .into_iter()
-            .find(|source| {
-                source.kind == VideoSourceKind::Display && source.id.as_str() == target.key
-            })
-            .ok_or_else(|| "This display is not connected.".to_owned())?;
+            .find(|source| source.kind == what.kind && source.id.as_str() == target.key)
+            .ok_or_else(|| what.missing.to_owned())?;
         let mut opened = capture.open(&descriptor, config).await.map_err(|error| {
-            warn!(%error, "the preview could not open a display capture");
-            "The display could not be captured.".to_owned()
+            warn!(%error, noun, "the preview could not open a capture");
+            what.failed.to_owned()
         })?;
         opened.session.start().map_err(|error| {
-            warn!(%error, "the preview could not start a display capture");
-            "The display could not be captured.".to_owned()
+            warn!(%error, noun, "the preview could not start a capture");
+            what.failed.to_owned()
         })?;
         Ok(opened)
     })
