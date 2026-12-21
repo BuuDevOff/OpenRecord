@@ -3,10 +3,31 @@
 //! A [`Canvas`] describes a single composition output: a resolution, a frame
 //! rate, a color space and an orientation. Open Record supports multiple
 //! independent canvases simultaneously (PC-only, mobile-only, dual, custom).
+//!
+//! - [`format`] holds the aspect presets and the limits a canvas's size,
+//!   frame rate and output color follow (ADR-0130).
+//! - [`set`] holds the canvases of a profile, which of them are enabled
+//!   and the setup that makes (ADR-0130).
 
 use openrecord_media_core::FrameRate;
 
 use crate::ids::CanvasId;
+
+pub mod format;
+pub mod set;
+
+#[cfg(test)]
+mod tests;
+
+pub use format::{
+    check_color, check_frame_rate, check_size, AspectPreset, AspectRatio, CanvasColorError,
+    CanvasRateError, CanvasSizeError, MAX_CANVAS_FPS, MAX_CANVAS_PIXELS, MAX_CANVAS_SIDE,
+    MIN_CANVAS_FPS, MIN_CANVAS_SIDE,
+};
+pub use set::{
+    check_shape, CanvasError, CanvasSet, CanvasSettings, CanvasSetup, ConfiguredCanvas,
+    MAX_CANVASES, MAX_CANVAS_NAME_BYTES,
+};
 
 /// The orientation mode of a canvas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
