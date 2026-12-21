@@ -101,14 +101,15 @@ frames whatever the machine's load.
   on 64×36 and 36×64 canvases; bit-exact on WARP, max |Δ| 1 and mean
   0.0033 and 0.0006 on an RTX 3090 Ti; the ends of a fade and a wipe
   equal to `compose` of each scene byte for byte on both devices.
-- Frame time (`tests/d3d11_measure.rs`, release): on WARP at 640×360 a
-  fade between two scenes took 12.8 ms of GPU time against 6.4 ms for
-  each scene alone, so the mix itself costs little. On the RTX 3090 Ti
-  the GPU was at 100 % use by another program during the run: a single
-  4-layer scene took 0.20 ms at 1920×1080 and a fade or soft wipe from it
-  to a 2-layer scene about 2.0 ms (p50), and between two 2-layer scenes
-  0.46 ms (p50); the gap from WARP's ratio is not explained and should
-  be measured again on an idle GPU.
+- Frame time, release. `tests/d3d11_measure.rs` on the RTX 3090 Ti: a
+  single 4-layer scene took 0.20 ms of GPU time at 1920×1080 and a fade
+  or soft wipe from it to a 2-layer scene about 2.0 ms (p50). The GPU
+  read 100 % use in `nvidia-smi` with none of this work running, so
+  these figures shared the GPU with something else. Probes run the same
+  day and not kept in the committed test: between two 2-layer scenes
+  0.46 ms (p50) on the RTX; on WARP at 640×360 a fade took 12.8 ms
+  against 6.4 ms per scene, so the mix itself costs little there. The
+  gap on the RTX is not explained: to measure again on an idle GPU.
 
 ## Remaining
 
