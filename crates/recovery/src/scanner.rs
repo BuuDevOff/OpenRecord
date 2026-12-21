@@ -509,6 +509,19 @@ mod tests {
     }
 
     #[test]
+    fn an_emergency_reserve_left_by_a_crash_is_not_a_recording() {
+        // ADR-0084: Record holds one in the recordings folder while it
+        // records; a crash leaves it for the next start to remove.
+        let found = listing(&[
+            "take.mp4",
+            "take.mp4.orjournal",
+            ".openrecord-reserve-4242-1.tmp",
+        ]);
+        assert_eq!(sessions(&found), vec![("take.mp4", true)]);
+        assert_eq!((found.linked.len(), found.orphans.len()), (0, 0));
+    }
+
+    #[test]
     fn copies_and_unfinished_repairs_are_linked_to_their_recording() {
         let found = listing(&[
             "a.mp4",
