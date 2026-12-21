@@ -125,12 +125,10 @@ pub fn default_matrix(from: usize, to: usize) -> Vec<Vec<f64>> {
             m
         }
         (8, 6) => {
-            for (i, row) in m.iter_mut().take(4).enumerate() {
+            for (i, row) in m.iter_mut().take(6).enumerate() {
                 row[i] = 1.0;
             }
-            m[4][4] = C;
             m[4][6] = C;
-            m[5][5] = C;
             m[5][7] = C;
             m
         }

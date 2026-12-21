@@ -13,7 +13,7 @@
 //! | 5.1, 7.1 → stereo | fronts at unity; centre, backs and sides at −3 dB on their side (centre on both); LFE dropped |
 //! | 5.1, 7.1 → mono | through stereo |
 //! | 5.1 → 7.1 | the six channels as they are; sides silent |
-//! | 7.1 → 5.1 | fronts, centre and LFE as they are; each back is back and side at −3 dB |
+//! | 7.1 → 5.1 | fronts, centre, LFE and backs as they are; each side added to its back at −3 dB |
 //!
 //! The engine never clips: a fold-down can exceed full scale, and the
 //! meters report it.
@@ -87,8 +87,8 @@ pub fn default_routes(from: usize, to: usize) -> Vec<Route> {
             (1, 1, 1.0),
             (2, 2, 1.0),
             (3, 3, 1.0),
-            (4, 4, MINUS_3DB),
-            (5, 5, MINUS_3DB),
+            (4, 4, 1.0),
+            (5, 5, 1.0),
             (4, 6, MINUS_3DB),
             (5, 7, MINUS_3DB),
         ],
@@ -129,7 +129,7 @@ mod tests {
             &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0],
             6,
         );
-        assert!((seven[4] - 2.0 * MINUS_3DB).abs() < 1e-6);
+        assert!((seven[4] - (1.0 + MINUS_3DB)).abs() < 1e-6);
         assert_eq!(default_routes(6, 8), identity(6));
         assert_eq!(default_routes(2, 2), identity(2));
     }
@@ -199,7 +199,7 @@ mod tests {
         assert_matrix(6, 1, &[&[h, h, k, 0.0, h * k, h * k]]);
         assert_matrix(8, 1, &[&[h, h, k, 0.0, h * k, h * k, h * k, h * k]]);
         assert_matrix(2, 1, &[&[h, h]]);
-        // 7.1 to 5.1: each back takes its back and side at −3 dB.
+        // 7.1 to 5.1: each back keeps its back and takes its side at −3 dB.
         assert_matrix(
             8,
             6,
@@ -208,8 +208,8 @@ mod tests {
                 &[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
                 &[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
                 &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-                &[0.0, 0.0, 0.0, 0.0, k, 0.0, k, 0.0],
-                &[0.0, 0.0, 0.0, 0.0, 0.0, k, 0.0, k],
+                &[0.0, 0.0, 0.0, 0.0, 1.0, 0.0, k, 0.0],
+                &[0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, k],
             ],
         );
     }
@@ -246,7 +246,7 @@ mod tests {
     fn up_then_down_gives_the_signal_back() {
         // Composing an up-mix with the matching down-mix is the identity
         // wherever the up-mix only places channels.
-        for (narrow, wide) in [(1, 2), (2, 6), (2, 8)] {
+        for (narrow, wide) in [(1, 2), (2, 6), (2, 8), (6, 8)] {
             let round = compose(&default_routes(narrow, wide), &default_routes(wide, narrow));
             let mut m = vec![vec![0.0_f32; narrow]; narrow];
             for (o, i, g) in round {
@@ -264,16 +264,5 @@ mod tests {
         let through = compose(&default_routes(1, 6), &default_routes(6, 1));
         assert_eq!(through.len(), 1);
         assert!((through[0].2 - MINUS_3DB).abs() < 1e-6);
-        // 5.1 through 7.1: fronts, centre and LFE come back as they are,
-        // the backs at −3 dB, since 7.1 to 5.1 folds back and side at
-        // −3 dB each (ADR-0021).
-        let mut through = compose(&default_routes(6, 8), &default_routes(8, 6));
-        through.sort_by_key(|r| (r.0, r.1));
-        let expected = [1.0, 1.0, 1.0, 1.0, MINUS_3DB, MINUS_3DB];
-        assert_eq!(through.len(), 6);
-        for (c, (o, i, g)) in through.into_iter().enumerate() {
-            assert_eq!((usize::from(o), usize::from(i)), (c, c));
-            assert!((g - expected[c]).abs() < 1e-6, "channel {c}: {g}");
-        }
     }
 }
