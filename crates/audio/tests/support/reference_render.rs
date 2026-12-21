@@ -13,13 +13,13 @@
 //!   linearly over that block, `g(n) = g0 + (g1 - g0)(n + 1)/480`; a new
 //!   connection ramps up from 0; a removed connection between two
 //!   remaining nodes ramps down to 0; a new node starts at its target;
-//! - a plan that drops a node fed by an input (or an input), or replaces
-//!   it by one of another kind or channel count, while that node feeds a
-//!   node the plan keeps, first
-//!   renders the previous plan for one more block (ADR-0112): its
-//!   connections out of the dropped nodes into the kept ones ramp to 0,
-//!   and every node and connection the new plan keeps already ramps to
-//!   its new value; the new plan follows from the next block.
+//! - a plan that drops a node fed by an input (or an input) while that
+//!   node feeds a node the plan keeps, or replaces such a node by one of
+//!   another kind or channel count, first renders the previous plan for
+//!   one more block (ADR-0112): the connections out of the dropped nodes
+//!   into the kept ones, and into the replaced ones, ramp to 0, and every
+//!   node and connection the new plan keeps already ramps to its new
+//!   value; the new plan follows from the next block.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -284,15 +284,19 @@ fn audible_nodes(plan: &GraphPlan) -> Vec<NodeKey> {
     }
 }
 
-/// The fade block between `old` and `new`, if `new` drops (or changes
-/// the kind or channels of) a node fed by an input that feeds a node it
-/// keeps: `old`'s nodes and connections, each with the values `new`
-/// gives it when `new` keeps it, and every such connection muted.
+/// The fade block between `old` and `new`, if `new` drops a node fed by
+/// an input that feeds a node it keeps, or changes the kind or channels
+/// of a node fed by an input: `old`'s nodes and connections, each with
+/// the values `new` gives it when `new` keeps it, and every connection
+/// that fades muted.
 fn fade_plan(old: &GraphPlan, new: &GraphPlan) -> Option<GraphPlan> {
     let kept_node = |node: &NodePlan| new.nodes.iter().find(|n| node_id(n) == node_id(node));
     let kept = |key: NodeKey| old.node(key).and_then(kept_node).is_some();
+    let replaced = |key: NodeKey| !kept(key) && new.node(key).is_some();
     let audible = audible_nodes(old);
-    let fades = |c: &ConnectionPlan| !kept(c.from) && audible.contains(&c.from) && kept(c.to);
+    let fades = |c: &ConnectionPlan| {
+        audible.contains(&c.from) && ((!kept(c.from) && kept(c.to)) || replaced(c.to))
+    };
     if !old.connections.iter().any(fades) {
         return None;
     }

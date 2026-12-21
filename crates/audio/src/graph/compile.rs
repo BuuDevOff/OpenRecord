@@ -22,7 +22,7 @@
 //! graph that no longer refers to them: a slot released by generation
 //! `g` becomes free when the applied generation reaches `g`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use openrecord_application::ports::audio_engine::{
@@ -631,9 +631,10 @@ impl GraphCompiler {
     /// The running graph once more, for one block before a new graph
     /// that drops nodes, or replaces them by nodes of another operation
     /// or channel count (ADR-0112): every connection out of such a node
-    /// into a node the new graph keeps becomes a ghost ramping to 0, so
-    /// what the dropped node sent fades out instead of stopping at the
-    /// block boundary. Only a node fed by an input (or an input) can
+    /// into a node the new graph keeps, and every connection into a
+    /// replaced node, becomes a ghost ramping to 0, so what the dropped
+    /// node sent, and what the replaced node held, fades out instead of
+    /// stopping at the block boundary. Only a node fed by an input (or an input) can
     /// sound; `None` when no such connection exists. It uses the running
     /// graph's slots only, which the new graph releases.
     fn fade_graph(&mut self, kept: &HashMap<NodeIdent, NodeSlots>) -> Option<Box<CompiledGraph>> {
@@ -664,16 +665,21 @@ impl GraphCompiler {
                     .iter()
                     .any(|c| !c.ghost && reader.get(&c.source).is_some_and(|&from| audible[from]));
         }
+        // Keys of the new graph: a node not kept whose key is there is
+        // replaced, and what reads it (taps, meters, the nodes it feeds)
+        // reads the replacement next.
+        let new_keys: HashSet<NodeKey> = kept.keys().map(|ident| ident.key).collect();
         let mut faded = connections.clone();
         let mut any = false;
         for (index, node) in nodes.iter().enumerate() {
-            if !is_kept[index] {
+            let replaced = !is_kept[index] && new_keys.contains(&node.key);
+            if !is_kept[index] && !replaced {
                 continue;
             }
             for connection in &mut faded[node.connections.0 as usize..node.connections.1 as usize] {
                 let dropped = reader
                     .get(&connection.source)
-                    .is_some_and(|&from| !is_kept[from] && audible[from]);
+                    .is_some_and(|&from| audible[from] && (replaced || !is_kept[from]));
                 if dropped && !connection.ghost {
                     connection.ghost = true;
                     any = true;

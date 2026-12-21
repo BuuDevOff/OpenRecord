@@ -432,10 +432,13 @@ fn each_track_layout_hears_the_standard_up_or_down_mix() {
     seven_expected.extend([silence.clone(), silence.clone()]);
     assert_block("7.1 track", &output(seven), &seven_expected);
 
-    // The 5.1 track becomes mono while running: after the one-block ramp
-    // of its rebuilt connection, it hears both sides at half.
+    // The 5.1 track becomes mono while running: after one block where
+    // the 5.1 track fades out (ADR-0112) and the one-block ramp of its
+    // rebuilt connection, it hears both sides at half.
     set_layout(&mut document, wide, ChannelLayout::Mono);
     apply(&rig, &document);
+    rig.step();
+    assert_eq!(rig.output(NodeKey::Track(wide)).len(), 6, "the fade block");
     rig.step();
     rig.step();
     let input = input_block(&rig, SourceKey(game.get()));

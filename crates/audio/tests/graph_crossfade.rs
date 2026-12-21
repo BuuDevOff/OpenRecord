@@ -14,7 +14,7 @@
 mod support;
 
 use openrecord_application::ports::audio_engine::{
-    ConnectionPlan, GraphPlan, NodeKey, NodeKind, NodePlan, SourceKey, SourcePlan,
+    AudioEnginePort, ConnectionPlan, GraphPlan, NodeKey, NodeKind, NodePlan, SourceKey, SourcePlan,
 };
 use openrecord_domain::audio_routing::{BusId, BusKind, ChannelRoute, ProcessorId, TapPoint};
 use openrecord_domain::ids::AudioTrackId;
@@ -210,4 +210,66 @@ fn adding_a_bus_on_the_way_fades_it_in() {
         &direct(),
         &through(node(bus(2), NodeKind::Bus(BusKind::Submix), stereo)),
     );
+}
+
+#[test]
+fn a_sounding_track_that_changes_layout_fades_over() {
+    let track_of = |layout| {
+        let stereo = ChannelLayout::Stereo;
+        GraphPlan {
+            nodes: vec![
+                node(input(A), NodeKind::Input, stereo),
+                node(track(1), NodeKind::Track, layout),
+            ],
+            connections: vec![link(input(A), track(1))],
+        }
+    };
+    let stereo = track_of(ChannelLayout::Stereo);
+    let mono = track_of(ChannelLayout::Mono);
+    // The tone is the same on both sides: half of each side is the tone.
+    assert_smooth("track stereo to mono", &stereo, &mono);
+    assert_smooth("track mono to stereo", &mono, &stereo);
+}
+
+#[test]
+fn a_chain_rebuilt_for_a_new_layout_waits_for_the_new_graph() {
+    use openrecord_audio::effects::chain::{ChainSpec, EffectChain, EffectConfig};
+    use openrecord_audio::effects::delay::DelayParams;
+
+    let submix = |layout| through(node(bus(2), NodeKind::Bus(BusKind::Submix), layout));
+    let mut rig = Rig::new(&[("a", FREQUENCY, amplitude())]);
+    rig.apply(&sources(), &submix(ChannelLayout::Stereo));
+    let delay = ChainSpec::of(&[EffectConfig::Delay {
+        max_time_ms: 100.0,
+        params: DelayParams {
+            time_ms: 10.0,
+            feedback: 0.0,
+            mix: 0.5,
+        },
+    }]);
+    rig.engine.set_effect_chain(bus(2), Some(delay)).unwrap();
+    rig.warm_up();
+    let channels = |rig: &Rig| {
+        rig.driver
+            .effect_chain(bus(2))
+            .and_then(EffectChain::process_spec)
+            .map(|spec| spec.channels)
+    };
+    assert_eq!(channels(&rig), Some(2));
+    let swaps = rig.engine.metrics().graph.swaps;
+
+    rig.apply(&sources(), &submix(ChannelLayout::Mono));
+    // The fade block runs the stereo bus with its stereo chain.
+    rig.step();
+    assert_eq!(rig.engine.metrics().graph.swaps, swaps + 1);
+    assert_eq!(rig.output(bus(2)).len(), 2);
+    assert_eq!(channels(&rig), Some(2));
+    // The new graph runs the mono bus with the chain rebuilt for it.
+    rig.step();
+    assert_eq!(rig.engine.metrics().graph.swaps, swaps + 2);
+    assert_eq!(rig.output(bus(2)).len(), 1);
+    assert_eq!(channels(&rig), Some(1));
+    rig.run(5);
+    let left = &rig.output(track(1))[0];
+    assert!(left.iter().all(|s| s.is_finite()) && peak(left) > 0.1);
 }

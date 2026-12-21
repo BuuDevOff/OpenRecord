@@ -15,10 +15,10 @@
 //! connection between two remaining nodes ramps out over one block (it
 //! stays in the new graph as a *ghost* for that). A removed node stops at
 //! the block boundary, unless it is fed by an input and feeds a node that
-//! remains (or is replaced by a node of another operation or channel
-//! count): then the running graph renders one more block with those
-//! connections ramping out, and the new graph follows (ADR-0112,
-//! proposed). Every graph is checked against its arena before it is sent
+//! remains, or is replaced by a node of another operation or channel
+//! count: then the running graph renders one more block with those
+//! connections (and those into the replaced node) ramping out, and the
+//! new graph follows (ADR-0112, proposed). Every graph is checked against its arena before it is sent
 //! ([`check`]).
 
 pub mod check;
