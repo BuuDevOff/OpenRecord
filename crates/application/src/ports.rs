@@ -30,6 +30,7 @@ pub mod screenshot;
 pub mod startup_recovery;
 pub mod storage;
 pub mod streaming;
+pub mod system_languages;
 pub mod system_permissions;
 pub mod updates;
 pub mod video_devices;
