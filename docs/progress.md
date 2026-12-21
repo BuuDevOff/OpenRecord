@@ -35,7 +35,8 @@ Direct3D 11 on Windows (display capture on Windows only), where they
 can be selected, moved, resized and cropped. Its Record button records
 the primary display on Windows (not the scene) with the tracks of the
 audio routing in AAC, Desktop Audio by default; Go Live streams the
-primary display, video only, to every enabled destination. The
+primary display, video only, to every enabled destination. With an
+NVIDIA GPU both run on one capture and one encoder. The
 Production mixer shows a strip per input, bus and track, with meters,
 and edits each node's effect chain.
 At startup the app scans its recordings folder, reports recordings left
@@ -43,6 +44,38 @@ by a crash, repairs them to a checked copy on request, and removes an
 original only after a confirmation that says when the copy is partial.
 
 ## Entries
+
+### 2026-12-21 — One encoder for Record and Go Live: pause and the app
+
+- Task / milestone: 9.6c moved on and stays open until the owner runs
+  it in the app's window. ADR-0090 proposed.
+- Pause on the program pipeline: its encoder is wrapped in the pause
+  timeline of 8.1b and its audio gate reads it, as a recording of its
+  own does. Refused while a stream is attached (the stream needs every
+  frame) and Go Live refused while paused, with "Resume the recording
+  before going live.". The recording's clock leaves its pauses out.
+- The app: with NVENC, Record attaches to the program pipeline Go Live
+  streams from (`ProgramRecorder`); the file is the same fragmented MP4
+  with its journal, every fragment synced. That pipeline now encodes the
+  recorded tracks as well as the streamed mix (within the 16 engine
+  taps). With rav1e, which cannot switch its rate, Record keeps its own
+  pipeline. Record still captures the primary display, as before.
+- Verification: `program_output` tests with a manual clock (half a
+  second paused leaves two seconds of video and of each of two audio
+  tracks, without a gap), the live service test for Go Live while
+  paused, the desktop crate's tests (38 passed). On this machine, the
+  ignored `program_live` test in release, three runs (the first failed
+  on a wrong expected duration, 8 s for 9, since fixed): 2 s recorded,
+  1 s paused, 2 s, a stream to an in-process sink joined for 3 s with
+  a 2500 kb/s cap and left, 2 s; the stream joined in 2 to 14 ms, began
+  on a keyframe and got 2560 to 2573 kb/s; the files held 9.00 to
+  9.03 s (270 or 271 frames, 0 lost), and in the two passing runs the
+  journal ended with a durable record matching the file.
+  Gate at `2b5ef21`: fmt, clippy `-D warnings`, architecture and
+  cargo-deny clean; 2629 tests passed, 0 failed, 42 ignored.
+- Not verified: Record, Pause and Go Live pressed in the app's window
+  (the owner's run), the recorded tracks with real devices on this
+  path, a real ingest, macOS and Linux.
 
 ### 2026-12-21 — One encoder for Record and Go Live: the rate switch
 

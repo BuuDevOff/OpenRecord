@@ -254,10 +254,26 @@ Step 2, on this machine's NVIDIA GPU (driver API 13.1):
   switched to CBR 1000 kb/s 1004 kb/s, switched back 6836 kb/s; HEVC
   2697, 1027 and 2696 kb/s.
 
-Planned for the next steps:
+Step 3, pause, over fakes and a manual clock
+(`program_output/tests.rs`): half a second paused leaves two seconds of
+video and of each of two audio tracks without a gap, to the sample; a
+pause is refused while live, Go Live is refused while paused with
+"Resume the recording before going live." (`live/tests.rs`), and a
+second pause or resume is refused.
 
-- The app: one capture and one encoder while recording and live,
-  observed in the pipeline's metrics, run by the owner in the app's
-  window.
+Step 4, the app's Record on the program pipeline with NVENC, on this
+machine (Windows 11, NVIDIA GPU), headless through the recorder service
+and the app's launcher (`apps/desktop/src/recording/program_live.rs`,
+ignored by default, release build, run three times; the first run
+failed on a wrong expected duration, since fixed): the primary
+display at 1080p30, 2 s recorded, 1 s paused, 2 s, then an in-process
+stream sink joins for 3 s with a 2500 kb/s cap and leaves, then 2 s.
+The stream joined in 2 to 14 ms, its first packet was a keyframe and
+it received 2560 to 2573 kb/s; the encoder switched to CBR and back to
+constant quality; the files held 9.00 to 9.03 s of the 10 s that ran
+(270 or 271 frames, 0 lost), and in the two passing runs the journal
+ended with a durable record that matches the file. No audio endpoint was opened.
 
-Not verified until run: everything in the app.
+Not verified: Record and Go Live pressed in the app's window, the
+recorded tracks with real devices on this path, a real ingest, rav1e
+(which keeps two pipelines), macOS and Linux.

@@ -411,6 +411,10 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- With an NVIDIA GPU, Record and Go Live share one capture and one
+  encoder: a stream joining a recording switches the encoder to the
+  stream's bitrate and back when it leaves. Pause is not available while
+  live, and Go Live asks to resume a paused recording first.
 - Folding 7.1 to 5.1 keeps each back channel at full level and adds its
   side at -3 dB, as FFmpeg does; before, both were at -3 dB.
 - A release build of the Windows program opens no console window.
