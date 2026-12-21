@@ -93,6 +93,7 @@ supersede an earlier one; we never edit history.
 | [0124](0124-encoder-profiles-and-shared-encoded-packets.md) | Encoder profiles and shared encoded packets | proposed |
 | [0129](0129-several-scene-collections-and-switching.md) | Several scene collections and switching between them | proposed |
 | [0130](0130-canvas-set-shared-captures-and-idle-canvases.md) | Canvas set, shared captures and idle canvases | proposed |
+| [0132](0132-live-pacing-counters-protected-content-and-capture-consent.md) | Live pacing counters, protected content and capture consent | proposed |
 | [0137](0137-wasapi-endpoint-details-and-application-sessions.md) | WASAPI endpoint details and application audio sessions | proposed |
 
 ## Writing a new ADR
