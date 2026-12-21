@@ -4,7 +4,8 @@
 //! An [`AudioRoutingService`] drives a manually stepped engine over a
 //! simulated 440 Hz desktop device at half scale. The trim of Desktop
 //! Audio is the trim of its source: it must scale what the Master bus
-//! hears by exactly its gain once settled, reach the engine without
+//! hears by exactly its gain once settled, already at the input's own
+//! node (so before its effects, fader and sends), reach the engine without
 //! reopening anything (the blocks keep coming without a gap), and ramp
 //! without a step larger than the tone's own.
 
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use openrecord_application::errors::ApplicationError;
 use openrecord_application::in_memory::InMemoryAudioRoutingRepository;
-use openrecord_application::ports::audio_engine::{AudioEnginePort, NodeKey};
+use openrecord_application::ports::audio_engine::{AudioEnginePort, NodeKey, SourceKey};
 use openrecord_application::ports::audio_routing::AudioPresetCodec;
 use openrecord_application::services::audio_routing::{AudioRoutingService, EditOutcome};
 use openrecord_domain::audio_routing::RoutingPreset;
@@ -123,6 +124,13 @@ fn a_trim_scales_the_input_on_the_running_engine_without_a_click() {
         ramp.max_step, half.peak
     );
     assert!((half.peak - unity.peak * 0.5).abs() < 1e-3, "{half:?}");
+    // The input's own node already hears the trimmed signal.
+    let node = rig.output(NodeKey::Input(SourceKey(desktop.get())));
+    let node_peak = node
+        .iter()
+        .flatten()
+        .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
+    assert!((node_peak - 0.25).abs() < 2e-3, "{node_peak}");
     assert!(
         ramp.max_step <= unity.max_step * 1.05,
         "the ramp steps {} against the tone's own {}",
