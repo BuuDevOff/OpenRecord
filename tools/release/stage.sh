@@ -3,8 +3,11 @@
 # ADR-0035). Every platform gets the documents: LICENSE, NOTICE,
 # README.md, CHANGELOG.md and THIRD-PARTY-NOTICES.html.
 #
-#   windows-x64   openrecord.exe and the documents (its icon is embedded by
-#                 apps/desktop/build.rs)
+#   windows-x64   openrecord.exe, the virtual camera component
+#                 (openrecord_virtual_camera_source.dll, built next to the
+#                 program by `cargo run -p xtask -- camera-source`; the app
+#                 installs it from there, ADR-0033) and the documents (the
+#                 icon is embedded by apps/desktop/build.rs)
 #   linux-x64     openrecord, openrecord.png, openrecord.desktop and the
 #                 documents
 #   macos-arm64   Open Record.app with the documents in Contents/Resources,
@@ -26,7 +29,13 @@ mkdir -p "$out"
 
 case "$platform" in
   windows-x64)
+    camera="$(dirname "$program")/openrecord_virtual_camera_source.dll"
+    if [ ! -f "$camera" ]; then
+      echo "missing $camera: run cargo run -p xtask -- camera-source --next-to $program" >&2
+      exit 1
+    fi
     cp "$program" "$out/openrecord.exe"
+    cp "$camera" "$out/"
     cp "${docs[@]}" "$out/"
     ;;
   linux-x64)

@@ -8,7 +8,9 @@
 ; It installs for the current user by default, without administrator rights,
 ; in %LOCALAPPDATA%\Programs\Open Record, or for all users when chosen in
 ; the first dialog. It adds a Start menu shortcut (and a desktop one if
-; ticked) and an uninstaller. It does not install the virtual camera.
+; ticked) and an uninstaller. It ships the virtual camera component next to
+; openrecord.exe but does not register it: Open Record installs it from
+; there when the user first turns the camera on (ADR-0033).
 ; Open Record starts it with /SILENT /SUPPRESSMSGBOXES /NORESTART
 ; /RELAUNCH=1 to install an update (crates/updates, ADR-0036).
 

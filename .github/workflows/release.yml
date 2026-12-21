@@ -176,6 +176,13 @@ jobs:
       - name: Build
         run: cargo build --release --locked -p openrecord-desktop
 
+      # The virtual camera component, with the static C runtime, next to
+      # the program: the app installs it from there (ADR-0033).
+      - name: Build the camera component
+        if: matrix.platform == 'windows-x64'
+        shell: bash
+        run: cargo run --locked -p xtask -- camera-source --next-to "$CARGO_TARGET_DIR/release/${{ matrix.program }}"
+
       - name: Describe the program
         shell: bash
         run: |
@@ -233,7 +240,7 @@ jobs:
           $link = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Open Record.lnk'
           $run = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/CURRENTUSER', "/LOG=$PWD\setup.log" -Wait -PassThru
           if ($run.ExitCode -ne 0) { Get-Content setup.log; throw "setup exited with $($run.ExitCode)" }
-          foreach ($path in "$dir\openrecord.exe", "$dir\LICENSE", "$dir\THIRD-PARTY-NOTICES.html", $link) {
+          foreach ($path in "$dir\openrecord.exe", "$dir\openrecord_virtual_camera_source.dll", "$dir\LICENSE", "$dir\THIRD-PARTY-NOTICES.html", $link) {
             if (-not (Test-Path $path)) { Get-Content setup.log; throw "missing after install: $path" }
           }
           (Get-Item "$dir\openrecord.exe").VersionInfo | Format-List ProductName, FileVersion
@@ -241,7 +248,7 @@ jobs:
           # The uninstaller starts a copy of itself and returns at once.
           Start-Process "$dir\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
           $deadline = (Get-Date).AddMinutes(2)
-          while ((Test-Path "$dir\openrecord.exe") -or (Test-Path $link)) {
+          while ((Test-Path "$dir\openrecord.exe") -or (Test-Path "$dir\openrecord_virtual_camera_source.dll") -or (Test-Path $link)) {
             if ((Get-Date) -gt $deadline) { throw 'the uninstaller left files behind' }
             Start-Sleep -Seconds 1
           }
