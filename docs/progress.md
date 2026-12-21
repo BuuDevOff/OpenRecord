@@ -45,6 +45,23 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — A compose port for the scene in Record and Go Live (ADR-0061 section 14, step 1)
+
+- ADR-0061 gains its implementation steps (section 14, still proposed):
+  the active scene reaches Record and Go Live through a program canvas
+  offered to the program pipeline as a capture source, with no frozen
+  port or pipeline change; a scene that shows nothing records the
+  background with a note.
+- Step 1: `SceneComposer` in `ports/compositor.rs`, beside
+  `FrameConverter` (canvas, `compose(scene, sources, pts)`, output
+  storage), implemented by `CpuSceneCompositor` and `D3d11Compositor`.
+- Test `crates/compositor/tests/scene_composer.rs`: through `dyn
+  SceneComposer`, the CPU adapter gives its own method's frame byte for
+  byte; the Direct3D 11 adapter, read back, matches the CPU with max
+  |Δ| 0 and sum 0 over 3456 samples on WARP and on the RTX 3090 Ti, at
+  64×36 and 36×64 (a hash pattern, a gradient, a ramp at half opacity).
+  The stated tolerance was max ≤ 1, mean ≤ 0.25. Clippy clean.
+
 ### 2026-12-21 — A Stop during a Record start answers busy at once
 
 - The watched recorder held its start lock through the recorder's start,

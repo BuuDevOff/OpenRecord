@@ -49,6 +49,10 @@ _The first item is a one-time action. The others are standing rules that apply t
       - [ ] 2.1d.2b GPU scene compositor and fan-out to several muxers and destinations.
         - [x] 2.1d.2b.1 ADR-0061 proposed: a capture hub shared by every canvas, one thread per canvas, one encoder session per distinct profile, inline non-blocking packet fan-out to muxers, the replay ring and destination lanes. Not implemented; the frozen-port changes it needs are proposals for the owner.
         - [ ] 2.1d.2b.2 ADR-0061 accepted by the owner.
+        - [ ] 2.1d.2b.3 The active scene in Record and Go Live, in the steps of ADR-0061 section 14: a compose port, a program canvas offered to the program pipeline as its capture source, then the wiring on NVENC.
+          - [x] 2.1d.2b.3a `SceneComposer` in `ports/compositor.rs` (additive; no frozen port changed), implemented by `CpuSceneCompositor` and `D3d11Compositor`. Evidence: `crates/compositor/tests/scene_composer.rs`, the CPU adapter gives its own method's frame byte for byte; the Direct3D 11 adapter matches it with max |Δ| 0 on WARP and on the RTX 3090 Ti (64×36 and 36×64, three layers, one at half opacity).
+          - [ ] 2.1d.2b.3b The program canvas service and its tests over the program pipeline.
+          - [ ] 2.1d.2b.3c Wiring on NVENC, the Record note for a scene that shows nothing, and a hardware run on an idle GPU.
   - [ ] 2.1e Encoder integration (concrete hardware and software backends).
     - [x] 2.1e.1 Software AV1 backend with rav1e (ADR-0009).
     - [ ] 2.1e.2 Hardware backends (Media Foundation, NVENC, AMF, Quick Sync, VA-API, VideoToolbox).
