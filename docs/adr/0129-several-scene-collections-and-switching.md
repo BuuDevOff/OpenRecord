@@ -176,6 +176,14 @@ them off the UI thread. They run one at a time.
   saves; the caller runs it off the UI thread.
 - Deleted collections accumulate as `.deleted-` files until the user
   removes them.
+- Identifiers are per collection, and `SceneService` intents take raw
+  identifiers. An intent built against the collection open before a
+  switch (a drag in flight, a menu left open) that arrives after it may
+  name a scene or item of the new collection with the same number. The
+  UI wiring must drop such intents, for example by checking that the
+  revision it read before the switch is still current or by ending
+  gestures and closing menus on a switch. Nothing guards against it in
+  the service yet.
 - Follow-up: the desktop wiring (open `JsonSceneLibrary` in the
   configuration directory, `adopt` the old `scenes.json`, hand
   `SceneCollections::service` to the UI) lives in
@@ -221,6 +229,8 @@ them off the UI thread. They run one at a time.
 
 - Nothing is wired into the app: no menu lists or switches collections
   yet, and `apps/desktop` still opens the single `scenes.json`.
+- Stale intents across a switch (see Consequences) are not tested or
+  guarded.
 - Linux and macOS were not run; the adapter uses only portable standard
   library calls.
 - Two processes sharing one library directory are not coordinated (as
