@@ -45,6 +45,23 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — Every Record start is watched for disk space
+
+- The fix before the merge skipped the disk-space check unless the
+  recorder said Ready, so a recorder that said anything else and still
+  started would have recorded without a watch or a reserve. The watched
+  recorder now asks the recorder first only while a watch of its own
+  runs (the busy case, which keeps that watch and reserve); a recording
+  that had ended on its own meanwhile is checked and watched after its
+  start, and stopped if the disk is already too full. Starts and stops
+  through it no longer interleave.
+- Tests: `a_start_is_watched_whatever_the_recorder_said_before_it`
+  (Starting and Unavailable before a start that succeeds: the reserve
+  is held and the watch reads), `a_recording_that_ended_on_its_own_gets_a_new_watch`;
+  9 passed, three runs.
+- 9.3d gap written in `TASK.md`: a saved SRT passphrase cannot be
+  removed from the form.
+
 ### 2026-12-21 — SRT passphrase field in Settings > Destinations (9.3d)
 
 - The destination form shows a masked passphrase field for SRT only. It
