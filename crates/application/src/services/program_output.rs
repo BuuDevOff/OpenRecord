@@ -34,7 +34,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
-use crossbeam_channel::{bounded, select, Receiver, Select, Sender};
+use crossbeam_channel::{bounded, select, Receiver, RecvTimeoutError, Select, Sender};
 use openrecord_domain::ids::{DestinationId, RecordingSessionId};
 use openrecord_domain::recording::{RecordingCommand, RecordingSession, RecordingState};
 use openrecord_media_core::{ColorSpace, FrameRate, MediaClock, Timestamp};
@@ -219,12 +219,7 @@ pub struct ProgramVideo {
 
 impl ProgramVideo {
     fn of(plan: &ProgramPlan, codec_config: Option<Bytes>) -> Self {
-        let bitrate_kbps = match plan.encoder.rate_control {
-            RateControlMode::ConstantBitrate { bitrate_kbps, .. } => Some(bitrate_kbps),
-            RateControlMode::VariableBitrate { average_kbps, .. } => Some(average_kbps),
-            RateControlMode::ConstantQuality { .. }
-            | RateControlMode::ConstantQuantization { .. } => None,
-        };
+        let bitrate_kbps = target_kbps(plan.encoder.rate_control);
         Self {
             codec: plan.encoder.codec,
             width: plan.encoder.width,
@@ -269,17 +264,47 @@ impl ProgramVideo {
     }
 }
 
-/// The encoder, making the next frame a keyframe when an output asked.
+/// The target bitrate of `mode`, for constant and variable bitrate.
+fn target_kbps(mode: RateControlMode) -> Option<u32> {
+    match mode {
+        RateControlMode::ConstantBitrate { bitrate_kbps, .. } => Some(bitrate_kbps),
+        RateControlMode::VariableBitrate { average_kbps, .. } => Some(average_kbps),
+        RateControlMode::ConstantQuality { .. } | RateControlMode::ConstantQuantization { .. } => {
+            None
+        }
+    }
+}
+
+/// A rate switch the encode thread applies before its next frame
+/// (ADR-0090), and where it says how that went.
+struct RateSwitch {
+    mode: RateControlMode,
+    keyframe: bool,
+    done: Sender<Result<(), EncoderError>>,
+}
+
+/// The encoder, switching its rate and making the next frame a keyframe
+/// when an output asked.
 struct OnRequest {
     encoder: Box<dyn VideoEncoder + Send>,
     wanted: Arc<AtomicBool>,
     requests: Arc<AtomicU64>,
+    switches: Receiver<RateSwitch>,
 }
 
 impl EncodeSession for OnRequest {
     type Input = CapturedVideoFrame;
 
     fn feed(&mut self, input: &CapturedVideoFrame) -> Result<(), EncoderError> {
+        while let Ok(switch) = self.switches.try_recv() {
+            let switched = self.encoder.switch_rate(switch.mode, switch.keyframe);
+            match &switched {
+                Ok(()) => info!(kind = ?switch.mode.kind(), "the encoder switched its rate"),
+                Err(error) => warn!(%error, "the encoder did not switch its rate"),
+            }
+            // Nobody may be waiting; the switch stands either way.
+            let _ = switch.done.send(switched);
+        }
         if self.wanted.swap(false, Ordering::AcqRel) {
             self.encoder.request_keyframe();
             self.requests.fetch_add(1, Ordering::Relaxed);
@@ -647,6 +672,7 @@ pub struct ProgramPipeline {
     branches: Arc<Mutex<Branches>>,
     keyframe: Arc<AtomicBool>,
     keyframe_requests: Arc<AtomicU64>,
+    switches: Sender<RateSwitch>,
     canceller: Canceller,
     video: ProgramVideo,
     sound: ProgramSound,
@@ -775,6 +801,7 @@ impl ProgramPipeline {
         .map_err(thread_error)?;
         let keyframe = Arc::new(AtomicBool::new(false));
         let keyframe_requests = Arc::new(AtomicU64::new(0));
+        let (switches, switch_rx) = bounded(1);
         // The probe tells the audio gate where the video starts and ends;
         // without audio nobody listens.
         let (timeline_tx, timeline_rx) = timeline();
@@ -783,6 +810,7 @@ impl ProgramPipeline {
                 encoder,
                 wanted: Arc::clone(&keyframe),
                 requests: Arc::clone(&keyframe_requests),
+                switches: switch_rx,
             },
             plan.encoder.frame_rate,
             timeline_tx,
@@ -872,6 +900,7 @@ impl ProgramPipeline {
             branches,
             keyframe,
             keyframe_requests,
+            switches,
             canceller,
             video,
             sound,
@@ -953,6 +982,46 @@ impl ProgramPipeline {
     /// Stop offering packets to the stream.
     fn detach_stream(&self) {
         lock(&self.branches).stream = None;
+    }
+
+    /// Switch the encoder to `mode` before its next frame, which is a
+    /// keyframe when `keyframe` is set (ADR-0090). With `wait`, wait until
+    /// it did, at most that long; without, only ask: the encode thread
+    /// logs how it went. Blocks up to twice `wait`: call it off the UI
+    /// thread.
+    ///
+    /// # Errors
+    ///
+    /// Why the encoder did not switch, in one sentence for the user; it
+    /// keeps its previous rate.
+    fn switch_rate(
+        &self,
+        mode: RateControlMode,
+        keyframe: bool,
+        wait: Option<Duration>,
+    ) -> Result<(), String> {
+        let ended = || "The program pipeline has ended.".to_owned();
+        let (done, answer) = bounded(1);
+        let switch = RateSwitch {
+            mode,
+            keyframe,
+            done,
+        };
+        self.switches
+            .send_timeout(switch, wait.unwrap_or(SWITCH_WAIT))
+            .map_err(|_| ended())?;
+        let Some(wait) = wait else {
+            return Ok(());
+        };
+        match answer.recv_timeout(wait) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_)) => Err(RATE_NOT_SWITCHED.to_owned()),
+            Err(RecvTimeoutError::Timeout) => {
+                warn!("the encoder did not switch its rate in time");
+                Err(RATE_NOT_SWITCHED.to_owned())
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(ended()),
+        }
     }
 
     /// Stop capturing and let every stage drain: the canvas presents what
@@ -1055,11 +1124,32 @@ pub trait ProgramLauncher: Send + Sync {
     ///
     /// Why it did not start, in one sentence for the user.
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String>;
+
+    /// The rate control this launcher's encoder uses for `rate`, so that
+    /// a running pipeline can switch to it (ADR-0090); `None` when its
+    /// encoder cannot switch while it runs, which is the default.
+    fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
+        let _ = rate;
+        None
+    }
 }
 
-/// What the encoder's rate control is chosen for: the output that starts
-/// the pipeline. An output that joins later takes the encoder as it is
-/// (ADR-0072).
+/// What the user reads when the encoder did not switch its rate.
+const RATE_NOT_SWITCHED: &str = "The encoder could not change its bitrate.";
+
+/// What the user reads when a stream cannot join a recording because the
+/// encoder cannot leave its constant quality.
+const RATE_CANNOT_SWITCH: &str =
+    "This encoder cannot change its bitrate while it records, so it cannot stream at the same time.";
+
+/// How long an output waits for the encoder to switch its rate: a few
+/// canvas slots at the lowest rate, with room for a busy encoder.
+const SWITCH_WAIT: Duration = Duration::from_secs(2);
+
+/// What the encoder's rate control is chosen for: the stream's while a
+/// stream is an output, the recording's otherwise (ADR-0090). The
+/// pipeline starts at the rate of the output that starts it; a stream
+/// joining a recording switches it, and leaving switches it back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgramRate {
     /// A recording starts it: constant quality, as recordings always had.
@@ -1097,6 +1187,10 @@ pub enum OutputError {
     /// The pipeline ended before the output could join it.
     #[error("the program pipeline ended")]
     PipelineEnded,
+    /// The encoder could not switch to the stream's rate, in one sentence
+    /// for the user; the recording goes on at its own (ADR-0090).
+    #[error("{0}")]
+    RateSwitch(String),
     /// The recording's container or muxer could not start.
     #[error(transparent)]
     Recording(#[from] RecordingError),
@@ -1238,6 +1332,8 @@ impl AttachedRecording {
 #[derive(Default)]
 struct Outputs {
     pipeline: Option<ProgramPipeline>,
+    /// The rate the pipeline's encoder uses now, and its target bitrate.
+    rate: Option<(ProgramRate, Option<u32>)>,
     recording: Option<AttachedRecording>,
     stream: Option<StreamSession>,
     /// Identifier of the last recording, for its lifecycle.
@@ -1317,7 +1413,9 @@ impl ProgramOutputs {
         }
         if outputs.pipeline.is_none() {
             self.launcher.setup().map_err(OutputError::Unavailable)?;
-            outputs.pipeline = Some(self.launcher.launch(rate).map_err(OutputError::Launch)?);
+            let pipeline = self.launcher.launch(rate).map_err(OutputError::Launch)?;
+            outputs.rate = Some((rate, pipeline.video().bitrate_kbps));
+            outputs.pipeline = Some(pipeline);
         }
         outputs.pipeline.as_ref().ok_or(OutputError::PipelineEnded)
     }
@@ -1327,6 +1425,7 @@ impl ProgramOutputs {
         if outputs.recording.is_some() || outputs.stream.is_some() {
             return None;
         }
+        outputs.rate = None;
         outputs.pipeline.take().map(ProgramPipeline::stop)
     }
 
@@ -1525,9 +1624,19 @@ impl ProgramOutputs {
         max_kbps: Option<u32>,
         start: impl FnOnce(StreamLayout) -> Result<StreamSession, StreamingError>,
     ) -> Result<ProgramVideo, OutputError> {
-        let pipeline = self.pipeline(outputs, ProgramRate::Stream { max_kbps })?;
-        let video = pipeline.video().clone();
-        let session = start(pipeline.stream_layout())?;
+        let wanted = ProgramRate::Stream { max_kbps };
+        self.pipeline(outputs, wanted)?;
+        self.switch_to(outputs, wanted)?;
+        let bitrate_kbps = outputs.rate.and_then(|(_, kbps)| kbps);
+        let pipeline = outputs
+            .pipeline
+            .as_ref()
+            .ok_or(OutputError::PipelineEnded)?;
+        let mut video = pipeline.video().clone();
+        video.bitrate_kbps = bitrate_kbps;
+        let mut layout = pipeline.stream_layout();
+        layout.video.bitrate_kbps = bitrate_kbps;
+        let session = start(layout)?;
         if !pipeline.attach_stream(session.sink()) {
             let _ = session.abort();
             return Err(OutputError::PipelineEnded);
@@ -1538,6 +1647,43 @@ impl ProgramOutputs {
         );
         outputs.stream = Some(session);
         Ok(video)
+    }
+
+    /// Switch the running pipeline's encoder to `wanted` when it uses
+    /// another rate (ADR-0090). A stream may not join a recording at the
+    /// recording's constant quality: without a switch it is refused. A
+    /// recording left alone keeps the stream's rate when its encoder
+    /// cannot switch back.
+    fn switch_to(&self, outputs: &mut Outputs, wanted: ProgramRate) -> Result<(), OutputError> {
+        let Some((now, _)) = outputs.rate else {
+            return Ok(());
+        };
+        if now == wanted {
+            return Ok(());
+        }
+        let refuse = matches!(wanted, ProgramRate::Stream { .. });
+        let Some(mode) = self.launcher.rate_control(wanted) else {
+            return if refuse && now == ProgramRate::Recording {
+                Err(OutputError::RateSwitch(RATE_CANNOT_SWITCH.to_owned()))
+            } else {
+                Ok(())
+            };
+        };
+        let pipeline = outputs
+            .pipeline
+            .as_ref()
+            .ok_or(OutputError::PipelineEnded)?;
+        // A stream waits for its rate; a recording left alone does not
+        // hold up the stream's stop.
+        let wait = refuse.then_some(SWITCH_WAIT);
+        match pipeline.switch_rate(mode, false, wait) {
+            Ok(()) => {
+                outputs.rate = Some((wanted, target_kbps(mode)));
+                Ok(())
+            }
+            Err(reason) if refuse => Err(OutputError::RateSwitch(reason)),
+            Err(_) => Ok(()),
+        }
     }
 
     /// Connect `destination` of the running stream again after it failed
@@ -1572,13 +1718,15 @@ impl ProgramOutputs {
     pub fn stop_stream(&self) -> Result<StreamReport, OutputError> {
         let mut outputs = lock(&self.outputs);
         let session = outputs.stream.take().ok_or(OutputError::NotStreaming)?;
-        match Self::stop_idle_pipeline(&mut outputs) {
-            Some(report) => info!(healthy = report.healthy(), "the program pipeline stopped"),
-            None => {
-                if let Some(pipeline) = &outputs.pipeline {
-                    pipeline.detach_stream();
-                }
+        if let Some(report) = Self::stop_idle_pipeline(&mut outputs) {
+            info!(healthy = report.healthy(), "the program pipeline stopped");
+        } else {
+            if let Some(pipeline) = &outputs.pipeline {
+                pipeline.detach_stream();
             }
+            // The recording goes on at its own rate again; a switch back
+            // never fails the stream's stop.
+            let _ = self.switch_to(&mut outputs, ProgramRate::Recording);
         }
         drop(outputs);
         let report = session.stop();

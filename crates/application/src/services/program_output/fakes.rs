@@ -227,6 +227,18 @@ struct FakeEncoder {
     requested: bool,
     /// Frames it encodes before it fails, as a lost device does.
     fail_after: Option<i64>,
+    /// Where its rate switches go, shared with [`FakeEncoding`].
+    switches: Arc<Mutex<Vec<Switched>>>,
+    /// Whether it refuses to switch its rate, as rav1e does.
+    refuses_switch: bool,
+}
+
+/// A rate switch a fake encoder made: before frame `frame`, to `mode`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Switched {
+    pub(crate) frame: i64,
+    pub(crate) mode: RateControlMode,
+    pub(crate) keyframe: bool,
 }
 
 impl VideoEncoder for FakeEncoder {
@@ -275,6 +287,20 @@ impl VideoEncoder for FakeEncoder {
         &self.config
     }
 
+    fn switch_rate(&mut self, mode: RateControlMode, keyframe: bool) -> Result<(), EncoderError> {
+        if self.refuses_switch {
+            return Err(EncoderError::UnsupportedConfig("no rate switch".into()));
+        }
+        self.config.rate_control = mode;
+        self.requested |= keyframe;
+        self.switches.lock().unwrap().push(Switched {
+            frame: self.frames,
+            mode,
+            keyframe,
+        });
+        Ok(())
+    }
+
     fn codec_config(&self) -> Option<Bytes> {
         Some(Bytes::from_static(AVCC))
     }
@@ -288,6 +314,17 @@ pub(crate) struct FakeEncoding {
     /// Frames each encoder opened from now on encodes before it fails;
     /// `None`, the default, never fails.
     pub(crate) fail_after: Mutex<Option<i64>>,
+    /// Every rate switch of the encoders opened, in order.
+    pub(crate) switches: Arc<Mutex<Vec<Switched>>>,
+    /// Whether the encoders opened from now on refuse to switch.
+    pub(crate) refuse_switch: AtomicBool,
+}
+
+impl FakeEncoding {
+    /// The rate switches so far.
+    pub(crate) fn switched(&self) -> Vec<Switched> {
+        self.switches.lock().unwrap().clone()
+    }
 }
 
 #[async_trait]
@@ -308,6 +345,8 @@ impl EncodingPort for FakeEncoding {
             frames: 0,
             requested: false,
             fail_after: *self.fail_after.lock().unwrap(),
+            switches: Arc::clone(&self.switches),
+            refuses_switch: self.refuse_switch.load(Ordering::SeqCst),
         }))
     }
 
@@ -635,6 +674,20 @@ pub(crate) struct FakeLauncher {
     pub(crate) rates: Mutex<Vec<ProgramRate>>,
     /// The audio of every pipeline launched, if any.
     pub(crate) audio: Option<FakeAudio>,
+    /// Whether it tells the pipeline the rate of each output, so that the
+    /// encoder can switch (ADR-0090).
+    pub(crate) switches: bool,
+}
+
+/// The rate control of the fake launcher's encoder for `rate`.
+pub(crate) fn fake_rate(rate: ProgramRate) -> RateControlMode {
+    match rate {
+        ProgramRate::Recording => RateControlMode::ConstantQuality { quality: 23 },
+        ProgramRate::Stream { max_kbps } => RateControlMode::ConstantBitrate {
+            bitrate_kbps: max_kbps.unwrap_or(6_000),
+            buffer_ms: 2_000,
+        },
+    }
 }
 
 impl FakeLauncher {
@@ -647,6 +700,7 @@ impl FakeLauncher {
             setup: Ok("Test pattern.".into()),
             rates: Mutex::default(),
             audio: None,
+            switches: true,
         }
     }
 
@@ -677,15 +731,13 @@ impl ProgramLauncher for FakeLauncher {
         self.setup.clone()
     }
 
+    fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
+        self.switches.then(|| fake_rate(rate))
+    }
+
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
         self.rates.lock().unwrap().push(rate);
-        let rate_control = match rate {
-            ProgramRate::Recording => RateControlMode::ConstantQuality { quality: 23 },
-            ProgramRate::Stream { max_kbps } => RateControlMode::ConstantBitrate {
-                bitrate_kbps: max_kbps.unwrap_or(6_000),
-                buffer_ms: 2_000,
-            },
-        };
+        let rate_control = fake_rate(rate);
         let plan = ProgramPlan {
             source: descriptor(),
             capture: VideoCaptureConfig {

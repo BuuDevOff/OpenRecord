@@ -1,9 +1,12 @@
 //! The program outputs over fake ports: one capture and one encoder for
-//! a recording and a stream in either order, a recording that joins a
-//! stream at a keyframe, and a stalled destination that never costs the
-//! recording a frame (TASK.md 9.7a).
+//! a recording and a stream in either order, the encoder's rate switched
+//! for a stream that joins a recording and back when it leaves
+//! (ADR-0090), a recording that joins a stream at a keyframe, and a
+//! stalled destination that never costs the recording a frame (TASK.md
+//! 9.7a).
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, AtomicI64};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,8 +16,8 @@ use openrecord_domain::recording::RecordingState;
 use openrecord_domain::stream::Protocol;
 
 use super::fakes::{
-    streaming, wait_until, AudioSeen, FakeAudio, FakeEngine, FakeLauncher, KeepingMuxing,
-    LaneTransport, AUDIO_BLOCK, GOP,
+    fake_rate, streaming, wait_until, AudioSeen, FakeAudio, FakeEngine, FakeLauncher,
+    KeepingMuxing, LaneTransport, Switched, AUDIO_BLOCK, GOP,
 };
 use super::*;
 use crate::ports::destinations::Secret;
@@ -122,6 +125,28 @@ impl Rig {
         assert_eq!(self.launcher.capture.feed(frames), frames);
     }
 
+    /// Run `action` while frames are fed one at a time, as a capture
+    /// delivers them, so that a rate switch it asks for meets a frame.
+    /// Returns what it returned and how many frames were fed.
+    fn while_feeding<T>(&self, action: impl FnOnce() -> T) -> (T, i64) {
+        let done = AtomicBool::new(false);
+        let fed = AtomicI64::new(0);
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    if self.launcher.capture.feed(1) == 1 {
+                        fed.fetch_add(1, Ordering::SeqCst);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            let result = action();
+            done.store(true, Ordering::SeqCst);
+            result
+        });
+        (result, fed.load(Ordering::SeqCst))
+    }
+
     /// Feed `frames` ten at a time (a third of a second), each ten once
     /// `healthy` has every frame fed so far. A capture delivers at its
     /// frame rate; a burst of more than 700 ms of video
@@ -214,45 +239,150 @@ fn a_recording_then_a_stream_share_one_capture_and_one_encoder() {
     rig.feed(30);
     wait_until("30 recorded packets", || rig.muxing.len(0) == 30);
 
-    let video = rig.go_live(&[HEALTHY], Some(4_500));
-    // The encoder was opened for the recording: constant quality, so the
-    // stream carries no bitrate.
-    assert_eq!(video.bitrate_kbps, None);
+    let (video, joining) = rig.while_feeding(|| rig.go_live(&[HEALTHY], Some(4_500)));
+    // The encoder was opened for the recording at constant quality; the
+    // stream switched it to its bitrate (ADR-0090).
+    assert_eq!(video.bitrate_kbps, Some(4_500));
     assert_eq!(video.codec, VideoCodec::H264);
+    let switched = rig.launcher.encoding.switched();
+    assert_eq!(switched.len(), 1, "{switched:?}");
+    assert_eq!(
+        switched[0].mode,
+        fake_rate(ProgramRate::Stream {
+            max_kbps: Some(4_500)
+        })
+    );
+    assert!(
+        !switched[0].keyframe,
+        "the stream asks for its own keyframe"
+    );
+    assert!(
+        (30..=30 + joining).contains(&switched[0].frame),
+        "{switched:?}"
+    );
     rig.wait_live(&[HEALTHY]);
     rig.feed_paced(60, HEALTHY);
-    wait_until("90 recorded packets", || rig.muxing.len(0) == 90);
-    wait_until("60 streamed packets", || {
-        rig.transport.received(HEALTHY).len() == 60
+    let fed = 90 + joining;
+    wait_until("every frame recorded", || {
+        rig.muxing.len(0) == usize::try_from(fed).unwrap()
     });
-    let stream = rig.outputs.stop_stream().expect("the stream stops");
+
+    // The stream starts on a keyframe at its rate, and has every frame
+    // from there on.
+    let streamed = rig.transport.received(HEALTHY);
+    let (first, key) = streamed[0];
+    assert!(key, "the stream starts on a keyframe");
+    assert!(first >= switched[0].frame, "{first}");
+    assert_eq!(streamed.last().map(|packet| packet.0), Some(fed - 1));
+    assert_eq!(streamed.len(), usize::try_from(fed - first).unwrap());
+
+    let (stream, leaving) = rig.while_feeding(|| rig.outputs.stop_stream());
+    let stream = stream.expect("the stream stops");
     assert_eq!(stream.destinations[0].status, LinkStatus::Stopped);
     assert!(rig.outputs.is_recording(), "the recording goes on");
-
+    // The switch back is asked for without waiting: it lands on a later
+    // frame.
     rig.feed(30);
+    wait_until("the switch back", || {
+        rig.launcher.encoding.switched().len() == 2
+    });
+    let back = rig.launcher.encoding.switched()[1];
+    assert_eq!(back.mode, fake_rate(ProgramRate::Recording));
+    assert!(!back.keyframe);
+
     let report = rig.outputs.stop_recording().expect("the recording stops");
     assert!(recording.recorded() > Duration::ZERO);
+    let total = fed + leaving + 30;
 
     assert_eq!(rig.launcher.launches(), [ProgramRate::Recording]);
     assert_eq!(rig.launcher.capture.opens.load(Ordering::SeqCst), 1);
     assert_eq!(rig.launcher.encoding.opens.load(Ordering::SeqCst), 1);
     assert_eq!(report.state, RecordingState::Stopped);
     assert_eq!(report.joined_after, 0);
-    assert_eq!(report.sent, 120);
-    contiguous(&rig.muxing.file(0), 0, 120);
+    assert_eq!(report.sent, u64::try_from(total).unwrap());
+    // The recording runs through both switches without a gap.
+    contiguous(&rig.muxing.file(0), 0, usize::try_from(total).unwrap());
     let pipeline = report
         .pipeline
         .expect("the pipeline stopped with the recording");
     assert!(pipeline.healthy(), "{pipeline:?}");
-    assert_eq!(pipeline.encode.packets_forwarded, 120);
-    assert_eq!(pipeline.fanout.packets, 120);
-    assert_eq!(pipeline.fanout.streamed, 60);
+    assert_eq!(
+        pipeline.encode.packets_forwarded,
+        u64::try_from(total).unwrap()
+    );
+}
 
-    // The stream joined at frame 30 with a keyframe it asked for: the
-    // scheduled one (30 is a multiple of the GOP) or the requested one.
-    let streamed = rig.transport.received(HEALTHY);
-    assert_eq!(streamed.first(), Some(&(30, true)));
-    assert_eq!(streamed.last().map(|packet| packet.0), Some(89));
+#[test]
+fn a_stream_cannot_join_a_recording_at_constant_quality() {
+    // A launcher whose encoder cannot switch: the stream is refused at
+    // once and the recording goes on.
+    let mut launcher = FakeLauncher::new(VideoCodec::H264);
+    launcher.switches = false;
+    let rig = Rig::over(LaneTransport::default(), launcher, Arc::default());
+    rig.record();
+    rig.feed(10);
+    let resolved = vec![target(HEALTHY)];
+    let refused = rig
+        .outputs
+        .start_stream(Some(4_500), |layout| rig.service.start(resolved, layout));
+    assert!(
+        matches!(&refused, Err(OutputError::RateSwitch(reason)) if reason == RATE_CANNOT_SWITCH),
+        "{refused:?}"
+    );
+    assert!(!rig.outputs.is_streaming());
+    assert!(rig.outputs.is_recording());
+
+    // An encoder that refuses the switch: the stream is refused with the
+    // encoder's reason for the user, and the recording goes on.
+    let rig = Rig::new(LaneTransport::default());
+    rig.launcher
+        .encoding
+        .refuse_switch
+        .store(true, Ordering::SeqCst);
+    rig.record();
+    rig.feed(10);
+    let resolved = vec![target(HEALTHY)];
+    let (refused, joining) = rig.while_feeding(|| {
+        rig.outputs
+            .start_stream(Some(4_500), |layout| rig.service.start(resolved, layout))
+    });
+    assert!(
+        matches!(&refused, Err(OutputError::RateSwitch(reason)) if reason == RATE_NOT_SWITCHED),
+        "{refused:?}"
+    );
+    assert!(!rig.outputs.is_streaming());
+    rig.feed(10);
+    let total = 20 + joining;
+    wait_until("every frame recorded", || {
+        rig.muxing.len(0) == usize::try_from(total).unwrap()
+    });
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    contiguous(&rig.muxing.file(0), 0, usize::try_from(total).unwrap());
+    assert!(report.pipeline.expect("stopped with it").healthy());
+}
+
+#[test]
+fn a_recording_left_by_its_stream_goes_back_to_constant_quality() {
+    // The stream starts the pipeline at its bitrate and the recording
+    // joins it as it is; when the stream leaves, the recording switches
+    // back to constant quality.
+    let rig = Rig::new(LaneTransport::default());
+    rig.go_live(&[HEALTHY], Some(4_500));
+    rig.wait_live(&[HEALTHY]);
+    rig.feed_paced(20, HEALTHY);
+    rig.record();
+    rig.feed_paced(20, HEALTHY);
+    assert_eq!(rig.launcher.encoding.switched(), Vec::<Switched>::new());
+    rig.outputs.stop_stream().expect("the stream stops");
+    rig.feed(10);
+    wait_until("the switch back", || {
+        rig.launcher.encoding.switched().len() == 1
+    });
+    let back = rig.launcher.encoding.switched()[0];
+    assert_eq!(back.mode, fake_rate(ProgramRate::Recording));
+    assert_eq!(back.frame, 40, "the next frame after the stream left");
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(report.state, RecordingState::Stopped);
 }
 
 #[test]

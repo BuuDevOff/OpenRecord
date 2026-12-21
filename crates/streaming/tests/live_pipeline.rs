@@ -202,6 +202,8 @@ struct FakeH264 {
     pending: Vec<EncodedPacket>,
     frames: i64,
     requested: bool,
+    /// Rate switches made, shared with [`FakeEncoding`].
+    switches: Arc<AtomicUsize>,
 }
 
 impl VideoEncoder for FakeH264 {
@@ -239,6 +241,13 @@ impl VideoEncoder for FakeH264 {
         &self.config
     }
 
+    fn switch_rate(&mut self, mode: RateControlMode, keyframe: bool) -> Result<(), EncoderError> {
+        self.config.rate_control = mode;
+        self.requested |= keyframe;
+        self.switches.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
     fn codec_config(&self) -> Option<Bytes> {
         Some(Bytes::from_static(AVCC_TWO_BYTE_LENGTHS))
     }
@@ -247,6 +256,7 @@ impl VideoEncoder for FakeH264 {
 #[derive(Debug, Default)]
 struct FakeEncoding {
     opens: AtomicUsize,
+    switches: Arc<AtomicUsize>,
 }
 
 #[async_trait]
@@ -266,6 +276,7 @@ impl EncodingPort for FakeEncoding {
             pending: Vec::new(),
             frames: 0,
             requested: false,
+            switches: Arc::clone(&self.switches),
         }))
     }
 
@@ -330,6 +341,17 @@ impl MuxingPort for KeepingMuxing {
 
 // --- the launcher of the composition root, over the fakes ----------------
 
+/// The encoder's rate for `rate`, as the app's NVENC path sets it.
+fn rate_of(rate: ProgramRate) -> RateControlMode {
+    match rate {
+        ProgramRate::Recording => RateControlMode::ConstantQuality { quality: 23 },
+        ProgramRate::Stream { max_kbps } => RateControlMode::ConstantBitrate {
+            bitrate_kbps: max_kbps.unwrap_or(6_000),
+            buffer_ms: 2_000,
+        },
+    }
+}
+
 #[derive(Debug, Default)]
 struct Launcher {
     capture: Arc<ManualCapture>,
@@ -342,15 +364,13 @@ impl ProgramLauncher for Launcher {
         Ok("Test pattern, 1280×720 at 30 fps.".into())
     }
 
+    fn rate_control(&self, rate: ProgramRate) -> Option<RateControlMode> {
+        Some(rate_of(rate))
+    }
+
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
         self.rates.lock().unwrap().push(rate);
-        let rate_control = match rate {
-            ProgramRate::Recording => RateControlMode::ConstantQuality { quality: 23 },
-            ProgramRate::Stream { max_kbps } => RateControlMode::ConstantBitrate {
-                bitrate_kbps: max_kbps.unwrap_or(6_000),
-                buffer_ms: 2_000,
-            },
-        };
+        let rate_control = rate_of(rate);
         let plan = ProgramPlan {
             source: descriptor(),
             capture: VideoCaptureConfig {
@@ -486,12 +506,34 @@ fn a_throttled_destination_never_costs_the_recording_or_the_healthy_one_a_frame(
         resolved(THROTTLED, throttled.url("rtmp", "127.0.0.1", "live")),
         resolved(REFUSING, format!("rtmp://127.0.0.1:{refused_port}/live")),
     ];
-    {
+    // Going live switches the encoder from the recording's constant
+    // quality to the stream's bitrate between two frames (ADR-0090): a
+    // capture delivers frames meanwhile. They are fed one at a time until
+    // the switch lands, so the stream starts on the loop's first frame or
+    // on one of these if it was a keyframe.
+    let switches = Arc::clone(&launcher.encoding.switches);
+    let joining = std::thread::scope(|scope| {
+        let feeder = scope.spawn(|| {
+            let mut fed = 0_u64;
+            while switches.load(Ordering::SeqCst) == 0 {
+                assert!(launcher.capture.feed_one(), "the capture is open");
+                fed += 1;
+                let waited = Instant::now();
+                while switches.load(Ordering::SeqCst) == 0
+                    && waited.elapsed() < Duration::from_millis(100)
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            fed
+        });
         let service = &service;
         outputs
             .start_stream(Some(6_000), |layout| service.start(resolved, layout))
             .expect("the stream starts");
-    }
+        feeder.join().expect("the feeder ends")
+    });
+    assert_eq!(launcher.encoding.switches.load(Ordering::SeqCst), 1);
     wait_until(
         "both servers to accept the stream",
         Duration::from_secs(10),
@@ -542,11 +584,13 @@ fn a_throttled_destination_never_costs_the_recording_or_the_healthy_one_a_frame(
         }
     }
     let fed_for = started.elapsed();
-    let frames_len = usize::try_from(frames).unwrap();
+    // The recording has every frame, those fed while going live too.
+    let total = frames + joining;
+    let total_len = usize::try_from(total).unwrap();
     wait_until(
         "every frame in the recording",
         Duration::from_secs(10),
-        || muxing.0.lock().unwrap().len() == frames_len,
+        || muxing.0.lock().unwrap().len() == total_len,
     );
 
     let recording = outputs.stop_recording().expect("the recording stops");
@@ -563,9 +607,9 @@ fn a_throttled_destination_never_costs_the_recording_or_the_healthy_one_a_frame(
 
     // The recording: every frame, from 0, in order.
     assert_eq!(recording.state, RecordingState::Stopped);
-    assert_eq!(recording.sent, frames);
+    assert_eq!(recording.sent, total);
     let written = muxing.0.lock().unwrap().clone();
-    assert_eq!(written.len(), frames_len);
+    assert_eq!(written.len(), total_len);
     assert!(written[0].1, "the file starts with a keyframe");
     assert!(written
         .iter()
@@ -579,13 +623,18 @@ fn a_throttled_destination_never_costs_the_recording_or_the_healthy_one_a_frame(
             .find(|status| status.destination.get() == id)
             .unwrap()
     };
-    // Healthy: every frame the pipeline made since it went live, no drop.
+    // Healthy: every frame the pipeline made since it went live, no drop:
+    // the loop's frames, and any fed while going live from a keyframe on.
     let healthy_status = status(HEALTHY);
     assert_eq!(healthy_status.status, LinkStatus::Stopped);
     assert_eq!(healthy_status.counters.dropped_frames(), 0);
-    assert_eq!(healthy_status.counters.video_frames_sent, frames);
+    let sent = healthy_status.counters.video_frames_sent;
+    assert!(
+        (frames..=total).contains(&sent),
+        "{sent} of {frames}..={total}"
+    );
     let sessions = healthy.wait_until(Duration::from_secs(10), |s| s.len() == 1 && s[0].ended);
-    assert_eq!(coded(&sessions[0]).len(), frames_len);
+    assert_eq!(coded(&sessions[0]).len(), usize::try_from(sent).unwrap());
     let names = sessions[0].command_names();
     assert_eq!(names[names.len() - 2..], ["FCUnpublish", "deleteStream"]);
 
@@ -614,7 +663,7 @@ fn a_throttled_destination_never_costs_the_recording_or_the_healthy_one_a_frame(
         received.len(),
         after.len()
     );
-    assert!(received.len() < frames_len, "it dropped some");
+    assert!(received.len() < total_len, "it dropped some");
     // Wherever frames are missing, the next one is a keyframe (FLV tag
     // 0x17), so a player never decodes past a gap.
     let mut gaps = 0;
