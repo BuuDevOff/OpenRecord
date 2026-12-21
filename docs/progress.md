@@ -78,6 +78,8 @@ original only after a confirmation that says when the copy is partial.
   fields for "abc", "0" and "5 / 5", save, restart Open Record and see
   the levels kept; then Record on a disk with less free space than the
   stop level and read the refusal.
+- Gate at `9124777`: fmt, clippy, architecture and cargo-deny clean;
+  2659 tests passed, 0 failed, 42 ignored.
 
 ### 2026-12-21 — A Stop during a Record start answers busy at once
 
