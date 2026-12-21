@@ -104,6 +104,9 @@ pub enum AudioRoutingError {
     /// No effect preset has this identifier.
     #[error("{0} does not exist")]
     UnknownEffectPreset(EffectPresetId),
+    /// No factory effect preset has this index.
+    #[error("factory effect preset {0} does not exist")]
+    UnknownFactoryPreset(usize),
     /// The effect preset list is full.
     #[error("at most {0} effect presets are allowed")]
     TooManyEffectPresets(usize),

@@ -10,7 +10,7 @@
 
 use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_EFFECT_PRESETS};
 use openrecord_domain::audio_routing::{
-    AudioRoutingState, CommandError, EffectPreset, EffectPresetId, NodeRef,
+    factory_effect_presets, AudioRoutingState, CommandError, EffectPreset, EffectPresetId, NodeRef,
 };
 
 use super::{AudioRoutingError, AudioRoutingService, EditOutcome, Inner};
@@ -117,6 +117,25 @@ impl AudioRoutingService {
             .find(|p| p.id == id)
             .map(|p| p.chain.clone())
             .ok_or(AudioRoutingError::UnknownEffectPreset(id))?;
+        self.edit_effects(node, move |current| {
+            *current = chain;
+            Ok(())
+        })
+    }
+
+    /// Replace the chain of `node` in the draft with a copy of the
+    /// factory preset `index` of [`factory_effect_presets`], as one
+    /// undoable edit.
+    pub fn apply_factory_effect_preset(
+        &self,
+        index: usize,
+        node: NodeRef,
+    ) -> Result<EditOutcome, AudioRoutingError> {
+        let chain = factory_effect_presets()
+            .into_iter()
+            .nth(index)
+            .map(|preset| preset.chain)
+            .ok_or(AudioRoutingError::UnknownFactoryPreset(index))?;
         self.edit_effects(node, move |current| {
             *current = chain;
             Ok(())
@@ -303,5 +322,30 @@ mod tests {
             Err(AudioRoutingError::TooManyEffectPresets(MAX_EFFECT_PRESETS))
         ));
         assert_eq!(service.effect_presets().len(), MAX_EFFECT_PRESETS);
+    }
+
+    #[test]
+    fn a_factory_preset_applies_as_one_undo_step_and_saves_nothing() {
+        let rig = rig();
+        let service = &rig.service;
+        let document = service.document();
+        let mic = NodeRef::Input(document.inputs[0].id);
+        let voice = &factory_effect_presets()[0];
+        assert_eq!(
+            service.apply_factory_effect_preset(0, mic).unwrap(),
+            EditOutcome::Applied
+        );
+        assert_eq!(service.document().effect_chain(mic), Some(&voice.chain));
+        assert_eq!(service.effect_presets(), Vec::new(), "not a saved preset");
+        assert_eq!(
+            service.apply_factory_effect_preset(0, mic).unwrap(),
+            EditOutcome::Unchanged
+        );
+        assert!(matches!(
+            service.apply_factory_effect_preset(99, mic),
+            Err(AudioRoutingError::UnknownFactoryPreset(99))
+        ));
+        service.undo().unwrap();
+        assert_eq!(service.document().effect_chain(mic), None);
     }
 }
