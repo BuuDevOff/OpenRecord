@@ -35,6 +35,7 @@ mod gpu_delivery;
 mod monitors;
 mod session;
 mod top_windows;
+pub mod video_devices;
 mod window_watch;
 
 use std::sync::{Arc, Mutex};
