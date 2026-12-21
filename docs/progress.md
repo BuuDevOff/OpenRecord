@@ -44,6 +44,39 @@ original only after a confirmation that says when the copy is partial.
 
 ## Entries
 
+### 2026-12-21 — The FFmpeg 7.1 fold and the window picker
+
+- Task / milestone: 4.1e ticked (the picker); 4.1f added for what 4.1e
+  also held (window keys across a restart, the app on
+  `display_capture_port`, the cursor in duplication frames); 6.1f moved
+  on and stays open.
+- Fold: 7.1 to 5.1 keeps each back at unity and adds its side at -3 dB
+  (the owner's choice of FFmpeg's fold), in the engine's default
+  conversions (`crates/audio/src/graph/convert.rs`) and in the
+  integration tests' reference renderer. 5.1 through a 7.1 node now
+  comes back unchanged; the round-trip test covers that pair.
+  ADR-0081 records the choice and ADR-0021 is amended.
+- Picker: `CaptureTargets::windows()` in the frozen `ports/program.rs`
+  (owner's approval, 2026-12-21) lists the window sources of the
+  capture adapter, front to back. A window source's menu lists them by
+  title, marks the one in use, says when it is not open and shows or
+  hides the cursor (the WGC session already applied that flag to
+  windows). The menu has no scrolling, so it lists the front twelve,
+  the one in use after them when it is further back, and how many more
+  are not listed. Titles are shown, never logged: the listing logs only
+  its error, and the capture logs only source keys (window handle and
+  process id). The chosen title is saved in the scene collection, as a
+  display's name is (ADR-0076 amended).
+- Verification: gate at `e3d66e2` (fold and picker): fmt, clippy
+  `-D warnings`, 2620 tests passed, 0 failed, 41 ignored, architecture
+  and cargo-deny clean. The twelve-entry cap (`c610e43`) was tested
+  with the UI crate's `source_settings` tests (5 passed) and clippy on
+  that crate.
+- Platform coverage: Windows 11 for the tests; the picker was not
+  pressed in the app's window, and no window was listed from a live
+  desktop by these changes' tests (the live WGC listing is 4.1b's).
+- Not verified: the fold heard on a real 7.1 source.
+
 ### 2026-12-21 — Fifteen tasks in one wave
 
 - Task / milestone: 4.1b, 4.1d, 8.4a, 9.3b, 10.2a, 11.3b.2, 12.1a,

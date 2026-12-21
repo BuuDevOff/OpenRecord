@@ -13,6 +13,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Added
 
+- A window source's menu lists the open windows by title, so a window
+  can be chosen and its cursor shown or hidden.
 - Recording file names follow a pattern set on the Recording page of
   Settings, with date, time and counter tokens; names are made safe for
   every system and never overwrite a file.
@@ -409,6 +411,8 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 
 ### Changed
 
+- Folding 7.1 to 5.1 keeps each back channel at full level and adds its
+  side at -3 dB, as FFmpeg does; before, both were at -3 dB.
 - A release build of the Windows program opens no console window.
 - `audio-routing.json` and exported routing presets move to format
   version 2 with the effect chains; version 1 files open with no effects.

@@ -118,7 +118,8 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 4.1b Window capture via WGC: visible, uncloaked top-level windows of other processes are listed after the displays and captured on the display frame path; a closed window is reported as source loss within about 100 ms; titles never reach logs (ADR-0076, proposed). Evidence: capture tests including a live test on Windows 11 with a test window of its own.
   - [ ] 4.1c Game capture adapter with explicit permissions and compatibility testing.
   - [x] 4.1d DXGI Desktop Duplication fallback for displays behind the capture port, chosen when WGC is unsupported, with ACCESS_LOST recovery (ADR-0077, proposed). Evidence: live capture of the primary display on Windows 11.
-  - [ ] 4.1e Window picker in the UI (a `windows()` listing next to `displays()` in the frozen `ports/program.rs`, approved by the owner on 2026-12-21), window keys that survive a restart, the app switched to `display_capture_port` so it uses the fallback, and the cursor in duplication frames.
+  - [x] 4.1e Window picker in the UI: `CaptureTargets::windows()` next to `displays()` in the frozen `ports/program.rs` (approved by the owner on 2026-12-21), and a window source's menu lists the open windows by title, front first (twelve at most, plus the one in use, with a count of the rest), marks the one in use, says when it is not open, and shows or hides the cursor (ADR-0076 amended). Evidence: application and UI unit tests (`docs/progress.md`). Not pressed in the app's window.
+  - [ ] 4.1f Window keys that survive a restart, the app switched to `display_capture_port` so it uses the duplication fallback, and the cursor in duplication frames.
 - [ ] Linux: PipeWire + xdg-desktop-portal for Wayland; X11 capture fallback; document compositor restrictions.
 - [ ] macOS: ScreenCaptureKit, permission handling and supported audio capture; document OS minimum versions.
 - [ ] Implement camera/capture card enumeration, format negotiation, hotplug and reconnect (Media Foundation, V4L2, AVFoundation or reviewed alternatives).
@@ -164,7 +165,7 @@ _The first item is a one-time action. The others are standing rules that apply t
   - [x] 6.1c One source assignable to several tracks at once (many-to-many connections, ADR-0021).
   - [x] 6.1d Track names, order, colours and metadata; names, language and the default flag are written to the MP4 track boxes (ADR-0021, ADR-0022).
   - [x] 6.1e Configurable Master Mix and default playback track (the default track is flagged enabled in the MP4, ADR-0022).
-  - [ ] 6.1f Mono, stereo and multichannel configuration per track. Layouts were already saved per track; each layout is now checked against the AAC encoder (channels and bitrates) and a track can change layout safely (ADR-0081, proposed). The application does not report these issues yet and there is no picker. The owner chose FFmpeg's 7.1-to-5.1 fold (back at unity, side at -3 dB) in place of ADR-0021's.
+  - [ ] 6.1f Mono, stereo and multichannel configuration per track. Layouts were already saved per track; each layout is now checked against the AAC encoder (channels and bitrates) and a track can change layout safely (ADR-0081, proposed). The application does not report these issues yet and there is no picker. The 7.1-to-5.1 fold now follows the owner's choice, FFmpeg's (each back at unity, its side added at -3 dB), in place of ADR-0021's, so 5.1 through a 7.1 node comes back unchanged.
   - [ ] 6.1g Gain, mute, effects and routing per output bus. Effect chains run on any bus (6.7b).
   - [x] 6.1h Pre-fader and post-fader routing (ADR-0021); graph swaps between them are tested without a glitch.
   - [ ] 6.1i Separate monitoring, recording, live streaming and VOD routing.
