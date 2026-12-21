@@ -76,6 +76,7 @@ supersede an earlier one; we never edit history.
 | [0087](0087-chat-global-core-model.md) | Chat Global core model | proposed |
 | [0088](0088-media-pipeline-metrics.md) | Media pipeline metrics in the telemetry adapter | proposed |
 | [0089](0089-dynamic-stream-delay-and-shared-encoded-packet-storage.md) | Dynamic stream delay and shared encoded packet storage | proposed |
+| [0090](0090-record-and-go-live-on-one-encoder.md) | Record and Go Live on one encoder | proposed |
 
 ## Writing a new ADR
 
