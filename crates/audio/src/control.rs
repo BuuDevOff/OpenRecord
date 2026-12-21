@@ -223,6 +223,25 @@ impl ControlCore {
                 self.rebuild_chains(&graph);
                 self.send(Command::SwapGraph(compiled));
             }
+            Compiled::Faded {
+                fade,
+                graph: compiled,
+            } => {
+                debug!(
+                    generation = compiled.generation(),
+                    nodes = compiled.nodes().len(),
+                    connections = compiled.connections().len(),
+                    bytes = compiled.bytes() + fade.bytes(),
+                    "audio graph compiled, after a fade of the nodes it drops"
+                );
+                // The mixer swaps one graph per block: the fade renders
+                // one block with the running chains. Rebuilt chains
+                // follow the new graph, so they are installed in its
+                // block (commands after a swap still apply in it).
+                self.send(Command::SwapGraph(fade));
+                self.send(Command::SwapGraph(compiled));
+                self.rebuild_chains(&graph);
+            }
         }
         self.graph = graph;
         Ok(())

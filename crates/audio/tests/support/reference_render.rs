@@ -12,8 +12,14 @@
 //! - a change takes effect at the next block: a gain that stays ramps
 //!   linearly over that block, `g(n) = g0 + (g1 - g0)(n + 1)/480`; a new
 //!   connection ramps up from 0; a removed connection between two
-//!   remaining nodes ramps down to 0; a new node starts at its target; a
-//!   removed node stops.
+//!   remaining nodes ramps down to 0; a new node starts at its target;
+//! - a plan that drops a node fed by an input (or an input), or replaces
+//!   it by one of another kind or channel count, while that node feeds a
+//!   node the plan keeps, first
+//!   renders the previous plan for one more block (ADR-0112): its
+//!   connections out of the dropped nodes into the kept ones ramp to 0,
+//!   and every node and connection the new plan keeps already ramps to
+//!   its new value; the new plan follows from the next block.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -158,6 +164,8 @@ pub struct Reference {
     nodes: Vec<(NodeId, f64, f64)>,
     /// Connection gains reached at the end of the last block.
     connections: Vec<(ConnId, f64)>,
+    /// The plan that follows the fade block `plan` describes.
+    pending: Option<GraphPlan>,
 }
 
 struct Frame<'a> {
@@ -199,9 +207,24 @@ impl Reference {
         reference
     }
 
-    /// Use `plan` from the next block on.
+    /// Use `plan` from the next block on, or from the block after when
+    /// the change needs a fade block first.
     pub fn set_plan(&mut self, plan: &GraphPlan) {
-        self.plan = plan.clone();
+        if let Some(pending) = self.pending.take() {
+            self.plan = pending;
+        }
+        match fade_plan(&self.plan, plan) {
+            Some(fade) => {
+                self.plan = fade;
+                self.pending = Some(plan.clone());
+            }
+            None => self.plan = plan.clone(),
+        }
+    }
+
+    /// The plan the next block renders.
+    pub fn plan(&self) -> &GraphPlan {
+        &self.plan
     }
 
     fn conn_id(&self, c: &ConnectionPlan) -> ConnId {
@@ -232,8 +255,75 @@ impl Reference {
         } = frame;
         self.nodes = node_gains;
         self.connections = conn_gains;
+        if let Some(next) = self.pending.take() {
+            self.plan = next;
+        }
         post
     }
+}
+
+/// Nodes of `plan` that are inputs or fed by one, directly or not.
+fn audible_nodes(plan: &GraphPlan) -> Vec<NodeKey> {
+    let mut audible: Vec<NodeKey> = plan
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Input)
+        .map(|n| n.key)
+        .collect();
+    loop {
+        let more: Vec<NodeKey> = plan
+            .connections
+            .iter()
+            .filter(|c| audible.contains(&c.from) && !audible.contains(&c.to))
+            .map(|c| c.to)
+            .collect();
+        if more.is_empty() {
+            return audible;
+        }
+        audible.extend(more);
+    }
+}
+
+/// The fade block between `old` and `new`, if `new` drops (or changes
+/// the kind or channels of) a node fed by an input that feeds a node it
+/// keeps: `old`'s nodes and connections, each with the values `new`
+/// gives it when `new` keeps it, and every such connection muted.
+fn fade_plan(old: &GraphPlan, new: &GraphPlan) -> Option<GraphPlan> {
+    let kept_node = |node: &NodePlan| new.nodes.iter().find(|n| node_id(n) == node_id(node));
+    let kept = |key: NodeKey| old.node(key).and_then(kept_node).is_some();
+    let audible = audible_nodes(old);
+    let fades = |c: &ConnectionPlan| !kept(c.from) && audible.contains(&c.from) && kept(c.to);
+    if !old.connections.iter().any(fades) {
+        return None;
+    }
+    let mut fade = old.clone();
+    for node in &mut fade.nodes {
+        if let Some(next) = kept_node(node) {
+            node.gain = next.gain;
+            node.muted = next.muted;
+            node.pan = next.pan;
+            if let (NodeKind::Balance(value), NodeKind::Balance(next)) =
+                (&mut node.kind, &next.kind)
+            {
+                *value = *next;
+            }
+        }
+    }
+    for connection in &mut fade.connections {
+        if fades(connection) {
+            connection.muted = true;
+            continue;
+        }
+        let id = conn_id_in(old, connection);
+        let same = new.connections.iter().find(|c| {
+            new.node(c.from).is_some() && new.node(c.to).is_some() && conn_id_in(new, c) == id
+        });
+        if let Some(next) = same {
+            connection.gain = next.gain;
+            connection.muted = next.muted;
+        }
+    }
+    Some(fade)
 }
 
 fn conn_id_in(plan: &GraphPlan, c: &ConnectionPlan) -> ConnId {

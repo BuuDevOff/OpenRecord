@@ -126,6 +126,12 @@ impl Rig {
     /// Advance to the next block deadline, deliver the device packets and
     /// render one block. Returns its pts.
     pub fn step(&mut self) -> i64 {
+        self.step_with(ManualDriver::run_block)
+    }
+
+    /// [`step`](Self::step), with the block rendered by `render`: what
+    /// the mixer thread does, which a test can watch on its own.
+    pub fn step_with(&mut self, render: impl FnOnce(&mut ManualDriver) -> i64) -> i64 {
         self.attach();
         let deadline = self.driver.next_deadline_ns();
         let now = self.clock.now().ticks;
@@ -142,7 +148,7 @@ impl Rig {
                 stream.push(device.next_packet(PacketFlags::NONE));
             }
         }
-        let pts = self.driver.run_block();
+        let pts = render(&mut self.driver);
         self.driver.pump_taps();
         if pts.rem_euclid(480 * 5) == 0 {
             self.driver.control_tick();

@@ -134,16 +134,19 @@ impl Session {
             self.rig.step();
             let inputs = blocks(&self.rig.source_blocks(&sources()));
             assert_eq!(inputs.len(), 2, "both sources deliver audio");
+            // The nodes of the plan this block renders: the previous one
+            // while a dropped node fades out (ADR-0112).
+            let keys: Vec<NodeKey> = self.reference.plan().nodes.iter().map(|n| n.key).collect();
             let expected = self.reference.render(&inputs);
-            for node in &self.graph.nodes {
-                let engine = self.rig.output(node.key);
-                let difference = max_difference(&engine, &expected[&node.key]);
+            for key in keys {
+                let engine = self.rig.output(key);
+                let difference = max_difference(&engine, &expected[&key]);
                 assert!(
                     difference <= 1e-6,
                     "stage {} block {}: {} differs by {difference:e}",
                     self.stage,
                     self.block,
-                    node.key
+                    key
                 );
                 self.worst = self.worst.max(difference);
                 self.compared += 1;
@@ -279,9 +282,14 @@ fn routing_changes_while_running_match_the_offline_render() {
     session.apply(graph);
     session.run(5);
 
-    // 6. Back to the first graph.
+    // 6. Back to the first graph. Processor 20 fed track 2, which stays:
+    //    it fades out for one block before the first graph is swapped in
+    //    (ADR-0112), so two graphs are swapped.
+    let swaps = session.rig.engine.metrics().graph.swaps;
     session.apply(first_graph());
+    assert_ne!(session.reference.plan(), &first_graph(), "a fade block");
     session.run(5);
+    assert_eq!(session.rig.engine.metrics().graph.swaps, swaps + 2);
 
     println!(
         "compared {} node blocks; largest difference {:e}",

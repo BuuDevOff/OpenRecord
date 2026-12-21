@@ -121,6 +121,24 @@ pub enum Compiled {
     Parameters,
     /// A new graph to swap in.
     Graph(Box<CompiledGraph>),
+    /// A new graph that drops (or replaces) nodes feeding nodes it
+    /// keeps: `fade` first, for one block, then `graph`.
+    Faded {
+        /// The running graph again, with every connection out of a
+        /// dropped node into a kept one ramping to 0.
+        fade: Box<CompiledGraph>,
+        /// The new graph.
+        graph: Box<CompiledGraph>,
+    },
+}
+
+fn op_of(op: NodeOp) -> OpKind {
+    match op {
+        NodeOp::Input { .. } => OpKind::Input,
+        NodeOp::Fader => OpKind::Fader,
+        NodeOp::Balance { .. } => OpKind::Balance,
+        NodeOp::Map { .. } => OpKind::Map,
+    }
 }
 
 /// Everything the previous graph held.
@@ -548,6 +566,7 @@ impl GraphCompiler {
             self.parameter_updates += 1;
             return Compiled::Parameters;
         }
+        let fade = self.fade_graph(&build.nodes);
         self.generation += 1;
         let generation = self.generation;
 
@@ -600,7 +619,79 @@ impl GraphCompiler {
             meters: build.meters,
             structure: Some((nodes, connections, routes)),
         };
-        Compiled::Graph(Box::new(graph))
+        match fade {
+            Some(fade) => Compiled::Faded {
+                fade,
+                graph: Box::new(graph),
+            },
+            None => Compiled::Graph(Box::new(graph)),
+        }
+    }
+
+    /// The running graph once more, for one block before a new graph
+    /// that drops nodes, or replaces them by nodes of another operation
+    /// or channel count (ADR-0112): every connection out of such a node
+    /// into a node the new graph keeps becomes a ghost ramping to 0, so
+    /// what the dropped node sent fades out instead of stopping at the
+    /// block boundary. Only a node fed by an input (or an input) can
+    /// sound; `None` when no such connection exists. It uses the running
+    /// graph's slots only, which the new graph releases.
+    fn fade_graph(&mut self, kept: &HashMap<NodeIdent, NodeSlots>) -> Option<Box<CompiledGraph>> {
+        let (nodes, connections, routes) = self.previous.structure.as_ref()?;
+        let is_kept: Vec<bool> = nodes
+            .iter()
+            .map(|n| {
+                kept.contains_key(&NodeIdent {
+                    key: n.key,
+                    op: op_of(n.op),
+                    in_channels: n.in_channels,
+                    out_channels: n.out_channels,
+                })
+            })
+            .collect();
+        // Which node a connection reads, by the offset of the signal.
+        let mut reader: HashMap<u32, usize> = HashMap::with_capacity(2 * nodes.len());
+        for (index, node) in nodes.iter().enumerate() {
+            reader.insert(node.pre, index);
+            reader.insert(node.post, index);
+        }
+        // Whether a node can carry sound: an input, or fed by one. A
+        // path from no input is silent and needs no fade.
+        let mut audible = vec![false; nodes.len()];
+        for (index, node) in nodes.iter().enumerate() {
+            audible[index] = matches!(node.op, NodeOp::Input { .. })
+                || connections[node.connections.0 as usize..node.connections.1 as usize]
+                    .iter()
+                    .any(|c| !c.ghost && reader.get(&c.source).is_some_and(|&from| audible[from]));
+        }
+        let mut faded = connections.clone();
+        let mut any = false;
+        for (index, node) in nodes.iter().enumerate() {
+            if !is_kept[index] {
+                continue;
+            }
+            for connection in &mut faded[node.connections.0 as usize..node.connections.1 as usize] {
+                let dropped = reader
+                    .get(&connection.source)
+                    .is_some_and(|&from| !is_kept[from] && audible[from]);
+                if dropped && !connection.ghost {
+                    connection.ghost = true;
+                    any = true;
+                }
+            }
+        }
+        if !any {
+            return None;
+        }
+        self.generation += 1;
+        Some(Box::new(CompiledGraph::new(
+            self.generation,
+            nodes.clone(),
+            faded,
+            routes.clone(),
+            Vec::new(),
+            arena_len(nodes),
+        )))
     }
 }
 
