@@ -538,13 +538,13 @@ mod tests {
     #[test]
     fn elsewhere_the_launcher_says_recording_is_not_available() {
         use crate::sound::{AppAudio, AudioEncoders, NoSound};
-        let launcher = launcher(
-            Arc::new(openrecord_media_core::SystemMediaClock::new()),
-            Arc::new(AppAudio::unavailable(
-                NoSound::NoDevices,
-                AudioEncoders::platform(),
-            )),
-        );
+        let clock: Arc<dyn MediaClock> = Arc::new(openrecord_media_core::SystemMediaClock::new());
+        let sound = Arc::new(AppAudio::unavailable(
+            NoSound::NoDevices,
+            AudioEncoders::platform(),
+        ));
+        let program = program(Arc::clone(&clock), Arc::clone(&sound));
+        let launcher = launcher(clock, sound, &program);
         assert_eq!(launcher.setup(), Err(NOT_ON_THIS_SYSTEM.to_owned()));
         assert!(matches!(
             launcher.launch(std::path::Path::new("clip.mp4")),
