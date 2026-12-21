@@ -779,63 +779,66 @@ the encoder under the load of a running capture.
 ### Audio with 1, 2, 6, 8 and 16 tracks: engine, taps, encoders, latency
 
 AMD Ryzen 7 7800X3D, Windows 11 Pro 10.0.26300, rustc 1.100.1, release
-builds, 2026-12-22. The machine was compiling and testing other work at
-the same time (two dozen builds), so these are upper figures: the
-single-track engine row is about twice the 2026-12-12 mix table above.
+builds, 2026-12-22. Other builds and tests shared the machine: an
+earlier run of the same benchmarks during heavy compilation was up to
+1.8 times slower, so read these as upper figures.
 
 **Engine.** `cargo test --release -p openrecord-audio --test bench_tracks -- --ignored --nocapture`.
 Five sources on simulated devices (two 48 kHz, two 44.1 kHz microphones
 drifting by +60 and -40 ppm with ±0.5 ms of timestamp jitter, one 48 kHz
-source clicking once a second), drift correction on; a Master bus and N
-stereo tracks, each fed by every source; meters on every node; a tap on
-the Master bus and on every track, drained after every block. 30,000
+source clicking every 1.0037 s), drift correction on; a Master bus and
+N stereo tracks, each fed by every source; meters on every node; a tap
+on the Master bus and on every track, drained after every block. 30,000
 blocks (5 minutes) per run after 300 of warm-up, three runs per row;
 ranges are over the three runs.
 
 | tracks | `run_block` median µs | with `pump_taps` median µs | mean, % of real time | allocations in `run_block` | graph bytes | live heap after warm-up |
 |---|---|---|---|---|---|---|
-| 1 | 168.0 to 169.1 | 170.1 to 171.3 | 1.46 to 1.56 % | 0 | 54,884 | 6,252,306 |
-| 2 | 173.0 to 173.3 | 176.4 to 176.6 | 1.51 to 1.59 % | 0 | 62,884 | 7,046,180 |
-| 6 | 110.2 to 190.4 | 114.8 to 197.9 | 1.34 to 2.60 % | 0 | 94,884 | 10,219,708 |
-| 8 | 187.0 to 198.3 | 196.2 to 207.8 | 1.77 to 2.41 % | 0 | 110,884 | 11,805,632 |
-| 16 | 216.5 to 227.4 | 234.1 to 247.7 | 2.08 to 2.21 % | 0 | 174,884 | 18,154,416 |
+| 1 | 94.2 to 95.5 | 95.5 to 96.7 | 1.04 to 1.05 % | 0 | 54,884 | 6,252,306 |
+| 2 | 96.7 to 97.5 | 98.6 to 99.6 | 1.08 to 1.10 % | 0 | 62,884 | 7,046,180 |
+| 6 | 108.2 to 110.8 | 112.8 to 115.2 | 1.23 to 1.26 % | 0 | 94,884 | 10,219,708 |
+| 8 | 111.7 to 111.9 | 117.5 to 117.7 | 1.29 to 1.30 % | 0 | 110,884 | 11,805,632 |
+| 16 | 131.6 to 133.0 | 142.8 to 144.5 | 1.53 to 1.64 % | 0 | 174,884 | 18,154,416 |
 
-The engine preallocates 805,376 bytes whatever the track count. Each
-tapped track adds about 0.79 MB of heap, nearly all of it the tap's ring
-(200 blocks of stereo `f32`, 768,000 bytes). Latency, measured on 302
-clicks per run: from a click's true capture time to the media-clock time
-its block reached the tap of track 1, 40.00 ms in every run (the
-configured 30 ms plus the 10 ms block; the manual driver does not move
-the clock while it renders, so compute time is the columns above, not
-this), and every click landed at its capture time to the sample. Not
-measured: real devices, the mixer thread at its real priority, and the
-tap thread's wake-up period in the threaded engine.
+About 92 µs plus 2.5 µs per track for the mix, and about 0.65 µs per
+tap for the copy into frames. The engine preallocates 805,376 bytes
+whatever the track count. Each tapped track adds about 0.79 MB of heap,
+nearly all of it the tap's ring (200 blocks of stereo `f32`, 768,000
+bytes). Latency, on 296 clicks per run that fall at every place in a
+block: from a click's true capture time to the media-clock time its
+block reached the tap of track 1, 30.08 to 40.00 ms, median 35.08 ms
+(the configured 30 ms, plus the rest of the 10 ms block). The manual
+driver does not move the clock while it renders, so compute time is
+the columns above, not part of this. Every click landed at its capture
+time to the sample. Not measured: real devices, the mixer thread at its
+real priority, and the tap thread's 5 ms wake-up in the threaded engine.
 
 **Encoders.** `cargo test --release -p openrecord-audio-codecs --test bench_tracks -- --ignored --nocapture`.
 One stereo encoder per track fed 30 s of a tone per track plus low noise
 in 480-frame blocks; each block times `feed` + `drain` of every track's
 encoder one after the other on one thread, so this is the total CPU
 work (a recording runs each track's encoder on its own thread). Mean
-time per block, as a share of real time, ranges over three runs:
+time per block as a share of real time, ranges over three runs:
 
 | tracks | 16-bit PCM | 16-bit FLAC | AAC-LC 160 kbit/s (Media Foundation) |
 |---|---|---|---|
-| 1 | 0.060 to 0.080 % | 0.79 to 0.82 % | 0.78 to 0.85 % |
-| 2 | 0.11 to 0.15 % | 1.43 to 1.64 % | 1.65 to 1.72 % |
-| 6 | 0.40 to 0.41 % | 4.64 to 4.87 % | 5.20 to 5.43 % |
-| 8 | 0.53 to 0.55 % | 6.61 to 6.78 % | 6.75 to 7.19 % |
-| 16 | 0.76 to 1.05 % | 12.7 to 13.4 % | 13.7 to 14.2 % |
+| 1 | 0.036 to 0.061 % | 0.63 % | 0.64 to 0.74 % |
+| 2 | 0.071 to 0.082 % | 1.27 to 1.37 % | 1.33 to 1.44 % |
+| 6 | 0.21 to 0.22 % | 3.87 to 3.95 % | 4.15 to 4.27 % |
+| 8 | 0.29 % | 5.12 to 5.47 % | 5.35 to 5.50 % |
+| 16 | 0.58 to 0.64 % | 10.2 to 10.5 % | 10.8 to 11.3 % |
 
-Per track that is about 6 to 7 µs per block for PCM and 80 to 90 µs for
-FLAC and AAC. FLAC codes a 4096-sample frame at once, so its cost comes
+Per track that is about 3.5 to 4 µs per block for PCM (6 µs for the
+first run of one track), 63 to 68 µs for FLAC and 64 to 74 µs for AAC. FLAC codes a 4096-sample frame at once, so its cost comes
 in bursts: with 16 tracks on one thread the 95th percentile block took
-10.9 to 11.1 ms, more than the 10 ms it stands for. Encoder latency: PCM
-puts out its first packet after 1,440 input frames (30 ms), FLAC after
-4,320 (90 ms) and AAC after 3,360 (70 ms); the AAC encoder's own
-round-trip measure of its priming gives 0 samples here. Rust heap held
-per encoder: about 88 KB for PCM and 280 KB for FLAC; the AAC encoder's
-memory is Media Foundation's and is not counted. Output: 192,000,
-about 126,000 and 20,016 bytes/s per track.
+8.2 to 8.4 ms and the slowest 11.1 to 13.0 ms, more than the 10 ms it
+stands for. Encoder latency: PCM puts out its first packet after 1,440
+input frames (30 ms), FLAC after 4,320 (90 ms) and AAC after 3,360
+(70 ms); the AAC encoder's own round-trip measure of its priming gives
+0 samples, as in `mf_aac_roundtrip`. Rust heap held per open encoder
+with no packet alive: 10,152 bytes for PCM, 131,640 for FLAC and about
+2,400 for AAC, whose codec memory is Media Foundation's and is not
+counted. Output: 192,000, about 126,000 and 20,016 bytes/s per track.
 
 ## Encode hot path (ADR-0050)
 
