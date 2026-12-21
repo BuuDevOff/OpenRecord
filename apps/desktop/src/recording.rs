@@ -26,6 +26,10 @@ mod live;
 #[cfg(windows)]
 mod plan;
 #[cfg(all(test, windows))]
+mod program_live;
+#[cfg(windows)]
+mod program_record;
+#[cfg(all(test, windows))]
 mod sound_tests;
 #[cfg(windows)]
 mod windows;
@@ -110,18 +114,26 @@ fn folder_service(
     Arc::new(service)
 }
 
-/// The launcher of this system: the picture stamped on `clock`, with the
-/// audio of `sound`, whose engine runs on the same clock.
+/// The launcher of this system: on `program`'s pipeline when its encoder
+/// can switch its rate (ADR-0090), otherwise on a pipeline of its own,
+/// the picture stamped on `clock` with the audio of `sound`, whose engine
+/// runs on the same clock.
 #[cfg(windows)]
 #[must_use]
 pub fn launcher(
     clock: Arc<dyn MediaClock>,
     sound: Arc<crate::sound::AppAudio>,
+    program: &Program,
 ) -> Arc<dyn RecordingLauncher> {
-    Arc::new(launch::AvLauncher::new(
+    let own = Arc::new(launch::AvLauncher::new(
         windows::WgcVideo::new(windows::EncoderChoice::Auto),
         Some(sound),
         clock,
+    ));
+    Arc::new(program_record::ProgramRecorder::new(
+        Arc::clone(&program.windows),
+        Arc::clone(&program.outputs),
+        own,
     ))
 }
 
@@ -130,6 +142,9 @@ pub fn launcher(
 pub struct Program {
     /// The shared capture and encoder, and the outputs on it.
     pub outputs: Arc<ProgramOutputs>,
+    /// The launcher of its pipeline, which says whether Record runs on it.
+    #[cfg(windows)]
+    windows: Arc<windows::WindowsProgram>,
 }
 
 /// The program of this system. Nothing is probed until the first status,
@@ -143,7 +158,11 @@ pub fn program(clock: Arc<dyn MediaClock>, sound: Arc<crate::sound::AppAudio>) -
         clock,
     ));
     Program {
-        outputs: Arc::new(ProgramOutputs::new(windows, Arc::new(Muxer::default()))),
+        outputs: Arc::new(ProgramOutputs::new(
+            Arc::clone(&windows) as _,
+            Arc::new(Muxer::default()),
+        )),
+        windows,
     }
 }
 
@@ -153,6 +172,7 @@ pub fn program(clock: Arc<dyn MediaClock>, sound: Arc<crate::sound::AppAudio>) -
 pub fn launcher(
     _clock: Arc<dyn MediaClock>,
     _sound: Arc<crate::sound::AppAudio>,
+    _program: &Program,
 ) -> Arc<dyn RecordingLauncher> {
     Arc::new(Unavailable)
 }

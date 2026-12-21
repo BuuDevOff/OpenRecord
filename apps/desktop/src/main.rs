@@ -141,11 +141,12 @@ fn main() {
     // status, on a background thread.
     let outputs = Arc::new(recovery::OutputsInUse::default());
     // The capture, encoder and audio tracks Go Live streams from, on the
-    // engine's clock (ADR-0075). Record still opens its own.
+    // engine's clock (ADR-0075). Record runs on them too with NVENC
+    // (ADR-0090), on a pipeline of its own with rav1e.
     let program = recording::program(Arc::clone(&media_clock), Arc::clone(&audio));
     let recorder = Arc::new(RecorderService::new(
         recovery::track(
-            recording::launcher(Arc::clone(&media_clock), Arc::clone(&audio)),
+            recording::launcher(Arc::clone(&media_clock), Arc::clone(&audio), &program),
             &outputs,
         ),
         Arc::clone(&recordings) as _,

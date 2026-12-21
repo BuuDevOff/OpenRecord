@@ -326,11 +326,11 @@ impl AppAudio {
         self.audio(wait, false).map(|program| program.audio)
     }
 
-    /// The audio of the program pipeline starting now (ADR-0075): the
-    /// streamed mix alone. Record still runs a pipeline of its own
-    /// (ADR-0075, section 5), so the program encodes no recorded track:
-    /// they would cost an engine tap and an encoder each for nothing,
-    /// and the engine has room for 16 taps in all.
+    /// The audio of a program pipeline Record does not run on (ADR-0075):
+    /// the streamed mix alone. With rav1e, Record runs a pipeline of its
+    /// own (ADR-0090), so the program encodes no recorded track: they
+    /// would cost an engine tap and an encoder each for nothing, and the
+    /// engine has room for 16 taps in all.
     ///
     /// # Errors
     ///
@@ -345,6 +345,19 @@ impl AppAudio {
         plan.validate().map_err(|_| NoSound::Routing)?;
         program.recorded = 0;
         program.streamed = Some(0);
+        Ok(program)
+    }
+
+    /// The audio of a program pipeline that Record and Go Live share
+    /// (ADR-0090): the recorded tracks, then the streamed mix. Each costs
+    /// an engine tap and an encoder, within the engine's 16 taps.
+    ///
+    /// # Errors
+    ///
+    /// Why the program has no sound.
+    pub fn shared_audio(&self, wait: Duration) -> Result<ProgramAudio, NoSound> {
+        let program = self.audio(wait, true)?;
+        program.streamed.ok_or(NoSound::Routing)?;
         Ok(program)
     }
 

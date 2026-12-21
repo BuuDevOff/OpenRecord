@@ -45,7 +45,7 @@ pub(super) const AUDIO_WAIT: Duration = Duration::from_secs(5);
 /// taken. `create_output` decides for good; this only spares a launch on
 /// a taken name the wait for an engine still starting, since the
 /// recorder tries up to 99 names in turn.
-fn name_taken(path: &Path) -> bool {
+pub(super) fn name_taken(path: &Path) -> bool {
     path.exists() || journal_path_for(path).exists()
 }
 
@@ -84,11 +84,11 @@ pub trait VideoSide: Send + Sync {
 
 /// Files a launch created, removed again unless the launch succeeds.
 #[derive(Debug, Default)]
-struct Created(Vec<PathBuf>);
+pub(super) struct Created(Vec<PathBuf>);
 
 impl Created {
     /// Keep the files: the recording owns them now.
-    fn keep(mut self) {
+    pub(super) fn keep(mut self) {
         self.0.clear();
     }
 }
@@ -105,7 +105,7 @@ impl Drop for Created {
 
 /// Create the recording and its journal next to it. The recording file
 /// has a second handle, so its syncs run beside the writes (ADR-0051).
-fn create_output(
+pub(super) fn create_output(
     path: &Path,
     session: u64,
     created: &mut Created,

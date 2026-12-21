@@ -11,7 +11,7 @@
 //! `tests/tests/wgc_recording_live.rs` (CPU). Which one each uses is
 //! decided once, by its first setup, and every launch uses it.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use futures::executor::block_on;
 use openrecord_application::ports::capture::{
@@ -37,7 +37,7 @@ use super::plan::{
     failed_stage, plan, program_plan, start_failure, VideoPath, CAPTURE_UNSUPPORTED, NO_CANVAS,
     NO_DISPLAY,
 };
-use crate::sound::AppAudio;
+use crate::sound::{AppAudio, NoSound};
 
 /// Which encoders the launcher may use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -211,6 +211,8 @@ pub struct WindowsProgram {
     sound: Option<Arc<AppAudio>>,
     clock: Arc<dyn MediaClock>,
     prepared: OnceLock<Result<Prepared, String>>,
+    /// Why the running pipeline has no sound, for a recording on it.
+    no_sound: Mutex<Option<NoSound>>,
 }
 
 impl std::fmt::Debug for WindowsProgram {
@@ -237,7 +239,28 @@ impl WindowsProgram {
             sound,
             clock,
             prepared: OnceLock::new(),
+            no_sound: Mutex::new(None),
         }
+    }
+
+    /// Whether Record runs on this program (ADR-0090): with NVENC, whose
+    /// rate switches while it runs. rav1e cannot switch, so Record keeps
+    /// a pipeline of its own there. Probes the hardware once.
+    #[must_use]
+    pub fn records(&self) -> bool {
+        self.prepared()
+            .as_ref()
+            .is_ok_and(|prepared| prepared.path == VideoPath::NvencH264)
+    }
+
+    /// Why the pipeline last started has no sound; `None` when it has.
+    #[must_use]
+    pub fn no_sound(&self) -> Option<NoSound> {
+        *self.no_sound.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set_no_sound(&self, reason: Option<NoSound>) {
+        *self.no_sound.lock().unwrap_or_else(PoisonError::into_inner) = reason;
     }
 
     /// Start the pipeline with `audio` on parts assembled for it.
@@ -278,15 +301,22 @@ impl ProgramLauncher for WindowsProgram {
 
     fn launch(&self, rate: ProgramRate) -> Result<ProgramPipeline, String> {
         let prepared = self.prepared().as_ref().map_err(Clone::clone)?;
-        let audio = match self
-            .sound
-            .as_ref()
-            .map(|sound| sound.program_audio(AUDIO_WAIT))
-        {
+        // A program Record runs on encodes the recorded tracks too; one
+        // Go Live alone streams from encodes the streamed mix alone.
+        let shared = prepared.path == VideoPath::NvencH264;
+        self.set_no_sound(None);
+        let audio = match self.sound.as_ref().map(|sound| {
+            if shared {
+                sound.shared_audio(AUDIO_WAIT)
+            } else {
+                sound.program_audio(AUDIO_WAIT)
+            }
+        }) {
             None => None,
             Some(Ok(audio)) => Some(audio),
             Some(Err(reason)) => {
                 warn!(reason = reason.name(), "the program runs without sound");
+                self.set_no_sound(Some(reason));
                 None
             }
         };
@@ -297,6 +327,7 @@ impl ProgramLauncher for WindowsProgram {
         // the tracks when the pipeline refused them.
         self.start(prepared, rate, audio).or_else(|_| {
             warn!("the program starts again without sound");
+            self.set_no_sound(Some(NoSound::TracksFailed));
             self.start(prepared, rate, None)
         })
     }
