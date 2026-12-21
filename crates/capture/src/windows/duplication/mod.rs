@@ -25,22 +25,24 @@ mod pump;
 
 use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use crossbeam_channel::{bounded, unbounded, Sender};
 use openrecord_application::ports::capture::{
-    CaptureError, CaptureEvent, CaptureSourceId, PermissionKind, PermissionState,
-    VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort,
-    VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+    CaptureError, CaptureEvent, CaptureRegion, CaptureSourceId, DisplayLayout, PermissionKind,
+    PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureMetricsSnapshot,
+    VideoCaptureOpenResult, VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor,
+    VideoSourceKind,
 };
 use openrecord_application::ApplicationError;
 use openrecord_media_core::{FrameRate, MediaClock};
 use tracing::info;
 
-use super::{monitors, qpc_nanos, WindowsCapturePort, DISPLAY_ID_PREFIX};
+use super::{displays, monitors, qpc_nanos, WindowsCapturePort, DISPLAY_ID_PREFIX};
+use crate::region::RegionTracker;
 use crate::shared::{require_queue_capacity, DropNewestProducer, Lifecycle};
 use output::DesktopDuplicator;
 use pump::{Control, ReopenError, Shared, Timing};
@@ -109,6 +111,32 @@ impl DxgiDuplicationPort {
         source: &VideoCaptureSourceDescriptor,
         config: &VideoCaptureConfig,
     ) -> Result<(VideoCaptureOpenResult, Arc<DuplicationStats>), CaptureError> {
+        self.open_capture(source, config, None)
+    }
+
+    /// Open `source` to deliver only `region` of it, and also return its
+    /// statistics (ADR-0107). The region is checked against the display's
+    /// current mode; each desktop image is read back whole and cropped on
+    /// the CPU. After a mode change the region is clamped to the new
+    /// size, and while none of it is left the session delivers nothing
+    /// and reports `SignalLost`, then `SignalRestored`. A rotated display
+    /// is duplicated unrotated, so its region is clamped to the unrotated
+    /// image from the first frame.
+    pub fn open_region_with_stats(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: &VideoCaptureConfig,
+        region: CaptureRegion,
+    ) -> Result<(VideoCaptureOpenResult, Arc<DuplicationStats>), CaptureError> {
+        self.open_capture(source, config, Some(region))
+    }
+
+    fn open_capture(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: &VideoCaptureConfig,
+        region: Option<CaptureRegion>,
+    ) -> Result<(VideoCaptureOpenResult, Arc<DuplicationStats>), CaptureError> {
         require_queue_capacity("frame", config.frame_queue_capacity)?;
         require_queue_capacity("event", config.event_queue_capacity)?;
         let device_name = source
@@ -117,6 +145,17 @@ impl DxgiDuplicationPort {
             .strip_prefix(DISPLAY_ID_PREFIX)
             .ok_or_else(|| CaptureError::UnsupportedConfig("not a Windows display".into()))?
             .to_owned();
+        let region = match region {
+            None => None,
+            Some(region) => {
+                let monitor = monitors::enumerate()
+                    .into_iter()
+                    .find(|monitor| monitor.device_name == device_name)
+                    .ok_or(CaptureError::SourceClosed)?;
+                let tracker = RegionTracker::new(region, (monitor.width, monitor.height))?;
+                Some(Mutex::new(tracker))
+            }
+        };
 
         let (frame_tx, frame_rx) = bounded(config.frame_queue_capacity);
         let (event_tx, event_rx) = bounded(config.event_queue_capacity);
@@ -135,6 +174,7 @@ impl DxgiDuplicationPort {
             stats: Arc::clone(&stats),
             signal_losses: AtomicU64::new(0),
             device_lost_reported: AtomicBool::new(false),
+            region,
         });
 
         // DXGI and Direct3D objects stay on the thread that creates them.
@@ -226,6 +266,23 @@ impl VideoCapturePort for DxgiDuplicationPort {
         config: VideoCaptureConfig,
     ) -> Result<VideoCaptureOpenResult, CaptureError> {
         self.open_with_stats(source, &config)
+            .map(|(opened, _stats)| opened)
+    }
+}
+
+#[async_trait]
+impl RegionCapturePort for DxgiDuplicationPort {
+    async fn display_layout(&self) -> Result<Vec<DisplayLayout>, ApplicationError> {
+        Ok(displays::layout(&monitors::enumerate()))
+    }
+
+    async fn open_region(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+        region: CaptureRegion,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        self.open_region_with_stats(source, &config, region)
             .map(|(opened, _stats)| opened)
     }
 }

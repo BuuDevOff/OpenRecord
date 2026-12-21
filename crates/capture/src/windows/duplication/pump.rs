@@ -6,6 +6,7 @@
 //! be tested without a display.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TryRecvError};
@@ -16,6 +17,7 @@ use openrecord_media_core::VideoFrame;
 use tracing::{info, warn};
 
 use super::DuplicationStats;
+use crate::region::RegionTracker;
 use crate::shared::{DropNewestProducer, Lifecycle};
 
 /// What one acquisition produced.
@@ -114,6 +116,9 @@ pub(super) struct Shared {
     pub stats: std::sync::Arc<DuplicationStats>,
     pub signal_losses: AtomicU64,
     pub device_lost_reported: AtomicBool,
+    /// The region a region capture keeps, clamped to each desktop image
+    /// (ADR-0107); `None` delivers whole images.
+    pub region: Option<Mutex<RegionTracker>>,
 }
 
 impl Shared {
@@ -123,6 +128,26 @@ impl Shared {
     }
 
     fn deliver(&self, frame: VideoFrame) {
+        let frame = match &self.region {
+            None => frame,
+            Some(tracker) => {
+                let cropped = tracker
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .crop(&frame);
+                if let Some(event) = cropped.event {
+                    if event == CaptureEvent::SignalLost {
+                        self.signal_losses.fetch_add(1, Ordering::Relaxed);
+                    }
+                    info!(?event, "capture region changed visibility");
+                    self.emit(event);
+                }
+                match cropped.frame {
+                    Some(frame) => frame,
+                    None => return,
+                }
+            }
+        };
         let source = self.descriptor.id.clone();
         let pts = frame.pts();
         self.frames.submit(|dropped_since_last| CapturedVideoFrame {
@@ -286,6 +311,8 @@ mod tests {
     #[derive(Debug)]
     enum Step {
         Frame(i64),
+        /// A frame of this width and height, every pixel [x, y, 0, 0xFF].
+        Sized(u32, u32),
         Timeout,
         AccessLost,
         AcquireDeviceLost,
@@ -320,6 +347,7 @@ mod tests {
             self.log.push("acquire");
             match self.next() {
                 Some(Step::Frame(pts)) => Ok(Acquired::Frame(frame(pts))),
+                Some(Step::Sized(width, height)) => Ok(Acquired::Frame(sized(width, height))),
                 Some(Step::Timeout) | None => Ok(Acquired::NoNewFrame),
                 Some(Step::AccessLost) => Err(AcquireError::AccessLost),
                 Some(Step::AcquireDeviceLost) => Err(AcquireError::DeviceLost("removed".into())),
@@ -356,6 +384,29 @@ mod tests {
         }
     }
 
+    fn sized(width: u32, height: u32) -> VideoFrame {
+        let mut data = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                data.extend_from_slice(&[
+                    u8::try_from(x).unwrap(),
+                    u8::try_from(y).unwrap(),
+                    0,
+                    0xFF,
+                ]);
+            }
+        }
+        VideoFrame::Cpu {
+            format: PixelFormat::Bgra8,
+            width,
+            height,
+            stride: width * 4,
+            data: Arc::from(data),
+            color_space: ColorSpace::SRGB,
+            pts: Timestamp::from_nanos(i64::from(width)),
+        }
+    }
+
     const FAST: Timing = Timing {
         acquire_timeout: Duration::from_millis(1),
         first_retry: Duration::from_millis(1),
@@ -369,9 +420,18 @@ mod tests {
         events: Vec<CaptureEvent>,
         log: Vec<&'static str>,
         shared: Shared,
+        frames: Vec<VideoFrame>,
     }
 
     fn play(steps: Vec<Step>, timing: &Timing) -> Outcome {
+        play_with_region(steps, timing, None)
+    }
+
+    fn play_with_region(
+        steps: Vec<Step>,
+        timing: &Timing,
+        region: Option<RegionTracker>,
+    ) -> Outcome {
         let (frame_tx, frame_rx) = bounded(64);
         let (event_tx, event_rx) = bounded(64);
         let shared = Shared {
@@ -390,6 +450,7 @@ mod tests {
             stats: Arc::default(),
             signal_losses: AtomicU64::new(0),
             device_lost_reported: AtomicBool::new(false),
+            region: region.map(Mutex::new),
         };
         let (control_tx, control_rx) = unbounded();
         control_tx.send(Control::Start).unwrap();
@@ -399,13 +460,18 @@ mod tests {
             log: Vec::new(),
         };
         let exit = run(&mut duplicator, &control_rx, &shared, timing);
-        let pts = frame_rx
+        let frames: Vec<VideoFrame> = frame_rx
             .try_iter()
-            .map(|captured: CapturedVideoFrame| captured.capture_pts.as_nanos().unwrap())
+            .map(|captured: CapturedVideoFrame| captured.frame)
+            .collect();
+        let pts = frames
+            .iter()
+            .map(|frame| frame.pts().as_nanos().unwrap())
             .collect();
         Outcome {
             exit,
             pts,
+            frames,
             events: event_rx.try_iter().collect(),
             log: duplicator.log,
             shared,
@@ -567,6 +633,7 @@ mod tests {
             stats: Arc::default(),
             signal_losses: AtomicU64::new(0),
             device_lost_reported: AtomicBool::new(false),
+            region: None,
         };
         let (control_tx, control_rx) = unbounded();
         let mut duplicator = Scripted {
@@ -580,5 +647,55 @@ mod tests {
             Exit::Stopped
         );
         assert_eq!(duplicator.log, Vec::<&str>::new());
+    }
+
+    /// Width, height and the first pixel's (x, y) of a delivered frame.
+    fn geometry(frame: &VideoFrame) -> (u32, u32, (u8, u8)) {
+        let VideoFrame::Cpu {
+            width,
+            height,
+            stride,
+            data,
+            ..
+        } = frame
+        else {
+            panic!("not a CPU frame");
+        };
+        assert_eq!(*stride, width * 4);
+        (*width, *height, (data[0], data[1]))
+    }
+
+    #[test]
+    fn a_region_capture_delivers_the_region_and_follows_mode_changes() {
+        use openrecord_application::ports::capture::CaptureRegion;
+
+        let region = RegionTracker::new(CaptureRegion::new(4, 2, 8, 6), (16, 12)).unwrap();
+        let outcome = play_with_region(
+            vec![
+                Step::Sized(16, 12),
+                // A lower mode: the region is clamped.
+                Step::AccessLost,
+                Step::ReopenOk,
+                Step::Sized(10, 12),
+                // Smaller than the region's origin: nothing is delivered.
+                Step::Sized(3, 3),
+                Step::Sized(4, 2),
+                // The first mode again: the whole region comes back.
+                Step::Sized(16, 12),
+            ],
+            &FAST,
+            Some(region),
+        );
+        assert_eq!(outcome.exit, Exit::Stopped);
+        let geometry: Vec<_> = outcome.frames.iter().map(geometry).collect();
+        assert_eq!(
+            geometry,
+            vec![(8, 6, (4, 2)), (6, 6, (4, 2)), (8, 6, (4, 2))]
+        );
+        assert_eq!(
+            outcome.events,
+            vec![CaptureEvent::SignalLost, CaptureEvent::SignalRestored]
+        );
+        assert_eq!(outcome.shared.signal_losses.load(Ordering::Relaxed), 1);
     }
 }
