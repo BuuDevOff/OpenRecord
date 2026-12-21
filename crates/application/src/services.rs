@@ -25,6 +25,7 @@ pub mod recorder;
 pub mod recorder_space;
 pub mod recording;
 pub mod recording_audio;
+pub mod recording_library;
 pub mod recordings_folder;
 pub mod recovery;
 pub mod replay_buffer;
