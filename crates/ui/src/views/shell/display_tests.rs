@@ -4,14 +4,24 @@
 //! Settings page is drawn at each size, and the parts the tests can see
 //! (GPUI debug bounds) must stay inside the window and keep their size.
 //! The rail of Settings is checked by clicking down it: every category
-//! must be reachable inside the window, even at the smallest one.
+//! must be reachable inside the window, even at the smallest one. The
+//! keyboard alone walks the whole rail in the smallest window, and a
+//! layout saved on a large display opens whole on every smaller one and
+//! stays saved as it was.
 //!
 //! The test platform measures text with GPUI's stand-in text system
 //! (0.6 em a character), not DirectWrite: a label that fits here may still
 //! be a few pixels longer on screen.
 
+use std::sync::Arc;
+
 use gpui::{
-    point, px, size, Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, Window,
+    point, px, size, Bounds, Entity, FocusHandle, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers,
+    Pixels, TestAppContext, VisualTestContext, Window,
+};
+use openrecord_application::in_memory::InMemoryWorkspaceStore;
+use openrecord_application::ports::workspace::{
+    MixerDock, WorkspaceLayout, WorkspaceState, WorkspaceStore, MIXER_MAX, RAIL_MAX,
 };
 
 use super::{Shell, Tab};
@@ -68,8 +78,18 @@ fn window_on(physical: (f32, f32), scale: f32) -> (f32, f32) {
 }
 
 fn open(width: f32, height: f32, scale: f32) -> (VisualTestContext, Entity<Shell>) {
+    open_over(UiServices::in_memory(), width, height, scale)
+}
+
+/// The shell over `services`, `width` x `height` at `scale`, drawn.
+fn open_over(
+    services: UiServices,
+    width: f32,
+    height: f32,
+    scale: f32,
+) -> (VisualTestContext, Entity<Shell>) {
     let mut app = TestAppContext::single();
-    app.set_global(UiServices::in_memory());
+    app.set_global(services);
     let window = app.open_window(size(px(width), px(height)), |window, cx| {
         Shell::new(ThemeSettings::default(), window, cx)
     });
@@ -314,16 +334,7 @@ fn every_tab_and_settings_page_fits_four_displays_at_four_scales() {
 
 #[test]
 fn every_settings_category_can_be_clicked_inside_the_window_at_each_size() {
-    let mut sizes: Vec<(f32, f32)> = Vec::new();
-    for display in DISPLAYS {
-        for scale in SCALES {
-            let window = window_on(display, scale);
-            if !sizes.contains(&window) {
-                sizes.push(window);
-            }
-        }
-    }
-    for window in sizes {
+    for window in window_sizes() {
         let (mut cx, shell) = open(window.0, window.1, 1.0);
         show(
             &shell,
@@ -351,4 +362,130 @@ fn every_settings_category_can_be_clicked_inside_the_window_at_each_size() {
             "{case}: clicking down the rail reached {rows:?}"
         );
     }
+}
+
+/// The window sizes of [`DISPLAYS`] at [`SCALES`], each once.
+fn window_sizes() -> Vec<(f32, f32)> {
+    let mut sizes: Vec<(f32, f32)> = Vec::new();
+    for display in DISPLAYS {
+        for scale in SCALES {
+            let window = window_on(display, scale);
+            if !sizes.contains(&window) {
+                sizes.push(window);
+            }
+        }
+    }
+    sizes
+}
+
+#[test]
+fn a_layout_saved_on_a_large_display_opens_whole_on_every_smaller_one_and_is_kept() {
+    // The widest rails and the tallest mixer the store accepts, as a 4K
+    // display allows, in either dock.
+    for dock in [MixerDock::Bottom, MixerDock::Right] {
+        let saved = WorkspaceState {
+            layout: WorkspaceLayout {
+                left_rail: RAIL_MAX,
+                right_rail: RAIL_MAX,
+                mixer: MIXER_MAX,
+                mixer_dock: dock,
+                ..WorkspaceLayout::DEFAULT
+            },
+            ..WorkspaceState::default()
+        };
+        for window in window_sizes() {
+            let store = Arc::new(InMemoryWorkspaceStore::with(saved.clone()));
+            let services = UiServices {
+                workspace: Arc::clone(&store) as Arc<dyn WorkspaceStore>,
+                ..UiServices::in_memory()
+            };
+            let (mut cx, shell) = open_over(services, window.0, window.1, 1.0);
+            let case = format!("{dock:?} dock, {}x{} window", window.0, window.1);
+            show(&shell, Tab::Production, None, &mut cx);
+            check_production(&case, window, &mut cx);
+            let stage = cx.debug_bounds("stage-host").expect("the stage is drawn");
+            if let Some(mixer) = cx.debug_bounds("splitter-mixer") {
+                if dock == MixerDock::Bottom {
+                    assert!(
+                        f32::from(mixer.origin.y) >= bottom(stage) - SLACK,
+                        "{case}: the mixer bar is not under the stage"
+                    );
+                }
+            }
+            // The room the window gives is used, not saved: the store keeps
+            // the layout asked for, ready for the large display again.
+            frames(&mut cx, 30);
+            assert_eq!(store.saves(), 0, "{case}: opening wrote the layout");
+            assert_eq!(store.load().unwrap().layout, saved.layout, "{case}");
+        }
+    }
+}
+
+/// Press and release `key`, as a keyboard does, then draw.
+fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).expect("a key name");
+    cx.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    cx.simulate_event(KeyUpEvent { keystroke });
+    frames(cx, 1);
+}
+
+fn focused(cx: &mut VisualTestContext) -> Option<FocusHandle> {
+    cx.update(|window, cx| window.focused(cx))
+}
+
+fn category(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> SettingsCategory {
+    shell.read_with(cx, |shell, cx| shell.settings_view.read(cx).category())
+}
+
+#[test]
+fn the_keyboard_opens_settings_and_walks_the_whole_rail_in_the_smallest_window() {
+    let (mut cx, shell) = open(MIN_WINDOW.0, MIN_WINDOW.1, 1.5);
+    let bar = shell.read_with(&cx, |shell, _| shell.tabs_focus.clone());
+    cx.update(|window, cx| window.focus(&bar, cx));
+    frames(&mut cx, 1);
+    // The tab bar: Right then Enter opens Settings.
+    press(&mut cx, "right");
+    press(&mut cx, "enter");
+    assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Settings);
+    // Tab to the rail, then Down through every category: each page is
+    // drawn, and the tab bar stays where it was.
+    press(&mut cx, "tab");
+    let rail = focused(&mut cx).expect("the rail has the focus");
+    assert_ne!(rail, bar);
+    let tab = cx.debug_bounds("tab-active").expect("the tab bar is drawn");
+    for expected in SettingsCategory::ALL.into_iter().skip(1) {
+        press(&mut cx, "down");
+        assert_eq!(category(&shell, &mut cx), expected);
+        assert_eq!(focused(&mut cx).as_ref(), Some(&rail), "{expected:?}");
+        assert_eq!(cx.debug_bounds("tab-active"), Some(tab), "{expected:?}");
+        check_controls(
+            &format!("Settings > {}", expected.label()),
+            MIN_WINDOW,
+            true,
+            &mut Vec::new(),
+            &mut cx,
+        );
+    }
+    // Down at the end stays; Home and End jump; Up at the top stays.
+    press(&mut cx, "down");
+    assert_eq!(category(&shell, &mut cx), SettingsCategory::LAST);
+    press(&mut cx, "home");
+    assert_eq!(category(&shell, &mut cx), SettingsCategory::FIRST);
+    press(&mut cx, "up");
+    assert_eq!(category(&shell, &mut cx), SettingsCategory::FIRST);
+    press(&mut cx, "end");
+    assert_eq!(category(&shell, &mut cx), SettingsCategory::LAST);
+    press(&mut cx, "up");
+    assert_eq!(category(&shell, &mut cx), SettingsCategory::LAST.prev());
+    // Shift+Tab goes back to the tab bar; Left then Enter, Production.
+    press(&mut cx, "shift-tab");
+    assert_eq!(focused(&mut cx), Some(bar));
+    press(&mut cx, "left");
+    press(&mut cx, "enter");
+    assert_eq!(shell.read_with(&cx, |shell, _| shell.tab), Tab::Production);
+    assert!(cx.debug_bounds("stage-host").is_some());
 }
