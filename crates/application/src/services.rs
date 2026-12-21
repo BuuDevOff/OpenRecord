@@ -17,6 +17,7 @@ pub mod mux_loop;
 pub mod pause;
 pub mod plugin_catalog;
 pub mod program_output;
+pub mod program_canvas;
 pub mod program_preview;
 pub mod recorder;
 pub mod recorder_space;

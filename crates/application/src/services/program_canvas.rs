@@ -1,0 +1,439 @@
+//! The program canvas (ADR-0061 section 14): the active scene composed at
+//! the canvas size on every slot of the frame rate, offered to the
+//! program pipeline as a capture source.
+//!
+//! [`ProgramCanvas`] is a [`VideoCapturePort`] with one source, the
+//! canvas. Opening it makes the composer; starting the session starts a
+//! thread that, on every slot, takes the newest frame of every input,
+//! lays the active scene out as the preview does (ADR-0028: the same
+//! render list, layers and inputs, from [`super::scene_sources`]),
+//! composes it with a [`SceneComposer`] and delivers the frame stamped
+//! with the media clock. A still scene therefore gives one frame per slot
+//! and the program needs no repeats. When the frame queue is full the
+//! frame is dropped and counted, as a capture does. Stopping the session
+//! ends the thread and closes every input it opened.
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::HashSet;
+use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
+use std::time::Instant;
+
+use async_trait::async_trait;
+use crossbeam_channel::{bounded, Receiver, Sender, TrySendError};
+use openrecord_domain::canvas::Size;
+use openrecord_domain::ids::SourceId;
+use openrecord_media_core::{FrameRate, MediaClock, VideoFrame};
+use tracing::{info, warn};
+
+use crate::errors::ApplicationError;
+use crate::ports::capture::{
+    CaptureError, CaptureSourceId, CapturedVideoFrame, PermissionKind, PermissionState,
+    VideoCaptureConfig, VideoCaptureMetricsSnapshot, VideoCaptureOpenResult, VideoCapturePort,
+    VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
+};
+use crate::ports::compositor::{
+    CanvasFormat, CompositorError, FrameConverter, Scene, SceneComposer,
+};
+use crate::ports::program::{NotDrawn, StillImageLoader};
+use crate::services::scene::SceneService;
+use crate::services::scene_sources::inputs::{InputPorts, Inputs};
+use crate::services::scene_sources::layers::preview_scene;
+use crate::services::scene_sources::{frame_interval, reasons};
+
+/// Identifier of the canvas, the one source of [`ProgramCanvas`].
+pub const CANVAS_SOURCE_ID: &str = "program-canvas";
+
+/// Makes the composer of a canvas, or says why it cannot.
+pub type ComposerFactory =
+    Arc<dyn Fn(CanvasFormat) -> Result<Box<dyn SceneComposer>, String> + Send + Sync>;
+
+/// What the canvas draws with.
+#[derive(Clone)]
+pub struct CanvasPorts {
+    /// Display and window capture, if this build has it.
+    pub capture: Option<Arc<dyn VideoCapturePort>>,
+    /// Why there is no capture, in one sentence for the user.
+    pub capture_unavailable: String,
+    /// Still images.
+    pub images: Arc<dyn StillImageLoader>,
+    /// Makes the composer when the canvas is opened.
+    pub composer: ComposerFactory,
+}
+
+impl fmt::Debug for CanvasPorts {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CanvasPorts")
+            .field("capture", &self.capture.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// How the canvas composes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CanvasConfig {
+    /// Size, pixel format and color space of the frames.
+    pub canvas: CanvasFormat,
+    /// R'G'B' under every layer.
+    pub background: [u8; 3],
+}
+
+/// What the last frame composed showed, for the note under Record.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CanvasShown {
+    /// Layers drawn.
+    pub layers: usize,
+    /// Sources of the active scene that were not drawn, and why.
+    pub not_drawn: Vec<NotDrawn>,
+}
+
+/// The active scene of a [`SceneService`] as a capture source.
+pub struct ProgramCanvas {
+    scenes: Arc<SceneService>,
+    ports: CanvasPorts,
+    config: CanvasConfig,
+    clock: Arc<dyn MediaClock>,
+    shown: Arc<Mutex<CanvasShown>>,
+}
+
+impl fmt::Debug for ProgramCanvas {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProgramCanvas")
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl ProgramCanvas {
+    /// The canvas of `config` composing the active scene of `scenes` with
+    /// `ports`, stamping frames with `clock`.
+    #[must_use]
+    pub fn new(
+        scenes: Arc<SceneService>,
+        ports: CanvasPorts,
+        config: CanvasConfig,
+        clock: Arc<dyn MediaClock>,
+    ) -> Self {
+        Self {
+            scenes,
+            ports,
+            config,
+            clock,
+            shown: Arc::default(),
+        }
+    }
+
+    /// The one source this port offers.
+    #[must_use]
+    pub fn descriptor(&self) -> VideoCaptureSourceDescriptor {
+        VideoCaptureSourceDescriptor {
+            id: CaptureSourceId::new(CANVAS_SOURCE_ID),
+            kind: VideoSourceKind::Canvas,
+            display_name: "Program".to_owned(),
+            native_resolution: Some((self.config.canvas.width, self.config.canvas.height)),
+            max_frame_rate: None,
+            supports_hdr: false,
+            has_audio: false,
+        }
+    }
+
+    /// What the last frame composed showed.
+    #[must_use]
+    pub fn shown(&self) -> CanvasShown {
+        lock(&self.shown).clone()
+    }
+
+    /// A converter that hands the canvas's frames on unchanged, for the
+    /// program pipeline: the frames are already in the encoder's format.
+    #[must_use]
+    pub fn pass_through(&self, storage: openrecord_media_core::FrameStorage) -> CanvasFrames {
+        CanvasFrames {
+            canvas: self.config.canvas,
+            storage,
+        }
+    }
+}
+
+#[async_trait]
+impl VideoCapturePort for ProgramCanvas {
+    async fn enumerate(&self) -> Result<Vec<VideoCaptureSourceDescriptor>, ApplicationError> {
+        Ok(vec![self.descriptor()])
+    }
+
+    async fn permission_state(
+        &self,
+        _kind: PermissionKind,
+    ) -> Result<PermissionState, ApplicationError> {
+        Ok(PermissionState::Granted)
+    }
+
+    async fn open(
+        &self,
+        source: &VideoCaptureSourceDescriptor,
+        config: VideoCaptureConfig,
+    ) -> Result<VideoCaptureOpenResult, CaptureError> {
+        if source.id.as_str() != CANVAS_SOURCE_ID {
+            return Err(CaptureError::UnsupportedConfig(
+                "the program canvas has one source".into(),
+            ));
+        }
+        if !config.frame_rate.is_valid() || config.frame_queue_capacity == 0 {
+            return Err(CaptureError::UnsupportedConfig(
+                "a frame rate and room for a frame are needed".into(),
+            ));
+        }
+        let composer = (self.ports.composer)(self.config.canvas)
+            .map_err(CaptureError::InitializationFailed)?;
+        let (frames_tx, frames) = bounded(config.frame_queue_capacity);
+        let (_events_tx, events) = bounded(config.event_queue_capacity.max(1));
+        let runner = Runner {
+            scenes: Arc::clone(&self.scenes),
+            ports: self.ports.clone(),
+            config: self.config,
+            frame_rate: config.frame_rate,
+            clock: Arc::clone(&self.clock),
+            composer,
+            frames: frames_tx,
+            source: source.id.clone(),
+            shown: Arc::clone(&self.shown),
+            counts: Arc::default(),
+        };
+        Ok(VideoCaptureOpenResult {
+            session: Box::new(CanvasSession {
+                descriptor: source.clone(),
+                counts: Arc::clone(&runner.counts),
+                runner: Some(runner),
+                running: None,
+            }),
+            frames,
+            events,
+        })
+    }
+}
+
+/// Frames delivered and dropped.
+#[derive(Debug, Default)]
+struct Counts {
+    delivered: AtomicU64,
+    dropped: AtomicU64,
+}
+
+/// The canvas thread's state.
+struct Runner {
+    scenes: Arc<SceneService>,
+    ports: CanvasPorts,
+    config: CanvasConfig,
+    frame_rate: FrameRate,
+    clock: Arc<dyn MediaClock>,
+    composer: Box<dyn SceneComposer>,
+    frames: Sender<CapturedVideoFrame>,
+    source: CaptureSourceId,
+    shown: Arc<Mutex<CanvasShown>>,
+    counts: Arc<Counts>,
+}
+
+/// The canvas session: its thread runs between `start` and `stop`.
+struct CanvasSession {
+    descriptor: VideoCaptureSourceDescriptor,
+    counts: Arc<Counts>,
+    runner: Option<Runner>,
+    running: Option<(Sender<()>, JoinHandle<()>)>,
+}
+
+impl fmt::Debug for CanvasSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CanvasSession")
+            .field("running", &self.running.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl VideoCaptureSession for CanvasSession {
+    fn start(&mut self) -> Result<(), CaptureError> {
+        let Some(runner) = self.runner.take() else {
+            return Err(CaptureError::UnsupportedConfig(
+                "the canvas session starts once".into(),
+            ));
+        };
+        let (stop, stopped) = bounded::<()>(0);
+        let thread = std::thread::Builder::new()
+            .name("openrecord-canvas".into())
+            .spawn(move || runner.run(&stopped))
+            .map_err(|error| CaptureError::InitializationFailed(error.to_string()))?;
+        self.running = Some((stop, thread));
+        Ok(())
+    }
+
+    fn stop(&mut self) -> Result<(), CaptureError> {
+        self.runner = None;
+        if let Some((stop, thread)) = self.running.take() {
+            drop(stop);
+            if thread.join().is_err() {
+                warn!("the canvas thread panicked");
+            }
+        }
+        Ok(())
+    }
+
+    fn descriptor(&self) -> &VideoCaptureSourceDescriptor {
+        &self.descriptor
+    }
+
+    fn metrics(&self) -> VideoCaptureMetricsSnapshot {
+        VideoCaptureMetricsSnapshot {
+            frames_delivered: self.counts.delivered.load(Ordering::Relaxed),
+            frames_dropped: self.counts.dropped.load(Ordering::Relaxed),
+            signal_losses: 0,
+        }
+    }
+}
+
+impl Drop for CanvasSession {
+    fn drop(&mut self) {
+        let _ = VideoCaptureSession::stop(self);
+    }
+}
+
+impl Runner {
+    /// Compose on every slot until told to stop or nobody reads.
+    fn run(mut self, stop: &Receiver<()>) {
+        let mut inputs = Inputs::new(InputPorts {
+            capture: self.ports.capture.clone(),
+            capture_unavailable: self.ports.capture_unavailable.clone(),
+            images: Arc::clone(&self.ports.images),
+            frame_rate: self.frame_rate,
+        });
+        let interval = frame_interval(self.frame_rate);
+        let mut dropped_since_last = 0_u32;
+        let mut failed = false;
+        let mut slot = Instant::now();
+        info!("the program canvas started");
+        loop {
+            inputs.poll();
+            let (scene, sources) = self.lay_out(&mut inputs);
+            let pts = self.clock.now();
+            match self.composer.compose(&scene, &sources, pts) {
+                Ok(frame) => {
+                    failed = false;
+                    let captured = CapturedVideoFrame {
+                        frame,
+                        source: self.source.clone(),
+                        capture_pts: pts,
+                        dropped_since_last,
+                    };
+                    match self.frames.try_send(captured) {
+                        Ok(()) => {
+                            self.counts.delivered.fetch_add(1, Ordering::Relaxed);
+                            dropped_since_last = 0;
+                        }
+                        Err(TrySendError::Full(_)) => {
+                            self.counts.dropped.fetch_add(1, Ordering::Relaxed);
+                            dropped_since_last = dropped_since_last.saturating_add(1);
+                        }
+                        Err(TrySendError::Disconnected(_)) => break,
+                    }
+                }
+                Err(error) => {
+                    if !failed {
+                        warn!(%error, "the program canvas could not compose");
+                    }
+                    failed = true;
+                    self.counts.dropped.fetch_add(1, Ordering::Relaxed);
+                    dropped_since_last = dropped_since_last.saturating_add(1);
+                }
+            }
+            // The next slot; slots missed are skipped, not caught up.
+            let now = Instant::now();
+            slot += interval;
+            if slot <= now {
+                slot = now + interval;
+            }
+            crossbeam_channel::select! {
+                recv(stop) -> _ => break,
+                default(slot.saturating_duration_since(Instant::now())) => {}
+            }
+        }
+        inputs.close_all();
+        info!("the program canvas stopped");
+    }
+
+    /// The active scene laid out on the canvas, and its sources' frames.
+    fn lay_out(&self, inputs: &mut Inputs) -> (Scene, Vec<VideoFrame>) {
+        let background = Scene {
+            background: self.config.background,
+            layers: Vec::new(),
+        };
+        let collection = self.scenes.snapshot();
+        let Some(active) = self.scenes.active() else {
+            inputs.reconcile(&collection, &HashSet::new());
+            *lock(&self.shown) = CanvasShown::default();
+            return (background, Vec::new());
+        };
+        let canvas = Size::new(self.config.canvas.width, self.config.canvas.height);
+        let list = openrecord_domain::scene::render_list(&collection, active, canvas, &|source| {
+            inputs.size_of(source)
+        });
+        let list = match list {
+            Ok(list) => list,
+            Err(error) => {
+                warn!(%error, "the active scene could not be laid out");
+                *lock(&self.shown) = CanvasShown::default();
+                return (background, Vec::new());
+            }
+        };
+        let needed: HashSet<SourceId> = list
+            .layers
+            .iter()
+            .map(|layer| layer.source)
+            .chain(list.unsized_sources.iter().copied())
+            .collect();
+        inputs.reconcile(&collection, &needed);
+        let (sources, infos) = inputs.frames();
+        let (scene, skipped) = preview_scene(&list, 1.0, self.config.background, &|source| {
+            infos.get(&source).copied()
+        });
+        *lock(&self.shown) = CanvasShown {
+            layers: scene.layers.len(),
+            not_drawn: reasons(inputs, skipped),
+        };
+        (scene, sources)
+    }
+}
+
+/// The program pipeline's converter over the canvas: the frames are
+/// already composed in the encoder's format, so they are handed on.
+#[derive(Debug, Clone, Copy)]
+pub struct CanvasFrames {
+    canvas: CanvasFormat,
+    storage: openrecord_media_core::FrameStorage,
+}
+
+impl FrameConverter for CanvasFrames {
+    fn canvas(&self) -> CanvasFormat {
+        self.canvas
+    }
+
+    fn convert(&mut self, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
+        let (width, height) = frame.size();
+        if (width, height) != (self.canvas.width, self.canvas.height)
+            || frame.format() != self.canvas.pixel_format
+        {
+            return Err(CompositorError::InvalidFrame(
+                "not a frame of the program canvas".into(),
+            ));
+        }
+        Ok(frame.clone())
+    }
+
+    fn output_storage(&self) -> openrecord_media_core::FrameStorage {
+        self.storage
+    }
+}
