@@ -649,7 +649,7 @@ fn a_window_is_captured_until_it_closes() {
 }
 
 #[test]
-fn displays_are_listed_without_windows() {
+fn displays_and_windows_are_listed_apart() {
     let f = fixture();
     let displays = f.preview.displays().unwrap();
     assert_eq!(
@@ -669,7 +669,16 @@ fn displays_are_listed_without_windows() {
         },
         PreviewConfig::DEFAULT,
     );
+    let windows = f.preview.windows().unwrap();
+    assert_eq!(
+        windows,
+        [CaptureTarget {
+            key: "window:one".into(),
+            label: "window:one name".into(),
+        }]
+    );
     assert_eq!(without.displays(), Err("No capture here.".to_owned()));
+    assert_eq!(without.windows(), Err("No capture here.".to_owned()));
 }
 
 #[test]

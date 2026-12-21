@@ -180,6 +180,16 @@ pub trait CaptureTargets: Send + Sync {
     ///
     /// Why the displays could not be listed, in one sentence for the user.
     fn displays(&self) -> Result<Vec<CaptureTarget>, String>;
+
+    /// The top-level windows a window source can capture, front to back,
+    /// without Open Record's own. A label is the window's title: user
+    /// content, shown to the user and never logged (ADR-0026). May block
+    /// briefly: call it from a background executor.
+    ///
+    /// # Errors
+    ///
+    /// Why the windows could not be listed, in one sentence for the user.
+    fn windows(&self) -> Result<Vec<CaptureTarget>, String>;
 }
 
 /// Decodes still images for image sources.

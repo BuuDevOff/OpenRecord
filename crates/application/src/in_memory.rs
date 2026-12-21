@@ -478,6 +478,10 @@ impl CaptureTargets for UnavailableProgramPreview {
     fn displays(&self) -> Result<Vec<CaptureTarget>, String> {
         Err(self.reason.clone())
     }
+
+    fn windows(&self) -> Result<Vec<CaptureTarget>, String> {
+        Err(self.reason.clone())
+    }
 }
 
 /// A recorder that this build does not have.

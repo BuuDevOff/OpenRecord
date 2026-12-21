@@ -246,16 +246,28 @@ impl ProgramPreview for ProgramPreviewService {
 
 impl CaptureTargets for ProgramPreviewService {
     fn displays(&self) -> Result<Vec<CaptureTarget>, String> {
+        self.targets(VideoSourceKind::Display, "displays")
+    }
+
+    fn windows(&self) -> Result<Vec<CaptureTarget>, String> {
+        self.targets(VideoSourceKind::Window, "windows")
+    }
+}
+
+impl ProgramPreviewService {
+    /// The capture sources of `kind`, in the adapter's order. `what` names
+    /// them in the log and the message; labels are never logged.
+    fn targets(&self, kind: VideoSourceKind, what: &str) -> Result<Vec<CaptureTarget>, String> {
         let Some(capture) = &self.inner.capture else {
             return Err(self.inner.capture_unavailable.clone());
         };
         let sources = futures::executor::block_on(capture.enumerate()).map_err(|error| {
-            warn!(%error, "listing displays failed");
-            "The displays could not be listed.".to_owned()
+            warn!(%error, what, "listing capture sources failed");
+            format!("The {what} could not be listed.")
         })?;
         Ok(sources
             .into_iter()
-            .filter(|source| source.kind == VideoSourceKind::Display)
+            .filter(|source| source.kind == kind)
             .map(|source| CaptureTarget {
                 key: source.id.as_str().to_owned(),
                 label: source.display_name,
