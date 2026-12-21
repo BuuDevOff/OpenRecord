@@ -9,7 +9,7 @@ use futures::FutureExt;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::{SceneId, SceneItemId, SourceId};
 use openrecord_domain::scene::{
-    Affine2, ItemContent, ItemLocation, SceneCollection, SceneError, Transform, Vec2,
+    Affine2, ItemContent, ItemLocation, NameProblem, SceneCollection, SceneError, Transform, Vec2,
 };
 use openrecord_domain::source::{SourceKind, SourceKindTag};
 
@@ -821,6 +821,35 @@ fn labels_follow_undo_and_redo() {
     assert_eq!(service.redo(), Ok(Some(EditLabel::RenameScene)));
     assert_eq!(service.redo(), Ok(None));
     assert_eq!(service.redo_label(), None);
+}
+
+#[test]
+fn renaming_the_collection_is_one_undo_entry() {
+    let show = show();
+    let service = &show.service;
+    let before = service.document();
+    service.rename_collection("  Evening show ").unwrap();
+    assert_eq!(service.snapshot().name(), "Evening show");
+    assert_eq!(service.undo_label(), Some(EditLabel::RenameCollection));
+    assert_eq!(service.undo(), Ok(Some(EditLabel::RenameCollection)));
+    assert_eq!(service.document(), before);
+    assert_eq!(service.redo(), Ok(Some(EditLabel::RenameCollection)));
+    assert_eq!(service.snapshot().name(), "Evening show");
+
+    // The same name records nothing; a blank or overlong one is refused.
+    let depth = service.undo_depth();
+    service.rename_collection("Evening show").unwrap();
+    assert_eq!(service.undo_depth(), depth);
+    refused(
+        service,
+        &SceneError::InvalidName(NameProblem::Empty),
+        || service.rename_collection("   "),
+    );
+    refused(
+        service,
+        &SceneError::InvalidName(NameProblem::TooLong),
+        || service.rename_collection(&"x".repeat(101)),
+    );
 }
 
 #[test]

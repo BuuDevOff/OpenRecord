@@ -413,6 +413,19 @@ impl SceneService {
     }
 
     // ----------------------------------------------------------------
+    // Collection
+    // ----------------------------------------------------------------
+
+    /// Rename the collection. One undo entry; the name is trimmed and
+    /// checked like a scene name.
+    pub fn rename_collection(&self, name: &str) -> Result<(), SceneError> {
+        self.run(EditLabel::RenameCollection, None, |_, _| {
+            let name = normalize_name(name).map_err(SceneError::InvalidName)?;
+            Ok((Edit::RenameCollection { name }, ()))
+        })
+    }
+
+    // ----------------------------------------------------------------
     // Scenes
     // ----------------------------------------------------------------
 

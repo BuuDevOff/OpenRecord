@@ -14,6 +14,11 @@ use openrecord_domain::source::{Source, SourceKind};
 /// One change to a scene collection.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
+    /// Rename the collection.
+    RenameCollection {
+        /// The new name; trimmed when applied.
+        name: String,
+    },
     /// Insert a scene at a position of the scene list.
     InsertScene {
         /// Position, counted before the insertion.
@@ -119,6 +124,10 @@ impl Edit {
     /// collection is unchanged, batches included.
     pub fn apply(self, collection: &mut SceneCollection) -> Result<Self, SceneError> {
         Ok(match self {
+            Self::RenameCollection { name } => {
+                let name = collection.rename(&name)?;
+                Self::RenameCollection { name }
+            }
             Self::InsertScene { index, scene } => {
                 let id = scene.id;
                 collection.insert_scene(index, scene)?;

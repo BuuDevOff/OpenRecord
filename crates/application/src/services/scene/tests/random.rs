@@ -34,7 +34,7 @@ use crate::ports::scenes::SceneDocument;
 
 const SEEDS: u64 = 300;
 const MAX_STEPS: usize = 40;
-const ACTIONS: usize = 24;
+const ACTIONS: usize = 25;
 
 /// xorshift64* (Vigna, "An experimental exploration of Marsaglia's
 /// xorshift generators, scrambled", 2016).
@@ -457,6 +457,7 @@ fn act(
             }
             any
         }
+        23 => service.rename_collection(&name(rng)).is_ok(),
         _ => {
             // Alt+Up or Alt+Down held: several moves of one scene.
             let scene = any_scene(rng, c);

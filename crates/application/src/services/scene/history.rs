@@ -96,6 +96,8 @@ pub enum EditLabel {
     EditSource,
     /// Scenes were imported from a file.
     Import,
+    /// The collection was renamed.
+    RenameCollection,
 }
 
 impl EditLabel {
@@ -124,6 +126,7 @@ impl EditLabel {
             Self::RenameSource => "Rename source",
             Self::EditSource => "Edit source",
             Self::Import => "Import scenes",
+            Self::RenameCollection => "Rename collection",
         }
     }
 }
