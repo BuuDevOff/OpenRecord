@@ -260,7 +260,11 @@ fn ffmpeg_decodes_flac_bit_exactly() {
 fn check_pcm(format: PcmFormat, rate: u32, channels: u8) {
     let scratch = Scratch::new(&format!("pcm-{}-{rate}-{channels}", format.bits()));
     let mut encoder = open(format.backend_id(), AudioCodec::Pcm, rate, channels);
-    assert!(encoder.codec_config().is_none());
+    let record = encoder.codec_config().unwrap();
+    assert_eq!(
+        record.as_ref(),
+        &openrecord_audio_codecs::lpcm::wave_format_ex(format, channels, rate)
+    );
     let count = usize::try_from(rate).unwrap() / 2 + 333;
     let input = tones(rate, channels, count);
     let packets = encode(encoder.as_mut(), &input, 0);

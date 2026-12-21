@@ -11,8 +11,12 @@
 //! PCM has no delay: each packet is stamped with the time of its first
 //! sample, counted from the first input sample through a
 //! [`PcmTimeline`] (gaps become silence, overlaps are dropped).
+//!
+//! The codec configuration record is the format's `WAVEFORMATEX`
+//! ([`wave_format_ex`], ADR-0098): it carries the sample format and bit
+//! depth to the container writer, which the track settings cannot.
 
-use bytes::{BufMut, BytesMut};
+use bytes::{BufMut, Bytes, BytesMut};
 use openrecord_application::ports::encoding::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, EncodedPacket, EncoderError, PacketFraming,
 };
@@ -75,6 +79,17 @@ impl PcmFormat {
         matches!(self, Self::F32Le)
     }
 
+    /// The `WAVEFORMATEX` format tag: `WAVE_FORMAT_PCM` (1) for integers,
+    /// `WAVE_FORMAT_IEEE_FLOAT` (3) for floats.
+    #[must_use]
+    pub const fn wave_format_tag(self) -> u16 {
+        if self.is_float() {
+            3
+        } else {
+            1
+        }
+    }
+
     /// Identifier of the registry backend that writes this format.
     #[must_use]
     pub const fn backend_id(self) -> &'static str {
@@ -92,6 +107,30 @@ impl PcmFormat {
             .into_iter()
             .find(|format| format.backend_id() == id)
     }
+}
+
+/// The 18-byte `WAVEFORMATEX` of `format` samples, `channels` channels at
+/// `sample_rate` Hz, little-endian: format tag, channels, sample rate,
+/// average bytes per second, block alignment (bytes of a sample frame),
+/// bits per sample, and 0 extra bytes. This is [`PcmEncoder`]'s codec
+/// configuration record (ADR-0098).
+#[must_use]
+pub fn wave_format_ex(format: PcmFormat, channels: u8, sample_rate: u32) -> [u8; 18] {
+    let block_align =
+        u16::from(channels) * u16::try_from(format.bytes_per_sample()).unwrap_or(u16::MAX);
+    let bits = u16::try_from(format.bits()).unwrap_or(u16::MAX);
+    let mut out = [0_u8; 18];
+    out[0..2].copy_from_slice(&format.wave_format_tag().to_le_bytes());
+    out[2..4].copy_from_slice(&u16::from(channels).to_le_bytes());
+    out[4..8].copy_from_slice(&sample_rate.to_le_bytes());
+    out[8..12].copy_from_slice(
+        &sample_rate
+            .saturating_mul(u32::from(block_align))
+            .to_le_bytes(),
+    );
+    out[12..14].copy_from_slice(&block_align.to_le_bytes());
+    out[14..16].copy_from_slice(&bits.to_le_bytes());
+    out
 }
 
 /// Check `config` against what [`PcmEncoder`] takes: PCM, 1 to 8
@@ -259,6 +298,16 @@ impl AudioEncoder for PcmEncoder {
     fn config(&self) -> &AudioEncoderConfig {
         &self.config
     }
+
+    /// The `WAVEFORMATEX` of the encoder's sample format, channels and
+    /// rate ([`wave_format_ex`]).
+    fn codec_config(&self) -> Option<Bytes> {
+        Some(Bytes::copy_from_slice(&wave_format_ex(
+            self.format,
+            self.config.channels,
+            self.config.sample_rate,
+        )))
+    }
 }
 
 #[cfg(test)]
@@ -314,6 +363,27 @@ mod tests {
             );
         }
         assert_eq!(PcmFormat::from_backend_id("software.flac.s16"), None);
+    }
+
+    #[test]
+    fn the_codec_config_is_the_wave_format_of_the_samples() {
+        #[rustfmt::skip]
+        let s24_stereo: [u8; 18] = [
+            0x01, 0x00, // WAVE_FORMAT_PCM
+            0x02, 0x00, // 2 channels
+            0x80, 0xBB, 0x00, 0x00, // 48000 Hz
+            0x00, 0x65, 0x04, 0x00, // 288000 bytes a second
+            0x06, 0x00, // 6 bytes a sample frame
+            0x18, 0x00, // 24 bits
+            0x00, 0x00, // no extra bytes
+        ];
+        let encoder = PcmEncoder::open(config(2), PcmFormat::S24Le).unwrap();
+        assert_eq!(encoder.codec_config().unwrap().as_ref(), &s24_stereo);
+        let f32_mono = wave_format_ex(PcmFormat::F32Le, 1, 44_100);
+        assert_eq!(&f32_mono[..2], &[3, 0], "WAVE_FORMAT_IEEE_FLOAT");
+        assert_eq!(&f32_mono[8..16], &[0x10, 0xB1, 0x02, 0, 4, 0, 32, 0]);
+        let s16_8ch = wave_format_ex(PcmFormat::S16Le, 8, 96_000);
+        assert_eq!(&s16_8ch[12..16], &[16, 0, 16, 0]);
     }
 
     #[test]
