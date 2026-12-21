@@ -21,7 +21,10 @@
 //!   with migrations, and the import and export of collection files
 //!   (ADR-0026);
 //! - [`audio_routing`]: the audio routing document and its presets in a
-//!   versioned JSON file, and the preset export format (ADR-0021).
+//!   versioned JSON file, and the preset export format (ADR-0021);
+//! - [`volume_space`] and [`emergency_reserve`]: free space on the volume
+//!   of an output folder and the reserve file held there while recording
+//!   (ADR-0063).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
@@ -31,10 +34,12 @@ pub mod audio_routing;
 mod claim;
 pub mod credentials;
 pub mod destinations;
+pub mod emergency_reserve;
 pub mod folder_check;
 pub mod paths;
 pub mod preferences;
 pub mod scenes;
+pub mod volume_space;
 pub mod workspace;
 
 pub use audio_routing::{
@@ -43,10 +48,12 @@ pub use audio_routing::{
 };
 pub use credentials::OsCredentialStore;
 pub use destinations::{DestinationFileError, JsonDestinationRepository, Opened};
+pub use emergency_reserve::FsEmergencyReserve;
 pub use folder_check::FsFolderCheck;
 pub use paths::config_dir;
 pub use preferences::{JsonPreferencesStore, OpenedPreferences, PreferencesFileError};
 pub use scenes::{JsonSceneFiles, JsonSceneRepository, OpenedScenes, SceneFileError};
+pub use volume_space::FsVolumeSpace;
 
 /// Placeholder for the storage facade.
 #[derive(Debug, Default)]

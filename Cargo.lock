@@ -4201,6 +4201,7 @@ dependencies = [
  "apple-native-keyring-store",
  "async-trait",
  "dirs",
+ "fs4",
  "keyring-core",
  "openrecord-application",
  "openrecord-domain",
