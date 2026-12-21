@@ -141,7 +141,9 @@ MXCSR stays untouched.
   are held to the lower of its current and target values. Under a
   sustained signal those entering frames pull the averaged gain down in
   time and the clamp only removes rounding; a loud frame in the line
-  followed by quiet is **clipped** by the clamp (see Known limits). The
+  followed by quiet is **clipped** by the clamp (see Known limits;
+  ADR-0111, proposed, holds each frame to the ceiling it entered with
+  instead). The
   clamp counts what it touches (`backstop_samples`, `backstop_excess`).
   **The lookahead is configuration** (`Limiter::new`, 0 to 50 ms): it
   sets the latency and the size of the delay lines, so it changes only
@@ -594,7 +596,9 @@ values tuned on real microphones, which no test here has.
     reduction from 3 s), takes the first sound after digital silence
     partly for noise (a 1 kHz burst over noise after 2 s of silence lost
     2.66 to 4.12 dB over its first 250 ms, against 0.12 dB at most from
-    the first sample), is pulled down by a signal attenuated rather than
+    the first sample; ADR-0111, proposed, learns the first floor from
+    the frame where that sound starts, which gives the same 0.12 dB),
+    is pulled down by a signal attenuated rather than
     silenced (a closed gate before it: steady noise 80 dB down for 1 s
     left no reduction for the 6 s measured after it), so a gate belongs
     after the suppressor,
@@ -612,7 +616,8 @@ values tuned on real microphones, which no test here has.
     more for a longer lookahead. Delaying the ceiling the clamp checks by
     the lookahead, so that each frame is held to the ceiling in force
     when it entered, would remove the clip at the price of a ceiling
-    change taking effect one latency later; not decided here;
+    change taking effect one latency later; decided in ADR-0111
+    (proposed);
   - non-finite input is not handled: a NaN sample stays in the EQ's
     biquad memories until `reset`, and an infinite sample leaves the
     compressor's detector at infinity, so it outputs silence until
