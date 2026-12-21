@@ -64,6 +64,8 @@ original only after a confirmation that says when the copy is partial.
   Debug output holds the passphrase. Clippy `-D warnings` clean on the
   workspace. Not seen on screen (no app window opened); SRT streaming
   itself is deferred (9.2c).
+- Gate at `c905dd3`: fmt, clippy `-D warnings`, architecture and
+  cargo-deny clean; 2646 tests passed, 0 failed, 42 ignored.
 
 ### 2026-12-21 — Fixes before merging the one-encoder, disk space and transition lots
 
