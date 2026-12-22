@@ -32,13 +32,13 @@ The per-crate data is also in [`dependencies.csv`](dependencies.csv).
 
 <!-- generated:summary -->
 
-- Made from the `Cargo.lock` whose SHA-256 is `7afbfc5307f5e218…` (line ends as LF).
-- It holds 781 packages: 25 workspace crates and 756 third-party crates, 610 of them built for at least one of the six targets.
-- **491 third-party crates are linked** into what ships on at least one target: 285 on win-x64, 286 on win-arm64, 421 on linux-x64, 418 on linux-arm64, 299 on mac-x64, 297 on mac-arm64.
+- Made from the `Cargo.lock` whose SHA-256 is `0ccf38caeba3acc2…` (line ends as LF).
+- It holds 881 packages: 25 workspace crates and 856 third-party crates, 712 of them built for at least one of the six targets.
+- **586 third-party crates are linked** into what ships on at least one target: 398 on win-x64, 398 on win-arm64, 516 on linux-x64, 513 on linux-arm64, 410 on mac-x64, 407 on mac-arm64.
 - Crates whose only licence is a GPL, LGPL or AGPL one: none. Crates of the six targets that offer one beside another licence: `self_cell` 1.3.0.
 - Built crates with no licence of the `deny.toml` allow-list: none.
 - Linked crates under MPL-2.0: `option-ext` 0.2.0.
-- 22 linked crates keep Apache-2.0 whatever the choice, 20 keep Unicode-3.0.
+- 44 linked crates keep Apache-2.0 whatever the choice, 20 keep Unicode-3.0.
 
 <!-- end:summary -->
 
@@ -104,11 +104,11 @@ that ask for it in the lockfile.
 
 | Set | Third-party crates | Command |
 |---|---:|---|
-| `Cargo.lock` | 756 | `cargo metadata` without a platform filter |
-| Union over the six targets | 697 | `cargo metadata --filter-platform` |
-| Built for at least one target | 610 | `cargo tree`, and the build crates of a native macOS host |
-| Linked on at least one target | 491 | `cargo tree -e normal,no-proc-macro` on the two shipped crates |
-| cargo-deny's graph | 628 | `cargo deny list` |
+| `Cargo.lock` | 856 | `cargo metadata` without a platform filter |
+| Union over the six targets | 799 | `cargo metadata --filter-platform` |
+| Built for at least one target | 712 | `cargo tree`, and the build crates of a native macOS host |
+| Linked on at least one target | 586 | `cargo tree -e normal,no-proc-macro` on the two shipped crates |
+| cargo-deny's graph | 729 | `cargo deny list` |
 
 <!-- end:counts -->
 
@@ -119,13 +119,13 @@ under its strongest kind):
 
 | Target | In `cargo metadata` | Linked | Proc-macro | Build | Build, native macOS host | Dev only | Not built |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| win-x64 | 460 | 285 | 34 | 30 | 0 | 33 | 78 |
-| win-arm64 | 457 | 286 | 33 | 30 | 0 | 32 | 76 |
-| linux-x64 | 586 | 421 | 47 | 26 | 0 | 26 | 66 |
-| linux-arm64 | 583 | 418 | 46 | 26 | 0 | 27 | 66 |
-| mac-x64 | 460 | 299 | 32 | 19 | 11 | 31 | 68 |
-| mac-arm64 | 456 | 297 | 31 | 19 | 11 | 30 | 68 |
-| At least one target | 697 | 491 | 53 | 32 | 10 | 24 | 87 |
+| win-x64 | 582 | 398 | 41 | 40 | 0 | 22 | 81 |
+| win-arm64 | 580 | 398 | 40 | 40 | 0 | 23 | 79 |
+| linux-x64 | 689 | 516 | 52 | 37 | 0 | 17 | 67 |
+| linux-arm64 | 686 | 513 | 51 | 37 | 0 | 18 | 67 |
+| mac-x64 | 583 | 410 | 39 | 31 | 9 | 22 | 72 |
+| mac-arm64 | 580 | 407 | 38 | 31 | 9 | 23 | 72 |
+| At least one target | 799 | 586 | 58 | 43 | 9 | 16 | 87 |
 
 <!-- end:per-target -->
 
@@ -169,33 +169,34 @@ cargo-deny reads as `OR`.
 
 | Licence expression (as declared) | Linked | Proc-macro | Build | Build, native macOS host | Dev | Not built | Total |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `MIT OR Apache-2.0` | 222 | 24 | 17 | 8 | 16 | 42 | 329 |
-| `MIT` | 94 | 15 | 12 | 1 | 2 | 22 | 146 |
-| `Apache-2.0 OR MIT` | 52 | 4 | 1 |  |  | 5 | 62 |
-| `MIT/Apache-2.0` | 18 | 1 | 1 |  | 3 | 5 | 28 |
-| `Apache-2.0` | 18 | 2 |  |  |  | 5 | 25 |
+| `MIT OR Apache-2.0` | 268 | 24 | 18 | 7 | 7 | 40 | 364 |
+| `MIT` | 98 | 16 | 13 | 1 | 2 | 22 | 152 |
+| `Apache-2.0 OR MIT` | 66 | 5 | 1 |  |  | 6 | 78 |
+| `MIT/Apache-2.0` | 19 | 1 | 2 |  | 3 | 5 | 30 |
+| `Apache-2.0 WITH LLVM-exception` | 19 | 3 | 5 |  |  | 2 | 29 |
+| `Apache-2.0` | 20 | 2 |  |  |  | 5 | 27 |
 | `Unicode-3.0` | 19 | 3 |  |  |  |  | 22 |
 | `Zlib OR Apache-2.0 OR MIT` | 13 | 1 |  |  |  | 1 | 15 |
-| `Unlicense OR MIT` | 8 |  |  |  |  | 3 | 11 |
+| `Unlicense OR MIT` | 10 |  |  |  |  | 1 | 11 |
+| `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | 5 |  | 3 |  | 2 |  | 10 |
 | `BSD-3-Clause` | 6 |  |  |  |  | 2 | 8 |
 | `MIT OR Apache-2.0 OR Zlib` | 6 |  |  |  |  |  | 6 |
 | `Apache-2.0/MIT` | 3 |  |  |  | 2 |  | 5 |
 | `BSD-2-Clause` | 4 |  |  |  |  |  | 4 |
-| `ISC` | 3 |  |  |  |  |  | 3 |
+| `ISC` | 3 |  |  |  |  | 1 | 4 |
+| `Unlicense/MIT` | 3 |  |  |  |  |  | 3 |
 | `Zlib` | 2 |  |  |  |  | 1 | 3 |
 | `Apache-2.0 OR ISC OR MIT` | 2 |  |  |  |  |  | 2 |
 | `Apache-2.0 OR MIT OR Zlib` | 1 | 1 |  |  |  |  | 2 |
-| `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | 2 |  |  |  |  |  | 2 |
 | `BSD-2-Clause OR Apache-2.0 OR MIT` | 1 | 1 |  |  |  |  | 2 |
 | `BSD-3-Clause OR Apache-2.0` | 2 |  |  |  |  |  | 2 |
 | `MIT OR Zlib OR Apache-2.0` | 2 |  |  |  |  |  | 2 |
 | `MPL-2.0` | 1 |  |  | 1 |  |  | 2 |
-| `Unlicense/MIT` | 2 |  |  |  |  |  | 2 |
 | `(Apache-2.0 OR MIT) AND BSD-3-Clause` | 1 |  |  |  |  |  | 1 |
 | `(MIT OR Apache-2.0) AND Unicode-3.0` | 1 |  |  |  |  |  | 1 |
 | `0BSD OR Apache-2.0` | 1 |  |  |  |  |  | 1 |
 | `0BSD OR MIT OR Apache-2.0` | 1 |  |  |  |  |  | 1 |
-| `Apache-2.0 / MIT` |  |  |  |  | 1 |  | 1 |
+| `Apache-2.0 / MIT` | 1 |  |  |  |  |  | 1 |
 | `Apache-2.0 AND ISC` | 1 |  |  |  |  |  | 1 |
 | `Apache-2.0 OR BSL-1.0` | 1 |  |  |  |  |  | 1 |
 | `Apache-2.0 OR GPL-2.0-only` | 1 |  |  |  |  |  | 1 |
@@ -203,9 +204,11 @@ cargo-deny reads as `OR`.
 | `CC0-1.0` |  |  | 1 |  |  |  | 1 |
 | `CC0-1.0 OR Apache-2.0` |  |  |  |  |  | 1 | 1 |
 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | 1 |  |  |  |  |  | 1 |
+| `ISC AND (Apache-2.0 OR ISC)` | 1 |  |  |  |  |  | 1 |
+| `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | 1 |  |  |  |  |  | 1 |
 | `MIT / Apache-2.0` | 1 |  |  |  |  |  | 1 |
 | `Zlib OR MIT OR Apache-2.0` |  | 1 |  |  |  |  | 1 |
-| **Total** | **491** | **53** | **32** | **10** | **24** | **87** | **697** |
+| **Total** | **586** | **58** | **43** | **9** | **16** | **87** | **799** |
 
 <!-- end:expressions -->
 
@@ -225,16 +228,17 @@ the linked total.
 
 | Licence kept | win-x64 | win-arm64 | linux-x64 | linux-arm64 | mac-x64 | mac-arm64 | Union |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| MIT | 235 | 236 | 366 | 363 | 251 | 249 | 431 |
-| ISC | 3 | 3 | 4 | 4 | 3 | 3 | 4 |
+| MIT | 326 | 326 | 439 | 436 | 340 | 337 | 504 |
+| ISC | 5 | 5 | 6 | 6 | 5 | 5 | 6 |
 | BSD-2-Clause | 4 | 4 | 4 | 4 | 4 | 4 | 4 |
-| BSD-3-Clause | 8 | 8 | 9 | 9 | 7 | 7 | 9 |
+| BSD-3-Clause | 10 | 10 | 10 | 10 | 9 | 9 | 10 |
 | Zlib | 2 | 2 | 2 | 2 | 2 | 2 | 2 |
 | CC0-1.0 | 1 | 1 | 0 | 0 | 0 | 0 | 1 |
-| Apache-2.0 | 13 | 13 | 18 | 18 | 13 | 13 | 22 |
+| Apache-2.0 | 16 | 16 | 21 | 21 | 16 | 16 | 25 |
+| Apache-2.0 WITH LLVM-exception | 19 | 19 | 19 | 19 | 19 | 19 | 19 |
 | Unicode-3.0 | 19 | 19 | 20 | 20 | 19 | 19 | 20 |
 | MPL-2.0 | 1 | 1 | 1 | 1 | 1 | 1 | 1 |
-| **Linked crates** | **285** | **286** | **421** | **418** | **299** | **297** | **491** |
+| **Linked crates** | **398** | **398** | **516** | **513** | **410** | **407** | **586** |
 
 <!-- end:kept -->
 
@@ -247,11 +251,23 @@ Linked crates that keep something other than MIT alone:
 | arrayref | 0.3.9 | `BSD-2-Clause` | BSD-2-Clause | all six | gpui, gpui_platform, resvg |
 | audio-codec-algorithms | 0.8.1 | `0BSD OR Apache-2.0` | Apache-2.0 | all six | rubato |
 | av1-grain | 0.2.5 | `BSD-2-Clause` | BSD-2-Clause | all six | rav1e |
+| aws-lc-rs | 1.20.0 | `ISC AND (Apache-2.0 OR ISC)` | ISC | all six | str0m |
+| aws-lc-sys | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | Apache-2.0 AND BSD-3-Clause AND ISC AND MIT | all six | str0m |
 | codespan-reporting | 0.13.1 | `Apache-2.0` | Apache-2.0 | Linux | gpui_platform |
-| dunce | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | CC0-1.0 | Windows | gpui_platform |
-| encoding_rs | 0.8.44 | `(Apache-2.0 OR MIT) AND BSD-3-Clause` | BSD-3-Clause AND MIT | Linux | gpui_platform |
+| cranelift-assembler-x64 | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| cranelift-bforest | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| cranelift-bitset | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| cranelift-codegen | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| cranelift-codegen-shared | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| cranelift-control | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| cranelift-entity | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| cranelift-frontend | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| cranelift-native | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| dunce | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | CC0-1.0 | Windows (build on Linux, macOS) | gpui_platform, str0m |
+| encoding_rs | 0.8.44 | `(Apache-2.0 OR MIT) AND BSD-3-Clause` | BSD-3-Clause AND MIT | all six | gpui_platform, wasmtime |
 | exr | 1.74.3 | `BSD-3-Clause` | BSD-3-Clause | all six | gpui, gpui_platform, image |
-| foldhash | 0.2.0 | `Zlib` | Zlib | all six | gpui, gpui_platform, serde_json |
+| flagset | 0.4.7 | `Apache-2.0` | Apache-2.0 | all six | str0m |
+| foldhash | 0.2.0 | `Zlib` | Zlib | all six | gpui, gpui_platform, serde_json, srt-protocol, +1 |
 | gethostname | 1.1.0 | `Apache-2.0` | Apache-2.0 | Linux | gpui_platform |
 | gpui | 0.3.0 | `Apache-2.0` | Apache-2.0 | all six | direct, gpui_platform |
 | gpui_http_client | 0.3.0 | `Apache-2.0` | Apache-2.0 | all six | gpui, gpui_platform |
@@ -267,25 +283,27 @@ Linked crates that keep something other than MIT alone:
 | gpui_shared_string | 0.3.0 | `Apache-2.0` | Apache-2.0 | all six | gpui, gpui_platform |
 | gpui_sum_tree | 0.3.0 | `Apache-2.0` | Apache-2.0 | all six | gpui, gpui_platform |
 | gpui_util | 0.3.0 | `Apache-2.0` | Apache-2.0 | all six | gpui, gpui_platform |
-| icu_collections | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| icu_locale_core | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
+| icu_collections | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| icu_locale_core | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
 | icu_locale_fallback | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
 | icu_locale_fallback_data | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| icu_normalizer | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| icu_normalizer_data | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| icu_properties | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| icu_properties_data | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| icu_provider | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
+| icu_normalizer | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| icu_normalizer_data | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| icu_properties | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| icu_properties_data | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| icu_provider | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
 | icu_segmenter | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
 | icu_segmenter_data | 2.4.0 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
 | lebe | 0.5.3 | `BSD-3-Clause` | BSD-3-Clause | all six | gpui, gpui_platform, image |
 | libloading | 0.8.9 | `ISC` | ISC | Linux | gpui_platform |
-| litemap | 0.8.3 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
+| litemap | 0.8.3 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
 | moxcms | 0.8.2 | `BSD-3-Clause OR Apache-2.0` | BSD-3-Clause | all six | gpui, gpui_platform, image |
 | option-ext | 0.2.0 | `MPL-2.0` | MPL-2.0 | all six | dirs, gpui_platform |
-| potential_utf | 0.1.6 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
+| potential_utf | 0.1.6 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| pulley-interpreter | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
 | pxfm | 0.2.1 | `BSD-3-Clause OR Apache-2.0` | BSD-3-Clause | all six | gpui, gpui_platform, image |
 | rav1e | 0.8.1 | `BSD-2-Clause` | BSD-2-Clause | all six | direct |
+| regalloc2 | 0.15.4 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
 | ring | 0.17.14 | `Apache-2.0 AND ISC` | Apache-2.0 AND ISC | all six | direct, rustls, rustls-platform-verifier, ureq |
 | rustls-webpki | 0.103.17 | `ISC` | ISC | all six | rustls, rustls-platform-verifier, ureq |
 | ryu | 1.0.23 | `Apache-2.0 OR BSL-1.0` | Apache-2.0 | all six | gpui, gpui_platform |
@@ -293,19 +311,28 @@ Linked crates that keep something other than MIT alone:
 | sha1_smol | 1.0.1 | `BSD-3-Clause` | BSD-3-Clause | Windows, Linux | gpui, gpui_platform, zbus-secret-service-keyring-store |
 | slotmap | 1.1.1 | `Zlib` | Zlib | all six | gpui, gpui_platform, resvg |
 | spirv | 0.4.0+sdk-1.4.341.0 | `Apache-2.0` | Apache-2.0 | Linux | gpui_platform |
-| subtle | 2.6.1 | `BSD-3-Clause` | BSD-3-Clause | all six | gpui_platform, rustls, rustls-platform-verifier, ureq |
+| srt-protocol | 0.5.1 | `Apache-2.0` | Apache-2.0 | all six | direct |
+| subtle | 2.6.1 | `BSD-3-Clause` | BSD-3-Clause | all six | gpui_platform, rustls, rustls-platform-verifier, srt-protocol, +3 |
+| target-lexicon | 0.13.6 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
 | tiny-skia | 0.12.0 | `BSD-3-Clause` | BSD-3-Clause | all six | gpui, gpui_platform, resvg |
 | tiny-skia-path | 0.12.0 | `BSD-3-Clause` | BSD-3-Clause | all six | gpui, gpui_platform, resvg |
-| tinystr | 0.8.5 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| unicode-ident | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | MIT AND Unicode-3.0 | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +11 |
+| tinystr | 0.8.5 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| unicode-ident | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | MIT AND Unicode-3.0 | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +14 |
 | unicode-linebreak | 0.1.5 | `Apache-2.0` | Apache-2.0 | Linux | gpui_platform |
 | untrusted | 0.9.0 | `ISC` | ISC | all six | ring, rustls, rustls-platform-verifier, ureq |
 | v_frame | 0.3.9 | `BSD-2-Clause` | BSD-2-Clause | all six | rav1e |
-| writeable | 0.6.4 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| yoke | 0.8.4 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| zerofrom | 0.1.8 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| zerotrie | 0.2.5 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
-| zerovec | 0.11.9 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform |
+| wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | direct |
+| wasmtime-environ | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| wasmtime-internal-component-util | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| wasmtime-internal-core | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| wasmtime-internal-cranelift | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| wasmtime-internal-jit-icache-coherence | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| wasmtime-internal-unwinder | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | Apache-2.0 WITH LLVM-exception | all six | wasmtime |
+| writeable | 0.6.4 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| yoke | 0.8.4 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| zerofrom | 0.1.8 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| zerotrie | 0.2.5 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
+| zerovec | 0.11.9 | `Unicode-3.0` | Unicode-3.0 | all six | gpui, gpui_platform, srt-protocol |
 
 <!-- end:kept-other -->
 
@@ -349,23 +376,25 @@ licence, which is why `check licenses` passes.
 | Crate | Version | Licence (declared) | Kind | Targets | Pulled in by |
 |---|---|---|---|---|---|
 | adler2 | 2.0.1 | `0BSD OR MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
-| aho-corasick | 1.1.5 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform, tracing-subscriber |
+| aho-corasick | 1.1.5 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform, srt-protocol, tracing-subscriber |
 | audio-codec-algorithms | 0.8.1 | `0BSD OR Apache-2.0` | linked | all six | rubato |
+| aws-lc-sys | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | linked | all six | str0m |
 | byteorder | 1.5.1 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform, windows-native-keyring-store |
 | byteorder-lite | 0.1.0 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform, image, resvg |
-| dunce | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | linked | Windows | gpui_platform |
+| dunce | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | linked | Windows (build on Linux, macOS) | gpui_platform, str0m |
 | jiff | 0.2.46 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform |
 | jiff-core | 0.1.8 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform |
 | jiff-static | 0.2.46 | `Unlicense OR MIT` | not built | all six | jiff |
 | jiff-tzdb | 0.1.10 | `Unlicense OR MIT` | linked | Windows | gpui, gpui_platform |
 | jiff-tzdb-platform | 0.1.3 | `Unlicense OR MIT` | linked | Windows | gpui, gpui_platform |
-| memchr | 2.8.4 | `Unlicense OR MIT` | linked | all six | futures, gpui, gpui_platform, rav1e, +4 |
+| memchr | 2.8.4 | `Unlicense OR MIT` | linked | all six | futures, gpui, gpui_platform, rav1e, +7 |
 | ryu | 1.0.23 | `Apache-2.0 OR BSL-1.0` | linked | all six | gpui, gpui_platform |
 | same-file | 1.0.6 | `Unlicense/MIT` | linked | Linux, macOS | gpui_platform |
 | self_cell | 1.3.0 | `Apache-2.0 OR GPL-2.0-only` | linked | Linux | gpui_platform |
-| termcolor | 1.4.1 | `Unlicense OR MIT` | not built | Linux | codespan-reporting |
+| streaming-stats | 0.2.3 | `Unlicense/MIT` | linked | all six | srt-protocol |
+| termcolor | 1.4.1 | `Unlicense OR MIT` | linked | all six | wasmtime |
 | walkdir | 2.5.1 | `Unlicense/MIT` | linked | Linux, macOS | gpui_platform |
-| winapi-util | 0.1.11 | `Unlicense OR MIT` | not built | Windows | same-file, walkdir |
+| winapi-util | 0.1.11 | `Unlicense OR MIT` | linked | Windows | wasmtime |
 
 <!-- end:outside -->
 
@@ -415,11 +444,26 @@ Crates that keep Apache-2.0 whatever the choice among their alternatives
 | Crate | Version | Licence (declared) | Kind | Targets | Pulled in by |
 |---|---|---|---|---|---|
 | audio-codec-algorithms | 0.8.1 | `0BSD OR Apache-2.0` | linked | all six | rubato |
+| aws-lc-sys | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | linked | all six | str0m |
 | borsh-derive | 1.8.1 | `Apache-2.0` | not built | all six | borsh |
 | ciborium | 0.2.2 | `Apache-2.0` | not built | all six | criterion |
 | ciborium-io | 0.2.2 | `Apache-2.0` | not built | all six | ciborium, ciborium-ll |
 | ciborium-ll | 0.2.2 | `Apache-2.0` | not built | all six | ciborium |
 | codespan-reporting | 0.13.1 | `Apache-2.0` | linked | Linux | gpui_platform |
+| cranelift-assembler-x64 | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-assembler-x64-meta | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-bforest | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-bitset | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-codegen | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-codegen-meta | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-codegen-shared | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-control | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-entity | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-frontend | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-isle | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-native | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-srcgen | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| flagset | 0.4.7 | `Apache-2.0` | linked | all six | str0m |
 | gethostname | 1.1.0 | `Apache-2.0` | linked | Linux | gpui_platform |
 | gpui | 0.3.0 | `Apache-2.0` | linked | all six | direct, gpui_platform |
 | gpui-macros | 0.3.0 | `Apache-2.0` | proc-macro | all six | gpui, gpui_platform |
@@ -438,11 +482,28 @@ Crates that keep Apache-2.0 whatever the choice among their alternatives
 | gpui_shared_string | 0.3.0 | `Apache-2.0` | linked | all six | gpui, gpui_platform |
 | gpui_sum_tree | 0.3.0 | `Apache-2.0` | linked | all six | gpui, gpui_platform |
 | gpui_util | 0.3.0 | `Apache-2.0` | linked | all six | gpui, gpui_platform |
+| pulley-interpreter | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| pulley-macros | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
+| regalloc2 | 0.15.4 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
 | ring | 0.17.14 | `Apache-2.0 AND ISC` | linked | all six | direct, rustls, rustls-platform-verifier, ureq |
 | ryu | 1.0.23 | `Apache-2.0 OR BSL-1.0` | linked | all six | gpui, gpui_platform |
 | self_cell | 1.3.0 | `Apache-2.0 OR GPL-2.0-only` | linked | Linux | gpui_platform |
 | spirv | 0.4.0+sdk-1.4.341.0 | `Apache-2.0` | linked | Linux | gpui_platform |
+| srt-protocol | 0.5.1 | `Apache-2.0` | linked | all six | direct |
+| target-lexicon | 0.13.6 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
 | unicode-linebreak | 0.1.5 | `Apache-2.0` | linked | Linux | gpui_platform |
+| wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | direct |
+| wasmtime-environ | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-component-macro | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
+| wasmtime-internal-component-util | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-core | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-cranelift | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-fiber | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | not built | all six | wasmtime |
+| wasmtime-internal-jit-debug | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | not built | all six | wasmtime |
+| wasmtime-internal-jit-icache-coherence | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-unwinder | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-versioned-export-macros | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
+| wasmtime-internal-wit-bindgen | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
 
 <!-- end:apache -->
 
@@ -474,29 +535,29 @@ files or software, or in associated documentation.
 
 | Crate | Version | Licence (declared) | Kind | Targets | Pulled in by |
 |---|---|---|---|---|---|
-| icu_collections | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_locale_core | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
+| icu_collections | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_locale_core | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | icu_locale_fallback | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
 | icu_locale_fallback_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_normalizer | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_normalizer_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_properties | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_properties_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_provider | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
+| icu_normalizer | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_normalizer_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_properties | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_properties_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_provider | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | icu_segmenter | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
 | icu_segmenter_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| litemap | 0.8.3 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| potential_utf | 0.1.6 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| tinystr | 0.8.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| unicode-ident | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +11 |
-| writeable | 0.6.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| yoke | 0.8.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| yoke-derive | 0.8.4 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform |
-| zerofrom | 0.1.8 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| zerofrom-derive | 0.1.8 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform |
-| zerotrie | 0.2.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| zerovec | 0.11.9 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| zerovec-derive | 0.11.7 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform |
+| litemap | 0.8.3 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| potential_utf | 0.1.6 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| tinystr | 0.8.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| unicode-ident | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +14 |
+| writeable | 0.6.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| yoke | 0.8.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| yoke-derive | 0.8.4 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
+| zerofrom | 0.1.8 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| zerofrom-derive | 0.1.8 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
+| zerotrie | 0.2.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| zerovec | 0.11.9 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| zerovec-derive | 0.11.7 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
 
 <!-- end:unicode -->
 
@@ -508,7 +569,7 @@ waived or licensed.
 
 | Crate | Version | Licence (declared) | Kind | Targets | Pulled in by |
 |---|---|---|---|---|---|
-| dunce | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | linked | Windows | gpui_platform |
+| dunce | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | linked | Windows (build on Linux, macOS) | gpui_platform, str0m |
 | imgref | 1.12.3 | `CC0-1.0 OR Apache-2.0` | not built | all six | loop9, ravif |
 | tiny-keccak | 2.0.2 | `CC0-1.0` | build | Linux | gpui_platform |
 
@@ -526,7 +587,7 @@ required.
 | bytemuck | 1.25.2 | `Zlib OR Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, image, resvg |
 | bytemuck_derive | 1.12.1 | `Zlib OR Apache-2.0 OR MIT` | proc-macro | all six | gpui, gpui_platform, image, resvg |
 | dispatch2 | 0.3.1 | `Zlib OR Apache-2.0 OR MIT` | linked | macOS | gpui, gpui_platform |
-| foldhash | 0.2.0 | `Zlib` | linked | all six | gpui, gpui_platform, serde_json |
+| foldhash | 0.2.0 | `Zlib` | linked | all six | gpui, gpui_platform, serde_json, srt-protocol, +1 |
 | glow | 0.18.0 | `MIT OR Apache-2.0 OR Zlib` | linked | Linux | gpui_platform |
 | macro_rules_attribute | 0.2.3 | `Apache-2.0 OR MIT OR Zlib` | linked | Linux | gpui_platform |
 | macro_rules_attribute-proc_macro | 0.2.3 | `Apache-2.0 OR MIT OR Zlib` | proc-macro | Linux | gpui_platform |
@@ -574,15 +635,62 @@ text.
 
 | Crate | Version | Licence (declared) | Kind | Targets | Pulled in by |
 |---|---|---|---|---|---|
-| encoding_rs | 0.8.44 | `(Apache-2.0 OR MIT) AND BSD-3-Clause` | linked | Linux | gpui_platform |
-| linux-raw-sys | 0.12.1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | Linux | fs4, gpui_platform, zbus-secret-service-keyring-store |
+| aws-lc-rs | 1.20.0 | `ISC AND (Apache-2.0 OR ISC)` | linked | all six | str0m |
+| aws-lc-sys | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | linked | all six | str0m |
+| cranelift-assembler-x64 | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-assembler-x64-meta | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-bforest | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-bitset | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-codegen | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-codegen-meta | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-codegen-shared | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-control | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-entity | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-frontend | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-isle | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-native | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-srcgen | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| encoding_rs | 0.8.44 | `(Apache-2.0 OR MIT) AND BSD-3-Clause` | linked | all six | gpui_platform, wasmtime |
+| linux-raw-sys | 0.12.1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | Linux | fs4, gpui_platform, wasmtime, zbus-secret-service-keyring-store |
+| pulley-interpreter | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| pulley-macros | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
+| regalloc2 | 0.15.4 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
 | ring | 0.17.14 | `Apache-2.0 AND ISC` | linked | all six | direct, rustls, rustls-platform-verifier, ureq |
-| rustix | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | Linux, macOS | fs4, gpui_platform, zbus-secret-service-keyring-store |
-| unicode-ident | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +11 |
+| rustix | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | Linux, macOS | fs4, gpui_platform, wasmtime, zbus-secret-service-keyring-store |
+| target-lexicon | 0.13.6 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| unicode-ident | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +14 |
+| wasm-encoder | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | all six | wasmtime |
+| wasm-metadata | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | build | all six | wasmtime |
+| wasmparser | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | all six | wasmtime |
+| wasmprinter | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | all six | wasmtime |
+| wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | direct |
+| wasmtime-environ | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-component-macro | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
+| wasmtime-internal-component-util | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-core | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-cranelift | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-fiber | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | not built | all six | wasmtime |
+| wasmtime-internal-jit-debug | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | not built | all six | wasmtime |
+| wasmtime-internal-jit-icache-coherence | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-unwinder | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-versioned-export-macros | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
+| wasmtime-internal-wit-bindgen | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| wast | 254.0.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | dev | all six | wat |
+| wat | 1.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | dev | all six | direct |
+| wit-component | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | build | all six | wasmtime |
+| wit-parser | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | build | all six | wasmtime |
 
 <!-- end:and-with -->
 
-- `encoding_rs` (Linux, through GPUI): its `COPYRIGHT` file says the code
+- **`Apache-2.0 WITH LLVM-exception`** is the licence of wasmtime and its
+  crates (ADR-0311). The exception drops Apache-2.0's notice duties for
+  code a compiler embeds in a program; wasmtime itself is linked, so its
+  licence text ships with the notices like the others.
+- **`aws-lc-sys`** (through `str0m`, WHIP, ADR-0312) compiles the C and
+  assembly of AWS-LC, a fork of BoringSSL. Its `LICENSE` keeps ISC,
+  Apache-2.0, MIT and BSD-3-Clause parts side by side, as it declares; all
+  are in the allow-list.
+- `encoding_rs`: its `COPYRIGHT` file says the code
   is Apache-2.0 or MIT and that data derived from the WHATWG Encoding
   Standard is under BSD-3-Clause (`LICENSE-WHATWG`); both notices apply.
 - `unicode-ident` is linked on Linux, through `naga` and the D-Bus crates,
@@ -598,18 +706,20 @@ tool that requires strict SPDX expressions may reject them.
 
 | Crate | Version | Licence (declared) | Kind | Targets | Pulled in by |
 |---|---|---|---|---|---|
+| arraydeque | 0.5.1 | `MIT/Apache-2.0` | linked | all six | srt-protocol |
 | asn1-rs-impl | 0.2.0 | `MIT/Apache-2.0` | not built | all six | asn1-rs |
 | atomic | 0.5.3 | `Apache-2.0/MIT` | dev | all six | gpui |
 | bitstream-io | 4.10.0 | `MIT/Apache-2.0` | linked | all six | rav1e |
-| core_detect | 1.0.0 | `MIT/Apache-2.0` | linked | Linux x64 (dev on Windows, Linux arm64, macOS) | gpui, gpui_platform |
+| core_detect | 1.0.0 | `MIT/Apache-2.0` | linked | Windows x64, Linux x64, macOS x64 (dev on Windows arm64, Linux arm64, macOS arm64) | gpui_platform, wasmtime |
 | downcast-rs | 1.2.1 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
 | etagere | 0.2.15 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform |
 | float-ord | 0.3.2 | `MIT / Apache-2.0` | linked | Linux, macOS | gpui_platform |
 | flume | 0.12.0 | `Apache-2.0/MIT` | linked | all six | gpui, gpui_platform |
-| fnv | 1.0.7 | `Apache-2.0 / MIT` | dev | all six | gpui |
+| fnv | 1.0.7 | `Apache-2.0 / MIT` | linked | all six | wasmtime |
 | foreign-types | 0.5.0 | `MIT/Apache-2.0` | linked | macOS | gpui_platform |
 | foreign-types-macros | 0.2.4 | `MIT/Apache-2.0` | proc-macro | macOS | gpui_platform |
 | foreign-types-shared | 0.3.1 | `MIT/Apache-2.0` | linked | macOS | gpui_platform |
+| id-arena | 2.3.0 | `MIT/Apache-2.0` | build | all six | wasmtime |
 | khronos-egl | 6.0.0 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
 | minimal-lexical | 0.2.1 | `MIT/Apache-2.0` | not built | all six | nom |
 | num-bigint-dig | 0.9.1 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
@@ -629,9 +739,10 @@ tool that requires strict SPDX expressions may reject them.
 | same-file | 1.0.6 | `Unlicense/MIT` | linked | Linux, macOS | gpui_platform |
 | scoped-tls | 1.0.1 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
 | serde_urlencoded | 0.7.1 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform |
+| streaming-stats | 0.2.3 | `Unlicense/MIT` | linked | all six | srt-protocol |
 | svg_fmt | 0.4.5 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform |
 | unicode-vo | 0.1.0 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
-| version_check | 0.9.5 | `MIT/Apache-2.0` | build | all six | gpui, gpui_platform, resvg, winresource |
+| version_check | 0.9.5 | `MIT/Apache-2.0` | build | all six | gpui, gpui_platform, resvg, srt-protocol, +2 |
 | wait-timeout | 0.2.1 | `MIT/Apache-2.0` | dev | all six | gpui |
 | walkdir | 2.5.1 | `Unlicense/MIT` | linked | Linux, macOS | gpui_platform |
 | winapi | 0.3.9 | `MIT/Apache-2.0` | not built | Windows | ntapi, page_size |
@@ -654,7 +765,7 @@ tool that requires strict SPDX expressions may reject them.
 | windows-core | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
 | windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4 |
 | windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
-| windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, windows-native-keyring-store |
+| windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, wasmtime, +1 |
 | windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
 
 <!-- end:windows -->
@@ -679,16 +790,16 @@ tool that requires strict SPDX expressions may reject them.
 | dirs | 6.0.0 | `MIT OR Apache-2.0` | `openrecord-storage` | all six | 6 | 0 |
 | fs4 | 1.1.1 | `MIT OR Apache-2.0` | `openrecord-recovery`, `openrecord-storage` | all six | 8 | 1 |
 | futures | 0.3.34 | `MIT OR Apache-2.0` | `openrecord-application`, `openrecord-desktop` | all six | 11 | 0 |
-| gpui | 0.3.0 | `Apache-2.0` | `openrecord-ui` | all six | 220 | 0 |
-| gpui_platform | 0.3.0 | `Apache-2.0` | `openrecord-ui` | all six | 424 | 138 |
-| image | 0.25.10 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-ui` | all six | 42 | 0 |
+| gpui | 0.3.0 | `Apache-2.0` | `openrecord-ui` | all six | 221 | 0 |
+| gpui_platform | 0.3.0 | `Apache-2.0` | `openrecord-ui` | all six | 425 | 132 |
+| image | 0.25.10 | `MIT OR Apache-2.0` | `openrecord-capture`, `openrecord-ui` | all six | 44 | 0 |
 | keyring-core | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | all six | 3 | 0 |
 | libc | 0.2.191 | `MIT OR Apache-2.0` | `openrecord-platform`, `openrecord-virtual-camera` | all six | 1 | 0 |
 | mach2 | 0.6.0 | `BSD-2-Clause OR MIT OR Apache-2.0` | `openrecord-platform` | macOS | 1 | 0 |
 | opus2 | 0.4.0 | `MIT/Apache-2.0` | `openrecord-audio-codecs` | all six | 2 | 2 |
-| rav1e | 0.8.1 | `BSD-2-Clause` | `openrecord-encoding` | all six | 36 | 14 |
+| rav1e | 0.8.1 | `BSD-2-Clause` | `openrecord-encoding` | all six | 36 | 13 |
 | raw-window-handle | 0.6.2 | `MIT OR Apache-2.0 OR Zlib` | `openrecord-ui` | all six | 1 | 0 |
-| resvg | 0.49.0 | `Apache-2.0 OR MIT` | `openrecord-compositor` | all six | 57 | 0 |
+| resvg | 0.49.0 | `Apache-2.0 OR MIT` | `openrecord-compositor` | all six | 58 | 0 |
 | ring | 0.17.14 | `Apache-2.0 AND ISC` | `openrecord-plugins`, `openrecord-updates` | all six | 8 | 0 |
 | rtrb | 0.4.1 | `MIT OR Apache-2.0` | `openrecord-audio` | all six | 1 | 1 |
 | rubato | 5.1.1 | `MIT OR Apache-2.0` | `openrecord-audio` | all six | 9 | 6 |
@@ -696,15 +807,18 @@ tool that requires strict SPDX expressions may reject them.
 | rustls-platform-verifier | 0.7.1 | `MIT OR Apache-2.0` | `openrecord-streaming` | all six | 26 | 0 |
 | serde | 1.0.230 | `MIT OR Apache-2.0` | `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-updates` | all six | 2 | 0 |
 | serde_json | 1.0.157 | `MIT OR Apache-2.0` | `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-updates` | all six | 9 | 0 |
+| srt-protocol | 0.5.1 | `Apache-2.0` | `openrecord-streaming` | all six | 77 | 21 |
+| str0m | 0.26.0 | `MIT OR Apache-2.0` | `openrecord-streaming` | all six | 74 | 33 |
 | thiserror | 1.0.69 | `MIT OR Apache-2.0` | `openrecord-application`, `openrecord-capture`, `openrecord-domain`, `openrecord-gpu`, `openrecord-media-core`, `openrecord-plugins`, `openrecord-storage` | all six | 1 | 0 |
 | tracing | 0.1.44 | `MIT` | `openrecord-application`, `openrecord-audio`, `openrecord-audio-codecs`, `openrecord-audio-devices`, `openrecord-capture`, `openrecord-compositor`, `openrecord-desktop`, `openrecord-encoding`, `openrecord-gpu`, `openrecord-muxing`, `openrecord-nvenc`, `openrecord-platform`, `openrecord-plugins`, `openrecord-recovery`, `openrecord-storage`, `openrecord-streaming`, `openrecord-telemetry`, `openrecord-ui`, `openrecord-updates`, `openrecord-virtual-camera` | all six | 5 | 0 |
-| tracing-subscriber | 0.3.23 | `MIT` | `openrecord-desktop`, `openrecord-telemetry` | all six | 21 | 6 |
+| tracing-subscriber | 0.3.23 | `MIT` | `openrecord-desktop`, `openrecord-telemetry` | all six | 22 | 6 |
 | unicode-segmentation | 1.14.0 | `MIT OR Apache-2.0` | `openrecord-ui` | all six | 1 | 0 |
 | ureq | 3.6.0 | `MIT OR Apache-2.0` | `openrecord-updates` | all six | 35 | 4 |
+| wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | `openrecord-plugins` | all six | 76 | 34 |
 | windows | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-codecs`, `openrecord-audio-devices`, `openrecord-capture`, `openrecord-encoding`, `openrecord-gpu`, `openrecord-nvenc`, `openrecord-platform`, `openrecord-virtual-camera`, `openrecord-virtual-camera-source` | Windows | 11 | 7 |
 | windows-core | 0.101.0 | `MIT OR Apache-2.0` | `openrecord-audio-devices`, `openrecord-virtual-camera-source` | Windows | 4 | 0 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | `openrecord-storage` | Windows | 8 | 1 |
-| zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | `openrecord-storage` | Linux | 88 | 2 |
+| zbus-secret-service-keyring-store | 1.0.1 | `MIT OR Apache-2.0` | `openrecord-storage` | Linux | 89 | 2 |
 
 <!-- end:direct -->
 
@@ -800,17 +914,24 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | accesskit_windows | 0.34.0 | `MIT OR Apache-2.0` | linked | Windows | gpui_platform |
 | addr2line | 0.27.1 | `Apache-2.0 OR MIT` | linked | Linux, macOS | gpui, gpui_platform |
 | adler2 | 2.0.1 | `0BSD OR MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
-| aes | 0.9.4 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| aead | 0.5.2 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
+| aead | 0.6.1 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| aes | 0.8.4 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
+| aes | 0.9.4 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
+| aes-gcm | 0.10.3 | `Apache-2.0 OR MIT` | linked | all six | srt-protocol |
 | ahash | 0.8.17 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
-| aho-corasick | 1.1.5 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform, tracing-subscriber |
+| aho-corasick | 1.1.5 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform, srt-protocol, tracing-subscriber |
 | aligned | 0.4.3 | `MIT OR Apache-2.0` | linked | all six | rav1e |
 | aligned-vec | 0.6.4 | `MIT` | linked | all six | rav1e |
-| allocator-api2 | 0.2.22 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
-| anyhow | 1.0.105 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e |
+| allocator-api2 | 0.2.22 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, wasmtime |
+| anyhow | 1.0.105 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e, wasmtime |
 | apple-native-keyring-store | 1.0.3 | `MIT OR Apache-2.0` | linked | macOS | direct |
+| arbitrary | 1.5.0 | `MIT OR Apache-2.0` | linked | all six | wasmtime |
 | arg_enum_proc_macro | 0.3.4 | `MIT` | proc-macro | all six | rav1e |
+| array-init | 2.1.0 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
+| arraydeque | 0.5.1 | `MIT/Apache-2.0` | linked | all six | srt-protocol |
 | arrayref | 0.3.9 | `BSD-2-Clause` | linked | all six | gpui, gpui_platform, resvg |
-| arrayvec | 0.7.9 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e, resvg |
+| arrayvec | 0.7.9 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e, resvg, +1 |
 | as-raw-xcb-connection | 1.0.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | as-slice | 0.2.1 | `MIT OR Apache-2.0` | linked | all six | rav1e |
 | ash | 0.38.0+1.3.281 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
@@ -827,7 +948,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | async-recursion | 1.2.0 | `MIT OR Apache-2.0` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | async-signal | 0.2.15 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | async-task | 4.8.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, zbus-secret-service-keyring-store |
-| async-trait | 0.1.92 | `MIT OR Apache-2.0` | proc-macro | all six | direct, gpui_platform, zbus-secret-service-keyring-store |
+| async-trait | 0.1.92 | `MIT OR Apache-2.0` | proc-macro | all six | direct, gpui_platform, wasmtime, zbus-secret-service-keyring-store |
 | atomic | 0.5.3 | `Apache-2.0/MIT` | dev | all six | gpui |
 | atomic-waker | 1.1.2 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | atspi | 0.29.0 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform |
@@ -837,107 +958,143 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | audioadapter | 5.0.0 | `MIT OR Apache-2.0` | linked | all six | rubato |
 | audioadapter-buffers | 5.2.0 | `MIT OR Apache-2.0` | linked | all six | rubato |
 | audioadapter-sample | 5.2.0 | `MIT OR Apache-2.0` | linked | all six | rubato |
-| autocfg | 1.5.1 | `Apache-2.0 OR MIT` | build | all six | gpui, gpui_platform, image, rav1e, +2 |
+| autocfg | 1.5.1 | `Apache-2.0 OR MIT` | build | all six | gpui, gpui_platform, image, rav1e, +3 |
 | av-scenechange | 0.14.1 | `MIT` | linked | all six | rav1e |
 | av1-grain | 0.2.5 | `BSD-2-Clause` | linked | all six | rav1e |
+| aws-lc-rs | 1.20.0 | `ISC AND (Apache-2.0 OR ISC)` | linked | all six | str0m |
+| aws-lc-sys | 0.48.0 | `ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)` | linked | all six | str0m |
 | backtrace | 0.3.77 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
+| base16ct | 1.0.0 | `Apache-2.0 OR MIT` | linked | all six | str0m |
 | base64 | 0.23.1 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg, ureq |
+| base64ct | 1.8.3 | `Apache-2.0 OR MIT` | linked | all six | str0m |
 | bit-set | 0.11.1 | `Apache-2.0 OR MIT` | linked | Linux (dev on Windows, macOS) | gpui, gpui_platform |
 | bit-vec | 0.10.2 | `Apache-2.0 OR MIT` | linked | Linux (dev on Windows, macOS) | gpui, gpui_platform |
 | bit_field | 0.10.4 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image |
-| bitflags | 2.13.2 | `MIT OR Apache-2.0` | linked | all six | apple-native-keyring-store, fs4, gpui, gpui_platform, +5 |
+| bitflags | 2.13.2 | `MIT OR Apache-2.0` | linked | all six | apple-native-keyring-store, fs4, gpui, gpui_platform, +7 |
 | bitstream-io | 4.10.0 | `MIT/Apache-2.0` | linked | all six | rav1e |
-| block-buffer | 0.12.2 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| block-padding | 0.4.2 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| block-buffer | 0.10.4 | `MIT OR Apache-2.0` | linked | all six | srt-protocol, wasmtime |
+| block-buffer | 0.12.2 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
+| block-padding | 0.4.2 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, str0m, zbus-secret-service-keyring-store |
 | block2 | 0.6.2 | `MIT` | linked | macOS | gpui, gpui_platform |
 | blocking | 1.7.0 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | built | 0.8.1 | `MIT` | build | all six | rav1e |
+| bumpalo | 3.20.4 | `MIT OR Apache-2.0` | linked | all six | wasmtime |
 | bytemuck | 1.25.2 | `Zlib OR Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, image, resvg |
 | bytemuck_derive | 1.12.1 | `Zlib OR Apache-2.0 OR MIT` | proc-macro | all six | gpui, gpui_platform, image, resvg |
 | byteorder | 1.5.1 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform, windows-native-keyring-store |
 | byteorder-lite | 0.1.0 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform, image, resvg |
-| bytes | 1.12.2 | `MIT` | linked | all six | direct, gpui, gpui_platform, ureq |
+| bytes | 1.12.2 | `MIT` | linked | all six | direct, gpui, gpui_platform, srt-protocol, +2 |
 | calloop | 0.14.5 | `MIT` | linked | Linux | gpui_platform |
 | calloop-wayland-source | 0.4.2 | `MIT` | linked | Linux | gpui_platform |
 | cbc | 0.2.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | cbindgen | 0.28.0 | `MPL-2.0` | build (native macOS host) | macOS | gpui_platform_apple |
-| cc | 1.14.0 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, opus2, ring, +3 |
-| cfg-if | 1.0.5 | `MIT OR Apache-2.0` | linked | all six | crc32fast, gpui, gpui_platform, image, +8 |
+| cc | 1.14.0 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, opus2, ring, +5 |
+| ccm | 0.6.1 | `Apache-2.0 OR MIT` | linked | all six | str0m |
+| cfg-if | 1.0.5 | `MIT OR Apache-2.0` | linked | all six | crc32fast, gpui, gpui_platform, image, +11 |
 | cfg_aliases | 0.2.2 | `MIT` | build | Linux | gpui_platform |
-| chacha20 | 0.10.2 | `MIT OR Apache-2.0` | dev | all six | gpui |
-| cipher | 0.5.2 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| cmake | 0.1.58 | `MIT OR Apache-2.0` | build | all six | opus2 |
-| cmov | 0.5.4 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| chacha20 | 0.10.2 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| cipher | 0.4.4 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
+| cipher | 0.5.2 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
+| cmake | 0.1.58 | `MIT OR Apache-2.0` | build | all six | opus2, str0m |
+| cmov | 0.5.4 | `Apache-2.0 OR MIT` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
+| cobs | 0.3.0 | `MIT OR Apache-2.0` | linked | all six | wasmtime |
 | codespan-reporting | 0.13.1 | `Apache-2.0` | linked | Linux | gpui_platform |
 | color_quant | 1.1.0 | `MIT` | linked | all six | gpui, gpui_platform, image, resvg |
+| combine | 4.6.10 | `MIT` | linked | all six | str0m |
 | concurrent-queue | 2.5.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, zbus-secret-service-keyring-store |
-| const-oid | 0.10.3 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| const-oid | 0.10.3 | `Apache-2.0 OR MIT` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
 | const-random | 0.1.20 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | const-random-macro | 0.1.18 | `MIT OR Apache-2.0` | proc-macro | Linux | gpui_platform |
 | convert_case | 0.10.0 | `MIT` | build | all six | gpui, gpui_platform |
 | convert_case | 0.11.0 | `MIT` | dev | all six | gpui |
+| convert_case | 0.4.0 | `MIT` | build | all six | srt-protocol |
 | core-foundation | 0.10.1 | `MIT OR Apache-2.0` | linked | macOS | apple-native-keyring-store, gpui_platform, rustls-platform-verifier, ureq |
 | core-foundation-sys | 0.8.7 | `MIT OR Apache-2.0` | linked | macOS | apple-native-keyring-store, gpui_platform, rustls-platform-verifier, ureq |
 | core-graphics | 0.24.0 | `MIT OR Apache-2.0` | linked | macOS | gpui_platform |
 | core-graphics-types | 0.2.0 | `MIT OR Apache-2.0` | linked | macOS | gpui_platform |
 | core-text | 21.0.0 | `MIT OR Apache-2.0` | linked | macOS | gpui_platform |
-| core_detect | 1.0.0 | `MIT/Apache-2.0` | linked | Linux x64 (dev on Windows, Linux arm64, macOS) | gpui, gpui_platform |
+| core_detect | 1.0.0 | `MIT/Apache-2.0` | linked | Windows x64, Linux x64, macOS x64 (dev on Windows arm64, Linux arm64, macOS arm64) | gpui_platform, wasmtime |
 | core_maths | 0.1.1 | `MIT` | linked | Linux | gpui, gpui_platform |
 | cosmic-text | 0.19.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
-| cpubits | 0.1.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| cpufeatures | 0.3.2 | `MIT OR Apache-2.0` | linked | Linux (dev on Windows x64, macOS x64) | gpui, gpui_platform, zbus-secret-service-keyring-store |
-| crc32fast | 1.5.6 | `MIT OR Apache-2.0` | linked | all six | direct, gpui, gpui_platform, image, +1 |
+| cpubits | 0.1.1 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
+| cpufeatures | 0.2.17 | `MIT OR Apache-2.0` | linked | all six | srt-protocol, wasmtime |
+| cpufeatures | 0.3.2 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
+| cranelift-assembler-x64 | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-assembler-x64-meta | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-bforest | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-bitset | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-codegen | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-codegen-meta | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-codegen-shared | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-control | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-entity | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-frontend | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-isle | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| cranelift-native | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| cranelift-srcgen | 0.135.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| crc | 3.4.0 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| crc-catalog | 2.5.0 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| crc32fast | 1.5.6 | `MIT OR Apache-2.0` | linked | all six | direct, gpui, gpui_platform, image, +2 |
 | crossbeam-channel | 0.5.17 | `MIT OR Apache-2.0` | linked | all six | direct |
 | crossbeam-deque | 0.8.8 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, rav1e |
 | crossbeam-epoch | 0.9.21 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, rav1e |
 | crossbeam-queue | 0.3.14 | `MIT OR Apache-2.0` | dev | all six | gpui |
 | crossbeam-utils | 0.8.23 | `MIT OR Apache-2.0` | linked | all six | crossbeam-channel, gpui, gpui_platform, image, +2 |
 | crunchy | 0.2.4 | `MIT` | build | Linux | gpui_platform |
-| crypto-common | 0.2.2 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| crypto-common | 0.1.7 | `MIT OR Apache-2.0` | linked | all six | srt-protocol, wasmtime |
+| crypto-common | 0.2.2 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
 | ctor | 1.0.14 | `Apache-2.0 OR MIT` | linked | macOS | gpui_platform |
-| ctutils | 0.4.9 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| ctr | 0.10.1 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| ctr | 0.9.2 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
+| ctutils | 0.4.9 | `Apache-2.0 OR MIT` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
 | data-url | 0.3.2 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
-| deranged | 0.5.9 | `MIT OR Apache-2.0` | dev | all six | rcgen |
+| der | 0.8.3 | `Apache-2.0 OR MIT` | linked | all six | str0m |
+| der_derive | 0.8.0 | `Apache-2.0 OR MIT` | proc-macro | all six | str0m |
+| deranged | 0.5.9 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| derive_more | 0.99.20 | `MIT` | proc-macro | all six | srt-protocol |
 | derive_more | 2.1.1 | `MIT` | linked | all six | gpui, gpui_platform |
 | derive_more-impl | 2.1.1 | `MIT` | proc-macro | all six | gpui, gpui_platform |
+| digest | 0.10.7 | `MIT OR Apache-2.0` | linked | all six | srt-protocol, wasmtime |
 | digest | 0.11.3 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| dimpl | 0.9.0 | `MIT OR Apache-2.0` | linked | all six | str0m |
 | dirs | 6.0.0 | `MIT OR Apache-2.0` | linked | all six | direct, gpui_platform |
 | dirs-sys | 0.5.0 | `MIT OR Apache-2.0` | linked | all six | dirs, gpui_platform |
 | dispatch2 | 0.3.1 | `Zlib OR Apache-2.0 OR MIT` | linked | macOS | gpui, gpui_platform |
-| displaydoc | 0.2.7 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform |
+| displaydoc | 0.2.7 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
 | dlib | 0.5.3 | `MIT` | linked | Linux | gpui_platform |
 | document-features | 0.2.12 | `MIT OR Apache-2.0` | proc-macro | Linux | gpui_platform |
 | downcast-rs | 1.2.1 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
-| dunce | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | linked | Windows | gpui_platform |
+| dunce | 1.0.5 | `CC0-1.0 OR MIT-0 OR Apache-2.0` | linked | Windows (build on Linux, macOS) | gpui_platform, str0m |
 | dyn-clone | 1.0.20 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| either | 1.19.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, rav1e |
+| either | 1.19.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, rav1e, +1 |
 | embed-resource | 3.0.12 | `MIT` | build | Windows | gpui, gpui_platform |
-| encoding_rs | 0.8.44 | `(Apache-2.0 OR MIT) AND BSD-3-Clause` | linked | Linux | gpui_platform |
+| encoding_rs | 0.8.44 | `(Apache-2.0 OR MIT) AND BSD-3-Clause` | linked | all six | gpui_platform, wasmtime |
 | endi | 1.1.1 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | enumflags2 | 0.7.12 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | enumflags2_derive | 0.7.12 | `MIT OR Apache-2.0` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | enumn | 0.1.14 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform |
 | equator | 0.4.2 | `MIT` | linked | all six | rav1e |
 | equator-macro | 0.4.2 | `MIT` | proc-macro | all six | rav1e |
-| equivalent | 1.0.3 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, serde_json |
-| errno | 0.3.15 | `MIT OR Apache-2.0` | linked | Linux, macOS | fs4, gpui_platform, zbus-secret-service-keyring-store |
+| equivalent | 1.0.3 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, serde_json, srt-protocol, +1 |
+| errno | 0.3.15 | `MIT OR Apache-2.0` | linked | Linux, macOS | fs4, gpui_platform, wasmtime, zbus-secret-service-keyring-store |
 | etagere | 0.2.15 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform |
 | euclid | 0.22.14 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
 | event-listener | 5.4.2 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, zbus-secret-service-keyring-store |
 | event-listener-strategy | 0.5.4 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, zbus-secret-service-keyring-store |
 | exr | 1.74.3 | `BSD-3-Clause` | linked | all six | gpui, gpui_platform, image |
-| fastrand | 2.5.0 | `Apache-2.0 OR MIT` | linked | Linux (build (native macOS host) on macOS; dev on Windows) | gpui, gpui_platform, zbus-secret-service-keyring-store |
+| fastrand | 2.5.0 | `Apache-2.0 OR MIT` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
 | fax | 0.2.7 | `MIT` | linked | all six | gpui, gpui_platform, image |
 | fdeflate | 0.3.7 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
 | filedescriptor | 0.8.3 | `MIT` | linked | Linux | gpui_platform |
-| find-msvc-tools | 0.1.18 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, opus2, ring, +3 |
+| find-msvc-tools | 0.1.18 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, opus2, ring, +5 |
 | fixedbitset | 0.5.9 | `MIT OR Apache-2.0` | dev | all six | gpui |
+| flagset | 0.4.7 | `Apache-2.0` | linked | all six | str0m |
 | flate2 | 1.1.11 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
 | float-cmp | 0.9.0 | `MIT` | linked | all six | gpui, gpui_platform, resvg |
 | float-ord | 0.3.2 | `MIT / Apache-2.0` | linked | Linux, macOS | gpui_platform |
 | flume | 0.12.0 | `Apache-2.0/MIT` | linked | all six | gpui, gpui_platform |
-| fnv | 1.0.7 | `Apache-2.0 / MIT` | dev | all six | gpui |
-| foldhash | 0.2.0 | `Zlib` | linked | all six | gpui, gpui_platform, serde_json |
+| fnv | 1.0.7 | `Apache-2.0 / MIT` | linked | all six | wasmtime |
+| foldhash | 0.2.0 | `Zlib` | linked | all six | gpui, gpui_platform, serde_json, srt-protocol, +1 |
 | font-types | 0.11.3 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | font-types | 0.12.7 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
 | fontconfig-parser | 0.5.9 | `MIT` | linked | Linux | gpui, gpui_platform, resvg |
@@ -946,7 +1103,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | foreign-types | 0.5.0 | `MIT/Apache-2.0` | linked | macOS | gpui_platform |
 | foreign-types-macros | 0.2.4 | `MIT/Apache-2.0` | proc-macro | macOS | gpui_platform |
 | foreign-types-shared | 0.3.1 | `MIT/Apache-2.0` | linked | macOS | gpui_platform |
-| form_urlencoded | 1.2.3 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
+| form_urlencoded | 1.2.3 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | freetype-sys | 0.20.1 | `MIT` | linked | Linux | gpui_platform |
 | fs4 | 1.1.1 | `MIT OR Apache-2.0` | linked | all six | direct |
 | futures | 0.3.34 | `MIT OR Apache-2.0` | linked | all six | direct, gpui, gpui_platform |
@@ -960,11 +1117,14 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | futures-sink | 0.3.34 | `MIT OR Apache-2.0` | linked | all six | futures, gpui, gpui_platform, zbus-secret-service-keyring-store |
 | futures-task | 0.3.34 | `MIT OR Apache-2.0` | linked | all six | futures, gpui, gpui_platform, zbus-secret-service-keyring-store |
 | futures-util | 0.3.34 | `MIT OR Apache-2.0` | linked | all six | futures, gpui, gpui_platform, zbus-secret-service-keyring-store |
+| generic-array | 0.14.7 | `MIT` | linked | all six | srt-protocol, wasmtime |
 | gethostname | 1.1.0 | `Apache-2.0` | linked | Linux | gpui_platform |
-| getrandom | 0.2.17 | `MIT OR Apache-2.0` | linked | all six | ring, rustls, rustls-platform-verifier, ureq |
-| getrandom | 0.3.4 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| getrandom | 0.4.4 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, zbus-secret-service-keyring-store |
+| getrandom | 0.2.17 | `MIT OR Apache-2.0` | linked | all six | ring, rustls, rustls-platform-verifier, srt-protocol, +2 |
+| getrandom | 0.3.4 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, str0m |
+| getrandom | 0.4.4 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, str0m, zbus-secret-service-keyring-store |
+| ghash | 0.5.1 | `Apache-2.0 OR MIT` | linked | all six | srt-protocol |
 | gif | 0.14.2 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
+| gimli | 0.33.0 | `MIT OR Apache-2.0` | linked | all six | wasmtime |
 | gimli | 0.34.1 | `MIT OR Apache-2.0` | linked | Linux, macOS | gpui, gpui_platform |
 | glow | 0.18.0 | `MIT OR Apache-2.0 OR Zlib` | linked | Linux | gpui_platform |
 | gpu-allocator | 0.28.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
@@ -989,83 +1149,91 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | harfrust | 0.5.2 | `MIT` | linked | Linux | gpui_platform |
 | hash32 | 0.3.1 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
 | hashbrown | 0.14.5 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
-| hashbrown | 0.16.1 | `MIT OR Apache-2.0` | linked | all six | gpui_platform |
-| hashbrown | 0.17.2 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, serde_json |
+| hashbrown | 0.16.1 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, wasmtime |
+| hashbrown | 0.17.2 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, serde_json, srt-protocol, +1 |
 | heapless | 0.9.4 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
 | heck | 0.4.1 | `MIT OR Apache-2.0` | build (native macOS host) | macOS | cbindgen |
-| heck | 0.5.0 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform |
-| hex | 0.4.3 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| heck | 0.5.0 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, wasmtime |
+| hex | 0.4.3 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, srt-protocol, zbus-secret-service-keyring-store |
 | hkdf | 0.13.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| hmac | 0.12.1 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
 | hmac | 0.13.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | http | 1.6.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, ureq |
 | http-body | 1.1.0 | `MIT` | linked | all six | gpui, gpui_platform |
 | httparse | 1.10.1 | `MIT OR Apache-2.0` | linked | all six | ureq |
-| hybrid-array | 0.4.16 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| icu_collections | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_locale_core | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
+| hybrid-array | 0.4.16 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
+| icu_collections | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_locale_core | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | icu_locale_fallback | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
 | icu_locale_fallback_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_normalizer | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_normalizer_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_properties | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_properties_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| icu_provider | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
+| icu_normalizer | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_normalizer_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_properties | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_properties_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| icu_provider | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | icu_segmenter | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
 | icu_segmenter_data | 2.4.0 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| idna | 1.1.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| idna_adapter | 1.2.2 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform |
+| id-arena | 2.3.0 | `MIT/Apache-2.0` | build | all six | wasmtime |
+| idna | 1.1.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| idna_adapter | 1.2.2 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, srt-protocol |
 | image | 0.25.10 | `MIT OR Apache-2.0` | linked | all six | direct, gpui, gpui_platform |
 | image-webp | 0.2.5 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
 | imagesize | 0.15.0 | `MIT` | linked | all six | gpui, gpui_platform, resvg |
-| indexmap | 2.15.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, serde_json |
-| inout | 0.2.6 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| indexmap | 2.15.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, serde_json, srt-protocol, +1 |
+| inout | 0.1.4 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
+| inout | 0.2.6 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, str0m, zbus-secret-service-keyring-store |
 | inventory | 0.3.25 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
+| is | 0.12.1 | `MIT OR Apache-2.0` | linked | all six | str0m |
 | is-docker | 0.2.0 | `MIT` | linked | Linux | gpui_platform |
 | is-wsl | 0.4.0 | `MIT` | linked | Linux | gpui_platform |
-| itertools | 0.14.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e |
+| itertools | 0.14.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e, wasmtime |
 | itoa | 1.0.19 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, serde_json, ureq |
 | jiff | 0.2.46 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform |
 | jiff-core | 0.1.8 | `Unlicense OR MIT` | linked | all six | gpui, gpui_platform |
 | jiff-tzdb | 0.1.10 | `Unlicense OR MIT` | linked | Windows | gpui, gpui_platform |
 | jiff-tzdb-platform | 0.1.3 | `Unlicense OR MIT` | linked | Windows | gpui, gpui_platform |
+| jobserver | 0.1.35 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, opus2, ring, +5 |
+| keyed_priority_queue | 0.4.2 | `MIT` | linked | all six | srt-protocol |
 | keyring-core | 1.1.0 | `MIT OR Apache-2.0` | linked | all six | direct, apple-native-keyring-store, windows-native-keyring-store, zbus-secret-service-keyring-store |
 | khronos-egl | 6.0.0 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
 | kurbo | 0.13.1 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, resvg |
 | lazy_static | 1.5.1 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, tracing-subscriber |
+| leb128fmt | 0.1.0 | `MIT OR Apache-2.0` | linked | all six | wasmtime |
 | lebe | 0.5.3 | `BSD-3-Clause` | linked | all six | gpui, gpui_platform, image |
-| libc | 0.2.191 | `MIT OR Apache-2.0` | linked | all six | direct, apple-native-keyring-store, dirs, fs4, +9 |
+| libc | 0.2.191 | `MIT OR Apache-2.0` | linked | all six | direct, apple-native-keyring-store, dirs, fs4, +12 |
 | libloading | 0.8.9 | `ISC` | linked | Linux | gpui_platform |
-| libm | 0.2.16 | `MIT` | linked | all six | gpui, gpui_platform, image, rav1e, +2 |
+| libm | 0.2.16 | `MIT` | linked | all six | gpui, gpui_platform, image, rav1e, +4 |
 | libopus_sys | 0.3.3 | `MIT` | linked | all six | opus2 |
 | linebender_resource_handle | 0.1.1 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform |
 | link-section | 0.19.4 | `Apache-2.0 OR MIT` | linked | macOS | gpui_platform |
 | linktime-proc-macro | 0.2.3 | `Apache-2.0 OR MIT` | proc-macro | macOS | gpui_platform |
-| linux-raw-sys | 0.12.1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | Linux | fs4, gpui_platform, zbus-secret-service-keyring-store |
-| litemap | 0.8.3 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
+| linux-raw-sys | 0.12.1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | Linux | fs4, gpui_platform, wasmtime, zbus-secret-service-keyring-store |
+| litemap | 0.8.3 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | litrs | 1.1.0 | `MIT OR Apache-2.0` | build | Linux | gpui_platform |
 | lock_api | 0.4.14 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| log | 0.4.35 | `MIT OR Apache-2.0` | linked | all six | apple-native-keyring-store, gpui, gpui_platform, keyring-core, +9 |
+| log | 0.4.35 | `MIT OR Apache-2.0` | linked | all six | apple-native-keyring-store, gpui, gpui_platform, keyring-core, +12 |
 | lyon_geom | 1.0.20 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
 | lyon_path | 1.0.19 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| mach2 | 0.6.0 | `BSD-2-Clause OR MIT OR Apache-2.0` | linked | macOS | direct, gpui_platform |
+| mach2 | 0.6.0 | `BSD-2-Clause OR MIT OR Apache-2.0` | linked | macOS | direct, gpui_platform, wasmtime |
 | macro_rules_attribute | 0.2.3 | `Apache-2.0 OR MIT OR Zlib` | linked | Linux | gpui_platform |
 | macro_rules_attribute-proc_macro | 0.2.3 | `Apache-2.0 OR MIT OR Zlib` | proc-macro | Linux | gpui_platform |
 | matchers | 0.2.0 | `MIT` | linked | all six | tracing-subscriber |
 | maybe-rayon | 0.1.1 | `MIT` | linked | all six | rav1e |
 | md-5 | 0.11.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
-| memchr | 2.8.4 | `Unlicense OR MIT` | linked | all six | futures, gpui, gpui_platform, rav1e, +4 |
+| memchr | 2.8.4 | `Unlicense OR MIT` | linked | all six | futures, gpui, gpui_platform, rav1e, +7 |
+| memfd | 0.6.6 | `MIT OR Apache-2.0` | linked | Linux | wasmtime |
 | memmap2 | 0.9.12 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
 | miniz_oxide | 0.8.9 | `MIT OR Zlib OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
 | miniz_oxide | 0.9.1 | `MIT OR Zlib OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
 | moxcms | 0.8.2 | `BSD-3-Clause OR Apache-2.0` | linked | all six | gpui, gpui_platform, image |
 | multiversion | 0.8.1 | `MIT OR Apache-2.0` | linked | Windows x64, Linux x64, macOS x64 | gpui, gpui_platform, image |
 | multiversion-macros | 0.8.1 | `MIT OR Apache-2.0` | proc-macro | Windows x64, Linux x64, macOS x64 | gpui, gpui_platform, image |
-| multiversion_no_op | 1.0.0 | `Apache-2.0 OR MIT` | proc-macro | Linux | gpui_platform |
+| multiversion_no_op | 1.0.0 | `Apache-2.0 OR MIT` | proc-macro | all six | gpui_platform, wasmtime |
 | naga | 31.0.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | naga-types | 31.0.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | new_debug_unreachable | 1.0.6 | `MIT` | linked | all six | rav1e |
 | no_std_io2 | 0.9.4 | `Apache-2.0 OR MIT` | linked | all six | rav1e |
-| nom | 8.0.0 | `MIT` | linked | all six | rav1e |
+| nom | 8.0.0 | `MIT` | linked | all six | rav1e, str0m |
 | noop_proc_macro | 0.3.0 | `MIT` | proc-macro | all six | rav1e |
 | notify-rust | 4.19.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | nu-ansi-term | 0.50.3 | `MIT` | linked | all six | tracing-subscriber |
@@ -1073,12 +1241,12 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | num-bigint | 0.4.8 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, rav1e, zbus-secret-service-keyring-store |
 | num-bigint-dig | 0.9.1 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
 | num-complex | 0.4.6 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| num-conv | 0.2.2 | `MIT OR Apache-2.0` | dev | all six | rcgen |
+| num-conv | 0.2.2 | `MIT OR Apache-2.0` | linked | all six | str0m |
 | num-derive | 0.4.2 | `MIT OR Apache-2.0` | proc-macro | all six | rav1e |
 | num-integer | 0.1.47 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, rav1e, rubato, zbus-secret-service-keyring-store |
 | num-iter | 0.1.46 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | num-rational | 0.4.2 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, rav1e, zbus-secret-service-keyring-store |
-| num-traits | 0.2.19 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, rav1e, +2 |
+| num-traits | 0.2.19 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, rav1e, +3 |
 | num_cpus | 1.17.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
 | objc-sys | 0.3.5 | `MIT` | linked | macOS | gpui_platform |
 | objc2 | 0.5.3 | `MIT` | linked | macOS | gpui_platform |
@@ -1097,9 +1265,11 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | objc2-security | 0.3.2 | `Zlib OR Apache-2.0 OR MIT` | linked | macOS | gpui_platform |
 | objc2-uniform-type-identifiers | 0.3.2 | `Zlib OR Apache-2.0 OR MIT` | linked | macOS | gpui_platform |
 | objc2-user-notifications | 0.3.2 | `Zlib OR Apache-2.0 OR MIT` | linked | macOS | gpui_platform |
+| object | 0.39.1 | `Apache-2.0 OR MIT` | linked | all six | wasmtime |
 | object | 0.40.0 | `Apache-2.0 OR MIT` | linked | Linux, macOS | gpui, gpui_platform |
-| once_cell | 1.21.4 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg, rustls, +4 |
+| once_cell | 1.21.4 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg, rustls, +6 |
 | oo7 | 0.7.3 | `MIT` | linked | Linux | gpui_platform |
+| opaque-debug | 0.3.1 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
 | open | 5.4.5 | `MIT` | linked | Linux | gpui_platform |
 | openssl-probe | 0.2.2 | `MIT OR Apache-2.0` | linked | Linux | rustls-platform-verifier, ureq |
 | option-ext | 0.2.0 | `MPL-2.0` | linked | all six | dirs, gpui_platform |
@@ -1114,8 +1284,10 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | pastey | 0.2.3 | `MIT OR Apache-2.0` | proc-macro | Linux | gpui_platform |
 | pathfinder_geometry | 0.5.1 | `MIT/Apache-2.0` | linked | Linux, macOS | gpui_platform |
 | pathfinder_simd | 0.5.7 | `MIT OR Apache-2.0` | linked | Linux, macOS | gpui_platform |
+| pbkdf2 | 0.12.2 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
 | pbkdf2 | 0.13.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
-| percent-encoding | 2.3.2 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, ureq |
+| pem-rfc7468 | 1.0.0 | `Apache-2.0 OR MIT` | linked | all six | str0m |
+| percent-encoding | 2.3.2 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, srt-protocol, ureq |
 | phf | 0.13.1 | `MIT` | linked | Linux | gpui_platform |
 | phf_generator | 0.13.1 | `MIT` | build | Linux | gpui_platform |
 | phf_macros | 0.13.1 | `MIT` | proc-macro | Linux | gpui_platform |
@@ -1123,50 +1295,59 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | pico-args | 0.5.0 | `MIT` | linked | all six | gpui, gpui_platform, resvg |
 | pin-project | 1.2.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform |
 | pin-project-internal | 1.2.0 | `Apache-2.0 OR MIT` | proc-macro | all six | gpui, gpui_platform |
-| pin-project-lite | 0.2.19 | `Apache-2.0 OR MIT` | linked | all six | futures, gpui, gpui_platform, tracing, +2 |
+| pin-project-lite | 0.2.19 | `Apache-2.0 OR MIT` | linked | all six | futures, gpui, gpui_platform, str0m, +3 |
 | piper | 0.2.5 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| pkcs8 | 0.11.0 | `Apache-2.0 OR MIT` | linked | all six | str0m |
 | pkg-config | 0.3.34 | `MIT OR Apache-2.0` | build | all six | gpui_platform, opus2 |
 | png | 0.18.1 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
 | polling | 3.12.0 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | pollster | 0.2.5 | `Apache-2.0/MIT` | dev | all six | gpui |
 | pollster | 0.4.0 | `Apache-2.0/MIT` | linked | all six | gpui, gpui_platform |
 | polycool | 0.4.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
+| polyval | 0.6.2 | `Apache-2.0 OR MIT` | linked | all six | srt-protocol |
 | postage | 0.5.0 | `MIT` | dev | all six | gpui |
-| potential_utf | 0.1.6 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| powerfmt | 0.2.1 | `MIT OR Apache-2.0` | dev | all six | rcgen |
-| ppv-lite86 | 0.2.21 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
+| postcard | 1.2.0 | `MIT OR Apache-2.0` | linked | all six | wasmtime |
+| potential_utf | 0.1.6 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| powerfmt | 0.2.1 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| ppv-lite86 | 0.2.21 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, srt-protocol, str0m |
 | presser | 0.3.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | proc-macro-crate | 3.5.0 | `MIT OR Apache-2.0` | build | Linux | gpui_platform, zbus-secret-service-keyring-store |
-| proc-macro2 | 1.0.107 | `MIT OR Apache-2.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +11 |
+| proc-macro2 | 1.0.107 | `MIT OR Apache-2.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +14 |
 | profiling | 1.0.18 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e |
 | profiling-procmacros | 1.0.18 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform, rav1e |
 | proptest | 1.12.0 | `MIT OR Apache-2.0` | dev | all six | gpui |
 | proptest-macro | 0.6.0 | `MIT OR Apache-2.0` | dev | all six | gpui |
+| pulley-interpreter | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| pulley-macros | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
 | pxfm | 0.2.1 | `BSD-3-Clause OR Apache-2.0` | linked | all six | gpui, gpui_platform, image |
 | qoi | 0.4.1 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform, image |
 | quick-error | 1.2.3 | `MIT/Apache-2.0` | dev | all six | gpui |
 | quick-error | 2.0.1 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg |
 | quick-xml | 0.41.0 | `MIT` | build | Linux | gpui_platform |
-| quote | 1.0.47 | `MIT OR Apache-2.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +11 |
-| rand | 0.10.5 | `MIT OR Apache-2.0` | dev | all six | gpui |
-| rand | 0.9.5 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| rand_chacha | 0.9.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| rand_core | 0.10.1 | `MIT OR Apache-2.0` | build (native macOS host) | macOS (dev on Windows, Linux) | gpui |
-| rand_core | 0.9.5 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
+| quote | 1.0.47 | `MIT OR Apache-2.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +14 |
+| rand | 0.10.5 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| rand | 0.8.8 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
+| rand | 0.9.5 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, str0m |
+| rand_chacha | 0.3.1 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
+| rand_chacha | 0.9.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, str0m |
+| rand_core | 0.10.1 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, str0m, zbus-secret-service-keyring-store |
+| rand_core | 0.6.4 | `MIT OR Apache-2.0` | linked | all six | srt-protocol, wasmtime |
+| rand_core | 0.9.5 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, str0m |
 | rand_xorshift | 0.5.0 | `MIT OR Apache-2.0` | dev | all six | gpui |
 | rangemap | 1.9.0 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
 | rav1e | 0.8.1 | `BSD-2-Clause` | linked | all six | direct |
 | raw-window-handle | 0.6.2 | `MIT OR Apache-2.0 OR Zlib` | linked | all six | direct, gpui, gpui_platform |
 | rayon | 1.12.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, rav1e |
 | rayon-core | 1.13.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, rav1e |
-| rcgen | 0.14.12 | `MIT OR Apache-2.0` | dev | all six | direct |
+| rcgen | 0.14.12 | `MIT OR Apache-2.0` | linked | all six | str0m |
 | read-fonts | 0.37.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | read-fonts | 0.41.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
 | ref-cast | 1.0.27 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
 | ref-cast-impl | 1.0.27 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform |
-| regex | 1.13.2 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| regex-automata | 0.4.19 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, tracing-subscriber |
-| regex-syntax | 0.8.12 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, tracing-subscriber |
+| regalloc2 | 0.15.4 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| regex | 1.13.2 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| regex-automata | 0.4.19 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, srt-protocol, tracing-subscriber |
+| regex-syntax | 0.8.12 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, srt-protocol, tracing-subscriber |
 | renderdoc-sys | 1.1.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | resvg | 0.49.0 | `Apache-2.0 OR MIT` | linked | all six | direct, gpui, gpui_platform |
 | rgb | 0.8.53 | `MIT` | linked | all six | gpui, gpui_platform, resvg |
@@ -1176,87 +1357,101 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | rubato | 5.1.1 | `MIT OR Apache-2.0` | linked | all six | direct |
 | rustc-demangle | 0.1.28 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform |
 | rustc-hash | 1.1.0 | `Apache-2.0/MIT` | linked | Linux | gpui_platform |
-| rustc-hash | 2.1.4 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform |
-| rustc_version | 0.4.1 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform |
-| rustix | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | Linux, macOS | fs4, gpui_platform, zbus-secret-service-keyring-store |
+| rustc-hash | 2.1.4 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, str0m, wasmtime |
+| rustc_version | 0.4.1 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, srt-protocol |
+| rustix | 1.1.6 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | Linux, macOS | fs4, gpui_platform, wasmtime, zbus-secret-service-keyring-store |
 | rustls | 0.23.49 | `Apache-2.0 OR ISC OR MIT` | linked | all six | direct, rustls-platform-verifier, ureq |
 | rustls-native-certs | 0.8.5 | `Apache-2.0 OR ISC OR MIT` | linked | Linux | rustls-platform-verifier, ureq |
-| rustls-pki-types | 1.16.0 | `MIT OR Apache-2.0` | linked | all six | rustls, rustls-platform-verifier, ureq |
+| rustls-pki-types | 1.16.0 | `MIT OR Apache-2.0` | linked | all six | rustls, rustls-platform-verifier, str0m, ureq |
 | rustls-platform-verifier | 0.7.1 | `MIT OR Apache-2.0` | linked | all six | direct, ureq |
 | rustls-webpki | 0.103.17 | `ISC` | linked | all six | rustls, rustls-platform-verifier, ureq |
-| rustversion | 1.0.23 | `MIT OR Apache-2.0` | proc-macro | Linux | gpui_platform |
+| rustversion | 1.0.23 | `MIT OR Apache-2.0` | proc-macro | all six | gpui_platform, wasmtime |
 | rusty-fork | 0.3.1 | `MIT/Apache-2.0` | dev | all six | gpui |
 | ryu | 1.0.23 | `Apache-2.0 OR BSL-1.0` | linked | all six | gpui, gpui_platform |
 | same-file | 1.0.6 | `Unlicense/MIT` | linked | Linux, macOS | gpui_platform |
 | schemars | 1.2.3 | `MIT` | linked | all six | gpui, gpui_platform |
 | schemars_derive | 1.2.3 | `MIT` | proc-macro | all six | gpui, gpui_platform |
 | scoped-tls | 1.0.1 | `MIT/Apache-2.0` | linked | Linux | gpui_platform |
-| scopeguard | 1.2.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
+| scopeguard | 1.2.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, wasmtime |
+| sctp-proto | 0.10.9 | `MIT OR Apache-2.0` | linked | all six | str0m |
 | seahash | 4.1.0 | `MIT` | linked | all six | gpui, gpui_platform |
+| sec1 | 0.8.1 | `Apache-2.0 OR MIT` | linked | all six | str0m |
 | secret-service | 5.2.0 | `MIT OR Apache-2.0` | linked | Linux | zbus-secret-service-keyring-store |
 | security-framework | 3.7.0 | `MIT OR Apache-2.0` | linked | macOS | apple-native-keyring-store, rustls-platform-verifier, ureq |
 | security-framework-sys | 2.17.0 | `MIT OR Apache-2.0` | linked | macOS | apple-native-keyring-store, rustls-platform-verifier, ureq |
 | self_cell | 1.3.0 | `Apache-2.0 OR GPL-2.0-only` | linked | Linux | gpui_platform |
-| semver | 1.0.28 | `MIT OR Apache-2.0` | linked | macOS (build on Windows, Linux) | gpui, gpui_platform |
-| serde | 1.0.230 | `MIT OR Apache-2.0` | linked | all six | direct, gpui, gpui_platform, zbus-secret-service-keyring-store |
+| semver | 1.0.28 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, wasmtime |
+| serde | 1.0.230 | `MIT OR Apache-2.0` | linked | all six | direct, gpui, gpui_platform, image, +6 |
 | serde_bytes | 0.11.19 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
-| serde_core | 1.0.230 | `MIT OR Apache-2.0` | linked | all six | apple-native-keyring-store, gpui, gpui_platform, keyring-core, +11 |
-| serde_derive | 1.0.230 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform, serde, zbus-secret-service-keyring-store |
+| serde_core | 1.0.230 | `MIT OR Apache-2.0` | linked | all six | apple-native-keyring-store, gpui, gpui_platform, image, +15 |
+| serde_derive | 1.0.230 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform, image, resvg, +6 |
 | serde_derive_internals | 0.30.0 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform |
 | serde_json | 1.0.157 | `MIT OR Apache-2.0` | linked | all six | direct, gpui, gpui_platform |
 | serde_repr | 0.1.21 | `MIT OR Apache-2.0` | proc-macro | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | serde_spanned | 0.6.9 | `MIT OR Apache-2.0` | build (native macOS host) | macOS | toml, toml_edit |
 | serde_spanned | 1.1.3 | `MIT OR Apache-2.0` | build | Windows | gpui, gpui_platform |
 | serde_urlencoded | 0.7.1 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform |
+| sha-1 | 0.10.1 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
 | sha1_smol | 1.0.1 | `BSD-3-Clause` | linked | Windows, Linux | gpui, gpui_platform, zbus-secret-service-keyring-store |
+| sha2 | 0.10.9 | `MIT OR Apache-2.0` | linked | all six | wasmtime |
 | sha2 | 0.11.3 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | sharded-slab | 0.1.7 | `MIT` | linked | all six | tracing-subscriber |
-| shlex | 2.0.1 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, opus2, ring, +3 |
+| shlex | 2.0.1 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, opus2, ring, +5 |
 | signal-hook-registry | 1.4.9 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| signature | 3.0.0 | `Apache-2.0 OR MIT` | linked | all six | str0m |
 | simd-adler32 | 0.3.10 | `MIT` | linked | all six | gpui, gpui_platform, image, resvg |
 | simd_helpers | 0.1.1 | `MIT` | proc-macro | all six | rav1e |
-| simdutf8 | 0.1.5 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
+| simdutf8 | 0.1.5 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, wasmtime |
 | simplecss | 0.2.2 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, resvg |
-| siphasher | 1.0.5 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
+| siphasher | 1.0.5 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg, srt-protocol |
 | skrifa | 0.40.0 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | skrifa | 0.44.0 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
-| slab | 0.4.12 | `MIT` | linked | all six | futures, gpui, gpui_platform, zbus-secret-service-keyring-store |
+| slab | 0.4.12 | `MIT` | linked | all six | futures, gpui, gpui_platform, str0m, +1 |
 | slotmap | 1.1.1 | `Zlib` | linked | all six | gpui, gpui_platform, resvg |
-| smallvec | 1.16.6 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg, +1 |
+| smallvec | 1.16.6 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, image, resvg, +3 |
 | smol | 2.0.2 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform |
 | smol_str | 0.3.7 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
 | socket2 | 0.6.7 | `MIT OR Apache-2.0` | linked | Linux (dev on Windows, macOS) | direct, gpui_platform |
 | spin | 0.10.1 | `MIT` | linked | all six | gpui, gpui_platform |
 | spin | 0.9.9 | `MIT` | linked | all six | gpui, gpui_platform |
 | spirv | 0.4.0+sdk-1.4.341.0 | `Apache-2.0` | linked | Linux | gpui_platform |
-| stable_deref_trait | 1.2.1 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e |
+| spki | 0.8.1 | `Apache-2.0 OR MIT` | linked | all six | str0m |
+| srt-protocol | 0.5.1 | `Apache-2.0` | linked | all six | direct |
+| stable_deref_trait | 1.2.1 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e, srt-protocol |
 | static_assertions | 1.1.0 | `MIT OR Apache-2.0` | linked | Windows, Linux (dev on macOS) | gpui_platform |
+| str0m | 0.26.0 | `MIT OR Apache-2.0` | linked | all six | direct |
+| str0m-aws-lc-rs | 0.7.0 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| str0m-proto | 0.8.0 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| streaming-stats | 0.2.3 | `Unlicense/MIT` | linked | all six | srt-protocol |
 | strict-num | 0.1.1 | `MIT` | linked | all six | gpui, gpui_platform, resvg |
 | strum | 0.28.0 | `MIT` | linked | all six | gpui, gpui_platform |
 | strum_macros | 0.28.0 | `MIT` | proc-macro | all six | gpui, gpui_platform |
-| subtle | 2.6.1 | `BSD-3-Clause` | linked | all six | gpui_platform, rustls, rustls-platform-verifier, ureq |
+| subtle | 2.6.1 | `BSD-3-Clause` | linked | all six | gpui_platform, rustls, rustls-platform-verifier, srt-protocol, +3 |
 | svg_fmt | 0.4.5 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform |
 | svgtypes | 0.16.2 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, resvg |
 | swash | 0.2.10 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform |
-| syn | 2.0.119 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, image, rav1e, +8 |
-| syn | 3.0.10 | `MIT OR Apache-2.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +7 |
-| synstructure | 0.14.0 | `MIT` | build | all six | gpui, gpui_platform |
+| syn | 2.0.119 | `MIT OR Apache-2.0` | build | all six | gpui, gpui_platform, image, rav1e, +11 |
+| syn | 3.0.10 | `MIT OR Apache-2.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +10 |
+| synstructure | 0.14.0 | `MIT` | build | all six | gpui, gpui_platform, srt-protocol |
 | sys-locale | 0.3.2 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | taffy | 0.16.1 | `MIT` | linked | all six | gpui, gpui_platform |
+| take-until | 0.2.0 | `MIT` | linked | all six | srt-protocol |
 | target-features | 0.1.6 | `MIT OR Apache-2.0` | linked | Windows x64, Linux x64, macOS x64 | gpui, gpui_platform, image |
+| target-lexicon | 0.13.6 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
 | tempfile | 3.27.0 | `MIT OR Apache-2.0` | build (native macOS host) | macOS (dev on Windows, Linux) | gpui |
-| thiserror | 1.0.69 | `MIT OR Apache-2.0` | linked | all six | direct, gpui_platform |
-| thiserror | 2.0.21 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e |
-| thiserror-impl | 1.0.69 | `MIT OR Apache-2.0` | proc-macro | all six | gpui_platform, thiserror |
-| thiserror-impl | 2.0.21 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform, rav1e |
+| termcolor | 1.4.1 | `Unlicense OR MIT` | linked | all six | wasmtime |
+| thiserror | 1.0.69 | `MIT OR Apache-2.0` | linked | all six | direct, gpui_platform, srt-protocol |
+| thiserror | 2.0.21 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, rav1e, str0m, +1 |
+| thiserror-impl | 1.0.69 | `MIT OR Apache-2.0` | proc-macro | all six | gpui_platform, srt-protocol, thiserror |
+| thiserror-impl | 2.0.21 | `MIT OR Apache-2.0` | proc-macro | all six | gpui, gpui_platform, rav1e, str0m, +1 |
 | thread_local | 1.1.10 | `MIT OR Apache-2.0` | linked | all six | tracing-subscriber |
 | tiff | 0.11.3 | `MIT` | linked | all six | gpui, gpui_platform, image |
-| time | 0.3.55 | `MIT OR Apache-2.0` | dev | all six | rcgen |
-| time-core | 0.1.9 | `MIT OR Apache-2.0` | dev | all six | rcgen |
+| time | 0.3.55 | `MIT OR Apache-2.0` | linked | all six | str0m |
+| time-core | 0.1.9 | `MIT OR Apache-2.0` | linked | all six | str0m |
 | tiny-keccak | 2.0.2 | `CC0-1.0` | build | Linux | gpui_platform |
 | tiny-skia | 0.12.0 | `BSD-3-Clause` | linked | all six | gpui, gpui_platform, resvg |
 | tiny-skia-path | 0.12.0 | `BSD-3-Clause` | linked | all six | gpui, gpui_platform, resvg |
-| tinystr | 0.8.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
+| tinystr | 0.8.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | tinyvec | 1.13.3 | `Zlib OR Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, resvg |
 | toml | 0.8.23 | `MIT OR Apache-2.0` | build (native macOS host) | macOS | cbindgen |
 | toml | 1.2.3+spec-1.1.0 | `MIT OR Apache-2.0` | build | Windows | gpui, gpui_platform |
@@ -1267,38 +1462,55 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | toml_parser | 1.1.7+spec-1.1.0 | `MIT OR Apache-2.0` | build | Windows, Linux | gpui, gpui_platform, zbus-secret-service-keyring-store |
 | toml_write | 0.1.2 | `MIT OR Apache-2.0` | build (native macOS host) | macOS | toml_edit |
 | toml_writer | 1.2.0+spec-1.1.0 | `MIT OR Apache-2.0` | build | Windows | gpui, gpui_platform |
-| tracing | 0.1.44 | `MIT` | linked | all six | direct, gpui_platform, tracing-subscriber, zbus-secret-service-keyring-store |
-| tracing-attributes | 0.1.32 | `MIT` | proc-macro | all six | gpui_platform, tracing, tracing-subscriber, zbus-secret-service-keyring-store |
-| tracing-core | 0.1.37 | `MIT` | linked | all six | gpui_platform, tracing, tracing-subscriber, zbus-secret-service-keyring-store |
+| tracing | 0.1.44 | `MIT` | linked | all six | direct, gpui_platform, str0m, tracing-subscriber, +1 |
+| tracing-attributes | 0.1.32 | `MIT` | proc-macro | all six | gpui_platform, str0m, tracing, tracing-subscriber, +1 |
+| tracing-core | 0.1.37 | `MIT` | linked | all six | gpui_platform, str0m, tracing, tracing-subscriber, +1 |
 | tracing-log | 0.2.0 | `MIT` | linked | all six | tracing-subscriber |
 | tracing-subscriber | 0.3.23 | `MIT` | linked | all six | direct |
 | ttf-parser | 0.25.1 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
-| typenum | 1.20.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
+| typenum | 1.20.1 | `MIT OR Apache-2.0` | linked | all six | gpui_platform, srt-protocol, str0m, wasmtime, +1 |
 | unarray | 0.1.4 | `MIT OR Apache-2.0` | dev | all six | gpui |
 | unicode-bidi | 0.3.18 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
-| unicode-ident | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +11 |
+| unicode-ident | 1.0.27 | `(MIT OR Apache-2.0) AND Unicode-3.0` | linked | Linux (build on Windows, macOS) | async-trait, futures, gpui, gpui_platform, +14 |
 | unicode-linebreak | 0.1.5 | `Apache-2.0` | linked | Linux | gpui_platform |
 | unicode-script | 0.5.9 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
 | unicode-segmentation | 1.14.0 | `MIT OR Apache-2.0` | linked | all six | direct, gpui, gpui_platform |
 | unicode-vo | 0.1.0 | `MIT/Apache-2.0` | linked | all six | gpui, gpui_platform, resvg |
-| unicode-width | 0.2.3 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
+| unicode-width | 0.2.3 | `MIT OR Apache-2.0` | linked | Linux (dev on Windows, macOS) | gpui_platform, wat |
+| universal-hash | 0.5.1 | `MIT OR Apache-2.0` | linked | all six | srt-protocol |
 | untrusted | 0.9.0 | `ISC` | linked | all six | ring, rustls, rustls-platform-verifier, ureq |
 | ureq | 3.6.0 | `MIT OR Apache-2.0` | linked | all six | direct |
 | ureq-proto | 0.7.2 | `MIT OR Apache-2.0` | linked | all six | ureq |
-| url | 2.5.9 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform |
+| url | 2.5.9 | `MIT OR Apache-2.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | usvg | 0.49.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, resvg |
 | utf8-zero | 0.8.1 | `MIT OR Apache-2.0` | linked | all six | ureq |
-| utf8_iter | 1.1.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform |
-| utf_types | 1.0.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform |
+| utf8_iter | 1.1.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, srt-protocol |
+| utf_types | 1.0.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, srt-protocol |
 | uuid | 1.29.3 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, zbus-secret-service-keyring-store |
 | v_frame | 0.3.9 | `BSD-2-Clause` | linked | all six | rav1e |
-| version_check | 0.9.5 | `MIT/Apache-2.0` | build | all six | gpui, gpui_platform, resvg, winresource |
+| version_check | 0.9.5 | `MIT/Apache-2.0` | build | all six | gpui, gpui_platform, resvg, srt-protocol, +2 |
 | visibility | 0.1.1 | `Zlib OR MIT OR Apache-2.0` | proc-macro | all six | rubato |
 | vswhom | 0.1.0 | `MIT` | build | Windows | gpui, gpui_platform |
 | vswhom-sys | 0.1.3 | `MIT` | build | Windows | gpui, gpui_platform |
 | wait-timeout | 0.2.1 | `MIT/Apache-2.0` | dev | all six | gpui |
 | waker-fn | 1.2.0 | `Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform |
 | walkdir | 2.5.1 | `Unlicense/MIT` | linked | Linux, macOS | gpui_platform |
+| wasm-encoder | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | all six | wasmtime |
+| wasm-metadata | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | build | all six | wasmtime |
+| wasmparser | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | all six | wasmtime |
+| wasmprinter | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | linked | all six | wasmtime |
+| wasmtime | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | direct |
+| wasmtime-environ | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-component-macro | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
+| wasmtime-internal-component-util | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-core | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-cranelift | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-jit-icache-coherence | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-unwinder | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | linked | all six | wasmtime |
+| wasmtime-internal-versioned-export-macros | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | proc-macro | all six | wasmtime |
+| wasmtime-internal-wit-bindgen | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | build | all six | wasmtime |
+| wast | 254.0.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | dev | all six | wat |
+| wat | 1.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | dev | all six | direct |
 | wayland-backend | 0.3.17 | `MIT` | linked | Linux | gpui_platform |
 | wayland-client | 0.31.15 | `MIT` | linked | Linux | gpui_platform |
 | wayland-cursor | 0.31.14 | `MIT` | linked | Linux | gpui_platform |
@@ -1317,6 +1529,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | wgpu-sync | 31.0.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | wgpu-types | 31.0.1 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | which | 8.0.7 | `MIT` | linked | Windows | gpui, gpui_platform |
+| winapi-util | 0.1.11 | `Unlicense OR MIT` | linked | Windows | wasmtime |
 | windowfunctions | 0.1.1 | `MIT` | linked | all six | rubato |
 | windows | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | direct |
 | windows | 0.62.2 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
@@ -1331,7 +1544,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | windows-interface | 0.101.0 | `MIT OR Apache-2.0` | proc-macro | Windows | windows, windows-core |
 | windows-interface | 0.59.3 | `MIT OR Apache-2.0` | proc-macro | Windows | gpui, gpui_platform |
 | windows-link | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4, windows, windows-core |
-| windows-link | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, rustls-platform-verifier, tracing-subscriber, +2 |
+| windows-link | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform, rustls-platform-verifier, tracing-subscriber, +3 |
 | windows-native-keyring-store | 1.1.0 | `MIT OR Apache-2.0` | linked | Windows | direct |
 | windows-numerics | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
 | windows-numerics | 0.3.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
@@ -1343,7 +1556,7 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | windows-strings | 0.5.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
 | windows-sys | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | dirs, fs4 |
 | windows-sys | 0.52.0 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
-| windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, windows-native-keyring-store |
+| windows-sys | 0.61.2 | `MIT OR Apache-2.0` | linked | Windows | rustls-platform-verifier, tracing-subscriber, ureq, wasmtime, +1 |
 | windows-targets | 0.52.6 | `MIT OR Apache-2.0` | linked | Windows arm64 | ring, rustls, rustls-platform-verifier, ureq |
 | windows-threading | 0.101.0 | `MIT OR Apache-2.0` | linked | Windows | windows |
 | windows-threading | 0.2.1 | `MIT OR Apache-2.0` | linked | Windows | gpui, gpui_platform |
@@ -1353,19 +1566,22 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | winnow | 1.0.5 | `MIT` | linked | Linux (build on Windows) | gpui, gpui_platform, zbus-secret-service-keyring-store |
 | winreg | 0.56.0 | `MIT` | build | Windows | gpui, gpui_platform |
 | winresource | 0.1.34 | `MIT` | build | all six | direct |
-| writeable | 0.6.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
+| wit-component | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | build | all six | wasmtime |
+| wit-parser | 0.254.2 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` | build | all six | wasmtime |
+| writeable | 0.6.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
 | x11rb | 0.13.2 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
 | x11rb-protocol | 0.13.2 | `MIT OR Apache-2.0` | linked | Linux | gpui_platform |
+| x509-cert | 0.3.2 | `Apache-2.0 OR MIT` | linked | all six | str0m |
 | xcursor | 0.3.12 | `MIT` | linked | Linux | gpui_platform |
 | xkbcommon | 0.8.0 | `MIT` | linked | Linux | gpui_platform |
 | xkeysym | 0.2.1 | `MIT OR Apache-2.0 OR Zlib` | linked | Linux | gpui_platform |
 | xmlwriter | 0.1.0 | `MIT` | linked | all six | gpui, gpui_platform, resvg |
 | y4m | 0.8.0 | `MIT` | linked | all six | rav1e |
-| yasna | 0.6.0 | `MIT OR Apache-2.0` | dev | all six | rcgen |
+| yasna | 0.6.0 | `MIT OR Apache-2.0` | linked | all six | str0m |
 | yazi | 0.2.2 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform |
 | yeslogic-fontconfig-sys | 6.0.2 | `MIT` | linked | Linux | gpui_platform |
-| yoke | 0.8.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| yoke-derive | 0.8.4 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform |
+| yoke | 0.8.4 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| yoke-derive | 0.8.4 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
 | zbus | 5.19.0 | `MIT` | linked | Linux | gpui_platform, zbus-secret-service-keyring-store |
 | zbus | 6.6.0 | `MIT` | linked | Linux | gpui_platform |
 | zbus-lockstep | 0.5.2 | `MIT` | linked | Linux | gpui_platform |
@@ -1382,15 +1598,15 @@ dependency (the tables say "direct"). `in_cargo_deny_graph` says whether
 | zed-xim-ctext | 0.3.0 | `MIT` | linked | Linux | gpui_platform |
 | zed-xim-parser | 0.3.0 | `MIT` | linked | Linux | gpui_platform |
 | zeno | 0.3.3 | `Apache-2.0 OR MIT` | linked | Linux | gpui_platform |
-| zerocopy | 0.8.66 | `BSD-2-Clause OR Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, image |
-| zerocopy-derive | 0.8.66 | `BSD-2-Clause OR Apache-2.0 OR MIT` | proc-macro | all six | gpui, gpui_platform, image |
-| zerofrom | 0.1.8 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| zerofrom-derive | 0.1.8 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform |
-| zeroize | 1.9.2 | `Apache-2.0 OR MIT` | linked | all six | gpui_platform, rustls, rustls-platform-verifier, ureq, +2 |
-| zeroize_derive | 1.5.0 | `Apache-2.0 OR MIT` | proc-macro | Linux | gpui_platform, rustls, rustls-platform-verifier, ureq, +1 |
-| zerotrie | 0.2.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| zerovec | 0.11.9 | `Unicode-3.0` | linked | all six | gpui, gpui_platform |
-| zerovec-derive | 0.11.7 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform |
+| zerocopy | 0.8.66 | `BSD-2-Clause OR Apache-2.0 OR MIT` | linked | all six | gpui, gpui_platform, image, srt-protocol, +1 |
+| zerocopy-derive | 0.8.66 | `BSD-2-Clause OR Apache-2.0 OR MIT` | proc-macro | all six | gpui, gpui_platform, image, srt-protocol, +1 |
+| zerofrom | 0.1.8 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| zerofrom-derive | 0.1.8 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
+| zeroize | 1.9.2 | `Apache-2.0 OR MIT` | linked | all six | gpui_platform, rustls, rustls-platform-verifier, str0m, +3 |
+| zeroize_derive | 1.5.0 | `Apache-2.0 OR MIT` | proc-macro | Linux | gpui_platform, rustls, rustls-platform-verifier, str0m, +2 |
+| zerotrie | 0.2.5 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| zerovec | 0.11.9 | `Unicode-3.0` | linked | all six | gpui, gpui_platform, srt-protocol |
+| zerovec-derive | 0.11.7 | `Unicode-3.0` | proc-macro | all six | gpui, gpui_platform, srt-protocol |
 | zgvariant | 2.0.0 | `MIT` | linked | Linux | gpui_platform |
 | zgvariant_derive | 2.0.0 | `MIT` | proc-macro | Linux | gpui_platform |
 | zmij | 1.0.23 | `MIT` | linked | all six | gpui, gpui_platform, serde_json |
@@ -1414,6 +1630,7 @@ targets, and in none of the trees.
 
 | Crate | Version | Licence (declared) | Kind | Targets | Pulled in by |
 |---|---|---|---|---|---|
+| addr2line | 0.26.1 | `Apache-2.0 OR MIT` | not built | all six | wasmtime |
 | alloca | 0.4.0 | `MIT` | not built | all six | criterion |
 | anes | 0.1.6 | `MIT OR Apache-2.0` | not built | all six | criterion |
 | anstyle | 1.0.14 | `MIT OR Apache-2.0` | not built | all six | clap_builder |
@@ -1425,7 +1642,6 @@ targets, and in none of the trees.
 | block2 | 0.5.1 | `MIT` | not built | macOS | objc2-app-kit, objc2-core-data, objc2-core-image, objc2-foundation, +2 |
 | borsh | 1.8.1 | `MIT OR Apache-2.0` | not built | all six | bit-vec |
 | borsh-derive | 1.8.1 | `Apache-2.0` | not built | all six | borsh |
-| bumpalo | 3.20.4 | `MIT OR Apache-2.0` | not built | all six | wasm-bindgen-macro-support |
 | c-enum | 0.2.3 | `MIT OR Apache-2.0` | not built | Linux | perf-event-data, perf-event2 |
 | cast | 0.3.0 | `MIT OR Apache-2.0` | not built | all six | criterion, criterion-plot |
 | ciborium | 0.2.2 | `Apache-2.0` | not built | all six | criterion |
@@ -1434,15 +1650,17 @@ targets, and in none of the trees.
 | clap | 4.6.7 | `MIT OR Apache-2.0` | not built | all six | criterion |
 | clap_builder | 4.6.7 | `MIT OR Apache-2.0` | not built | all six | clap |
 | clap_lex | 1.1.1 | `MIT OR Apache-2.0` | not built | all six | clap_builder |
+| cpp_demangle | 0.5.1 | `MIT OR Apache-2.0` | not built | all six | wasmtime-environ |
 | criterion | 0.8.2 | `Apache-2.0 OR MIT` | not built | all six | gpui_bench_metrics |
 | criterion-plot | 0.8.2 | `Apache-2.0 OR MIT` | not built | all six | criterion |
 | data-encoding | 2.11.1 | `MIT` | not built | all six | x509-parser |
 | der-parser | 10.0.0 | `MIT OR Apache-2.0` | not built | all six | x509-parser |
+| embedded-io | 0.4.0 | `MIT OR Apache-2.0` | not built | all six | postcard |
+| embedded-io | 0.6.1 | `MIT OR Apache-2.0` | not built | all six | postcard |
 | gpui_bench_metrics | 0.3.0 | `Apache-2.0` | not built | all six | gpui |
 | imgref | 1.12.3 | `CC0-1.0 OR Apache-2.0` | not built | all six | loop9, ravif |
 | itertools | 0.13.0 | `MIT OR Apache-2.0` | not built | all six | criterion, criterion-plot |
 | jiff-static | 0.2.46 | `Unlicense OR MIT` | not built | all six | jiff |
-| jobserver | 0.1.35 | `MIT OR Apache-2.0` | not built | all six | cc |
 | loop9 | 0.1.5 | `MIT` | not built | all six | ravif |
 | memoffset | 0.9.1 | `MIT` | not built | Linux | perf-event-open-sys2 |
 | minimal-lexical | 0.2.1 | `MIT/Apache-2.0` | not built | all six | nom |
@@ -1463,23 +1681,21 @@ targets, and in none of the trees.
 | plotters | 0.3.7 | `MIT` | not built | all six | criterion |
 | plotters-backend | 0.3.7 | `MIT` | not built | all six | plotters, plotters-svg |
 | plotters-svg | 0.3.7 | `MIT` | not built | all six | plotters |
-| rand | 0.8.8 | `MIT OR Apache-2.0` | not built | Linux | zed-scap |
-| rand_chacha | 0.3.1 | `MIT OR Apache-2.0` | not built | Linux | rand |
-| rand_core | 0.6.4 | `MIT OR Apache-2.0` | not built | Linux | rand, rand_chacha |
 | ravif | 0.13.0 | `BSD-3-Clause` | not built | all six | image |
 | rusticata-macros | 4.1.0 | `MIT/Apache-2.0` | not built | all six | asn1-rs, der-parser, x509-parser |
 | synstructure | 0.13.2 | `MIT` | not built | all six | asn1-rs-derive |
 | sysinfo | 0.31.4 | `MIT` | not built | Windows, Linux | zed-scap |
-| termcolor | 1.4.1 | `Unlicense OR MIT` | not built | Linux | codespan-reporting |
 | time-macros | 0.2.32 | `MIT OR Apache-2.0` | not built | all six | time |
 | tinytemplate | 1.2.1 | `Apache-2.0 OR MIT` | not built | all six | criterion |
 | tokio | 1.54.2 | `MIT` | not built | Linux | zbus |
+| untrusted | 0.7.1 | `ISC` | not built | all six | aws-lc-rs |
 | wasm-bindgen | 0.2.130 | `MIT OR Apache-2.0` | not built | all six | rav1e |
 | wasm-bindgen-macro | 0.2.130 | `MIT OR Apache-2.0` | not built | all six | wasm-bindgen |
 | wasm-bindgen-macro-support | 0.2.130 | `MIT OR Apache-2.0` | not built | all six | wasm-bindgen-macro |
 | wasm-bindgen-shared | 0.2.130 | `MIT OR Apache-2.0` | not built | all six | wasm-bindgen, wasm-bindgen-macro-support |
+| wasmtime-internal-fiber | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | not built | all six | wasmtime |
+| wasmtime-internal-jit-debug | 48.0.12 | `Apache-2.0 WITH LLVM-exception` | not built | all six | wasmtime |
 | winapi | 0.3.9 | `MIT/Apache-2.0` | not built | Windows | ntapi, page_size |
-| winapi-util | 0.1.11 | `Unlicense OR MIT` | not built | Windows | same-file, walkdir |
 | windows | 0.57.0 | `MIT OR Apache-2.0` | not built | Windows | sysinfo |
 | windows | 0.61.3 | `MIT OR Apache-2.0` | not built | Windows | windows-capture, zed-scap |
 | windows-capture | 1.5.0 | `MIT` | not built | Windows | zed-scap |

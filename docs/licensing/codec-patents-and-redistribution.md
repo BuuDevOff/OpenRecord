@@ -30,8 +30,8 @@ the project licence. Crate licences are in
 - **What the application produces today:** video in H.264 from the NVIDIA
   encoder when one is present, otherwise in AV1 from rav1e; audio in
   AAC-LC from Windows, in Opus from libopus, or in FLAC or PCM from Open
-  Record's own code. It records to files and streams to destinations. HEVC
-  is implemented and not selectable; VP8 and VP9 have no encoder.
+  Record's own code. It records to files and streams to destinations. HEVC,
+  VP8 and VP9 are implemented and not selectable.
 - **H.264 and HEVC are covered by patent pools** (Via LA for AVC; Access
   Advance for HEVC, which also took over Via LA's HEVC programme). Their
   royalties attach to end products; Via LA's AVC terms also cover some
@@ -46,13 +46,14 @@ the project licence. Crate licences are in
   Sisvel also runs an AV1 pool; its page names consumer products, not
   software.
 - **AAC** comes from the encoder that Windows provides, in recordings and
-  in every stream. Via LA's AAC programme charges for encoder products
+  in RTMP and SRT streams. Via LA's AAC programme charges for encoder products
   and nothing for content.
 - **FLAC and PCM** are written by Open Record's own encoder; the FLAC
   project describes its format as unencumbered by patents. **Opus** is
   encoded by libopus, linked into the program (ADR-0310): BSD-3-Clause,
-  with royalty-free patent licences. **VP8 and VP9** are names in the
-  ports only; MP3 is absent. Lossy WebP images, which are VP8 key frames,
+  with royalty-free patent licences. **VP8 and VP9** come only
+  from an encoder the system has, which the application does not select;
+  MP3 is absent. Lossy WebP images, which are VP8 key frames,
   are decoded when a user adds a still image.
 - **Nothing is redistributed:** NVENC, AMF and Intel runtimes come with
   the drivers and Media Foundation with Windows (ADR-0062). Windows N
@@ -76,22 +77,22 @@ Three levels, from the code on 2026-12-22:
      picks `NvencH264` when the NVIDIA encoder is available and
      `SoftwareAv1` (rav1e) otherwise, for Record and for Go Live.
    - Audio: AAC-LC through the Media Foundation encoder
-     (`crates/audio-codecs/src/mf.rs`), and FLAC and PCM from
-     `crates/audio-codecs/src/flac.rs` and `pcm.rs` for tracks recorded in
-     Matroska (ADR-0080, ADR-0226). A stream always carries AAC.
-   - Containers: fragmented and classic MP4, MOV and Matroska.
-   - Streaming over RTMP and RTMPS (`crates/streaming`).
+     (`crates/audio-codecs/src/mf.rs`); Opus from libopus
+     (`src/opus.rs`) for recorded tracks and WHIP; FLAC and PCM from
+     `src/flac.rs` and `src/pcm.rs` for tracks recorded in Matroska
+     (ADR-0080, ADR-0226). RTMP and SRT streams carry AAC.
+   - Containers: fragmented and classic MP4, MOV, Matroska and WebM.
+   - Streaming over RTMP, RTMPS, SRT and WHIP (`crates/streaming`,
+     ADR-0312).
    - Decoding, through Windows: the video files a user adds as sources,
      and AAC tracks for the stem export. Still images are decoded by the
      `image` crate (BMP, GIF, JPEG, PNG and WebP); lossy WebP is the VP8
      key-frame format (WebP container specification).
 2. **Implemented, not reachable from the application.** HEVC through
-   `crates/nvenc`, and H.264 and HEVC through a hardware encoder of the
-   system or Microsoft's own (`crates/encoding/src/media_foundation.rs`,
-   ADR-0237): the application selects none of them.
-3. **Named only.** VP8 and VP9 are in the ports' enums and accepted
-   by the muxers; Open Record has no encoder for them. MP3 appears
-   nowhere.
+   `crates/nvenc`, and H.264, HEVC, VP8 and VP9 through an encoder the
+   system has (`crates/encoding/src/media_foundation.rs`, ADR-0237): the
+   application selects none of them.
+3. **Absent.** MP3 appears nowhere.
 
 On Linux and macOS the application records nothing yet.
 
@@ -106,7 +107,7 @@ these formats is produced.
 | H.264/AVC | Via LA AVC pool, royalties per encoder or decoder unit and on some content; bilateral licences also possible | shipped: NVENC | not established; see [H.264](#h264avc) |
 | HEVC/H.265 | Access Advance (HEVC Advance), and the former Via LA HEVC/VVC programme now run by Access Advance | implemented (NVENC, Media Foundation), not selectable | not established; the application produces none |
 | AV1 | AOMedia Patent License 1.0 (royalty-free, with conditions); Sisvel AV1 pool for consumer products | shipped: rav1e | AOMedia licensors to each licensee directly; Sisvel's scope for software not stated |
-| VP8 / VP9 | Google's additional IP rights grant for its own WebM code; Sisvel VP9 pool for consumer products | VP8 key frames decoded for lossy WebP stills; no VP8 or VP9 video | not established for `image-webp` |
+| VP8 / VP9 | Google's additional IP rights grant for its own WebM code; Sisvel VP9 pool for consumer products | VP8 key frames decoded for lossy WebP stills; encoders of the system implemented (Media Foundation), not selectable | not established for `image-webp` |
 | AAC | Via LA AAC programme: encoder and decoder products; no fees on content | shipped: Media Foundation, recordings and streams | Media Foundation is part of Windows; Microsoft's terms not read |
 | Opus | royalty-free licences from Xiph.Org, Broadcom and Microsoft/Skype, with conditions | shipped: libopus, recordings | the licensors to each user directly, by the notices in its `COPYING` |
 | FLAC | the project describes the format as unencumbered by patents | shipped: Open Record's own encoder, Matroska recordings | not applicable |
@@ -204,7 +205,8 @@ these formats is produced.
   consumer products, EUR 0.24 for display devices (0.18 when compliant)
   and EUR 0.08 for non-display devices (0.06). Software is not
   addressed. No VP8 pool was looked up.
-- **Open Record's path:** no VP8 or VP9 video. The pure Rust
+- **Open Record's path:** the application produces no VP8 or VP9 video.
+  The pure Rust
   `image-webp` 0.2.5, linked on all six targets through `image`, decodes
   lossy WebP stills, which are VP8 key frames. Google's grant covers
   Google's own code, so on its face it does not cover `image-webp`.
@@ -261,7 +263,7 @@ encoder runtimes. This section records what the vendors' own pages say.
 | Intel runtime (oneVPL) | through Media Foundation first; oneVPL deferred (ADR-0062) | libvpl dispatcher: MIT. Runtimes: Intel VPL GPU Runtime for Iris Xe and newer, Media SDK for older graphics. The repository page does not say how runtimes ship or address patents. Not redistributed by Open Record. |
 | Cisco openh264 binaries | not a dependency | conditions in [the upstream audit](../research/upstream-audit.md#openh264): download to the user's device rather than bundling, a switch to turn it off, Cisco's attribution and licence text, patent coverage only for Cisco's own binary. |
 | FFmpeg builds | test tool in CI only | licence depends on configure flags ([the upstream audit](../research/upstream-audit.md#ffmpeg)). A dynamically linked LGPL-2.1 build would require, under LGPL-2.1 §6, terms that allow users to modify the work for their own use and to reverse engineer it to debug those modifications, plus the library's notices; whether `LICENSE` 0.2-DRAFT meets that was not analysed. |
-| wasmtime, sentry-rust | wasmtime was allowed by the owner on 2026-12-22 (the [matrix](dependency-license-matrix.md) says whether it is linked); sentry-rust is not a dependency | `Apache-2.0 WITH LLVM-exception` and MIT respectively, both in the `deny.toml` allow-list ([the upstream audit](../research/upstream-audit.md#wasmtime)); adoption would add their crates to the notices file. |
+| wasmtime, sentry-rust | wasmtime is linked (ADR-0311, allowed by the owner on 2026-12-22); sentry-rust is not a dependency | `Apache-2.0 WITH LLVM-exception` and MIT respectively, both in the `deny.toml` allow-list ([the upstream audit](../research/upstream-audit.md#wasmtime)); the notices of a release hold the texts of the linked ones. |
 
 ### Media Foundation on Windows N editions
 

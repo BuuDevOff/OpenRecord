@@ -105,7 +105,11 @@ their copyrights are acknowledged:
   dependency on Linux, through GPUI's `gpui_renderer_wgpu`; Open Record
   does not use it directly.
 
-- CPAL, openh264, wasmtime, sentry-rust — see each project's
+- wasmtime — licensed under the Apache License, Version 2.0, with the
+  LLVM exception. See https://github.com/bytecodealliance/wasmtime . Open
+  Record runs component plugins with it (ADR-0311).
+
+- CPAL, openh264, sentry-rust — see each project's
   repository for copyright and license information. These are listed here
   as planned integration targets; obligations will be transcribed into
   this NOTICE and the SBOM when integration occurs.
