@@ -152,6 +152,8 @@ pub struct ProductionView {
     studio: Entity<StudioBar>,
     /// The strips of the audio mixer (ADR-0074).
     mixer: Entity<MixerPanel>,
+    /// The mixer dock's tab and its patchbay (ADR-0151).
+    mixer_dock: mixer::DockTabs,
     /// The layout of the tab: splits, folded panels, the mixer's dock,
     /// preview only and saved layouts (ADR-0041).
     workspace: Workspace,
@@ -246,6 +248,7 @@ impl ProductionView {
             stage,
             studio,
             mixer,
+            mixer_dock: mixer::DockTabs::default(),
             workspace,
             channels: ChannelList::default(),
             channel_focus: HashMap::new(),
@@ -358,8 +361,7 @@ impl ProductionView {
             .is_none_or(|arranged| arranged.mixer != workspace::model::MixerPlace::Hidden);
         let open =
             self.gate.is_running() && !layout.preview_only && !layout.collapsed.mixer && placed;
-        self.mixer
-            .update(cx, |mixer, cx| mixer.set_metering(open, cx));
+        self.mixer_dock.sync_metering(&self.mixer, open, cx);
     }
 
     /// Leave the focus on `stop`, a Tab stop outside the view, when Tab

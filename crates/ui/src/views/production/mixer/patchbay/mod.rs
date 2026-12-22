@@ -314,18 +314,6 @@ impl PatchbayView {
         self.request(Request::Edit(Box::new(build)), select_new, cx);
     }
 
-    /// Set the peak levels the links show activity from, by source node.
-    pub(crate) fn set_levels(
-        &mut self,
-        levels: BTreeMap<NodeRef, f32>,
-        cx: &mut Context<'_, Self>,
-    ) {
-        if levels != self.levels {
-            self.levels = levels;
-            cx.notify();
-        }
-    }
-
     /// Run the meter loop (`on`) or stop it: Production runs it while
     /// the patchbay is shown.
     pub(crate) fn set_metering(&mut self, on: bool, cx: &mut Context<'_, Self>) {
@@ -351,6 +339,7 @@ impl PatchbayView {
     }
 
     /// Whether the meter loop runs.
+    #[cfg(test)]
     pub(crate) fn is_metering(&self) -> bool {
         self.metering.is_some()
     }
@@ -375,27 +364,33 @@ impl PatchbayView {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn scene(&self) -> &Scene {
         &self.scene
     }
 
+    #[cfg(test)]
     pub(crate) fn selection(&self) -> &Selection {
         &self.selection
     }
 
+    #[cfg(test)]
     pub(crate) fn viewport(&self) -> Viewport {
         self.viewport
     }
 
+    #[cfg(test)]
     pub(crate) fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
     }
 
+    #[cfg(test)]
     pub(crate) fn stats(&self) -> PaintStats {
         self.stats.get()
     }
 
     /// How many times the scene was built.
+    #[cfg(test)]
     pub(crate) fn builds(&self) -> u64 {
         self.builds
     }
@@ -954,6 +949,7 @@ impl Render for PatchbayView {
         let zoom = format!("{:.0}%", self.viewport.zoom * 100.0);
         let mut root = div()
             .id("patchbay")
+            .debug_selector(|| "patchbay".to_owned())
             .track_focus(&self.focus)
             .key_context("Patchbay")
             .relative()
