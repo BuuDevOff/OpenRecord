@@ -318,6 +318,13 @@ impl WindowsCapturePort {
         self.open_capture(source, config, Some(region))
     }
 
+    /// Media-clock nanoseconds minus QPC nanoseconds, now.
+    fn qpc_offset_nanos(&self) -> Result<i64, CaptureError> {
+        let now = self.clock.now().as_nanos();
+        now.map(|now| now.saturating_sub(qpc_nanos()))
+            .map_err(|error| CaptureError::InitializationFailed(error.to_string()))
+    }
+
     fn open_capture(
         &self,
         source: &VideoCaptureSourceDescriptor,
@@ -384,12 +391,7 @@ impl WindowsCapturePort {
         let (frame_tx, frame_rx) = bounded(config.frame_queue_capacity);
         let (event_tx, event_rx) = bounded(config.event_queue_capacity);
         let stats = Arc::new(WgcStats::default());
-        let qpc_offset_nanos = self
-            .clock
-            .now()
-            .as_nanos()
-            .map_err(|error| CaptureError::InitializationFailed(error.to_string()))?
-            .saturating_sub(qpc_nanos());
+        let qpc_offset_nanos = self.qpc_offset_nanos()?;
         let shared = Arc::new(Shared {
             descriptor: source.clone(),
             lifecycle: Lifecycle::default(),
