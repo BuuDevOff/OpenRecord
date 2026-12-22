@@ -23,6 +23,10 @@
 //! ask for it (ADR-0122), and hands back the [`RemuxJobs`] the app
 //! cancels at exit (ADR-0177).
 //!
+//! [`fed_camera`] feeds the virtual camera with the active scene while an
+//! application watches it (ADR-0180), and [`stop_camera_on_exit`] stops
+//! it, with its feed, when the window closes.
+//!
 //! [`recordings_folder`] builds the one recordings folder the recorder,
 //! the Recording page of Settings and the startup recovery scanner share
 //! (the rule is the application's `RecordingsFolderService`). Nothing here
@@ -65,6 +69,7 @@ use openrecord_application::ports::recorder::{
     Recorder, RecorderError, RecordingFolder, RecordingLauncher,
 };
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
+use openrecord_application::ports::virtual_camera::{VirtualCameraPort, VirtualCameraStatus};
 use openrecord_application::services::disk_space_monitor::{DiskSpaceMonitor, DiskSpaceSettings};
 use openrecord_application::services::program_output::ProgramOutputs;
 #[cfg(not(windows))]
@@ -245,6 +250,51 @@ pub fn program(
     ));
     outputs.set_replay(Some(replay::replay_buffer()));
     Program { outputs, windows }
+}
+
+/// `camera` fed with the active scene of `scenes` while an application
+/// watches it (ADR-0180): its canvases compose the scene on the default
+/// adapter with captures of their own, stamped on `clock`, and nothing is
+/// composed while no application watches. It is the camera port the UI
+/// drives.
+#[cfg(windows)]
+#[must_use]
+pub fn fed_camera(
+    camera: Arc<dyn VirtualCameraPort>,
+    scenes: Arc<openrecord_application::services::scene::SceneService>,
+    images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
+    clock: Arc<dyn MediaClock>,
+) -> Arc<dyn VirtualCameraPort> {
+    windows::camera::fed_camera(camera, windows::SceneSource { scenes, images }, clock)
+}
+
+/// No program canvas for the camera on this system yet: `camera` as it
+/// is.
+#[cfg(not(windows))]
+#[must_use]
+pub fn fed_camera(
+    camera: Arc<dyn VirtualCameraPort>,
+    _scenes: Arc<openrecord_application::services::scene::SceneService>,
+    _images: Arc<dyn openrecord_application::ports::program::StillImageLoader>,
+    _clock: Arc<dyn MediaClock>,
+) -> Arc<dyn VirtualCameraPort> {
+    camera
+}
+
+/// Stop the virtual camera still running after the window closed, with
+/// its feed, so the feed's canvas and captures end before the media do.
+/// Returns whether it was running.
+pub fn stop_camera_on_exit(camera: &dyn VirtualCameraPort) -> bool {
+    if camera.status() != VirtualCameraStatus::Running {
+        return false;
+    }
+    match camera.stop() {
+        Ok(()) => tracing::info!("the virtual camera was stopped as the window closed"),
+        Err(error) => {
+            tracing::warn!(%error, "the virtual camera could not be stopped as the window closed");
+        }
+    }
+    true
 }
 
 impl Program {
@@ -1035,5 +1085,74 @@ mod tests {
         std::thread::sleep(Duration::from_millis(50));
         assert_eq!(remuxer.0.load(Ordering::SeqCst), 1);
         assert_eq!(jobs.running(), 0);
+    }
+
+    /// A camera that runs once started and counts the frames it gets.
+    #[derive(Default)]
+    struct Camera {
+        running: std::sync::atomic::AtomicBool,
+        frames: AtomicUsize,
+    }
+
+    impl VirtualCameraPort for Camera {
+        fn status(&self) -> VirtualCameraStatus {
+            if self.running.load(Ordering::SeqCst) {
+                VirtualCameraStatus::Running
+            } else {
+                VirtualCameraStatus::Ready
+            }
+        }
+
+        fn start(
+            &self,
+            _name: &openrecord_application::ports::virtual_camera::CameraName,
+        ) -> Result<(), openrecord_application::ApplicationError> {
+            self.running.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn stop(&self) -> Result<(), openrecord_application::ApplicationError> {
+            self.running.store(false, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn push_frame(
+            &self,
+            _frame: &openrecord_media_core::VideoFrame,
+        ) -> Result<(), openrecord_application::ApplicationError> {
+            self.frames.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        /// Nobody watches it: nothing is composed, so no device is made.
+        fn feed_format(
+            &self,
+        ) -> Option<openrecord_application::ports::virtual_camera::CameraFeedFormat> {
+            None
+        }
+    }
+
+    #[test]
+    fn the_fed_camera_drives_the_platform_camera_and_stops_at_exit() {
+        let camera = Arc::new(Camera::default());
+        let scenes = Arc::new(openrecord_application::services::scene::SceneService::in_memory());
+        let fed = fed_camera(
+            Arc::clone(&camera) as _,
+            scenes,
+            Arc::new(openrecord_capture::ImageFileLoader::new()),
+            Arc::new(openrecord_media_core::SystemMediaClock::new()),
+        );
+        assert_eq!(fed.status(), VirtualCameraStatus::Ready);
+        // Closing the window with the camera stopped does nothing.
+        assert!(!stop_camera_on_exit(fed.as_ref()));
+        fed.start(&openrecord_application::ports::virtual_camera::CameraName::default())
+            .unwrap();
+        assert_eq!(camera.status(), VirtualCameraStatus::Running);
+        assert_eq!(fed.status(), VirtualCameraStatus::Running);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(camera.frames.load(Ordering::SeqCst), 0, "nobody watches");
+        assert!(stop_camera_on_exit(fed.as_ref()));
+        assert_eq!(camera.status(), VirtualCameraStatus::Ready);
+        assert!(!stop_camera_on_exit(fed.as_ref()));
     }
 }

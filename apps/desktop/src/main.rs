@@ -51,8 +51,10 @@
 //!   part of the window can be seen (ADR-0034).
 //! - Wire the display languages the system prefers, which the interface
 //!   follows unless the user picks one in Settings (ADR-0118).
-//! - Wire the platform's virtual camera backend (ADR-0016) and the
-//!   install and removal of its component (ADR-0033). Started as that
+//! - Wire the platform's virtual camera backend (ADR-0016), fed with the
+//!   active scene while an application watches it (ADR-0180), and the
+//!   install and removal of its component (ADR-0033). A camera still
+//!   running when the window closes is stopped. Started as that
 //!   elevated step (`--vcam-install`, `--vcam-uninstall`), the process
 //!   does only the step and exits, before anything else runs.
 //! - Run the GPUI shell exposed by [`openrecord_ui`].
@@ -78,6 +80,7 @@ use std::time::Duration;
 
 use openrecord_application::ports::capture::VideoCapturePort;
 use openrecord_application::ports::preferences::PreferencesStore;
+use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{Recorder, RecordingLauncher};
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::audio_routing::AudioRoutingService;
@@ -172,11 +175,12 @@ fn main() {
     // The capture, encoder and audio tracks Go Live streams from, on the
     // engine's clock (ADR-0075). Record runs on them too with NVENC
     // (ADR-0090), on a pipeline of its own with rav1e.
+    let images: Arc<dyn StillImageLoader> = Arc::new(ImageFileLoader::new());
     let program = recording::program(
         Arc::clone(&media_clock),
         Arc::clone(&audio),
         Arc::clone(&services.scenes.service),
-        Arc::new(ImageFileLoader::new()),
+        Arc::clone(&images),
     );
     // One valve between the recordings' writes and the space watch: a
     // write that finds the volume full gets the emergency reserve back
@@ -213,7 +217,15 @@ fn main() {
     // Its thread and hooks start with the first watched region.
     services.exposure = Arc::new(SystemExposureTracker::new());
     services = with_system_languages(services);
-    services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
+    // The camera composes the program while an application watches it
+    // (ADR-0180).
+    let camera = recording::fed_camera(
+        openrecord_virtual_camera::platform_virtual_camera(),
+        Arc::clone(&services.scenes.service),
+        images,
+        Arc::clone(&media_clock),
+    );
+    services.virtual_camera = Arc::clone(&camera);
     services.updates = update_services();
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
@@ -241,6 +253,7 @@ fn main() {
     // No automatic remux starts from the exit's Stop; one still running
     // is cancelled and removes its files.
     remux_jobs.cancel_on_exit(EXIT_WAIT);
+    recording::stop_camera_on_exit(camera.as_ref());
     stop_media_on_exit(recorder.as_ref(), &audio, EXIT_WAIT);
     if let Some(scenes) = saved_scenes {
         flush_scenes_on_exit(&scenes);
