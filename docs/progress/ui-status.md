@@ -56,7 +56,7 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 | 3.1a Windows window | 1 | |
 | 3.1b Linux | 2 | a window opened on Wayland and X11 |
 | 3.1c macOS | 2 | a window opened on Apple Silicon and Intel |
-| 3.2 capability detection and fallback | 4 | the app gives the UI no capability service; the fallback plan is not applied by the pipelines |
+| 3.2 capability detection and fallback | 4 | the fallback plan is not applied by the pipelines |
 | 3.3 file dialogs | 2 | dialogs looked at; the Linux portal and macOS panels |
 | 3.3 clipboard | 2 | a real clipboard |
 | 3.3 notifications | 4 | no system notification adapter |
@@ -77,8 +77,8 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 | 3.5 French wording | 2 | a French speaker reads the tables |
 | 3.5 keyboard navigation | 2 | a real window |
 | 3.5 screen readers | 2 | Narrator, VoiceOver, Orca |
-| 3.5 reduced motion | 4 | the app passes no system motion adapter; Linux and macOS not read |
-| 3.5 high contrast | 4 | the app passes no system contrast adapter; Linux and macOS not read |
+| 3.5 reduced motion | 4 | Linux and macOS not read |
+| 3.5 high contrast | 4 | Linux and macOS not read |
 | 11.1, 11.1a tab bar and title bar | 2 | drag and snap with a real mouse; Linux and macOS |
 | 11.2 parent | 4 | see 11.2c |
 | 11.2a visual direction | 1 | |
@@ -98,7 +98,7 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 | 11.5a to 11.5d | 2 | a real window |
 | 11.5e detachable windows | 4 | not started |
 | 11.6 parent | 4 | the output indicators (below); replay and screenshot are in code |
-| 11.6 output indicators | 4 | the app passes no output meters adapter |
+| 11.6 output indicators | 4 | dropped frames and encoder load have no reading; disk space is fed |
 | 11.6a | 1 | superseded by 11.6b |
 | 11.6b, 11.6c | 2 | a look on screen; Linux and macOS |
 | 11.7 parent | 4 | Output and Recovery pages have no controls |
@@ -353,7 +353,7 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
   - 11.8b and 11.8e say GPUI reads no system reduced-motion setting: the
     platform crate now reads it on Windows (`SystemAnimations`,
     `0ab793a`) and the Motion row offers System, Full and Reduced. The
-    app does not pass that adapter yet (see 4.1).
+    app passes that adapter since `7aaa63f` (see 4.1).
   - Left: a look on screen.
 - **11.10 parent, 11.10b, 11.10d, 11.10e.** Evidence:
   `shell::display_tests::every_tab_and_settings_page_fits_four_displays_at_four_scales`,
@@ -381,38 +381,37 @@ of them on the stand-ins of `UiServices::in_memory` (listed under 4.1).
 
 ### 4.1 Written, not reached by the app
 
-`apps/desktop/src/main.rs` (owned by a media lane) leaves these
+The table below was first written on `55105e8`, when
+`apps/desktop/src/main.rs` (owned by the app-wiring lane) left these
 `UiServices` fields on the stand-ins of `UiServices::in_memory`
-(`crates/ui/src/services.rs`), checked with `git grep` on `55105e8`:
+(`crates/ui/src/services.rs`). Checked again with `git grep` on
+`8e9f1ce` (round 5), most of them are now wired:
 
-| Field | Stand-in the app runs | Adapter that exists | Item |
+| Field | What the app runs now | Since | Item |
 | --- | --- | --- | --- |
-| `system_contrast` | `FixedContrast::standard()` | `openrecord_platform::SystemHighContrast` (`0344e82`) | 3.5, 11.2c |
-| `system_motion` | `FixedMotion::unknown()` | `openrecord_platform::SystemAnimations` (`0ab793a`) | 3.5, 11.8e |
-| `capabilities` | `None` | `CapabilityService::new` over `SystemPlatformCapabilities`, `WindowsCaptureCapabilities` and `NvencDriverProbe` (the last two Windows only; `3d74ad6`, `684017a`) | 3.2 |
-| `output_meters` | `NoOutputMeters` | `SpaceWatchedRecorder` (`services/recorder_space.rs`) gives the disk part; no dropped frames or encoder load (ADR-0162, Not done) | 11.6 |
-| `audio_devices` | `NoAudioDeviceSettings` | none: no adapter implements `AudioDeviceSettings` | Settings > Audio (6.10b) |
+| `system_contrast` | `openrecord_platform::SystemHighContrast` | `e4d68c8` | 3.5, 11.2c |
+| `system_motion` | `openrecord_platform::SystemAnimations` | `7aaa63f` | 3.5, 11.8e |
+| `capabilities` | `CapabilityService` over the platform, capture and NVENC probes | `cc98d7b` | 3.2 |
+| `output_meters` | `SpaceWatchedRecorder`: disk space only | `3974fd6` | 11.6 |
+| `audio_devices` | still `NoAudioDeviceSettings`: no adapter implements `AudioDeviceSettings` | | Settings > Audio (6.10b) |
 
-Also left on their stand-ins, for sections 4 and 5 rather than 3 and
-11: `video_devices` (`MediaFoundationVideoDevices` exists in
-`openrecord-capture`), `display_pictures` (`CaptureDisplayPictures`),
-`content_protection` and `source_reconnects`.
+Of the fields for sections 4 and 5, `video_devices` (`b5c0067`),
+`display_pictures` (`c13cf24`) and `content_protection` (`750580b`) are
+wired; `source_reconnects` is still on its stand-in.
 
-So in the running app the palette never follows the system's high
-contrast, Motion's System choice reads as "not read here" and is Full,
-Settings > Advanced has no System section, and Settings > Audio's
-device section says there are no devices to show. The UI side of each
-is tested with fakes:
-`shell::appearance_tests::the_palette_follows_the_system_high_contrast_and_saves_nothing`,
-`shell::display_settings::tests::the_system_motion_is_followed_when_asked_again_and_only_under_system`,
-`settings::system_report::tests::the_advanced_page_probes_once_and_shows_the_report`,
+The desktop crate's own tests check the wiring:
+`main_tests::the_palette_follows_the_high_contrast_setting_of_the_system`,
+`main_tests::the_motion_follows_the_animation_setting_of_the_system`,
+`main_tests::the_advanced_page_reports_the_capabilities_of_this_computer`,
+`main_tests::the_record_control_hands_its_free_space_to_the_transport_bar`
+(present, not run again here: they live in the app-wiring lane's crate).
+
+What is left in the running app: Settings > Audio's device section says
+there are no devices to show, and the transport bar's dropped frames and
+encoder load stay unmeasured. The UI side of each is tested with fakes:
 the 10 `settings::audio_devices::tests`, among them
-`settings::audio_devices::tests::a_device_that_goes_and_comes_back_is_seen_while_the_page_is_shown`
-(re-run). The platform adapters' own tests:
-`contrast::tests::the_setting_reads_without_failing_and_holds_still`,
-`motion::tests::the_setting_reads_without_failing_and_holds_still`,
-`capabilities::tests::the_running_system_answers_without_failing`
-(re-run in `openrecord-platform`).
+`settings::audio_devices::tests::a_device_that_goes_and_comes_back_is_seen_while_the_page_is_shown`,
+and `production::indicators::tests` (present).
 
 ### 4.2 Not written, or not compiled
 
@@ -480,8 +479,9 @@ the 10 `settings::audio_devices::tests`, among them
 - **11.6 output indicators.** Dropped frames, disk space and encoder load
   beside the resource readout are drawn and tested
   (`production::indicators::tests::every_tooltip_of_the_readout_fits_the_window_at_its_widest`,
-  re-run; ADR-0162, `b18c9d3`), but no adapter feeds them (4.1), and no
-  encoder load reading exists.
+  re-run; ADR-0162, `b18c9d3`). The app feeds the disk space alone
+  (4.1); no adapter reads the dropped frames, and no encoder load
+  reading exists.
 - **11.7 parent: Output and Recovery pages.** They show what their ports
   report, with no control: there is no port that saves the encoder,
   bitrate and keyframe settings, or the disk reserve
