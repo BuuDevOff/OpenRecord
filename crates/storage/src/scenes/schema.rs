@@ -1,11 +1,11 @@
-//! On-disk format of the scene collection, version 14 (ADR-0026,
+//! On-disk format of the scene collection, version 15 (ADR-0026,
 //! ADR-0127, ADR-0144, ADR-0139, ADR-0165, ADR-0164, ADR-0196, ADR-0193,
 //! ADR-0232, ADR-0239, ADR-0274, ADR-0306, ADR-0293).
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.scenes",
-//!   "version": 14,
+//!   "version": 15,
 //!   "next_id": 6,
 //!   "active_scene": 1,
 //!   "collection": {
@@ -62,7 +62,9 @@
 //!   `background_rgba`, `opacity_percent`, `spacing_px`, `padding_px`,
 //!   `badges`, `lifetime_secs` `null` or seconds, `max_messages`,
 //!   `platforms` a list of platform identifiers, `links` one of `any`,
-//!   `only_links` and `no_links`), and `media_playlist` (`files` a list
+//!   `only_links` and `no_links`, `animation` one of `none`, `fade` and
+//!   `slide`, `portrait`, its place on a canvas taller than wide, `null` or
+//!   one of `top`, `middle` and `bottom`), and `media_playlist` (`files` a list
 //!   of paths, `looping`, `order` either `{ "type": "in_order" }` or `{
 //!   "type": "shuffled", "seed" }`, `restart_on_activate`, `paused`,
 //!   `cue` `{ "position", "serial" }`), and `audio_file` (`file`,
@@ -114,7 +116,9 @@
 //! and its step gives them 1; version 12 had no plugin kind, so its step
 //! changes nothing (ADR-0306);
 //! version 13 items had no `scale_filter`, and its step gives them
-//! `automatic` (ADR-0293). The types keep the suffix of the version that
+//! `automatic` (ADR-0293); version 14
+//! chat widgets had no `animation` and no `portrait`, and its step gives
+//! them `none` and `null` (ADR-0305). The types keep the suffix of the version that
 //! introduced them. They are private so that the domain stays free of
 //! serde.
 
@@ -130,9 +134,10 @@ use openrecord_domain::scene::{
     SourceFilter, Transform, Vec2,
 };
 use openrecord_domain::source::{
-    AlertAnimation, AlertWidget, AudioFile, CaptureTarget, ChatFont, ChatWidget, ChatWidgetFilter,
-    MediaPlaylist, PlaylistCue, PlaylistOrder, SlideTransition, Slides, Slideshow, SlideshowEnd,
-    Source, SourceKind, SourceRegion, TextAlign, TextOutline, VideoFile, VideoModeChoice,
+    AlertAnimation, AlertWidget, AudioFile, CaptureTarget, ChatAnimation, ChatFont, ChatWidget,
+    ChatWidgetFilter, MediaPlaylist, PlaylistCue, PlaylistOrder, PortraitPlace, SlideTransition,
+    Slides, Slideshow, SlideshowEnd, Source, SourceKind, SourceRegion, TextAlign, TextOutline,
+    VideoFile, VideoModeChoice,
 };
 use serde::{Deserialize, Serialize};
 
@@ -145,7 +150,7 @@ mod scale_filter;
 pub(super) const FORMAT: &str = "openrecord.scenes";
 
 /// The version this build reads and writes.
-pub(super) const VERSION: u64 = 14;
+pub(super) const VERSION: u64 = 15;
 
 /// Largest file read or written, in bytes (16 MiB). A collection at the
 /// domain limits can encode larger than this: such a collection is not
@@ -168,7 +173,7 @@ pub(super) struct Migration {
 /// version 0 file is not valid.
 pub(super) const MIGRATIONS: &[Migration] = &[
     V1_TO_V2, V2_TO_V3, V3_TO_V4, V4_TO_V5, V5_TO_V6, V6_TO_V7, V7_TO_V8, V8_TO_V9, V9_TO_V10,
-    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14,
+    V10_TO_V11, V11_TO_V12, V12_TO_V13, V13_TO_V14, V14_TO_V15,
 ];
 
 /// Version 1 to 2: every item, group members included, gets the blend
@@ -420,6 +425,32 @@ pub(super) const V12_TO_V13: Migration = Migration {
 // The signature every step shares.
 #[allow(clippy::unnecessary_wraps)]
 fn v12_to_v13(_: &mut serde_json::Value) -> Result<(), ()> {
+    Ok(())
+}
+
+/// Version 14 to 15: every chat widget is still and has no place of its
+/// own on a tall canvas (ADR-0305).
+pub(super) const V14_TO_V15: Migration = Migration {
+    from: 14,
+    apply: v14_to_v15,
+};
+
+fn v14_to_v15(value: &mut serde_json::Value) -> Result<(), ()> {
+    let sources = value
+        .get_mut("collection")
+        .and_then(|collection| collection.get_mut("sources"))
+        .and_then(serde_json::Value::as_array_mut)
+        .ok_or(())?;
+    for source in sources {
+        let kind = source
+            .get_mut("kind")
+            .and_then(serde_json::Value::as_object_mut)
+            .ok_or(())?;
+        if kind.get("type").and_then(serde_json::Value::as_str) == Some("chat_widget") {
+            kind.insert("animation".into(), "none".into());
+            kind.insert("portrait".into(), serde_json::Value::Null);
+        }
+    }
     Ok(())
 }
 
@@ -763,6 +794,26 @@ struct ChatWidgetV9 {
     max_messages: u32,
     platforms: Vec<String>,
     links: LinksV9,
+    /// Since version 15.
+    animation: ChatAnimationV15,
+    /// Since version 15.
+    portrait: Option<PortraitPlaceV15>,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ChatAnimationV15 {
+    None,
+    Fade,
+    Slide,
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PortraitPlaceV15 {
+    Top,
+    Middle,
+    Bottom,
 }
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
@@ -828,6 +879,16 @@ impl From<&ChatWidget> for ChatWidgetV9 {
                 LinkFilter::OnlyLinks => LinksV9::OnlyLinks,
                 LinkFilter::NoLinks => LinksV9::NoLinks,
             },
+            animation: match widget.animation {
+                ChatAnimation::None => ChatAnimationV15::None,
+                ChatAnimation::Fade => ChatAnimationV15::Fade,
+                ChatAnimation::Slide => ChatAnimationV15::Slide,
+            },
+            portrait: widget.portrait.map(|place| match place {
+                PortraitPlace::Top => PortraitPlaceV15::Top,
+                PortraitPlace::Middle => PortraitPlaceV15::Middle,
+                PortraitPlace::Bottom => PortraitPlaceV15::Bottom,
+            }),
         }
     }
 }
@@ -849,6 +910,16 @@ impl ChatWidgetV9 {
             badges: self.badges,
             lifetime_secs: self.lifetime_secs,
             max_messages: self.max_messages,
+            animation: match self.animation {
+                ChatAnimationV15::None => ChatAnimation::None,
+                ChatAnimationV15::Fade => ChatAnimation::Fade,
+                ChatAnimationV15::Slide => ChatAnimation::Slide,
+            },
+            portrait: self.portrait.map(|place| match place {
+                PortraitPlaceV15::Top => PortraitPlace::Top,
+                PortraitPlaceV15::Middle => PortraitPlace::Middle,
+                PortraitPlaceV15::Bottom => PortraitPlace::Bottom,
+            }),
             filter: ChatWidgetFilter {
                 platforms: self.platforms.into_iter().map(PlatformId::new).collect(),
                 links: match self.links {

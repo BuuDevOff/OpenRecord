@@ -66,6 +66,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Messages affichés\u{a0}: {count}",
     ),
     (Key::ChatWidgetLinks, "Liens"),
+    (Key::ChatWidgetPortrait, "Sur un canevas mobile"),
+    (Key::ChatWidgetPortraitItem, "Là où est son élément"),
+    (Key::ChatWidgetPortraitTop, "En haut"),
+    (Key::ChatWidgetPortraitMiddle, "Au milieu"),
+    (Key::ChatWidgetPortraitBottom, "En bas"),
     // The alert widget.
     (Key::AlertWidgetAccent, "Couleur d’accent"),
     (Key::AlertWidgetAnimation, "Animation"),

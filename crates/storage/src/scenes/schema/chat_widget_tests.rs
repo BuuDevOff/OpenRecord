@@ -30,6 +30,8 @@ fn widget_document() -> SceneDocument {
                 .collect(),
             links: LinkFilter::NoLinks,
         },
+        animation: ChatAnimation::Slide,
+        portrait: Some(PortraitPlace::Bottom),
     };
     let collection = SceneCollection::from_parts(
         "Chat".into(),
@@ -91,13 +93,46 @@ fn a_chat_widget_round_trips_and_is_spelled_as_documented() {
             "lifetime_secs": 30,
             "max_messages": 5,
             "platforms": ["twitch", "youtube"],
-            "links": "no_links"
+            "links": "no_links",
+            "animation": "slide",
+            "portrait": "bottom"
         })
     );
     assert_eq!(sources[1]["kind"]["lifetime_secs"], Value::Null);
     assert_eq!(sources[1]["kind"]["font"], "sans");
     assert_eq!(sources[1]["kind"]["links"], "any");
     assert_eq!(sources[1]["kind"]["platforms"], json!([]));
+    assert_eq!(sources[1]["kind"]["animation"], "none");
+    assert_eq!(sources[1]["kind"]["portrait"], Value::Null);
+}
+
+#[test]
+fn a_chat_widget_of_an_older_file_is_still_and_has_no_place_of_its_own() {
+    let mut document = widget_document();
+    let mut value = to_value(&document);
+    value["version"] = json!(14);
+    for source in value["collection"]["sources"].as_array_mut().unwrap() {
+        let kind = source["kind"].as_object_mut().unwrap();
+        kind.remove("animation");
+        kind.remove("portrait");
+    }
+    let decoded = decode(&serde_json::to_vec(&value).unwrap()).unwrap();
+    assert_eq!(decoded.migrated_from, Some(14));
+    let changed = SourceId::from_raw(2);
+    let Some(SourceKind::ChatWidget(widget)) = decoded
+        .document
+        .collection
+        .source(changed)
+        .map(|source| &source.kind)
+    else {
+        panic!("a chat widget");
+    };
+    assert_eq!(widget.animation, ChatAnimation::None);
+    assert_eq!(widget.portrait, None);
+    assert_eq!(widget.font_px, 18, "its other settings are kept");
+    document = decoded.document;
+    let again = decode(&encode(&document).unwrap()).unwrap();
+    assert_eq!(again.document, document);
 }
 
 #[test]
@@ -151,6 +186,14 @@ fn chat_widget_settings_are_checked_when_read() {
     );
     assert_eq!(
         with_kind(&|kind| kind["font"] = json!("comic")),
+        Err(DecodeError::Invalid(None))
+    );
+    assert_eq!(
+        with_kind(&|kind| kind["animation"] = json!("spin")),
+        Err(DecodeError::Invalid(None))
+    );
+    assert_eq!(
+        with_kind(&|kind| kind["portrait"] = json!("left")),
         Err(DecodeError::Invalid(None))
     );
     assert_eq!(

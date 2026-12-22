@@ -29,7 +29,10 @@ pub mod video_file;
 
 pub use alert_widget::{AlertAnimation, AlertLook, AlertWidget, AlertWidgetProblem};
 pub use audio_file::AudioFile;
-pub use chat_widget::{ChatFont, ChatWidget, ChatWidgetFilter, ChatWidgetProblem};
+pub use chat_widget::{
+    ChatAnimation, ChatFont, ChatLineLook, ChatWidget, ChatWidgetFilter, ChatWidgetProblem,
+    PortraitPlace, WidgetRect,
+};
 pub use edited::PlaylistPlace;
 pub use media_playlist::{MediaPlaylist, PlaylistCue, PlaylistOrder};
 pub use region::{RegionProblem, SourceRegion};

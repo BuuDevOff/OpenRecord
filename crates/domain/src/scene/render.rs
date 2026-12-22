@@ -23,6 +23,11 @@
 //!   [`MAX_RENDER_VISITS`] items visited; past either, or past the
 //!   nesting depth limit, the list is marked `truncated`.
 //!
+//! A chat widget with a layout of its own on a canvas taller than wide
+//! ([`ChatWidget::place_on`](crate::source::ChatWidget::place_on)) is
+//! drawn there instead of where its item's transform puts it, in the
+//! coordinates of its group or nested scene.
+//!
 //! [`render_list_with_effects`] also gives, for each layer, the blend
 //! mode and filter chain of the item that placed it (ADR-0127): only items
 //! showing a source carry them, so a layer's effects are its own item's.
@@ -30,6 +35,7 @@
 
 use crate::canvas::Size;
 use crate::ids::{SceneId, SceneItemId, SourceId};
+use crate::source::{SourceKind, WidgetRect};
 
 use super::check::SceneError;
 use super::collection::SceneCollection;
@@ -224,7 +230,9 @@ impl Walker<'_> {
         path: &[SceneItemId],
         clips: &[Clip],
     ) {
-        let size = (self.size_of)(source).or_else(|| {
+        let place = self.own_place(source);
+        let sized = place.map(|place| place.size);
+        let size = sized.or_else(|| (self.size_of)(source)).or_else(|| {
             self.collection
                 .source(source)
                 .and_then(|found| found.kind.intrinsic_size())
@@ -235,9 +243,12 @@ impl Walker<'_> {
             }
             return;
         };
-        let crop = item.transform.crop;
+        let crop = place.map_or(item.transform.crop, |_| Crop::default());
         let drawn = crop.apply(source_size).and_then(|content_size| {
-            let transform = parent.compose(item.transform.matrix(extent(content_size)));
+            let transform = parent.compose(match place {
+                Some(place) => Affine2::translation(place.x.into(), place.y.into()),
+                None => item.transform.matrix(extent(content_size)),
+            });
             usable(transform).then_some((content_size, transform))
         });
         let Some((content_size, transform)) = drawn else {
@@ -260,6 +271,14 @@ impl Walker<'_> {
             blend: item.blend,
             filters: item.enabled_filters().cloned().collect(),
         });
+    }
+
+    /// The place of its own `source` has on this canvas, if any.
+    fn own_place(&self, source: SourceId) -> Option<WidgetRect> {
+        match &self.collection.source(source)?.kind {
+            SourceKind::ChatWidget(widget) => widget.place_on(self.canvas),
+            _ => None,
+        }
     }
 
     fn nested(

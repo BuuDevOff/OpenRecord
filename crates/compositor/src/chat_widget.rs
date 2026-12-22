@@ -159,6 +159,13 @@ fn svg(widget: &ChatWidget, lines: &[WidgetLine]) -> String {
             break;
         }
         let baseline = bottom - size * DESCENT;
+        // Coming in or going (ADR-0305): fainter, and left of its place.
+        let opacity = f32::from(line.look.opacity_permille.min(1000)) / 1000.0;
+        let left = f32::from(line.look.shift_permille.min(1000)) / 1000.0 * -w;
+        let _ = write!(
+            svg,
+            "<g opacity=\"{opacity}\" transform=\"translate({left} 0)\">"
+        );
         let mut x = padding;
         if widget.badges {
             let (rgb, initial) = badge(&line.platform);
@@ -208,7 +215,7 @@ fn svg(widget: &ChatWidget, lines: &[WidgetLine]) -> String {
         if right_to_left {
             let _ = write!(svg, "<tspan>{END_ISOLATE}</tspan>");
         }
-        svg.push_str("</text>");
+        svg.push_str("</text></g>");
     }
     svg.push_str("</g></g></svg>");
     svg

@@ -94,10 +94,10 @@ fn the_file_carries_its_format_and_version() {
     open(&path).save(&small_document()).unwrap();
     let text = fs::read_to_string(&path).unwrap();
     assert!(text.ends_with("}\n"));
-    assert!(text.contains("\n  \"version\": 14,\n"), "pretty-printed");
+    assert!(text.contains("\n  \"version\": 15,\n"), "pretty-printed");
     let value: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(value["format"], "openrecord.scenes");
-    assert_eq!(value["version"], 14);
+    assert_eq!(value["version"], 15);
     assert_eq!(value["next_id"], 4);
     assert_eq!(value["active_scene"], 1);
     assert_eq!(value["collection"]["name"], "Small");
@@ -143,7 +143,7 @@ fn a_newer_format_is_refused_and_left_untouched() {
     let dir = TempDir::new("scenes-newer");
     let path = dir.path().join(SCENES_FILE);
     let newer = small_file(|v| {
-        v["version"] = json!(15);
+        v["version"] = json!(16);
         v["collection"]["layouts"] = json!([{ "canvas": "mobile" }]);
     });
     fs::write(&path, &newer).unwrap();
@@ -152,8 +152,8 @@ fn a_newer_format_is_refused_and_left_untouched() {
         matches!(
             error,
             SceneFileError::NewerSchema {
-                found: 15,
-                supported: 14
+                found: 16,
+                supported: 15
             }
         ),
         "{error:?}"
@@ -172,7 +172,7 @@ fn a_file_past_the_size_cap_is_refused_and_left_untouched() {
     let path = dir.path().join(SCENES_FILE);
     // Valid JSON of a newer version, padded past the cap: it may be a
     // newer build's file, so it is not set aside.
-    let mut bytes = small_file(|v| v["version"] = json!(15));
+    let mut bytes = small_file(|v| v["version"] = json!(16));
     bytes.resize(usize::try_from(MAX_SCENE_FILE_BYTES).unwrap() + 10, b' ');
     fs::write(&path, &bytes).unwrap();
     let error = JsonSceneRepository::open(&path).unwrap_err();
@@ -300,7 +300,7 @@ fn a_migrated_file_keeps_its_original_before_the_first_save() {
         original
     );
     let value: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    assert_eq!(value["version"], 14);
+    assert_eq!(value["version"], 15);
 
     // Later saves keep the one copy.
     repository.save(&rich_document()).unwrap();

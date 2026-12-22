@@ -11,7 +11,7 @@ use openrecord_application::ports::program::PreviewRenderer;
 use openrecord_domain::canvas::Size;
 use openrecord_domain::chat::Segment;
 use openrecord_domain::platform::{self, PlatformId};
-use openrecord_domain::source::ChatWidget;
+use openrecord_domain::source::{ChatLineLook, ChatWidget};
 use openrecord_media_core::{PixelFormat, VideoFrame};
 
 use super::SystemFontChatWidget;
@@ -39,6 +39,7 @@ fn line(platform: &str, author: &str, text: &str) -> WidgetLine {
         author: author.to_owned(),
         author_rgb: Some(0x00FF_0000),
         segments: vec![Segment::Text(text.to_owned())],
+        look: ChatLineLook::FULL,
     }
 }
 
@@ -201,6 +202,7 @@ fn a_hostile_message_stays_text() {
                 image: None,
             },
         ],
+        look: ChatLineLook::FULL,
     };
     let pixels = Pixels::of(&renderer.render(&settings, &[hostile]).unwrap());
     assert!(pixels.inked(10, 10, 390, 50) > 100, "drawn as text");
@@ -254,4 +256,27 @@ fn the_cpu_compositor_places_the_widget_on_the_canvas() {
         .filter(|&(x, y)| bgra(x, y)[..3] != bgra(50, 5)[..3])
         .count();
     assert!(differs > 20, "the line is drawn: {differs}");
+}
+
+#[test]
+fn a_message_coming_in_is_faint_and_left_of_its_place() {
+    let Some(renderer) = renderer() else { return };
+    let settings = widget(400, 60);
+    let drawn = |opacity_permille, shift_permille| {
+        let mut message = line("twitch", "nova", "hello");
+        message.look = ChatLineLook {
+            opacity_permille,
+            shift_permille,
+        };
+        Pixels::of(&renderer.render(&settings, &[message]).unwrap())
+    };
+    let strongest = |pixels: &Pixels| pixels.data.chunks_exact(4).map(|p| p[3]).max().unwrap();
+    let full = drawn(1000, 0);
+    assert!(strongest(&full) > 200);
+    assert!(full.inked(10, 0, 30, 60) > 0, "the badge");
+    let faint = drawn(250, 0);
+    assert!((1..=70).contains(&strongest(&faint)), "a quarter of it");
+    assert!(faint.inked(10, 0, 30, 60) > 0, "in its place");
+    // Moved by half the width the short message is all outside.
+    assert_eq!(drawn(1000, 500).inked(0, 0, 400, 60), 0);
 }

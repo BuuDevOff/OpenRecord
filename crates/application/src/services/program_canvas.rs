@@ -290,6 +290,7 @@ impl ProgramCanvas {
             chat,
             renderer,
             wall: system_wall_clock(),
+            canvas: Size::new(self.config.canvas.width, self.config.canvas.height),
         });
         self
     }

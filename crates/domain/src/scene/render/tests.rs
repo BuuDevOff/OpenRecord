@@ -498,3 +498,50 @@ fn the_work_is_capped_even_when_nothing_is_drawn() {
     assert_eq!(list.layers, Vec::<RenderLayer>::new());
     assert_eq!(list.unsized_sources, [SourceId::from_raw(1)]);
 }
+
+#[test]
+fn a_chat_widget_with_a_layout_for_tall_canvases_takes_its_place_there() {
+    use crate::source::{ChatWidget, PortraitPlace};
+
+    let widget = |id: u64, portrait| {
+        let widget = ChatWidget {
+            portrait,
+            ..ChatWidget::default()
+        };
+        Source::new(
+            SourceId::from_raw(id),
+            "Chat",
+            SourceKind::ChatWidget(widget),
+        )
+    };
+    let cropped = Transform {
+        crop: Crop {
+            left: 100,
+            ..Crop::default()
+        },
+        ..at(1400.0, 40.0)
+    };
+    let collection = collection(
+        vec![widget(10, Some(PortraitPlace::Top)), widget(11, None)],
+        vec![scene(
+            1,
+            vec![placed(20, 10, cropped), placed(21, 11, cropped)],
+        )],
+    );
+    let drawn = |canvas| {
+        let list = render_list(&collection, SceneId::from_raw(1), canvas, &no_sizes).unwrap();
+        list.layers
+            .iter()
+            .map(|layer| {
+                let corner = layer.transform.apply(PointF::new(0.0, 0.0));
+                (layer.content_size, (corner.x, corner.y))
+            })
+            .collect::<Vec<_>>()
+    };
+    let by_item = (Size::new(380, 720), (1400.0, 40.0));
+    assert_eq!(drawn(CANVAS), [by_item, by_item]);
+    assert_eq!(
+        drawn(Size::new(1080, 1920)),
+        [(Size::new(972, 640), (54.0, 54.0)), by_item]
+    );
+}

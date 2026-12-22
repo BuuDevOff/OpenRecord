@@ -421,3 +421,33 @@ fn the_empty_chat_says_whether_a_chat_is_connected() {
 
 #[path = "join_tests.rs"]
 mod join;
+
+/// The chat has the width of its rail, which the bar beside the rail
+/// resizes; the width is part of the saved layout.
+#[test]
+fn dragging_the_rails_edge_resizes_the_chat() {
+    let mut rig = open();
+    open_chat(&mut rig);
+    let drawer = |cx: &mut VisualTestContext| cx.debug_bounds("chat-drawer").expect("the chat");
+    let before = drawer(&mut rig.cx);
+    // Half the gap left of the drawer, at its middle: on the bar.
+    let bar = gpui::point(before.left() - px(5.0), before.center().y);
+    let to = gpui::point(bar.x - px(80.0), bar.y);
+    let none = Modifiers::none();
+    rig.cx
+        .simulate_mouse_down(bar, gpui::MouseButton::Left, none);
+    frames(&mut rig.cx, 1);
+    for x in [bar.x - px(40.0), to.x] {
+        let at = gpui::point(x, bar.y);
+        rig.cx
+            .simulate_mouse_move(at, gpui::MouseButton::Left, none);
+        frames(&mut rig.cx, 1);
+    }
+    rig.cx.simulate_mouse_up(to, gpui::MouseButton::Left, none);
+    frames(&mut rig.cx, 2);
+    let after = drawer(&mut rig.cx);
+    // Up to the widest the rail may be here.
+    let wider = f32::from(after.size.width - before.size.width);
+    assert!((20.0..=80.5).contains(&wider), "wider by {wider}");
+    assert_eq!(after.right(), before.right());
+}

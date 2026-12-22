@@ -6,13 +6,19 @@
 //! ([`ChatWidget::lifetime_secs`]) and which messages it shows
 //! ([`ChatWidgetFilter`]). It is saved with the scene like any other
 //! source settings. Which messages are drawn at one moment is a pure
-//! function of the messages and the time ([`ChatWidget::shows`]), so a
-//! test needs no clock.
+//! function of the messages and the time ([`ChatWidget::shows`]), and so
+//! is how a message comes in and goes ([`ChatAnimation::at`]), so a test
+//! needs no clock.
+//!
+//! A canvas taller than wide may have a layout of its own
+//! ([`ChatWidget::portrait`]): there the widget takes that place, whatever
+//! the scene item's transform, which places it on the other canvases.
 //!
 //! A message a moderator removed is never drawn: the widget is seen by
 //! the audience, and a removed message has nothing left to show.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use crate::canvas::Size;
 use crate::chat::{ChatEntry, ChatFilter, ChatMessage, LinkFilter, UnixMillis};
@@ -52,6 +58,122 @@ pub enum ChatFont {
 impl ChatFont {
     /// Every family, in the order menus list them.
     pub const ALL: [Self; 3] = [Self::Sans, Self::Serif, Self::Monospace];
+}
+
+/// How long a message takes to come in, and to go, at most.
+const TRANSITION: Duration = Duration::from_millis(300);
+
+/// How a message comes in, and goes when its lifetime ends.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum ChatAnimation {
+    /// It appears and disappears at once.
+    #[default]
+    None,
+    /// It fades in and out.
+    Fade,
+    /// It slides in from the left edge, and back out.
+    Slide,
+}
+
+/// How a message is drawn at one moment of its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChatLineLook {
+    /// Its opacity, in thousandths, 0 to 1000, on top of the widget's.
+    pub opacity_permille: u16,
+    /// How far left of its place it is drawn, in thousandths of the
+    /// widget's width, 0 to 1000.
+    pub shift_permille: u16,
+}
+
+impl ChatLineLook {
+    /// Drawn in full, in its place.
+    pub const FULL: Self = Self {
+        opacity_permille: 1000,
+        shift_permille: 0,
+    };
+}
+
+impl Default for ChatLineLook {
+    fn default() -> Self {
+        Self::FULL
+    }
+}
+
+impl ChatAnimation {
+    /// Every animation, in the order menus list them.
+    pub const ALL: [Self; 3] = [Self::None, Self::Fade, Self::Slide];
+
+    /// How a message is drawn `age` after it arrived, with `left` before
+    /// its lifetime ends (`None` when it stays until pushed out): coming
+    /// in during the first 300 ms, going during the last ones, in full in
+    /// between.
+    #[must_use]
+    pub fn at(self, age: Duration, left: Option<Duration>) -> ChatLineLook {
+        let edge = left.map_or(age, |left| age.min(left)).min(TRANSITION);
+        // At most 1000: edge is at most the transition.
+        let progress =
+            u16::try_from(edge.as_micros() * 1000 / TRANSITION.as_micros()).unwrap_or(1000);
+        match self {
+            Self::None => ChatLineLook::FULL,
+            Self::Fade => ChatLineLook {
+                opacity_permille: progress,
+                ..ChatLineLook::FULL
+            },
+            Self::Slide => ChatLineLook {
+                opacity_permille: progress,
+                shift_permille: 1000 - progress,
+            },
+        }
+    }
+}
+
+/// Where a chat widget sits on a canvas taller than wide: a band nine
+/// tenths of the canvas's width and a third of its height, centred across.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PortraitPlace {
+    /// Under the top edge.
+    Top,
+    /// In the middle.
+    Middle,
+    /// Above the bottom edge.
+    Bottom,
+}
+
+/// A widget's rectangle on a canvas, in the canvas's pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WidgetRect {
+    /// Its left edge.
+    pub x: u32,
+    /// Its top edge.
+    pub y: u32,
+    /// Its size.
+    pub size: Size,
+}
+
+impl PortraitPlace {
+    /// Every place, from the top down.
+    pub const ALL: [Self; 3] = [Self::Top, Self::Middle, Self::Bottom];
+
+    /// The place on a canvas of `canvas` pixels, its sides from 1 to
+    /// [`MAX_CHAT_WIDGET_SIDE`].
+    #[must_use]
+    pub fn on(self, canvas: Size) -> WidgetRect {
+        let side = |pixels: u32| pixels.clamp(1, MAX_CHAT_WIDGET_SIDE);
+        let width = side(canvas.width / 10 * 9);
+        let height = side(canvas.height / 3);
+        let below = canvas.height.saturating_sub(height);
+        // The same margin above and below as on the sides.
+        let margin = (canvas.width.saturating_sub(width) / 2).min(below / 2);
+        WidgetRect {
+            x: canvas.width.saturating_sub(width) / 2,
+            y: match self {
+                Self::Top => margin,
+                Self::Middle => below / 2,
+                Self::Bottom => below - margin,
+            },
+            size: Size::new(width, height),
+        }
+    }
 }
 
 /// Which messages a chat widget shows.
@@ -108,6 +230,11 @@ pub struct ChatWidget {
     pub max_messages: u32,
     /// Which messages are shown.
     pub filter: ChatWidgetFilter,
+    /// How a message comes in, and goes when its lifetime ends.
+    pub animation: ChatAnimation,
+    /// Where the widget sits on a canvas taller than wide, such as the
+    /// mobile one; `None` places it there as everywhere else, by its item.
+    pub portrait: Option<PortraitPlace>,
 }
 
 /// Default size of a new chat widget: a column beside a 1080p game.
@@ -131,6 +258,8 @@ impl Default for ChatWidget {
             lifetime_secs: None,
             max_messages: 20,
             filter: ChatWidgetFilter::default(),
+            animation: ChatAnimation::None,
+            portrait: None,
         }
     }
 }
@@ -184,6 +313,35 @@ impl ChatWidget {
         }
     }
 
+    /// The widget's own place on a canvas of `canvas` pixels, if it has one
+    /// there: the canvas is taller than wide and the settings say where.
+    #[must_use]
+    pub fn place_on(&self, canvas: Size) -> Option<WidgetRect> {
+        self.portrait
+            .filter(|_| canvas.height > canvas.width)
+            .map(|place| place.on(canvas))
+    }
+
+    /// The widget as it is drawn on a canvas of `canvas` pixels: with the
+    /// size of its own place there, if it has one.
+    #[must_use]
+    pub fn on_canvas(&self, canvas: Size) -> Self {
+        Self {
+            size: self.place_on(canvas).map_or(self.size, |place| place.size),
+            ..self.clone()
+        }
+    }
+
+    /// When `message` leaves, as its lifetime ends; `None` when it stays
+    /// until pushed out.
+    #[must_use]
+    pub fn leaves_at(&self, message: &ChatMessage) -> Option<UnixMillis> {
+        let lifetime = i64::from(self.lifetime_secs?) * 1000;
+        Some(UnixMillis::from_millis(
+            message.sent_at().as_millis().saturating_add(lifetime),
+        ))
+    }
+
     /// Whether `message`, sent at its time, is drawn at `now`: not
     /// removed, accepted by the filter, and younger than the lifetime. A
     /// message stamped in the future (a provider's clock ahead of ours) is
@@ -226,18 +384,10 @@ impl ChatWidget {
     /// is removed.
     #[must_use]
     pub fn next_expiry(&self, shown: &[&ChatEntry]) -> Option<UnixMillis> {
-        let lifetime = i64::from(self.lifetime_secs?) * 1000;
         shown
             .iter()
-            .map(|entry| {
-                entry
-                    .message()
-                    .sent_at()
-                    .as_millis()
-                    .saturating_add(lifetime)
-            })
-            .min()
-            .map(UnixMillis::from_millis)
+            .filter_map(|entry| self.leaves_at(entry.message()))
+            .min_by_key(|at| at.as_millis())
     }
 }
 
@@ -380,6 +530,70 @@ mod tests {
         widget.lifetime_secs = None;
         assert!(widget.shows(&sent, UnixMillis::from_millis(i64::MAX)));
         assert_eq!(widget.next_expiry(&shown), None);
+    }
+
+    #[test]
+    fn a_message_comes_in_and_goes_as_its_animation_says() {
+        let ms = Duration::from_millis;
+        let fade = |age, left| ChatAnimation::Fade.at(ms(age), left).opacity_permille;
+        assert_eq!(fade(0, None), 0);
+        assert_eq!(fade(150, None), 500);
+        assert_eq!(fade(300, None), 1000);
+        assert_eq!(fade(3_600_000, None), 1000, "it stays until pushed out");
+        assert_eq!(fade(5_000, Some(ms(150))), 500, "its lifetime ends");
+        assert_eq!(fade(5_000, Some(ms(0))), 0);
+        let slide = ChatAnimation::Slide.at(ms(75), None);
+        assert_eq!((slide.opacity_permille, slide.shift_permille), (250, 750));
+        for animation in ChatAnimation::ALL {
+            assert_eq!(animation.at(ms(300), None), ChatLineLook::FULL);
+        }
+        assert_eq!(ChatAnimation::None.at(ms(0), None), ChatLineLook::FULL);
+    }
+
+    #[test]
+    fn a_tall_canvas_has_a_layout_of_its_own() {
+        let (pc, mobile) = (Size::new(1920, 1080), Size::new(1080, 1920));
+        let on = |portrait| ChatWidget {
+            portrait,
+            ..ChatWidget::default()
+        };
+        assert_eq!(on(None).place_on(mobile), None);
+        assert_eq!(on(None).on_canvas(mobile), on(None));
+        let size = Size::new(972, 640);
+        let [top, middle, bottom] =
+            PortraitPlace::ALL.map(|place| on(Some(place)).place_on(mobile).unwrap());
+        assert_eq!(top, WidgetRect { x: 54, y: 54, size });
+        assert_eq!(
+            middle,
+            WidgetRect {
+                x: 54,
+                y: 640,
+                size
+            }
+        );
+        assert_eq!(
+            bottom,
+            WidgetRect {
+                x: 54,
+                y: 1226,
+                size
+            }
+        );
+        let widget = on(Some(PortraitPlace::Bottom));
+        assert_eq!(widget.place_on(pc), None);
+        assert_eq!(widget.place_on(Size::new(1080, 1080)), None, "not taller");
+        assert_eq!(widget.on_canvas(mobile).size, size);
+        assert_eq!(widget.on_canvas(pc).size, DEFAULT_CHAT_WIDGET_SIZE);
+        // Any canvas gives a size the widget may have, inside it.
+        for canvas in [Size::new(1, 2), Size::new(2, 3), Size::new(8192, 16384)] {
+            for place in PortraitPlace::ALL {
+                let widget = on(Some(place));
+                let rect = widget.place_on(canvas).unwrap();
+                assert_eq!(widget.on_canvas(canvas).problem(), None);
+                assert!(rect.x + rect.size.width <= canvas.width, "{canvas:?}");
+                assert!(rect.y + rect.size.height <= canvas.height, "{canvas:?}");
+            }
+        }
     }
 
     #[test]

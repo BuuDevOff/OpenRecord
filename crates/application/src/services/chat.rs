@@ -39,7 +39,7 @@ use openrecord_domain::chat::{
 };
 use openrecord_domain::ids::DestinationId;
 use openrecord_domain::platform::PlatformId;
-use openrecord_domain::source::ChatWidget;
+use openrecord_domain::source::{ChatLineLook, ChatWidget};
 use openrecord_domain::stream::Destination;
 
 use crate::ports::chat::{
@@ -86,11 +86,23 @@ impl ChatView {
     }
 }
 
+/// The message a widget's line shows, and when it leaves as its lifetime
+/// ends (`None`: it stays until pushed out).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LineLife {
+    /// The message.
+    pub id: ChatMessageId,
+    /// When it leaves.
+    pub leaves_at: Option<UnixMillis>,
+}
+
 /// What a chat widget draws at one moment (ADR-0232).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetLines {
-    /// The messages, oldest first, sanitized for drawing.
+    /// The messages, oldest first, sanitized for drawing, in full.
     pub lines: Vec<WidgetLine>,
+    /// For each of `lines`, its message and when it leaves.
+    pub lives: Vec<LineLife>,
     /// The revision of the chat they were read at
     /// ([`ChatView::revision`]).
     pub revision: u64,
@@ -453,6 +465,13 @@ impl ChatService {
         let shown = widget.visible(state.history.iter(), now);
         WidgetLines {
             redraw_at: widget.next_expiry(&shown),
+            lives: shown
+                .iter()
+                .map(|entry| LineLife {
+                    id: entry.id(),
+                    leaves_at: widget.leaves_at(entry.message()),
+                })
+                .collect(),
             lines: shown
                 .into_iter()
                 .map(|entry| {
@@ -462,6 +481,7 @@ impl ChatService {
                         author: line.author,
                         author_rgb: line.author_color,
                         segments: line.segments,
+                        look: ChatLineLook::FULL,
                     }
                 })
                 .collect(),

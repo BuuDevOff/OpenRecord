@@ -8,10 +8,11 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use openrecord_domain::canvas::Size;
 use openrecord_domain::chat::{ChatAuthor, ChatMessage, Segment, UnixMillis};
 use openrecord_domain::ids::SourceId;
 use openrecord_domain::platform::PlatformId;
-use openrecord_domain::source::{ChatWidget, SourceKind};
+use openrecord_domain::source::{ChatAnimation, ChatWidget, PortraitPlace, SourceKind};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
 
 use super::chat_widget::ChatPorts;
@@ -36,6 +37,8 @@ impl StillImageLoader for NoImages {
 #[derive(Default)]
 struct FakeRenderer {
     drawn: Mutex<Vec<Vec<String>>>,
+    /// The opacities of each drawing's lines, and the widget's size.
+    looks: Mutex<Vec<(Vec<u16>, Size)>>,
     refuse: Mutex<bool>,
 }
 
@@ -49,7 +52,12 @@ impl FakeRenderer {
 }
 
 impl ChatWidgetRenderer for FakeRenderer {
-    fn render(&self, _: &ChatWidget, lines: &[WidgetLine]) -> Result<VideoFrame, String> {
+    fn render(&self, widget: &ChatWidget, lines: &[WidgetLine]) -> Result<VideoFrame, String> {
+        let opacities = lines.iter().map(|line| line.look.opacity_permille);
+        self.looks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((opacities.collect(), widget.size));
         self.drawn
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -79,6 +87,11 @@ struct Rig {
 }
 
 fn rig(widget: ChatWidget, with_chat: bool) -> Rig {
+    rig_on(Size::new(1920, 1080), widget, with_chat)
+}
+
+/// The same, on a canvas of `canvas` pixels.
+fn rig_on(canvas: Size, widget: ChatWidget, with_chat: bool) -> Rig {
     let service = SceneService::in_memory();
     let scene = service.add_scene(Some("Main")).unwrap();
     let (source, _) = service
@@ -94,6 +107,7 @@ fn rig(widget: ChatWidget, with_chat: bool) -> Rig {
             let wall = Arc::clone(&wall);
             Arc::new(move || UnixMillis::from_millis(wall.load(Ordering::SeqCst)))
         },
+        canvas,
     };
     let mut inputs = Inputs::new(InputPorts {
         capture: None,
@@ -228,4 +242,67 @@ fn without_the_chat_a_chat_widget_is_not_drawn() {
         ["The chat widget is not drawn on the canvas yet."]
     );
     assert_eq!(rig.renderer.drawings().len(), 0);
+}
+
+/// Poll until the last drawing's lines have `opacities`, for at most five
+/// seconds.
+fn faded(rig: &mut Rig, opacities: &[u16]) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        rig.inputs.poll();
+        let looks = rig.renderer.looks.lock().unwrap().clone();
+        if looks.last().is_some_and(|(drawn, _)| drawn == opacities) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{opacities:?}: {looks:?}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_new_message_fades_in_and_one_whose_time_is_over_fades_out() {
+    let widget = ChatWidget {
+        animation: ChatAnimation::Fade,
+        lifetime_secs: Some(10),
+        ..ChatWidget::default()
+    };
+    let mut rig = rig(widget, true);
+    // One was there before the widget: it does not come in.
+    rig.chat.receive(message("nova", START));
+    faded(&mut rig, &[1000]);
+    // The platform's clock is four seconds behind ours.
+    rig.wall.store(START + 5_000, Ordering::SeqCst);
+    rig.chat.receive(message("luna", START + 1_000));
+    faded(&mut rig, &[1000, 0]);
+    rig.wall.store(START + 5_150, Ordering::SeqCst);
+    faded(&mut rig, &[1000, 500]);
+    rig.wall.store(START + 5_300, Ordering::SeqCst);
+    faded(&mut rig, &[1000, 1000]);
+    // In full: polls draw nothing.
+    let count = rig.renderer.drawings().len();
+    for _ in 0..10 {
+        rig.inputs.poll();
+    }
+    assert_eq!(rig.renderer.drawings().len(), count);
+    // The first one's ten seconds are nearly over, then over.
+    rig.wall.store(START + 9_850, Ordering::SeqCst);
+    faded(&mut rig, &[500, 1000]);
+    rig.wall.store(START + 10_000, Ordering::SeqCst);
+    faded(&mut rig, &[1000]);
+}
+
+#[test]
+fn a_tall_canvas_draws_the_widget_at_the_size_of_its_own_place() {
+    let widget = ChatWidget {
+        portrait: Some(PortraitPlace::Bottom),
+        ..ChatWidget::default()
+    };
+    for (canvas, size) in [
+        (Size::new(1080, 1920), Size::new(972, 640)),
+        (Size::new(1920, 1080), widget.size),
+    ] {
+        let mut rig = rig_on(canvas, widget.clone(), true);
+        shown(&mut rig, 1, 0);
+        assert_eq!(rig.renderer.looks.lock().unwrap()[0].1, size, "{canvas:?}");
+    }
 }

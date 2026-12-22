@@ -255,10 +255,12 @@ impl ProgramPreviewService {
         chat: Arc<ChatService>,
         renderer: Arc<dyn ChatWidgetRenderer>,
     ) -> Self {
+        let canvas = self.inner.config.canvas;
         self.inner_mut().chat = Some(ChatPorts {
             chat,
             renderer,
             wall: system_wall_clock(),
+            canvas,
         });
         self
     }

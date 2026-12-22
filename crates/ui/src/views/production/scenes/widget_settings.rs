@@ -2,7 +2,8 @@
 //! (ADR-0239) in their item's menu: font, colours, opacity, background,
 //! spacing, badges, animation, how long a message or an alert stays,
 //! filters (links, and platforms in [`platforms`]), and a size for a
-//! landscape or a portrait canvas. Like a text
+//! landscape or a portrait canvas; a chat widget may also have a place of
+//! its own on canvases taller than wide (ADR-0305). Like a text
 //! source's settings, each entry shows the setting in use and moves to
 //! the next value offered, so that the menu stays short; each change is
 //! one undo step of the scene service.
@@ -24,7 +25,8 @@ use openrecord_domain::ids::SourceId;
 use openrecord_domain::platform::PlatformId;
 use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::source::{
-    AlertAnimation, AlertWidget, ChatFont, ChatWidget, SourceKind, DEFAULT_COLOR_RGBA,
+    AlertAnimation, AlertWidget, ChatAnimation, ChatFont, ChatWidget, PortraitPlace, SourceKind,
+    DEFAULT_COLOR_RGBA,
 };
 
 use super::menus::{entry, entry_unless, hinted, Command, MenuLine};
@@ -105,6 +107,21 @@ const ANIMATIONS: [(AlertAnimation, Key); 4] = [
     (AlertAnimation::Pop, Key::AlertAnimationPop),
 ];
 
+/// How a chat widget's messages come in and go, with the same names.
+const CHAT_ANIMATIONS: [(ChatAnimation, Key); 3] = [
+    (ChatAnimation::None, Key::AlertAnimationNone),
+    (ChatAnimation::Fade, Key::AlertAnimationFade),
+    (ChatAnimation::Slide, Key::AlertAnimationSlide),
+];
+
+/// Where a chat widget sits on a canvas taller than wide.
+const PORTRAIT_PLACES: [(Option<PortraitPlace>, Key); 4] = [
+    (None, Key::ChatWidgetPortraitItem),
+    (Some(PortraitPlace::Top), Key::ChatWidgetPortraitTop),
+    (Some(PortraitPlace::Middle), Key::ChatWidgetPortraitMiddle),
+    (Some(PortraitPlace::Bottom), Key::ChatWidgetPortraitBottom),
+];
+
 /// How long an alert stays, in seconds.
 const SHOWN_SECS: [u32; 4] = [3, 5, 8, 12];
 
@@ -169,6 +186,7 @@ pub(super) enum ChatWidgetEdit {
     Opacity(u8),
     Spacing(u32),
     Badges(bool),
+    Animation(ChatAnimation),
     Lifetime(Option<u32>),
     MaxMessages(u32),
     Links(LinkFilter),
@@ -177,6 +195,8 @@ pub(super) enum ChatWidgetEdit {
     /// Show every platform again.
     EveryPlatform,
     Size(Size),
+    /// The place on a canvas taller than wide; `None` by the item.
+    Portrait(Option<PortraitPlace>),
 }
 
 /// A change to one setting of an alert widget.
@@ -299,6 +319,8 @@ pub(super) fn chat_widget_lines(source: SourceId, widget: &ChatWidget) -> Vec<Me
     let (background, next_background) = step_named(&BACKGROUNDS, widget.background_rgba);
     let (_, next_opacity) = step(&OPACITIES, widget.opacity_percent);
     let (_, next_spacing) = step(&SPACINGS, widget.spacing_px);
+    let (animation, next_animation) = step_named(&CHAT_ANIMATIONS, widget.animation);
+    let (portrait, next_portrait) = step_named(&PORTRAIT_PLACES, widget.portrait);
     let (_, next_lifetime) = step(&LIFETIMES, widget.lifetime_secs);
     let (_, next_count) = step(&MESSAGE_COUNTS, widget.max_messages);
     let (links_in_use, next_links) = step_named(&LINKS, widget.filter.links);
@@ -341,6 +363,11 @@ pub(super) fn chat_widget_lines(source: SourceId, widget: &ChatWidget) -> Vec<Me
             shown_hidden(widget.badges),
             command(ChatWidgetEdit::Badges(!widget.badges)),
         ),
+        setting(
+            Key::AlertWidgetAnimation,
+            animation,
+            command(ChatWidgetEdit::Animation(next_animation)),
+        ),
         match widget.lifetime_secs {
             Some(secs) => valued(
                 Key::ChatWidgetLifetimeValue,
@@ -368,6 +395,11 @@ pub(super) fn chat_widget_lines(source: SourceId, widget: &ChatWidget) -> Vec<Me
     lines.extend(layout_lines(widget.size, false, |size| {
         command(ChatWidgetEdit::Size(size))
     }));
+    lines.push(setting(
+        Key::ChatWidgetPortrait,
+        portrait,
+        command(ChatWidgetEdit::Portrait(next_portrait)),
+    ));
     lines
 }
 
@@ -492,6 +524,7 @@ pub(super) fn edited_chat_widget(kind: &SourceKind, edit: ChatWidgetEdit) -> Opt
         ChatWidgetEdit::Opacity(percent) => edited.opacity_percent = percent,
         ChatWidgetEdit::Spacing(px) => edited.spacing_px = px,
         ChatWidgetEdit::Badges(on) => edited.badges = on,
+        ChatWidgetEdit::Animation(animation) => edited.animation = animation,
         ChatWidgetEdit::Lifetime(secs) => edited.lifetime_secs = secs,
         ChatWidgetEdit::MaxMessages(count) => edited.max_messages = count,
         ChatWidgetEdit::Links(links) => edited.filter.links = links,
@@ -499,6 +532,7 @@ pub(super) fn edited_chat_widget(kind: &SourceKind, edit: ChatWidgetEdit) -> Opt
             platforms::apply(&mut edited, edit);
         }
         ChatWidgetEdit::Size(size) => edited.size = size,
+        ChatWidgetEdit::Portrait(place) => edited.portrait = place,
     }
     (edited != *widget).then_some(SourceKind::ChatWidget(edited))
 }
@@ -703,6 +737,7 @@ mod tests {
                 "Opacity: 100 %",
                 "Spacing: 8 px",
                 "Platform badges [Shown]",
+                "Animation [None]",
                 "Messages stay until newer ones push them out",
                 "Messages shown: 20",
                 "Links [All messages]",
@@ -715,6 +750,7 @@ mod tests {
                 "(Size: 480 × 720)",
                 "Size for a landscape canvas",
                 "Size for a portrait canvas",
+                "On a mobile canvas [Where its item is]",
             ]
         );
     }
@@ -895,6 +931,37 @@ mod tests {
             layout_size(Size::new(16_384, 2), Orientation::Landscape, true),
             Size::new(4096, 1)
         );
+    }
+
+    #[test]
+    fn a_chat_widgets_place_on_a_mobile_canvas_steps_through_them_all() {
+        let mut widget = chat();
+        let mut said = Vec::new();
+        for _ in PORTRAIT_PLACES {
+            let lines = chat_widget_lines(SourceId::from_raw(7), &widget);
+            said.extend(labels(&lines).pop());
+            let Some(MenuLine::Entry(MenuEntry {
+                command: Command::ChatWidget(_, edit),
+                ..
+            })) = lines.last()
+            else {
+                panic!("an entry that edits the widget");
+            };
+            match edited_chat_widget(&SourceKind::ChatWidget(widget), *edit) {
+                Some(SourceKind::ChatWidget(edited)) => widget = edited,
+                _ => panic!("an edit"),
+            }
+        }
+        assert_eq!(
+            said,
+            [
+                "On a mobile canvas [Where its item is]",
+                "On a mobile canvas [Top]",
+                "On a mobile canvas [Middle]",
+                "On a mobile canvas [Bottom]",
+            ]
+        );
+        assert_eq!(widget, chat(), "and back to the first");
     }
 
     #[test]

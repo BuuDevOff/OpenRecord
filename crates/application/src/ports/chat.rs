@@ -34,7 +34,7 @@ use std::time::Duration;
 use openrecord_domain::alert::AlertEvent;
 use openrecord_domain::chat::{ChatMessage, ProviderId, RateLimit, Segment, UnixMillis};
 use openrecord_domain::platform::PlatformId;
-use openrecord_domain::source::ChatWidget;
+use openrecord_domain::source::{ChatLineLook, ChatWidget};
 use openrecord_media_core::VideoFrame;
 use thiserror::Error;
 
@@ -232,6 +232,8 @@ pub struct WidgetLine {
     pub author_rgb: Option<u32>,
     /// The content: text, and emotes drawn as their code.
     pub segments: Vec<Segment>,
+    /// How far it has come in or gone, at the moment drawn.
+    pub look: ChatLineLook,
 }
 
 impl fmt::Debug for WidgetLine {
@@ -250,7 +252,8 @@ pub trait ChatWidgetRenderer: Send + Sync {
     /// Draw `lines` (oldest first) with `widget`'s look into an RGBA8
     /// frame with straight alpha, exactly `widget.size`. The newest line
     /// is at the bottom; lines that do not fit are left out from the top,
-    /// and a line wider than the widget is cut at its right edge.
+    /// and a line wider than the widget is cut at its right edge. Each line
+    /// is drawn as its [`WidgetLine::look`] says.
     ///
     /// # Errors
     ///
