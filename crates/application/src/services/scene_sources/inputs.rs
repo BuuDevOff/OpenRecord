@@ -45,6 +45,7 @@ use tracing::warn;
 
 use self::chat_widget::{ChatFeed, ChatPorts};
 use self::device::{DeviceInput, CHOOSE_DEVICE, NO_DEVICES};
+use self::newest::Newest;
 use self::playlist::{PlaylistPlayer, PlaylistResume};
 use self::slideshow::Player;
 use self::video_file::{Resume, VideoPlayer};
@@ -53,8 +54,7 @@ use super::layers::FrameInfo;
 use crate::ports::capture::{
     open_with_consent, permission_for, CaptureError, CaptureEvent, CaptureEventReceiver,
     CaptureRegion, PermissionState, RegionCapturePort, VideoCaptureConfig, VideoCaptureOpenResult,
-    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoFrameReceiver,
-    VideoFrameReceiverExt, VideoSourceKind,
+    VideoCapturePort, VideoCaptureSession, VideoCaptureSourceDescriptor, VideoSourceKind,
 };
 use crate::ports::program::{ImageFolderReader, StillImageLoader, VideoFileReader};
 use crate::ports::text::{TextLayout, TextRasterizer};
@@ -88,7 +88,7 @@ enum Opened {
 /// was closed while the capture was opening.
 struct Live {
     session: Box<dyn VideoCaptureSession>,
-    frames: VideoFrameReceiver,
+    frames: Newest,
     events: CaptureEventReceiver,
 }
 
@@ -96,7 +96,7 @@ impl Live {
     fn new(opened: VideoCaptureOpenResult) -> Self {
         Self {
             session: opened.session,
-            frames: opened.frames,
+            frames: Newest::follow(opened.frames),
             events: opened.events,
         }
     }
@@ -663,7 +663,7 @@ impl Input {
                     self.state = State::Problem(lost.into());
                     return true;
                 }
-                match live.frames.drain_to_latest() {
+                match live.frames.take() {
                     Some(captured) if is_cpu_rgba(&captured.frame) => {
                         self.frame = Some(captured.frame);
                         self.captured = Some(captured.capture_pts);
@@ -885,6 +885,7 @@ fn frame_size(frame: &VideoFrame) -> Size {
 
 pub(crate) mod chat_widget;
 mod device;
+mod newest;
 mod playlist;
 mod slideshow;
 mod video_file;
@@ -898,6 +899,9 @@ mod consent_tests;
 #[cfg(test)]
 #[path = "inputs/device_tests.rs"]
 mod device_tests;
+#[cfg(test)]
+#[path = "inputs/newest_tests.rs"]
+mod newest_tests;
 #[cfg(test)]
 #[path = "inputs/playlist_tests.rs"]
 mod playlist_tests;
