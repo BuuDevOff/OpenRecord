@@ -17,6 +17,7 @@ pub mod keep_awake;
 pub mod live;
 pub mod muxing;
 pub mod notifications;
+pub mod oauth;
 pub mod platform;
 pub mod plugin_host;
 pub mod plugins;
