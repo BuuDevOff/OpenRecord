@@ -1,0 +1,252 @@
+//! Fades and wipes in the program canvas (TASK.md 5.7b, ADR-0260).
+//!
+//! A canvas given a [`TransitionComposerFactory`]
+//! ([`ProgramCanvas::with_transitions`]) composes with a
+//! [`TransitionComposer`], so while a studio fade or wipe plays it draws
+//! both scenes mixed, as the program preview shows them (ADR-0195): Record
+//! and Go Live get the transition the user sees. Both scenes are laid out
+//! in one step against one list of sources: the outgoing scene is
+//! filtered first, then the incoming one against the sources that
+//! filtering returned, whose originals keep their indices. When the mix
+//! fails the incoming scene is drawn alone, a cut, and the failure logged
+//! once until a mix succeeds again. A stinger keeps its own path
+//! ([`super::program`]); a canvas without a transition composer draws a
+//! fade or a wipe as a cut, as before.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use openrecord_domain::canvas::Size;
+use openrecord_domain::ids::SourceId;
+use openrecord_domain::scene::{LayerEffects, RenderList, SceneCollection};
+use openrecord_media_core::{Timestamp, VideoFrame};
+use tracing::warn;
+
+use super::effects;
+use super::program::Shot;
+use super::{Laid, ProgramCanvas, Runner};
+use crate::ports::compositor::{
+    CanvasFormat, CompositorError, LayerFilter, ProgramTransition, Scene, SceneComposer,
+    TransitionComposer,
+};
+use crate::services::scene_sources::layers::FrameInfo;
+
+/// Makes the transition composer of a canvas, or says why it cannot.
+pub type TransitionComposerFactory =
+    Arc<dyn Fn(CanvasFormat) -> Result<Box<dyn TransitionComposer>, String> + Send + Sync>;
+
+/// What a canvas composes with: a scene composer, or one that also mixes
+/// two scenes.
+pub(super) enum Composer {
+    /// Draws one scene: fades and wipes are cuts.
+    Scene(Box<dyn SceneComposer>),
+    /// Also mixes two scenes.
+    Mixing(Box<dyn TransitionComposer>),
+}
+
+impl Composer {
+    /// Whether fades and wipes are mixed.
+    pub(super) const fn mixes(&self) -> bool {
+        matches!(self, Self::Mixing(_))
+    }
+
+    /// Compose `scene` alone.
+    fn compose(
+        &mut self,
+        scene: &Scene,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        match self {
+            Self::Scene(composer) => composer.compose(scene, sources, pts),
+            Self::Mixing(composer) => composer.compose(scene, sources, pts),
+        }
+    }
+
+    /// Compose `frame` of a fade or a wipe; a scene composer cannot.
+    fn compose_transition(
+        &mut self,
+        frame: &ProgramTransition<'_>,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        match self {
+            Self::Scene(_) => Err(CompositorError::Unsupported(
+                "this composer draws one scene".into(),
+            )),
+            Self::Mixing(composer) => composer.compose_transition(frame, sources, pts),
+        }
+    }
+}
+
+/// The outgoing scene of a fade or a wipe as laid out for one frame,
+/// naming the sources of the incoming one's [`Laid`].
+pub(super) struct Outgoing {
+    /// Its layers.
+    pub scene: Scene,
+    /// One filter chain per layer of `scene`, or none at all.
+    pub chains: Vec<Vec<LayerFilter>>,
+}
+
+/// The other scene of a frame laid out: that of a stinger playing, whose
+/// sources stay open, or the outgoing scene of a fade or a wipe, which is
+/// drawn too.
+pub(super) struct Other {
+    list: RenderList,
+    effects: Vec<LayerEffects>,
+    /// Whether it is the outgoing scene of a fade or a wipe.
+    mixed: bool,
+}
+
+impl Other {
+    /// The other scene of `shot` laid out on `canvas`, if it has one that
+    /// can be laid out.
+    pub(super) fn of(
+        collection: &SceneCollection,
+        shot: &Shot,
+        canvas: Size,
+        size_of: &dyn Fn(SourceId) -> Option<Size>,
+    ) -> Option<Self> {
+        let other = shot.other?;
+        let (list, effects) =
+            openrecord_domain::scene::render_list_with_effects(collection, other, canvas, size_of)
+                .ok()?;
+        Some(Self {
+            list,
+            effects,
+            mixed: shot.mix.is_some(),
+        })
+    }
+
+    /// The sources it shows, sized or not.
+    pub(super) fn sources(&self) -> impl Iterator<Item = SourceId> + '_ {
+        self.list
+            .layers
+            .iter()
+            .map(|layer| layer.source)
+            .chain(self.list.unsized_sources.iter().copied())
+    }
+
+    /// The layer effects whose masks a frame needs: `effects`, those of
+    /// the scene drawn, and those of an outgoing scene drawn with it, at
+    /// once, so neither forgets the other's masks.
+    pub(super) fn masked<'a>(
+        other: Option<&Self>,
+        effects: &'a [LayerEffects],
+    ) -> Cow<'a, [LayerEffects]> {
+        match other {
+            Some(other) if other.mixed => Cow::Owned([effects, &other.effects].concat()),
+            _ => Cow::Borrowed(effects),
+        }
+    }
+
+    /// The outgoing scene of a fade or a wipe over `background`, its
+    /// sources found by `frame_of` and its masks by `mask_of`; `None` for
+    /// a stinger's other scene, which is not drawn.
+    pub(super) fn outgoing(
+        self,
+        background: [u8; 3],
+        frame_of: &dyn Fn(SourceId) -> Option<FrameInfo>,
+        mask_of: &dyn Fn(&str) -> Option<usize>,
+    ) -> Option<Outgoing> {
+        if !self.mixed {
+            return None;
+        }
+        let laid = effects::effect_scene(&self.list, &self.effects, background, frame_of, mask_of);
+        Some(Outgoing {
+            scene: laid.scene,
+            chains: laid.chains,
+        })
+    }
+}
+
+impl ProgramCanvas {
+    /// The same canvas, composing with the transition composers `make`
+    /// makes instead of the composer of its ports, so a studio fade or
+    /// wipe of the Program it follows mixes both scenes rather than
+    /// cutting (ADR-0260). The composer is made when the canvas opens.
+    #[must_use]
+    pub fn with_transitions(mut self, make: TransitionComposerFactory) -> Self {
+        self.transitions = Some(make);
+        self
+    }
+
+    /// The composer of this canvas: a transition composer when one is
+    /// set up, else that of the ports.
+    pub(super) fn make_composer(&self) -> Result<Composer, String> {
+        match &self.transitions {
+            Some(make) => make(self.config.canvas).map(Composer::Mixing),
+            None => (self.ports.composer)(self.config.canvas).map(Composer::Scene),
+        }
+    }
+}
+
+impl Runner {
+    /// The frame of `laid` stamped `pts`, as `shot` asks: both scenes
+    /// mixed while a fade or a wipe plays and the composer mixes, else the
+    /// scene filtered with the stinger frame over it. `filter_failed` and
+    /// `mix_failed` keep each failure logged once.
+    pub(super) fn compose_shot(
+        &mut self,
+        mut laid: Laid,
+        shot: Shot,
+        pts: Timestamp,
+        filter_failed: &mut bool,
+        mix_failed: &mut bool,
+    ) -> Result<VideoFrame, CompositorError> {
+        let mixing = shot
+            .mix
+            .zip(laid.outgoing.take())
+            .filter(|_| self.composer.mixes());
+        if let Some((mix, outgoing)) = mixing {
+            let Laid {
+                scene,
+                chains,
+                sources,
+                ..
+            } = laid;
+            let (from, sources) = self.filtered(
+                Laid {
+                    scene: outgoing.scene,
+                    chains: outgoing.chains,
+                    sources,
+                    outgoing: None,
+                },
+                filter_failed,
+            );
+            let (to, sources) = self.filtered(
+                Laid {
+                    scene,
+                    chains,
+                    sources,
+                    outgoing: None,
+                },
+                filter_failed,
+            );
+            let frame = ProgramTransition {
+                from: &from,
+                to: &to,
+                transition: mix.transition,
+                start: mix.start,
+            };
+            match self.composer.compose_transition(&frame, &sources, pts) {
+                Ok(frame) => {
+                    *mix_failed = false;
+                    return Ok(frame);
+                }
+                Err(error) => {
+                    if !*mix_failed {
+                        warn!(%error, "the program canvas draws the transition as a cut");
+                    }
+                    *mix_failed = true;
+                    return self.composer.compose(&to, &sources, pts);
+                }
+            }
+        }
+        let (scene, sources) = self.filtered(laid, filter_failed);
+        // The stinger frame goes over the filtered scene, so the filtered
+        // layers keep their source indices.
+        let (scene, sources) = self.overlaid(scene, sources, shot.overlay);
+        self.composer.compose(&scene, &sources, pts)
+    }
+}

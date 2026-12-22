@@ -1,7 +1,8 @@
 //! A program canvas that follows a studio canvas's Program: the stinger
 //! drawn over a Program change on the outgoing then the incoming scene,
-//! a fade drawn as a cut, and the Program rather than the active scene in
-//! studio mode (TASK.md 5.7a, 5.7b; ADR-0141).
+//! a fade drawn as a cut without a transition composer (with one, see
+//! `mix_tests`), and the Program rather than the active scene in studio
+//! mode (TASK.md 5.7a, 5.7b; ADR-0141, ADR-0260).
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};

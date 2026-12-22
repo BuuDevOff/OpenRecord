@@ -7,14 +7,16 @@
 //! stinger is drawn as the compositors draw it: the outgoing scene before
 //! the cut point and the incoming one from it on, with the stinger frame
 //! of that moment as one more layer over the whole canvas, placed from
-//! the frames' media timestamps alone. A fade or a wipe is drawn as a cut
-//! to the incoming scene: the composer port draws one scene.
+//! the frames' media timestamps alone. A fade or a wipe mixes both scenes
+//! when the canvas composes with a
+//! [`TransitionComposer`](crate::ports::compositor::TransitionComposer)
+//! (ADR-0260), and is drawn as a cut to the incoming scene without one.
 
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
 use openrecord_domain::ids::SceneId;
-use openrecord_domain::studio::{StudioCanvas, TransitionKind};
+use openrecord_domain::studio::{StudioCanvas, Transition, TransitionKind};
 use openrecord_media_core::{Timestamp, VideoFrame};
 use tracing::warn;
 
@@ -83,8 +85,9 @@ impl FollowedProgram {
     }
 
     /// What the frame stamped `now` shows, as `track` follows the
-    /// Program.
-    pub(super) fn shot(&self, track: &mut ProgramTrack, now: Timestamp) -> Shot {
+    /// Program; a fade or a wipe is mixed when the canvas `mixes`, and
+    /// drawn as a cut otherwise.
+    pub(super) fn shot(&self, track: &mut ProgramTrack, now: Timestamp, mixes: bool) -> Shot {
         match track.frame(&self.studio, now) {
             ProgramFrame::Empty => Shot::default(),
             ProgramFrame::Scene(scene) => Shot::of(Some(scene)),
@@ -94,6 +97,19 @@ impl FollowedProgram {
                 transition,
                 start,
             } => {
+                if mixes
+                    && matches!(
+                        transition.kind(),
+                        TransitionKind::Fade | TransitionKind::Wipe
+                    )
+                {
+                    return Shot {
+                        scene: Some(to),
+                        other: Some(from),
+                        overlay: None,
+                        mix: Some(Mix { transition, start }),
+                    };
+                }
                 // A cut to the incoming scene unless a stinger plays.
                 let Some(stinger) = self
                     .stinger()
@@ -112,6 +128,7 @@ impl FollowedProgram {
                             scene: Some(shown),
                             other: Some(other),
                             overlay: moment.overlay,
+                            mix: None,
                         }
                     }
                     Err(error) => {
@@ -127,13 +144,26 @@ impl FollowedProgram {
 /// What one canvas frame shows.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Shot {
-    /// The scene drawn, if any.
+    /// The scene drawn, if any: the incoming one of a fade or a wipe.
     pub scene: Option<SceneId>,
     /// The other scene of a stinger playing, whose sources stay open so
-    /// the incoming ones have a picture at the cut point.
+    /// the incoming ones have a picture at the cut point; the outgoing
+    /// scene of a fade or a wipe.
     pub other: Option<SceneId>,
     /// A stinger frame drawn over the whole canvas.
     pub overlay: Option<VideoFrame>,
+    /// The fade or wipe that mixes `other` into `scene`.
+    pub mix: Option<Mix>,
+}
+
+/// A fade or a wipe playing, from the outgoing scene to the incoming one
+/// (ADR-0260).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Mix {
+    /// The transition, as the studio holds it.
+    pub transition: Transition,
+    /// Media time of its first frame.
+    pub start: Timestamp,
 }
 
 impl Shot {

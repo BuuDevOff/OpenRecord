@@ -28,7 +28,9 @@
 //! Given a [`FollowedProgram`] ([`ProgramCanvas::with_program`]), the
 //! canvas composes that studio canvas's Program instead of the active
 //! scene, a stinger played over its stinger transitions; see
-//! [`program`].
+//! [`program`]. Given a [`TransitionComposerFactory`] as well
+//! ([`ProgramCanvas::with_transitions`]), a fade or a wipe of that Program
+//! mixes both scenes; see [`mix`].
 //!
 //! Given a [`RegionCapturePort`] ([`ProgramCanvas::with_region_capture`]),
 //! a display source with a region is captured through it, cropped to
@@ -43,6 +45,9 @@ mod effects;
 #[cfg(test)]
 mod mask_tests;
 mod masks;
+mod mix;
+#[cfg(test)]
+mod mix_tests;
 mod program;
 #[cfg(test)]
 mod program_tests;
@@ -84,6 +89,8 @@ use crate::services::scene_sources::layers::Skipped;
 use crate::services::scene_sources::{frame_interval, reasons};
 
 use self::masks::Masks;
+pub use self::mix::TransitionComposerFactory;
+use self::mix::{Composer, Other, Outgoing};
 pub use self::program::FollowedProgram;
 use self::program::Shot;
 use crate::services::source_status::{ReconnectCursor, SourceReconnects};
@@ -170,6 +177,9 @@ pub struct ProgramCanvas {
     regions: Option<Arc<dyn RegionCapturePort>>,
     /// The Program composed instead of the active scene.
     program: Option<FollowedProgram>,
+    /// Makes a composer that mixes fades and wipes (ADR-0260); without
+    /// it they are cuts.
+    transitions: Option<TransitionComposerFactory>,
     /// Where frame times and capture-to-output latencies go (ADR-0240).
     metrics: Arc<dyn RenderMetrics>,
     shown: Arc<Mutex<CanvasShown>>,
@@ -207,6 +217,7 @@ impl ProgramCanvas {
             videos: None,
             filterer: None,
             program: None,
+            transitions: None,
             reconnects: None,
             regions: None,
             metrics: Arc::new(NoRenderMetrics),
@@ -342,7 +353,8 @@ impl VideoCapturePort for ProgramCanvas {
                 "a frame rate and room for a frame are needed".into(),
             ));
         }
-        let composer = (self.ports.composer)(self.config.canvas)
+        let composer = self
+            .make_composer()
             .map_err(CaptureError::InitializationFailed)?;
         let (frames_tx, frames) = bounded(config.frame_queue_capacity);
         let (_events_tx, events) = bounded(config.event_queue_capacity.max(1));
@@ -402,7 +414,7 @@ struct Runner {
     regions: Option<Arc<dyn RegionCapturePort>>,
     program: Option<FollowedProgram>,
     metrics: Arc<dyn RenderMetrics>,
-    composer: Box<dyn SceneComposer>,
+    composer: Composer,
     frames: Sender<CapturedVideoFrame>,
     source: CaptureSourceId,
     shown: Arc<Mutex<CanvasShown>>,
@@ -491,6 +503,7 @@ impl Runner {
         let mut dropped_since_last = 0_u32;
         let mut failed = false;
         let mut filter_failed = false;
+        let mut mix_failed = false;
         let mut track = self.program.as_ref().map(FollowedProgram::track);
         let mut slot = Instant::now();
         let mut holding = Some(slot + FIRST_FRAME_WAIT);
@@ -501,7 +514,7 @@ impl Runner {
             masks.poll();
             let pts = self.clock.now();
             let showing = match (&self.program, track.as_mut()) {
-                (Some(program), Some(track)) => program.shot(track, pts),
+                (Some(program), Some(track)) => program.shot(track, pts, self.composer.mixes()),
                 _ => Shot::of(self.scenes.active()),
             };
             let (mut laid, waiting) =
@@ -524,11 +537,7 @@ impl Runner {
                 }
                 slot = Instant::now();
             }
-            let (scene, sources) = self.filtered(laid, &mut filter_failed);
-            // The stinger frame goes over the filtered scene, so the
-            // filtered layers keep their source indices.
-            let (scene, sources) = self.overlaid(scene, sources, showing.overlay);
-            match self.composer.compose(&scene, &sources, pts) {
+            match self.compose_shot(laid, showing, pts, &mut filter_failed, &mut mix_failed) {
                 Ok(frame) => {
                     failed = false;
                     let captured = CapturedVideoFrame {
@@ -597,6 +606,7 @@ impl Runner {
             scene,
             chains,
             sources,
+            ..
         } = laid;
         if chains.is_empty() {
             return (scene, sources);
@@ -645,7 +655,9 @@ impl Runner {
     /// and its layers' filters, the mask images `masks` holds appended to
     /// the sources, and how many of its sources are still opening. While
     /// `holding`, such sources are said to be waiting; after, not drawn.
-    /// The sources of the other scene of a stinger playing stay open.
+    /// The sources of the other scene of a stinger playing stay open; the
+    /// outgoing scene of a fade or a wipe is laid out too, over the same
+    /// sources.
     fn lay_out(
         &self,
         inputs: &mut Inputs,
@@ -660,6 +672,7 @@ impl Runner {
             },
             chains: Vec::new(),
             sources: Vec::new(),
+            outgoing: None,
         };
         let collection = self.scenes.snapshot();
         let Some(active) = shot.scene else {
@@ -688,27 +701,15 @@ impl Runner {
             .map(|layer| layer.source)
             .chain(list.unsized_sources.iter().copied())
             .collect();
-        if let Some(other) = shot.other {
-            let size_of = |source| inputs.size_of(source);
-            if let Ok(other) =
-                openrecord_domain::scene::render_list(&collection, other, canvas, &size_of)
-            {
-                needed.extend(
-                    other
-                        .layers
-                        .iter()
-                        .map(|layer| layer.source)
-                        .chain(other.unsized_sources.iter().copied()),
-                );
-            }
-        }
+        let other = Other::of(&collection, shot, canvas, &|source| inputs.size_of(source));
+        needed.extend(other.iter().flat_map(Other::sources));
         if let Some(reconnects) = &self.reconnects {
             // Closed here, opened again just below.
             lock(reconnects).close_asked(inputs, &collection, &needed);
         }
         inputs.reconcile(&collection, &needed);
         let (mut sources, infos) = inputs.frames();
-        masks.want(&layer_effects);
+        masks.want(&Other::masked(other.as_ref(), &layer_effects));
         let mask_indices = masks.append(&mut sources);
         let effects::EffectScene {
             scene,
@@ -721,6 +722,13 @@ impl Runner {
             &|source| infos.get(&source).copied(),
             &|path| mask_indices.get(path).copied(),
         );
+        let outgoing = other.and_then(|other| {
+            other.outgoing(
+                self.config.background,
+                &|source| infos.get(&source).copied(),
+                &|path| mask_indices.get(path).copied(),
+            )
+        });
         let mut not_drawn = reasons(inputs, &skipped);
         let not_sized = list.unsized_sources.iter().copied();
         let unframed = skipped
@@ -750,6 +758,7 @@ impl Runner {
                 scene,
                 chains,
                 sources,
+                outgoing,
             },
             waiting,
         )
@@ -773,6 +782,8 @@ struct Laid {
     chains: Vec<Vec<LayerFilter>>,
     /// The frames the layers name.
     sources: Vec<VideoFrame>,
+    /// The outgoing scene of a fade or a wipe, naming `sources` too.
+    outgoing: Option<Outgoing>,
 }
 
 /// The program pipeline's converter over the canvas: the frames are

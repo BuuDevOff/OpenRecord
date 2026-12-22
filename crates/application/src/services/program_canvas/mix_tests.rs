@@ -1,0 +1,371 @@
+//! A program canvas with a transition composer that follows a studio
+//! canvas's Program: a fade or a wipe reaches the transition composer
+//! with both scenes over one source list until it ends, a stinger never
+//! does, and a failed mix is a cut (TASK.md 5.7b, ADR-0260).
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use futures::executor::block_on;
+use openrecord_domain::ids::SceneId;
+use openrecord_domain::source::SourceKindTag;
+use openrecord_domain::studio::{CanvasTarget, StudioCanvas, Transition};
+use openrecord_media_core::Timestamp;
+
+use super::*;
+use crate::ports::compositor::{
+    ProgramTransition, StingerMoment, StingerOverlay, TransitionComposer,
+};
+use crate::services::studio::StudioService;
+
+const CANVAS: CanvasFormat = crate::services::program_output::fakes::CANVAS;
+
+/// Media time set by the test.
+#[derive(Debug, Default)]
+struct Clock(Mutex<i64>);
+
+impl Clock {
+    fn set_ms(&self, ms: i64) {
+        *self.0.lock().unwrap() = ms * 1_000_000;
+    }
+}
+
+impl MediaClock for Clock {
+    fn now(&self) -> Timestamp {
+        Timestamp::from_nanos(*self.0.lock().unwrap())
+    }
+}
+
+/// What the composer was asked.
+#[derive(Debug, Clone)]
+enum Call {
+    /// One scene.
+    Scene(Scene),
+    /// A transition frame.
+    Mix {
+        from: Scene,
+        to: Scene,
+        transition: Transition,
+        start: Timestamp,
+        pts: Timestamp,
+        sources: usize,
+    },
+}
+
+type Calls = Arc<Mutex<Vec<Call>>>;
+
+#[derive(Debug)]
+struct Mixer {
+    calls: Calls,
+    fails: bool,
+}
+
+fn blank(pts: Timestamp) -> VideoFrame {
+    let size = (CANVAS.width * CANVAS.height * 3 / 2) as usize;
+    VideoFrame::Cpu {
+        format: CANVAS.pixel_format,
+        width: CANVAS.width,
+        height: CANVAS.height,
+        stride: CANVAS.width,
+        data: Arc::from(vec![128_u8; size].into_boxed_slice()),
+        color_space: CANVAS.color_space,
+        pts,
+    }
+}
+
+impl SceneComposer for Mixer {
+    fn canvas(&self) -> CanvasFormat {
+        CANVAS
+    }
+
+    fn compose(
+        &mut self,
+        scene: &Scene,
+        _sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        self.calls.lock().unwrap().push(Call::Scene(scene.clone()));
+        Ok(blank(pts))
+    }
+}
+
+impl TransitionComposer for Mixer {
+    fn compose_transition(
+        &mut self,
+        frame: &ProgramTransition<'_>,
+        sources: &[VideoFrame],
+        pts: Timestamp,
+    ) -> Result<VideoFrame, CompositorError> {
+        self.calls.lock().unwrap().push(Call::Mix {
+            from: frame.from.clone(),
+            to: frame.to.clone(),
+            transition: frame.transition,
+            start: frame.start,
+            pts,
+            sources: sources.len(),
+        });
+        if self.fails {
+            return Err(CompositorError::Unsupported("no mixing here".into()));
+        }
+        Ok(blank(pts))
+    }
+}
+
+/// A one-second stinger cutting at 500 ms, of one blank frame.
+struct Stinger;
+
+impl StingerOverlay for Stinger {
+    fn moment(&self, start: Timestamp, now: Timestamp) -> Result<StingerMoment, CompositorError> {
+        let elapsed = now.as_nanos().unwrap() - start.as_nanos().unwrap();
+        Ok(StingerMoment {
+            overlay: (elapsed < 1_000_000_000).then(|| blank(now)),
+            incoming: elapsed >= 500_000_000,
+        })
+    }
+}
+
+struct NoImages;
+
+impl StillImageLoader for NoImages {
+    fn load(&self, _path: &std::path::Path) -> Result<VideoFrame, String> {
+        Err("No images here.".into())
+    }
+}
+
+struct Rig {
+    second: SceneId,
+    studio: Arc<StudioService>,
+    program: FollowedProgram,
+    clock: Arc<Clock>,
+    calls: Calls,
+    canvas: ProgramCanvas,
+}
+
+/// A scene of one colour on air, a second of three, a studio over them
+/// with `transition`, and a canvas following the PC Program that mixes
+/// with a transition composer, failing when `fails`.
+fn rig(transition: Transition, fails: bool) -> Rig {
+    let scenes = Arc::new(SceneService::in_memory());
+    let color = SourceKindTag::Color.default_kind();
+    let first = scenes.add_scene(Some("First")).unwrap();
+    scenes.set_active(first).unwrap();
+    scenes.add_source(first, color.clone(), None).unwrap();
+    let second = scenes.add_scene(Some("Second")).unwrap();
+    for _ in 0..3 {
+        scenes.add_source(second, color.clone(), None).unwrap();
+    }
+    let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
+    studio.set_canvas_transition(CanvasTarget::Both, transition);
+    let program = FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc);
+    let clock = Arc::new(Clock::default());
+    let calls = Calls::default();
+    let made = Arc::clone(&calls);
+    let canvas = ProgramCanvas::new(
+        Arc::clone(&scenes),
+        CanvasPorts {
+            capture: None,
+            capture_unavailable: "No capture here.".into(),
+            images: Arc::new(NoImages),
+            composer: Arc::new(|_| Err("The ports' composer is not used.".into())),
+        },
+        CanvasConfig {
+            canvas: CANVAS,
+            background: [0, 0, 0],
+        },
+        Arc::clone(&clock) as Arc<dyn MediaClock>,
+    )
+    .with_program(program.clone())
+    .with_transitions(Arc::new(move |_| {
+        Ok(Box::new(Mixer {
+            calls: Arc::clone(&made),
+            fails,
+        }) as Box<dyn TransitionComposer>)
+    }));
+    Rig {
+        second,
+        studio,
+        program,
+        clock,
+        calls,
+        canvas,
+    }
+}
+
+fn open(rig: &Rig) -> VideoCaptureOpenResult {
+    let config = VideoCaptureConfig {
+        frame_rate: FrameRate { num: 200, den: 1 },
+        frame_queue_capacity: 4_096,
+        ..VideoCaptureConfig::default()
+    };
+    let mut opened = block_on(rig.canvas.open(&rig.canvas.descriptor(), config)).expect("it opens");
+    opened.session.start().unwrap();
+    opened
+}
+
+/// Forget the calls so far, then wait for `count` more and return them.
+fn next_calls(rig: &Rig, count: usize) -> Vec<Call> {
+    rig.calls.lock().unwrap().clear();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let calls = rig.calls.lock().unwrap().clone();
+        if calls.len() >= count {
+            return calls;
+        }
+        assert!(Instant::now() < deadline, "only {} calls", calls.len());
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Wait until a call passes `found`, and return it.
+fn call_where(rig: &Rig, found: impl Fn(&Call) -> bool) -> Call {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let call = rig
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|c| found(c))
+            .cloned();
+        if let Some(call) = call {
+            return call;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no such call: last {:?}",
+            rig.calls.lock().unwrap().last()
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+fn is_scene_of(call: &Call, layers: usize) -> bool {
+    matches!(call, Call::Scene(scene) if scene.layers.len() == layers)
+}
+
+fn ms(ms: i64) -> Timestamp {
+    Timestamp::from_nanos(ms * 1_000_000)
+}
+
+#[test]
+fn a_fade_reaches_the_transition_composer_with_both_scenes_until_it_ends() {
+    let fade = Transition::fade(1_000).unwrap();
+    let rig = rig(fade, false);
+    let mut opened = open(&rig);
+    call_where(&rig, |call| is_scene_of(call, 1));
+
+    rig.clock.set_ms(10);
+    rig.studio
+        .pick_scene(CanvasTarget::Both, rig.second)
+        .unwrap();
+    call_where(&rig, |call| matches!(call, Call::Mix { .. }));
+    rig.clock.set_ms(510);
+    call_where(
+        &rig,
+        |call| matches!(call, Call::Mix { pts, .. } if *pts == ms(510)),
+    );
+    // Every frame of the fade is a mix, never one scene alone: the
+    // outgoing scene keeps its source open and its one layer.
+    for call in next_calls(&rig, 20) {
+        let Call::Mix {
+            from,
+            to,
+            transition,
+            start,
+            pts,
+            sources,
+        } = call
+        else {
+            panic!("a frame of one scene during the fade: {call:?}");
+        };
+        assert_eq!(from.layers.len(), 1);
+        assert_eq!(to.layers.len(), 3);
+        assert_eq!(transition, fade);
+        assert_eq!(start, ms(10));
+        assert_eq!(pts, ms(510));
+        // One source list for both scenes, each layer naming one in it.
+        assert_eq!(sources, 4);
+        for layer in from.layers.iter().chain(&to.layers) {
+            assert!(layer.source < sources);
+        }
+    }
+    // What the canvas shows is the incoming scene.
+    assert_eq!(rig.canvas.shown().layers, 3);
+
+    // Once it ends: the incoming scene alone.
+    rig.clock.set_ms(1_010);
+    call_where(&rig, |call| is_scene_of(call, 3));
+    for call in next_calls(&rig, 5) {
+        assert!(is_scene_of(&call, 3), "{call:?}");
+    }
+    opened.session.stop().unwrap();
+}
+
+#[test]
+fn a_wipe_reaches_it_and_a_stinger_never_does() {
+    let wiping = rig(Transition::wipe(1_000).unwrap(), false);
+    let mut opened = open(&wiping);
+    call_where(&wiping, |call| is_scene_of(call, 1));
+    wiping.clock.set_ms(10);
+    wiping
+        .studio
+        .pick_scene(CanvasTarget::Both, wiping.second)
+        .unwrap();
+    let call = call_where(&wiping, |call| matches!(call, Call::Mix { .. }));
+    assert!(
+        matches!(call, Call::Mix { transition, .. } if transition == Transition::wipe(1_000).unwrap())
+    );
+    opened.session.stop().unwrap();
+
+    let stinging = rig(Transition::stinger(1_000, 500).unwrap(), false);
+    stinging.program.set_stinger(Some(Arc::new(Stinger)));
+    let mut opened = open(&stinging);
+    call_where(&stinging, |call| is_scene_of(call, 1));
+    stinging.clock.set_ms(10);
+    stinging
+        .studio
+        .pick_scene(CanvasTarget::Both, stinging.second)
+        .unwrap();
+    // The stinger frame over the outgoing scene, then the incoming one.
+    call_where(&stinging, |call| is_scene_of(call, 2));
+    stinging.clock.set_ms(610);
+    call_where(&stinging, |call| is_scene_of(call, 4));
+    stinging.clock.set_ms(1_010);
+    call_where(&stinging, |call| is_scene_of(call, 3));
+    // Not one mix since the canvas opened.
+    assert!(!stinging
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|call| matches!(call, Call::Mix { .. })));
+    opened.session.stop().unwrap();
+}
+
+#[test]
+fn a_mix_that_fails_is_drawn_as_a_cut() {
+    let rig = rig(Transition::fade(1_000).unwrap(), true);
+    let mut opened = open(&rig);
+    call_where(&rig, |call| is_scene_of(call, 1));
+    rig.clock.set_ms(10);
+    rig.studio
+        .pick_scene(CanvasTarget::Both, rig.second)
+        .unwrap();
+    rig.clock.set_ms(300);
+    call_where(
+        &rig,
+        |call| matches!(call, Call::Mix { pts, .. } if *pts == ms(300)),
+    );
+    // Each failed mix is followed by the incoming scene alone, and that
+    // frame is delivered.
+    let calls = next_calls(&rig, 10);
+    for pair in calls.windows(2) {
+        if let [Call::Mix { .. }, next] = pair {
+            assert!(is_scene_of(next, 3), "{next:?}");
+        }
+    }
+    opened.session.stop().unwrap();
+    let delivered: Vec<_> = opened.frames.try_iter().collect();
+    assert!(delivered.iter().any(|frame| frame.capture_pts == ms(300)));
+}
