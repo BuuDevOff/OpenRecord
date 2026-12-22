@@ -157,6 +157,7 @@ supersede an earlier one; we never edit history.
 | [0199](0199-monitor-playback-output.md) | The monitor playback output | proposed |
 | [0200](0200-routing-node-kinds-and-latency-compensation-in-the-engine.md) | Routing node kinds, and latency compensation run by the engine | proposed |
 | [0201](0201-wasapi-device-periods-and-process-loopback.md) | WASAPI device periods and process loopback streams | proposed |
+| [0206](0206-native-file-dialogs-notifications-and-window-placement.md) | Native file dialogs, notifications, clipboard and window placement | proposed |
 | [0207](0207-localization-of-the-production-views-and-coverage-by-default.md) | Localization of the Production views and coverage by default | proposed |
 | [0209](0209-accessible-names-and-the-screen-reader-walk.md) | Accessible names, and the screen reader walk | proposed |
 | [0212](0212-packet-store-medium-port-cursors-and-retention.md) | The packet store's medium port, cursors, retention and hand-off | proposed |
