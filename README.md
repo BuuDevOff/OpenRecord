@@ -42,7 +42,7 @@ still change. There is no published release yet (the workspace version is
 - Linux and macOS are built, linted and tested in CI, but the app has never
   been run on them, and capture, audio devices and recording are not wired
   there.
-- This page was checked against the code of commit `d114e74` (2026-12-22).
+- This page was checked against the code of commit `edd7f0c3` (2026-12-22).
 - Evidence for every feature (commits, tests, what was not checked) is in
   [`docs/progress.md`](docs/progress.md). The roadmap is [`TASK.md`](TASK.md):
   a ticked box has evidence, an open box is still a requirement.
@@ -82,40 +82,54 @@ tried" means nobody has done it by hand in the app's window yet.
   Headless tests; no screen reader tried.
 - **Scenes and sources.** Scene collections (open, create, duplicate,
   rename, remove, import, export), nested scenes, groups, visibility, lock,
-  reorder and undo/redo. Sources: display, window, image, color, text and
-  slideshow are drawn in the preview. Items are moved, resized, rotated and
-  snapped on the PC canvas.
+  reorder and undo/redo. Displays, windows, cameras and capture cards,
+  images, slideshows, video files, playlists, colors and text are drawn in
+  the preview; audio files are heard. Items are moved, resized, rotated and
+  snapped on the PC canvas, or by numbers, and the source inspector sets
+  their blend mode and filters. No camera has been tried.
 - **Studio mode.** A Preview and a Program side by side, with Swap and
   Transition (a 300 ms fade). With an NVIDIA GPU, Record and Go Live take
   the PC canvas's Program.
-- **Recording.** Record writes fragmented MP4 (or MKV with NVENC) with the
+- **Recording.** Record writes MP4, classic MP4, MOV, MKV or WebM (a format
+  that does not hold the picture's or the sound's codec is refused) with the
   recovery journal, pause and resume, file splitting by time or size, file
   names from a pattern, chosen audio tracks in AAC, a disk space watch with
   an emergency reserve, and an optional copy to classic MP4 after a clean
   stop. With NVENC (NVIDIA GPU) it records the active scene, or studio
-  mode's Program, at the first canvas of Settings > Video (the PC canvas by
-  default); without NVENC it records the primary display in software AV1 at
-  640×360. A 5 s live test
-  of the recorder passed with NVENC; the scene path has not been run on
-  hardware.
+  mode's Program, on the canvases of Settings > Video, one file per canvas
+  chosen; without NVENC it records the primary display in software AV1 at
+  640×360. Settings > Output sets the encoder's rate, bitrate and keyframes.
+  A 5 s live test of the recorder passed with NVENC; the scene path and a
+  second canvas have not been run on hardware.
 - **Replay, screenshots and library.** Replay saves the last seconds while
   a recording or stream runs; Screenshot saves the preview as PNG; the
   Library (Ctrl+Shift+L) lists recordings, converts them to classic MP4,
   exports their audio tracks as WAV and deletes them after a question.
-- **Recovery.** At start the app scans the recordings folder, lists
-  recordings left by a crash, repairs one to a checked copy on request
-  (fragmented MP4, MKV and WebM), and removes an original only after a
-  confirmation.
+- **Recovery.** At start, unless turned off, the app scans the recordings
+  folder, lists recordings left by a crash, repairs one to a checked copy on
+  request (fragmented MP4, MKV and WebM), and removes an original only after
+  a confirmation.
 - **Audio.** A real-time engine (WASAPI) with Desktop Audio by default, a
   mixer strip per input, bus and track (fader, mute, solo, pan, trim,
   meters), effect chains (EQ, compressor, limiter, gate, expander, delay,
-  reverb, noise suppression) with presets, Aux sends, a routing matrix and a
-  patchbay. Tests with simulated devices; no microphone has been opened and
-  no recording with sound has been made from the app's window.
+  reverb, noise suppression) with presets, Aux sends, a routing matrix, a
+  patchbay, monitoring on a chosen device, and each device's buffer size in
+  Settings > Audio. Tests with simulated devices; no microphone has been
+  opened and no recording with sound has been made from the app's window.
 - **Go Live.** Streams the program (the same picture as Record)
   with the routed sound to every enabled destination over RTMP or RTMPS,
-  with each channel's status and a Retry per channel. Tested against local
-  servers only; no real platform has been tried.
+  with each channel's status and a Retry per channel. With NVENC a
+  destination streams the canvas its profile names. Settings >
+  Destinations keeps the upload speed, checked before Go Live, and an
+  optional relay of yours. Tested against local servers only; no real
+  platform has been tried.
+- **Instant Delay.** A delay of 0 to 20 minutes set before Go Live, with a
+  leak guard, kept in a file while it runs. Tests only.
+- **Chat.** Opening the chat drawer (Ctrl+Shift+C) reads the chat of the
+  enabled Twitch destinations, anonymously. Tested against a local server.
+- **Accounts.** Settings > Accounts connects a platform account to a
+  destination once `oauth-providers.json` names an application for that
+  platform. No real platform has been tried.
 - **Destinations.** A catalog of 23 platforms plus a custom server, a
   stream profile and a stream title per destination, and stream keys kept
   in the operating system's credential store (a write to the real Windows
@@ -125,6 +139,15 @@ tried" means nobody has done it by hand in the app's window yet.
   the active scene while another application watches it. The install ran
   on the owner's machine; the camera has not yet been seen in another
   application.
+- **Plugins.** Settings > Plugins lists the plugins in the settings folder,
+  asks before turning one on, and runs it as a process of its own.
+- **Notifications and shortcuts.** Background events reach Windows'
+  notifications while the window is behind, and chosen shortcuts work in the
+  background. Tests with fakes; no real notification or global shortcut has
+  been tried.
+- **Backup, crash logs and safe mode.** Settings > Advanced exports,
+  imports and resets the settings. A crash writes a redacted log on this
+  computer, and starts that keep failing open Open Record in safe mode.
 - **Readouts.** Process and system CPU, GPU, memory and video memory, and
   the free disk space while recording. Settings > Advanced reports what this
   computer offers (GPU adapters, capture APIs, NVENC driver).
@@ -135,32 +158,25 @@ tried" means nobody has done it by hand in the app's window yet.
 
 Code with tests that the app does not use yet:
 
-- the source inspector, which edits each item's blend mode and filters;
-  no other screen edits them;
-- video file and camera sources: they can be added and set up (the menu
-  lists the cameras and capture cards), but neither is drawn yet;
-- the monitoring output (the Mon buttons exist, nothing is heard);
-- Settings > Audio's device list and buffer sizes;
-- a screen for the upload speed and the stream relay: Go Live checks the
-  upload and sends to the relay as `upload.json` says, but nothing in the
-  app sets them;
-- settings backup and reset;
 - projector windows on another display;
-- the OAuth sign-in service (Settings > Accounts keeps Connect disabled), so
-  stream titles are kept but not sent to the platforms;
-- the plugin host (process supervision, quotas, protocol); the Marketplace
-  tab is a placeholder;
-- the global chat model; the chat drawer (Ctrl+Shift+C) is empty.
+- chat and alert widgets on the canvas: they can be added and set up, and
+  the canvas says they are not drawn;
+- sending the stream title and category to the platforms: they are saved
+  with the destination only;
+- the signed plugin registry: the Marketplace tab is a placeholder;
+- pictures and sound from plugins: a plugin that runs can feed none to
+  Open Record.
 
 ### Not there yet
 
 - Linux and macOS capture, audio devices, recording and streaming.
 - SRT and WHIP sending (destinations can be saved; the transport refuses
-  them), the Mobile 9:16 canvas in the preview, recording more than one
-  canvas, a choice of transition in studio mode, global shortcuts, system
-  notifications.
-- The Instant Delay engine ([`TASK.md`](TASK.md) section 17), alerts and
-  widgets, plugins, the marketplace, installers published as releases.
+  them), the Mobile 9:16 canvas in the preview, a choice of transition in
+  studio mode, adding a microphone or another audio input from the app,
+  sending chat messages.
+- Scenes on the software encoder: without NVENC, Record and Go Live
+  capture the primary display.
+- Installers published as releases.
 
 ## Screenshots
 
@@ -314,7 +330,7 @@ are still proposed).
 │   ├── storage/                   # Settings files and credential store
 │   ├── updates/                   # Update check, installer download, OAuth transport
 │   ├── platform/                  # OS integration and resource monitor
-│   ├── plugins/                   # Plugin manifests and process host (not in the app yet)
+│   ├── plugins/                   # Plugin packages, trust and process host
 │   ├── virtual-camera/            # Virtual camera backends
 │   ├── virtual-camera-source/     # Windows camera media source DLL
 │   ├── ui/                        # GPUI views, components and themes

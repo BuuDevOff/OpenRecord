@@ -131,12 +131,19 @@ missing.
 | A server's status text injects lines into logs or the UI. | T | Server descriptions are not logged with the stream name (`crates/streaming/tests/secrets.rs`). | Remote text logged through `%` formatting is not escaped for control characters; see 5.9. |
 | One failing destination stops the others. | D | Destinations are isolated (ADR-0023). | None known for this model. |
 
-### 5.4 Platform sign-in (OAuth), not yet in the app
+### 5.4 Platform sign-in (OAuth)
+
+Settings > Accounts connects an account to a saved destination
+(ADR-0253). It offers only the platforms the user named in
+`oauth-providers.json`; the build ships none. Nothing opens at launch: the
+listener and the browser open on Connect, the HTTPS client on the first
+token request (`apps/desktop/src/accounts.rs`).
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
 | Another local process steals the authorization code from the redirect. | S, I | PKCE `S256` (`crates/application/src/services/oauth/pkce.rs`): a code is useless without the verifier, which is kept in memory and sent only to the token endpoint, never through the browser. The listener binds `127.0.0.1` only (`LoopbackRedirectListener`, `crates/updates/src/oauth/listener.rs`), on a port the system picks unless the owner's file fixes one. The `state` is compared in constant time (`constant_time_eq`). | None known. |
 | A local process sends a fake callback or holds the connection. | D | A wrong `state` ends the attempt with `StateMismatch`; the request head is capped at 8 KiB and each connection has a 5 s read budget. | A local process can make a sign-in fail. It gains nothing else. |
+| The tokens of an account are read or outlive their use. | I | The refresh token goes to the operating system's credential store beside the destination's stream key, and the access token stays in memory (`crates/application/src/services/oauth.rs`). Disconnect revokes the access where the platform offers it, and forgets it here; deleting the destination deletes its token. No token, code or authorization URL is logged or drawn (ADR-0253). | A platform with no revocation endpoint keeps the grant until the user removes it on its own page, as the Accounts page says. No sign-in with a real platform has been made. |
 | Endpoints in `oauth-providers.json` point to plain HTTP. | I, S | Only `https`, or `http` to a loopback host, is accepted (`endpoint` in `crates/application/src/ports/oauth.rs`); the file is only read, and its errors never repeat a value (`crates/storage/src/oauth_providers.rs`). | The file may hold a client secret; it is the owner's file, written by hand, outside the settings archive. |
 
 ### 5.5 Browser sources
@@ -148,19 +155,29 @@ the local file system beyond that file; get no microphone, camera or
 screen permission; be listed in this document with its process rights.
 Until then there is nothing to mitigate.
 
-### 5.6 Chat, not yet in the app
+### 5.6 Chat
 
-ADR-0214, cited below, was still being written on another branch on
-2026-12-22; the domain code it describes is merged.
+Opening the chat drawer joins the chat of each enabled Twitch destination
+(ADR-0214, ADR-0255), read anonymously over TLS
+(`irc.chat.twitch.tv:6697`). Nothing is joined at launch, and nothing can
+be sent: no adapter that writes exists. Emote pictures and avatars are off
+at start; turned on in the drawer, they are read over HTTPS from Twitch's
+emote server only (`crates/updates/src/chat_pictures.rs`).
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
-| A chat message spoofs the interface, hides text with bidirectional or control characters, or floods the screen. | S, T, D | `display_text` (`crates/domain/src/chat/sanitize.rs`) drops controls, bidirectional overrides and invisible formatting, caps combining marks and length; no surface interprets markup. The history is bounded (`MAX_HISTORY_CAPACITY`, `crates/domain/src/chat/limits.rs`). | Not used by any drawing surface of the app yet. |
-| A link in chat leads viewers to a hostile site. | T | The link filter (`crates/domain/src/chat/links.rs`, `filter.rs`, ADR-0214). | Same as above. |
-| Open Record sends too fast and gets the account locked. | D | `RateLimiter` (`crates/domain/src/chat/rate_limit.rs`) keeps outgoing messages under each provider's cap. | Caps follow ADR-0214; they must be checked against each platform's page. |
-| Chat text, user names and the channel reach logs. | I | The chat adapters are written not to log them (ADR-0214). | To check again when the adapters are merged. |
+| A chat message spoofs the interface, hides text with bidirectional or control characters, or floods the screen. | S, T, D | `display_text` (`crates/domain/src/chat/sanitize.rs`) drops controls, bidirectional overrides and invisible formatting, caps combining marks and length; the panel draws only lines that went through it (`crates/application/src/services/chat/lines.rs`) and interprets no markup. The history is bounded (`MAX_HISTORY_CAPACITY`, `crates/domain/src/chat/limits.rs`). | None known. |
+| A link in chat leads viewers to a hostile site. | T | The panel draws a link as plain text and opens none. The user can hide messages with links (`crates/domain/src/chat/links.rs`, `filter.rs`, ADR-0214). | The filter is off until the user sets it. |
+| A chat picture tracks the user or attacks the decoder. | I, D | Off by default. A fixed list of hosts, HTTPS only, no cookie or token, bounded sizes; a reference that names another host is not read (`crates/updates/src/chat_pictures.rs`). | The emote server sees the user's IP address. Pictures are decoded in Open Record's process. |
+| Open Record sends too fast and gets the account locked. | D | `RateLimiter` (`crates/domain/src/chat/rate_limit.rs`) keeps outgoing messages under each provider's cap. The only adapter reads. | Caps follow ADR-0214; they must be checked against each platform's page before an adapter writes. |
+| Chat text, user names and the channel reach logs. | I | The Twitch adapter and the panel log counts and outcomes, not text, names or channels (ADR-0214). | No test records the log while a chat runs. |
 
-### 5.7 Plugins, not yet in the app
+### 5.7 Plugins
+
+The app opens the plugin host at launch (ADR-0256) and starts only the
+plugins the user turned on, after a prompt that lists every permission
+they ask for and grants all or none, and none in safe mode. The build ships no plugin and trusts no publisher's
+key, and no registry is online.
 
 The full plugin threat model is in
 [`../architecture/plugins.md`](../architecture/plugins.md) and ADR-0064.
@@ -218,7 +235,7 @@ What each part runs with, on Windows:
 | `openrecord.exe` | The signed-in user, medium integrity | Capture, audio, files, network. |
 | Camera setup step (`openrecord.exe --vcam-install` / `--vcam-uninstall`) | Administrator, once per change, after the system prompt | Writes `HKLM` and `Program Files` (ADR-0033). |
 | Camera media source DLL | Loaded by Frame Server (LOCAL SERVICE) | Windows' virtual camera design. |
-| Plugin processes (not started yet) | The signed-in user | ADR-0064; no sandbox yet. |
+| Plugin processes (only those the user turned on) | The signed-in user | ADR-0256; no sandbox yet. |
 | The release installer | The user, or administrator when an all-users install is chosen | `tools/release/windows/openrecord.iss`. |
 
 Rules for new code (from the mitigations above):
@@ -239,8 +256,10 @@ Rules for new code (from the mitigations above):
 
 ## 7. Gaps, most serious first
 
-1. Updates and plugins are not signed (5.7, 5.8). Owner decision and
-   `TASK.md` section 14.
+1. Updates are not signed (5.8): whoever can publish a release can ship
+   one. Owner decision and `TASK.md` section 14. Plugin packages are
+   signed and checked (5.7), but the build trusts no key and no registry
+   exists: who holds that key is an owner decision too.
 2. The elevated camera setup trusts files in a per-user, user-writable
    install folder (5.8). Owner decision.
 3. Plugin processes have the user's full rights (5.7). On Windows a job

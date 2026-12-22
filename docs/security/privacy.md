@@ -33,18 +33,17 @@ Related: [`threat-model.md`](threat-model.md),
 | Update check | GitHub's API for the Open Record repository | At start, unless turned off on the General or Updates page; or when Check now is pressed. A development build and the `0.0.0` version never check. | A fixed user agent; no account, token, cookie, version or identifier (`crates/updates/src/lib.rs`). GitHub sees the IP address and the time. |
 | Installer download | The asset URLs of the release GitHub lists | Only when Update is pressed | The same: no identifier. |
 | Live streams | Each destination turned on, and the relay if one is set and on | Only after Go Live | The program's video and audio; each stream key only to its own server. |
+| Chat | The chat server of each enabled Twitch destination (`irc.chat.twitch.tv`) | Only after the chat is opened | The channel's name; no account, the chat is read anonymously (ADR-0255). Twitch sees the IP address. |
+| Emote pictures and avatars | Twitch's emote server | Only once turned on in the chat | The picture's address; no cookie or token (`crates/updates/src/chat_pictures.rs`). |
+| Platform sign-in (OAuth) | The endpoints of the platform, as listed in the user's `oauth-providers.json` | On Connect, Refresh and Disconnect on the Accounts page | The authorization code and the tokens, to that platform only (ADR-0189, ADR-0253). |
+| What a plugin sends | Whatever the plugin contacts | While a plugin the user turned on runs | Not controlled by Open Record: a plugin is a program with the user's rights (ADR-0256). None ships with the app. |
 | Release and help pages | The system's browser | When the user clicks the link | Whatever the browser sends. |
 
 Built but not used by the app on the date above, so nothing is sent
 through them yet:
 
-- **Platform sign-in (OAuth).** Would send the user's authorization code
-  and tokens to the platform's own endpoints only, as listed in the
-  owner's `oauth-providers.json` (ADR-0189, `docs/accounts/oauth.md`).
 - **Stream titles and categories** through a platform's API (ADR-0190):
   there is no HTTPS exchange behind them yet.
-- **Chat** (ADR-0087, ADR-0214): the first adapter reads Twitch chat
-  anonymously; nothing is sent unless the user writes a message.
 - **Upload measurement** (ADR-0179): no adapter is written.
 
 ## What is kept on this computer
@@ -120,7 +119,8 @@ user's Videos folder.
 | A downloaded installer | `%TEMP%\OpenRecord-update` | The next update removes it, as Windows' temporary file clean-up or the user may |
 | The virtual camera's last frames | A shared memory section, while the camera runs | The camera stops |
 | The camera's allowed users | `HKLM\SOFTWARE\OpenRecord\VirtualCamera` (`AllowedUsers`: account SIDs) | The camera component is removed |
-| Replay buffer; chat history and the Instant Delay packet store, which the app does not use yet | Memory only | Open Record closes, or the buffer is emptied |
+| Replay buffer; chat history | Memory only | Open Record closes, or the buffer is emptied |
+| The delayed stream of Instant Delay | A file in the folder shown on the Instant Delay page, by default Open Record's cache folder | The delay stops |
 | Logs | Standard output only; no log file. A Windows release build has no console, so they are not shown | The terminal that shows them is closed |
 
 Logs are written to hold no secret (the threat model, section 5.2, says
