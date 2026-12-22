@@ -93,6 +93,8 @@ each part is sorted on its own.
 | 4.7 parent: transforms, crop, scale, rotation, opacity | 1 | |
 | 4.7 blend modes, colour correction, chroma key | 2 | a run on the hardware GPU |
 | 4.7 masks on the program canvas | 2 | a recording with a masked layer looked at |
+| 4.7 filters on the virtual camera's canvas | 4 | that canvas has no filterer |
+| 4.7 skewed, mirrored and nested-clipped items | 4 | not drawn by any canvas |
 | 4.7 other filtering (blur, sharpen, LUT) | 4 | not written |
 | 4.7a Direct3D 11 program preview | 1 | |
 | 4.8 parent | 4 | see 4.8b |
@@ -161,7 +163,7 @@ each part is sorted on its own.
 - **4.1d DXGI Desktop Duplication fallback** (ADR-0077, `7f53b3a5`),
   verified live on the primary display. Evidence:
   `windows::duplication::pump::tests::access_lost_recreates_the_duplication_at_once_and_frames_continue`
-  and the other 14 `duplication::pump` and `duplication::output` tests
+  and the other 13 `duplication::pump` and `duplication::output` tests
   (re-run; one more `output` test is ignored); `dxgi_dup_live` (present, ignored). Left: a system without
   WGC.
 - **4.1e window picker.** `CaptureTargets::windows()` (`971a284f`) and
@@ -228,11 +230,15 @@ each part is sorted on its own.
   `hdr::p010::tests::*`, `hdr::gamut::tests::*` (re-run on WARP).
   Left: the hardware GPU and an HDR display.
 - **4.7 image masks on the program canvas** (`51dd910`, closed by this
-  audit, below). Evidence:
+  audit, below), where the canvas has a filterer: in the app, the scene
+  canvas on the NVENC device behind Record and Go Live
+  (`apps/desktop/src/recording/windows.rs`, `device_canvas`). Evidence:
   `program_canvas::mask_tests::a_mask_image_is_loaded_once_and_given_to_the_filters`
-  and the two other `mask_tests`; the Direct3D 11 filterer the app gives
-  the canvas uploads a CPU mask image (`d3d11_filters`, re-run on WARP).
-  Left: a recording of a masked layer looked at.
+  and the two other `mask_tests`, with a fake composer and filterer;
+  a CPU mask image among GPU sources on the Direct3D 11 compositor in
+  `d3d11_scene_filters::filtered_scenes_match_the_cpu_reference_on_warp_at_three_sizes`
+  (re-run on WARP). The app's `D3d11Filterer` itself was not run. Left:
+  a recording of a masked layer looked at.
 - **4.9 GPU device loss recovery** (ADR-0106, `dbbe6a03`, `6e4addb4`).
   Evidence: `device_loss::tests::*` (10), the `recovering_preview` unit
   tests (4) and `d3d11_recovering_preview` (1) (re-run on WARP). Left: a real GPU
@@ -250,7 +256,10 @@ each part is sorted on its own.
   re-run). Left: a real protected window.
 - **4.10 DRM video and permission prompts.** The rule is written
   (ADR-0132); a DRM video and a permission prompt can only be captured
-  by the owner.
+  by the owner. They are not in list 3: ADR-0132 already chose to record
+  protected content as the platform delivers it and never to work around
+  it, and nothing in the code waits on a further choice; what is left is
+  the owner's run.
 
 ## 3. Waiting for an owner decision
 
@@ -288,7 +297,8 @@ each part is sorted on its own.
 - **4.5c the region on the outputs.** A display source's region is
   saved (scenes format 7) and edited from the display picker, but
   `services/scene_sources/inputs.rs` opens the whole display and nothing
-  between it and the canvas crops to `Source::region`, so the preview,
+  between it and the canvas crops to `Source::region` (neither the
+  domain's render list nor the UI's preview reads it), so the preview,
   Record, Go Live and the virtual camera all show the whole display.
   Either the inputs open through `RegionCapturePort::open_region` (the
   composition root would hand the inputs a region port next to the
@@ -298,6 +308,19 @@ each part is sorted on its own.
   sessions' readback counts are not read by the app's metrics or written
   to its log (no reader in `apps/desktop`).
 - **4.6b.2 DMA-BUF and IOSurface/Metal.** Not started.
+- **4.7 filters on the virtual camera's canvas.**
+  `apps/desktop/src/recording/windows/camera.rs` builds its
+  `ProgramCanvas` without `with_filterer`, so the virtual camera draws
+  every layer unfiltered and unmasked (in its blend mode). The file
+  belongs to the app-wiring lane: its GPU canvas would take
+  `.with_filterer(Arc::new(filterer::D3d11Filterer::new(Arc::clone(device), canvas)))`
+  as `device_canvas` does, behind its `ReadBack`.
+- **4.7 skewed, mirrored and nested-clipped items.** A compositor layer
+  is a rectangle with a rotation; an item whose transform skews or
+  mirrors one axis, or that a nested scene's edge cuts, is not drawn
+  (`services/scene_sources/layers.rs`, `Skipped::Unsupported` and
+  `Skipped::Clipped`), and says so. Rotation itself is drawn and tested
+  (`d3d11_parity`, layers at 30 and -15 degrees).
 - **4.7 other filtering.** No blur, sharpen or LUT filter exists.
 - **4.8b HDR in the app.** Nothing in `apps/desktop` decodes P010,
   tone-maps or writes HDR metadata; every source is described with
@@ -316,11 +339,14 @@ each part is sorted on its own.
   `SourceKind::AlertWidget`, which the committed domain did not have
   yet. `8625606` took the arm out again, `4caefc2` added the source
   kind and `1d8adeb` brought the arm back.
-- Before this audit the consent gate was a no-op on the app's real path.
-  Record, Go Live and the virtual camera open a `ProgramCanvas`, whose
-  source is a canvas and needs no permission (`permission_for(Canvas)`
-  is `None`); the displays and windows themselves were opened by the
-  scene inputs with a bare `capture.open`. TASK.md 4.10's "captures open
+- Before this audit the consent gate missed most of the app's captures.
+  With an NVENC device, Record and Go Live open a `ProgramCanvas`, and so
+  does the virtual camera; its source is a canvas and needs no
+  permission (`permission_for(Canvas)` is `None`), and the displays and
+  windows themselves were opened by the scene inputs with a bare
+  `capture.open`, as were the preview's. Only the software path, which
+  records the primary display without a scene, went through
+  `Recording::start` and so through the gate. TASK.md 4.10's "captures open
   only through `open_with_consent` in `Recording::start` and the program
   pipeline" was true of the code it names but not of the captures the
   app makes. Closed below.
@@ -363,7 +389,9 @@ each part is sorted on its own.
   `without_a_filterer_no_mask_image_is_loaded`. The loader is a smaller
   copy of the preview's `program_preview/masks.rs` (no waker: the canvas
   thread polls every slot); that file belongs to the capture lane, so
-  the two were not merged.
+  the two were not merged. The commit message says Record, Go Live and
+  the virtual camera; in the app only the NVENC scene canvas has a
+  filterer, so the virtual camera still draws no mask (list 4).
 
 ## Re-run for this audit
 
