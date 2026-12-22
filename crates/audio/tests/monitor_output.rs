@@ -7,6 +7,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use openrecord_application::ports::audio::{
     AudioDeviceError, AudioEndpointId, AudioFlow, DeviceRef, EndpointSelector,
 };
@@ -426,4 +428,34 @@ fn a_device_that_the_monitor_bus_hears_recorded_is_refused_until_the_guard_mutes
     rig.engine.apply(guarded).unwrap();
     let output = rig.engine.open_monitor(&default).unwrap();
     assert_eq!(output.endpoint().as_str(), "a");
+}
+
+#[test]
+fn a_device_still_recorded_after_a_failed_switch_is_refused_too() {
+    // Master, so desktop audio, into the Monitor bus.
+    let mut document = document(PHONES);
+    let bus = monitor_bus(&document);
+    let master = NodeRef::Bus(document.master().unwrap().id);
+    document
+        .connect_command(master, NodeRef::Bus(bus), TapPoint::PostFader)
+        .apply(&mut document)
+        .unwrap();
+    let mut rig = rig(&document);
+
+    // The default device changes, but the new one does not open: "a" is
+    // still recorded, though no source names it any more.
+    rig.backend.fail_next_opens(1);
+    rig.backend.set_default(PHONES);
+    rig.driver.control_tick();
+    let on_a = MonitorOutputRequest::new(bus, render_device("a"));
+    let refused = rig.engine.open_monitor(&on_a).unwrap_err();
+    assert!(
+        matches!(refused, AudioEngineError::Feedback(_)),
+        "{refused:?}"
+    );
+
+    // Once the switch succeeds, nothing records "a".
+    rig.clock.advance(Duration::from_secs(1));
+    rig.driver.control_tick();
+    drop(rig.engine.open_monitor(&on_a).unwrap());
 }

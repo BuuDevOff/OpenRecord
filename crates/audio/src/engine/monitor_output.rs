@@ -22,7 +22,7 @@ use openrecord_application::ports::audio_engine::{
     ENGINE_BLOCK_FRAMES, ENGINE_SAMPLE_RATE,
 };
 use openrecord_application::services::audio_plan::monitoring::{
-    feedback_reaching, feedback_risks, MonitorOutput as ResolvedMonitor,
+    feedback_reaching, feedback_risks_recording, MonitorOutput as ResolvedMonitor,
 };
 use openrecord_domain::audio_routing::BusId;
 use tracing::info;
@@ -255,11 +255,15 @@ impl AudioEngine {
                 .ok()
                 .and_then(|details| details.physical_device),
         };
-        let (sources, graph) = {
+        let (sources, recording, graph) = {
             let core = self.inner.core();
-            (core.source_plans(), core.graph_plan().clone())
+            (
+                core.source_plans(),
+                core.recording(),
+                core.graph_plan().clone(),
+            )
         };
-        let risks = feedback_risks(backend, &sources, &output)?;
+        let risks = feedback_risks_recording(backend, &sources, &recording, &output)?;
         let reaching = feedback_reaching(&graph, bus, &risks);
         if reaching.is_empty() {
             return Ok(());

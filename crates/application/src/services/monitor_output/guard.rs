@@ -1,7 +1,9 @@
 //! The feedback guard on every plan the routing sends (ADR-0254,
 //! ADR-0113): what would feed back into the monitoring device, or into
 //! the device the monitor output plays on now, is muted on the Monitor
-//! bus before the engine runs the plan.
+//! bus before the engine runs the plan. A source counts on the device it
+//! names and on the one the engine records for it now: they differ while
+//! a switch fails and the engine keeps the former stream.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -11,9 +13,9 @@ use tracing::{info, warn};
 use crate::ports::audio::{
     AudioDeviceBackend, AudioDeviceError, AudioEndpointId, AudioFlow, EndpointSelector, StreamMode,
 };
-use crate::ports::audio_engine::{MixPlan, NodeKey, SourceKey, SourcePlan};
+use crate::ports::audio_engine::{AudioEnginePort, MixPlan, NodeKey, SourceKey, SourcePlan};
 use crate::services::audio_plan::monitoring::{
-    feedback_risks, guard_monitor_bus, monitoring_device, FeedbackRisk, MonitorOutput,
+    feedback_risks_recording, guard_monitor_bus, monitoring_device, FeedbackRisk, MonitorOutput,
 };
 use crate::services::audio_routing::PlanGuard;
 
@@ -34,6 +36,8 @@ struct Key {
     device: EndpointSelector,
     playing: Option<AudioEndpointId>,
     sources: Vec<(SourceKey, EndpointSelector, StreamMode)>,
+    /// The endpoint the engine records for each of them.
+    recording: Vec<(SourceKey, AudioEndpointId)>,
 }
 
 impl Key {
@@ -41,6 +45,7 @@ impl Key {
         device: EndpointSelector,
         playing: Option<&MonitorOutput>,
         sources: &[SourcePlan],
+        recording: Vec<(SourceKey, AudioEndpointId)>,
     ) -> Self {
         Self {
             device,
@@ -49,6 +54,7 @@ impl Key {
                 .iter()
                 .map(|source| (source.key, source.endpoint.clone(), source.mode))
                 .collect(),
+            recording,
         }
     }
 }
@@ -65,21 +71,31 @@ struct State {
 
 /// Mutes on the Monitor bus what would feed back (see the module).
 ///
-/// The verdict is kept until the plan's sources, the monitoring device
-/// or the playing device change, or [`invalidate`](Self::invalidate)
+/// The verdict is kept until the plan's sources, the devices the engine
+/// records for them, the monitoring device or the playing device change, or [`invalidate`](Self::invalidate)
 /// says the devices did: a fader drag does not list the devices again.
-#[derive(Debug)]
 pub struct MonitorGuard {
     backend: Arc<dyn AudioDeviceBackend>,
+    engine: Arc<dyn AudioEnginePort>,
     state: Mutex<State>,
 }
 
+impl std::fmt::Debug for MonitorGuard {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MonitorGuard")
+            .field("state", &self.state)
+            .finish_non_exhaustive()
+    }
+}
+
 impl MonitorGuard {
-    /// A guard reading the devices of `backend`.
+    /// A guard reading the devices of `backend`, for the plans `engine`
+    /// runs.
     #[must_use]
-    pub fn new(backend: Arc<dyn AudioDeviceBackend>) -> Self {
+    pub fn new(backend: Arc<dyn AudioDeviceBackend>, engine: Arc<dyn AudioEnginePort>) -> Self {
         Self {
             backend,
+            engine,
             state: Mutex::default(),
         }
     }
@@ -92,6 +108,27 @@ impl MonitorGuard {
     /// removed): the next plan is checked against them again.
     pub fn invalidate(&self) {
         self.lock().cached = None;
+    }
+
+    /// The endpoints the engine records now for the sources `wanted`
+    /// accepts.
+    fn recording(&self, wanted: impl Fn(SourceKey) -> bool) -> Vec<(SourceKey, AudioEndpointId)> {
+        self.engine
+            .metrics()
+            .sources
+            .into_iter()
+            .filter(|source| wanted(source.key))
+            .filter_map(|source| Some((source.key, source.endpoint?)))
+            .collect()
+    }
+
+    /// Whether the engine records other devices than when the last plan
+    /// was guarded: that plan is then guarded for the wrong ones.
+    pub(super) fn recording_changed(&self) -> bool {
+        self.lock().cached.as_ref().is_some_and(|(key, _)| {
+            let planned = |source| key.sources.iter().any(|(planned, ..)| *planned == source);
+            self.recording(planned) != key.recording
+        })
     }
 
     /// The device the monitor output plays on now (`None`: it is
@@ -120,10 +157,12 @@ impl MonitorGuard {
         let backend = self.backend.as_ref();
         let mut risks: Vec<FeedbackRisk> = Vec::new();
         match resolve(backend, &key.device) {
-            Ok(output) => match feedback_risks(backend, &plan.sources, &output) {
-                Ok(found) => risks.extend(found),
-                Err(_) => return Verdict::Blocked,
-            },
+            Ok(output) => {
+                match feedback_risks_recording(backend, &plan.sources, &key.recording, &output) {
+                    Ok(found) => risks.extend(found),
+                    Err(_) => return Verdict::Blocked,
+                }
+            }
             // The monitoring device is not there: nothing plays on it.
             Err(
                 AudioDeviceError::NotFound
@@ -133,7 +172,7 @@ impl MonitorGuard {
             Err(_) => return Verdict::Blocked,
         }
         if let Some(playing) = playing {
-            match feedback_risks(backend, &plan.sources, playing) {
+            match feedback_risks_recording(backend, &plan.sources, &key.recording, playing) {
                 Ok(found) => {
                     for risk in found {
                         if !risks.contains(&risk) {
@@ -149,7 +188,7 @@ impl MonitorGuard {
 }
 
 /// [`MonitorGuard::resolve`].
-fn resolve(
+pub(super) fn resolve(
     backend: &dyn AudioDeviceBackend,
     selector: &EndpointSelector,
 ) -> Result<MonitorOutput, AudioDeviceError> {
@@ -197,6 +236,7 @@ impl PlanGuard for MonitorGuard {
             monitoring_device(document),
             state.playing.as_ref(),
             &plan.sources,
+            self.recording(|key| plan.sources.iter().any(|source| source.key == key)),
         );
         let verdict = match &state.cached {
             Some((cached, verdict)) if *cached == key => verdict.clone(),

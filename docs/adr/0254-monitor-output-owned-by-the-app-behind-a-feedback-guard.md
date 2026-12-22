@@ -54,9 +54,12 @@ touched. Guarding for both devices keeps the running plan safe in the
 moment between a change of monitoring device (the edit sends a plan at
 once) and the reopen of the output on the new device. When the devices
 cannot be read, every connection into the Monitor bus is muted: none
-can be shown to be safe. The verdict is cached per monitoring device,
-playing device and source list, and dropped on any device event, so a
-fader drag does not list the devices.
+can be shown to be safe. A source counts on the device its selector
+names and on the one the engine records for it now
+(`feedback_risks_recording`): the engine keeps the former stream while a
+switch to another device fails (ADR-0019). The verdict is cached per
+monitoring device, playing device, source list and recorded devices, and
+dropped on any device event, so a fader drag does not list the devices.
 
 ### 2. Monitoring is on when the monitoring bus hears an input
 
@@ -82,7 +85,8 @@ routing's revision every 200 ms, and reconciles:
   the engine to open it. An output the engine opened on another
   endpoint than the guard checked is closed at once;
 - after a device event the running plan is guarded again even when the
-  output stays;
+  output stays, and so it is once the engine records another device than
+  it did, which can come later;
 - an open refused for feedback is not tried again before the routing
   or the devices change; any other failure is tried again every 2 s.
 

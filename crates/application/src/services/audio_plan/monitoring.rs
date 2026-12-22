@@ -23,7 +23,8 @@
 //!   sources are named: one source cannot be taken out of a mixed bus.
 //!   Recording and streaming are never changed. The check runs on
 //!   resolved endpoints, so it must run again when a default device
-//!   changes.
+//!   changes, and on the endpoints the engine still records when a
+//!   switch to another failed ([`feedback_risks_recording`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -256,28 +257,63 @@ pub fn feedback_risks(
     sources: &[SourcePlan],
     output: &MonitorOutput,
 ) -> Result<Vec<FeedbackRisk>, AudioDeviceError> {
+    feedback_risks_recording(backend, sources, &[], output)
+}
+
+/// [`feedback_risks`], counting also the endpoint each source records
+/// now, as the engine's metrics give it in `recording`. The engine keeps
+/// a stream whose replacement cannot open, so a source may still record
+/// another device than the one its selector names.
+///
+/// # Errors
+///
+/// The backend's error when it cannot list its endpoints.
+pub fn feedback_risks_recording(
+    backend: &dyn AudioDeviceBackend,
+    sources: &[SourcePlan],
+    recording: &[(SourceKey, AudioEndpointId)],
+    output: &MonitorOutput,
+) -> Result<Vec<FeedbackRisk>, AudioDeviceError> {
     let endpoints = backend.enumerate()?;
+    let reason_of = |id: &AudioEndpointId, mode: StreamMode| match mode {
+        StreamMode::Loopback => {
+            (*id == output.endpoint.id).then_some(FeedbackReason::LoopbackOfMonitorOutput)
+        }
+        StreamMode::Capture => output.physical_device.as_ref().and_then(|monitor| {
+            let details = backend.endpoint_details(id).ok()?;
+            (details.physical_device.as_ref() == Some(monitor))
+                .then_some(FeedbackReason::SamePhysicalDevice)
+        }),
+    };
     let mut risks = Vec::new();
     for source in sources {
-        let Ok(resolved) = resolve_endpoint(&endpoints, &source.endpoint) else {
-            continue;
-        };
-        let id = resolved.info.id;
-        let reason = match source.mode {
-            StreamMode::Loopback => {
-                (id == output.endpoint.id).then_some(FeedbackReason::LoopbackOfMonitorOutput)
-            }
-            StreamMode::Capture => output.physical_device.as_ref().and_then(|monitor| {
-                let details = backend.endpoint_details(&id).ok()?;
-                (details.physical_device.as_ref() == Some(monitor))
-                    .then_some(FeedbackReason::SamePhysicalDevice)
-            }),
-        };
-        if let Some(reason) = reason {
+        let wanted = resolve_endpoint(&endpoints, &source.endpoint)
+            .ok()
+            .map(|resolved| (resolved.info.id, source.mode));
+        let running = recording
+            .iter()
+            .find(|(key, _)| *key == source.key)
+            .map(|(_, id)| {
+                // A stream kept from an earlier plan may be of the other
+                // mode: the endpoint tells which.
+                let mode = endpoints
+                    .iter()
+                    .find(|e| e.id == *id)
+                    .map_or(source.mode, |endpoint| match endpoint.flow {
+                        AudioFlow::Render => StreamMode::Loopback,
+                        AudioFlow::Capture => StreamMode::Capture,
+                    });
+                (id.clone(), mode)
+            });
+        let risk = wanted
+            .into_iter()
+            .chain(running)
+            .find_map(|(id, mode)| reason_of(&id, mode).map(|reason| (id, reason)));
+        if let Some((endpoint, reason)) = risk {
             risks.push(FeedbackRisk {
                 source: source.key,
                 label: source.label.clone(),
-                endpoint: id,
+                endpoint,
                 reason,
             });
         }

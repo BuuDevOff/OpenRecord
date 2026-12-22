@@ -16,6 +16,8 @@
 //!   again and the output reopened when the monitoring device changes,
 //!   when the device a default selector names changes, or when the
 //!   stream ends on its own (device lost). Order: close, guard, open.
+//!   The plan is also guarded again when the engine records another
+//!   device than it did, which can come well after the device event.
 //! - **Refusals.** An open the engine refuses for feedback is not tried
 //!   again before the routing or the devices change; any other failure
 //!   is tried again every [`RETRY`].
@@ -198,9 +200,11 @@ impl Owner {
                 None => state.failed = None,
             }
         }
-        if changes.devices && state.has_bus {
+        let rerecorded = state.open.is_some() && self.guard.recording_changed();
+        if (changes.devices || rerecorded) && state.has_bus {
             // What feeds back depends on the devices selectors resolve
-            // to: guard the running plan for them again.
+            // to, and on those the engine records: guard the running
+            // plan for them again.
             if let Err(error) = self.routing.resend() {
                 warn!(
                     error = error_kind(&error),
@@ -322,7 +326,7 @@ impl MonitorOutputs {
         engine: Arc<dyn AudioEnginePort>,
         backend: Arc<dyn AudioDeviceBackend>,
     ) -> Result<Self, AudioRoutingError> {
-        let guard = Arc::new(MonitorGuard::new(Arc::clone(&backend)));
+        let guard = Arc::new(MonitorGuard::new(Arc::clone(&backend), Arc::clone(&engine)));
         routing.set_plan_guard(Arc::clone(&guard) as _);
         routing.attach_engine(Arc::clone(&engine))?;
         Ok(Self {

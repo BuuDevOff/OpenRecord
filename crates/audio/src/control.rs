@@ -927,6 +927,15 @@ impl ControlCore {
             .collect()
     }
 
+    /// The endpoint each source with a stream records now: not the one
+    /// its plan names while a switch to it fails.
+    pub(crate) fn recording(&self) -> Vec<(SourceKey, AudioEndpointId)> {
+        self.sources
+            .iter()
+            .filter_map(|(key, entry)| Some((*key, entry.endpoint.clone()?)))
+            .collect()
+    }
+
     /// Open a tap whose ring the caller reads instead of the pump: the
     /// monitor output's (ADR-0199). The ring holds `blocks` blocks.
     /// [`close_taps`](Self::close_taps) closes it.

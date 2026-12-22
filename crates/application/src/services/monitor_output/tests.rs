@@ -8,12 +8,13 @@ use openrecord_domain::audio_routing::{
 use super::*;
 use crate::in_memory::InMemoryAudioRoutingRepository;
 use crate::ports::audio::{
-    AudioDeviceEvent, AudioDeviceSubscription, AudioEndpointInfo, AudioFlow, DeviceRole,
-    EndpointDetails, EndpointState, PendingAudioStream, PhysicalDeviceId,
+    AudioDeviceEvent, AudioDeviceSubscription, AudioEndpointInfo, AudioFlow, AudioStreamMetrics,
+    DeviceRole, EndpointDetails, EndpointState, PendingAudioStream, PhysicalDeviceId,
 };
 use crate::ports::audio_engine::{
     AudioEngineMetrics, AudioMeterSource, AudioTapStream, MeterReading, MixPlan,
-    MonitorOutputMetrics, NodeKey, TapConfig, TapId,
+    MonitorOutputMetrics, NodeKey, SourceKey, SourceMetrics, SourceStatus, SourceSyncMetrics,
+    TapConfig, TapId,
 };
 use crate::services::audio_plan::monitoring::{feedback_reaching, feedback_risks};
 use crate::services::audio_plan::node_key;
@@ -194,6 +195,8 @@ struct Engine {
     plans: Mutex<Vec<MixPlan>>,
     opened: Mutex<Vec<Opened>>,
     refuse_next: Mutex<Option<AudioEngineError>>,
+    /// The endpoint each source's stream records.
+    recording: Mutex<HashMap<SourceKey, &'static str>>,
 }
 
 impl Engine {
@@ -203,7 +206,16 @@ impl Engine {
             plans: Mutex::default(),
             opened: Mutex::default(),
             refuse_next: Mutex::default(),
+            recording: Mutex::default(),
         })
+    }
+
+    /// Say that the stream of `input` records `endpoint`.
+    fn record(&self, input: InputId, endpoint: &'static str) {
+        self.recording
+            .lock()
+            .unwrap()
+            .insert(SourceKey(input.get()), endpoint);
     }
 
     fn last(&self) -> MixPlan {
@@ -239,7 +251,14 @@ impl AudioEnginePort for Engine {
     }
 
     fn metrics(&self) -> AudioEngineMetrics {
-        AudioEngineMetrics::default()
+        let sources = self.recording.lock().unwrap();
+        AudioEngineMetrics {
+            sources: sources
+                .iter()
+                .map(|(key, endpoint)| recording(*key, endpoint))
+                .collect(),
+            ..AudioEngineMetrics::default()
+        }
     }
 
     fn endpoints(&self) -> Result<Vec<AudioEndpointInfo>, AudioDeviceError> {
@@ -253,8 +272,7 @@ impl AudioEnginePort for Engine {
         if let Some(error) = self.refuse_next.lock().unwrap().take() {
             return Err(error);
         }
-        let guard = MonitorGuard::new(Arc::clone(&self.devices) as _);
-        let output = guard.resolve(&request.device)?;
+        let output = guard::resolve(self.devices.as_ref(), &request.device)?;
         let plan = self.last();
         let risks = feedback_risks(self.devices.as_ref(), &plan.sources, &output)?;
         if !feedback_reaching(&plan.effective_graph(), request.bus, &risks).is_empty() {
@@ -271,6 +289,31 @@ impl AudioEnginePort for Engine {
             ended: opened.ended,
             stopped: opened.stopped,
         }))
+    }
+}
+
+/// The metrics of a source whose stream records `endpoint`.
+fn recording(key: SourceKey, endpoint: &str) -> SourceMetrics {
+    SourceMetrics {
+        key,
+        status: SourceStatus::Running,
+        endpoint: Some(AudioEndpointId::new(endpoint)),
+        matched_by_name: false,
+        format: None,
+        device: AudioStreamMetrics::default(),
+        packets: 0,
+        frames: 0,
+        overrun_frames: 0,
+        underrun_blocks: 0,
+        idle_blocks: 0,
+        idle_resumes: 0,
+        gap_frames: 0,
+        discontinuities: 0,
+        timestamp_errors: 0,
+        resyncs: 0,
+        reopens: 0,
+        open_failures: 0,
+        sync: SourceSyncMetrics::default(),
     }
 }
 
@@ -488,6 +531,52 @@ fn a_new_default_device_moves_the_output_and_the_guard() {
     rig.devices.set_default("headset");
     rig.devices_changed();
     assert!(rig.muted_on_monitor(desktop));
+    assert_eq!(rig.engine.playing(), ["headset"]);
+}
+
+#[test]
+fn a_loopback_still_recording_the_monitor_device_stays_muted_until_it_moves() {
+    let rig = Rig::new();
+    rig.routing.set_monitoring_device(Some(&headset())).unwrap();
+    let desktop = rig.desktop_audio();
+    rig.routing
+        .set_input_monitoring(desktop, MonitorMode::MonitorOnly)
+        .unwrap();
+    rig.engine.record(desktop, "speakers");
+    rig.routing_changed();
+    assert_eq!(rig.engine.playing(), ["headset"]);
+    assert!(!rig.muted_on_monitor(desktop));
+
+    // The headset becomes the default device, and Desktop Audio records
+    // it.
+    rig.devices.set_default("headset");
+    rig.engine.record(desktop, "headset");
+    rig.devices_changed();
+    assert!(rig.muted_on_monitor(desktop));
+
+    // The speakers are the default again but do not open: the engine
+    // keeps recording the headset, which the monitor plays on.
+    rig.devices.set_default("speakers");
+    rig.devices_changed();
+    assert!(rig.muted_on_monitor(desktop));
+    // An edit sends a plan guarded for it too.
+    let strip = rig.routing.document().inputs[0].strip;
+    rig.routing
+        .set_strip(
+            NodeRef::Input(desktop),
+            openrecord_domain::audio_routing::Strip { gain: 0.5, ..strip },
+            None,
+        )
+        .unwrap();
+    assert!(rig.muted_on_monitor(desktop));
+
+    // The switch succeeds later, with no device event: heard again.
+    let sent = rig.engine.plans.lock().unwrap().len();
+    rig.nothing_changed();
+    assert_eq!(rig.engine.plans.lock().unwrap().len(), sent);
+    rig.engine.record(desktop, "speakers");
+    rig.nothing_changed();
+    assert!(!rig.muted_on_monitor(desktop));
     assert_eq!(rig.engine.playing(), ["headset"]);
 }
 
