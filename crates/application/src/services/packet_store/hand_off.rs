@@ -147,6 +147,11 @@ pub struct StoreIntake {
     queue: Receiver<Slot>,
     dropped: Arc<AtomicU64>,
     failed: u64,
+    /// Packets lost with no gap record yet: the store refused the gap
+    /// too (its disk is full). Written before any later packet, which is
+    /// lost with them until the store takes the gap, so a reader never
+    /// meets a hole that no gap marks.
+    lost: Option<Gap>,
 }
 
 /// What one [`StoreIntake::pump`] did.
@@ -201,6 +206,7 @@ pub fn hand_off(settings: HandOffSettings) -> (StoreFeed, StoreIntake) {
             queue: queue_rx,
             dropped,
             failed: 0,
+            lost: None,
         },
     )
 }
@@ -305,7 +311,9 @@ impl StoreFeed {
 impl StoreIntake {
     /// Wait up to `timeout` for something queued, then append everything
     /// queued to `writer`, in order. A packet the store refuses is
-    /// written as a gap of one packet.
+    /// written as a gap of one packet; when the store refuses that gap
+    /// too, the gap is kept and the packets after it are added to it
+    /// until the store takes it.
     ///
     /// # Errors
     ///
@@ -338,10 +346,14 @@ impl StoreIntake {
 
     fn take(&mut self, writer: &mut StoreWriter, mut slot: Slot, pumped: &mut Pumped) {
         pumped.items += 1;
-        if let Some(gap) = slot.gap.take() {
-            if writer.append_gap(gap.dropped, gap.capture).is_err() {
-                self.failed += 1;
-            }
+        // What the store could not mark before goes first, with the
+        // feed's own gap.
+        let gap = match slot.gap.take() {
+            Some(gap) => Some(merge(self.lost.take(), gap)),
+            None => self.lost.take(),
+        };
+        if let Some(gap) = gap {
+            self.mark(writer, gap);
         }
         match std::mem::replace(&mut slot.item, Item::Epoch(Vec::new())) {
             Item::Packet {
@@ -349,15 +361,19 @@ impl StoreIntake {
                 info,
                 capture,
             } => {
-                if writer
-                    .append_parts(track, info, &slot.chunks, capture)
-                    .is_err()
-                {
+                let stored = self.lost.is_none()
+                    && writer
+                        .append_parts(track, info, &slot.chunks, capture)
+                        .is_ok();
+                if !stored {
                     pumped.failed += 1;
                     self.failed += 1;
-                    if writer.append_gap(1, capture).is_err() {
-                        self.failed += 1;
-                    }
+                    let gap = Gap {
+                        dropped: 1,
+                        capture,
+                    };
+                    let gap = merge(self.lost.take(), gap);
+                    self.mark(writer, gap);
                 }
             }
             Item::Epoch(tracks) => {
@@ -372,5 +388,26 @@ impl StoreIntake {
             let _ = self.free_chunks.try_send(chunk);
         }
         let _ = self.free_slots.try_send(slot);
+    }
+
+    /// Write `gap`, or keep it for the next item when the store refuses
+    /// it.
+    fn mark(&mut self, writer: &mut StoreWriter, gap: Gap) {
+        if writer.append_gap(gap.dropped, gap.capture).is_err() {
+            self.failed += 1;
+            self.lost = Some(gap);
+        }
+    }
+}
+
+/// One gap for the packets of `first`, if any, and then of `then`,
+/// from the first one lost.
+fn merge(first: Option<Gap>, then: Gap) -> Gap {
+    match first {
+        Some(first) => Gap {
+            dropped: first.dropped.saturating_add(then.dropped),
+            capture: first.capture,
+        },
+        None => then,
     }
 }

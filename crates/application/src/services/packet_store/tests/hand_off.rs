@@ -2,9 +2,12 @@
 //! drops at once and leaves one gap record before the next packet; an
 //! epoch is never lost and no packet lands in the wrong one; a packet
 //! larger than the pool, a packet the store refuses and a writer that is
-//! gone each end as a gap or a drop, never a wait.
+//! gone each end as a gap or a drop, never a wait; a gap the store
+//! refuses too is kept until it is written, before any later packet.
 
-use super::super::hand_off::{hand_off, Closed, HandOffSettings, Offer, Pumped};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use super::super::hand_off::{hand_off, Closed, HandOffSettings, Offer, Pumped, StoreFeed};
 use super::*;
 
 const NO_WAIT: Duration = Duration::ZERO;
@@ -217,6 +220,86 @@ fn a_packet_the_store_refuses_becomes_a_gap_of_one() {
         reads.last(),
         Some(Read::Gap(StoredGap { dropped: 1, .. }))
     ));
+}
+
+/// Memory that refuses the next writes it is told to: a full disk.
+#[derive(Debug)]
+struct Refusing {
+    inner: MemoryMedium,
+    refuse: Arc<AtomicU32>,
+}
+
+impl PacketMedium for Refusing {
+    fn capacity(&self) -> u64 {
+        self.inner.capacity()
+    }
+
+    fn allocated(&self) -> u64 {
+        self.inner.allocated()
+    }
+
+    fn write_at(&self, position: u64, bytes: &[u8]) -> Result<(), MediumError> {
+        let refused = self
+            .refuse
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                left.checked_sub(1)
+            })
+            .is_ok();
+        if refused {
+            return Err(MediumError::Failed("injected: no space left".into()));
+        }
+        self.inner.write_at(position, bytes)
+    }
+
+    fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError> {
+        self.inner.read_at(position, out)
+    }
+}
+
+#[test]
+fn a_gap_the_store_refuses_is_kept_until_it_is_written() {
+    let refuse = Arc::new(AtomicU32::new(0));
+    let (store, mut writer) = PacketStore::new(
+        Box::new(Refusing {
+            inner: MemoryMedium::new(1024 * 1024),
+            refuse: Arc::clone(&refuse),
+        }),
+        StoreSettings::default(),
+    );
+    let (mut feed, mut intake) = hand_off(small(8, 64 * 1024, 1024));
+    feed.begin_epoch(vec![video_track()]);
+    let mut offer = |feed: &mut StoreFeed, index: i64| {
+        feed.offer(0, &frame(index, 10), captured(index));
+        intake.pump(&mut writer, NO_WAIT).unwrap()
+    };
+    offer(&mut feed, 0);
+    offer(&mut feed, 1);
+    // Frame 2 and its gap are refused, then the gap again with frame 3,
+    // which is lost with it; the store takes the gap of both before
+    // frame 4.
+    refuse.store(3, Ordering::SeqCst);
+    assert_eq!(offer(&mut feed, 2).failed, 1);
+    assert_eq!(offer(&mut feed, 3).failed, 1);
+    assert_eq!(refuse.load(Ordering::SeqCst), 0);
+    assert_eq!(offer(&mut feed, 4).failed, 0);
+    let reads = records(&store);
+    let kinds: Vec<_> = reads
+        .iter()
+        .filter_map(|read| match read {
+            Read::Packet(packet) => Some((0, packet.capture)),
+            Read::Gap(gap) => Some((gap.dropped, gap.capture)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (0, captured(0)),
+            (0, captured(1)),
+            (2, captured(2)),
+            (0, captured(4)),
+        ]
+    );
 }
 
 #[test]
