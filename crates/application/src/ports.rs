@@ -21,6 +21,7 @@ pub mod plugin_host;
 pub mod plugins;
 pub mod preferences;
 pub mod program;
+pub mod projector;
 pub mod recorder;
 pub mod recordings_folder;
 pub mod recovery;
