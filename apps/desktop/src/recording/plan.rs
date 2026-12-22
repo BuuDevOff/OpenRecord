@@ -11,7 +11,7 @@ use std::time::Duration;
 use openrecord_application::ports::capture::{VideoCaptureConfig, VideoCaptureSourceDescriptor};
 use openrecord_application::ports::compositor::CanvasFormat;
 use openrecord_application::ports::encoding::{
-    BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
+    AudioCodec, BackendId, GopConfig, LatencyMode, QualityPreset, RateControlMode, VideoCodec,
     VideoEncoderConfig,
 };
 use openrecord_application::ports::muxing::{Codec, Container, Incompatibility};
@@ -27,6 +27,7 @@ use openrecord_domain::recording::RecordingState;
 use openrecord_encoding::RAV1E_BACKEND_ID;
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat};
 use openrecord_nvenc::NVENC_BACKEND_ID;
+use tracing::warn;
 
 /// Frame rate of every recording's canvas.
 pub const FRAME_RATE: FrameRate = FrameRate::FPS_30;
@@ -360,6 +361,45 @@ pub fn container_refusal(refused: &Incompatibility) -> String {
         Codec::Audio(_) => "sound",
     };
     format!("{container} cannot hold {} {what}.", refused.codec)
+}
+
+/// Check, before anything starts, that `container` takes a recording
+/// whose picture is in `video` and whose sound tracks are in `audio`, one
+/// codec per track (ADR-0123). The first codec it refuses, the picture
+/// first, gives the sentence of [`container_refusal`], which names the
+/// container and the codec; the full reason, with what to use instead,
+/// is logged. A sound track is never dropped to make a recording fit.
+///
+/// # Errors
+///
+/// The sentence for the first codec `container` refuses.
+// Used once the program recorder checks its sound tracks up front.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn refuse_by_name(
+    container: RecordingContainer,
+    video: VideoCodec,
+    audio: &[AudioCodec],
+) -> Result<(), String> {
+    container.check(video, audio).map_err(|refused| {
+        warn!(%refused, "the recording container does not take the codecs");
+        container_refusal(&refused)
+    })
+}
+
+/// [`refuse_by_name`] as the launch error a launcher returns.
+///
+/// # Errors
+///
+/// [`LaunchError::Failed`] with the sentence for the first codec
+/// `container` refuses.
+// Used once the program recorder checks its sound tracks up front.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn check_codecs(
+    container: RecordingContainer,
+    video: VideoCodec,
+    audio: &[AudioCodec],
+) -> Result<(), LaunchError> {
+    refuse_by_name(container, video, audio).map_err(LaunchError::Failed)
 }
 
 /// The launch error for a file or journal that could not be created. A
@@ -823,6 +863,94 @@ mod tests {
             .check(VideoCodec::H264, &[])
             .unwrap_err();
         assert_eq!(container_refusal(&refused), "WebM cannot hold H.264 video.");
+    }
+
+    #[test]
+    fn sound_tracks_are_checked_with_the_picture_and_refused_by_name() {
+        const VIDEO: [VideoCodec; 5] = [
+            VideoCodec::Av1,
+            VideoCodec::H264,
+            VideoCodec::Hevc,
+            VideoCodec::Vp8,
+            VideoCodec::Vp9,
+        ];
+        const AUDIO: [AudioCodec; 4] = [
+            AudioCodec::Aac,
+            AudioCodec::Opus,
+            AudioCodec::Flac,
+            AudioCodec::Pcm,
+        ];
+        let mut sound_refused = 0;
+        for container in RecordingContainer::ALL {
+            for video in VIDEO {
+                let picture = container.check(video, &[]);
+                for first in AUDIO {
+                    for second in AUDIO {
+                        let tracks = [first, second];
+                        let checked = check_codecs(container, video, &tracks);
+                        let refused = match (picture, container.check(video, &[first])) {
+                            (Err(refused), _) | (Ok(()), Err(refused)) => Some(refused),
+                            (Ok(()), Ok(())) => container.check(video, &[second]).err(),
+                        };
+                        let Some(refused) = refused else {
+                            assert_eq!(checked, Ok(()), "{container} {video:?} {tracks:?}");
+                            continue;
+                        };
+                        let sentence = container_refusal(&refused);
+                        assert_eq!(
+                            checked,
+                            Err(LaunchError::Failed(sentence.clone())),
+                            "{container} {video:?} {tracks:?}"
+                        );
+                        assert!(sentence.chars().count() <= 31, "{sentence}");
+                        if picture.is_ok() {
+                            assert!(sentence.ends_with("sound."), "{sentence}");
+                            sound_refused += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(sound_refused > 0);
+        // The track the container refuses is named, wherever it comes.
+        assert_eq!(
+            refuse_by_name(
+                RecordingContainer::WebM,
+                VideoCodec::Av1,
+                &[AudioCodec::Opus, AudioCodec::Aac]
+            ),
+            Err("WebM cannot hold AAC sound.".to_owned())
+        );
+        assert_eq!(
+            refuse_by_name(
+                RecordingContainer::FragmentedMp4,
+                VideoCodec::H264,
+                &[AudioCodec::Aac, AudioCodec::Flac]
+            ),
+            Err("MP4 cannot hold FLAC sound.".to_owned())
+        );
+        // The picture comes first.
+        assert_eq!(
+            refuse_by_name(
+                RecordingContainer::WebM,
+                VideoCodec::H264,
+                &[AudioCodec::Aac]
+            ),
+            Err("WebM cannot hold H.264 video.".to_owned())
+        );
+        assert_eq!(
+            refuse_by_name(
+                RecordingContainer::Matroska,
+                VideoCodec::H264,
+                &[
+                    AudioCodec::Aac,
+                    AudioCodec::Opus,
+                    AudioCodec::Flac,
+                    AudioCodec::Pcm
+                ]
+            ),
+            Ok(())
+        );
     }
 
     /// A sentence the fake launcher can hold.
