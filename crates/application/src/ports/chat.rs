@@ -23,6 +23,8 @@
 //! never log a message, an author, a channel name or a provider
 //! identifier, and their errors never repeat one.
 
+mod pictures;
+
 use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
@@ -33,6 +35,8 @@ use openrecord_domain::platform::PlatformId;
 use openrecord_domain::source::ChatWidget;
 use openrecord_media_core::VideoFrame;
 use thiserror::Error;
+
+pub use pictures::{NoPictures, PictureFetchError, PictureFetcher};
 
 /// What a provider's chat allows Open Record to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

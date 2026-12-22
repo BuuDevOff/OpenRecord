@@ -22,6 +22,7 @@
 mod channels;
 mod joining;
 mod lines;
+pub mod pictures;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

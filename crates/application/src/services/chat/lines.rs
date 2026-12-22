@@ -3,7 +3,9 @@
 use std::fmt;
 
 use openrecord_domain::chat::sanitize::display_text;
-use openrecord_domain::chat::{AuthorBadge, ChatEntry, ChatMessageId, Segment, UnixMillis};
+use openrecord_domain::chat::{
+    AuthorBadge, ChatEntry, ChatMessageId, ImageRef, Segment, UnixMillis,
+};
 use openrecord_domain::platform::PlatformId;
 
 /// Most characters of an author's name as drawn.
@@ -29,6 +31,9 @@ pub struct ChatLine {
     pub author_color: Option<u32>,
     /// The author's badges.
     pub badges: Vec<AuthorBadge>,
+    /// The author's avatar, as the provider referenced it: drawn only
+    /// once the user turned avatars on (ADR-0280).
+    pub avatar: Option<ImageRef>,
     /// The content: text and emotes, each code sanitized; empty when
     /// deleted.
     pub segments: Vec<Segment>,
@@ -73,6 +78,7 @@ impl ChatLine {
             author: display_text(author.display_name(), DISPLAY_AUTHOR_CHARS),
             author_color: author.color(),
             badges: author.badges().to_vec(),
+            avatar: author.avatar().cloned(),
             segments,
             deleted: message.is_deleted(),
             truncated,
