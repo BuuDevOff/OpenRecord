@@ -36,11 +36,17 @@ use crate::services::replay_buffer::ReplaySettings;
 
 mod delay;
 mod delay_plan;
+mod delay_policy;
 mod startup;
 
 pub use startup::{is_valid_language_tag, RecoveryPreferences, MAX_LANGUAGE_TAG};
 
 pub use delay_plan::{DelayPlanPreferences, DestinationDelaySetting, MAX_DESTINATION_DELAYS};
+
+pub use delay_policy::{
+    DelayPolicyPreferences, DelayProfile, DelayStorageMode, MAX_DELAY_DISK_GIB,
+    MAX_DELAY_MEMORY_MIB, MIN_DELAY_MEMORY_MIB,
+};
 
 pub use delay::{
     check_preset_name, is_large_drop, DelayPreferences, PresetError, UserDelayPreset,
@@ -946,6 +952,25 @@ pub trait PreferencesStore: Send + Sync {
         let _ = plan;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep the delay of each destination",
+        ))
+    }
+
+    /// The Instant Delay profile, where the delayed content waits and the
+    /// budgets (ADR-0302), or `None` when the user has not changed them:
+    /// [`DelayPolicyPreferences::DEFAULT`]. Never an invalid policy: an
+    /// adapter refuses to store or return one. A store that does not keep
+    /// it reads as `None`.
+    fn delay_policy(&self) -> Result<Option<DelayPolicyPreferences>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `policy`. Fails without changing anything when it is not
+    /// [valid](DelayPolicyPreferences::is_valid), or when the store does
+    /// not keep it.
+    fn save_delay_policy(&self, policy: DelayPolicyPreferences) -> Result<(), ApplicationError> {
+        let _ = policy;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep how the delay is stored",
         ))
     }
 

@@ -1,7 +1,7 @@
 //! The Instant Delay settings kept with the preferences (`TASK.md`
 //! 17.10b, 17.10c, 17.10e; ADR-0225): the target delay, the unit delays
-//! are shown in, the user's own presets and whether a large drop in
-//! protection asks first.
+//! are shown in, the user's own presets, each with the shortcut that
+//! applies it if any, and whether a large drop in protection asks first.
 //!
 //! Every delay here is a [`StreamDelay`], so it is a whole number of
 //! seconds from 0 to 1200 by construction; the storage adapter reads a
@@ -11,6 +11,8 @@
 //! the stream does.
 
 use openrecord_domain::stream::delay::{DelayUnit, StreamDelay};
+
+use super::is_valid_hotkey_keys;
 
 /// The most presets the user may keep.
 pub const MAX_DELAY_PRESETS: usize = 16;
@@ -37,13 +39,19 @@ pub fn is_large_drop(from: StreamDelay, to: StreamDelay) -> bool {
     lowered >= LARGE_DROP_MIN_SECONDS && (to * 2 <= from || lowered >= LARGE_DROP_SECONDS)
 }
 
-/// One preset the user added: a name and a delay.
+/// One preset the user added: a name, a delay and the shortcut that
+/// applies it, if the user gave it one.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct UserDelayPreset {
     /// What the user called it, [valid](check_preset_name).
     pub name: String,
     /// The delay it applies.
     pub delay: StreamDelay,
+    /// The keystroke that applies it, in GPUI syntax (`ctrl-alt-1`), as
+    /// [`HotkeyOverrides`](super::HotkeyOverrides) keeps them: the
+    /// interface decides which keys it binds and refuses conflicts with
+    /// the other shortcuts.
+    pub keys: Option<String>,
 }
 
 /// Why a preset was refused.
@@ -61,6 +69,10 @@ pub enum PresetError {
     Full,
     /// No preset at that place in the list.
     Missing,
+    /// The keys are not ones a shortcut can keep.
+    KeysInvalid,
+    /// Another preset already has these keys.
+    KeysTaken,
 }
 
 /// `name` as a preset keeps it: without the spaces around it.
@@ -107,14 +119,50 @@ impl DelayPreferences {
 
     /// Whether the presets fit: at most [`MAX_DELAY_PRESETS`], each name
     /// [valid](check_preset_name) and kept without spaces around it, and
-    /// no name twice, ignoring case. The delays are valid by their type.
+    /// no name twice, ignoring case; and the shortcuts are
+    /// [valid](is_valid_hotkey_keys), none given twice. The delays are
+    /// valid by their type.
     #[must_use]
     pub fn is_valid(&self) -> bool {
         self.presets.len() <= MAX_DELAY_PRESETS
             && self.presets.iter().enumerate().all(|(index, preset)| {
                 check_preset_name(&preset.name).is_ok_and(|name| name == preset.name)
                     && self.name_free(&preset.name, Some(index))
+                    && preset
+                        .keys
+                        .as_deref()
+                        .is_none_or(|keys| self.keys_problem(keys, index).is_none())
             })
+    }
+
+    /// Why the preset at `index` may not have `keys`, taken with the
+    /// other presets alone.
+    fn keys_problem(&self, keys: &str, index: usize) -> Option<PresetError> {
+        if !is_valid_hotkey_keys(keys) {
+            return Some(PresetError::KeysInvalid);
+        }
+        self.presets
+            .iter()
+            .enumerate()
+            .any(|(other, preset)| other != index && preset.keys.as_deref() == Some(keys))
+            .then_some(PresetError::KeysTaken)
+    }
+
+    /// Give the preset at `index` the shortcut `keys` (GPUI syntax), or
+    /// take its shortcut away.
+    ///
+    /// # Errors
+    ///
+    /// Why it was refused; nothing changes then.
+    pub fn set_preset_keys(&mut self, index: usize, keys: Option<&str>) -> Result<(), PresetError> {
+        if index >= self.presets.len() {
+            return Err(PresetError::Missing);
+        }
+        if let Some(problem) = keys.and_then(|keys| self.keys_problem(keys, index)) {
+            return Err(problem);
+        }
+        self.presets[index].keys = keys.map(str::to_owned);
+        Ok(())
     }
 
     /// Whether no preset but the one at `except` has `name`, ignoring
@@ -144,6 +192,7 @@ impl DelayPreferences {
         self.presets.push(UserDelayPreset {
             name: name.to_owned(),
             delay,
+            keys: None,
         });
         Ok(())
     }
@@ -281,10 +330,42 @@ mod tests {
     }
 
     #[test]
+    fn a_preset_keeps_its_shortcut_through_a_rename_and_takes_it_along_when_removed() {
+        let mut settings = DelayPreferences::default();
+        settings.add_preset("Ranked", delay(120)).unwrap();
+        settings.add_preset("Casual", delay(30)).unwrap();
+        settings.set_preset_keys(0, Some("ctrl-alt-1")).unwrap();
+        assert_eq!(
+            settings.set_preset_keys(1, Some("ctrl-alt-1")),
+            Err(PresetError::KeysTaken)
+        );
+        assert_eq!(
+            settings.set_preset_keys(1, Some("ctrl alt 1")),
+            Err(PresetError::KeysInvalid)
+        );
+        assert_eq!(settings.set_preset_keys(2, None), Err(PresetError::Missing));
+        assert_eq!(settings.presets[1].keys, None, "unchanged");
+        settings.rename_preset(0, "Finals").unwrap();
+        assert_eq!(settings.presets[0].keys.as_deref(), Some("ctrl-alt-1"));
+        // Its own keys again change nothing.
+        settings.set_preset_keys(0, Some("ctrl-alt-1")).unwrap();
+        assert!(settings.is_valid());
+        settings.remove_preset(0).unwrap();
+        settings.set_preset_keys(0, Some("ctrl-alt-1")).unwrap();
+        assert_eq!(settings.presets[0].name, "Casual");
+        settings.set_preset_keys(0, None).unwrap();
+        assert_eq!(settings.presets[0].keys, None);
+        assert!(settings.is_valid());
+        settings.presets[0].keys = Some(String::new());
+        assert!(!settings.is_valid(), "a shortcut of no keys");
+    }
+
+    #[test]
     fn settings_made_by_hand_are_checked() {
         let preset = |name: &str| UserDelayPreset {
             name: name.to_owned(),
             delay: delay(30),
+            keys: None,
         };
         let with = |presets: Vec<UserDelayPreset>| DelayPreferences {
             presets,

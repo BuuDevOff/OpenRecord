@@ -30,8 +30,9 @@ use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
     AdaptivePolicyPreferences, AppearancePreferences, AudioRoutingMode, BackgroundHotkeys,
-    DelayPlanPreferences, DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting,
-    HotkeyOverrides, PreferencesStore, RecoveryPreferences, ReplayPreferences, WindowPlacement,
+    DelayPlanPreferences, DelayPolicyPreferences, DelayPreferences, DiskSpaceLimits,
+    DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore, RecoveryPreferences,
+    ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -226,6 +227,7 @@ pub struct InMemoryPreferencesStore {
     delay: Mutex<Option<DelayPreferences>>,
     delay_folder: Mutex<Option<PathBuf>>,
     delay_plan: Mutex<Option<DelayPlanPreferences>>,
+    delay_policy: Mutex<Option<DelayPolicyPreferences>>,
     language: Mutex<Option<String>>,
     recovery: Mutex<Option<RecoveryPreferences>>,
     /// `None` until the user changes it: on.
@@ -299,6 +301,20 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.delay_plan.lock().map_err(|_| poisoned())? = Some(plan.clone());
+        Ok(())
+    }
+
+    fn delay_policy(&self) -> Result<Option<DelayPolicyPreferences>, ApplicationError> {
+        Ok(*self.delay_policy.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_delay_policy(&self, policy: DelayPolicyPreferences) -> Result<(), ApplicationError> {
+        if !policy.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "how the delay is stored is not valid".to_owned(),
+            ));
+        }
+        *self.delay_policy.lock().map_err(|_| poisoned())? = Some(policy);
         Ok(())
     }
 
@@ -1429,6 +1445,7 @@ mod tests {
         twice.presets.push(UserDelayPreset {
             name: "ranked".to_owned(),
             delay: StreamDelay::OFF,
+            keys: None,
         });
         assert!(store.save_delay_preferences(&twice).is_err());
         assert_eq!(

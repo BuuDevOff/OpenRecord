@@ -136,7 +136,10 @@ mod tests {
         assert!(!store.system_notifications().unwrap());
         assert!(!store.checks_for_updates().unwrap());
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 24"), "{text}");
+        assert!(
+            text.contains(&format!("\"version\": {}", super::super::VERSION)),
+            "{text}"
+        );
         assert!(text.contains("\"minimum_seconds\": 120"), "{text}");
         assert!(text.contains("\"below_minimum_allowed\": true"), "{text}");
     }

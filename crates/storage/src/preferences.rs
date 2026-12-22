@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 24:
+//! Format, version 25:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 24,
+//!   "version": 25,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -105,7 +105,7 @@
 //!     "unit": "minutes_seconds",
 //!     "confirm_large_drop": true,
 //!     "presets": [
-//!       { "name": "Ranked", "seconds": 120 }
+//!       { "name": "Ranked", "seconds": 120, "keys": "ctrl-alt-1" }
 //!     ]
 //!   },
 //!   "delay_folder": "E:\\Delay",
@@ -129,9 +129,25 @@
 //!     "destinations": [
 //!       { "id": 3, "seconds": 300, "below_minimum_allowed": false }
 //!     ]
+//!   },
+//!   "delay_policy": {
+//!     "profile": "balanced",
+//!     "storage": "hybrid",
+//!     "memory_mib": 256,
+//!     "disk_gib": 4
 //!   }
 //! }
 //! ```
+//!
+//! `delay_policy` says how the delayed content is kept (ADR-0302): the
+//! profile (`"competitive"`, `"balanced"` or `"cinematic"`), where the
+//! content waits (`"disk"`, `"hybrid"` or `"memory"`), the most memory it
+//! may take in MiB (16 to 4096) and the largest ring file in GiB (1 to
+//! 64, `null` for no limit but the free space). It is `null` until the
+//! user changes it: Competitive, on the disk. An unknown name or a budget
+//! out of bounds makes the file corrupt. Version 24 is the same without
+//! it, which then reads as `null`, and without the `keys` of a preset of
+//! `instant_delay`, which then reads as `null`: no shortcut.
 //!
 //! `delay_plan` says which delay each destination plays (ADR-0282):
 //! one delay for all (the `instant_delay` target) or one each, the
@@ -184,12 +200,13 @@
 //! target delay in whole seconds, 0 to 1200, the unit delays are shown
 //! in (`"seconds"` or `"minutes_seconds"`), whether a large drop in
 //! protection asks first, and the user's presets in the order they were
-//! added, each a name and whole seconds; it is `null` while the user has
+//! added, each a name, whole seconds and the shortcut that applies it, in
+//! GPUI syntax (`null` for none); it is `null` while the user has
 //! not changed them (no delay, in seconds, asking first, no preset). A
 //! delay above 1200, negative or with a fraction, an unknown unit, more
 //! than 16 presets, a preset name that is empty, longer than 32
-//! characters, with spaces around it or a control character, or a name
-//! twice ignoring case (`DelayPreferences::is_valid`) make the file
+//! characters, with spaces around it or a control character, a name
+//! twice ignoring case, or a shortcut that is not one or given twice (`DelayPreferences::is_valid`) make the file
 //! corrupt. Version 17 is the same without `instant_delay` either, which
 //! then reads as `null`.
 //! `adaptive_policy` is the opt-in adaptive resource policy (ADR-0220):
@@ -237,7 +254,7 @@
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 24. Every field is read
+//! versions are read and rewritten as version 25. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
@@ -284,9 +301,10 @@ use openrecord_application::ports::muxing::Container;
 use openrecord_application::ports::preferences::{
     is_valid_auto_remux, is_valid_language_tag, is_valid_recordings_folder,
     AdaptivePolicyPreferences, AppearancePreferences, AppearanceTheme, AudioRoutingMode,
-    BackdropMaterial, BackgroundHotkeys, DelayPlanPreferences, DelayPreferences, DiskSpaceLimits,
-    DisplaySettings, FileSplitting, HotkeyOverrides, MotionChoice, PreferencesStore, PreviewDetail,
-    RecoveryPreferences, ReplayPreferences, UserDelayPreset, WindowPlacement,
+    BackdropMaterial, BackgroundHotkeys, DelayPlanPreferences, DelayPolicyPreferences,
+    DelayPreferences, DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides,
+    MotionChoice, PreferencesStore, PreviewDetail, RecoveryPreferences, ReplayPreferences,
+    UserDelayPreset, WindowPlacement,
 };
 use openrecord_application::ports::recorder::{
     RecordedCanvases, RecordedTracks, RecordingContainer, RecordingSelection,
@@ -308,15 +326,17 @@ use crate::atomic::{create_private_dir_all, parent_dir, write_atomic};
 use crate::claim::{set_aside, unix_seconds};
 
 mod delay_plan;
+mod delay_policy;
 mod output_video;
 
 use delay_plan::{decode_delay_plan, encode_delay_plan, StoredDelayPlan};
+use delay_policy::{decode_delay_policy, encode_delay_policy, StoredDelayPolicy};
 use output_video::{decode_output_video, encode_output_video, StoredOutputVideo};
 
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 24;
+const VERSION: u64 = 25;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 /// The largest file read, in bytes: far above what the settings fill, so
@@ -423,6 +443,7 @@ struct Saved {
     system_notifications: bool,
     output_video: Option<OutputVideoSettings>,
     delay_plan: Option<DelayPlanPreferences>,
+    delay_policy: Option<DelayPolicyPreferences>,
 }
 
 impl Default for Saved {
@@ -453,6 +474,7 @@ impl Default for Saved {
             system_notifications: true,
             output_video: None,
             delay_plan: None,
+            delay_policy: None,
         }
     }
 }
@@ -873,6 +895,24 @@ impl PreferencesStore for JsonPreferencesStore {
         self.write(&mut current, next)
     }
 
+    fn delay_policy(&self) -> Result<Option<DelayPolicyPreferences>, ApplicationError> {
+        Ok(self.lock().delay_policy)
+    }
+
+    fn save_delay_policy(&self, policy: DelayPolicyPreferences) -> Result<(), ApplicationError> {
+        if !policy.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "how the delay is stored is not valid".to_owned(),
+            ));
+        }
+        let mut current = self.lock();
+        let next = Saved {
+            delay_policy: Some(policy),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
+
     fn delay_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
         Ok(self.lock().delay_folder.clone())
     }
@@ -1012,7 +1052,8 @@ struct Envelope {
 /// to 18 no `delay_folder`, versions 1 to 19 no `language` or
 /// `recovery`, versions 1 to 20 no `background_hotkeys`, versions 1 to 21
 /// no `system_notifications`, versions 1 to 22 no `output_video` and
-/// versions 1 to 23 no `delay_plan`.
+/// versions 1 to 23 no `delay_plan`, versions 1 to 24 no
+/// `delay_policy`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -1091,6 +1132,9 @@ struct File {
     /// Missing before version 24: one delay for all, no minimum.
     #[serde(default)]
     delay_plan: Option<StoredDelayPlan>,
+    /// Missing before version 25: Competitive, on the disk.
+    #[serde(default)]
+    delay_policy: Option<StoredDelayPolicy>,
 }
 
 /// What the startup recovery is told (ADR-0249).
@@ -1113,6 +1157,9 @@ struct StoredDelay {
 struct StoredDelayPreset {
     name: String,
     seconds: u32,
+    /// Missing before version 25: no shortcut.
+    #[serde(default)]
+    keys: Option<String>,
 }
 
 /// The adaptive resource policy (ADR-0220).
@@ -1337,6 +1384,7 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         system_notifications: file.system_notifications,
         output_video: decode_output_video(file.output_video.as_ref())?,
         delay_plan: decode_delay_plan(file.delay_plan.as_ref())?,
+        delay_policy: decode_delay_policy(file.delay_policy.as_ref())?,
         window: file.window.map(decode_window).transpose()?,
         recording_selection: file.selection.as_ref().map(decode_selection).transpose()?,
         file_splitting: file.splitting.as_ref().map(decode_splitting).transpose()?,
@@ -1566,6 +1614,7 @@ fn decode_delay(stored: &StoredDelay) -> Result<DelayPreferences, DecodeError> {
             Ok(UserDelayPreset {
                 name: preset.name.clone(),
                 delay: delay(preset.seconds)?,
+                keys: preset.keys.clone(),
             })
         })
         .collect::<Result<Vec<_>, DecodeError>>()?;
@@ -1603,6 +1652,7 @@ fn encode_delay(settings: &DelayPreferences) -> StoredDelay {
             .map(|preset| StoredDelayPreset {
                 name: preset.name.clone(),
                 seconds: preset.delay.seconds(),
+                keys: preset.keys.clone(),
             })
             .collect(),
     }
@@ -1784,6 +1834,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         system_notifications: saved.system_notifications,
         output_video: saved.output_video.as_ref().map(encode_output_video),
         delay_plan: saved.delay_plan.as_ref().map(encode_delay_plan),
+        delay_policy: saved.delay_policy.map(encode_delay_policy),
         display: saved.display.map(|display| StoredDisplay {
             ui_scale: display.ui_scale,
             motion: name_of(&MOTIONS, display.motion).to_owned(),
@@ -1839,7 +1890,7 @@ mod tests {
     }
 
     /// How a file written by this build names its version.
-    const CURRENT_VERSION: &str = "\"version\": 24";
+    const CURRENT_VERSION: &str = "\"version\": 25";
 
     fn open(path: &Path) -> JsonPreferencesStore {
         let opened = JsonPreferencesStore::open(path).unwrap();
@@ -3682,6 +3733,7 @@ mod tests {
         twice.presets.push(UserDelayPreset {
             name: "RANKED".to_owned(),
             delay: StreamDelay::OFF,
+            keys: None,
         });
         assert!(store.save_delay_preferences(&twice).is_err());
         assert_eq!(store.delay_preferences().unwrap(), Some(chosen));

@@ -38,25 +38,7 @@ use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::StreamDelay;
 use thiserror::Error;
 
-/// The Instant Delay profiles of `docs/architecture/instant-delay.md`
-/// § 11, as far as live audio is concerned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum DelayProfile {
-    /// No extra encoder work: nothing is kept live.
-    Competitive,
-    /// Sources may be kept live, behind the warning.
-    Balanced,
-    /// Sources may be kept live, behind the warning.
-    Cinematic,
-}
-
-impl DelayProfile {
-    /// Whether this profile allows sources kept live.
-    #[must_use]
-    pub const fn allows_live_sources(self) -> bool {
-        !matches!(self, Self::Competitive)
-    }
-}
+pub use crate::ports::preferences::DelayProfile;
 
 /// A source the user keeps live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
