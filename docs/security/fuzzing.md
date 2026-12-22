@@ -167,8 +167,9 @@ fix the parser, and commit both together.
   only checked in-process (the chunk reader and `message::parse`).
 - **RTMPS**: the hostile server speaks plain RTMP; the TLS layer is
   rustls's own.
-- **Chat beyond Twitch IRC**: the workspace has no EventSub or other
-  provider parser; only Twitch's IRC lines are read.
+- **Chat beyond Twitch IRC**: YouTube's and Kick's answers are JSON read
+  by `serde_json`; what is taken from an item is tested on hostile values
+  by hand only (`crates/updates/src/chat_api/youtube.rs`).
 - **Codec configuration records given to the muxer** (`avcC`, `hvcC`,
   `av1C`): they come from this app's encoders, and only reach these tests
   inside recordings the muxer wrote.

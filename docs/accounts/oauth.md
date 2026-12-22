@@ -58,7 +58,8 @@ For each platform, write down from its developer documentation:
   "public" client can use the authorization code flow with PKCE without a
   secret; whether the redirect URI must match exactly, port included.
 - Starting points to verify: endpoints under `https://id.twitch.tv/oauth2/`
-  (`authorize`, `token`, `revoke`); a scope that reads the stream key.
+  (`authorize`, `token`, `revoke`); a scope that reads the stream key;
+  `chat:read` and `chat:edit` to write in the chat (ADR-0305).
 
 ### YouTube (`youtube`)
 
@@ -71,6 +72,20 @@ For each platform, write down from its developer documentation:
   (`https://oauth2.googleapis.com/token`) and revocation endpoint
   (`https://oauth2.googleapis.com/revoke`); an extra parameter
   `access_type=offline` to receive a refresh token.
+
+- For the chat (ADR-0305): the scope
+  `https://www.googleapis.com/auth/youtube.force-ssl` to read and write
+  it, or `youtube.readonly` to read it only.
+
+### Kick (`kick`)
+
+- For the chat only: Kick streams with a key. To check: app registration
+  in Kick's developer settings; that its OAuth 2.1 flow takes PKCE and a
+  loopback redirect for a desktop app, and whether a client secret is
+  required.
+- Starting points to verify: endpoints under `https://id.kick.com/oauth/`
+  (`authorize`, `token`, `revoke`); the scopes `channel:read` and
+  `chat:write`.
 
 ### Facebook (`facebook`)
 

@@ -63,7 +63,8 @@ of your destinations on them:
    removed, the page says so and asks you to remove the access on the
    platform's own page too.
 
-**What a connected account does today: nothing more yet.** Go Live still
-streams with the destination's stream key, titles and categories are not
-sent, and the chat does not use the account. Not tried with a real
-platform account for this guide.
+**What a connected account does today: the chat only.** With it you can
+write in a Twitch, YouTube or Kick chat and read a YouTube one
+([Streaming](streaming.md#the-chat)). Go Live still streams with the
+destination's stream key, and titles and categories are not sent. Not
+tried with a real platform account for this guide.

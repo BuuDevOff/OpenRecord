@@ -159,17 +159,22 @@ Until then there is nothing to mitigate.
 
 Opening the chat drawer joins the chat of each enabled Twitch destination
 (ADR-0214, ADR-0255), read anonymously over TLS
-(`irc.chat.twitch.tv:6697`). Nothing is joined at launch, and nothing can
-be sent: no adapter that writes exists. Emote pictures and avatars are off
-at start; turned on in the drawer, they are read over HTTPS from Twitch's
-emote server only (`crates/updates/src/chat_pictures.rs`).
+(`irc.chat.twitch.tv:6697`), and of the YouTube and Kick ones whose
+account is connected, over HTTPS (`crates/updates/src/chat_api/`,
+ADR-0305). Nothing is joined at launch. A message is sent only on the
+user's press of Send, to the channels chosen, with the account connected
+to each. Emote pictures and avatars are off at start; turned on in the
+drawer, they are read over HTTPS from Twitch's emote server and YouTube's
+picture server only (`crates/updates/src/chat_pictures.rs`).
 
 | Threat | STRIDE | In the code | Gap |
 |---|---|---|---|
 | A chat message spoofs the interface, hides text with bidirectional or control characters, or floods the screen. | S, T, D | `display_text` (`crates/domain/src/chat/sanitize.rs`) drops controls, bidirectional overrides and invisible formatting, caps combining marks and length; the panel draws only lines that went through it (`crates/application/src/services/chat/lines.rs`) and interprets no markup. The history is bounded (`MAX_HISTORY_CAPACITY`, `crates/domain/src/chat/limits.rs`). | None known. |
 | A link in chat leads viewers to a hostile site. | T | The panel draws a link as plain text and opens none. The user can hide messages with links (`crates/domain/src/chat/links.rs`, `filter.rs`, ADR-0214). | The filter is off until the user sets it. |
 | A chat picture tracks the user or attacks the decoder. | I, D | Off by default. A fixed list of hosts, HTTPS only, no cookie or token, bounded sizes; a reference that names another host is not read (`crates/updates/src/chat_pictures.rs`). | The emote server sees the user's IP address. Pictures are decoded in Open Record's process. |
-| Open Record sends too fast and gets the account locked. | D | `RateLimiter` (`crates/domain/src/chat/rate_limit.rs`) keeps outgoing messages under each provider's cap. The only adapter reads. | Caps follow ADR-0214; they must be checked against each platform's page before an adapter writes. |
+| Open Record sends too fast and gets the account locked. | D | `RateLimiter` (`crates/domain/src/chat/rate_limit.rs`) keeps outgoing messages under each provider's cap. | The caps of the adapters that write (ADR-0305) were not checked against each platform's page. |
+| A message typed by the user carries a second command to the chat server. | T | A message is one line: control characters become spaces before it is sent (`crates/streaming/src/chat/twitch.rs`, test `a_linked_account_writes_and_sees_its_own_message`). | None known. |
+| An account's token leaks. | I | Asked for before each use, sent over TLS to its own platform's host with no redirect followed, never logged (`crates/updates/src/chat_api.rs`). | It is in the process's memory while used. |
 | Chat text, user names and the channel reach logs. | I | The Twitch adapter and the panel log counts and outcomes, not text, names or channels (ADR-0214). | No test records the log while a chat runs. |
 
 ### 5.7 Plugins

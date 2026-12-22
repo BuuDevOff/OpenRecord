@@ -92,12 +92,19 @@ Limits in this build:
 
 **Chat** in the transport bar, or Ctrl+Shift+C, opens the chat drawer,
 titled **Chat Global**. When you open it, Open Record joins the chats of
-your enabled Twitch destinations, read anonymously: they are listed as
-**Read only**, so you can read but not write. No other platform's chat is
-joined in this build. You can filter by platform (**All platforms**),
-search messages (**Search messages**), filter by user, show only
+your enabled Twitch destinations, read anonymously and listed as **Read
+only**. To write there, connect the destination's account in Settings >
+Accounts, with a sign-in set up for the chat
+([OAuth](../../accounts/oauth.md)), and open the chat again; then choose
+under **Send to:** which channels a message goes to. A YouTube chat is
+read and written to the same way, once the stream is on air; a Kick chat
+can be written to but not read. No other platform's chat is joined in
+this build. Not tried with a real platform account for this guide. You
+can filter by platform (**All platforms**), search messages (**Search messages**), filter by user, show only
 messages with or without links, and pin the drawer. Messages show their
-time in your time zone.
+time in your time zone, and the author's badges. **Emote pictures** and
+**Avatars** are off until you turn them on; they are then loaded from the
+platform's servers.
 
 A **Chat widget** in a scene shows the same messages in the preview, the
 recording, the stream and the virtual camera

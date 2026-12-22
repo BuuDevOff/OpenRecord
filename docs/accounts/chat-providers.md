@@ -13,16 +13,22 @@ browser automation.
 > documentation. **None of those pages was read for this change** (no
 > network was used). Every line marked *to verify* must be checked
 > against the platform's current documentation before an adapter is
-> written or shipped, and the date of that check written here. Only the
-> Twitch adapter exists, and it has been run against an IRC server in the
-> test process only, never against Twitch.
+> shipped, and the date of that check written here. The Twitch, YouTube
+> and Kick adapters have been run against servers in the test process
+> only, never against the platforms.
 
 ## What exists in Open Record
 
 | Platform | Read | Write | Code |
 |---|---|---|---|
-| Twitch | Anonymous read over IRC with TLS | Not implemented (needs a sign-in with a chat scope) | `crates/streaming/src/chat/` (ADR-0214), tested against a loopback IRC server only |
-| Every other platform | Not implemented | Not implemented | none |
+| Twitch | Anonymous read over IRC with TLS | With a linked account whose sign-in asks for `chat:read` and `chat:edit` | `crates/streaming/src/chat/` (ADR-0214, ADR-0305), tested against a loopback IRC server only |
+| YouTube | With a linked account, polled | With a linked account | `crates/updates/src/chat_api/youtube.rs` (ADR-0305), tested against a loopback server only |
+| Kick | Not available to a desktop app | With a linked account | `crates/updates/src/chat_api/kick.rs` (ADR-0305), tested against a loopback server only |
+| Every other platform | Not available or not implemented, see below | The same | none |
+
+An account is linked to a destination in Settings > Accounts, once the
+platform is set up in `oauth-providers.json` ([OAuth](oauth.md)). YouTube
+and Kick do not appear in the chat before that.
 
 The shared model (message, badges, emotes, deletions, filters, the
 sanitizer, the outgoing rate limit) and the `ChatProvider` port are
@@ -46,9 +52,11 @@ described in ADR-0087 and ADR-0214.
   implemented. *To verify:* whether Twitch documents IRC as being
   replaced by EventSub for chat, and by when.
 - **Write.** IRC `PRIVMSG` with an OAuth token holding `chat:edit`, or
-  the Helix "Send Chat Message" endpoint with `user:write:chat`. Needs the
-  sign-in of ADR-0189, not wired. *To verify:* scopes and which transport
-  Twitch recommends.
+  the Helix "Send Chat Message" endpoint with `user:write:chat`. The first
+  is implemented: `PASS oauth:<token>`, the channel's name as the nick,
+  and the `USERSTATE` after a message as the sign that Twitch took it.
+  *To verify:* scopes, which transport Twitch recommends, and that notices
+  that refuse a message have a `msg-id` starting with `msg_`.
 - **Limits** (*to verify*): 500 characters per message; 20 messages per
   30 seconds for an ordinary account in a channel, 100 per 30 seconds
   where the account is a moderator, VIP or the broadcaster; a short lock
@@ -57,11 +65,14 @@ described in ADR-0087 and ADR-0214.
 - **Moderation events.** `CLEARMSG` (one message, tag `target-msg-id`),
   `CLEARCHAT #channel :login` (a user's timeout or ban, tag
   `target-user-id`), `CLEARCHAT #channel` (whole chat). Implemented.
-- **Not available or not done:** emote pictures (the code is shown; a
-  CDN template exists in Helix's emote endpoints, *to verify*),
-  third-party emotes (BTTV, FFZ, 7TV are not Twitch APIs), avatars (need
-  a Helix users lookup with an app token), subscriptions, raids and other
-  `USERNOTICE` events.
+- **Alerts.** `USERNOTICE` for subscriptions (`sub`, `resub`), gifts
+  (`subgift`, `submysterygift`) and raids (`raid`), and the `bits` tag of
+  a cheer. Implemented. *To verify:* the `msg-param-*` tag names. Follows
+  need EventSub with a signed-in moderator: not implemented.
+- **Emote pictures** come from `static-cdn.jtvnw.net` by the emote's
+  identifier, once the user turned them on (ADR-0280). *To verify.*
+- **Not available or not done:** third-party emotes (BTTV, FFZ, 7TV are
+  not Twitch APIs), avatars (need a Helix users lookup with a token).
 
 ### YouTube (`youtube`)
 
@@ -69,15 +80,21 @@ described in ADR-0087 and ADR-0214.
   `liveBroadcasts.list` (or the video's `liveStreamingDetails`), then
   `liveChatMessages.list` polled at the `pollingIntervalMillis` the
   server returns, or the server-streaming `liveChatMessages.streamList`.
-  Needs an API key (public broadcasts) or an OAuth token. Not
-  implemented. *To verify:* quota cost of each call against the default
+  Needs an API key (public broadcasts) or an OAuth token. Implemented:
+  the signed-in channel's active broadcast, then `list`, at least five
+  seconds apart. *To verify:* quota cost of each call against the default
   daily quota, and whether `streamList` is generally available.
 - **Write.** `liveChatMessages.insert` with OAuth
-  (`youtube.force-ssl` scope). Not implemented. *To verify:* scope and
-  quota cost.
+  (`youtube.force-ssl` or `youtube` scope). Implemented. *To verify:*
+  scope and quota cost.
 - **Moderation events.** Deleted messages and banned users appear as
   message types in the list (`messageDeletedEvent`, `userBannedEvent`).
-  *To verify.*
+  Implemented. *To verify.*
+- **Alerts.** Super Chats, Super Stickers, new and renewed memberships
+  and gifted ones, as message types of the list. Implemented. *To
+  verify.* The API reports no new free subscriber in the chat.
+- **Avatars** come from `yt3.ggpht.com`, once the user turned them on. *To
+  verify:* that authors' pictures are always on that host.
 - **Limits** (*to verify*): 200 characters per message; the daily quota
   bounds how often the chat can be polled, so a full-day stream may not
   be readable at the server's polling interval with the default quota.
@@ -92,16 +109,17 @@ described in ADR-0087 and ADR-0214.
   is not used. *To verify:* whether Kick has added a documented
   client-side transport.
 - **Write.** `POST /public/v1/chat` with a user token holding
-  `chat:write`. Not implemented. *To verify:* scope, endpoint and rate
-  limits.
+  `chat:write`, naming the channel by its identifier, which
+  `GET /public/v1/channels` gives with `channel:read`. Implemented. *To
+  verify:* scopes, endpoints, the 500-character limit and rate limits.
 
 ### Facebook (`facebook`)
 
 - **Read.** Graph API comments of a live video
   (`/{live-video-id}/comments`, polled), or the Server-Sent Events
   endpoint for live comments (`streaming-graph.facebook.com`), with a
-  Page or user token. Needs app review for the permissions. Not
-  implemented. *To verify:* permissions (`pages_read_engagement`,
+  Page or user token. Needs app review for the permissions, which the
+  owner must ask Meta for. Not implemented. *To verify:* permissions (`pages_read_engagement`,
   `pages_read_user_content` or their current names) and whether the
   streaming endpoint is still offered.
 - **Write.** `POST /{live-video-id}/comments` as the Page. Not
@@ -173,3 +191,5 @@ that the author did not know.
   errors or `Debug` output.
 - Chat content is untrusted: stored as received, drawn through
   `chat::sanitize::display_text` (ADR-0214).
+- A token goes to its own platform only, is asked for afresh once when the
+  platform refuses it, and is never sent over a redirect.
