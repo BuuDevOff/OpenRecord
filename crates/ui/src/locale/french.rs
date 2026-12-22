@@ -12,6 +12,20 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_settings::TABLE,
     super::french_production::TABLE,
     super::french_audio::TABLE,
+    super::french_recovery::TABLE,
+    super::french_library::TABLE,
+    super::french_indicators::TABLE,
+    super::french_scenes::TABLE,
+    super::french_inspector::TABLE,
+];
+
+/// The keys spelled as in English of the areas with their own lists, beside
+/// the catalog's own (ADR-0207).
+#[cfg(test)]
+pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
+    super::french_indicators::SAME_AS_ENGLISH,
+    super::french_scenes::SAME_AS_ENGLISH,
+    super::french_inspector::SAME_AS_ENGLISH,
 ];
 
 /// The keys whose French text is the English one: names and words French
@@ -59,8 +73,11 @@ const TABLE: &[(Key, &str)] = &[
         "Traduit pour l’instant\u{a0}: les catégories des paramètres, l’essentiel des pages \
          Général, Comptes, Sortie, Enregistrement, Récupération, Vidéo, Audio, Caméra \
          virtuelle, Avancé, Confidentialité et Mises à jour, le routage audio, les tranches \
-         et la baie de brassage de la table de mixage, l’état de la diffusion, et les boutons \
-         de direct et d’enregistrement. Le reste est en anglais.",
+         et la baie de brassage de la table de mixage, l’état de la diffusion, les boutons de \
+         direct et d’enregistrement, le rapport de récupération, la bibliothèque des \
+         enregistrements, les indicateurs de ressources, le menu des collections de scènes, \
+         les réglages des périphériques et des diaporamas, et les filtres de l’inspecteur de \
+         sources. Le reste est en anglais.",
     ),
     (
         Key::LanguageMemory,

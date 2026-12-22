@@ -10,6 +10,20 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_settings::TABLE,
     super::english_production::TABLE,
     super::english_audio::TABLE,
+    super::english_recovery::TABLE,
+    super::english_library::TABLE,
+    super::english_indicators::TABLE,
+    super::english_scenes::TABLE,
+    super::english_inspector::TABLE,
+];
+
+/// The clauses joined into a sentence of the areas with their own lists, beside
+/// the catalog's own (ADR-0207).
+#[cfg(test)]
+pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
+    super::english_recovery::FRAGMENTS,
+    super::english_indicators::FRAGMENTS,
+    super::english_scenes::FRAGMENTS,
 ];
 
 /// The keys of the first areas with their English text: the Language section
@@ -41,7 +55,9 @@ const TABLE: &[(Key, &str)] = &[
         "Translated so far: the Settings categories, most of the General, Accounts, Output, \
          Recording, Recovery, Video, Audio, Virtual camera, Advanced, Privacy and Updates \
          pages, the audio routing and the audio mixer's strips and patchbay, the stream's \
-         status, and the Go Live and Record buttons. The rest is in English.",
+         status, the Go Live and Record buttons, the recovery report, the recordings \
+         library, the resource indicators, the scene collection menu, the device and \
+         slideshow settings, and the source inspector's filters. The rest is in English.",
     ),
     (
         Key::LanguageMemory,
