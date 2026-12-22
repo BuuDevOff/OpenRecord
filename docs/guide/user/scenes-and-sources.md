@@ -162,3 +162,23 @@ Limits in this build:
 
 Not checked by hand: the Program path of Record and Go Live has not been
 run on NVENC hardware for this guide.
+
+## Fullscreen projectors
+
+A projector shows one picture alone on a display, edge to edge: a second
+screen for a presenter, or the input of a capture card.
+
+1. Press the full screen button in the header of the Preview.
+2. Pick a display under **Preview** (the scene you edit) or under the
+   **Program** of a canvas (what goes out). A scene's own menu lists the
+   displays too, to show that scene whichever one is on air.
+3. Press Escape on the projector to close it, or pick the same display
+   again in the menu.
+
+A display shows one projector at a time. A projector closes by itself,
+and a notification says why, when its display is unplugged, its canvas is
+turned off or its scene is removed. Projectors close with the app and do
+not come back at the next start. The mouse pointer stays visible over
+them.
+
+Not checked by hand: projectors have only been tested without a display.

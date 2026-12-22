@@ -90,6 +90,9 @@ tried" means nobody has done it by hand in the app's window yet.
 - **Studio mode.** A Preview and a Program side by side, with Swap and
   Transition (a 300 ms fade). With an NVIDIA GPU, Record and Go Live take
   the PC canvas's Program.
+- **Projectors.** The Preview, the Program of a canvas or one scene
+  fullscreen on a display you pick, closed with Escape. No real display
+  has been tried.
 - **Recording.** Record writes MP4, classic MP4, MOV, MKV or WebM (a format
   that does not hold the picture's or the sound's codec is refused) with the
   recovery journal, pause and resume, file splitting by time or size, file
@@ -160,7 +163,6 @@ tried" means nobody has done it by hand in the app's window yet.
 
 Code with tests that the app does not use yet:
 
-- projector windows on another display;
 - sending the stream title and category to the platforms: they are saved
   with the destination only;
 - the signed plugin registry: the Marketplace tab is a placeholder;

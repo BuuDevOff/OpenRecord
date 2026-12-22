@@ -232,6 +232,7 @@ supersede an earlier one; we never edit history.
 | [0325](0325-dependency-audit-test-runner-and-what-a-release-proves.md) | Dependency audit, test runner and what a release proves | proposed |
 | [0326](0326-pinned-obs-baseline-and-the-owners-benchmark-runs.md) | A pinned OBS baseline, and the owner's benchmark runs in one command each | proposed |
 | [0331](0331-chat-and-alert-widgets-on-every-canvas.md) | The chat and alert widgets on every canvas of the app | proposed |
+| [0334](0334-projectors-opened-from-the-canvas-and-scene-menus.md) | Projectors opened from the canvas and scene menus | proposed |
 | [0340](0340-the-sound-of-a-program-recording-starts-and-ends-with-its-picture.md) | The sound of a program recording starts and ends with its picture | proposed |
 
 ## Writing a new ADR

@@ -129,7 +129,6 @@ Each topic page gives the details.
 - SRT and WHIP streaming; sending titles and categories to platforms; a
   screen for the upload speed and the stream relay.
 - Installing plugins, and the marketplace.
-- Projector windows.
 - In Instant Delay: changing the delay while live, filler during the
   build-up, per-destination delays and sources kept live
   ([Instant Delay](instant-delay.md#built-not-in-the-app-yet)).
