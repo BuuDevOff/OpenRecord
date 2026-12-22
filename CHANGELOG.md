@@ -19,10 +19,13 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
   delays every channel from the next Go Live: the stream is kept in a
   file in that folder for as long as it runs, Go Live refuses in words
   before connecting when the disk cannot hold it, and a file left by a
-  crash is removed at the next start. A quick control beside Go Live
-  says the delay's state in words and offers the presets, Return to live
-  and Emergency protection, with shortcuts on the Hotkeys page. The
-  delay does not change while a stream runs yet.
+  crash is removed at the next start. Each channel is held behind a
+  leak guard: a fault suspends the channel rather than send anything
+  early or go back to live. A quick control beside Go Live says the
+  delay's state in words and offers the presets, Return to live and
+  Emergency protection, with shortcuts on the Hotkeys page that may
+  work in the background. The delay does not change while a stream runs
+  yet.
 - Settings > Plugins lists the installed plugins and turns one on after
   a permission prompt; plugins turned on start at the next launch, never
   in safe mode. Plugin packages are signed folders checked against a
@@ -145,9 +148,9 @@ into a versioned release section when a version is tagged. Dates use ISO-8601
 - Go Live sends the VOD track to Twitch as a second audio track
   (Enhanced RTMP) when the routing has one; not yet tried against
   Twitch.
-- Settings > Recording chooses which tracks a recording keeps; the
-  Mobile canvas and both canvases are refused for now. File names can
-  carry the scene on air.
+- Settings > Recording chooses which tracks a recording keeps and, with
+  NVENC, which canvas it records, or both. File names can carry the
+  scene on air.
 - With NVENC, Record and Go Live compose the scene at the size and frame
   rate of the first canvas of Settings > Video, and draw text sources,
   folder slideshows and each layer's blend mode and filters, image masks

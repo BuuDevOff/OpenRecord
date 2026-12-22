@@ -51,15 +51,15 @@ These rounds ran on `v1/waves` (the same line as `main`) after the
 first cross-section round: round 4 of the design system, round 5 of the
 interface, and rounds 2 to 7 of the cross sections, six lanes or more
 each. Most of round 7 wired finished work into the app. This entry is
-pinned to `e2ac8ff9`; round 11 lanes were committing while it was
+pinned to `693d8a5a`; round 11 lanes were committing while it was
 written, and later commits are not described. Each bullet says what is
 built, whether the shipped app uses it, what is not verified and what
 waits for the owner. Test names and counts are as the lanes reported
 them, checked to exist in the tree but not re-run for this entry. No
 lane opened an app window or used a real camera, microphone, speaker,
 platform or NVENC session unless said; Direct3D 11 tests ran on WARP.
-Every claim of wiring below was checked against `apps/desktop/src` at
-the pin.
+Claims of wiring were checked against `apps/desktop/src` between
+`3d0133bc` and the pin, the negative ones again at `2d83e213`.
 
 #### Instant Delay (section 17)
 
@@ -70,15 +70,17 @@ the pin.
   the delayed output timeline on a scheduler thread, Go Live checks the
   free space before any connection and refuses in words that name no
   path, the file is deleted at the end, and rings a crash left are
-  removed at start. Commits `566fd8ad`, `28c48348`, `b63faae0`,
-  `4d6617f9`, `1d6e4f33` (ADR-0236, ADR-0258). Tests: application
+  removed at start. Every delayed lane is wrapped in a leak guard that
+  reads the media clock itself; a fault suspends the lane until the
+  stream stops, never back to live (`31e29ed0`). Commits `566fd8ad`,
+  `28c48348`, `b63faae0`, `4d6617f9`, `1d6e4f33` (ADR-0236, ADR-0258). Tests: application
   `live::delay`, `live::delay_tests`, `live/delay/pumps`; desktop
   `instant_delay_tests` (nothing runs at start-up); streaming
-  `instant_delay_go_live` over loopback RTMP.
+  `instant_delay_go_live` and `instant_delay_guard` over loopback RTMP.
   - Not verified: a real platform's ingest, NVENC, the ring's I/O under
     a live stream on a loaded machine, the app on screen.
-  - Not wired: changing the delay while live, filler, the leak guard on
-    the app's lanes, per-destination delays, the stop choices.
+  - Not wired: changing the delay while live, filler (no flashback or
+    slate on this path), per-destination delays, the stop choices.
 - **The ring file.** 1 MiB blocks with checksums and sequence numbers, a
   RAM window, activation with a size estimate and free-space check
   (`134d18a8`, `96560a14`; ADR-0223); written unbuffered by default on
@@ -104,8 +106,9 @@ the pin.
   `delay_long_session` runs 2, 8 and 24 h at 20 minutes on a simulated
   clock (`215491f1`); its real-time variant was not run.
 - **Interface.** The Settings page (`cb67d044`, `38c46c7d`,
-  `8dfc8e3e`; ADR-0225), the quick control and seven shortcuts
-  (`85d16cac`, `107bebb3`; ADR-0236), in the app; the guide
+  `8dfc8e3e`; ADR-0225), the quick control and seven shortcuts, which
+  may work in the background (`85d16cac`, `107bebb3`, `2d83e213`;
+  ADR-0236, ADR-0248), in the app; the guide
   `docs/guide/instant-delay.md` (17.11d, ticked by the lead,
   `bffc7ee6`).
   - Owner: ADR-0089's open questions (17.1a).
@@ -176,11 +179,13 @@ the pin.
   default.
   - Owner: the platforms' registrations and a real sign-in.
 - **A pipeline per canvas.** Every enabled canvas gets a program
-  pipeline of its own, one capture shared, and each destination streams
-  its profile's canvas (`197b9ffd`, `05188568`; ADR-0276), in the app
-  with NVENC. Application `live::canvases` tests.
-  - Not verified: no test launches a canvas beside the program; two
-    hardware encoder sessions.
+  pipeline of its own, one capture shared, each destination streams its
+  profile's canvas and Record writes a chosen canvas or both
+  (`197b9ffd`, `05188568`; ADR-0276), in the app with NVENC since
+  `89c78c7b`. Application `live::canvases`; desktop `windows/canvases`
+  and `program_record_tests/canvases`, over fakes.
+  - Not verified: a canvas beside the program on NVENC; two hardware
+    encoder sessions. Without NVENC every output stays on the program.
 - **Record while live.** The sharing check places a recording on the
   stream's encoder or its own and the user is told which; a stalled
   recording is cut off and the stream goes on; one channel stops and
@@ -262,7 +267,9 @@ the pin.
   program's canvas and the virtual camera following the Program, and
   fades and wipes in Record and Go Live with NVENC (`01523cc1`,
   `54f819b8`, `38eaf448`, `8326cef0`, `42de89e3`, `d13beaed`,
-  `786ab73a`; ADR-0260, ADR-0273). Desktop `studio_wiring_tests`.
+  `786ab73a`, `693d8a5a`; ADR-0260, ADR-0273). Desktop
+  `studio_wiring_tests`; a WARP test finds a fade's midpoint frame
+  within 1 of the CPU reference.
   - Left: a Mobile Program view; the virtual camera and rav1e still cut.
 - **The transform editor** by number and several items arranged
   together (`c41b3f51`, `db822ade`, `7374fdff`; ADR-0272); the source
@@ -313,11 +320,12 @@ the pin.
 
 #### Not done in these rounds
 
-- Ticked by the lead during these rounds: 2.6c.2b, 17.3a, 17.3d
-  (`a09cfdaf`), 17.4c, 17.5a (`fc74e9ec`) and 17.11d (`bffc7ee6`).
-  Every other lane left its box open.
+- Ticked by the lead during these rounds: 6.1f (`f85c0831`), 2.6c.2b,
+  17.3a, 17.3d (`a09cfdaf`), 17.4c, 17.5a (`fc74e9ec`), 17.11d
+  (`bffc7ee6`), and 9.1, 9.1b, 9.5, 9.6a, 8.2 and the privacy item
+  (`d34e449a`). Every other lane left its box open.
 - Not used by the app at the pin: the Media Foundation encoders, the
-  Instant Delay controller and protection, per-destination delays,
+  Instant Delay controller, flashback and slate, per-destination delays,
   Smart Flashback and Skip, kept-live audio, chat and alert widgets on
   the canvases, alerts from providers, HDR, the restored window
   placement, the startup scan switch, the projector, keep-awake and
