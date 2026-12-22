@@ -10,7 +10,8 @@
 
 use gpui::{
     actions, anchored, deferred, div, point, prelude::*, Anchor, App, ClickEvent, Context, Div,
-    Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, Role, Window,
+    Entity, FocusHandle, KeyBinding, MouseButton, MouseDownEvent, Pixels, Point, Role,
+    Subscription, Window,
 };
 use openrecord_domain::canvas::CanvasSet;
 use openrecord_domain::projector::{ProjectorSource, ScreenKey};
@@ -152,6 +153,10 @@ pub(crate) struct ProjectorButton {
     /// The menu takes the focus once it is drawn: before that, Production
     /// would take it back.
     takes_focus: bool,
+    /// The open menu lists the displays and the projectors there are: it is
+    /// drawn again when either changes, or an entry would act on another
+    /// display than the one it names.
+    _follow: Subscription,
 }
 
 impl ProjectorButton {
@@ -165,6 +170,11 @@ impl ProjectorButton {
                 highlighted: None,
                 dismissed: None,
                 takes_focus: false,
+                _follow: cx.observe_global::<ProjectorHost>(|menu: &mut Self, cx| {
+                    if menu.open {
+                        cx.notify();
+                    }
+                }),
             })
         })
     }
@@ -184,6 +194,7 @@ impl ProjectorButton {
         // Opened by the pointer: nothing highlighted until hovered.
         self.highlighted = event.is_keyboard().then_some(0);
         self.takes_focus = true;
+        control::read_displays(cx);
         cx.notify();
     }
 

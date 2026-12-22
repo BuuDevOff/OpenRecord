@@ -30,7 +30,12 @@ by the user's click.
    canvas that is on, each listing the connected displays. The menu of a
    scene, and the menu of the PC canvas where no item is, list them too. A
    display that shows the projector already says so, and picking it closes
-   the projector. Displays are named by position and size only.
+   the projector. Displays are named by a number and a size only, those
+   the display picker of the sources gives them (ADR-0196): GPUI lists
+   them in another order and in logical pixels, where a 1920 × 1080
+   display at 150 % is 1280 × 720. The arrangement is read on the
+   background executor as a menu opens; without it the menu keeps GPUI's
+   order and sizes. An open menu follows the displays that come and go.
 2. **Three sources.** `ProjectorSource::Preview` joins the canvas and the
    scene: the active scene, as the stage draws it, at the size of the
    first canvas that is on. A scene is drawn at that size too.

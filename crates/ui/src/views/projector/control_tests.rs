@@ -11,7 +11,8 @@ use gpui::{
     VisualTestContext, Window,
 };
 use openrecord_application::in_memory::UnavailableProgramPreview;
-use openrecord_application::ports::program::ProgramPreview;
+use openrecord_application::ports::capture::{DesktopRect, DisplayPictures, PlacedDisplay};
+use openrecord_application::ports::program::{PreviewFrame, ProgramPreview};
 use openrecord_application::ports::projector::{ProjectorFeeds, ProjectorWindow};
 use openrecord_application::ports::start_history::StartRecord;
 use openrecord_application::services::safe_mode::StartupMode;
@@ -19,6 +20,7 @@ use openrecord_application::services::studio::StudioService;
 use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSetup, Size};
 use openrecord_domain::ids::{CanvasId, SceneId};
 use openrecord_domain::projector::ProjectorSource;
+use openrecord_domain::source::CaptureTarget;
 
 use super::control::{self, WATCH_PERIOD};
 use super::ProjectorHost;
@@ -337,6 +339,103 @@ fn a_projector_closes_with_a_word_when_its_display_is_unplugged() {
     assert_eq!(rig.showing(), []);
     assert_eq!(rig.windows(), 1);
     assert_eq!(rig.said(), [english(Key::ProjectorClosedDisplay)]);
+}
+
+#[test]
+fn an_open_menu_follows_the_displays_that_come_and_go() {
+    let mut rig = rig();
+    let (first, second) = (DisplayId::new(1), DisplayId::new(7));
+    rig.cx.simulate_display_added(second, None);
+    rig.click("projector-button");
+    // Two displays under the Preview and each Program.
+    assert!(rig.cx.debug_bounds("projector-menu-item-5").is_some());
+    let kept = rig
+        .cx
+        .update(|_, cx| ProjectorHost::screens(cx)[1].key.clone());
+    rig.cx.simulate_display_removed(first);
+    rig.frames(2);
+    assert!(rig.cx.debug_bounds("projector-menu-item-3").is_none());
+    // The first entry is the display that is left, and opens there.
+    rig.click("projector-menu-item-0");
+    let screens = rig.cx.update(|_, cx| {
+        ProjectorHost::projectors(cx)
+            .into_iter()
+            .map(|open| open.screen)
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(screens, [kept]);
+}
+
+/// The picker's arrangement of the two displays of a test, which are both
+/// 1920 × 1080 logical pixels: first the second one, at 200 %, then the
+/// main one, at 150 %.
+struct Arrangement;
+
+impl DisplayPictures for Arrangement {
+    fn arrangement(&self) -> Result<Vec<PlacedDisplay>, String> {
+        let placed = |width, height, primary| PlacedDisplay {
+            target: CaptureTarget {
+                key: String::new(),
+                label: String::new(),
+            },
+            bounds: DesktopRect::new(0, 0, width, height),
+            pixel_size: Size::new(width, height),
+            primary,
+        };
+        Ok(vec![placed(3840, 2160, false), placed(2880, 1620, true)])
+    }
+
+    fn still(&self, _: &str, _: u32) -> Result<PreviewFrame, String> {
+        Err("No picture in this test.".to_owned())
+    }
+}
+
+#[test]
+fn both_menus_name_the_displays_as_the_picker_of_the_sources_does() {
+    for scene_menu in [false, true] {
+        let feeds = Arc::new(Feeds::default());
+        let (services, scenes) = services(&feeds);
+        let services = UiServices {
+            display_pictures: Arc::new(Arrangement),
+            ..services
+        };
+        let mut rig = open_shell(services, feeds, scenes);
+        rig.cx.simulate_display_added(DisplayId::new(7), None);
+        let second = rig
+            .cx
+            .update(|_, cx| ProjectorHost::screens(cx)[1].key.clone());
+        let labels = |rig: &mut Rig| {
+            rig.cx.update(|_, cx| {
+                control::screen_rows(ProjectorSource::Preview(PC), cx)
+                    .into_iter()
+                    .map(|row| row.label)
+                    .collect::<Vec<_>>()
+            })
+        };
+        // Nothing is asked about the displays before a menu opens.
+        assert_eq!(
+            labels(&mut rig),
+            ["Display 1 (1920 × 1080)", "Display 2 (1920 × 1080)"]
+        );
+        let first_entry = if scene_menu {
+            rig.right_click_scene();
+            "scene-rail-menu-item-5"
+        } else {
+            rig.click("projector-button");
+            "projector-menu-item-0"
+        };
+        assert_eq!(
+            labels(&mut rig),
+            ["Display 1 (3840 × 2160)", "Display 2 (2880 × 1620)"]
+        );
+        // The open menu lists them so: its first entry is the picker's
+        // first display.
+        rig.click(first_entry);
+        let screen = rig
+            .cx
+            .update(|_, cx| ProjectorHost::projectors(cx)[0].screen.clone());
+        assert_eq!(screen, second, "scene menu: {scene_menu}");
+    }
 }
 
 #[test]

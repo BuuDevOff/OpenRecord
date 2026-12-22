@@ -27,6 +27,7 @@ use openrecord_domain::projector::{
     ScreenKey,
 };
 
+use super::displays::{self, Name};
 use super::windows::Slot;
 use super::{menu, ProjectorHost};
 use crate::locale::{self, fill, text, Key, Language};
@@ -88,20 +89,34 @@ pub(crate) struct ScreenRow {
     pub(crate) hint: Option<&'static str>,
 }
 
-/// The displays `source` can be shown on, in the system's order.
+/// A menu listing the displays opens: ask how the sources' picker names
+/// them. The menus observe the [`ProjectorHost`] to name them again then.
+pub(crate) fn read_displays(cx: &mut App) {
+    displays::read(cx);
+}
+
+/// The displays `source` can be shown on, by number.
 pub(crate) fn screen_rows(source: ProjectorSource, cx: &App) -> Vec<ScreenRow> {
     let language = locale::language(cx);
-    ProjectorHost::screens(cx)
+    let screens = ProjectorHost::screens(cx);
+    let placed = cx
+        .try_global::<ProjectorHost>()
+        .map_or(&[][..], |host| &host.placed);
+    let mut named: Vec<(Name, Screen)> = displays::names(&screens, placed)
         .into_iter()
-        .enumerate()
-        .map(|(index, screen)| {
+        .zip(screens)
+        .collect();
+    named.sort_by_key(|(name, _)| name.number);
+    named
+        .into_iter()
+        .map(|(name, screen)| {
             let hint = if showing(source, &screen.key, cx).is_some() {
                 Some(Key::ProjectorShowing)
             } else {
                 screen.primary.then_some(Key::ProjectorMainDisplay)
             };
             ScreenRow {
-                label: screen_name(index, &screen, language),
+                label: screen_name(name, language),
                 hint: hint.map(|key| text(key, language)),
                 key: screen.key,
             }
@@ -109,15 +124,15 @@ pub(crate) fn screen_rows(source: ProjectorSource, cx: &App) -> Vec<ScreenRow> {
         .collect()
 }
 
-/// The user-facing name of the screen at `index` in the system's order.
-fn screen_name(index: usize, screen: &Screen, language: Language) -> String {
+/// `name` in words.
+fn screen_name(name: Name, language: Language) -> String {
     fill(
         Key::ProjectorDisplay,
         language,
         &[
-            ("number", &index.saturating_add(1).to_string()),
-            ("width", &screen.bounds.width.to_string()),
-            ("height", &screen.bounds.height.to_string()),
+            ("number", &name.number.to_string()),
+            ("width", &name.width.to_string()),
+            ("height", &name.height.to_string()),
         ],
     )
 }

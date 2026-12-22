@@ -27,6 +27,7 @@
 pub(crate) mod control;
 #[cfg(test)]
 mod control_tests;
+mod displays;
 pub(crate) mod menu;
 #[cfg(test)]
 mod tests;
@@ -41,6 +42,7 @@ use gpui::{
     div, img, prelude::*, App, Context, FocusHandle, Global, ImageSource, KeyDownEvent,
     RenderImage, Rgba, Subscription, Task, WeakEntity, Window, WindowHandle,
 };
+use openrecord_application::ports::capture::PlacedDisplay;
 use openrecord_application::ports::program::{PreviewFrame, ProgramPreview};
 use openrecord_application::ports::projector::ProjectorWindow;
 use openrecord_application::services::projectors::{OpenProjectorError, ProjectorService};
@@ -356,6 +358,9 @@ pub struct ProjectorHost {
     shapes: HashMap<ProjectorId, Option<Shape>>,
     /// The scene collection the projectors were last checked against.
     collection: Option<u64>,
+    /// The displays as the sources' picker numbers and measures them, read
+    /// as a menu opens.
+    placed: Vec<PlacedDisplay>,
     /// Whether the open projectors are being checked now and then.
     watching: bool,
     /// The main window's end and the displays, followed for the app.
@@ -380,6 +385,7 @@ impl ProjectorHost {
             feed,
             shapes: HashMap::new(),
             collection: None,
+            placed: Vec::new(),
             watching: false,
             wired: Vec::new(),
             shortcuts: None,
