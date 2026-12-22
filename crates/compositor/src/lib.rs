@@ -20,8 +20,11 @@
 //!   on the Direct3D 11 device, read back at the preview's size only.
 //! - [`Transition`]: cut, fade and wipe between two scenes, driven by
 //!   media time, drawn by
-//!   [`CpuSceneCompositor::compose_transition`]. The Direct3D 11 pass that
-//!   mirrors it is later work (`TASK.md` 5.7b).
+//!   [`CpuSceneCompositor::compose_transition`] and its Direct3D 11
+//!   mirror (ADR-0079); and the [`Stinger`], frames with alpha over the
+//!   switch with a cut point, drawn by
+//!   [`CpuSceneCompositor::compose_stinger`] and on Direct3D 11 as one
+//!   more layer (ADR-0141).
 //!
 //! - [`filters`]: color correction, chroma key and image mask on one
 //!   source image, the CPU reference of `D3d11SourceFilters` (Windows),
@@ -52,6 +55,7 @@ mod preview_throttle;
 mod preview_timing;
 mod recovering_preview;
 mod scene;
+mod stinger;
 mod transition;
 
 pub use blend::LayerBlend;
@@ -77,6 +81,7 @@ pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer
 pub use recovering_preview::D3d11PreviewFactory;
 pub use recovering_preview::{RecoveringPreviewRenderer, RecoveryStats};
 pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
+pub use stinger::{Stinger, StingerStep};
 pub use transition::{
     Transition, TransitionKind, WipeDirection, STUDIO_WIPE_DIRECTION, STUDIO_WIPE_SOFTNESS,
 };
