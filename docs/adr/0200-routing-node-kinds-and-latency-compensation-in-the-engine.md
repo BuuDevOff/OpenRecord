@@ -177,8 +177,9 @@ The engine reports what runs: `AudioEngine::path_latency(node)` and
   noise-suppressed microphone makes every input 512 samples later
   there). The Monitor path latency reported in Settings
   (`monitor_path_latencies`, ADR-0113) still counts only the chains on
-  each input's own route, so it understates that delay; it is not
-  corrected yet.
+  each input's own route, so it understated that delay. Since ADR-0285,
+  `AudioEngine::monitor_latencies`, which Settings > Audio reports,
+  raises each path to the Monitor bus's compensated latency.
 - A refusal by the planner or by the line budget comes at the end of
   `apply`, after the sources and chains of the new plan were already
   set: the running graph keeps playing, but with them.

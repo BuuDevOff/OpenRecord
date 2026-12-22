@@ -94,7 +94,9 @@ coverage until the localization lane moves them onto keys (ADR-0118).
   `NoAudioDeviceSettings`, and the panel says the devices cannot be
   read. The adapter must build the report from the engine's metrics,
   the backend's endpoint list and details, `monitor_path_latencies` and
-  `guard_monitoring`, and persist the chosen sizes.
+  `guard_monitoring`, and persist the chosen sizes. ADR-0285 provides
+  it: `EngineDeviceSettings`, with the sizes kept in
+  `audio-buffers.json` and applied to the streams.
 - One more background read per second while the Audio page is shown.
 
 ## Evidence
