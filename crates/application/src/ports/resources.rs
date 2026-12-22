@@ -5,10 +5,18 @@
 //! values in the transport bar. Every value is optional: an adapter
 //! reports only what it actually measured, and the UI shows a dash for the
 //! rest. Nothing may be estimated or made up. [`OutputMeters`] reports
-//! the same way for the outputs while they run (ADR-0162).
+//! the same way for the outputs while they run (ADR-0162), and
+//! [`MediaMeters`] for the media figures of the Stats panel: render and
+//! encode latency, frames lost by stage, audio underruns and upload
+//! (ADR-0240), recorded through [`RenderMetrics`].
 
+mod media;
 mod outputs;
 
+pub use media::{
+    FrameDrops, LatencyFigures, MediaMeters, MediaSnapshot, NoMediaMeters, NoRenderMetrics,
+    RenderMetrics,
+};
 pub use outputs::{DroppedFrames, FreeSpace, NoOutputMeters, OutputMeters, OutputSnapshot};
 
 /// One measurement of the machine and of this process.
