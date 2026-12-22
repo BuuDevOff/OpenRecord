@@ -61,7 +61,12 @@ use self::macos::Backend;
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 use self::unsupported::Backend;
 #[cfg(windows)]
-use self::windows::Backend;
+use self::windows::{Backend, Target};
+#[cfg(windows)]
+use std::sync::Arc;
+
+#[cfg(windows)]
+pub use self::gpu_engines::ProcessEngines;
 
 /// Measures this process and the machine with the operating system's own
 /// counters. See the module documentation for the source of each field.
@@ -71,15 +76,67 @@ use self::windows::Backend;
 /// provide is `None`.
 pub struct SystemResourceMonitor {
     backend: Mutex<Backend>,
+    /// The process the monitor reads, beside the lock for the readings
+    /// that need none.
+    #[cfg(windows)]
+    target: Arc<Target>,
 }
 
 impl SystemResourceMonitor {
     /// A monitor for this process.
     #[must_use]
+    #[cfg(not(windows))]
     pub fn new() -> Self {
         Self {
             backend: Mutex::new(Backend::new()),
         }
+    }
+
+    /// A monitor for this process.
+    #[must_use]
+    #[cfg(windows)]
+    pub fn new() -> Self {
+        Self::reading(Target::Own, std::process::id())
+    }
+
+    #[cfg(windows)]
+    fn reading(target: Target, pid: u32) -> Self {
+        let target = Arc::new(target);
+        Self {
+            backend: Mutex::new(Backend::new(Arc::clone(&target), pid)),
+            target,
+        }
+    }
+
+    /// A monitor for another process, with the same counters read the same
+    /// way: the process figures of its samples are those of `pid`. The
+    /// benchmark harness measures the app and OBS from outside with it
+    /// (ADR-0326). Its video memory comes from the system's per-process
+    /// counter, since DXGI tells a process only its own. `None` when no
+    /// such process runs, or when the system refuses to open it.
+    #[must_use]
+    #[cfg(windows)]
+    pub fn for_process(pid: u32) -> Option<Self> {
+        self::windows::open_process(pid).map(|target| Self::reading(target, pid))
+    }
+
+    /// Whether the process this monitor reads still runs.
+    #[must_use]
+    #[cfg(windows)]
+    pub fn is_running(&self) -> bool {
+        self::windows::is_running(&self.target)
+    }
+
+    /// The process's busiest GPU engine of each type at the last
+    /// [`sample`](ResourceMonitor::sample); `None` before the second
+    /// sample and whenever its GPU figure is.
+    #[must_use]
+    #[cfg(windows)]
+    pub fn gpu_engines(&self) -> Option<ProcessEngines> {
+        self.backend
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .engines()
     }
 }
 
@@ -89,9 +146,16 @@ impl SystemResourceMonitor {
     /// Cheap: one system call or one small directory listing, without the
     /// monitor's lock.
     #[must_use]
-    #[allow(clippy::unused_self)] // a reading of this process, like `sample`
+    #[cfg_attr(not(windows), allow(clippy::unused_self))] // a reading of this process
     pub fn open_handles(&self) -> Option<u64> {
-        open_handles()
+        #[cfg(windows)]
+        {
+            self::windows::open_handles(&self.target)
+        }
+        #[cfg(not(windows))]
+        {
+            open_handles()
+        }
     }
 
     /// The working set of this process: its pages resident in physical
@@ -102,15 +166,17 @@ impl SystemResourceMonitor {
     /// small file read, without the monitor's lock; the benchmark
     /// harness reads it next to every sample.
     #[must_use]
-    #[allow(clippy::unused_self)] // a reading of this process, like `sample`
+    #[cfg_attr(not(windows), allow(clippy::unused_self))] // a reading of this process
     pub fn working_set_bytes(&self) -> Option<u64> {
-        working_set_bytes()
+        #[cfg(windows)]
+        {
+            self::windows::working_set_bytes(&self.target)
+        }
+        #[cfg(not(windows))]
+        {
+            working_set_bytes()
+        }
     }
-}
-
-#[cfg(windows)]
-fn working_set_bytes() -> Option<u64> {
-    self::windows::working_set_bytes()
 }
 
 #[cfg(target_os = "linux")]
@@ -122,11 +188,6 @@ fn working_set_bytes() -> Option<u64> {
 #[cfg(not(any(windows, target_os = "linux")))]
 fn working_set_bytes() -> Option<u64> {
     None
-}
-
-#[cfg(windows)]
-fn open_handles() -> Option<u64> {
-    self::windows::open_handles()
 }
 
 #[cfg(target_os = "linux")]

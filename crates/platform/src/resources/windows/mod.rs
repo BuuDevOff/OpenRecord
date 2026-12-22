@@ -25,14 +25,16 @@
 mod ffi;
 
 use std::cell::OnceCell;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use openrecord_application::ports::resources::ResourceSnapshot;
 use tracing::debug;
 
 use super::cpu::{process_share, ratio_step, Previous, Step};
-use super::gpu_engines::{GpuAggregator, GpuBusy};
-use ffi::{DxgiVram, PdhQuery, SystemTimes};
+use super::gpu_engines::{parse_process_memory, GpuAggregator, GpuBusy, ProcessEngines};
+pub(in crate::resources) use ffi::Target;
+use ffi::{DxgiVram, PdhQuery, SystemTimes, GPU_ENGINE_UTILIZATION, GPU_PROCESS_DEDICATED};
 
 /// Minimum time between two attempts at setting up PDH or DXGI after a
 /// failure.
@@ -99,17 +101,29 @@ struct ProcessCpu {
     cpu_100ns: u64,
 }
 
-/// Kernel object handles this process holds open.
-pub(in crate::resources) fn open_handles() -> Option<u64> {
-    ffi::handle_count()
+/// Kernel object handles `target` holds open.
+pub(in crate::resources) fn open_handles(target: &Target) -> Option<u64> {
+    ffi::handle_count(target)
 }
 
-/// Pages of this process resident in physical memory (`WorkingSetSize`).
-pub(in crate::resources) fn working_set_bytes() -> Option<u64> {
-    ffi::working_set_bytes()
+/// Pages of `target` resident in physical memory (`WorkingSetSize`).
+pub(in crate::resources) fn working_set_bytes(target: &Target) -> Option<u64> {
+    ffi::working_set_bytes(target)
+}
+
+/// Another process to read, `None` when it does not run or the system
+/// refuses.
+pub(in crate::resources) fn open_process(pid: u32) -> Option<Target> {
+    Target::open(pid)
+}
+
+/// Whether `target` still runs.
+pub(in crate::resources) fn is_running(target: &Target) -> bool {
+    target.is_running()
 }
 
 pub(in crate::resources) struct Backend {
+    target: Arc<Target>,
     process_cpu: Previous<ProcessCpu>,
     system_cpu: Previous<SystemTimes>,
     /// Read once: installed memory does not change while we run.
@@ -122,13 +136,20 @@ pub(in crate::resources) struct Backend {
     /// Whether repeated formatting failures were logged.
     gpu_format_failure_logged: bool,
     gpu_aggregator: GpuAggregator,
+    /// This process's video memory, which DXGI tells only it.
     vram: Lazy<DxgiVram>,
+    /// Another process's video memory, from the system's counters.
+    other_vram: Lazy<PdhQuery>,
+    /// The process's engines at the last sample.
+    engines: Option<ProcessEngines>,
 }
 
 impl Backend {
-    /// Cheap: no OS object is created until the first sample.
-    pub(in crate::resources) fn new() -> Self {
+    /// Cheap: no OS object is created until the first sample. `target` is
+    /// process `pid`.
+    pub(in crate::resources) fn new(target: Arc<Target>, pid: u32) -> Self {
         Self {
+            target,
             process_cpu: Previous::default(),
             system_cpu: Previous::default(),
             installed_memory: OnceCell::new(),
@@ -136,8 +157,10 @@ impl Backend {
             gpu_collect_failed: false,
             gpu_format_failures: 0,
             gpu_format_failure_logged: false,
-            gpu_aggregator: GpuAggregator::new(std::process::id()),
+            gpu_aggregator: GpuAggregator::new(pid),
             vram: Lazy::new("DXGI factory"),
+            other_vram: Lazy::new("PDH GPU process memory query"),
+            engines: None,
         }
     }
 
@@ -147,10 +170,11 @@ impl Backend {
         // not fall between a CPU counter and the time it is divided by.
         let process_cpu_percent = self.process_cpu_percent();
         let system_cpu_percent = self.system_cpu_percent();
-        let process_memory_bytes = ffi::private_bytes();
+        let process_memory_bytes = ffi::private_bytes(&self.target);
         let memory = ffi::memory_status();
         let now = Instant::now();
         let gpu = self.gpu_busy(now);
+        self.engines = self.gpu_aggregator.process_engines();
         ResourceSnapshot {
             process_cpu_percent,
             system_cpu_percent,
@@ -162,12 +186,20 @@ impl Backend {
                 .get_or_init(ffi::installed_memory_bytes),
             process_gpu_percent: gpu.process,
             system_gpu_percent: gpu.system,
-            process_gpu_memory_bytes: self.process_vram(now),
+            process_gpu_memory_bytes: match *self.target {
+                Target::Own => self.process_vram(now),
+                Target::Other(_) => self.other_process_vram(now),
+            },
         }
     }
 
+    /// The process's busiest engine of each type at the last sample.
+    pub(in crate::resources) fn engines(&self) -> Option<ProcessEngines> {
+        self.engines
+    }
+
     fn process_cpu_percent(&mut self) -> Option<f32> {
-        let cpu_100ns = ffi::process_cpu_time_100ns()?;
+        let cpu_100ns = ffi::process_cpu_time_100ns(&self.target)?;
         // Taken right after the counter it is paired with.
         let at = Instant::now();
         let logical_processors = ffi::active_logical_processors();
@@ -208,11 +240,45 @@ impl Backend {
         vram.process_usage_bytes(|luid| aggregator.has_adapter(luid))
     }
 
+    /// The dedicated video memory of another process, from the counter
+    /// Task Manager shows, on the adapters that have GPU engines in this
+    /// sample's collection. Zero when the counter answers and does not
+    /// name the process.
+    fn other_process_vram(&mut self, now: Instant) -> Option<u64> {
+        let aggregator = &self.gpu_aggregator;
+        if !aggregator.knows_adapters() {
+            return None;
+        }
+        let query = self.other_vram.get_or_create(now, || {
+            PdhQuery::open(GPU_PROCESS_DEDICATED)
+                .map_err(|status| format!("PDH status 0x{status:08X}"))
+        })?;
+        let mut total = 0_u64;
+        let read = query.collect().and_then(|()| {
+            query.for_each_item(|name, value| {
+                let ours = parse_process_memory(name).is_some_and(|(pid, adapter)| {
+                    pid == aggregator.pid() && aggregator.has_adapter(adapter)
+                });
+                if let Some(value) = value.filter(|value| ours && value.is_finite()) {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                    // bytes of video memory: whole, not negative, far below 2^52
+                    let bytes = value.max(0.0) as u64;
+                    total = total.saturating_add(bytes);
+                }
+            })
+        });
+        if read.is_err() {
+            self.other_vram.reset(now, true);
+            return None;
+        }
+        Some(total)
+    }
+
     fn gpu_busy(&mut self, now: Instant) -> GpuBusy {
         // Without a collection this sample, no adapter is known either.
         self.gpu_aggregator.clear();
         let Some(query) = self.gpu_query.get_or_create(now, || {
-            PdhQuery::open_gpu_engine_utilization()
+            PdhQuery::open(GPU_ENGINE_UTILIZATION)
                 .map_err(|status| format!("PDH status 0x{status:08X}"))
         }) else {
             return GpuBusy::default();
@@ -333,7 +399,7 @@ mod tests {
 
     #[test]
     fn first_sample_has_no_rates_and_second_has_cpu() {
-        let mut backend = Backend::new();
+        let mut backend = Backend::new(Arc::new(Target::Own), std::process::id());
         let first = backend.sample();
         assert_eq!(first.process_cpu_percent, None);
         assert_eq!(first.system_cpu_percent, None);

@@ -36,6 +36,41 @@ pub(crate) struct EngineKey {
     pub eng: u32,
 }
 
+/// What an engine does, from the type at the end of its instance name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) enum EngineType {
+    /// `3D`: drawing, and most compute and scaling work.
+    ThreeD,
+    /// `Copy`: transfers.
+    Copy,
+    /// `VideoEncode`, or a `Video Codec` engine that does both ways.
+    VideoEncode,
+    /// `VideoDecode`.
+    VideoDecode,
+    /// Every other type, named or not.
+    Other,
+}
+
+impl EngineType {
+    /// The type named by `name`, after `_engtype_`. A `#n` suffix is left
+    /// out.
+    fn parse(name: &[u16]) -> Self {
+        let text: String = char::decode_utf16(name.iter().copied())
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .take_while(|&character| character != '#')
+            .filter(|character| !character.is_whitespace())
+            .flat_map(char::to_lowercase)
+            .collect();
+        match text.as_str() {
+            "3d" => Self::ThreeD,
+            "copy" => Self::Copy,
+            "videodecode" => Self::VideoDecode,
+            name if name == "videoencode" || name.starts_with("videocodec") => Self::VideoEncode,
+            _ => Self::Other,
+        }
+    }
+}
+
 impl EngineKey {
     /// The adapter this engine belongs to.
     pub(crate) fn adapter(self) -> AdapterLuid {
@@ -58,14 +93,26 @@ pub(crate) struct AdapterLuid {
 /// the name does not have the documented shape. Prefixes are matched
 /// without regard to ASCII case; the engine type and a `#n` suffix are
 /// not part of the key and are not checked.
+#[cfg(test)]
 pub(crate) fn parse_instance(name: &[u16]) -> Option<(u32, EngineKey)> {
+    parse_typed(name).map(|(pid, engine, _)| (pid, engine))
+}
+
+/// Parse the name of an instance of `\GPU Process Memory(*)`, like
+/// `pid_1234_luid_0x00000000_0x0000D1A2_phys_0`, into the process id and
+/// the adapter.
+pub(crate) fn parse_process_memory(name: &[u16]) -> Option<(u32, AdapterLuid)> {
     let mut cursor = Cursor { rest: name };
-    cursor.tag("pid_")?;
-    let pid = cursor.decimal()?;
-    cursor.tag("_luid_0x")?;
-    let luid_high = cursor.hex()?;
-    cursor.tag("_0x")?;
-    let luid_low = cursor.hex()?;
+    let (pid, adapter) = cursor.pid_and_adapter()?;
+    cursor.tag("_phys_")?;
+    cursor.decimal()?;
+    Some((pid, adapter))
+}
+
+/// As [`parse_instance`], with what the engine does.
+fn parse_typed(name: &[u16]) -> Option<(u32, EngineKey, EngineType)> {
+    let mut cursor = Cursor { rest: name };
+    let (pid, adapter) = cursor.pid_and_adapter()?;
     cursor.tag("_phys_")?;
     let phys = cursor.decimal()?;
     cursor.tag("_eng_")?;
@@ -74,11 +121,12 @@ pub(crate) fn parse_instance(name: &[u16]) -> Option<(u32, EngineKey)> {
     Some((
         pid,
         EngineKey {
-            luid_high,
-            luid_low,
+            luid_high: adapter.high,
+            luid_low: adapter.low,
             phys,
             eng,
         },
+        EngineType::parse(cursor.rest),
     ))
 }
 
@@ -88,6 +136,17 @@ struct Cursor<'a> {
 }
 
 impl Cursor<'_> {
+    /// Consume `pid_<n>_luid_0x<high>_0x<low>`.
+    fn pid_and_adapter(&mut self) -> Option<(u32, AdapterLuid)> {
+        self.tag("pid_")?;
+        let pid = self.decimal()?;
+        self.tag("_luid_0x")?;
+        let high = self.hex()?;
+        self.tag("_0x")?;
+        let low = self.hex()?;
+        Some((pid, AdapterLuid { high, low }))
+    }
+
     /// Consume `expected` (ASCII), ignoring ASCII case.
     fn tag(&mut self, expected: &str) -> Option<()> {
         let bytes = expected.as_bytes();
@@ -142,11 +201,28 @@ pub(crate) struct GpuBusy {
     pub process: Option<f32>,
 }
 
+/// How busy a process keeps the GPU's engines, in percent: the busiest
+/// engine of each type, as Task Manager's per-engine figures.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ProcessEngines {
+    /// `3D`: drawing, and most compute and scaling work.
+    pub three_d: f32,
+    /// `Copy`: transfers.
+    pub copy: f32,
+    /// `VideoEncode`, and the `Video Codec` engines that encode and decode.
+    pub video_encode: f32,
+    /// `VideoDecode`.
+    pub video_decode: f32,
+    /// The busiest engine of any other type.
+    pub other: f32,
+}
+
 /// Sums of one engine's load across all processes and for this process.
 #[derive(Debug, Clone, Copy, Default)]
 struct EngineLoad {
     all: f64,
     own: f64,
+    kind: Option<EngineType>,
 }
 
 /// Aggregates the instances of one collection. The collections are
@@ -173,6 +249,11 @@ impl GpuAggregator {
         }
     }
 
+    /// The process whose figures are kept apart.
+    pub(crate) fn pid(&self) -> u32 {
+        self.own_pid
+    }
+
     /// Forget the previous collection.
     pub(crate) fn clear(&mut self) {
         self.engines.clear();
@@ -187,7 +268,7 @@ impl GpuAggregator {
     /// this process's. Names that do not parse are ignored; values that
     /// are not finite count as no value; negative values count as zero.
     pub(crate) fn add(&mut self, name: &[u16], value: Option<f64>) {
-        let Some((pid, engine)) = parse_instance(name) else {
+        let Some((pid, engine, kind)) = parse_typed(name) else {
             return;
         };
         self.adapters.insert(engine.adapter());
@@ -201,6 +282,7 @@ impl GpuAggregator {
         let value = value.max(0.0);
         let load = self.engines.entry(engine).or_default();
         load.all += value;
+        load.kind = Some(kind);
         if pid == self.own_pid {
             load.own += value;
         }
@@ -215,6 +297,28 @@ impl GpuAggregator {
     /// Whether any instance was added since the last clear.
     pub(crate) fn knows_adapters(&self) -> bool {
         !self.adapters.is_empty()
+    }
+
+    /// The process's busiest engine of each type, every type `Some(0.0)`
+    /// when the process uses none of it. `None` when no engine had a value
+    /// or one of the process's had none.
+    pub(crate) fn process_engines(&self) -> Option<ProcessEngines> {
+        if self.engines.is_empty() || self.own_unmeasured {
+            return None;
+        }
+        let busiest = |kind| {
+            self.engines
+                .values()
+                .filter(|load| load.kind == Some(kind))
+                .fold(0.0_f64, |most, load| most.max(load.own))
+        };
+        Some(ProcessEngines {
+            three_d: clamp_percent(busiest(EngineType::ThreeD))?,
+            copy: clamp_percent(busiest(EngineType::Copy))?,
+            video_encode: clamp_percent(busiest(EngineType::VideoEncode))?,
+            video_decode: clamp_percent(busiest(EngineType::VideoDecode))?,
+            other: clamp_percent(busiest(EngineType::Other))?,
+        })
     }
 
     /// The busiest engine on the system and the busiest engine of this
@@ -403,6 +507,63 @@ mod tests {
         let busy = aggregator.finish();
         assert!(close(busy.system, 12.0), "{busy:?}");
         assert!(close(busy.process, 0.0), "{busy:?}");
+    }
+
+    #[test]
+    fn the_process_figures_are_split_by_engine_type() {
+        let mut aggregator = GpuAggregator::new(42);
+        assert_eq!(aggregator.pid(), 42);
+        assert_eq!(aggregator.process_engines(), None);
+        for (name, value) in [
+            ("pid_42_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 12.0),
+            ("pid_42_luid_0x0_0x2_phys_0_eng_0_engtype_3D#1", 20.0),
+            ("pid_7_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 60.0),
+            ("pid_42_luid_0x0_0x1_phys_0_eng_1_engtype_Copy", 3.0),
+            ("pid_42_luid_0x0_0x1_phys_0_eng_2_engtype_VideoEncode", 30.0),
+            (
+                "pid_42_luid_0x0_0x2_phys_0_eng_2_engtype_Video Codec 0",
+                8.0,
+            ),
+            ("pid_7_luid_0x0_0x1_phys_0_eng_3_engtype_VideoDecode", 40.0),
+            ("pid_42_luid_0x0_0x1_phys_0_eng_4_engtype_Compute_0", 5.0),
+        ] {
+            aggregator.add(&wide(name), Some(value));
+        }
+        assert_eq!(
+            aggregator.process_engines(),
+            Some(ProcessEngines {
+                three_d: 20.0,
+                copy: 3.0,
+                video_encode: 30.0,
+                video_decode: 0.0,
+                other: 5.0,
+            })
+        );
+        // One of ours not rated yet: any type could be busier.
+        aggregator.add(&wide("pid_42_luid_0x0_0x1_phys_0_eng_5_engtype_3D"), None);
+        assert_eq!(aggregator.process_engines(), None);
+    }
+
+    #[test]
+    fn process_memory_instances_name_a_process_and_an_adapter() {
+        assert_eq!(
+            parse_process_memory(&wide("pid_1234_luid_0x00000000_0x0000D1A2_phys_0")),
+            Some((
+                1234,
+                AdapterLuid {
+                    high: 0,
+                    low: 0xD1A2
+                }
+            ))
+        );
+        for name in [
+            "",
+            "_Total",
+            "pid_1_luid_0x0_0x1",
+            "pid_x_luid_0x0_0x1_phys_0",
+        ] {
+            assert_eq!(parse_process_memory(&wide(name)), None, "{name}");
+        }
     }
 
     #[test]

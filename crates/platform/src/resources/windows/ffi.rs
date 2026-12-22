@@ -23,9 +23,10 @@
 #![warn(clippy::undocumented_unsafe_blocks)]
 
 use std::mem::size_of;
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
 use ::windows::core::{w, Interface, PCWSTR};
-use ::windows::Win32::Foundation::FILETIME;
+use ::windows::Win32::Foundation::{FILETIME, HANDLE, STILL_ACTIVE};
 use ::windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory1, DXGI_ADAPTER_FLAG_REMOTE,
     DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, DXGI_MEMORY_SEGMENT_GROUP,
@@ -44,8 +45,9 @@ use ::windows::Win32::System::SystemInformation::{
     GetPhysicallyInstalledSystemMemory, GlobalMemoryStatusEx, MEMORYSTATUSEX,
 };
 use ::windows::Win32::System::Threading::{
-    GetActiveProcessorCount, GetActiveProcessorGroupCount, GetCurrentProcess,
-    GetProcessHandleCount, GetProcessTimes, GetSystemTimes, ALL_PROCESSOR_GROUPS,
+    GetActiveProcessorCount, GetActiveProcessorGroupCount, GetCurrentProcess, GetExitCodeProcess,
+    GetProcessHandleCount, GetProcessTimes, GetSystemTimes, OpenProcess, ALL_PROCESSOR_GROUPS,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use tracing::debug;
 
@@ -68,18 +70,61 @@ fn filetime_100ns(time: FILETIME) -> u64 {
     (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
 }
 
-/// Kernel plus user time of all threads of this process, in 100 ns.
-pub(super) fn process_cpu_time_100ns() -> Option<u64> {
+/// The process a monitor reads.
+pub(in crate::resources) enum Target {
+    /// This process.
+    Own,
+    /// Another one, opened to read its counters only.
+    Other(OwnedHandle),
+}
+
+impl Target {
+    /// Another process, with the right to read its times and memory
+    /// counters and nothing else. `None` when no such process runs or the
+    /// system refuses.
+    pub(super) fn open(pid: u32) -> Option<Self> {
+        // SAFETY: no pointers; the access right asked for only reads
+        // counters.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+        // SAFETY: `OpenProcess` returned a new handle that nothing else
+        // owns or closes.
+        Some(Self::Other(unsafe {
+            OwnedHandle::from_raw_handle(handle.0)
+        }))
+    }
+
+    /// A handle that stays valid as long as `self`.
+    fn handle(&self) -> HANDLE {
+        match self {
+            // SAFETY: returns a pseudo-handle, always valid; it needs no
+            // closing.
+            Self::Own => unsafe { GetCurrentProcess() },
+            Self::Other(handle) => HANDLE(handle.as_raw_handle()),
+        }
+    }
+
+    /// Whether the process still runs. The handle keeps the counters of a
+    /// process that ended readable, so they alone do not say.
+    pub(super) fn is_running(&self) -> bool {
+        let mut code = 0_u32;
+        // SAFETY: the handle is valid while `self` lives and the pointer
+        // refers to a local `u32`.
+        unsafe { GetExitCodeProcess(self.handle(), &raw mut code) }.is_ok()
+            && code == STILL_ACTIVE.0.cast_unsigned()
+    }
+}
+
+/// Kernel plus user time of all threads of `target`, in 100 ns.
+pub(super) fn process_cpu_time_100ns(target: &Target) -> Option<u64> {
     let mut creation = FILETIME::default();
     let mut exit = FILETIME::default();
     let mut kernel = FILETIME::default();
     let mut user = FILETIME::default();
-    // SAFETY: `GetCurrentProcess` returns a pseudo-handle that is always
-    // valid and needs no closing. The four out-pointers refer to locals
-    // that outlive the call.
+    // SAFETY: the handle is valid while `target` lives. The four
+    // out-pointers refer to locals that outlive the call.
     unsafe {
         GetProcessTimes(
-            GetCurrentProcess(),
+            target.handle(),
             &raw mut creation,
             &raw mut exit,
             &raw mut kernel,
@@ -132,30 +177,30 @@ pub(super) fn active_processor_groups() -> u16 {
     unsafe { GetActiveProcessorGroupCount() }
 }
 
-/// `PrivateUsage` of this process: its commit charge, in bytes.
-pub(super) fn private_bytes() -> Option<u64> {
-    u64::try_from(memory_counters()?.PrivateUsage).ok()
+/// `PrivateUsage` of `target`: its commit charge, in bytes.
+pub(super) fn private_bytes(target: &Target) -> Option<u64> {
+    u64::try_from(memory_counters(target)?.PrivateUsage).ok()
 }
 
-/// `WorkingSetSize` of this process: its pages resident in physical
-/// memory, shared ones included, in bytes.
-pub(super) fn working_set_bytes() -> Option<u64> {
-    u64::try_from(memory_counters()?.WorkingSetSize).ok()
+/// `WorkingSetSize` of `target`: its pages resident in physical memory,
+/// shared ones included, in bytes.
+pub(super) fn working_set_bytes(target: &Target) -> Option<u64> {
+    u64::try_from(memory_counters(target)?.WorkingSetSize).ok()
 }
 
-/// The memory counters of this process.
-fn memory_counters() -> Option<PROCESS_MEMORY_COUNTERS_EX> {
+/// The memory counters of `target`.
+fn memory_counters(target: &Target) -> Option<PROCESS_MEMORY_COUNTERS_EX> {
     let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
     #[allow(clippy::cast_possible_truncation)] // the struct is 80 bytes
     let size = size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
     counters.cb = size;
-    // SAFETY: the pseudo-handle is always valid. The function takes a
+    // SAFETY: the handle is valid while `target` lives. The function takes a
     // `PROCESS_MEMORY_COUNTERS` pointer but fills the larger `_EX` layout,
     // which starts with the same fields, when `cb` is the `_EX` size; the
     // pointer refers to a local of exactly that size.
     unsafe {
         GetProcessMemoryInfo(
-            GetCurrentProcess(),
+            target.handle(),
             (&raw mut counters).cast::<PROCESS_MEMORY_COUNTERS>(),
             size,
         )
@@ -164,12 +209,12 @@ fn memory_counters() -> Option<PROCESS_MEMORY_COUNTERS_EX> {
     Some(counters)
 }
 
-/// Kernel object handles this process holds open (`GetProcessHandleCount`).
-pub(super) fn handle_count() -> Option<u64> {
+/// Kernel object handles `target` holds open (`GetProcessHandleCount`).
+pub(super) fn handle_count(target: &Target) -> Option<u64> {
     let mut count = 0_u32;
-    // SAFETY: the pseudo-handle is always valid and the pointer refers to
-    // a local `u32`, the type the function writes.
-    unsafe { GetProcessHandleCount(GetCurrentProcess(), &raw mut count) }.ok()?;
+    // SAFETY: the handle is valid while `target` lives and the pointer
+    // refers to a local `u32`, the type the function writes.
+    unsafe { GetProcessHandleCount(target.handle(), &raw mut count) }.ok()?;
     Some(u64::from(count))
 }
 
@@ -206,8 +251,15 @@ pub(super) fn installed_memory_bytes() -> Option<u64> {
     kib_to_bytes(kib)
 }
 
-/// A PDH query with the single wildcard counter
-/// `\GPU Engine(*)\Utilization Percentage`.
+/// `\GPU Engine(*)\Utilization Percentage`: how busy each engine is, per
+/// process.
+pub(super) const GPU_ENGINE_UTILIZATION: PCWSTR = w!(r"\GPU Engine(*)\Utilization Percentage");
+
+/// `\GPU Process Memory(*)\Dedicated Usage`: the video memory of each
+/// process, per adapter, in bytes.
+pub(super) const GPU_PROCESS_DEDICATED: PCWSTR = w!(r"\GPU Process Memory(*)\Dedicated Usage");
+
+/// A PDH query with a single wildcard counter.
 pub(super) struct PdhQuery {
     query: PDH_HQUERY,
     counter: PDH_HCOUNTER,
@@ -223,9 +275,9 @@ pub(super) struct PdhQuery {
 unsafe impl Send for PdhQuery {}
 
 impl PdhQuery {
-    /// Open a real-time query and add the GPU engine counter by its
-    /// English name, so it works on localized Windows.
-    pub(super) fn open_gpu_engine_utilization() -> Result<Self, u32> {
+    /// Open a real-time query and add `counter`, one of the constants
+    /// above, by its English name, so it works on localized Windows.
+    pub(super) fn open(counter: PCWSTR) -> Result<Self, u32> {
         let mut query = PDH_HQUERY::default();
         // SAFETY: a null data source selects real-time data; the
         // out-pointer refers to a local that outlives the call.
@@ -239,17 +291,11 @@ impl PdhQuery {
             counter: PDH_HCOUNTER::default(),
             buffer: Vec::new(),
         };
-        // SAFETY: the query handle is open; the path is a static
-        // NUL-terminated UTF-16 string; the out-pointer refers to a field
-        // of `this`, which outlives the call.
-        let status = unsafe {
-            PdhAddEnglishCounterW(
-                this.query,
-                w!(r"\GPU Engine(*)\Utilization Percentage"),
-                0,
-                &raw mut this.counter,
-            )
-        };
+        // SAFETY: the query handle is open; the path is one of this
+        // module's static NUL-terminated UTF-16 strings; the out-pointer
+        // refers to a field of `this`, which outlives the call.
+        let status =
+            unsafe { PdhAddEnglishCounterW(this.query, counter, 0, &raw mut this.counter) };
         if status != PDH_OK {
             return Err(status);
         }
@@ -577,12 +623,12 @@ mod tests {
 
     #[test]
     fn os_readings_are_available() {
-        assert!(process_cpu_time_100ns().is_some());
+        assert!(process_cpu_time_100ns(&Target::Own).is_some());
         let times = system_times_100ns().expect("GetSystemTimes");
         assert!(times.kernel >= times.idle);
         assert!(active_logical_processors() >= 1);
         assert!(active_processor_groups() >= 1);
-        assert!(private_bytes().is_some_and(|bytes| bytes > 0));
+        assert!(private_bytes(&Target::Own).is_some_and(|bytes| bytes > 0));
         let status = memory_status().expect("GlobalMemoryStatusEx");
         assert!(status.total_phys >= status.avail_phys);
     }
