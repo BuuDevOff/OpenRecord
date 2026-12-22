@@ -34,6 +34,10 @@
 //! [`monitoring`] then checks the plan against the monitor device: buffer
 //! sizes, the latency of each path to the Monitor bus, and the
 //! connections into it muted to prevent feedback (ADR-0113).
+//!
+//! [`latency`] plans the delays that align paths with different effect
+//! latencies where they meet, and the tracks read side by side
+//! (ADR-0156, proposed).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -51,6 +55,7 @@ use crate::ports::audio_engine::{
     SourcePlan, TapId,
 };
 
+pub mod latency;
 pub mod monitoring;
 pub mod outputs;
 
