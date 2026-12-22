@@ -15,7 +15,7 @@ use openrecord_application::ports::chat::{
     ChatError, ChatEvent, ChatProvider, ChatSink, ChatStatus,
 };
 use openrecord_application::services::chat::ChatService;
-use openrecord_domain::chat::{AuthorBadge, ProviderId, Segment};
+use openrecord_domain::chat::{AuthorBadge, ImageRef, ProviderId, Segment};
 use openrecord_domain::platform::PlatformId;
 use openrecord_streaming::chat::{TwitchChat, TwitchChatConfig};
 use openrecord_streaming::TlsTrust;
@@ -328,7 +328,9 @@ fn reads_messages_and_moderation_anonymously_over_tls() {
             Segment::Text("hello ".to_owned()),
             Segment::Emote {
                 code: "Kappa".to_owned(),
-                image: None
+                image: ImageRef::new(
+                    "https://static-cdn.jtvnw.net/emoticons/v2/25/static/dark/1.0"
+                )
             },
             Segment::Text(" \u{e9}t\u{e9}".to_owned()),
         ]

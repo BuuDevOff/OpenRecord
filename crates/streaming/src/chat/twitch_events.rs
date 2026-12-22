@@ -12,8 +12,10 @@
 //! positions counting characters (Unicode code points) of the message
 //! text from 0, both ends included. A `/me` message arrives wrapped as
 //! `\x01ACTION text\x01`; the wrapper is removed and the positions are
-//! taken in the text without it. Emote pictures are not referenced: the
-//! segment carries the code only (ADR-0214).
+//! taken in the text without it. Each emote segment references its
+//! picture on Twitch's emote server by the emote's identifier
+//! ([`emote_picture`]); the picture is read only once the user turned
+//! emote pictures on (ADR-0280).
 //!
 //! These formats follow Twitch's IRC documentation as the author knew it;
 //! the pages were not read for this change (see
@@ -21,7 +23,7 @@
 
 use openrecord_application::ports::chat::ChatEvent;
 use openrecord_domain::chat::{
-    AuthorBadge, ChatAuthor, ChatMessage, ProviderId, Segment, UnixMillis,
+    AuthorBadge, ChatAuthor, ChatMessage, ImageRef, ProviderId, Segment, UnixMillis,
 };
 use openrecord_domain::platform::PlatformId;
 
@@ -32,6 +34,32 @@ pub(crate) const TWITCH: &str = "twitch";
 
 /// Most emote ranges read from one message; the rest are left as text.
 const MAX_EMOTE_RANGES: usize = 200;
+
+/// The host of Twitch's emote pictures: the one host the chat pictures
+/// are read from for Twitch (ADR-0280).
+pub const TWITCH_PICTURE_HOST: &str = "static-cdn.jtvnw.net";
+
+/// Longest emote identifier turned into a picture reference.
+const MAX_EMOTE_ID_BYTES: usize = 64;
+
+/// The reference of the picture of the emote `id`: the static (not
+/// animated) PNG, for a dark background, at the smallest size (28
+/// pixels). `None` when `id` is not made of ASCII letters, digits and
+/// `_` only, so a hostile tag cannot change the path or the host. The
+/// address follows Twitch's documented emote CDN as the author knew it;
+/// it was not checked against Twitch's pages for this change.
+pub(crate) fn emote_picture(id: &str) -> Option<ImageRef> {
+    let valid = !id.is_empty()
+        && id.len() <= MAX_EMOTE_ID_BYTES
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    valid
+        .then(|| {
+            ImageRef::new(format!(
+                "https://{TWITCH_PICTURE_HOST}/emoticons/v2/{id}/static/dark/1.0"
+            ))
+        })
+        .flatten()
+}
 
 /// The event a line stands for, if any. `received_at` stamps a message
 /// whose `tmi-sent-ts` tag is missing or not a number.
@@ -120,21 +148,21 @@ fn badges(value: Option<&str>) -> Vec<AuthorBadge> {
 /// fails.
 fn segments(text: &str, emotes: &str) -> Vec<Segment> {
     let chars: Vec<char> = text.chars().collect();
-    let mut ranges: Vec<(usize, usize)> = emotes
+    let mut ranges: Vec<(usize, usize, &str)> = emotes
         .split('/')
-        .filter_map(|emote| emote.split_once(':').map(|(_, positions)| positions))
-        .flat_map(|positions| positions.split(','))
-        .filter_map(|range| {
+        .filter_map(|emote| emote.split_once(':'))
+        .flat_map(|(id, positions)| positions.split(',').map(move |range| (id, range)))
+        .filter_map(|(id, range)| {
             let (start, end) = range.split_once('-')?;
-            Some((start.parse().ok()?, end.parse().ok()?))
+            Some((start.parse().ok()?, end.parse().ok()?, id))
         })
-        .filter(|&(start, end)| start <= end && end < chars.len())
+        .filter(|&(start, end, _)| start <= end && end < chars.len())
         .take(MAX_EMOTE_RANGES)
         .collect();
     ranges.sort_unstable();
     let mut segments = Vec::new();
     let mut at = 0;
-    for (start, end) in ranges {
+    for (start, end, id) in ranges {
         if start < at {
             continue;
         }
@@ -143,7 +171,7 @@ fn segments(text: &str, emotes: &str) -> Vec<Segment> {
         }
         segments.push(Segment::Emote {
             code: chars[start..=end].iter().collect(),
-            image: None,
+            image: emote_picture(id),
         });
         at = end + 1;
     }
@@ -175,9 +203,14 @@ mod tests {
     }
 
     fn emote(code: &str) -> Segment {
+        let id = match code {
+            "Kappa" => "25",
+            "Keepo" => "1902",
+            other => panic!("no id for {other}"),
+        };
         Segment::Emote {
             code: code.to_owned(),
-            image: None,
+            image: emote_picture(id),
         }
     }
 
@@ -216,6 +249,36 @@ mod tests {
                 text(" "),
                 emote("Kappa")
             ]
+        );
+    }
+
+    #[test]
+    fn emotes_reference_their_picture_on_twitchs_server_only() {
+        assert_eq!(
+            emote_picture("25").map(|image| image.as_str().to_owned()),
+            Some("https://static-cdn.jtvnw.net/emoticons/v2/25/static/dark/1.0".to_owned())
+        );
+        assert!(emote_picture("emotesv2_dcd06b30a5c24f6eb871e8f5edbd44f7").is_some());
+        for hostile in [
+            "",
+            "../../x",
+            "25/../../evil",
+            "25?x",
+            "25#x",
+            "@evil.example",
+            "25 x",
+            "\u{e9}",
+            &"9".repeat(MAX_EMOTE_ID_BYTES + 1),
+        ] {
+            assert_eq!(emote_picture(hostile), None, "{hostile:?}");
+        }
+        let message = message_of("@emotes=x.y?z:0-4 :a!a@a PRIVMSG #nova :Kappa");
+        assert_eq!(
+            message.segments(),
+            &[Segment::Emote {
+                code: "Kappa".to_owned(),
+                image: None
+            }]
         );
     }
 

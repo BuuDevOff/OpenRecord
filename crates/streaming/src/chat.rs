@@ -15,3 +15,4 @@ mod twitch;
 mod twitch_events;
 
 pub use twitch::{TwitchChat, TwitchChatConfig, TWITCH_IRC_HOST, TWITCH_IRC_TLS_PORT};
+pub use twitch_events::TWITCH_PICTURE_HOST;
