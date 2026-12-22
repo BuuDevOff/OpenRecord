@@ -38,7 +38,7 @@ libopus and builds them with CMake through the `cmake` crate.
 | What was asked | Answer |
 | --- | --- |
 | Licence | `opus2` MIT/Apache-2.0, `libopus_sys` MIT, `cmake` MIT OR Apache-2.0; libopus itself BSD-3-Clause. `cargo deny check` passes. See `docs/licensing`. |
-| Systems | Built and run here on Windows x64. Linux and macOS are built by the CI: the sources are portable C and nothing is looked up on the system. |
+| Systems | Built and run here on Windows x64; built by the CI on Linux and macOS. The sources are portable C and nothing is looked up on the system. |
 | Tools | A C compiler, which other crates already need, and CMake, which is new. The GitHub runners have it; the workflows name it for Linux all the same. The README and the developer guide say so. |
 | Maintained | Four releases of `opus2` since September 2025, 0.4.0 in March 2026; `libopus_sys` 0.3.3, which it asks for, is of January 2026 and 0.4.0 of April. |
 | Size | A small program grows by about 360 KB with the encoder in it (release build, Windows x64), decoder functions left out by the linker. |
@@ -173,7 +173,9 @@ On Windows 11 x64, on synthetic tones, with ffmpeg 9.1:
 
 ## Not verified
 
-- Linux and macOS were not built here; the CI does it.
+- On Linux and macOS the CI built libopus and passed `cargo check` and
+  clippy (commit `99799f98`); its tests were cancelled by later commits, so
+  no Opus was encoded there yet.
 - No file was opened in another player than FFmpeg, nor in an editor, and
   nobody listened to the result.
 - The stem export does not decode Opus yet: it names the track and skips
