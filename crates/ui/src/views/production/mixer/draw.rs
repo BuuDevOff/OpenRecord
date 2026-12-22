@@ -15,7 +15,7 @@
 use gpui::{
     actions, anchored, canvas, deferred, div, point, prelude::*, relative, Anchor, ClickEvent,
     Context, Div, DragMoveEvent, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent,
-    Render, Role, SharedString, Stateful, Toggled, Window,
+    Render, Role, Stateful, Toggled, Window,
 };
 
 use super::fader;
@@ -912,7 +912,7 @@ impl Render for MixerPanel {
                 &palette,
             ));
         }
-        let error: Option<SharedString> = self.error.clone();
+        let error = self.message();
         let open = self.effects.as_ref().map(|editor| editor.node);
         let strips: Vec<Div> = self
             .strips

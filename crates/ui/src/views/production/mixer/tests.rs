@@ -23,7 +23,8 @@ use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::ApplicationError;
 use openrecord_domain::audio_routing::{
     default_document, AudioRoutingState, BusKind, ChannelLayout, Effect, EffectChain, EffectKind,
-    EffectPreset, InputKind, MonitorMode, NodeRef, RoutingDocument, Strip, TapPoint,
+    EffectPreset, InputKind, MonitorMode, NodeRef, RoutingCommand, RoutingDocument, Strip,
+    TapPoint,
 };
 
 use super::effects::{Stop, BAD_NAME};
@@ -1879,4 +1880,53 @@ fn a_change_of_language_says_the_strips_again_in_it() {
         .update(|_, cx| choose(LanguageChoice::Fixed(Language::English), cx));
     frames(&mut rig.cx, 4);
     assert_eq!(said(&rig).0, format!("Fader of {name}"));
+}
+
+/// What the line above the strips says.
+fn said(rig: &Rig) -> Option<String> {
+    rig.panel.read_with(&rig.cx, |panel, _| {
+        panel.message().map(|said| said.to_string())
+    })
+}
+
+#[test]
+fn a_change_the_routing_keeps_pending_is_never_shown_as_done() {
+    let mut document = with_microphone();
+    document.routes.recording.truncate(1);
+    let mut rig = open(document);
+    let mic = NodeRef::Input(rig.routing.document().inputs[1].id);
+    let index = index_of(&rig, mic);
+    assert_eq!(said(&rig), None);
+
+    // The only recorded track is deleted in another view: the engine
+    // keeps the routing it had, and the strips say so at once.
+    let recorded = rig.routing.document().routes.recording[0].track;
+    let remove = RoutingCommand::Remove {
+        node: NodeRef::Track(recorded),
+    };
+    rig.routing.edit(&remove).expect("an edit");
+    assert_eq!(rig.routing.issues().len(), 1);
+    frames(&mut rig.cx, 3);
+    let pending = "The routing has 1 problem to fix; the engine keeps the last valid routing.";
+    assert_eq!(said(&rig).as_deref(), Some(pending));
+
+    // A mute is in the draft and not in what the engine runs: still said.
+    rig.panel
+        .update(&mut rig.cx, |panel, cx| panel.toggle_mute(index, cx));
+    frames(&mut rig.cx, 3);
+    assert!(rig.routing.draft().strip(mic).expect("a strip").muted);
+    assert!(!strip_of(&rig, mic).muted);
+    assert_eq!(said(&rig).as_deref(), Some(pending));
+
+    // The undo of the mute leaves the problem; the undo of the deletion
+    // takes it away, and the line with it.
+    rig.panel
+        .update(&mut rig.cx, |panel, cx| panel.history(false, cx));
+    frames(&mut rig.cx, 3);
+    assert_eq!(said(&rig).as_deref(), Some(pending));
+    rig.panel
+        .update(&mut rig.cx, |panel, cx| panel.history(false, cx));
+    frames(&mut rig.cx, 3);
+    assert_eq!(rig.routing.issues(), []);
+    assert_eq!(said(&rig), None);
 }
