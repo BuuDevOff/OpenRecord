@@ -129,6 +129,7 @@ supersede an earlier one; we never edit history.
 | [0165](0165-slideshow-sources.md) | Slideshow sources | proposed |
 | [0168](0168-item-shortcuts-and-overlay-cursors.md) | Item shortcuts in the item menu, and the overlay's cursors | proposed |
 | [0170](0170-processor-meters.md) | Meters on processor nodes | proposed |
+| [0186](0186-routing-views-follow-changes-and-share-gestures.md) | Routing views follow each other's changes and share gesture numbers | proposed |
 
 ## Writing a new ADR
 
