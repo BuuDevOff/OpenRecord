@@ -11,9 +11,9 @@
 mod buttons;
 mod menu;
 pub(super) mod model;
-mod stage_host;
 #[cfg(test)]
 mod restart_tests;
+mod stage_host;
 mod state;
 #[cfg(test)]
 mod window_tests;
