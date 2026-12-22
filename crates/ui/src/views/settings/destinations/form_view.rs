@@ -10,6 +10,7 @@ use openrecord_application::services::destinations::{
     MAX_SRT_PASSPHRASE_BYTES, MIN_SRT_PASSPHRASE_BYTES,
 };
 use openrecord_domain::platform::{IngestEndpoint, PlatformInfo};
+use openrecord_domain::stream::Protocol;
 
 use super::catalog::{auth_label, category_label, is_custom};
 use super::form::{
@@ -21,6 +22,7 @@ use crate::components::{
     button, field, glass_panel, platform_badge, segmented, ButtonKind, FieldMessage, OnChange,
     TextInput,
 };
+use crate::locale::{text, Key, Language};
 use crate::theme::Palette;
 use crate::tokens::{font_size, px, radius, spacing};
 use crate::views::settings::page::{column, error_note, header_with_action, note, page_header};
@@ -102,6 +104,15 @@ fn secret_fields(
         ));
     }
     panel
+}
+
+/// Under the protocol: that plain RTMP sends the stream key in clear.
+fn protocol_message(protocol: Protocol, language: Language) -> FieldMessage {
+    if protocol == Protocol::Rtmp {
+        FieldMessage::Help(text(Key::DestinationPlainRtmp, language).into())
+    } else {
+        FieldMessage::None
+    }
 }
 
 /// The help line under the server address field.
@@ -216,7 +227,7 @@ impl SettingsView {
             .child(field(
                 "Protocol",
                 self.protocol_control(&model, palette, cx),
-                FieldMessage::None,
+                protocol_message(model.protocol, crate::locale::language(cx)),
                 palette,
             ));
         panel = panel.child(self.server_field(&model, url, palette, cx));
@@ -556,5 +567,23 @@ impl SettingsView {
             &on_select,
         )
         .aria_label("Protocol")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_plain_rtmp_is_said_to_send_the_key_in_clear() {
+        for protocol in Protocol::ALL {
+            for language in Language::ALL {
+                let warned = match protocol_message(protocol, language) {
+                    FieldMessage::Help(message) => message.contains("RTMPS"),
+                    FieldMessage::None | FieldMessage::Error(_) => false,
+                };
+                assert_eq!(warned, protocol == Protocol::Rtmp, "{protocol:?}");
+            }
+        }
     }
 }

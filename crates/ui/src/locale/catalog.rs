@@ -2589,6 +2589,8 @@ keys! {
     UploadSaved = "settings.destinations.upload.saved",
     /// A change was not saved: `{reason}`.
     UploadNotSaved = "settings.destinations.upload.not_saved",
+    /// Under the protocol of a destination that sends its key in clear.
+    DestinationPlainRtmp = "settings.destinations.form.plain_rtmp",
     /// Words the Settings search finds the section by.
     SearchWordsUpload = "settings.search.words.upload",
 

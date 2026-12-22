@@ -5,6 +5,11 @@ use super::Key;
 
 /// The keys of the upload and the relay with their English text.
 pub(super) const TABLE: &[(Key, &str)] = &[
+    (
+        Key::DestinationPlainRtmp,
+        "RTMP is not encrypted: anyone on the way can read the stream key. Choose RTMPS \
+         when the service offers it.",
+    ),
     (Key::UploadSection, "Upload and relay"),
     (
         Key::UploadUnavailable,
