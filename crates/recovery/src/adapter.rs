@@ -41,7 +41,8 @@ pub struct RecoveryConfig {
     /// Default: on.
     pub verify_checksums: bool,
     /// Free space a repair leaves on the volume after its copy. Default:
-    /// 256 MiB.
+    /// 256 MiB. A probe that keeps more free ([`SpaceProbe::keep_free`])
+    /// is followed.
     pub free_space_margin: u64,
     /// Levels of subfolders a scan looks into below the folder it is
     /// given; 0 scans that folder alone. Links and junctions are never
@@ -178,7 +179,7 @@ impl RecoveryPort for FileRecovery {
     ) -> Result<RepairOutput, RecoveryError> {
         let settings = RepairSettings {
             limits: self.config.limits(),
-            margin: self.config.free_space_margin,
+            margin: self.config.free_space_margin.max(self.space.keep_free()),
             space: &*self.space,
             progress_steps: self.config.progress_steps,
         };

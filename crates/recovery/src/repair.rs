@@ -15,7 +15,8 @@
 //!    from, and the chosen boundary must still hold what the scan found;
 //! 2. unfinished files of an earlier repair of this recording are removed
 //!    (`.orpartial` files, and empty copies); they hold nothing validated;
-//! 3. the free space must cover the copy and a margin;
+//! 3. the free space must cover the copy and a margin, and is read again
+//!    as the copy grows: a recording that runs writes to the same volume;
 //! 4. the final name is reserved with an empty file created with
 //!    `create_new`, which never replaces a file;
 //! 5. the data goes to `<copy>.orpartial`, also created with `create_new`,
@@ -55,6 +56,8 @@ use crate::walk::{walk_with, Keep, Stop, WalkLimits, WalkOptions, WalkOutcome};
 
 /// Bytes copied or compared per read.
 pub(crate) const CHUNK: usize = 1 << 20;
+/// Bytes copied between two reads of the free space.
+const SPACE_STEP: u64 = 8 << 20;
 
 /// What a repair needs besides the session.
 #[derive(Debug, Clone, Copy)]
@@ -65,6 +68,24 @@ pub(crate) struct RepairSettings<'a> {
     pub space: &'a dyn SpaceProbe,
     /// Progress reports per repair, at most (and the last).
     pub progress_steps: u32,
+}
+
+impl RepairSettings<'_> {
+    /// Refuse unless `directory` has room for `left` bytes and the margin.
+    fn room(&self, directory: &Path, left: u64) -> Result<(), RecoveryError> {
+        let available =
+            self.space
+                .available(directory)
+                .map_err(|error| RecoveryError::FreeSpaceUnknown {
+                    name: display_name(directory),
+                    kind: error.kind(),
+                })?;
+        let needed = left.saturating_add(self.margin);
+        if available < needed {
+            return Err(RecoveryError::InsufficientSpace { needed, available });
+        }
+        Ok(())
+    }
 }
 
 /// The directory and the file name of a recording.
@@ -225,18 +246,8 @@ pub(crate) fn repair(
     let removed_leftovers = remove_leftovers(&directory, &media_name)?;
 
     // 3. Free space.
-    let available =
-        settings
-            .space
-            .available(&directory)
-            .map_err(|error| RecoveryError::FreeSpaceUnknown {
-                name: display_name(&directory),
-                kind: error.kind(),
-            })?;
-    let needed = plan.len().saturating_add(settings.margin);
-    if available < needed {
-        return Err(RecoveryError::InsufficientSpace { needed, available });
-    }
+    let room = |left: u64| settings.room(&directory, left);
+    room(plan.len())?;
 
     // 4 and 5. The final name, then the file the data goes to. The copy
     // checks for cancellation before its first chunk.
@@ -248,7 +259,7 @@ pub(crate) fn repair(
         &plan,
         &settings.limits.walk,
         (&mut copy, &partial),
-        &mut meter,
+        (&mut meter, &room),
     )?;
     drop(original);
 
@@ -438,20 +449,26 @@ fn reserve(
 }
 
 /// Write the bytes of the copy `plan` describes, read from `source`, to
-/// `target`.
+/// `target`, asking `room` for the bytes left to write every
+/// [`SPACE_STEP`].
 fn copy_planned(
     source: &mut File,
     source_path: &Path,
     plan: &Plan,
     limits: &WalkLimits,
     target: (&mut File, &Path),
-    meter: &mut Meter<'_>,
+    (meter, room): (&mut Meter<'_>, &dyn Fn(u64) -> Result<(), RecoveryError>),
 ) -> Result<(), RecoveryError> {
     let (target, target_path) = target;
     meter.pass();
     let mut written = 0_u64;
+    let mut checked = 0_u64;
     let mut write = |bytes: &[u8]| -> Result<bool, RecoveryError> {
         meter.check()?;
+        if written - checked >= SPACE_STEP {
+            room(plan.len().saturating_sub(written))?;
+            checked = written;
+        }
         target
             .write_all(bytes)
             .map_err(|error| RecoveryError::io(target_path, &error))?;
@@ -584,6 +601,87 @@ mod tests {
         for (name, data) in files {
             assert_eq!(fs::read(dir.join(name)).unwrap(), data, "{name}");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A volume another program fills: plenty of room for the first read
+    /// of its free space, `later` bytes for the next ones.
+    #[derive(Debug)]
+    struct Filling {
+        reads: std::sync::atomic::AtomicUsize,
+        later: u64,
+        keep_free: u64,
+    }
+
+    impl SpaceProbe for Filling {
+        fn available(&self, _directory: &Path) -> io::Result<u64> {
+            let read = self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(if read == 0 { u64::MAX / 2 } else { self.later })
+        }
+
+        fn keep_free(&self) -> u64 {
+            self.keep_free
+        }
+    }
+
+    /// Ten frames of 2 MiB each, cut in the last one: a recording whose
+    /// repair copies more than two [`SPACE_STEP`]s.
+    fn large_cut_recording(dir: &Path) {
+        use crate::testing::{obu, packet, track};
+        use openrecord_application::ports::muxing::ContainerWriter;
+
+        let mut data = Vec::new();
+        let mut writer =
+            openrecord_muxing::Fmp4Writer::new(&mut data, track(), Duration::from_millis(30))
+                .unwrap();
+        for index in 0..10 {
+            let mut frame = packet(index, index == 0);
+            let mut bytes = frame.data.to_vec();
+            bytes.extend(obu(6, &vec![0x55; 2 << 20]));
+            frame.data = bytes.into();
+            writer.write_packet(0, &frame).unwrap();
+        }
+        writer.finish().unwrap();
+        drop(writer);
+        fs::write(dir.join("clip.mp4"), &data[..data.len() - 500]).unwrap();
+    }
+
+    #[test]
+    fn a_repair_stops_when_the_volume_fills_to_the_level_kept_free() {
+        use crate::{FileRecovery, RecoveryConfig};
+        use openrecord_application::cancellation::cancellation_pair;
+        use openrecord_application::ports::recovery::RecoveryPort;
+        use std::sync::Arc;
+
+        const GIB: u64 = 1 << 30;
+        let dir = dir("filling");
+        large_cut_recording(&dir);
+        let repair = |later: u64| {
+            let recovery =
+                FileRecovery::new(RecoveryConfig::default()).with_space_probe(Arc::new(Filling {
+                    reads: std::sync::atomic::AtomicUsize::new(0),
+                    later,
+                    keep_free: GIB,
+                }));
+            let scan = recovery.scan(&dir, &[]).unwrap();
+            let (_canceller, cancel) = cancellation_pair();
+            recovery.repair(&scan.sessions[0], RepairExtent::AllComplete, &cancel)
+        };
+        let names = || fs::read_dir(&dir).unwrap().count();
+        // Room for the rest of the copy, not for the level kept free too.
+        let stopped = repair(GIB);
+        assert!(
+            matches!(
+                stopped,
+                Err(RecoveryError::InsufficientSpace { needed, available: GIB })
+                    if needed > GIB
+            ),
+            "{stopped:?}"
+        );
+        assert_eq!(names(), 1, "the unfinished copy is removed");
+        // The same volume with that much more room finishes.
+        repair(GIB + (20 << 20)).unwrap();
+        assert_eq!(names(), 2);
         fs::remove_dir_all(&dir).unwrap();
     }
 

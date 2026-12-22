@@ -14,6 +14,13 @@ use std::path::Path;
 pub trait SpaceProbe: Send + Sync + fmt::Debug {
     /// Bytes available to this process on the volume holding `directory`.
     fn available(&self, directory: &Path) -> io::Result<u64>;
+
+    /// Bytes a repair leaves free on that volume, when they are more than
+    /// [`crate::RecoveryConfig::free_space_margin`]: the level under which
+    /// a recording that runs is stopped. Read as each repair starts.
+    fn keep_free(&self) -> u64 {
+        0
+    }
 }
 
 /// [`SpaceProbe`] of the operating system, through `fs4`.

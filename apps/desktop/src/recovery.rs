@@ -33,7 +33,7 @@ use openrecord_application::ports::startup_recovery::{
     ActiveOutputs, OutputsInProgress, StartupRecovery,
 };
 use openrecord_application::services::startup_recovery::{scans_at_start, StartupRecoveryService};
-use openrecord_recovery::FileRecovery;
+use openrecord_recovery::{FileRecovery, SpaceProbe, SystemSpace};
 use tracing::{info, warn};
 
 /// The name of the startup scan's thread.
@@ -46,11 +46,34 @@ const SCAN_THREAD: &str = "recovery-scan";
 pub fn start(
     folder: Option<&Path>,
     outputs: Arc<OutputsInUse>,
-    preferences: &dyn PreferencesStore,
+    preferences: &Arc<dyn PreferencesStore>,
 ) -> Arc<dyn StartupRecovery> {
-    let port = Arc::new(FileRecovery::default());
+    let space = Arc::new(RepairSpace(Arc::clone(preferences)));
+    let port = Arc::new(FileRecovery::default().with_space_probe(space));
     let folder = folder.map(Path::to_path_buf);
-    start_over(port, folder, outputs, preferences).0
+    start_over(port, folder, outputs, preferences.as_ref()).0
+}
+
+/// The free space a repair works in: it leaves the stop level of the disk
+/// space settings free, read as each repair starts, so that its copy never
+/// brings a running recording to its low-space stop, as the other files
+/// made beside a recording do (ADR-0084, ADR-0261).
+struct RepairSpace(Arc<dyn PreferencesStore>);
+
+impl std::fmt::Debug for RepairSpace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("RepairSpace").finish_non_exhaustive()
+    }
+}
+
+impl SpaceProbe for RepairSpace {
+    fn available(&self, directory: &Path) -> std::io::Result<u64> {
+        SystemSpace.available(directory)
+    }
+
+    fn keep_free(&self) -> u64 {
+        crate::media::headroom(self.0.as_ref())
+    }
 }
 
 /// [`start`] over `port`, with the thread of the first scan: `None` when

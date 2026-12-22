@@ -303,7 +303,7 @@ fn main() {
     services.recovery = recovery::start(
         recordings.current().as_deref(),
         outputs,
-        services.preferences.as_ref(),
+        &services.preferences,
     );
     services.recordings_folder = recordings as _;
     let (mut services, plugins) = plugins::at_launch(with_system_ports(services), run.mode());
