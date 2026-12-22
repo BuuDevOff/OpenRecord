@@ -682,3 +682,96 @@ fn the_memory_medium_takes_memory_only_as_it_is_written() {
     );
     assert!(medium.read_at(0, &mut [0; 10_001]).is_err());
 }
+
+#[test]
+fn a_reader_finds_the_oldest_keyframe_from_a_position_and_steps_over_payloads() {
+    let (store, mut writer) = store(1024 * 1024, DEFAULT_SEGMENT);
+    let _keeper = store.open_cursor(delay(60)).expect("cursor");
+    let first = writer.begin_epoch(vec![video_track()]).expect("epoch");
+    let mut positions = Vec::new();
+    for index in 0..(2 * GOP) {
+        positions.push(
+            writer
+                .append(0, &frame(index, 40), captured(index))
+                .expect("append"),
+        );
+    }
+    let second = writer.begin_epoch(vec![video_track()]).expect("epoch");
+    for index in (2 * GOP)..(3 * GOP) {
+        positions.push(
+            writer
+                .append(0, &frame(index, 40), captured(index))
+                .expect("append"),
+        );
+    }
+    let gop = usize::try_from(GOP).unwrap();
+    // From a keyframe's own position, that keyframe; from just after it,
+    // the next one; restricted to an epoch, that epoch's.
+    let entry = store.keyframe_from(positions[0], None).expect("a keyframe");
+    assert_eq!(entry.position, positions[0]);
+    let entry = store
+        .keyframe_from(positions[0] + 1, None)
+        .expect("a keyframe");
+    assert_eq!(entry.position, positions[gop]);
+    let entry = store
+        .keyframe_from(positions[1], Some(second))
+        .expect("a keyframe");
+    assert_eq!((entry.position, entry.epoch), (positions[2 * gop], second));
+    assert_eq!(store.keyframe_from(positions[gop] + 1, Some(first)), None);
+    assert_eq!(store.keyframe_from(positions[2 * gop] + 1, None), None);
+
+    let mut cursor = store.open_cursor(StreamDelay::OFF).expect("cursor");
+    let before = cursor.position();
+    assert_eq!(
+        cursor.seek_keyframe_from(positions[2 * gop] + 1, None),
+        None
+    );
+    assert_eq!(cursor.position(), before, "no keyframe: the cursor stays");
+    let entry = cursor
+        .seek_keyframe_from(positions[3], None)
+        .expect("a keyframe");
+    assert_eq!(cursor.position(), entry.position);
+    assert_eq!(entry.position, positions[gop]);
+
+    // Skipping reads the header alone: the same record as a full read,
+    // and the caller's buffer is left as it was.
+    assert_eq!(cursor.skip(), Ok(Read::Epoch(first)));
+    let Ok(Read::Packet(skipped)) = cursor.skip() else {
+        panic!("a packet");
+    };
+    assert_eq!(skipped.position, positions[gop]);
+    assert!(skipped.is_keyframe);
+    assert_eq!(skipped.length, 40);
+    assert_eq!(cursor.position(), positions[gop + 1]);
+    let mut buf = vec![9_u8; 3];
+    cursor.seek_keyframe_from(positions[gop], None);
+    let Ok(Read::Packet(read)) = next_record(&mut cursor, &mut buf) else {
+        panic!("a packet");
+    };
+    assert_eq!(read, skipped);
+    assert_eq!(buf, payload(GOP, 40));
+}
+
+#[test]
+fn a_keyframe_let_go_is_not_found_from_a_position() {
+    let (store, mut writer) = store(16 * 1024, 4096);
+    writer.begin_epoch(vec![video_track()]).expect("epoch");
+    let mut positions = Vec::new();
+    for index in 0..(3 * GOP) {
+        positions.push(
+            writer
+                .append(0, &frame(index, 100), captured(index))
+                .expect("append"),
+        );
+    }
+    let oldest = store.stats().oldest;
+    assert!(oldest > positions[0], "the capacity pushed the start out");
+    // The first keyframe is gone: from position zero, the oldest held one.
+    let entry = store.keyframe_from(0, None).expect("a keyframe");
+    assert!(entry.position >= oldest);
+    assert_eq!(
+        Some(entry),
+        store.keyframe_at_or_before(entry.capture, None),
+        "the same entry either way"
+    );
+}

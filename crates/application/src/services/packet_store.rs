@@ -577,6 +577,20 @@ impl PacketStore {
             .copied()
     }
 
+    /// The oldest held keyframe at or after `position`, of `epoch` if one
+    /// is given: where a reader that must not go back past `position`
+    /// starts.
+    pub fn keyframe_from(&self, position: u64, epoch: Option<Epoch>) -> Option<KeyframeEntry> {
+        let tail = self.shared.tail.load(Ordering::SeqCst);
+        let from = position.max(tail);
+        self.shared
+            .meta()
+            .keyframes
+            .iter()
+            .find(|entry| entry.position >= from && epoch.is_none_or(|epoch| entry.epoch == epoch))
+            .copied()
+    }
+
     /// The tracks of `epoch`, while the store remembers it.
     pub fn epoch_tracks(&self, epoch: Epoch) -> Option<Arc<[TrackConfig]>> {
         self.shared
@@ -953,6 +967,21 @@ impl Cursor {
         Some(entry)
     }
 
+    /// Go to the oldest held keyframe at or after `position`, of `epoch`
+    /// if one is given. Without one, the cursor stays.
+    pub fn seek_keyframe_from(
+        &mut self,
+        position: u64,
+        epoch: Option<Epoch>,
+    ) -> Option<KeyframeEntry> {
+        let entry = PacketStore {
+            shared: Arc::clone(&self.shared),
+        }
+        .keyframe_from(position, epoch)?;
+        self.move_to(entry.position);
+        Some(entry)
+    }
+
     /// Where the cursor stands.
     pub fn status(&self) -> CursorStatus {
         self.shared.status_of(&self.slot, self.position)
@@ -976,6 +1005,21 @@ impl Cursor {
     /// [`StoreError::Corrupt`] when the record fails its checks; the
     /// medium's failure. The cursor stays where it was: seek to go on.
     pub fn next(&mut self, payload: &mut Vec<u8>) -> Result<Read, StoreError> {
+        self.step(Some(payload))
+    }
+
+    /// [`Self::next`] without the payload: the record's header is read
+    /// and checked, its payload and checksum are not. For a reader that
+    /// only needs to know what is held, such as the size of a clip.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::next`], except that a damaged payload is not noticed.
+    pub fn skip(&mut self) -> Result<Read, StoreError> {
+        self.step(None)
+    }
+
+    fn step(&mut self, payload: Option<&mut Vec<u8>>) -> Result<Read, StoreError> {
         let position = self.position;
         if position >= self.shared.head.load(Ordering::Acquire) {
             return Ok(Read::Pending);
@@ -992,16 +1036,18 @@ impl Cursor {
             self.epoch = Some(header.epoch);
             return Ok(Read::Epoch(Epoch(header.epoch)));
         }
-        payload.clear();
-        payload.resize(header.length as usize, 0);
-        let read = self
-            .shared
-            .medium
-            .read_at(position + HEADER_LEN as u64, payload);
-        self.held(position)?;
-        read?;
-        if checksum(&raw, std::slice::from_ref(payload)) != header.checksum {
-            return Err(StoreError::Corrupt { position });
+        if let Some(payload) = payload {
+            payload.clear();
+            payload.resize(header.length as usize, 0);
+            let read = self
+                .shared
+                .medium
+                .read_at(position + HEADER_LEN as u64, payload);
+            self.held(position)?;
+            read?;
+            if checksum(&raw, std::slice::from_ref(payload)) != header.checksum {
+                return Err(StoreError::Corrupt { position });
+            }
         }
         self.position = position + header.size();
         self.slot.position.store(self.position, Ordering::Relaxed);
