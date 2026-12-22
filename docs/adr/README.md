@@ -192,6 +192,7 @@ supersede an earlier one; we never edit history.
 | [0249](0249-kept-language-and-recovery-page-controls.md) | The kept language choice and the Recovery page's controls | proposed |
 | [0253](0253-platform-accounts-on-the-accounts-page.md) | Platform accounts on the Accounts page | proposed |
 | [0254](0254-monitor-output-owned-by-the-app-behind-a-feedback-guard.md) | The monitor output owned by the app, behind a feedback guard | proposed |
+| [0255](0255-chat-joined-in-the-app-when-the-user-opens-it.md) | Chat joined in the app when the user opens it | proposed |
 | [0256](0256-plugins-run-in-the-app-after-a-permission-prompt.md) | Plugins run in the app, after a permission prompt | proposed |
 | [0258](0258-instant-delay-wired-into-go-live.md) | Instant Delay wired into Go Live | proposed |
 | [0260](0260-fades-and-wipes-on-the-program-canvas.md) | Fades and wipes on the program canvas, for Record and Go Live | proposed |
