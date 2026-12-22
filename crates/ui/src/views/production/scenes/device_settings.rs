@@ -317,6 +317,7 @@ impl ScenesRail {
     }
 }
 
-#[cfg(test)]
+// The rail test opens the sample scenes, which only debug builds have.
+#[cfg(all(test, debug_assertions))]
 #[path = "device_settings_tests.rs"]
 mod tests;
