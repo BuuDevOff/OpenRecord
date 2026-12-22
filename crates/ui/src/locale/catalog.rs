@@ -4729,6 +4729,8 @@ mod tests {
                     .iter()
                     .any(|list| list.contains(key));
             for text in [english, french] {
+                // "< 1 MiB": what the sign compares begins the text.
+                let text = text.strip_prefix("< ").unwrap_or(text);
                 let first_ok = if fragment {
                     text.starts_with(char::is_lowercase)
                 } else {
