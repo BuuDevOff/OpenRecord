@@ -221,6 +221,7 @@ pub struct InMemoryPreferencesStore {
     window: Mutex<Option<WindowPlacement>>,
     adaptive: Mutex<Option<AdaptivePolicyPreferences>>,
     delay: Mutex<Option<DelayPreferences>>,
+    delay_folder: Mutex<Option<PathBuf>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
@@ -235,6 +236,20 @@ impl PreferencesStore for InMemoryPreferencesStore {
             ));
         }
         *self.delay.lock().map_err(|_| poisoned())? = Some(settings.clone());
+        Ok(())
+    }
+
+    fn delay_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+        Ok(self.delay_folder.lock().map_err(|_| poisoned())?.clone())
+    }
+
+    fn save_delay_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError> {
+        if folder.is_some_and(|folder| !is_valid_recordings_folder(folder)) {
+            return Err(ApplicationError::Adapter(
+                "the delay folder is not an absolute path".into(),
+            ));
+        }
+        *self.delay_folder.lock().map_err(|_| poisoned())? = folder.map(Path::to_path_buf);
         Ok(())
     }
 
@@ -1335,6 +1350,21 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         store.save_recordings_folder(None).unwrap();
         assert_eq!(store.recordings_folder().unwrap(), None);
+    }
+
+    #[test]
+    fn the_preferences_keep_a_delay_folder_apart_from_the_recordings_folder() {
+        let store = InMemoryPreferencesStore::default();
+        assert_eq!(store.delay_folder().unwrap(), None);
+        let folder = std::env::temp_dir().join("Delay");
+        store.save_delay_folder(Some(&folder)).unwrap();
+        assert_eq!(store.delay_folder().unwrap(), Some(folder.clone()));
+        assert_eq!(store.recordings_folder().unwrap(), None);
+        // A relative path is refused and changes nothing.
+        assert!(store.save_delay_folder(Some(Path::new("Delay"))).is_err());
+        assert_eq!(store.delay_folder().unwrap(), Some(folder));
+        store.save_delay_folder(None).unwrap();
+        assert_eq!(store.delay_folder().unwrap(), None);
     }
 
     #[test]

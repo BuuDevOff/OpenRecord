@@ -848,6 +848,26 @@ pub trait PreferencesStore: Send + Sync {
             "this preferences store does not keep the Instant Delay settings",
         ))
     }
+
+    /// The folder chosen for the Instant Delay ring file (ADR-0242), or
+    /// `None` when none was chosen and the ring goes to the default folder
+    /// in the per-user cache. Never a relative path: an adapter refuses
+    /// to store or return one. A store that does not keep it reads as
+    /// `None`.
+    fn delay_folder(&self) -> Result<Option<PathBuf>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `folder` for the ring file, or go back to the default with
+    /// `None`. Fails without changing anything when the folder is not
+    /// [valid](is_valid_recordings_folder) (an absolute path), or when
+    /// the store does not keep it.
+    fn save_delay_folder(&self, folder: Option<&Path>) -> Result<(), ApplicationError> {
+        let _ = folder;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the delay folder",
+        ))
+    }
 }
 
 #[cfg(test)]
