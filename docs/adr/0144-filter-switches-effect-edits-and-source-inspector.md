@@ -57,8 +57,8 @@ had no place for that. Constraints:
    boolean, written right after `"type"`. The version 2 to 3 step
    switches every filter of every item on, group members included. A
    version 2 file read by this build is kept as `scenes.json.v2` before
-   its first save, as for every migration; a version 4 file is refused
-   as newer.
+   its first save, as for every migration. (Version 4, from another
+   change, builds on this step.)
 4. **Service.** Two primitive edits, `Edit::SetItemBlend` and
    `Edit::SetItemFilters` (the whole chain and its switches), and six
    intents on `SceneService`: `set_item_blend`, `add_item_filter`
@@ -127,7 +127,8 @@ had no place for that. Constraints:
   undo keys restore each step, a drag and a held key are one undo step
   each, every control is reached with Tab and works from the keyboard,
   the inspector follows edits made elsewhere and closes when its item
-  goes, and the Production tab opens it on the one selected item
+  goes, and the Production tab opens it on the one selected item, from
+  the canvas selection and from the rail's source list
   (`inspector::tests`).
 - Not verified: the inspector has not been looked at on a screen, at
   any scale, nor with a screen reader; the system file dialog that

@@ -713,4 +713,24 @@ fn the_production_tab_opens_the_inspector_on_the_selected_item() {
     key_up(&mut cx, "escape");
     frames(&mut cx, 2);
     assert!(cx.debug_bounds("inspector").is_none());
+
+    // From the rail's source list, where a press on a row leaves the
+    // focus, the keys open the inspector on that row's item.
+    let row: &'static str = Box::leak(format!("source-row-{}", first.get()).into_boxed_str());
+    let at = cx.debug_bounds(row).expect("the row is drawn").center();
+    cx.simulate_click(at, Modifiers::none());
+    cx.run_until_parked();
+    frames(&mut cx, 2);
+    assert_eq!(
+        rail.read_with(&cx, |rail, _| rail.selected().to_vec()),
+        [first]
+    );
+    key_down(&mut cx, inspect, false);
+    key_up(&mut cx, inspect);
+    frames(&mut cx, 3);
+    assert_eq!(
+        inspector.read_with(&cx, |inspector, _| inspector.target()),
+        Some((scene, first))
+    );
+    assert!(cx.debug_bounds("inspector").is_some());
 }
