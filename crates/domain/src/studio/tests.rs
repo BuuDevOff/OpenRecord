@@ -463,3 +463,94 @@ fn reconcile_fills_empty_slots_from_the_fallback() {
         assert_eq!(studio.preview(canvas), Some(A));
     }
 }
+
+#[test]
+fn a_stinger_has_a_length_and_a_cut_point_within_it() {
+    let stinger = Transition::stinger(1_000, 400).unwrap();
+    assert_eq!(stinger.kind(), TransitionKind::Stinger);
+    assert_eq!(stinger.duration(), Duration::from_secs(1));
+    assert_eq!(stinger.cut_point_ms(), Some(400));
+    assert_eq!(stinger.cut_point(), Some(Duration::from_millis(400)));
+    assert_eq!(TransitionKind::Stinger.to_string(), "stinger");
+    assert!(Transition::stinger(1_000, 0).is_ok());
+    assert!(Transition::stinger(1_000, 1_000).is_ok());
+    assert_eq!(
+        Transition::stinger(1_000, 1_001),
+        Err(StudioError::StingerCutPoint)
+    );
+    for ms in [0, Transition::MIN_MS - 1, Transition::MAX_MS + 1] {
+        assert_eq!(
+            Transition::stinger(ms, 0),
+            Err(StudioError::TransitionDuration(TransitionKind::Stinger))
+        );
+    }
+    // Made from its kind alone, a stinger cuts halfway.
+    assert_eq!(
+        Transition::new(TransitionKind::Stinger, 800).unwrap(),
+        Transition::stinger(800, 400).unwrap()
+    );
+    // The other kinds have no cut point.
+    for transition in [
+        Transition::CUT,
+        Transition::DEFAULT,
+        Transition::wipe(900).unwrap(),
+    ] {
+        assert_eq!(transition.cut_point_ms(), None);
+        assert_eq!(transition.cut_point(), None);
+    }
+    assert!(matches!(
+        DomainError::from(StudioError::StingerCutPoint),
+        DomainError::InvariantViolated(_)
+    ));
+    assert_eq!(
+        StudioError::StingerCutPoint.to_string(),
+        "a stinger's cut point is within its length"
+    );
+}
+
+#[test]
+fn each_canvas_changes_with_its_own_transition() {
+    let stinger = Transition::stinger(1_200, 600).unwrap();
+    let mut studio = Studio::new(Some(A));
+    assert!(studio.set_canvas_transition(CanvasTarget::One(PC), stinger));
+    assert!(!studio.set_canvas_transition(CanvasTarget::One(PC), stinger));
+    assert_eq!(studio.transition_for(PC), stinger);
+    assert_eq!(studio.transition_for(MOBILE), Transition::DEFAULT);
+    assert_eq!(studio.transition_value(), stinger);
+    // Outside studio mode, a pick goes on air with each canvas's own.
+    assert_eq!(
+        studio.set_program(CanvasTarget::Both, B).unwrap(),
+        [
+            change(PC, Some(A), B, stinger),
+            change(MOBILE, Some(A), B, Transition::DEFAULT)
+        ]
+    );
+    // In studio mode, a Transition and a Swap do the same.
+    studio.enter();
+    studio.set_preview(CanvasTarget::Both, C).unwrap();
+    assert_eq!(
+        studio.transition(CanvasTarget::Both).unwrap(),
+        [
+            change(PC, Some(B), C, stinger),
+            change(MOBILE, Some(B), C, Transition::DEFAULT)
+        ]
+    );
+    assert_eq!(
+        studio.swap(CanvasTarget::One(MOBILE)).unwrap_or_default(),
+        []
+    );
+    studio.set_preview(CanvasTarget::Both, A).unwrap();
+    assert_eq!(
+        studio.swap(CanvasTarget::Both).unwrap(),
+        [
+            change(PC, Some(C), A, stinger),
+            change(MOBILE, Some(C), A, Transition::DEFAULT)
+        ]
+    );
+    // Setting both canvases replaces each one's own.
+    let wipe = Transition::wipe(700).unwrap();
+    assert!(studio.set_transition(wipe));
+    assert_eq!(studio.transition_for(PC), wipe);
+    assert_eq!(studio.transition_for(MOBILE), wipe);
+    assert!(!studio.set_transition(wipe));
+}

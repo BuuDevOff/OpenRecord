@@ -1,4 +1,5 @@
-//! Transitions between two scenes of one canvas: cut, fade and wipe.
+//! Transitions between two scenes of one canvas: cut, fade, wipe and
+//! stinger.
 //!
 //! A transition mixes the outgoing scene's canvas `a` with the incoming
 //! scene's canvas `b`, pixel by pixel, with a weight `w` of the incoming:
@@ -15,6 +16,11 @@
 //! - **Wipe**: an edge crosses the canvas in [`WipeDirection`], revealing
 //!   the incoming scene behind it. With a soft edge, `w` ramps from 1 to 0
 //!   over a band whose width is a fraction of the canvas along the wipe.
+//! - **Stinger**: no mix; frames with alpha play over the outgoing scene,
+//!   then over the incoming one from the cut point on. Its frames are a
+//!   [`Stinger`](crate::Stinger), drawn by
+//!   [`CpuSceneCompositor::compose_stinger`](crate::CpuSceneCompositor::compose_stinger)
+//!   (ADR-0141); [`MixParams`] refuses it.
 //!
 //! Progress comes from media time ([`Transition::progress`]): the frame's
 //! presentation timestamp against the transition's start, never the wall
@@ -62,6 +68,14 @@ pub enum TransitionKind {
         /// wipe, 0 (a hard edge) to 1.
         softness: f32,
     },
+    /// Frames with alpha over the switch, cutting to the incoming scene
+    /// at `cut_point` from the start. The frames are a
+    /// [`Stinger`](crate::Stinger), which has its own cut point; this one
+    /// is the domain's (ADR-0141).
+    Stinger {
+        /// When the incoming scene replaces the outgoing one.
+        cut_point: Duration,
+    },
 }
 
 /// A transition kind and its duration in media time.
@@ -102,6 +116,15 @@ impl Transition {
                 direction,
                 softness,
             },
+            duration,
+        }
+    }
+
+    /// A stinger lasting `duration` that cuts at `cut_point`.
+    #[must_use]
+    pub const fn stinger(duration: Duration, cut_point: Duration) -> Self {
+        Self {
+            kind: TransitionKind::Stinger { cut_point },
             duration,
         }
     }
@@ -158,7 +181,8 @@ pub const STUDIO_WIPE_SOFTNESS: f32 = 0.1;
 /// The transition a studio mode Program change asks for (ADR-0078), as
 /// this compositor draws it: the same kind and duration; a wipe goes
 /// toward [`STUDIO_WIPE_DIRECTION`] with a soft edge of
-/// [`STUDIO_WIPE_SOFTNESS`].
+/// [`STUDIO_WIPE_SOFTNESS`]; a stinger keeps its cut point, and its
+/// frames are drawn with a [`Stinger`](crate::Stinger).
 impl From<openrecord_domain::studio::Transition> for Transition {
     fn from(studio: openrecord_domain::studio::Transition) -> Self {
         use openrecord_domain::studio::TransitionKind as Studio;
@@ -170,6 +194,9 @@ impl From<openrecord_domain::studio::Transition> for Transition {
                 STUDIO_WIPE_SOFTNESS,
                 studio.duration(),
             ),
+            Studio::Stinger => {
+                Self::stinger(studio.duration(), studio.cut_point().unwrap_or_default())
+            }
         }
     }
 }
@@ -213,6 +240,11 @@ impl MixParams {
                 direction,
                 softness,
             } => (direction, softness),
+            TransitionKind::Stinger { .. } => {
+                return Err(CompositorError::Unsupported(
+                    "a stinger is drawn over one scene with its frames, not mixed".into(),
+                ))
+            }
         };
         if !(0.0..=1.0).contains(&softness) {
             return Err(CompositorError::Unsupported(format!(
@@ -320,6 +352,10 @@ mod tests {
                 Duration::from_millis(1_500)
             )
         );
+        assert_eq!(
+            Transition::from(Studio::stinger(1_000, 350).unwrap()),
+            Transition::stinger(Duration::from_secs(1), Duration::from_millis(350))
+        );
     }
 
     #[test]
@@ -422,6 +458,17 @@ mod tests {
         assert!(MixParams::new(wipe(-0.1), 0.5, (2, 2)).is_err());
         assert!(MixParams::new(wipe(f32::NAN), 0.5, (2, 2)).is_err());
         assert!(MixParams::new(wipe(1.0), 0.5, (2, 2)).is_ok());
+        let stinger = TransitionKind::Stinger {
+            cut_point: Duration::ZERO,
+        };
+        assert!(MixParams::new(stinger, 0.5, (2, 2)).is_err());
+    }
+
+    #[test]
+    fn a_stinger_progresses_over_its_length() {
+        let stinger = Transition::stinger(Duration::from_millis(500), Duration::from_millis(200));
+        assert_eq!(stinger.progress(frame(0), frame(15)).unwrap(), 0.5);
+        assert_eq!(stinger.progress(frame(0), frame(30)).unwrap(), 1.0);
     }
 
     #[test]

@@ -9,9 +9,14 @@
 //! - [`CanvasTarget`] says which canvases a command acts on. The default
 //!   is [`CanvasTarget::Both`]: a Transition switches both canvases
 //!   together unless one is named.
-//! - [`Transition`] is how a Program change is shown: a cut, or a fade or
-//!   wipe with a duration. It is a value the compositor reads; this
-//!   module draws nothing.
+//! - [`Transition`] is how a Program change is shown: a cut, a fade or
+//!   wipe with a duration, or a stinger (TASK.md 5.7b): a sequence of
+//!   frames with alpha played over the change, which cuts to the new
+//!   Program at its cut point. Each canvas has its own transition, so a
+//!   16:9 stinger is not stretched over the 9:16 canvas. It is a value
+//!   the compositor reads; this module draws nothing.
+//! - [`StingerSettings`] says where a canvas's stinger frames are, at
+//!   which frame rate they play and where the cut point is.
 //! - [`Studio`] holds the state and its commands. Every command that
 //!   changes a Program returns one [`ProgramChange`] per canvas it
 //!   changed, the hand-off to whatever draws the transition.
@@ -38,6 +43,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+pub use self::stinger::{CanvasStingers, StingerSettings};
 use crate::canvas::CanvasMode;
 use crate::errors::DomainError;
 use crate::ids::SceneId;
@@ -126,6 +132,9 @@ pub enum TransitionKind {
     Fade,
     /// The new Program wipes across the old one.
     Wipe,
+    /// A sequence of frames with alpha plays over the change; the new
+    /// Program replaces the old one at the stinger's cut point.
+    Stinger,
 }
 
 impl fmt::Display for TransitionKind {
@@ -134,17 +143,21 @@ impl fmt::Display for TransitionKind {
             Self::Cut => "cut",
             Self::Fade => "fade",
             Self::Wipe => "wipe",
+            Self::Stinger => "stinger",
         })
     }
 }
 
-/// A transition: a kind and, for a fade or a wipe, a duration in whole
-/// milliseconds between [`Transition::MIN_MS`] and
-/// [`Transition::MAX_MS`]. A cut lasts zero milliseconds.
+/// A transition: a kind and, for a fade, a wipe or a stinger, a duration
+/// in whole milliseconds between [`Transition::MIN_MS`] and
+/// [`Transition::MAX_MS`]. A cut lasts zero milliseconds. A stinger also
+/// has a cut point, in milliseconds from its start, within its duration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Transition {
     kind: TransitionKind,
     duration_ms: u32,
+    /// The stinger's cut point; zero for the other kinds.
+    cut_ms: u32,
 }
 
 impl Transition {
@@ -156,27 +169,53 @@ impl Transition {
     pub const CUT: Self = Self {
         kind: TransitionKind::Cut,
         duration_ms: 0,
+        cut_ms: 0,
     };
     /// The transition a new studio starts with: a 300 ms fade.
     pub const DEFAULT: Self = Self {
         kind: TransitionKind::Fade,
         duration_ms: 300,
+        cut_ms: 0,
     };
 
     /// A transition of `kind` lasting `duration_ms`. A cut ignores the
-    /// duration; a fade or a wipe outside
-    /// [`MIN_MS`](Self::MIN_MS)..=[`MAX_MS`](Self::MAX_MS) is refused.
+    /// duration; a fade, a wipe or a stinger outside
+    /// [`MIN_MS`](Self::MIN_MS)..=[`MAX_MS`](Self::MAX_MS) is refused. A
+    /// stinger made here cuts halfway; [`stinger`](Self::stinger) sets
+    /// its cut point.
     pub fn new(kind: TransitionKind, duration_ms: u32) -> Result<Self, StudioError> {
         match kind {
             TransitionKind::Cut => Ok(Self::CUT),
+            TransitionKind::Stinger => Self::stinger(duration_ms, duration_ms / 2),
             TransitionKind::Fade | TransitionKind::Wipe => {
                 if (Self::MIN_MS..=Self::MAX_MS).contains(&duration_ms) {
-                    Ok(Self { kind, duration_ms })
+                    Ok(Self {
+                        kind,
+                        duration_ms,
+                        cut_ms: 0,
+                    })
                 } else {
                     Err(StudioError::TransitionDuration(kind))
                 }
             }
         }
+    }
+
+    /// A stinger lasting `duration_ms` (the length of its frames) that
+    /// cuts to the new Program `cut_ms` after its start. The duration is
+    /// checked as a fade's; the cut point must be within it.
+    pub fn stinger(duration_ms: u32, cut_ms: u32) -> Result<Self, StudioError> {
+        if !(Self::MIN_MS..=Self::MAX_MS).contains(&duration_ms) {
+            return Err(StudioError::TransitionDuration(TransitionKind::Stinger));
+        }
+        if cut_ms > duration_ms {
+            return Err(StudioError::StingerCutPoint);
+        }
+        Ok(Self {
+            kind: TransitionKind::Stinger,
+            duration_ms,
+            cut_ms,
+        })
     }
 
     /// A fade lasting `duration_ms`.
@@ -206,6 +245,23 @@ impl Transition {
     pub fn duration(self) -> Duration {
         Duration::from_millis(u64::from(self.duration_ms))
     }
+
+    /// A stinger's cut point in milliseconds from its start; `None` for
+    /// the other kinds.
+    #[must_use]
+    pub const fn cut_point_ms(self) -> Option<u32> {
+        match self.kind {
+            TransitionKind::Stinger => Some(self.cut_ms),
+            TransitionKind::Cut | TransitionKind::Fade | TransitionKind::Wipe => None,
+        }
+    }
+
+    /// A stinger's cut point from its start; `None` for the other kinds.
+    #[must_use]
+    pub fn cut_point(self) -> Option<Duration> {
+        self.cut_point_ms()
+            .map(|cut_ms| Duration::from_millis(u64::from(cut_ms)))
+    }
 }
 
 impl Default for Transition {
@@ -231,6 +287,19 @@ pub enum StudioError {
         max = Transition::MAX_MS
     )]
     TransitionDuration(TransitionKind),
+    /// A stinger's cut point after its end.
+    #[error("a stinger's cut point is within its length")]
+    StingerCutPoint,
+    /// A stinger's frame rate outside the allowed range.
+    #[error(
+        "a stinger plays between {min} and {max} frames per second",
+        min = StingerSettings::MIN_FPS,
+        max = StingerSettings::MAX_FPS
+    )]
+    StingerFrameRate,
+    /// A stinger with no folder named.
+    #[error("choose the folder of the stinger's frames")]
+    StingerFolder,
     /// The scene is not in the collection.
     #[error("scene {} does not exist", .0.get())]
     UnknownScene(SceneId),
@@ -243,7 +312,10 @@ impl From<StudioError> for DomainError {
             StudioError::NotInStudioMode | StudioError::InStudioMode => {
                 Self::InvalidStateTransition(error.to_string())
             }
-            StudioError::TransitionDuration(_) => Self::InvariantViolated(error.to_string()),
+            StudioError::TransitionDuration(_)
+            | StudioError::StingerCutPoint
+            | StudioError::StingerFrameRate
+            | StudioError::StingerFolder => Self::InvariantViolated(error.to_string()),
         }
     }
 }
@@ -291,7 +363,8 @@ pub struct Studio {
     enabled: bool,
     pc: CanvasScenes,
     mobile: CanvasScenes,
-    transition: Transition,
+    /// The transition of each canvas, PC first.
+    transitions: [Transition; 2],
 }
 
 impl Default for Studio {
@@ -302,7 +375,7 @@ impl Default for Studio {
 
 impl Studio {
     /// Studio mode off, both canvases showing `program`, and the
-    /// [default transition](Transition::DEFAULT).
+    /// [default transition](Transition::DEFAULT) on both.
     #[must_use]
     pub const fn new(program: Option<SceneId>) -> Self {
         let scenes = CanvasScenes {
@@ -313,7 +386,7 @@ impl Studio {
             enabled: false,
             pc: scenes,
             mobile: scenes,
-            transition: Transition::DEFAULT,
+            transitions: [Transition::DEFAULT; 2],
         }
     }
 
@@ -344,10 +417,19 @@ impl Studio {
         self.canvas(canvas).preview
     }
 
-    /// The transition the next Program change uses.
+    /// The transition the next Program change of the PC canvas uses,
+    /// which is both canvases' unless
+    /// [`set_canvas_transition`](Self::set_canvas_transition) gave the
+    /// Mobile canvas its own; see [`transition_for`](Self::transition_for).
     #[must_use]
     pub const fn transition_value(&self) -> Transition {
-        self.transition
+        self.transition_for(StudioCanvas::Pc)
+    }
+
+    /// The transition the next Program change of `canvas` uses.
+    #[must_use]
+    pub const fn transition_for(&self, canvas: StudioCanvas) -> Transition {
+        self.transitions[canvas_index(canvas)]
     }
 
     fn slot(&mut self, canvas: StudioCanvas) -> &mut CanvasScenes {
@@ -357,11 +439,22 @@ impl Studio {
         }
     }
 
-    /// Set the transition the next Program changes use. Returns whether
-    /// it changed.
+    /// Set the transition the next Program changes of both canvases use.
+    /// Returns whether it changed on either.
     pub fn set_transition(&mut self, transition: Transition) -> bool {
-        let changed = self.transition != transition;
-        self.transition = transition;
+        self.set_canvas_transition(CanvasTarget::Both, transition)
+    }
+
+    /// Set the transition the next Program changes of the `target`
+    /// canvases use; the other canvas keeps its own. Returns whether it
+    /// changed on any of them.
+    pub fn set_canvas_transition(&mut self, target: CanvasTarget, transition: Transition) -> bool {
+        let mut changed = false;
+        for canvas in target.canvases() {
+            let slot = &mut self.transitions[canvas_index(canvas)];
+            changed |= *slot != transition;
+            *slot = transition;
+        }
         changed
     }
 
@@ -422,9 +515,9 @@ impl Studio {
         if self.enabled {
             return Err(StudioError::InStudioMode);
         }
-        let transition = self.transition;
         let mut changes = Vec::new();
         for canvas in target.canvases() {
+            let transition = self.transition_for(canvas);
             let slot = self.slot(canvas);
             if slot.program != Some(scene) {
                 changes.push(ProgramChange {
@@ -474,9 +567,9 @@ impl Studio {
         if !self.enabled {
             return Err(StudioError::NotInStudioMode);
         }
-        let transition = self.transition;
         let mut changes = Vec::new();
         for canvas in target.canvases() {
+            let transition = self.transition_for(canvas);
             let slot = self.slot(canvas);
             let Some(next) = slot.preview else {
                 continue;
@@ -535,5 +628,14 @@ impl Studio {
     }
 }
 
+/// The position of `canvas` in per-canvas arrays, PC first.
+const fn canvas_index(canvas: StudioCanvas) -> usize {
+    match canvas {
+        StudioCanvas::Pc => 0,
+        StudioCanvas::Mobile => 1,
+    }
+}
+
+mod stinger;
 #[cfg(test)]
 mod tests;
