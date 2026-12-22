@@ -20,12 +20,12 @@ goes out, and nothing dropped in silence.
 
 | V1 boxes open in `TASK.md` | |
 |---|---:|
-| Parents, closed when their sub-items are | 52 |
+| Parents, closed when their sub-items are | 51 |
 | Waiting for code | 73 |
 | Waiting for the owner's machine, devices or eyes | 49 |
 | Waiting for an owner decision, an account or counsel | 14 |
 | Waiting for a published release | 4 |
-| Met at this commit, to be ticked (15.1, 15.3, 15.8, 15.9, 16.4, 17.11c) | 6 |
+| Met at this commit, to be ticked (2.6c.2, 15.1, 15.3, 15.8, 15.9, 16.4, 17.11c) | 7 |
 | **Total** | **198** |
 
 - **No code box is dropped.** Each is listed below with what is left.
@@ -138,7 +138,8 @@ untested, or not at all, until "After V1" is done.
 
 ## Every open box of V1
 
-Parents are left out: they close with their sub-items. "What is left" is
+Parents are left out: they close with their sub-items. 2.6c.2 is one whose
+sub-items are all ticked: its own box is to be read and ticked. "What is left" is
 `TASK.md`'s own note of 2026-12-22 (`a88ed3de`), or, where that had moved,
 what was found in the code. "Landed since" names the commits that answer
 part of the note; whether the box is met is for its own section to say.
