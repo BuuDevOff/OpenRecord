@@ -103,6 +103,11 @@ impl Input {
             (State::Video(player), SourceKind::VideoFile(new)) => player.follow(new, now, videos),
             (State::Playlist(player), SourceKind::MediaPlaylist(new)) => {
                 player.follow(new, now, videos);
+                if player.problem().is_some() && player.frame().is_none() {
+                    // No file is left to take the picture's place.
+                    self.frame = None;
+                    self.held = None;
+                }
                 true
             }
             (State::Slideshow(player), SourceKind::Slideshow(new)) => player.follow(new, now),

@@ -432,8 +432,9 @@ impl Inputs {
                 } else if same_collection {
                     if input.follow(source, now, videos) {
                         if let (State::Playlist(player), Some(board)) = (&input.state, playlists) {
-                            if let Some(playing) = player.now_playing() {
-                                board.set(*id, Some(playing));
+                            let playing = player.now_playing();
+                            if playing.is_some() || player.problem().is_some() {
+                                board.set(*id, playing);
                             }
                         }
                         changed = true;

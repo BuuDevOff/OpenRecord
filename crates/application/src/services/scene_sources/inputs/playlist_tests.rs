@@ -569,6 +569,20 @@ fn a_list_that_ended_goes_on_with_what_is_added_or_loops() {
 }
 
 #[test]
+fn a_list_emptied_on_air_shows_nothing_and_says_why() {
+    let mut rig = Rig::new(playlist(&["10x5.mp4"]), Some(FakeReader::default()));
+    rig.expect_at(100, 11);
+    rig.edit(|playlist| playlist.files.clear());
+    rig.inputs.poll();
+    assert_eq!(
+        rig.problem().as_deref(),
+        Some("Add videos to the playlist.")
+    );
+    assert_eq!(rig.shade(), None, "the picture of the file taken off");
+    assert_eq!(rig.playing(), None);
+}
+
+#[test]
 fn a_list_without_a_video_left_shows_nothing_and_says_why() {
     let mut rig = Rig::new(playlist(&["10x5.mp4"]), Some(FakeReader::default()));
     rig.expect_at(100, 11);
