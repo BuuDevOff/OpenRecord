@@ -33,7 +33,8 @@ use windows::Win32::Media::MediaFoundation::{
     MFCreateSample, MFT_INPUT_STREAM_INFO, MFT_MESSAGE_COMMAND_DRAIN,
     MFT_MESSAGE_NOTIFY_START_OF_STREAM, MFT_MESSAGE_TYPE, MFT_OUTPUT_DATA_BUFFER,
     MFT_OUTPUT_STREAM_INFO, MFT_OUTPUT_STREAM_PROVIDES_SAMPLES, MF_E_NOTACCEPTING,
-    MF_E_TRANSFORM_ASYNC_LOCKED, MF_TRANSFORM_ASYNC, MF_TRANSFORM_ASYNC_UNLOCK,
+    MF_E_TRANSFORM_ASYNC_LOCKED, MF_E_TRANSFORM_STREAM_CHANGE, MF_TRANSFORM_ASYNC,
+    MF_TRANSFORM_ASYNC_UNLOCK,
 };
 
 use super::choice::software_choice;
@@ -53,6 +54,10 @@ struct Flow {
     asked: u32,
     /// Whether it stops asking for frames.
     holds_back: bool,
+    /// Whether the next read is answered by a change of its output type.
+    changes: bool,
+    /// Whether it waits for the client to set the type it now offers.
+    offers: bool,
 }
 
 /// Its state, shared with the test.
@@ -331,7 +336,12 @@ unsafe extern "system" fn output(
     // SAFETY: a live object and `count` output buffers by the contract
     // of the call; the first gets a sample the caller releases.
     unsafe {
-        let Some(sample) = object(this).shared.flow().outputs.pop_front() else {
+        let mut flow = object(this).shared.flow();
+        if std::mem::take(&mut flow.changes) {
+            flow.offers = true;
+            return MF_E_TRANSFORM_STREAM_CHANGE;
+        }
+        let Some(sample) = flow.outputs.pop_front() else {
             return E_UNEXPECTED;
         };
         if count != 1 || (*buffers).pSample.is_some() {
@@ -339,6 +349,47 @@ unsafe extern "system" fn output(
         }
         (*buffers).pSample = ManuallyDrop::new(Some(sample));
         S_OK
+    }
+}
+
+/// The type it already writes when it offers a change, else the inner
+/// encoder's own.
+unsafe extern "system" fn output_available(
+    this: *mut c_void,
+    stream: u32,
+    index: u32,
+    out: *mut *mut c_void,
+) -> HRESULT {
+    // SAFETY: a live object; the inner encoder's own calls with the
+    // caller's pointer.
+    unsafe {
+        let object = object(this);
+        let (inner, vtable) = (object.inner.as_raw(), object.inner.vtable());
+        if object.shared.flow().offers {
+            (vtable.GetOutputCurrentType)(inner, stream, out)
+        } else {
+            (vtable.GetOutputAvailableType)(inner, stream, index, out)
+        }
+    }
+}
+
+/// Once the client took the change, the output that waited is announced
+/// again: one event for each read, as asynchronous MFTs do.
+unsafe extern "system" fn set_output(
+    this: *mut c_void,
+    stream: u32,
+    media_type: *mut c_void,
+    flags: u32,
+) -> HRESULT {
+    // SAFETY: a live object; the inner encoder's own call with the
+    // caller's type.
+    unsafe {
+        let object = object(this);
+        if std::mem::take(&mut object.shared.flow().offers) {
+            object.shared.announce(METransformHaveOutput.0, S_OK);
+            return S_OK;
+        }
+        (object.inner.vtable().SetOutputType)(object.inner.as_raw(), stream, media_type, flags)
     }
 }
 
@@ -360,9 +411,7 @@ forward!(count, GetStreamCount, a: *mut u32, b: *mut u32);
 forward!(ids, GetStreamIDs, a: u32, b: *mut u32, c: u32, d: *mut u32);
 forward!(input_info, GetInputStreamInfo, a: u32, b: *mut MFT_INPUT_STREAM_INFO);
 forward!(input_available, GetInputAvailableType, a: u32, b: u32, c: *mut *mut c_void);
-forward!(output_available, GetOutputAvailableType, a: u32, b: u32, c: *mut *mut c_void);
 forward!(set_input, SetInputType, a: u32, b: *mut c_void, c: u32);
-forward!(set_output, SetOutputType, a: u32, b: *mut c_void, c: u32);
 forward!(current_input, GetInputCurrentType, a: u32, b: *mut *mut c_void);
 forward!(current_output, GetOutputCurrentType, a: u32, b: *mut *mut c_void);
 forward!(input_status, GetInputStatus, a: u32, b: *mut u32);
@@ -571,6 +620,24 @@ fn a_frame_the_mft_did_not_ask_for_is_refused_as_busy() {
     encoder.flush(&mut packets).expect("flush");
     let times: Vec<i64> = packets.iter().map(|packet| packet.pts.ticks).collect();
     assert_eq!(times, vec![9_000, 12_000, 18_000]);
+}
+
+/// An MFT that changes its output type before its first packet, as some
+/// drivers' do, is read again only when it announces that output again: a
+/// read it did not announce fails (`E_UNEXPECTED`).
+#[test]
+fn a_changed_output_type_is_taken_and_the_output_read_once_announced_again() {
+    let Some((mut encoder, shared)) = session(true, config(0)) else {
+        return;
+    };
+    let shared = shared.unwrap();
+    shared.flow().changes = true;
+    let packets = encode(&mut encoder, 5);
+    let times: Vec<i64> = packets.iter().map(|packet| packet.pts.ticks).collect();
+    assert_eq!(times, [9_000, 12_000, 15_000, 18_000, 21_000]);
+    assert!(packets[0].is_keyframe);
+    let flow = shared.flow();
+    assert!(!flow.changes && !flow.offers, "the change was taken");
 }
 
 /// An error the MFT reports in an event reaches the caller.

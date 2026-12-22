@@ -599,7 +599,9 @@ impl MfVideoEncoder {
         Ok(())
     }
 
-    /// The next output sample; `None` when the MFT needs input.
+    /// The next output sample; `None` when the MFT needs input, or when an
+    /// asynchronous one changed its output type and will announce the
+    /// sample again.
     fn pull(&mut self) -> Result<Option<IMFSample>, EncoderError> {
         loop {
             let offered = if self.provides_samples {
@@ -648,6 +650,11 @@ impl MfVideoEncoder {
                         self.spare = sample;
                     }
                     self.renegotiate()?;
+                    if self.events.is_some() {
+                        // One read for each event: the MFT announces the
+                        // output again once it has its new type.
+                        return Ok(None);
+                    }
                 }
                 Err(error) => return Err(self.error("read an encoded sample", &error)),
             }
