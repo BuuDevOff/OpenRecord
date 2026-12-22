@@ -12,7 +12,8 @@
   `crates/compositor/src/scene.rs` (`layer_geometry`),
   `crates/compositor/src/cpu_scene.rs`, `crates/compositor/src/preview.rs`,
   `crates/gpu/src/d3d11/shaders/layer.hlsl`; tests in `layers.rs`,
-  `cpu_scene.rs` and `crates/compositor/tests/d3d11_mirror.rs` (WARP).
+  `cpu_scene.rs`, `crates/compositor/tests/d3d11_mirror.rs` and
+  `crates/compositor/tests/d3d11_clip_skew.rs` (WARP).
 - **Supersedes / superseded by:** none.
 
 ## Context
@@ -66,4 +67,31 @@ already drawn, as a half turn.
   right to left.
 - Not verified: the hardware GPU (the GPU rule of these rounds keeps the
   tests on WARP), and a look at a flipped item in the running app.
-- Still skipped: skewed items and items cut by a nested scene's edges.
+- Skewed items and items cut by a nested scene's edges were still skipped;
+  the amendment below draws them.
+
+## Amendment, 2026-12-22: leaning and cut items
+
+Two kinds of item still vanished. An item turned inside a group stretched
+one way leans, and an item crossing the edge of a nested scene that is
+smaller than the canvas is cut by it.
+
+- **`Layer::skew`.** Any map that does not flatten the content is a mirror
+  or none, a scale on each axis, a lean and a rotation: the first column of
+  the map gives the rotation and the width, the second, seen from there,
+  the height and the lean. One number is added to the layer, and one line
+  to the shader and its CPU counterpart. A leaning layer is sampled
+  bilinear, as a turned one is.
+- **`Layer::clip`.** The nested scenes a layer is in become lines on the
+  canvas: a pixel is drawn when its center is on the kept side of each.
+  That takes any nesting, turned or mirrored scenes included, with no
+  intermediate texture. Only the edges that really cross the item are
+  passed on, so most layers have none and cost nothing more; an item
+  wholly outside is left out. A layer takes eight lines, the four sides of
+  two scenes turned differently; an item cut by more is still reported as
+  not drawn.
+- The CPU compositor, the CPU preview and `layer.hlsl` decide what a layer
+  covers from the same `f32` numbers in the same order. On WARP the two
+  sides match within one code, edges included
+  (`crates/compositor/tests/d3d11_clip_skew.rs`).
+- Edges are hard, as every layer's are: no pixel is drawn in part.

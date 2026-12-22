@@ -99,7 +99,7 @@ pub use preview_timing::{CaptureAge, RenderTiming, Summary, TimedPreviewRenderer
 #[cfg(windows)]
 pub use recovering_preview::D3d11PreviewFactory;
 pub use recovering_preview::{RecoveringPreviewRenderer, RecoveryStats};
-pub use scene::{BlendMode, Crop, Layer, Rect, Scene};
+pub use scene::{BlendMode, ClipEdge, Crop, Layer, LayerClip, Rect, Scene};
 pub use stinger::{Stinger, StingerStep};
 pub use stinger_loader::FolderStingerLoader;
 pub use text::{SystemFontText, MAX_TEXT_PIXELS, MAX_TEXT_SIDE};

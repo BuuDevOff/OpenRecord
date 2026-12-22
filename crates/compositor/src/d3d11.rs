@@ -574,8 +574,27 @@ pub(crate) fn layer_params(g: &LayerGeometry) -> LayerParams {
             LayerBlend::Multiply => GpuBlend::Multiply,
             LayerBlend::Screen => GpuBlend::Screen,
         },
+        skew: g.skew,
+        clip: clip_lines(g),
     }
 }
+
+/// The lines `g` is cut along, as the engine takes them.
+fn clip_lines(g: &LayerGeometry) -> openrecord_gpu::d3d11::ClipLines {
+    let mut lines = openrecord_gpu::d3d11::ClipLines::default();
+    for (line, edge) in lines.lines.iter_mut().zip(g.clip.edges()) {
+        *line = [edge.normal[0], edge.normal[1], edge.offset];
+        lines.count += 1;
+    }
+    lines
+}
+
+// Every edge the port takes has its line.
+const _: () = {
+    use crate::scene::LayerClip;
+    use openrecord_gpu::d3d11::MAX_CLIP_LINES;
+    assert!(LayerClip::MAX_EDGES <= MAX_CLIP_LINES);
+};
 
 /// Whether the area filter would average more source texels for each pixel
 /// of the layer than one GPU thread may, `to_source` texels lying under a

@@ -27,7 +27,9 @@ cbuffer LayerConstants : register(b0)
     float g_opacity;      // 0..1
     uint g_filter;        // 0: area average, 1: bilinear
     uint g_blend;         // 0: normal, 1: additive, 2: multiply, 3: screen
-    float g_unused;
+    float g_skew;         // canvas pixels to the right per pixel below the center
+    float4 g_clip[8];     // normal x, y and offset of the lines the layer is
+                          // cut along; w of the first: how many there are
 };
 
 // Blend modes whose output differs from the premultiplied color; the
@@ -107,12 +109,27 @@ float4 bilinear(float lx, float ly)
 
 float4 main(float4 position : SV_Position) : SV_Target
 {
+    // Cut along the edges of the nested scenes the layer is in.
+    int clips = int(g_clip[0].w);
+    [loop]
+    for (int i = 0; i < clips; ++i)
+    {
+        if (g_clip[i].x * position.x + g_clip[i].y * position.y < g_clip[i].z)
+        {
+            discard;
+        }
+    }
     // Into layer space (x right, y down, origin at the layer's top-left
-    // corner) by the inverse rotation about the center.
+    // corner) by the inverse rotation about the center, then upright.
     float dx = position.x - g_center.x;
     float dy = position.y - g_center.y;
+    float below = dy * g_rotation.x - dx * g_rotation.y;
     float lx = dx * g_rotation.x + dy * g_rotation.y + g_half_size.x;
-    float ly = dy * g_rotation.x - dx * g_rotation.y + g_half_size.y;
+    if (g_skew != 0.0)
+    {
+        lx -= g_skew * below;
+    }
+    float ly = below + g_half_size.y;
     if (lx < 0.0 || ly < 0.0 || lx >= g_size.x || ly >= g_size.y)
     {
         discard;

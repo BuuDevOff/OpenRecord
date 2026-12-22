@@ -30,9 +30,9 @@ mod upload;
 pub use blend::LayerBlend;
 pub use bridge::{BridgeMode, DeviceBridge, DEFAULT_SYNC_TIMEOUT_MS};
 pub use compose::{
-    compile_compositor_shaders, nv12_bind_flags, ComposeEngine, FitPlacement, GpuPassTimes,
-    LayerDraw, LayerFilter, LayerParams, TransitionMix, YuvMatrix, ALPHA_SCALE,
-    MAX_TEXELS_PER_PIXEL,
+    compile_compositor_shaders, nv12_bind_flags, ClipLines, ComposeEngine, FitPlacement,
+    GpuPassTimes, LayerDraw, LayerFilter, LayerParams, TransitionMix, YuvMatrix, ALPHA_SCALE,
+    MAX_CLIP_LINES, MAX_TEXELS_PER_PIXEL,
 };
 pub use context::ContextGuard;
 pub use copy::{copy_region, copy_region_from, copy_texture, texture_bytes};

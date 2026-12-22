@@ -149,13 +149,9 @@ fn draw(canvas: &mut [u8], width: usize, g: &LayerGeometry, image: &RgbaImage<'_
     for py in y0..y1 {
         let row = py as usize * width;
         for px in x0..x1 {
-            let dx = centre(px) - g.center[0];
-            let dy = centre(py) - g.center[1];
-            let lx = dx * g.rotation[0] + dy * g.rotation[1] + g.half_size[0];
-            let ly = dy * g.rotation[0] - dx * g.rotation[1] + g.half_size[1];
-            if lx < 0.0 || ly < 0.0 || lx >= g.size[0] || ly >= g.size[1] {
+            let Some([lx, ly]) = g.local([centre(px), centre(py)]) else {
                 continue;
-            }
+            };
             let colour = if supersample {
                 four_taps(g, image, lx, ly)
             } else {

@@ -217,6 +217,49 @@ pub struct Crop {
     pub height: u32,
 }
 
+/// A straight line a layer is cut along, in canvas pixels: the points `p`
+/// with `normal · p >= offset` are kept.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ClipEdge {
+    /// Unit vector towards the side that is kept.
+    pub normal: [f32; 2],
+    /// Distance of the line from the canvas origin along `normal`.
+    pub offset: f32,
+}
+
+/// The lines a layer is cut along, by the edges of the nested scenes it is
+/// in (ADR-0284): a canvas pixel is drawn when its center is kept by every
+/// one of them. None by default.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct LayerClip {
+    edges: [ClipEdge; Self::MAX_EDGES],
+    count: usize,
+}
+
+impl LayerClip {
+    /// Most lines one layer can be cut along: the four sides of two nested
+    /// scenes, each turned its own way.
+    pub const MAX_EDGES: usize = 8;
+
+    /// Cut along `edge` too; `false`, and nothing changed, when there is
+    /// no room for it.
+    #[must_use]
+    pub fn push(&mut self, edge: ClipEdge) -> bool {
+        let Some(slot) = self.edges.get_mut(self.count) else {
+            return false;
+        };
+        *slot = edge;
+        self.count += 1;
+        true
+    }
+
+    /// The lines, in the order they were added.
+    #[must_use]
+    pub fn edges(&self) -> &[ClipEdge] {
+        &self.edges[..self.count]
+    }
+}
+
 /// One source drawn on the canvas.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Layer {
@@ -233,6 +276,13 @@ pub struct Layer {
     /// rectangle, before the rotation. With a half turn it mirrors top to
     /// bottom, so every mirrored item is drawn.
     pub mirrored: bool,
+    /// How far the rectangle leans, before the rotation: a point `y` below
+    /// the rectangle's center moves right by `skew * y`. 0 for a
+    /// rectangle; an item turned inside a group stretched one way needs
+    /// it.
+    pub skew: f32,
+    /// Where the layer is cut, after the rotation.
+    pub clip: LayerClip,
     /// From 0 (invisible) to 1 (opaque); multiplies the source's alpha.
     pub opacity: f32,
     /// How the layer is mixed with the layers below.
@@ -249,6 +299,8 @@ impl Layer {
             rect,
             rotation_degrees: 0.0,
             mirrored: false,
+            skew: 0.0,
+            clip: LayerClip::default(),
             opacity: 1.0,
             blend: BlendMode::Normal,
         }

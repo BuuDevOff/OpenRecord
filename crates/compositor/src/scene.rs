@@ -9,7 +9,9 @@
 use openrecord_application::ports::compositor::CompositorError;
 
 use crate::blend::LayerBlend;
-pub use openrecord_application::ports::compositor::{BlendMode, Crop, Layer, Rect, Scene};
+pub use openrecord_application::ports::compositor::{
+    BlendMode, ClipEdge, Crop, Layer, LayerClip, Rect, Scene,
+};
 
 /// How a layer samples its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,12 +52,37 @@ pub(crate) struct LayerGeometry {
     pub bounds: [u32; 4],
     /// How the layer is mixed with the canvas under it (ADR-0103).
     pub blend: LayerBlend,
+    /// How far the layer leans right per pixel below its center.
+    pub skew: f32,
+    /// The lines the layer is cut along, on the canvas.
+    pub clip: LayerClip,
 }
 
 impl LayerGeometry {
     /// Whether no canvas pixel can be covered.
     pub fn is_empty(&self) -> bool {
         self.bounds[0] >= self.bounds[2] || self.bounds[1] >= self.bounds[3]
+    }
+
+    /// Where the canvas point `position` falls in the layer, from its
+    /// top-left corner, in canvas pixels before the rotation; `None` where
+    /// the layer does not reach or is cut. As `main()` of layer.hlsl.
+    pub fn local(&self, position: [f32; 2]) -> Option<[f32; 2]> {
+        for edge in self.clip.edges() {
+            if edge.normal[0] * position[0] + edge.normal[1] * position[1] < edge.offset {
+                return None;
+            }
+        }
+        let dx = position[0] - self.center[0];
+        let dy = position[1] - self.center[1];
+        let below = dy * self.rotation[0] - dx * self.rotation[1];
+        let mut lx = dx * self.rotation[0] + dy * self.rotation[1] + self.half_size[0];
+        if self.skew != 0.0 {
+            lx -= self.skew * below;
+        }
+        let ly = below + self.half_size[1];
+        let inside = lx >= 0.0 && ly >= 0.0 && lx < self.size[0] && ly < self.size[1];
+        inside.then_some([lx, ly])
     }
 }
 
@@ -78,15 +105,7 @@ pub(crate) fn layer_geometry(
         width,
         height,
     } = layer.rect;
-    if ![x, y, width, height, layer.rotation_degrees, layer.opacity]
-        .iter()
-        .all(|value| value.is_finite())
-    {
-        return Err(invalid(format!(
-            "rectangle {:?}, rotation {} and opacity {} must be finite",
-            layer.rect, layer.rotation_degrees, layer.opacity
-        )));
-    }
+    check_finite(layer).map_err(invalid)?;
     if width <= 0.0 || height <= 0.0 {
         return Err(invalid(format!(
             "the rectangle must have a positive size, not {width}x{height}"
@@ -137,7 +156,7 @@ pub(crate) fn layer_geometry(
     let mut to_source = [as_f32(crop.width) / width, as_f32(crop.height) / height];
     // Exact by construction: `rotation` returns exact quarter turns.
     #[allow(clippy::float_cmp)]
-    let axis_aligned = rotation == [1.0, 0.0];
+    let axis_aligned = rotation == [1.0, 0.0] && layer.skew == 0.0;
     let filter = if axis_aligned && to_source[0] >= 1.0 && to_source[1] >= 1.0 {
         Filter::Area
     } else {
@@ -166,9 +185,39 @@ pub(crate) fn layer_geometry(
         ],
         opacity: layer.opacity,
         filter,
-        bounds: bounds(center, half_size, rotation, canvas),
+        bounds: bounds(center, half_size, rotation, layer.skew, canvas),
         blend: LayerBlend::from(layer.blend),
+        skew: layer.skew,
+        clip: layer.clip,
     })
+}
+
+/// Why the numbers of `layer` cannot be drawn: one of them is infinite or
+/// not a number.
+fn check_finite(layer: &Layer) -> Result<(), String> {
+    let Rect {
+        x,
+        y,
+        width,
+        height,
+    } = layer.rect;
+    let edges = layer.clip.edges();
+    let clip = edges
+        .iter()
+        .flat_map(|edge| [edge.normal[0], edge.normal[1], edge.offset]);
+    let finite = [x, y, width, height]
+        .into_iter()
+        .chain([layer.rotation_degrees, layer.skew, layer.opacity])
+        .chain(clip)
+        .all(f32::is_finite);
+    if finite {
+        Ok(())
+    } else {
+        Err(format!(
+            "rectangle {:?}, rotation {}, lean {}, opacity {} and clip {edges:?} must be finite",
+            layer.rect, layer.rotation_degrees, layer.skew, layer.opacity
+        ))
+    }
 }
 
 /// Cosine and sine of `degrees`, exact for multiples of 90 so that quarter
@@ -192,18 +241,19 @@ fn rotation(degrees: f32) -> [f32; 2] {
     [radians.cos() as f32, radians.sin() as f32]
 }
 
-/// Canvas pixels a layer may cover: its rotated corners' bounding box, one
+/// Canvas pixels a layer may cover: its leaning, rotated corners' bounding box, one
 /// pixel wider on each side, clamped to the canvas.
 fn bounds(
     center: [f32; 2],
     half_size: [f32; 2],
     [cos, sin]: [f32; 2],
+    skew: f32,
     (canvas_width, canvas_height): (u32, u32),
 ) -> [u32; 4] {
     let (mut min, mut max) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-        let u = f64::from(half_size[0]) * sx;
         let v = f64::from(half_size[1]) * sy;
+        let u = f64::from(half_size[0]) * sx + f64::from(skew) * v;
         let corner = [
             f64::from(center[0]) + u * f64::from(cos) - v * f64::from(sin),
             f64::from(center[1]) + u * f64::from(sin) + v * f64::from(cos),

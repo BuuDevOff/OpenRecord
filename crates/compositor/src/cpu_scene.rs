@@ -354,14 +354,9 @@ fn draw_layer(canvas: &mut [[f32; 4]], width: usize, g: &LayerGeometry, image: &
     let [x0, y0, x1, y1] = g.bounds;
     for py in y0..y1 {
         for px in x0..x1 {
-            let position = [pixel_center(px), pixel_center(py)];
-            let dx = position[0] - g.center[0];
-            let dy = position[1] - g.center[1];
-            let lx = dx * g.rotation[0] + dy * g.rotation[1] + g.half_size[0];
-            let ly = dy * g.rotation[0] - dx * g.rotation[1] + g.half_size[1];
-            if lx < 0.0 || ly < 0.0 || lx >= g.size[0] || ly >= g.size[1] {
+            let Some([lx, ly]) = g.local([pixel_center(px), pixel_center(py)]) else {
                 continue;
-            }
+            };
             let color = match g.filter {
                 Filter::Area => area(g, image, lx, ly),
                 Filter::Bilinear => bilinear(g, image, lx, ly),
@@ -467,7 +462,7 @@ mod tests {
     use openrecord_media_core::ColorSpace;
 
     use super::*;
-    use crate::scene::{Crop, Layer, Rect};
+    use crate::scene::{ClipEdge, Crop, Layer, Rect};
     use crate::CpuConverter;
     use openrecord_application::ports::compositor::FrameConverter;
 
@@ -695,6 +690,83 @@ mod tests {
                     got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1),
                     "pixel {x},{y}: {got:?} against {want:?}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn a_clipped_layer_is_the_whole_one_inside_its_lines_and_nothing_outside() {
+        let source = image(16, 12, pattern);
+        let whole = Layer::new(0, Rect::new(0.0, 0.0, 16.0, 12.0));
+        let mut cut = whole;
+        // Right of 3, and below a diagonal from (3, 2) to (11, 10).
+        let across = std::f32::consts::FRAC_1_SQRT_2;
+        assert!(cut.clip.push(ClipEdge {
+            normal: [1.0, 0.0],
+            offset: 3.0,
+        }));
+        assert!(cut.clip.push(ClipEdge {
+            normal: [-across, across],
+            offset: -across,
+        }));
+        let draw = |layer: Layer| {
+            rgb(
+                16,
+                12,
+                &Scene {
+                    background: [10, 20, 30],
+                    layers: vec![layer],
+                },
+                std::slice::from_ref(&source),
+            )
+        };
+        let (whole, cut) = (draw(whole), draw(cut));
+        for y in 0..12_usize {
+            for x in 0..16_usize {
+                // On the diagonal itself, y = x - 1, rounding decides.
+                if y + 1 == x {
+                    continue;
+                }
+                let expected = if x >= 3 && y + 1 > x {
+                    whole[y * 16 + x]
+                } else {
+                    [10, 20, 30]
+                };
+                assert_eq!(cut[y * 16 + x], expected, "pixel {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_leaning_layer_moves_each_row_by_its_distance_from_the_center() {
+        // Four rows of 6 pixels leaning one pixel a row, about y = 4: rows
+        // 2 to 5 have their centers 1.5 above to 1.5 below, so they start
+        // 1.5 pixels left to 1.5 right. Columns are read halfway between
+        // two texels, so the source is even along each row.
+        let source = image(6, 4, |_, y| [u8::try_from(y).unwrap() * 60 + 20, 0, 0, 255]);
+        let layer = Layer {
+            skew: 1.0,
+            ..Layer::new(0, Rect::new(4.0, 2.0, 6.0, 4.0))
+        };
+        let out = rgb(
+            16,
+            8,
+            &Scene {
+                background: [0; 3],
+                layers: vec![layer],
+            },
+            &[source],
+        );
+        for (row, first) in [(2_usize, 3_usize), (3, 4), (4, 5), (5, 6)] {
+            let red = u8::try_from(row - 2).unwrap() * 60 + 20;
+            for x in 0..16 {
+                // The outermost columns lie exactly on the edges.
+                if x + 1 == first || x == first + 5 {
+                    continue;
+                }
+                let inside = (first..first + 5).contains(&x);
+                let expected = if inside { red } else { 0 };
+                assert_eq!(out[row * 16 + x][0], expected, "pixel {x},{row}");
             }
         }
     }

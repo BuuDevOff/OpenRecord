@@ -237,6 +237,19 @@ pub enum LayerFilter {
     Bilinear,
 }
 
+/// Most lines one layer can be cut along.
+pub const MAX_CLIP_LINES: usize = 8;
+
+/// The lines a layer is cut along, on the canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ClipLines {
+    /// `[x, y, offset]`: pixels whose center `p` has `x * p.x + y * p.y >=
+    /// offset` are kept.
+    pub lines: [[f32; 3]; MAX_CLIP_LINES],
+    /// How many of them are used.
+    pub count: usize,
+}
+
 /// One layer's geometry and appearance, as the layer shader reads it.
 /// Values are computed by the caller (the compositor crate), which also
 /// uses them for its CPU reference.
@@ -267,6 +280,11 @@ pub struct LayerParams {
     pub bounds: [u32; 4],
     /// How the layer is mixed with the canvas under it (ADR-0103).
     pub blend: LayerBlend,
+    /// How far the layer leans right per pixel below its center, before
+    /// the rotation.
+    pub skew: f32,
+    /// The lines the layer is cut along.
+    pub clip: ClipLines,
 }
 
 /// A layer to draw: its source texture and its parameters.
@@ -393,13 +411,16 @@ pub(super) struct LayerConstants {
     opacity: f32,
     filter: u32,
     blend: u32,
-    unused: f32,
+    skew: f32,
+    /// x and y of the line's normal, its offset, and in the first one how
+    /// many lines there are.
+    clip: [[f32; 4]; MAX_CLIP_LINES],
 }
 
 const _: () = {
     assert!(std::mem::size_of::<FitConstants>() == 32);
     assert!(std::mem::size_of::<YuvConstants>() == 48);
-    assert!(std::mem::size_of::<LayerConstants>() == 80);
+    assert!(std::mem::size_of::<LayerConstants>() == 80 + 16 * MAX_CLIP_LINES);
     assert!(std::mem::size_of::<MixConstants>() == 32);
     assert!(std::mem::offset_of!(LayerConstants, crop) == 48);
     assert!(std::mem::offset_of!(LayerConstants, opacity) == 64);
@@ -407,7 +428,7 @@ const _: () = {
 };
 
 /// Size of the one constant buffer every pass rewrites.
-const CONSTANTS_SIZE: u32 = 128;
+const CONSTANTS_SIZE: u32 = 256;
 
 /// A texture an engine draws into and then reads.
 pub(super) struct Target {
@@ -1170,6 +1191,11 @@ fn bind(flag: i32) -> u32 {
 }
 
 fn layer_constants(params: &LayerParams) -> LayerConstants {
+    let mut clip = params.clip.lines.map(|[x, y, offset]| [x, y, offset, 0.0]);
+    #[allow(clippy::cast_precision_loss)] // at most MAX_CLIP_LINES
+    {
+        clip[0][3] = params.clip.count.min(MAX_CLIP_LINES) as f32;
+    }
     LayerConstants {
         center: params.center,
         rotation: params.rotation,
@@ -1184,7 +1210,8 @@ fn layer_constants(params: &LayerParams) -> LayerConstants {
             LayerFilter::Bilinear => 1,
         },
         blend: params.blend.shader_value(),
-        unused: 0.0,
+        skew: params.skew,
+        clip,
     }
 }
 
