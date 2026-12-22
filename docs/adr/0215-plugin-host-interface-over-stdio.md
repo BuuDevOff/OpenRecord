@@ -137,9 +137,10 @@ with the standard library and the crate's existing dependencies.
 - Protocol 1 has two calls. Scenes, outputs and chat need new calls,
   each a new protocol version, gated by the capabilities that already
   exist.
-- The supervisor's `poll` waits up to the handshake deadline while a
-  process starts: it belongs on a background thread, never the UI or a
-  real-time thread.
+- The supervisor's `poll` starts processes, but never waits for a plugin,
+  not even for its `welcome` (it did at first, which held up every other
+  plugin): it belongs on a background thread, never the UI or a real-time
+  thread.
 - Follow-ups: wiring a supervisor and a `CallHandler` into the
   application behind `PluginHostPort`; persistent storage for `store`;
   developer mode for logs and standard error; the job-object crate and

@@ -273,6 +273,25 @@ fn a_plugin_that_never_welcomes_is_stopped_at_the_handshake_deadline() {
 }
 
 #[test]
+fn a_poll_never_waits_for_a_plugin_that_has_not_welcomed_yet() {
+    let mut supervisor = Supervisor::new(manifest(&[]), &[], launch("silent"))
+        .unwrap()
+        .with_quotas(Quotas {
+            handshake_deadline: Duration::from_secs(20),
+            ..quick(defaults(&[]))
+        })
+        .with_policy(quick_policy());
+    let mut recorder = Recorder::default();
+    supervisor.enable().unwrap();
+    // A poll that waited for the welcome would end at its deadline, with
+    // the plugin stopped.
+    assert_eq!(supervisor.poll(&mut recorder), PluginState::Enabled);
+    assert_eq!(supervisor.poll(&mut recorder), PluginState::Enabled);
+    assert_eq!(supervisor.activity().starts, 1, "started once");
+    assert_eq!(supervisor.activity().faults, 0);
+}
+
+#[test]
 fn a_frame_outside_the_protocol_stops_the_plugin() {
     let mut supervisor = supervisor("garbage", &[]);
     let mut recorder = Recorder::default();

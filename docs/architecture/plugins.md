@@ -211,8 +211,10 @@ requests at the full message rate, since a plugin may send several before
 it reads). The host never blocks on the plugin: a full outbound queue
 means the plugin stopped reading.
 
-**Handshake.** The host sends `hello` and waits at most the handshake
-deadline (5 s) for `welcome`. Silence is *unresponsive*; another
+**Handshake.** The host sends `hello` and gives the plugin the handshake
+deadline (5 s) to answer `welcome`. It looks for the answer at each poll
+without waiting, so a plugin that starts slowly holds up no other plugin,
+nor the user's Turn off. Silence is *unresponsive*; another
 protocol, identifier or version is a *handshake* fault; any other
 message is a *protocol* fault.
 

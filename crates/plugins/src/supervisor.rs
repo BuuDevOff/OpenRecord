@@ -3,8 +3,9 @@
 //!
 //! A [`Supervisor`] owns a plugin's [`Lifecycle`] and, while it runs, its
 //! [`PluginProcess`]. The caller polls it from a background thread, never
-//! the UI thread or a real-time thread; [`Supervisor::poll`] waits only
-//! while a process is starting, at most the handshake deadline.
+//! the UI thread or a real-time thread. [`Supervisor::poll`] never waits
+//! for the plugin, not even for its welcome: one that starts slowly or
+//! never answers holds up no other plugin polled on the same thread.
 //!
 //! What the plugin asks is checked in this order, and only a call that
 //! passes reaches the [`CallHandler`]: the message rate (a fault), the
@@ -104,6 +105,8 @@ pub struct Supervisor {
 #[derive(Debug)]
 struct Session {
     process: PluginProcess,
+    /// When a plugin that has not welcomed yet is given up on.
+    welcome_by: Instant,
     meter: QuotaMeter,
     next_ping: Instant,
     awaiting: Option<(u64, Instant)>,
@@ -233,6 +236,7 @@ impl Supervisor {
             let _ = self.lifecycle.restart(now);
         }
         match self.lifecycle.state() {
+            PluginState::Enabled if self.session.is_some() => self.greet(),
             PluginState::Enabled => self.start(),
             PluginState::Running => self.serve(handler),
             PluginState::Installed | PluginState::Crashed { .. } | PluginState::Disabled(_) => {}
@@ -240,6 +244,8 @@ impl Supervisor {
         self.state()
     }
 
+    /// Start the process and say hello; [`Self::greet`] takes the answer
+    /// at a later poll.
     fn start(&mut self) {
         self.activity.starts += 1;
         let Ok(process) = PluginProcess::spawn(self.launcher.as_ref(), &self.launch, self.limits())
@@ -257,18 +263,28 @@ impl Supervisor {
                 .map(|&capability| capability_key(capability).to_owned())
                 .collect(),
         };
+        let now = Instant::now();
         let session = Session {
             process,
+            welcome_by: now + self.quotas.handshake_deadline,
             meter: QuotaMeter::new(self.quotas),
-            next_ping: Instant::now(),
+            next_ping: now,
             awaiting: None,
             seq: 0,
         };
         if let Err(error) = session.process.send(hello) {
             return self.fault(Some(session), send_fault(error));
         }
-        let wait = self.quotas.handshake_deadline.max(Duration::from_millis(1));
-        let fault = match session.process.receive(wait) {
+        self.session = Some(session);
+    }
+
+    /// Take the plugin's welcome if it came, or give up on it past the
+    /// handshake deadline.
+    fn greet(&mut self) {
+        let Some(session) = self.session.take() else {
+            return;
+        };
+        let fault = match session.process.receive(Duration::ZERO) {
             Inbound::Message(PluginMessage::Welcome {
                 protocol,
                 plugin_id,
@@ -284,6 +300,10 @@ impl Supervisor {
                 }
             }
             Inbound::Message(_) | Inbound::Broken(_) => Some(Fault::Protocol),
+            Inbound::Nothing if Instant::now() < session.welcome_by => {
+                self.session = Some(session);
+                return;
+            }
             Inbound::Nothing => Some(Fault::Unresponsive),
             Inbound::Closed => Some(Fault::Exited),
         };
