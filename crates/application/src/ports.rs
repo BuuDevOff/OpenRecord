@@ -28,7 +28,6 @@ pub mod remux;
 pub mod resources;
 pub mod scenes;
 pub mod screenshot;
-pub mod settings_archive;
 pub mod startup_recovery;
 pub mod storage;
 pub mod streaming;
