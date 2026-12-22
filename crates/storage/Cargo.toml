@@ -12,6 +12,8 @@ publish.workspace = true
 [dependencies]
 openrecord-application.workspace = true
 openrecord-domain.workspace = true
+# The color and frame-rate types of a stored canvas set (ADR-0130).
+openrecord-media-core.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 serde_json.workspace = true

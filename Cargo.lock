@@ -4211,6 +4211,7 @@ dependencies = [
  "keyring-core",
  "openrecord-application",
  "openrecord-domain",
+ "openrecord-media-core",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

@@ -17,12 +17,12 @@
 //! not coordinated and the last writer wins. Every write syncs the disk, so
 //! call the port from a background executor, never from the UI thread.
 //!
-//! Format, version 8:
+//! Format, version 9:
 //!
 //! ```json
 //! {
 //!   "format": "openrecord.preferences",
-//!   "version": 8,
+//!   "version": 9,
 //!   "check_for_updates": true,
 //!   "appearance": {
 //!     "theme": "dark",
@@ -43,28 +43,52 @@
 //!   "disk_space": {
 //!     "warn_below_gib": 4,
 //!     "stop_below_gib": 1
+//!   },
+//!   "canvases": {
+//!     "next_id": 3,
+//!     "canvases": [
+//!       {
+//!         "id": 1,
+//!         "name": "PC",
+//!         "mode": "pc",
+//!         "width": 1920,
+//!         "height": 1080,
+//!         "frame_rate": { "num": 60, "den": 1 },
+//!         "color": {
+//!           "primaries": "bt709",
+//!           "transfer": "bt709",
+//!           "matrix": "bt709",
+//!           "range": "limited"
+//!         },
+//!         "enabled": true
+//!       }
+//!     ]
 //!   }
 //! }
 //! ```
 //!
-//! Version 7 is the same without `disk_space` (ADR-0084), which then
-//! reads as `null`. Version 6 also lacks `file_name_template` (`TASK.md` 8.1f),
+//! Version 8 is the same without `canvases` (ADR-0130), which then reads
+//! as `null`: the standard set. Version 7 also lacks `disk_space`
+//! (ADR-0084), which then reads as `null`. Version 6 also lacks `file_name_template` (`TASK.md` 8.1f),
 //! which then reads as `null`. Version 5 also lacks `virtual_camera`
 //! (ADR-0033), which then reads as `null`. Version 4 also lacks `recordings_folder`, which then
 //! reads as `null`. Version 3 also lacks `pointer_sheen`, which then reads
 //! as `false`, its default. Version 2 also lacks `check_for_updates` and
 //! version 1 also `opaque_canvases`, which both read as `true`. Older
-//! versions are read and rewritten as version 8. Every field is read
+//! versions are read and rewritten as version 9. Every field is read
 //! whenever it is present, so the version 3 files of builds that wrote
 //! `recordings_folder` or `virtual_camera` early keep them too.
 //!
-//! `appearance`, `virtual_camera` and `disk_space` are `null` until the
-//! user changes them, `recordings_folder` while recordings go to the default folder,
+//! `appearance`, `virtual_camera`, `disk_space` and `canvases` are `null`
+//! until the user changes them, `recordings_folder` while recordings go to the default folder,
 //! and `file_name_template` while recordings get the default names; a
 //! folder is an absolute path, stored as text. A camera name or a file
 //! name pattern that is not valid (`CameraName::parse`,
-//! `FileNameTemplate::parse`) or disk space levels that are not valid
-//! (`DiskSpaceLimits::is_valid`) make the file corrupt, like a percentage
+//! `FileNameTemplate::parse`), disk space levels that are not valid
+//! (`DiskSpaceLimits::is_valid`) or canvases that do not make a valid set
+//! (`CanvasSet::from_stored`: a size, rate, color or shape outside the
+//! limits, a name or identifier twice, no canvas enabled, more than four,
+//! an unknown mode or color name) make the file corrupt, like a percentage
 //! above 100 or a relative folder. Unknown fields are ignored
 //! when reading and lost when the file is written again: a change that
 //! adds a field must therefore raise `version`. Every write holds every
@@ -82,7 +106,12 @@ use openrecord_application::ports::preferences::{
     DiskSpaceLimits, PreferencesStore,
 };
 use openrecord_application::ports::virtual_camera::CameraName;
+use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSettings, ConfiguredCanvas, Size};
+use openrecord_domain::ids::CanvasId;
 use openrecord_domain::naming::FileNameTemplate;
+use openrecord_media_core::{
+    ColorPrimaries, ColorRange, ColorSpace, FrameRate, MatrixCoefficients, TransferFunction,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -92,7 +121,7 @@ use crate::claim::{set_aside, unix_seconds};
 /// Value of the `format` field.
 const FORMAT: &str = "openrecord.preferences";
 /// The version this build writes, and the newest it reads.
-const VERSION: u64 = 8;
+const VERSION: u64 = 9;
 /// The oldest version this build reads.
 const OLDEST_VERSION: u64 = 1;
 
@@ -158,6 +187,7 @@ struct Saved {
     file_name_template: Option<FileNameTemplate>,
     camera_name: Option<CameraName>,
     disk_space_limits: Option<DiskSpaceLimits>,
+    canvas_set: Option<CanvasSet>,
 }
 
 impl Default for Saved {
@@ -169,6 +199,7 @@ impl Default for Saved {
             file_name_template: None,
             camera_name: None,
             disk_space_limits: None,
+            canvas_set: None,
         }
     }
 }
@@ -350,6 +381,19 @@ impl PreferencesStore for JsonPreferencesStore {
         };
         self.write(&mut current, next)
     }
+
+    fn canvas_set(&self) -> Result<Option<CanvasSet>, ApplicationError> {
+        Ok(self.lock().canvas_set.clone())
+    }
+
+    fn save_canvas_set(&self, set: Option<&CanvasSet>) -> Result<(), ApplicationError> {
+        let mut current = self.lock();
+        let next = Saved {
+            canvas_set: set.cloned(),
+            ..current.clone()
+        };
+        self.write(&mut current, next)
+    }
 }
 
 /// Why a file could not be read.
@@ -368,11 +412,11 @@ struct Envelope {
     version: u64,
 }
 
-/// Versions 1 to 8: version 1 has no `opaque_canvases`, versions 1 and 2
+/// Versions 1 to 9: version 1 has no `opaque_canvases`, versions 1 and 2
 /// no `check_for_updates`, versions 1 to 3 no `pointer_sheen`, versions 1
 /// to 4 no `recordings_folder`, versions 1 to 5 no `virtual_camera`,
-/// versions 1 to 6 no `file_name_template` and versions 1 to 7 no
-/// `disk_space`.
+/// versions 1 to 6 no `file_name_template`, versions 1 to 7 no
+/// `disk_space` and versions 1 to 8 no `canvases`.
 #[derive(Serialize, Deserialize)]
 struct File {
     format: String,
@@ -394,6 +438,43 @@ struct File {
     /// Missing before version 8.
     #[serde(default)]
     disk_space: Option<StoredSpace>,
+    /// Missing before version 9.
+    #[serde(default)]
+    canvases: Option<StoredCanvases>,
+}
+
+/// The canvas set (ADR-0130): its canvases in order, and the identifier
+/// the next added canvas gets.
+#[derive(Serialize, Deserialize)]
+struct StoredCanvases {
+    next_id: u64,
+    canvases: Vec<StoredCanvas>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredCanvas {
+    id: u64,
+    name: String,
+    mode: String,
+    width: u32,
+    height: u32,
+    frame_rate: StoredRate,
+    color: StoredColor,
+    enabled: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredRate {
+    num: u32,
+    den: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredColor {
+    primaries: String,
+    transfer: String,
+    matrix: String,
+    range: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -478,7 +559,9 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         }
         None => None,
     };
+    let canvas_set = file.canvases.as_ref().map(decode_canvases).transpose()?;
     Ok(Saved {
+        canvas_set,
         disk_space_limits,
         appearance: file
             .appearance
@@ -490,6 +573,114 @@ fn decode(bytes: &[u8]) -> Result<Saved, DecodeError> {
         file_name_template,
         camera_name,
     })
+}
+
+/// The names a canvas mode and the parts of its color are stored as.
+const MODES: [(CanvasMode, &str); 4] = [
+    (CanvasMode::Pc, "pc"),
+    (CanvasMode::Mobile, "mobile"),
+    (CanvasMode::Square, "square"),
+    (CanvasMode::Custom, "custom"),
+];
+const PRIMARIES: [(ColorPrimaries, &str); 5] = [
+    (ColorPrimaries::Bt709, "bt709"),
+    (ColorPrimaries::Bt601Ntsc, "bt601_ntsc"),
+    (ColorPrimaries::Bt601Pal, "bt601_pal"),
+    (ColorPrimaries::Bt2020, "bt2020"),
+    (ColorPrimaries::DisplayP3, "display_p3"),
+];
+const TRANSFERS: [(TransferFunction, &str); 5] = [
+    (TransferFunction::Bt709, "bt709"),
+    (TransferFunction::Srgb, "srgb"),
+    (TransferFunction::SmpteSt2084, "pq"),
+    (TransferFunction::HlgBt2100, "hlg"),
+    (TransferFunction::Linear, "linear"),
+];
+const MATRICES: [(MatrixCoefficients, &str); 4] = [
+    (MatrixCoefficients::Bt709, "bt709"),
+    (MatrixCoefficients::Bt601, "bt601"),
+    (MatrixCoefficients::Bt2020Ncl, "bt2020_ncl"),
+    (MatrixCoefficients::Identity, "identity"),
+];
+const RANGES: [(ColorRange, &str); 2] =
+    [(ColorRange::Limited, "limited"), (ColorRange::Full, "full")];
+
+/// The stored name of `value`.
+fn name_of<T: PartialEq + Copy>(table: &[(T, &'static str)], value: T) -> &'static str {
+    table
+        .iter()
+        .find(|(known, _)| *known == value)
+        .map_or("", |(_, name)| name)
+}
+
+/// The value stored as `name`; an unknown name makes the file corrupt.
+fn value_of<T: Copy>(table: &[(T, &'static str)], name: &str) -> Result<T, DecodeError> {
+    table
+        .iter()
+        .find(|(_, known)| *known == name)
+        .map(|(value, _)| *value)
+        .ok_or(DecodeError::Corrupt)
+}
+
+fn decode_canvases(stored: &StoredCanvases) -> Result<CanvasSet, DecodeError> {
+    let canvases = stored
+        .canvases
+        .iter()
+        .map(|canvas| {
+            let settings = CanvasSettings {
+                mode: value_of(&MODES, &canvas.mode)?,
+                size: Size::new(canvas.width, canvas.height),
+                frame_rate: FrameRate {
+                    num: canvas.frame_rate.num,
+                    den: canvas.frame_rate.den,
+                },
+                color: ColorSpace {
+                    primaries: value_of(&PRIMARIES, &canvas.color.primaries)?,
+                    transfer: value_of(&TRANSFERS, &canvas.color.transfer)?,
+                    matrix: value_of(&MATRICES, &canvas.color.matrix)?,
+                    range: value_of(&RANGES, &canvas.color.range)?,
+                },
+            };
+            Ok(ConfiguredCanvas::new(
+                CanvasId::from_raw(canvas.id),
+                canvas.name.clone(),
+                settings,
+                canvas.enabled,
+            ))
+        })
+        .collect::<Result<Vec<_>, DecodeError>>()?;
+    CanvasSet::from_stored(canvases, stored.next_id).map_err(|_| DecodeError::Corrupt)
+}
+
+fn encode_canvases(set: &CanvasSet) -> StoredCanvases {
+    StoredCanvases {
+        next_id: set.next_id(),
+        canvases: set
+            .canvases()
+            .iter()
+            .map(|canvas| {
+                let settings = canvas.settings();
+                StoredCanvas {
+                    id: canvas.id().get(),
+                    name: canvas.name().to_owned(),
+                    mode: name_of(&MODES, settings.mode).to_owned(),
+                    width: settings.size.width,
+                    height: settings.size.height,
+                    frame_rate: StoredRate {
+                        num: settings.frame_rate.num,
+                        den: settings.frame_rate.den,
+                    },
+                    color: StoredColor {
+                        primaries: name_of(&PRIMARIES, settings.color.primaries).to_owned(),
+                        transfer: name_of(&TRANSFERS, settings.color.transfer).to_owned(),
+                        matrix: name_of(&MATRICES, settings.color.matrix).to_owned(),
+                        range: name_of(&RANGES, settings.color.range).to_owned(),
+                    },
+                    enabled: canvas.enabled(),
+                }
+            })
+            .collect(),
+    }
 }
 
 fn decode_appearance(stored: &StoredAppearance) -> Result<AppearancePreferences, DecodeError> {
@@ -544,6 +735,7 @@ fn encode(saved: &Saved) -> serde_json::Result<Vec<u8>> {
         virtual_camera: saved.camera_name.as_ref().map(|name| StoredCamera {
             name: name.as_str().to_owned(),
         }),
+        canvases: saved.canvas_set.as_ref().map(encode_canvases),
         disk_space: saved.disk_space_limits.map(|limits| StoredSpace {
             warn_below_gib: limits.warn_below_gib,
             stop_below_gib: limits.stop_below_gib,
@@ -628,7 +820,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_8() {
+    fn a_version_1_file_reads_with_opaque_canvases_and_is_rewritten_as_version_9() {
         let dir = TempDir::new("prefs-v1");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -645,7 +837,7 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), None);
         store.save_appearance(read).unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
         assert!(text.contains("\"opaque_canvases\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": true"), "{text}");
         assert!(text.contains("\"pointer_sheen\": false"), "{text}");
@@ -675,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_8() {
+    fn a_version_3_file_reads_without_the_pointer_sheen_and_is_rewritten_as_version_9() {
         let dir = TempDir::new("prefs-v3");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -695,7 +887,7 @@ mod tests {
             })
             .unwrap();
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
         assert!(text.contains("\"pointer_sheen\": true"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
         drop(store);
@@ -703,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_8() {
+    fn a_version_3_file_with_a_recordings_folder_keeps_it_and_is_rewritten_as_version_9() {
         // Builds of the recordings folder branch wrote the folder into
         // their version 3, before main's version 4 existed.
         let dir = TempDir::new("prefs-v3-folder");
@@ -727,12 +919,12 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         assert_eq!(store.appearance().unwrap(), Some(sample()));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
     }
 
     #[test]
-    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_8() {
+    fn a_version_4_file_reads_with_the_default_folder_and_is_rewritten_as_version_9() {
         let dir = TempDir::new("prefs-v4");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -752,7 +944,7 @@ mod tests {
         assert!(!store.checks_for_updates().unwrap());
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
         assert!(text.contains("\"check_for_updates\": false"), "{text}");
     }
 
@@ -780,7 +972,7 @@ mod tests {
         assert_eq!(store.appearance().unwrap(), Some(stored));
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
     }
 
     #[test]
@@ -845,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_8() {
+    fn a_version_5_file_reads_without_a_camera_name_and_is_rewritten_as_version_9() {
         let dir = TempDir::new("prefs-v5");
         let path = dir.path().join(PREFERENCES_FILE);
         let folder = dir.path().join("Recordings");
@@ -870,12 +1062,12 @@ mod tests {
         assert!(!store.checks_for_updates().unwrap());
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
         assert!(text.contains("\"name\": \"Studio cam\""), "{text}");
     }
 
     #[test]
-    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_8() {
+    fn a_version_3_file_with_a_camera_name_keeps_it_and_is_rewritten_as_version_9() {
         // Builds of the virtual camera self-install branch wrote the name
         // into their version 3, before main's versions 4 and 5 existed.
         let dir = TempDir::new("prefs-v3-camera");
@@ -900,7 +1092,7 @@ mod tests {
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         assert_eq!(store.appearance().unwrap(), Some(stored));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
     }
 
     #[test]
@@ -930,7 +1122,7 @@ mod tests {
     }
 
     #[test]
-    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_8() {
+    fn a_version_6_file_reads_with_the_default_names_and_is_rewritten_as_version_9() {
         let dir = TempDir::new("prefs-v6");
         let path = dir.path().join(PREFERENCES_FILE);
         fs::write(
@@ -953,7 +1145,7 @@ mod tests {
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         assert!(!store.checks_for_updates().unwrap());
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
         assert!(
             text.contains("\"file_name_template\": \"Take {counter}\""),
             "{text}"
@@ -984,7 +1176,7 @@ mod tests {
         assert_eq!(store.disk_space_limits().unwrap(), Some(limits));
         assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
         let text = fs::read_to_string(&path).unwrap();
-        assert!(text.contains("\"version\": 8"), "{text}");
+        assert!(text.contains("\"version\": 9"), "{text}");
         assert!(text.contains("\"warn_below_gib\": 20"), "{text}");
         store.save_disk_space_limits(None).unwrap();
         drop(store);
@@ -1020,6 +1212,155 @@ mod tests {
             let opened = JsonPreferencesStore::open(&path).unwrap();
             assert!(opened.set_aside.is_some(), "{levels}");
             assert_eq!(opened.store.disk_space_limits().unwrap(), None);
+        }
+    }
+
+    /// A set unlike the standard one: Mobile only at 30 fps and a custom
+    /// size, a disabled HDR Square canvas, and a removed canvas whose
+    /// identifier stays used.
+    fn edited_canvases() -> CanvasSet {
+        use openrecord_domain::canvas::{AspectPreset, CanvasSetup};
+
+        let mut set = CanvasSet::standard();
+        let mobile = set.canvases()[1].id();
+        set.set_size(mobile, Size::new(1080, 2340)).unwrap();
+        set.set_frame_rate(
+            mobile,
+            FrameRate {
+                num: 30_000,
+                den: 1_001,
+            },
+        )
+        .unwrap();
+        let gone = set
+            .add(
+                "Gone",
+                CanvasSettings::preset(AspectPreset::Portrait, FrameRate::FPS_30),
+                false,
+            )
+            .unwrap();
+        set.remove(gone).unwrap();
+        let square = set
+            .add(
+                "Square",
+                CanvasSettings::preset(AspectPreset::Square, FrameRate::FPS_60),
+                true,
+            )
+            .unwrap();
+        set.set_color(square, ColorSpace::BT2020_HDR10).unwrap();
+        set.apply_setup(CanvasSetup::MobileOnly).unwrap();
+        set
+    }
+
+    /// A version 9 file whose one canvas has these fields.
+    fn canvas_file(canvas: &str) -> String {
+        format!(
+            r#"{{"format":"openrecord.preferences","version":9,"appearance":null,"canvases":{{"next_id":2,"canvases":[{canvas}]}}}}"#
+        )
+    }
+
+    const GOOD_CANVAS: &str = r#"{"id":1,"name":"PC","mode":"pc","width":1920,"height":1080,"frame_rate":{"num":60,"den":1},"color":{"primaries":"bt709","transfer":"bt709","matrix":"bt709","range":"limited"},"enabled":true}"#;
+
+    #[test]
+    fn the_canvas_set_is_saved_with_the_rest_and_read_back_whole() {
+        let dir = TempDir::new("prefs-canvases");
+        let path = dir.path().join(PREFERENCES_FILE);
+        let store = open(&path);
+        assert_eq!(store.canvas_set().unwrap(), None);
+        let set = edited_canvases();
+        store.save_camera_name(&camera("Desk")).unwrap();
+        store.save_canvas_set(Some(&set)).unwrap();
+        drop(store);
+
+        let store = open(&path);
+        let read = store.canvas_set().unwrap().expect("a canvas set");
+        assert_eq!(read, set);
+        assert_eq!(read.next_id(), set.next_id());
+        assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains("\"mode\": \"mobile\""), "{text}");
+        assert!(text.contains("\"num\": 30000"), "{text}");
+        assert!(text.contains("\"transfer\": \"pq\""), "{text}");
+        assert!(text.contains("\"next_id\": 5"), "{text}");
+
+        // Back to the standard set: nothing is kept.
+        store.save_canvas_set(None).unwrap();
+        drop(store);
+        let store = open(&path);
+        assert_eq!(store.canvas_set().unwrap(), None);
+        assert_eq!(store.camera_name().unwrap(), Some(camera("Desk")));
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"canvases\": null"), "{text}");
+
+        // A file of this version with one plain canvas reads as written.
+        fs::write(&path, canvas_file(GOOD_CANVAS)).unwrap();
+        let read = open(&path).canvas_set().unwrap().expect("a canvas set");
+        assert_eq!(read.canvases().len(), 1);
+        assert_eq!(read.canvases()[0].settings(), CanvasSettings::standard_pc());
+    }
+
+    #[test]
+    fn a_version_8_file_reads_with_the_standard_canvases_and_is_rewritten_as_version_9() {
+        let dir = TempDir::new("prefs-v8");
+        let path = dir.path().join(PREFERENCES_FILE);
+        fs::write(
+            &path,
+            br#"{"format":"openrecord.preferences","version":8,"check_for_updates":false,"appearance":null,"disk_space":{"warn_below_gib":20,"stop_below_gib":5}}"#,
+        )
+        .unwrap();
+        let store = open(&path);
+        assert_eq!(store.canvas_set().unwrap(), None);
+        assert!(!store.checks_for_updates().unwrap());
+        store.save_checks_for_updates(true).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\"version\": 9"), "{text}");
+        assert!(text.contains("\"canvases\": null"), "{text}");
+        assert!(text.contains("\"warn_below_gib\": 20"), "{text}");
+    }
+
+    #[test]
+    fn canvases_that_make_no_valid_set_make_the_file_corrupt() {
+        let with = |from: &str, to: &str| {
+            assert!(GOOD_CANVAS.contains(from), "{from}");
+            canvas_file(&GOOD_CANVAS.replacen(from, to, 1))
+        };
+        let five = [GOOD_CANVAS; 5].join(",");
+        let twice = format!("{GOOD_CANVAS},{GOOD_CANVAS}");
+        let cases = [
+            // A size outside the limits, odd, or not the mode's shape.
+            with("\"width\":1920", "\"width\":1921"),
+            with("\"width\":1920", "\"width\":64"),
+            with("\"width\":1920", "\"width\":9000"),
+            with("\"width\":1920", "\"width\":1000"),
+            // A frame rate outside the limits.
+            with("\"num\":60", "\"num\":0"),
+            with("\"num\":60", "\"num\":241"),
+            with("\"den\":1}", "\"den\":2000}"),
+            // An RGB output, or names this build does not know.
+            with("\"matrix\":\"bt709\"", "\"matrix\":\"identity\""),
+            with("\"mode\":\"pc\"", "\"mode\":\"tv\""),
+            with("\"range\":\"limited\"", "\"range\":\"studio\""),
+            with("\"primaries\":\"bt709\"", "\"primaries\":\"aces\""),
+            // A name that cannot be one, nothing enabled.
+            with("\"name\":\"PC\"", "\"name\":\"  \""),
+            with("\"name\":\"PC\"", "\"name\":\"bell\\u0007\""),
+            with("\"enabled\":true", "\"enabled\":false"),
+            // No canvas, one twice, more than four.
+            canvas_file(""),
+            canvas_file(&twice),
+            canvas_file(&five),
+            // A missing field.
+            with(",\"enabled\":true", ""),
+        ];
+        for (n, bytes) in cases.iter().enumerate() {
+            let dir = TempDir::new(&format!("prefs-bad-canvases-{n}"));
+            let path = dir.path().join(PREFERENCES_FILE);
+            fs::write(&path, bytes).unwrap();
+            let opened = JsonPreferencesStore::open(&path).unwrap();
+            let aside = opened.set_aside.expect("set aside");
+            assert_eq!(fs::read(&aside).unwrap(), bytes.as_bytes(), "case {n}");
+            assert_eq!(opened.store.canvas_set().unwrap(), None, "case {n}");
         }
     }
 
@@ -1132,12 +1473,12 @@ mod tests {
     fn a_newer_file_is_refused_and_left_untouched() {
         let dir = TempDir::new("prefs-newer");
         let path = dir.path().join(PREFERENCES_FILE);
-        let bytes = br#"{"format":"openrecord.preferences","version":9,"language":"fr"}"#;
+        let bytes = br#"{"format":"openrecord.preferences","version":10,"language":"fr"}"#;
         fs::write(&path, bytes).unwrap();
         match JsonPreferencesStore::open(&path) {
             Err(PreferencesFileError::NewerSchema {
                 found, supported, ..
-            }) => assert_eq!((found, supported), (9, VERSION)),
+            }) => assert_eq!((found, supported), (10, VERSION)),
             other => panic!("{other:?}"),
         }
         assert_eq!(fs::read(&path).unwrap(), bytes);
