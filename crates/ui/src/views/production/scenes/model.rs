@@ -30,8 +30,6 @@ fn say(key: Key) -> String {
 /// The name of a kind of source, in the language of the moment.
 pub fn kind_label(tag: SourceKindTag) -> &'static str {
     let key = match tag {
-        // Named by the domain until the catalog holds its name (ADR-0239).
-        SourceKindTag::AlertWidget => return tag.label(),
         SourceKindTag::Display => Key::SourceKindDisplay,
         SourceKindTag::Window => Key::SourceKindWindow,
         SourceKindTag::VideoDevice => Key::SourceKindVideoDevice,
@@ -41,6 +39,7 @@ pub fn kind_label(tag: SourceKindTag) -> &'static str {
         SourceKindTag::Slideshow => Key::SourceKindSlideshow,
         SourceKindTag::VideoFile => Key::SourceKindVideoFile,
         SourceKindTag::ChatWidget => Key::SourceKindChatWidget,
+        SourceKindTag::AlertWidget => Key::SourceKindAlertWidget,
     };
     text(key, current())
 }

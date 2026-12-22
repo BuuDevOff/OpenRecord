@@ -28,6 +28,7 @@ mod english_scenes;
 mod english_search;
 mod english_settings;
 mod english_stats;
+mod english_widgets;
 mod french;
 mod french_audio;
 mod french_chat;
@@ -41,6 +42,7 @@ mod french_scenes;
 mod french_search;
 mod french_settings;
 mod french_stats;
+mod french_widgets;
 #[cfg(test)]
 mod wording_tests;
 
