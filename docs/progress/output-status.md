@@ -183,8 +183,8 @@ sorted by its own sentence, its lettered sub-items each on their own.
   and `matroska` in `openrecord-tests` (re-run; Media Foundation decodes
   through a source reader without a device manager, so in software).
   Since `ffc9b824` and `fc75ab2c` every writer can stamp the file's
-  creation time (ADR-0227); the app's muxers did not ask for it at
-  `9c9780b6` (the reserved lines of the recording-verification lane).
+  creation time (ADR-0227); the app's muxers ask for it since this
+  audit (see "Closed by this audit").
 - **7.6a** shared audio encoder hub (ADR-0022): `audio_encode_hub` unit
   tests (re-run: `openrecord-application`). Recordings use it
   (`recording_audio`); the stream's audio goes through the program
@@ -463,6 +463,19 @@ sorted by its own sentence, its lettered sub-items each on their own.
   shows what it does with it; no test drives a recording of the app's
   launcher onto a failing disk without the space valve (the test of that
   file, `sound_tests.rs`, was being edited by another lane).
+
+- **7.8b** (metadata in the app's files): the muxer stamps each file
+  with the time it is opened since ADR-0227, but the app opened every
+  file with `Muxer::default()`, so its recordings said "unknown". Every
+  muxer the app writes with is now `stamped_muxer()`
+  (`apps/desktop/src/recording/stamp.rs`): the program outputs, the
+  replay saver, a recording on a pipeline of its own and each later part
+  of a split recording (the reserved lines of the recording-verification
+  lane). Test: `each_file_the_app_writes_carries_the_time_it_was_opened`
+  (two Matroska files in a row, a `DateUTC` within a second of each
+  open), run with the desktop crate's clippy on a copy of `e7c0077d` plus
+  the change; commit `fa27f8fb`. The test rig `program_live.rs` keeps an
+  unstamped muxer.
 
 ## Re-run for this audit
 
