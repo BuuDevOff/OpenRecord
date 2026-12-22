@@ -514,6 +514,32 @@ struct Move {
     buffer: Vec<u8>,
 }
 
+/// Bytes read at a time where a medium cannot be read whole while the
+/// store moves off it.
+const MOVE_AROUND: usize = 64 * 1024;
+
+/// Fill `out` with what `medium` holds from `position`. What it cannot
+/// read is left as zeros, which no record checks out from: a cursor and
+/// the writer find the hole there, as they would have on `medium`.
+fn read_around(medium: &dyn PacketMedium, position: u64, out: &mut [u8]) {
+    if medium.read_at(position, out).is_ok() {
+        return;
+    }
+    let mut at = position;
+    let mut lost = 0;
+    for part in out.chunks_mut(MOVE_AROUND) {
+        if medium.read_at(at, part).is_err() {
+            part.fill(0);
+            lost += part.len();
+        }
+        at += part.len() as u64;
+    }
+    tracing::warn!(
+        bytes = lost,
+        "content the packet store could not read stays behind as it moves"
+    );
+}
+
 /// How far a move to another medium is ([`StoreWriter::move_step`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Moving {
@@ -760,12 +786,14 @@ impl StoreWriter {
 
     /// Copy up to `bytes` more of what is held to the medium the store
     /// moves to, and go over to it once it holds everything. Called
-    /// between appends, so a long copy never keeps packets waiting.
+    /// between appends, so a long copy never keeps packets waiting. What
+    /// the medium in use cannot read any more is damaged on the new one
+    /// too: it does not keep the rest from moving.
     ///
     /// # Errors
     ///
-    /// A medium's failure: the move is given up and the store stays on
-    /// the medium it had.
+    /// The new medium's failure: the move is given up and the store stays
+    /// on the medium it had.
     pub fn move_step(&mut self, bytes: usize) -> Result<Moving, StoreError> {
         let Some(mut moving) = self.moving.take() else {
             return Ok(Moving::Settled);
@@ -778,9 +806,11 @@ impl StoreWriter {
         let piece = left.min(bytes.max(1));
         if piece > 0 {
             moving.buffer.resize(piece, 0);
-            self.shared
-                .medium()
-                .read_at(moving.copied, &mut moving.buffer)?;
+            read_around(
+                self.shared.medium().as_ref(),
+                moving.copied,
+                &mut moving.buffer,
+            );
             moving.to.write_at(moving.copied, &moving.buffer)?;
             moving.copied += piece as u64;
         }

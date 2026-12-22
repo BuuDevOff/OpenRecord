@@ -126,7 +126,10 @@ The connections, the encoder and the stream go on through every change.
 - A **large drop** asks first when the setting says so, a return to live
   included.
 - A longer delay needs a larger file: it is made first, and the change is
-  refused in words when the disk has no room.
+  refused in words when the disk has no room. When the drive refuses the
+  file only once it is made, the control reads **Degraded: no storage**:
+  the longer delay cannot build. Choose it again to make another file, or
+  go back to the delay you had.
 - While each channel has its own delay, the menu only returns them all to
   live; change them in Settings for the next Go Live.
 - A stream whose channels stream other canvases, or an encode of their

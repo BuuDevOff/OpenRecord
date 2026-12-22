@@ -96,7 +96,8 @@ use crate::services::delay_protection::clip::ClipEncoders;
 use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::delay_timeline::feed::FedLane;
 use crate::services::packet_store::hook::{
-    Holder, HookError, HookSettings, NamedThreads, StoreHold, StoreHook, WriterThreads,
+    Holder, HookError, HookSettings, MoveProgress, NamedThreads, StoreHold, StoreHook,
+    WriterThreads,
 };
 use crate::services::packet_store::MemoryMedium;
 
@@ -275,6 +276,9 @@ struct Shared {
 struct Running {
     /// The delay the storage was made for.
     sized: StreamDelay,
+    /// The longest delay the storage in use is known to hold: less than
+    /// `sized` until the store has moved to what was made for it.
+    fitted: StreamDelay,
     /// The slate and the user's clip while they are encoded.
     preparing: Option<Preparing>,
     shared: Arc<Shared>,
@@ -285,6 +289,17 @@ struct Running {
 }
 
 impl Running {
+    /// The last move of the store is at `progress`: what the storage in use
+    /// holds. After one given up, the delay it was for asked again makes
+    /// storage again.
+    fn moved(&mut self, progress: MoveProgress) {
+        match progress {
+            MoveProgress::Settled => self.fitted = self.sized,
+            MoveProgress::Moving => {}
+            MoveProgress::GivenUp => self.sized = self.fitted,
+        }
+    }
+
     /// Stop the thread, close the cursors, let go of the store.
     fn end(&mut self) {
         self.shared.stop.store(true, Ordering::Release);
@@ -797,6 +812,7 @@ impl InstantDelay {
         Ok(Running {
             preparing,
             sized: sizing.delay,
+            fitted: StreamDelay::OFF,
             shared,
             mailboxes,
             thread: Some(thread),
@@ -964,11 +980,21 @@ fn armed_readout(armed: Option<StreamDelay>) -> DelayReadout {
 
 impl InstantDelayControl for InstantDelay {
     fn readout(&self) -> DelayReadout {
-        match &*lock(&self.phase) {
-            Phase::Live(stream) => stream
-                .running
-                .as_ref()
-                .map_or(DelayReadout::OFF, |running| *lock(&running.shared.readout)),
+        match &mut *lock(&self.phase) {
+            Phase::Live(stream) => {
+                let Some(running) = &mut stream.running else {
+                    return DelayReadout::OFF;
+                };
+                let progress = self.hook.move_progress();
+                running.moved(progress);
+                let mut readout = *lock(&running.shared.readout);
+                // The controllers build towards a delay the storage in use
+                // does not hold: it would never be reached.
+                if progress == MoveProgress::GivenUp && stream.target > running.fitted {
+                    readout.state.storage = StorageHealth::Failed;
+                }
+                readout
+            }
             Phase::Starting(saved) => armed_readout(saved.armed()),
             Phase::Idle => armed_readout(self.armed().unwrap_or(None)),
         }

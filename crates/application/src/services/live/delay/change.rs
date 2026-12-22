@@ -237,13 +237,14 @@ impl InstantDelay {
     /// when it has enough.
     fn storage_needed(
         &self,
-        stream: &Stream,
+        stream: &mut Stream,
         longest: StreamDelay,
     ) -> Result<Option<Need>, DelayCommandError> {
         if longest.is_off() {
             return Ok(None);
         }
-        if let Some(running) = &stream.running {
+        if let Some(running) = &mut stream.running {
+            running.moved(self.hook.move_progress());
             if longest <= running.sized {
                 return Ok(None);
             }

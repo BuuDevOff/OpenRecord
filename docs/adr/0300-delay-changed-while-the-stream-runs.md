@@ -71,7 +71,13 @@ megabytes at a time between two looks at its queue, at the same
 positions, then reads and writes go to the new medium. No cursor,
 keyframe or epoch changes. A raise past what the storage holds checks the
 free space, makes a larger ring file and moves; the old file goes with
-its last reader. A refusal leaves the delay as it was.
+its last reader. A refusal leaves the delay as it was. The file is made
+without the lock the readouts and the stops take, and the interface sends
+its commands from the background executor, one after the other: a disk that
+slept keeps neither the window nor the end of the stream waiting. What the
+old file cannot read any more is left as a hole in the new one. When the
+new one refuses what is copied to it, the store stays on the old one, the
+readout says its storage failed, and the delay asked again makes another.
 
 **Faults follow the fallback order.** A gap, a damaged record, a new
 encoder session or a store that stopped receiving plays content already

@@ -57,7 +57,7 @@ mod tests;
 
 use std::fmt;
 use std::io;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -178,15 +178,60 @@ pub struct HookStatus {
     pub store: Option<StoreStats>,
 }
 
-/// The medium the writer is asked to move the store to.
-type NextMedium = Arc<Mutex<Option<Box<dyn PacketMedium>>>>;
+/// Where the last move to another medium asked of the writer is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MoveProgress {
+    /// The store is on the last medium made for it.
+    Settled,
+    /// The writer copies what is held, or is about to.
+    Moving,
+    /// The new medium refused what was copied: the store stays on the one
+    /// it had, which may hold less than was asked.
+    GivenUp,
+}
+
+/// The medium the writer is asked to move the store to, and where that
+/// move is, read without waiting for the medium to be made.
+#[derive(Debug, Default)]
+struct NextMedium {
+    asked: Mutex<Option<Box<dyn PacketMedium>>>,
+    progress: AtomicU8,
+}
+
+impl NextMedium {
+    fn ask(&self, medium: Box<dyn PacketMedium>) {
+        let mut asked = lock(&self.asked);
+        *asked = Some(medium);
+        self.progress
+            .store(MoveProgress::Moving as u8, Ordering::Release);
+    }
+
+    fn take(&self) -> Option<Box<dyn PacketMedium>> {
+        lock(&self.asked).take()
+    }
+
+    /// The writer's move ended so; one asked meanwhile is still to come.
+    fn ended(&self, how: MoveProgress) {
+        let asked = lock(&self.asked);
+        if asked.is_none() {
+            self.progress.store(how as u8, Ordering::Release);
+        }
+    }
+
+    fn progress(&self) -> MoveProgress {
+        let progress = self.progress.load(Ordering::Acquire);
+        [MoveProgress::Moving, MoveProgress::GivenUp]
+            .into_iter()
+            .find(|known| *known as u8 == progress)
+            .unwrap_or(MoveProgress::Settled)
+    }
+}
 
 /// The store while awake.
 #[derive(Debug)]
 struct Awake {
     store: PacketStore,
     writer: JoinHandle<()>,
-    next: NextMedium,
 }
 
 /// The writer thread's work: append what is queued, and between two looks
@@ -195,13 +240,18 @@ struct Awake {
 fn write_store(intake: &mut StoreIntake, writer: &mut StoreWriter, next: &NextMedium) {
     let mut wait = PUMP_WAIT;
     while intake.pump(writer, wait).is_ok() {
-        if let Some(medium) = lock(next).take() {
+        if let Some(medium) = next.take() {
             writer.move_to(medium);
         }
         wait = match writer.move_step(MOVE_PIECE) {
             Ok(Moving::Copying) => Duration::ZERO,
-            Ok(Moving::Settled | Moving::Moved) => PUMP_WAIT,
+            Ok(Moving::Settled) => PUMP_WAIT,
+            Ok(Moving::Moved) => {
+                next.ended(MoveProgress::Settled);
+                PUMP_WAIT
+            }
             Err(error) => {
+                next.ended(MoveProgress::GivenUp);
                 tracing::warn!(%error, "the packet store stays on the medium it had");
                 PUMP_WAIT
             }
@@ -251,6 +301,8 @@ pub struct StoreHook {
     extras: AtomicBool,
     /// The fan-out's end of the hand-off, while awake.
     feed: Mutex<Option<StoreFeed>>,
+    /// The medium asked of the writer in force.
+    next: Arc<NextMedium>,
     unstamped: AtomicU64,
 }
 
@@ -282,6 +334,7 @@ impl StoreHook {
             session: AtomicU64::new(0),
             extras: AtomicBool::new(false),
             feed: Mutex::new(None),
+            next: Arc::default(),
             unstamped: AtomicU64::new(0),
         }
     }
@@ -375,11 +428,17 @@ impl StoreHook {
     /// Make the medium for what the store is held for now and hand it to
     /// the writer.
     fn ask_medium(&self, state: &State) -> Result<(), HookError> {
-        if let Some(awake) = &state.awake {
-            let medium = self.media.open_for(&state.needs())?;
-            *lock(&awake.next) = Some(medium);
+        if state.awake.is_some() {
+            self.next.ask(self.media.open_for(&state.needs())?);
         }
         Ok(())
+    }
+
+    /// Where the last move asked for ([`Self::refit`], or a holder that
+    /// joined or left) is. Never waits, not even while a medium is made.
+    #[must_use]
+    pub fn move_progress(&self) -> MoveProgress {
+        self.next.progress()
     }
 
     /// The store while awake, for cursors.
@@ -412,8 +471,9 @@ impl StoreHook {
         let medium = self.media.open_for(needs)?;
         let (store, mut writer) = PacketStore::new(medium, self.settings.store);
         let (feed, mut intake) = hand_off(self.settings.hand_off);
-        let next = NextMedium::default();
-        let asked = Arc::clone(&next);
+        // The writer before is gone: nobody else uses it.
+        self.next.ended(MoveProgress::Settled);
+        let asked = Arc::clone(&self.next);
         let work = Box::new(move || write_store(&mut intake, &mut writer, &asked));
         let writer = self
             .threads
@@ -421,11 +481,7 @@ impl StoreHook {
             .map_err(|error| HookError::Thread(error.to_string()))?;
         *lock(&self.feed) = Some(feed);
         self.session.store(session, Ordering::Release);
-        Ok(Awake {
-            store,
-            writer,
-            next,
-        })
+        Ok(Awake { store, writer })
     }
 
     /// Let go of one hold of `holder`; the last one puts the store to
@@ -455,6 +511,8 @@ impl StoreHook {
         if awake.writer.join().is_err() {
             tracing::warn!("the packet store's writer thread panicked");
         }
+        // One it had no time to go to.
+        drop(self.next.take());
     }
 
     /// The activation in force, 0 while dormant.

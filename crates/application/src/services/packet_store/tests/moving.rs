@@ -33,6 +33,31 @@ impl PacketMedium for Failing {
     }
 }
 
+/// A medium in memory that cannot read one byte any more.
+#[derive(Debug)]
+struct Damaged {
+    inner: MemoryMedium,
+    at: u64,
+}
+
+impl PacketMedium for Damaged {
+    fn capacity(&self) -> u64 {
+        self.inner.capacity()
+    }
+    fn allocated(&self) -> u64 {
+        self.inner.allocated()
+    }
+    fn write_at(&self, position: u64, bytes: &[u8]) -> Result<(), MediumError> {
+        self.inner.write_at(position, bytes)
+    }
+    fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError> {
+        if (position..position + out.len() as u64).contains(&self.at) {
+            return Err(MediumError::Failed("damaged".into()));
+        }
+        self.inner.read_at(position, out)
+    }
+}
+
 fn append(writer: &mut StoreWriter, frames: std::ops::Range<i64>) {
     for index in frames {
         writer
@@ -117,6 +142,56 @@ fn a_smaller_medium_lets_the_oldest_content_go() {
     assert_eq!(frames.last(), Some(&519));
     assert_eq!(frames.len() as u64 * record, stats.held_bytes);
     assert!(frames.len() >= 199);
+}
+
+/// A damaged block of the medium the store leaves loses what is in it, as
+/// it had already: the rest moves, and the store with it.
+#[test]
+fn what_the_first_medium_cannot_read_does_not_keep_the_rest_from_moving() {
+    let record = HEADER_LEN as u64 + 700;
+    let damaged = 150 * record + 40;
+    let (store, mut writer) = PacketStore::new(
+        Box::new(Damaged {
+            inner: MemoryMedium::new(500 * record),
+            at: damaged,
+        }),
+        StoreSettings::default(),
+    );
+    writer.begin_epoch(vec![video_track()]).expect("epoch");
+    let mut cursor = store.open_cursor(delay(60)).expect("cursor");
+    append(&mut writer, 0..400);
+    writer.move_to(Box::new(MemoryMedium::new(1000 * record)));
+    loop {
+        match writer.move_step(1024 * 1024) {
+            Ok(Moving::Copying) => {}
+            Ok(Moving::Moved) => break,
+            other => panic!("{other:?}"),
+        }
+    }
+    append(&mut writer, 400..410);
+    assert_eq!(store.stats().capacity, 1000 * record);
+    // Read up to the damage, never past it as if nothing were missing.
+    cursor.seek_oldest();
+    let mut buf = Vec::new();
+    let mut read = 0;
+    let error = loop {
+        match next_record(&mut cursor, &mut buf) {
+            Ok(Read::Packet(packet)) => {
+                assert_eq!(buf, payload(read, 700));
+                assert!(packet.position + record <= damaged);
+                read += 1;
+            }
+            Ok(other) => panic!("{other:?}"),
+            Err(error) => break error,
+        }
+    };
+    assert!(matches!(error, StoreError::Corrupt { .. }), "{error:?}");
+    assert!(read > 0);
+    // From the next keyframe past what could not be read, all of it.
+    let past = damaged + 64 * 1024;
+    let key = cursor.seek_keyframe_from(past, None).expect("a keyframe");
+    let first = key.dts.ticks / 3000;
+    assert_eq!(frames_from(&mut cursor), (first..410).collect::<Vec<_>>());
 }
 
 #[test]

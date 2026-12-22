@@ -3,13 +3,13 @@
 //! let go with the scheduler thread.
 
 use std::io;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use openrecord_domain::stream::delay::state::{OutputState, ProtectionState};
+use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
 use openrecord_domain::stream::delay::StreamDelay;
-use openrecord_media_core::ManualMediaClock;
+use openrecord_media_core::{ManualMediaClock, Timestamp};
 
 use super::plan::StreamedDestination;
 use super::pumps::PlannedLane;
@@ -18,6 +18,7 @@ use super::{
     PER_DESTINATION, SET_BEFORE_LIVE,
 };
 use crate::in_memory::InMemoryPreferencesStore;
+use crate::ports::encoding::{EncodedPacket, PacketFraming, VideoCodec};
 use crate::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl, LoweringChoice,
 };
@@ -27,9 +28,10 @@ use crate::ports::packet_store::{
 use crate::ports::preferences::{
     DelayPlanPreferences, DelayPreferences, DestinationDelaySetting, PreferencesStore,
 };
-use crate::services::delay_multistream::test_support::FakeLane;
+use crate::services::delay_multistream::test_support::{FakeLane, Format};
 use crate::services::delay_multistream::Exposure;
 use crate::services::packet_store::hook::fakes::{CountingMedia, CountingThreads};
+use crate::services::packet_store::hook::{MoveProgress, StoreTap};
 
 /// Storage in memory that counts checks and media, and refuses when told.
 #[derive(Debug, Default)]
@@ -38,6 +40,8 @@ struct CountingStorage {
     checked: Mutex<Vec<DelaySizing>>,
     opened_for: Mutex<Vec<DelaySizing>>,
     refuse: Mutex<Option<String>>,
+    /// The next medium made takes no write.
+    unwritable: AtomicBool,
     during_check: Mutex<Option<During>>,
 }
 
@@ -65,7 +69,30 @@ impl DelayStorage for CountingStorage {
             return Err(MediumError::Failed(reason));
         }
         self.opened_for.lock().unwrap().push(*sizing);
-        self.media.open()
+        let medium = self.media.open()?;
+        if self.unwritable.swap(false, Ordering::SeqCst) {
+            return Ok(Box::new(Unwritable(medium)));
+        }
+        Ok(medium)
+    }
+}
+
+/// A medium whose disk refuses every write.
+#[derive(Debug)]
+struct Unwritable(Box<dyn PacketMedium>);
+
+impl PacketMedium for Unwritable {
+    fn capacity(&self) -> u64 {
+        self.0.capacity()
+    }
+    fn allocated(&self) -> u64 {
+        self.0.allocated()
+    }
+    fn write_at(&self, _: u64, _: &[u8]) -> Result<(), MediumError> {
+        Err(MediumError::Failed("the disk is gone".into()))
+    }
+    fn read_at(&self, position: u64, out: &mut [u8]) -> Result<(), MediumError> {
+        self.0.read_at(position, out)
     }
 }
 
@@ -390,6 +417,72 @@ fn a_raise_the_disk_cannot_hold_is_refused_in_words_and_the_delay_goes_on() {
     assert_eq!(saved_target(&rig), StreamDelay::OFF, "nothing saved");
     assert_eq!(rig.delay.readout().target, seconds(20));
     assert_eq!(rig.storage.media.opened(), 1);
+    rig.delay.end();
+    rig.assert_dormant();
+}
+
+/// Wait for `what`, up to a minute.
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !done() {
+        assert!(std::time::Instant::now() < deadline, "no {what}");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+/// The larger storage is made, then refuses what is copied to it: the
+/// delay asked for would never be built. The control says so, and asking
+/// again makes storage again.
+#[test]
+fn a_raise_whose_storage_fails_once_made_is_told_and_can_be_asked_again() {
+    let rig = rig();
+    delayed(&rig);
+    let mut tap = StoreTap::new(
+        rig.delay.hook(),
+        Format::DEFAULT.tracks(),
+        Arc::new(ManualMediaClock::new()),
+    );
+    tap.offer_video(&EncodedPacket {
+        video_codec: Some(VideoCodec::H264),
+        framing: PacketFraming::AnnexB,
+        data: bytes::Bytes::from_static(&[0, 0, 0, 1, 0x65, 0x88]),
+        pts: Timestamp::from_nanos(0),
+        dts: Timestamp::from_nanos(0),
+        is_keyframe: true,
+    });
+    let packets = || rig.delay.hook().status().store.expect("awake").packets;
+    wait_until("packet stored", || packets() == 1);
+    rig.storage.unwritable.store(true, Ordering::SeqCst);
+    let raise = || rig.delay.command(DelayCommand::Target(seconds(90)), false);
+    assert_eq!(raise(), Ok(()));
+    let storage = || rig.delay.readout().state.storage;
+    wait_until("word of the storage that failed", || {
+        storage() == StorageHealth::Failed
+    });
+    assert_eq!(rig.storage.media.opened(), 2);
+
+    assert_eq!(raise(), Ok(()));
+    assert_eq!(rig.storage.media.opened(), 3, "made again");
+    wait_until("storage for the delay", || {
+        rig.delay.hook().move_progress() == MoveProgress::Settled
+    });
+    assert_eq!(storage(), StorageHealth::Healthy);
+    assert_eq!(raise(), Ok(()));
+    assert_eq!(rig.storage.media.opened(), 3, "it holds the delay now");
+
+    // One that fails for a delay let go of since is no matter.
+    rig.storage.unwritable.store(true, Ordering::SeqCst);
+    rig.delay
+        .command(DelayCommand::Target(seconds(600)), false)
+        .expect("raised");
+    wait_until("word of the storage that failed", || {
+        storage() == StorageHealth::Failed
+    });
+    rig.delay
+        .command(DelayCommand::Target(seconds(90)), true)
+        .expect("lowered");
+    assert_eq!(storage(), StorageHealth::Healthy);
+    assert_eq!(rig.storage.media.opened(), 4);
     rig.delay.end();
     rig.assert_dormant();
 }
