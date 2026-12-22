@@ -38,7 +38,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_destinations::TABLE,
     super::french_platforms::TABLE,
     super::french_backup::TABLE,
-    super::french_panels::TABLE,
+    super::french_controls::TABLE,
     super::french_effects::TABLE,
     super::french_inspect::TABLE,
     super::french_service::TABLE,
@@ -65,7 +65,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
     super::french_hotkeys::SAME_AS_ENGLISH,
     super::french_destinations::SAME_AS_ENGLISH,
     super::french_backup::SAME_AS_ENGLISH,
-    super::french_panels::SAME_AS_ENGLISH,
+    super::french_controls::SAME_AS_ENGLISH,
     super::french_effects::SAME_AS_ENGLISH,
     super::french_inspect::SAME_AS_ENGLISH,
 ];

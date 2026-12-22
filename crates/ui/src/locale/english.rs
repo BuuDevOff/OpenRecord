@@ -36,7 +36,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_destinations::TABLE,
     super::english_platforms::TABLE,
     super::english_backup::TABLE,
-    super::english_panels::TABLE,
+    super::english_controls::TABLE,
     super::english_effects::TABLE,
     super::english_inspect::TABLE,
     super::english_service::TABLE,
@@ -58,7 +58,7 @@ pub(super) const MORE_FRAGMENTS: &[&[Key]] = &[
     super::english_causes::FRAGMENTS,
     super::english_destinations::FRAGMENTS,
     super::english_backup::FRAGMENTS,
-    super::english_panels::FRAGMENTS,
+    super::english_controls::FRAGMENTS,
     super::english_service::FRAGMENTS,
 ];
 
