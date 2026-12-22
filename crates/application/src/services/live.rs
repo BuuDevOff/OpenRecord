@@ -36,7 +36,10 @@
 //! ask for (each its profile's or its platform's documented maximum),
 //! and a destination whose profile names another codec than the
 //! pipeline's fails with [`StreamFailure::UnsupportedCodec`]. A profile's
-//! canvas, frame rate and audio bitrate are not applied: every
+//! frame rate and audio bitrate are not applied. Its canvas is applied
+//! with [`LiveService::with_canvases`] (ADR-0276, [`canvases`]): each
+//! other canvas's destinations are streamed from that canvas's own
+//! pipeline, with the same rules per canvas; without it every
 //! destination receives the program canvas. Through a relay, the
 //! profiles are not read.
 //!
@@ -80,6 +83,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+mod canvases;
 pub mod delay;
 pub mod relay;
 pub mod upload;
@@ -102,6 +106,7 @@ use crate::services::destinations::{
     DestinationError, DestinationService, MetadataOutcome, MetadataPublisher, PublishTarget,
     ResolvedTarget, StreamProfiles,
 };
+use crate::services::multi_canvas::CanvasStreams;
 use crate::services::program_output::{OutputError, ProgramOutputs, ProgramVideo, StreamHealth};
 use crate::services::streaming::{RetryError, StreamingError, StreamingService, TargetGate};
 
@@ -213,6 +218,8 @@ pub struct LiveService {
     metadata: Option<Arc<MetadataPublisher>>,
     metadata_outcomes: Mutex<Vec<MetadataOutcome>>,
     delay: Option<Arc<InstantDelay>>,
+    /// The streams of the canvases other than the program's (ADR-0276).
+    canvases: Option<Arc<CanvasStreams>>,
     setup: OnceLock<Result<String, String>>,
     state: Mutex<State>,
 }
@@ -244,6 +251,7 @@ impl LiveService {
             metadata: None,
             metadata_outcomes: Mutex::default(),
             delay: None,
+            canvases: None,
             setup: OnceLock::new(),
             state: Mutex::new(State::Idle { problem: None }),
         }
@@ -414,12 +422,21 @@ impl LiveService {
         let profiles = self.stream_profiles()?;
         let resolved = profiles.check(resolved);
         let count = resolved.len();
+        let resolved = self.split_by_canvas(resolved, &profiles)?;
+        if resolved.is_empty() {
+            return Ok(Started {
+                destinations: count,
+                relayed: false,
+            });
+        }
         let max_kbps = profiles.bitrate_cap(&resolved);
         let gate = move |target: &PublishTarget, layout: &StreamLayout| {
             profiles.codec_gate(target, layout)?;
             platform_gate(target, layout)
         };
-        let video = self.start_stream(max_kbps, resolved, &gate)?;
+        let video = self
+            .start_stream(max_kbps, resolved, &gate)
+            .inspect_err(|_| self.stop_canvases())?;
         info!(
             destinations = count,
             codec = ?video.codec,
@@ -683,6 +700,7 @@ impl GoLive for LiveService {
             *state = State::Stopping;
         }
         let stopped = self.outputs.stop_stream();
+        self.stop_canvases();
         if let Some(instant) = &self.delay {
             instant.end();
         }
@@ -716,7 +734,7 @@ impl GoLive for LiveService {
             profiles.codec_gate(target, layout)?;
             platform_gate(target, layout)
         };
-        self.outputs
+        self.outputs_of(destination)
             .retry_stream(destination, resolved, &gate)
             .map_err(|error| match error {
                 OutputError::NotStreaming | OutputError::Retry(RetryError::Ended) => {
@@ -734,7 +752,7 @@ impl GoLive for LiveService {
         if !matches!(*self.lock(), State::Live { .. }) {
             return Err(LiveError::NotLive);
         }
-        self.outputs
+        self.outputs_of(destination)
             .stop_stream_destination(destination)
             .map_err(|error| match error {
                 OutputError::NotStreaming | OutputError::Retry(RetryError::Ended) => {
@@ -756,7 +774,7 @@ impl GoLive for LiveService {
             profiles.codec_gate(target, layout)?;
             platform_gate(target, layout)
         };
-        self.outputs
+        self.outputs_of(destination)
             .start_stream_destination(destination, resolved, &gate)
             .map_err(|error| match error {
                 OutputError::NotStreaming | OutputError::Retry(RetryError::Ended) => {
