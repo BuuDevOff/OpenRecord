@@ -408,6 +408,31 @@ fn the_switches_saved_are_registered_at_start() {
 }
 
 #[test]
+fn with_no_switch_on_the_start_asks_the_system_for_nothing() {
+    // Nothing saved, then only a shortcut that is not offered in the
+    // background: the window opens and draws, and the adapter is never
+    // asked to register, so a start registers no system-wide key.
+    let mut kept = BackgroundHotkeys::new();
+    assert!(kept.insert(ToggleChat::name_for_type()));
+    for saved in [BackgroundHotkeys::new(), kept] {
+        let preferences = Arc::new(InMemoryPreferencesStore::default());
+        preferences
+            .save_background_hotkeys(&saved)
+            .expect("the store keeps them");
+        let mut opened = open_with(Arc::new(InMemoryGlobalHotkeys::default()), preferences);
+        let shortcuts = opened.shortcuts();
+        frames(&mut opened.cx, 5);
+        undrawn(&mut opened.cx, 5);
+        assert_eq!(opened.hotkeys.registrations(), 0, "{saved:?}");
+        assert!(!opened.hotkeys.is_registered());
+        let on = shortcuts.read_with(&opened.cx, |shortcuts, _| {
+            shortcuts.is_on(ToggleChat::name_for_type()) || shortcuts.is_on(record_id())
+        });
+        assert!(!on);
+    }
+}
+
+#[test]
 fn without_a_system_adapter_the_switch_says_global_shortcuts_are_not_available() {
     let mut app = TestAppContext::single();
     app.set_global(UiServices::in_memory());
