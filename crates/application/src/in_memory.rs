@@ -28,9 +28,9 @@ use crate::ports::audio_routing::{AudioPresetCodec, AudioRoutingRepository};
 use crate::ports::destinations::{CredentialKey, CredentialStore, DestinationRepository, Secret};
 use crate::ports::live::{GoLive, LiveError, LiveStatus};
 use crate::ports::preferences::{
-    is_valid_auto_remux, is_valid_recordings_folder, AppearancePreferences, AudioRoutingMode,
-    DiskSpaceLimits, DisplaySettings, FileSplitting, HotkeyOverrides, PreferencesStore,
-    ReplayPreferences, WindowPlacement,
+    is_valid_auto_remux, is_valid_recordings_folder, AdaptivePolicyPreferences,
+    AppearancePreferences, AudioRoutingMode, DiskSpaceLimits, DisplaySettings, FileSplitting,
+    HotkeyOverrides, PreferencesStore, ReplayPreferences, WindowPlacement,
 };
 use crate::ports::program::{CaptureTargets, PreviewFrame, PreviewStatus, ProgramPreview};
 use crate::ports::recorder::{
@@ -219,9 +219,27 @@ pub struct InMemoryPreferencesStore {
     display: Mutex<Option<DisplaySettings>>,
     hotkeys: Mutex<HotkeyOverrides>,
     window: Mutex<Option<WindowPlacement>>,
+    adaptive: Mutex<Option<AdaptivePolicyPreferences>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
+    fn adaptive_policy(&self) -> Result<Option<AdaptivePolicyPreferences>, ApplicationError> {
+        Ok(*self.adaptive.lock().map_err(|_| poisoned())?)
+    }
+
+    fn save_adaptive_policy(
+        &self,
+        policy: AdaptivePolicyPreferences,
+    ) -> Result<(), ApplicationError> {
+        if !policy.is_valid() {
+            return Err(ApplicationError::Adapter(
+                "the stream's lowest bitrate share is out of bounds".into(),
+            ));
+        }
+        *self.adaptive.lock().map_err(|_| poisoned())? = Some(policy);
+        Ok(())
+    }
+
     fn window_placement(&self) -> Result<Option<WindowPlacement>, ApplicationError> {
         Ok(self.window.lock().map_err(|_| poisoned())?.clone())
     }

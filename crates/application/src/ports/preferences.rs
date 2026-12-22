@@ -350,6 +350,48 @@ impl Default for DisplaySettings {
     }
 }
 
+/// The opt-in adaptive resource policy (`TASK.md` 13, ADR-0220): whether
+/// Open Record may lower what it costs while the machine is loaded, and
+/// how far. Off until the user turns it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct AdaptivePolicyPreferences {
+    /// Whether the policy acts at all.
+    pub enabled: bool,
+    /// Whether the policy may lower the stream's bitrate while a recording
+    /// shares the stream's encoder (ADR-0090), which lowers the
+    /// recording's bitrate too. Off by default: without it the policy
+    /// never changes a recording.
+    pub may_lower_recording: bool,
+    /// The lowest share of the stream's configured bitrate the policy may
+    /// go down to, in percent.
+    pub stream_floor_percent: u8,
+}
+
+impl AdaptivePolicyPreferences {
+    /// The lowest floor the user may choose, in percent.
+    pub const MIN_STREAM_FLOOR_PERCENT: u8 = 25;
+    /// Off, never the recording, and at most half the stream's bitrate
+    /// taken away when turned on.
+    pub const DEFAULT: Self = Self {
+        enabled: false,
+        may_lower_recording: false,
+        stream_floor_percent: 50,
+    };
+
+    /// Whether the floor is from [`Self::MIN_STREAM_FLOOR_PERCENT`] to
+    /// 100.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        (Self::MIN_STREAM_FLOOR_PERCENT..=100).contains(&self.stream_floor_percent)
+    }
+}
+
+impl Default for AdaptivePolicyPreferences {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// The largest window side and the farthest window corner from the
 /// desktop's origin kept, in logical pixels, either way.
 pub const MAX_WINDOW_EXTENT: i32 = 32_768;
@@ -757,6 +799,27 @@ pub trait PreferencesStore: Send + Sync {
         let _ = placement;
         Err(ApplicationError::NotImplemented(
             "this preferences store does not keep where the window was",
+        ))
+    }
+
+    /// The adaptive resource policy (ADR-0220), or `None` when the user
+    /// has not changed it: off. Never an invalid value: an adapter refuses
+    /// to store or return one. A store that does not keep it reads as
+    /// `None`.
+    fn adaptive_policy(&self) -> Result<Option<AdaptivePolicyPreferences>, ApplicationError> {
+        Ok(None)
+    }
+
+    /// Keep `policy`. Fails without changing anything when it is not
+    /// [valid](AdaptivePolicyPreferences::is_valid), or when the store
+    /// does not keep it.
+    fn save_adaptive_policy(
+        &self,
+        policy: AdaptivePolicyPreferences,
+    ) -> Result<(), ApplicationError> {
+        let _ = policy;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the adaptive policy",
         ))
     }
 }
@@ -1220,6 +1283,61 @@ mod tests {
             "{refused:?}"
         );
         assert_eq!(Older.canvas_set().unwrap(), None);
+    }
+
+    #[test]
+    fn the_adaptive_policy_is_off_by_default_and_never_lowers_a_recording() {
+        let policy = AdaptivePolicyPreferences::default();
+        assert_eq!(policy, AdaptivePolicyPreferences::DEFAULT);
+        assert!(!policy.enabled);
+        assert!(!policy.may_lower_recording);
+        assert!(policy.is_valid());
+        for floor in [25, 50, 100] {
+            let policy = AdaptivePolicyPreferences {
+                stream_floor_percent: floor,
+                ..AdaptivePolicyPreferences::DEFAULT
+            };
+            assert!(policy.is_valid(), "{floor}");
+        }
+        for floor in [0, 24, 101, 255] {
+            let policy = AdaptivePolicyPreferences {
+                stream_floor_percent: floor,
+                ..AdaptivePolicyPreferences::DEFAULT
+            };
+            assert!(!policy.is_valid(), "{floor}");
+        }
+    }
+
+    #[test]
+    fn a_store_that_keeps_no_adaptive_policy_reads_it_off_and_refuses_a_save() {
+        assert_eq!(Older.adaptive_policy().unwrap(), None);
+        let refused = Older.save_adaptive_policy(AdaptivePolicyPreferences {
+            enabled: true,
+            ..AdaptivePolicyPreferences::DEFAULT
+        });
+        assert!(
+            matches!(refused, Err(ApplicationError::NotImplemented(_))),
+            "{refused:?}"
+        );
+    }
+
+    #[test]
+    fn the_in_memory_store_keeps_a_valid_adaptive_policy_only() {
+        let store = crate::in_memory::InMemoryPreferencesStore::default();
+        assert_eq!(store.adaptive_policy().unwrap(), None);
+        let chosen = AdaptivePolicyPreferences {
+            enabled: true,
+            may_lower_recording: true,
+            stream_floor_percent: 70,
+        };
+        store.save_adaptive_policy(chosen).unwrap();
+        assert_eq!(store.adaptive_policy().unwrap(), Some(chosen));
+        let refused = store.save_adaptive_policy(AdaptivePolicyPreferences {
+            stream_floor_percent: 10,
+            ..chosen
+        });
+        assert!(refused.is_err());
+        assert_eq!(store.adaptive_policy().unwrap(), Some(chosen));
     }
 
     #[test]
