@@ -32,7 +32,10 @@
 //!   (ADR-0023) to every enabled destination. Video only. A stream still
 //!   running when the window closes is ended. The stream service's status
 //!   per destination feeds the Channels panel and the transport bar, and a
-//!   failed destination can be retried alone.
+//!   failed destination can be retried alone. Before a start the upload is
+//!   checked against the upload the user entered, and Go Live sends to the
+//!   user's relay instead when one is on (ADR-0179); both are kept in
+//!   `upload.json` beside the saved destination list.
 //! - Wrap the Record launcher with the automatic remux, which copies each
 //!   recording that stopped cleanly into classic MP4 when the preferences
 //!   ask for it (ADR-0122). At exit no remux starts from the exit's own
@@ -79,13 +82,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_application::ports::capture::VideoCapturePort;
+use openrecord_application::ports::live::upload::{InMemoryUploadSettings, UploadSettingsStore};
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::StillImageLoader;
 use openrecord_application::ports::recorder::{Recorder, RecordingLauncher};
 use openrecord_application::ports::updates::UpdateInstaller;
 use openrecord_application::services::audio_routing::AudioRoutingService;
 use openrecord_application::services::destination_audio_sync::RoutingAwareDestinations;
+use openrecord_application::services::live::relay::UploadService;
 use openrecord_application::services::live::LiveService;
+use openrecord_application::services::program_output::ProgramOutputs;
 use openrecord_application::services::program_preview::{
     PreviewConfig, PreviewPorts, ProgramPreviewService,
 };
@@ -109,8 +115,8 @@ use openrecord_storage::scenes::JsonSceneLibrary;
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
     JsonAudioPresetCodec, JsonAudioRoutingRepository, JsonDestinationRepository,
-    JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles, OsCredentialStore,
-    AUDIO_ROUTING_FILE,
+    JsonEffectPresetFiles, JsonPreferencesStore, JsonSceneFiles, JsonUploadSettingsStore,
+    OsCredentialStore, AUDIO_ROUTING_FILE, UPLOAD_SETTINGS_FILE,
 };
 use openrecord_streaming::{RtmpConfig, RtmpTransport};
 use openrecord_ui::{
@@ -230,19 +236,7 @@ fn main() {
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
     // The Go Live control (ADR-0072): the enabled destinations of the
     // destination service, over the program pipeline.
-    let streaming = Arc::new(StreamingService::new(
-        Arc::new(RtmpTransport::new(RtmpConfig::default())),
-        StreamingConfig::default(),
-    ));
-    // Its status per destination feeds the Channels panel and the
-    // transport bar.
-    services.stream_status = Arc::clone(&streaming) as _;
-    let live = Arc::new(LiveService::new(
-        program.outputs,
-        streaming,
-        Arc::clone(&services.destination_service),
-    ));
-    services.live = Arc::clone(&live) as _;
+    let live = go_live(&mut services, program.outputs);
     let saved_scenes = (services.scenes.persistence == ScenePersistence::Saved)
         .then(|| Arc::clone(&services.scenes.service));
     openrecord_ui::run(services);
@@ -287,6 +281,66 @@ fn record_control(
         valve,
     );
     (recorder, remux_jobs)
+}
+
+/// The Go Live control (ADR-0072) over `outputs`: the enabled
+/// destinations of the destination service of `services`, over RTMP and
+/// RTMPS (ADR-0023). Its status per destination goes to `services` for
+/// the Channels panel and the transport bar. Before a start the upload is
+/// checked, and it streams to the relay when one is on (ADR-0179), as
+/// [`upload_service`] keeps them.
+fn go_live(services: &mut UiServices, outputs: Arc<ProgramOutputs>) -> Arc<LiveService> {
+    let streaming = Arc::new(StreamingService::new(
+        Arc::new(RtmpTransport::new(RtmpConfig::default())),
+        StreamingConfig::default(),
+    ));
+    services.stream_status = Arc::clone(&streaming) as _;
+    // Saved beside the destination list when it is the saved one.
+    let upload_dir = (services.persistence == Persistence::Saved)
+        .then(openrecord_storage::config_dir)
+        .flatten();
+    let upload = upload_service(services, upload_dir.as_deref());
+    let live = Arc::new(
+        LiveService::new(
+            outputs,
+            streaming,
+            Arc::clone(&services.destination_service),
+        )
+        .with_upload(upload),
+    );
+    services.live = Arc::clone(&live) as _;
+    live
+}
+
+/// The upload the user entered and the optional relay (ADR-0179), over
+/// the destination service and credential store of `services`, the relay's
+/// key kept where the destinations keep theirs. The settings are kept in
+/// `upload.json` in `dir`, the per-user config directory, when there is
+/// one: the destination list is saved; in memory otherwise.
+fn upload_service(services: &UiServices, dir: Option<&Path>) -> Arc<UploadService> {
+    Arc::new(UploadService::new(
+        upload_settings(dir),
+        Arc::clone(&services.credentials),
+        Arc::clone(&services.destination_service),
+    ))
+}
+
+/// The upload settings in `upload.json` of `dir`, or in memory without
+/// one or when the file cannot be used. A file that cannot be read is
+/// left as it was and the defaults apply until the user changes them.
+fn upload_settings(dir: Option<&Path>) -> Arc<dyn UploadSettingsStore> {
+    if let Some(dir) = dir {
+        match JsonUploadSettingsStore::open(dir.join(UPLOAD_SETTINGS_FILE)) {
+            Ok(opened) => {
+                if let Some(unread) = opened.unread {
+                    warn!(%unread, "the upload settings were not read; the defaults apply until they change");
+                }
+                return Arc::new(opened.store);
+            }
+            Err(error) => warn!(%error, "the upload settings are kept in memory for this session"),
+        }
+    }
+    Arc::new(InMemoryUploadSettings::default())
 }
 
 /// The audio routing kept in `path` (`audio-routing.json`, ADR-0021). An

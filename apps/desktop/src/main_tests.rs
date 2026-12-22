@@ -196,3 +196,41 @@ fn the_preview_draws_text_sources_with_the_system_fonts() {
     }
     preview.stop();
 }
+
+#[test]
+fn the_upload_settings_are_kept_beside_the_saved_destinations() {
+    let scratch = Scratch::new("upload-settings");
+    let services = UiServices::in_memory();
+    let upload = upload_service(&services, Some(&scratch.0));
+    assert_eq!(upload.settings().unwrap().upload_kbps, None);
+    upload.set_upload(Some(20_000)).unwrap();
+    assert_eq!(file_names(&scratch.0), [UPLOAD_SETTINGS_FILE]);
+    // The next run reads them back.
+    let reopened = upload_service(&services, Some(&scratch.0));
+    assert_eq!(reopened.settings().unwrap().upload_kbps, Some(20_000));
+}
+
+#[test]
+fn without_a_saved_list_or_with_an_unreadable_file_the_upload_settings_start_empty() {
+    let services = UiServices::in_memory();
+    let in_memory = upload_service(&services, None);
+    in_memory.set_upload(Some(8_000)).unwrap();
+    assert_eq!(in_memory.settings().unwrap().upload_kbps, Some(8_000));
+    assert_eq!(
+        upload_service(&services, None)
+            .settings()
+            .unwrap()
+            .upload_kbps,
+        None
+    );
+    // A file this build cannot read is left as it was.
+    let scratch = Scratch::new("upload-settings-corrupt");
+    let file = scratch.0.join(UPLOAD_SETTINGS_FILE);
+    std::fs::write(&file, b"not json").unwrap();
+    let upload = upload_service(&services, Some(&scratch.0));
+    assert_eq!(
+        upload.settings().unwrap(),
+        openrecord_application::ports::live::upload::UploadSettings::default()
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), b"not json");
+}
