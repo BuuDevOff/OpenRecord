@@ -198,6 +198,7 @@ supersede an earlier one; we never edit history.
 | [0263](0263-saved-encoder-settings-reach-record-and-go-live.md) | Saved encoder settings reach Record and Go Live | proposed |
 | [0264](0264-classic-mp4-and-mov-recordings-finished-in-place.md) | Classic MP4 and MOV recordings, finished in place | proposed |
 | [0267](0267-stats-panel-fed-in-the-app.md) | The Stats panel fed by the app's own producers | proposed |
+| [0269](0269-plugin-processes-in-a-job-object.md) | Plugin processes in a job object, with their limits and only their pipes | proposed |
 | [0272](0272-numeric-transform-editor-and-several-items-arranged-together.md) | Numeric transform editor, and several items arranged together | proposed |
 
 ## Writing a new ADR
