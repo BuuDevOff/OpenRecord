@@ -82,6 +82,7 @@ use crate::preview_quality::PreviewQuality;
 use crate::services::UiServices;
 use crate::theme::{Appearance, Palette};
 use crate::tokens::{design, font_size, px, radius, spacing, ui_scale};
+use crate::views::projector::menu::ProjectorButton;
 use crate::views::shell::Shell;
 
 /// Width over height of the PC canvas.
@@ -132,6 +133,8 @@ pub struct PreviewStage {
     rail: Entity<ScenesRail>,
     /// Focus of the stage, given by a press on the canvas, for the keys.
     focus: FocusHandle,
+    /// The projector menu of the header (ADR-0334), where there is one.
+    projector: Option<Entity<ProjectorButton>>,
     /// Sizes the preview drew the sources at.
     sizes: Arc<HashMap<SourceId, CanvasSize>>,
     /// The active scene as it is now, laid out by the last render, for
@@ -264,6 +267,7 @@ impl PreviewStage {
             subscriptions: vec![appearance, quality, selection, exposure],
             rail,
             focus: cx.focus_handle(),
+            projector: ProjectorButton::new(cx),
             sizes: Arc::default(),
             layout: Rc::default(),
             drag: None,
@@ -872,6 +876,7 @@ impl Render for PreviewStage {
                     .truncate(),
             );
         }
+        header = header.children(self.projector.clone());
         let panel = glass_panel(&palette)
             .track_focus(&self.focus)
             .key_context(KEY_CONTEXT)

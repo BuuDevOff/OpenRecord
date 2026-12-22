@@ -2257,6 +2257,41 @@ keys! {
     /// How plugins will run.
     MarketplaceSandbox = "marketplace.sandbox",
 
+    // The fullscreen projectors (ADR-0166, ADR-0334).
+    /// The button of the projector menu, and the menu's name.
+    ProjectorButton = "projector.button",
+    /// What the system calls a projector's window.
+    ProjectorWindowTitle = "projector.window_title",
+    /// The section of the scene being prepared.
+    ProjectorPreview = "projector.preview",
+    /// The section of the Program of `{canvas}`.
+    ProjectorProgram = "projector.program",
+    /// The display `{number}`, `{width}` by `{height}`.
+    ProjectorDisplay = "projector.display",
+    /// Beside the main display.
+    ProjectorMainDisplay = "projector.main_display",
+    /// Beside a display that shows the projector already.
+    ProjectorShowing = "projector.showing",
+    /// The entry that closes them all.
+    ProjectorCloseAll = "projector.close_all",
+    /// Under the entries: the key that closes a projector.
+    ProjectorEscape = "projector.escape",
+    /// A projector closed: its display is gone.
+    ProjectorClosedDisplay = "projector.closed_display",
+    /// A projector closed: its canvas is off.
+    ProjectorClosedCanvas = "projector.closed_canvas",
+    /// A projector closed: its scene is gone.
+    ProjectorClosedScene = "projector.closed_scene",
+    /// The system opened no window.
+    ProjectorNotOpened = "projector.not_opened",
+    /// A projector asked for on a display that is gone.
+    ProjectorNoDisplay = "projector.no_display",
+    /// A projector asked for of a canvas that is off.
+    ProjectorNoCanvas = "projector.no_canvas",
+    /// A projector asked for of a scene that is gone.
+    ProjectorNoScene = "projector.no_scene",
+    /// A build without projectors.
+    ProjectorUnavailable = "projector.unavailable",
     // Settings > Advanced: the System section (TASK.md 3.2, ADR-0167).
     /// The System section's title on the Advanced page.
     SystemTitle = "settings.system.title",

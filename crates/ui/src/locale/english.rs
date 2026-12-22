@@ -12,6 +12,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::english_production::TABLE,
     super::english_audio::TABLE,
     super::english_search::TABLE,
+    super::english_projectors::TABLE,
     super::english_recovery::TABLE,
     super::english_library::TABLE,
     super::english_indicators::TABLE,
@@ -68,8 +69,8 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LanguageScope,
-        "Still in English: the Destinations and Hotkeys pages, the settings backup, the \
-         projector windows and, in Production, the scenes and \
+        "Still in English: the Destinations and Hotkeys pages, the settings backup \
+         and, in Production, the scenes and \
          sources, the source inspector, studio mode, the channels, the workspace menu, \
          the mixer's effects, some controls, and the reasons and errors Open Record passes \
          on. The rest is translated.",

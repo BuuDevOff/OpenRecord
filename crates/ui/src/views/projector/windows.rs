@@ -22,6 +22,7 @@ use openrecord_application::ports::projector::{ProjectorWindow, ProjectorWindows
 use openrecord_domain::projector::{ProjectorId, Screen, ScreenBounds, ScreenKey};
 
 use super::{FeedFactory, OnClose, ProjectorView};
+use crate::locale::{self, text, Key};
 
 /// A projector's window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,7 +113,7 @@ impl ProjectorWindows for GpuiProjectorWindows<'_> {
             .into_iter()
             .find(|display| key(display.as_ref()) == window.screen.key)
         else {
-            return Err("That display is not connected.".to_owned());
+            return Err(text(Key::ProjectorNoDisplay, locale::language(self.cx)).to_owned());
         };
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Fullscreen(display.bounds())),
@@ -129,6 +130,8 @@ impl ProjectorWindows for GpuiProjectorWindows<'_> {
         let canvas = window.canvas;
         let on_close = self.on_close.clone();
         let opening = self.cx.open_window(options, move |window, cx| {
+            // No title bar shows it; the taskbar and the switchers do.
+            window.set_window_title(text(Key::ProjectorWindowTitle, locale::language(cx)));
             cx.new(|cx| ProjectorView::new(id, feed, canvas, on_close, window, cx))
         });
         if let Some(Slot::Open(former)) = self.open.insert(id, Slot::Opening) {

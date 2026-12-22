@@ -14,6 +14,7 @@ pub(super) const TABLES: &[&[(Key, &str)]] = &[
     super::french_production::TABLE,
     super::french_audio::TABLE,
     super::french_search::TABLE,
+    super::french_projectors::TABLE,
     super::french_recovery::TABLE,
     super::french_library::TABLE,
     super::french_indicators::TABLE,
@@ -93,7 +94,7 @@ const TABLE: &[(Key, &str)] = &[
     (
         Key::LanguageScope,
         "Encore en anglais\u{a0}: les pages Destinations et Raccourcis, la sauvegarde \
-         des paramètres, les fenêtres de projection et, \
+         des paramètres et, \
          dans Production, les scènes et les sources, l’inspecteur de source, le mode \
          studio, les chaînes, le menu de l’espace de travail, les effets de la table de \
          mixage, quelques commandes, ainsi que les motifs et les erreurs qu’Open Record \

@@ -648,6 +648,14 @@ pub(crate) fn post(notification: Notification, cx: &mut App) {
     });
 }
 
+/// What the window's notifications say, newest first.
+#[cfg(test)]
+pub(crate) fn said(cx: &App) -> Vec<String> {
+    let title = |posted: &Posted| posted.notification.title.to_string();
+    cx.try_global::<NotificationsHandle>()
+        .map_or_default(|handle| handle.0.read(cx).centre.all().map(title).collect())
+}
+
 /// Whether the window's notifications can tell the system, then whether
 /// the user's switch is on; `None` before they exist.
 pub(crate) fn system_notices(cx: &App) -> Option<(bool, bool)> {

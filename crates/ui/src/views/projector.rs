@@ -10,6 +10,8 @@
 //!   Escape closes it. Every call to the feed, and the copy of each new
 //!   frame, runs on the background executor, as the preview stage's do:
 //!   a feed's `stop` waits for its captures to close.
+//! - [`control`] opens projectors from the app's menus ([`menu`]), closes
+//!   the ones that lose what they show and says so (ADR-0334).
 //! - [`ProjectorHost`] is the GPUI global that keeps the
 //!   [`ProjectorService`] and the open windows: it opens a projector
 //!   window through [`windows::GpuiProjectorWindows`], the GPUI adapter of
@@ -20,10 +22,13 @@
 //!
 //! [`ProjectorWindows`]: openrecord_application::ports::projector::ProjectorWindows
 
-pub(crate) mod windows;
-
+pub(crate) mod control;
+#[cfg(test)]
+mod control_tests;
+pub(crate) mod menu;
 #[cfg(test)]
 mod tests;
+pub(crate) mod windows;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -32,7 +37,7 @@ use std::time::Duration;
 
 use gpui::{
     div, img, prelude::*, App, Context, FocusHandle, Global, ImageSource, KeyDownEvent,
-    RenderImage, Rgba, Task, Window, WindowHandle,
+    RenderImage, Rgba, Subscription, Task, Window, WindowHandle,
 };
 use openrecord_application::ports::program::{PreviewFrame, ProgramPreview};
 use openrecord_application::ports::projector::ProjectorWindow;
@@ -43,7 +48,10 @@ use openrecord_domain::projector::{
 };
 use openrecord_domain::scene::SceneCollection;
 
+use self::control::Shape;
 use self::windows::{GpuiProjectorWindows, Slot};
+use crate::locale::{self, text, Key};
+use crate::native::notifications::NotificationTone;
 
 /// How often the projector looks for a newer frame: about 60 times a
 /// second.
@@ -331,6 +339,14 @@ pub struct ProjectorHost {
     service: ProjectorService,
     windows: HashMap<ProjectorId, Slot>,
     feed: FeedFactory,
+    /// What each window opened from the app's menus was made for.
+    shapes: HashMap<ProjectorId, Option<Shape>>,
+    /// The scene collection the projectors were last checked against.
+    collection: Option<u64>,
+    /// Whether the open projectors are being checked now and then.
+    watching: bool,
+    /// The main window's end and the displays, followed for the app.
+    wired: Vec<Subscription>,
 }
 
 impl Global for ProjectorHost {}
@@ -343,6 +359,10 @@ impl ProjectorHost {
             service: ProjectorService::new(),
             windows: HashMap::new(),
             feed,
+            shapes: HashMap::new(),
+            collection: None,
+            watching: false,
+            wired: Vec::new(),
         }
     }
 
@@ -382,9 +402,8 @@ impl ProjectorHost {
             service.open(windows, source, screen, canvases, scenes)
         })
         .unwrap_or_else(|| {
-            Err(OpenProjectorError::Window(
-                "Projectors are not available in this build.".to_owned(),
-            ))
+            let reason = text(Key::ProjectorUnavailable, locale::current());
+            Err(OpenProjectorError::Window(reason.to_owned()))
         })
     }
 
@@ -437,6 +456,7 @@ impl std::fmt::Debug for ProjectorHost {
         f.debug_struct("ProjectorHost")
             .field("service", &self.service)
             .field("windows", &self.windows.len())
+            .field("watching", &self.watching)
             .finish_non_exhaustive()
     }
 }
@@ -467,6 +487,7 @@ fn window_opened(
                 let host = cx.global_mut::<ProjectorHost>();
                 host.windows.remove(&id);
                 host.service.window_closed(id);
+                control::say(NotificationTone::Failure, Key::ProjectorNotOpened, cx);
             }
         }
     }

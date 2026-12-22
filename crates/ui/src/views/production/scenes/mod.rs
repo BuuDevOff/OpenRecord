@@ -32,6 +32,7 @@ mod media_settings;
 mod media_settings_tests;
 mod menus;
 mod model;
+mod projector_menu;
 mod scene_list;
 mod slideshow_settings;
 #[cfg(all(test, debug_assertions))]
@@ -198,6 +199,8 @@ pub struct ScenesRail {
     /// The press that last closed a menu, so the button that opened it
     /// does not reopen it on the same press.
     dismissed: Option<(MenuKind, Point<Pixels>)>,
+    /// What the open menu shows fullscreen, and on which displays.
+    projection: projector_menu::Projection,
     /// The displays and windows a capture source's menu lists.
     captures: CaptureLists,
     /// The listing of the displays in flight.
@@ -283,6 +286,7 @@ impl ScenesRail {
             collection: collections::CollectionMenu::new(cx),
             safe_areas: false,
             dismissed: None,
+            projection: projector_menu::Projection::default(),
             captures: CaptureLists::default(),
             displays_task: None,
             windows_task: None,
@@ -980,6 +984,7 @@ impl ScenesRail {
             return_focus,
         });
         self.pending_focus = Some(self.focus.menu.clone());
+        self.list_displays(kind, cx);
         self.refresh_targets_for(kind, cx);
         cx.notify();
     }
@@ -1140,6 +1145,7 @@ impl ScenesRail {
             Command::ImportCollection => self.import_collection(cx),
             Command::ShowSafeAreas(show) => self.safe_areas = show,
             Command::Reconnect(source) => self.reconnect_source(source, cx),
+            Command::Project(display) => self.project(display, cx),
             Command::EditTransform => {
                 window.dispatch_action(Box::new(super::transform::EditTransform), cx);
             }

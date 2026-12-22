@@ -157,6 +157,9 @@ pub(super) enum Command {
     Reconnect(SourceId),
     /// Open the transform editor on the selection (ADR-0272).
     EditTransform,
+    /// Show the scene of the menu, or the Preview, fullscreen on display
+    /// number `usize` of the list shown (ADR-0334).
+    Project(usize),
 }
 
 /// How the Transform section places an item on the canvas (ADR-0029).
@@ -518,7 +521,11 @@ impl ScenesRail {
     /// The lines of the open menu, from the current state.
     pub(super) fn menu_lines(&self, kind: MenuKind) -> Vec<MenuLine> {
         match kind {
-            MenuKind::Scene(scene) => scene_menu(&self.snapshot, scene),
+            MenuKind::Scene(scene) => {
+                let mut lines = scene_menu(&self.snapshot, scene);
+                lines.extend(self.projector_lines());
+                lines
+            }
             MenuKind::Item(item) => self.active_scene().map_or_default(|scene| {
                 let mut lines = self.status_lines(item);
                 lines.extend(self.playing_lines(item));
@@ -546,7 +553,11 @@ impl ScenesRail {
                 more_menu(self.undo, self.redo, unavailable, export)
             }
             MenuKind::Collections => self.collection_lines(),
-            MenuKind::Canvas => canvas_menu(self.safe_areas, self.undo, self.redo),
+            MenuKind::Canvas => {
+                let mut lines = canvas_menu(self.safe_areas, self.undo, self.redo);
+                lines.extend(self.projector_lines());
+                lines
+            }
         }
     }
 

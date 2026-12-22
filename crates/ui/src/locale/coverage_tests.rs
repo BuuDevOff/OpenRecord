@@ -213,8 +213,6 @@ const NOT_COVERED: &[(&str, &str)] = &[
         "views/production/workspace/state.rs",
         "still English: the workspace menu and its states",
     ),
-    ("views/projector.rs", "still English"),
-    ("views/projector/windows.rs", "still English"),
     (
         "views/settings/backup.rs",
         "still English: a Settings page or its parts",
@@ -287,7 +285,6 @@ const STILL_ENGLISH: &[(&str, &str, &str)] = &[
     ),
     ("views/settings/hotkeys", "Hotkeys", "Raccourcis"),
     ("views/settings/backup.rs", "settings backup", "sauvegarde"),
-    ("views/projector", "projector windows", "projection"),
     (
         "views/production/scenes/",
         "scenes and sources",
@@ -371,6 +368,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
         "components/text_input/buffer.rs",
         "Display",
         "a type's name in its Debug output, never shown",
+    ),
+    (
+        "views/projector.rs",
+        "a projector window could not be opened",
+        "a log line, never shown",
     ),
     (
         "views/settings/audio_devices.rs",

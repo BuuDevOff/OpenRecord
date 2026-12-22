@@ -34,6 +34,7 @@ use openrecord_application::ports::live::GoLive;
 use openrecord_application::ports::notifications::SystemNotifier;
 use openrecord_application::ports::preferences::PreferencesStore;
 use openrecord_application::ports::program::{CaptureTargets, ProgramPreview};
+use openrecord_application::ports::projector::ProjectorFeeds;
 use openrecord_application::ports::recorder::Recorder;
 use openrecord_application::ports::recordings_folder::RecordingsFolderSettings;
 use openrecord_application::ports::resources::{
@@ -367,6 +368,9 @@ pub struct UiServices {
     /// Studio mode: the shared studio, its Program view and its stingers
     /// (ADR-0194).
     pub studio: StudioServices,
+    /// What the fullscreen projectors draw (ADR-0334). `None`: no menu
+    /// offers a projector.
+    pub projector_feeds: Option<Arc<dyn ProjectorFeeds>>,
     /// What capture sources can point at, for the source menu.
     pub capture_targets: Arc<dyn CaptureTargets>,
     /// Where the displays sit and a still picture of each, for a display
@@ -557,6 +561,7 @@ impl UiServices {
             scenes: SceneServices::in_memory(),
             preview: Arc::clone(&preview) as Arc<dyn ProgramPreview>,
             studio: StudioServices::none(),
+            projector_feeds: None,
             capture_targets: preview,
             display_pictures: Arc::new(NoDisplayPictures::new(
                 "The displays cannot be pictured in this build.",

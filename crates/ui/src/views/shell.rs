@@ -147,6 +147,8 @@ impl Shell {
             None,
             backdrop::animate_resizes(settings),
         );
+        // Before the stage, whose header has the projector menu (ADR-0334).
+        super::projector::control::install(window, cx);
         let production = cx.new(ProductionView::new);
         // The display settings (ADR-0161): the interface scale, the motion
         // and the preview detail. Without saved ones, the motion an older
