@@ -42,7 +42,9 @@ second way to delete a recording besides the recovery report's
    then says the file's name, never its folder, with "Show in folder",
    which looks for the file first and says when it was moved. The note
    stays under the pointer on Replay or Screenshot, since a click leaves
-   the pointer there, and gives way at the next Record or Go Live press.
+   the pointer there, and gives way after ten seconds or at the next
+   Record or Go Live press, so the recorder's and the stream's own
+   sentences (a low disk, a stop on their own) are not hidden.
    The views log nothing about these files.
 3. **The library** is a dock of the right rail (ADR-0041), opened by a
    Library button where the bar has room (1360 px and wider, measured by
