@@ -63,12 +63,12 @@ Every ADR named here is Proposed.
 | 5.2 game | 3 | how to capture games (window capture or an injected hook, 4.1c): no ADR, the owner's choice |
 | 5.2 slideshow | 4 | the preview does not read a folder (Record and Go Live do) |
 | 5.2 video file | 4 | the preview does not play it; no sound |
-| 5.2 audio file | 4 | no screen adds one |
+| 5.2 audio file | 4 | in studio mode it follows the Preview's scene, not the Program's (ADR-0274); WAV only; heard on a device in the app |
 | 5.2 text | 2 | a look in the preview and in a recording |
 | 5.2 browser/widget | 3 | see 5.3 |
 | 5.2 chat | 4 | the source is saved and its frame is drawn by the compositor, but the scene inputs do not feed it yet |
 | 5.2 alerts | 4 | saved and edited from its menu (ADR-0239), but the scene inputs do not draw it yet |
-| 5.2 media playlist | 4 | not started |
+| 5.2 media playlist | 4 | no sound, as a video file has none (ADR-0274); a look in the app |
 | 5.2 network source | 3 | protocols and any SDK (NDI is proprietary) are the owner's choice |
 | 5.2 plugin source | 4 | waits for the plugin host's `VideoSource` capability (section 12) |
 | 5.2a | 2 | a real camera captured: the live test is ignored, for the owner |
@@ -228,8 +228,15 @@ How each is opened is in
 ### Audio file (list 4)
 
 - Evidence (present): a WAV file played as an audio routing input
-  (e680d67e, ADR-0173), `audio_routing/audio_files.rs`.
-- Gap (code): no screen adds one.
+  (e680d67e, ADR-0173), `audio_routing/audio_files.rs`. Since
+  ADR-0274, a source kind saved with the scene, added from the Add
+  source menu with its own menu (`media_settings_tests`), linked to a
+  routing input of its own and heard while the active scene places it
+  (`audio_routing/scene_files_tests.rs`), followed by the app
+  (`scene_audio_tests`).
+- Gap (code): in studio mode it is heard while the Preview shows its
+  scene, not the Program; files other than WAV. Gap (look): heard on a
+  device in the app.
 
 ### Text (list 2)
 
@@ -262,7 +269,15 @@ How each is opened is in
 
 ### Media playlist (list 4)
 
-- Not started: no source kind, no ADR.
+- Evidence (present): ADR-0274; the settings and play order
+  (`media_playlist` tests in the domain), file version 11
+  (`schema/media_tests.rs`), the input through the video file reader
+  with a fake reader (`inputs/playlist_tests.rs`), two generated clips
+  played one after the other by Media Foundation on the program canvas
+  (`video_file_source`), the board both canvases write to
+  (`scene/playlists.rs`), the item's menu (`media_settings_tests`).
+- Gap (code): the videos' sound, as for a video file. Gap (look): seen
+  in the app.
 
 ### Network source (list 3)
 
@@ -478,8 +493,9 @@ snapping, guides and handles (5.4b), 5.4 context menus and shortcuts
 ## 4. Still lacking code
 
 - 5.2 slideshow: a folder in the preview. 5.2 video file: the preview
-  and the sound. 5.2 audio file: a screen that adds one. 5.2 chat and
-  alerts: drawn through the scene inputs. 5.2 media playlist: not started. 5.2 plugin source:
+  and the sound. 5.2 chat and alerts: drawn through the scene inputs.
+  5.2 audio file: the Program's scene in studio mode. 5.2 media
+  playlist: the videos' sound. 5.2 plugin source:
   section 12.
 - 5.4 per-item scale filter (ADR-0272, decision 6).
 - 5.5 and 5.8: more than one program canvas on the running pipeline.
