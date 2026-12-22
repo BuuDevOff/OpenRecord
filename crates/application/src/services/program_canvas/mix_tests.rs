@@ -145,7 +145,13 @@ struct Rig {
 /// with `transition`, and a canvas following the PC Program that mixes
 /// with a transition composer, failing when `fails`.
 fn rig(transition: Transition, fails: bool) -> Rig {
-    let scenes = Arc::new(SceneService::in_memory());
+    let (scenes, second) = two_scenes();
+    rig_over(Arc::new(scenes), second, transition, fails)
+}
+
+/// An active scene of one colour, then a second of three, returned.
+fn two_scenes() -> (SceneService, SceneId) {
+    let scenes = SceneService::in_memory();
     let color = SourceKindTag::Color.default_kind();
     let first = scenes.add_scene(Some("First")).unwrap();
     scenes.set_active(first).unwrap();
@@ -154,6 +160,15 @@ fn rig(transition: Transition, fails: bool) -> Rig {
     for _ in 0..3 {
         scenes.add_source(second, color.clone(), None).unwrap();
     }
+    (scenes, second)
+}
+
+fn rig_over(
+    scenes: Arc<SceneService>,
+    second: SceneId,
+    transition: Transition,
+    fails: bool,
+) -> Rig {
     let studio = Arc::new(StudioService::new(Arc::clone(&scenes)));
     studio.set_canvas_transition(CanvasTarget::Both, transition);
     let program = FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc);
@@ -368,4 +383,53 @@ fn a_mix_that_fails_is_drawn_as_a_cut() {
     opened.session.stop().unwrap();
     let delivered: Vec<_> = opened.frames.try_iter().collect();
     assert!(delivered.iter().any(|frame| frame.capture_pts == ms(300)));
+}
+
+/// Identifiers are per collection (ADR-0129): a switch made while a fade
+/// plays ends the fade, even when the new active scene has the number of
+/// the scene that was coming, which leaves the Program's number as it was.
+/// The scene that has the number of the one going out was never on air.
+#[test]
+fn a_collection_switched_during_a_fade_mixes_no_scene_of_the_new_one() {
+    use crate::in_memory::InMemorySceneLibrary;
+    use crate::ports::scenes::SceneCollectionLibrary;
+    use crate::services::scene::SceneCollections;
+
+    let (scenes, second) = two_scenes();
+    let first = scenes.active().unwrap();
+    let library = Arc::new(InMemorySceneLibrary::default());
+    library.create(&scenes.document()).unwrap();
+    // The other collection: the same numbers, two layers in the scene
+    // that goes out and four in the one coming, which is active there.
+    let color = SourceKindTag::Color.default_kind();
+    scenes.add_source(first, color.clone(), None).unwrap();
+    scenes.add_source(second, color, None).unwrap();
+    scenes.set_active(second).unwrap();
+    let other = library.create(&scenes.document()).unwrap();
+    let collections = SceneCollections::open(library).unwrap().collections;
+    let rig = rig_over(
+        Arc::clone(collections.service()),
+        second,
+        Transition::fade(1_000).unwrap(),
+        false,
+    );
+    let mut opened = open(&rig);
+    call_where(&rig, |call| is_scene_of(call, 1));
+    rig.clock.set_ms(10);
+    rig.studio.pick_scene(CanvasTarget::Both, second).unwrap();
+    call_where(&rig, |call| matches!(call, Call::Mix { .. }));
+
+    collections.switch(&other).unwrap();
+    call_where(&rig, |call| is_scene_of(call, 4));
+    // A canvas that starts now does not play the former change either.
+    let mut late = open(&rig);
+    for call in next_calls(&rig, 20) {
+        assert!(is_scene_of(&call, 4), "{call:?}");
+    }
+    let mixed_new = rig.calls.lock().unwrap().iter().any(|call| {
+        matches!(call, Call::Mix { from, to, .. } if from.layers.len() == 2 || to.layers.len() == 4)
+    });
+    assert!(!mixed_new);
+    late.session.stop().unwrap();
+    opened.session.stop().unwrap();
 }

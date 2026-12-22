@@ -80,6 +80,9 @@ pub struct ProgramTrack {
     polled: u64,
     /// The revision of the last Program change taken.
     taken: u64,
+    /// The collection opened (`StudioService::opened`) the scenes below
+    /// are of.
+    opened: u64,
     /// The scene on air once any transition ends.
     on_air: Option<SceneId>,
     running: Option<Running>,
@@ -97,6 +100,7 @@ impl ProgramTrack {
             canvas,
             polled,
             taken,
+            opened: studio.opened(),
             on_air: studio.program(canvas),
             running: None,
         }
@@ -118,7 +122,8 @@ impl ProgramTrack {
     /// timestamps that do not go back. A Program change made while a
     /// transition draws ends that transition at once and starts the new
     /// one from the scene it was going to, which is the new change's
-    /// outgoing Program.
+    /// outgoing Program. A collection switch ends it too, on the new active
+    /// scene: its scenes are gone, whatever now has their numbers.
     pub fn frame(&mut self, studio: &StudioService, now: Timestamp) -> ProgramFrame {
         let revision = studio.revision();
         if revision != self.polled {
@@ -144,6 +149,11 @@ impl ProgramTrack {
     /// a new Program change, or follow the Program if it moved without
     /// one this track saw.
     fn take_changes(&mut self, studio: &StudioService, now: Timestamp) {
+        let opened = studio.opened();
+        if opened != self.opened {
+            self.opened = opened;
+            self.running = None;
+        }
         let program = studio.program(self.canvas);
         let last = studio
             .last_change(self.canvas)

@@ -213,8 +213,10 @@ impl StudioService {
 
     /// The last Program change of `canvas`, and so the transition to
     /// show it with, stamped with its revision; `None` before the first
-    /// change. Other changes (a Preview pick, the transition value) raise
-    /// [`revision`](Self::revision) but not this stamp.
+    /// change, and after a collection switch until the next one: the scenes
+    /// it names were the former collection's. Other changes (a Preview pick,
+    /// the transition value) raise [`revision`](Self::revision) but not this
+    /// stamp.
     pub fn last_change(&self, canvas: StudioCanvas) -> Option<LastChange> {
         self.state().last[index(canvas)]
     }
@@ -227,6 +229,13 @@ impl StudioService {
     /// [`revision`](Self::revision).
     pub fn program_scenes(&self, canvas: StudioCanvas) -> Option<Arc<SceneCollection>> {
         self.state().frozen.get(canvas)
+    }
+
+    /// The scene service's [`SceneService::opened`] the studio's scenes are
+    /// of. Another one than before means that every scene identifier read
+    /// before may now name another scene.
+    fn opened(&self) -> u64 {
+        self.state().opened
     }
 
     /// What a loop drawing `canvas`'s Program reads for one frame: what
@@ -245,14 +254,14 @@ impl StudioService {
     ) -> (T, CollectionOnAir) {
         loop {
             let opened = self.scenes.opened();
-            if self.state().opened != opened {
+            if self.opened() != opened {
                 self.reconcile();
             }
             let value = read();
             let scenes = self
                 .program_scenes(canvas)
                 .unwrap_or_else(|| self.scenes.snapshot());
-            if self.state().opened == opened && self.scenes.opened() == opened {
+            if self.opened() == opened && self.scenes.opened() == opened {
                 return (value, CollectionOnAir { scenes, opened });
             }
         }
@@ -297,7 +306,10 @@ impl StudioService {
     ///
     /// After a collection switch the repair keeps no scene of the former
     /// collection, even one whose identifier the new collection reuses:
-    /// every Program and Preview goes to the new active scene, with a cut.
+    /// every Program and Preview goes to the new active scene, with a cut,
+    /// and the changes made before are forgotten. That raises the revision
+    /// even when the scenes keep their numbers, so that a transition of the
+    /// former collection ends.
     ///
     /// `taken` names the canvases whose Program the command takes from
     /// the Preview (a Transition or a Swap): their copies of the
@@ -336,8 +348,11 @@ impl StudioService {
             },
             &collection,
         );
-        if studio == before && !refrozen {
+        if studio == before && !refrozen && !switched {
             return Ok((value, changes));
+        }
+        if switched {
+            state.last = [None; 2];
         }
         state.studio = studio;
         let revision = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
