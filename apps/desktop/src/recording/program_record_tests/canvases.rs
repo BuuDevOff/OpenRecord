@@ -130,6 +130,54 @@ fn the_mobile_canvas_records_on_its_own_pipeline_and_the_pc_canvas_on_the_progra
     assert!(!scratch.0.join("gone.mkv").exists());
 }
 
+/// The app's own pipelines for the canvases beside the program, over
+/// launchers of the test pattern: what they write carries the time it was
+/// opened, as the program's recordings do (ADR-0227).
+#[test]
+fn a_recording_of_a_canvas_beside_the_program_carries_the_time_it_was_opened() {
+    use std::time::SystemTime;
+
+    let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
+    let program = Arc::new(TestProgram::new(&clock));
+    let outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&program) as _,
+        Arc::new(Muxer::default()),
+    ));
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let pipelines = super::super::canvases::pipelines_beside(
+        preferences as Arc<dyn PreferencesStore>,
+        program,
+        outputs,
+        Arc::new(move |_| Some(Arc::new(TestProgram::new(&clock)))),
+    );
+    let beside = pipelines
+        .pipeline(ids().1)
+        .expect("the Mobile canvas is on");
+    let recorder = ProgramRecorder::new(
+        Arc::clone(&beside.launcher),
+        Arc::clone(&beside.outputs),
+        Arc::new(Own::default()),
+    );
+    let scratch = Scratch::new("canvases-stamp");
+    let path = scratch.0.join("mobile.mkv");
+    let before = SystemTime::now() - Duration::from_secs(1);
+    let run = recorder
+        .launch_in(&path, RecordingContainer::Matroska)
+        .expect("the Mobile canvas records");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while run.recorded() < Duration::from_millis(300) {
+        assert!(Instant::now() < deadline, "nothing was recorded");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    run.stop().expect("it stops");
+    let after = SystemTime::now() + Duration::from_secs(1);
+    let created = openrecord_muxing::scan_matroska(&std::fs::read(&path).unwrap())
+        .unwrap()
+        .created
+        .expect("the file is stamped");
+    assert!(before <= created && created <= after, "{created:?}");
+}
+
 #[test]
 fn both_canvases_chosen_record_two_files_from_one_start() {
     let clock: Arc<dyn MediaClock> = Arc::new(SystemMediaClock::new());
