@@ -15,9 +15,10 @@
 //! the recycle bin the recordings library deletes to
 //! ([`SystemRecycleBin`]), system notifications as Windows toasts
 //! ([`SystemToasts`]), the shortcuts that work while the app is in the
-//! background ([`SystemGlobalHotkeys`]) and, on Windows, the launcher
-//! that confines plugin processes to their limits
-//! (`SystemPluginLauncher`, ADR-0269).
+//! background ([`SystemGlobalHotkeys`]), the power request that keeps
+//! the system awake while a recording or a stream runs
+//! ([`SystemKeepAwake`]) and, on Windows, the launcher that confines
+//! plugin processes to their limits (`SystemPluginLauncher`, ADR-0269).
 //!
 //! See `TASK.md` sections 3 and 13.
 //!
@@ -30,11 +31,12 @@
 //! of the capability probe (`capabilities/win32.rs`) and of the recycle
 //! bin (`recycle_bin/win32.rs` with its `volume.rs` and `sink.rs`), of
 //! the toasts' app id (`toast/win32.rs`), of the global hotkeys
-//! (`hotkeys/win32.rs`) and of the plugin launcher
+//! (`hotkeys/win32.rs`), of the keep-awake power request
+//! (`keep_awake/win32.rs`) and of the plugin launcher
 //! (`plugin_launcher/win32.rs`) allow it, with
 //! `clippy::undocumented_unsafe_blocks` enabled (ADR-0015, ADR-0027,
-//! ADR-0032, ADR-0034, ADR-0118, ADR-0157, ADR-0161, ADR-0167, ADR-0228,
-//! ADR-0241, ADR-0247, ADR-0248, ADR-0269, same policy as ADR-0008 for
+//! ADR-0032, ADR-0034, ADR-0065, ADR-0118, ADR-0157, ADR-0161, ADR-0167,
+//! ADR-0228, ADR-0241, ADR-0247, ADR-0248, ADR-0269, same policy as ADR-0008 for
 //! the capture crate).
 
 #![deny(unsafe_code)]
@@ -46,6 +48,7 @@ pub mod clock;
 pub mod contrast;
 pub mod exposure;
 pub mod hotkeys;
+pub mod keep_awake;
 pub mod languages;
 pub mod motion;
 #[cfg(windows)]
@@ -59,6 +62,7 @@ pub use capabilities::SystemPlatformCapabilities;
 pub use contrast::SystemHighContrast;
 pub use exposure::SystemExposureTracker;
 pub use hotkeys::SystemGlobalHotkeys;
+pub use keep_awake::SystemKeepAwake;
 pub use languages::SystemDisplayLanguages;
 pub use motion::SystemAnimations;
 #[cfg(windows)]
