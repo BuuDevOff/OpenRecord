@@ -23,13 +23,18 @@
 //! silence (no Opus encoder here), and fragmented MP4 the video alone,
 //! which takes the single-track writer.
 //!
+//! Recordings chosen as classic MP4 or MOV are written as fragmented MP4
+//! and finished in place at their stop (ADR-0264): two more cases, AV1
+//! and both AAC tracks finished as MP4 and as MOV, take every check, and
+//! one more check reads their layout, brand and creation time.
+//!
 //! Without ffprobe or ffmpeg on `PATH` each test prints `SKIPPED` and
 //! passes, unless `OPENRECORD_REQUIRE_FFPROBE=1` (the Linux CI runner).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use futures::executor::block_on;
@@ -42,7 +47,7 @@ use openrecord_application::ports::muxing::{
 };
 use openrecord_encoding::{Rav1eBackend, RAV1E_BACKEND_ID};
 use openrecord_media_core::{ColorSpace, FrameRate, PixelFormat, Timestamp, VideoFrame};
-use openrecord_muxing::Muxer;
+use openrecord_muxing::{finish_in_place, ClassicFlavor, Muxer};
 use serde_json::Value;
 
 const WIDTH: u32 = 160;
@@ -58,6 +63,13 @@ const AUDIO_RATE: u32 = 48_000;
 const START: Timestamp = Timestamp::new(7 * 30, 30);
 /// One video frame, the A/V tolerance.
 const FRAME_SECONDS: f64 = 1.0 / FPS;
+/// When every file says it was made, as ffprobe writes it.
+const CREATED: &str = "2027-01-15T08:00:00.000000Z";
+
+/// [`CREATED`] as a time.
+fn created() -> SystemTime {
+    UNIX_EPOCH + Duration::from_hours(500_000)
+}
 
 // ---------------------------------------------------------------- tools
 
@@ -432,6 +444,7 @@ fn write(container: Container, name: &str, audio: &[(&Audio, TrackConfig)]) -> P
     packets.sort_by_key(|(track, packet)| (packet.dts.as_nanos().unwrap(), *track));
     let file = std::fs::File::create(&path).unwrap();
     let mut writer = Muxer::default()
+        .with_creation_time(created())
         .open(container, tracks, Box::new(file))
         .unwrap_or_else(|error| panic!("{container:?}: {error}"));
     for (track, packet) in &packets {
@@ -465,6 +478,26 @@ struct Case {
     container: Container,
     path: PathBuf,
     audio: Vec<Expected>,
+    /// Written as fragmented MP4 and finished in place (ADR-0264).
+    finished: bool,
+}
+
+/// A recording chosen as `container`, classic MP4 or MOV: fragmented MP4
+/// while it records, then finished in place, under the name `name` with
+/// the container's extension.
+fn finished(container: Container, name: &str, audio: &[(&Audio, TrackConfig)]) -> PathBuf {
+    let flavor = match container {
+        Container::Mov => ClassicFlavor::QuickTime,
+        _ => ClassicFlavor::Mp4,
+    };
+    let recorded = write(Container::FMp4, &format!("{name}-recorded"), audio);
+    let path = output(&format!("{name}.{}", extension(container)));
+    let _ = std::fs::remove_file(&path);
+    std::fs::rename(&recorded, &path).unwrap();
+    let done = finish_in_place(&path, flavor).unwrap_or_else(|error| panic!("{name}: {error}"));
+    assert!(!done.already, "{name}");
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), done.len);
+    path
 }
 
 impl Case {
@@ -518,21 +551,36 @@ fn every_case(test: &str) -> Vec<Case> {
         container: Container::FMp4,
         path: write(Container::FMp4, &format!("{test}-FMp4-video"), &[]),
         audio: Vec::new(),
+        finished: false,
     }];
+    let tracks: Vec<(&Audio, TrackConfig)> =
+        [(COMMENTARY, ffmpeg_aac()), (MICROPHONE, platform_aac())]
+            .iter()
+            .map(|(expected, aac)| {
+                let language = expected.language.as_bytes().try_into().unwrap();
+                (*aac, aac.track(expected.name, language, expected.default))
+            })
+            .collect();
     for container in AAC_CONTAINERS {
-        let tracks: Vec<(&Audio, TrackConfig)> =
-            [(COMMENTARY, ffmpeg_aac()), (MICROPHONE, platform_aac())]
-                .iter()
-                .map(|(expected, aac)| {
-                    let language = expected.language.as_bytes().try_into().unwrap();
-                    (*aac, aac.track(expected.name, language, expected.default))
-                })
-                .collect();
         cases.push(Case {
             label: format!("{container:?} + AAC"),
             container,
             path: write(container, &format!("{test}-{container:?}-aac"), &tracks),
             audio: vec![COMMENTARY, MICROPHONE],
+            finished: false,
+        });
+    }
+    for container in [Container::Mp4, Container::Mov] {
+        cases.push(Case {
+            label: format!("{container:?} finished in place + AAC"),
+            container,
+            path: finished(
+                container,
+                &format!("{test}-{container:?}-finished"),
+                &tracks,
+            ),
+            audio: vec![COMMENTARY, MICROPHONE],
+            finished: true,
         });
     }
     for container in [Container::Mkv, Container::WebM] {
@@ -546,6 +594,7 @@ fn every_case(test: &str) -> Vec<Case> {
                 &[(&opus, track)],
             ),
             audio: vec![SILENCE],
+            finished: false,
         });
     }
     cases
@@ -854,6 +903,84 @@ fn audio_and_video_start_together_and_the_priming_is_not_played() {
             );
         }
     }
+}
+
+/// The top-level boxes of the file at `path`.
+fn top_level(path: &Path) -> Vec<String> {
+    let data = std::fs::read(path).unwrap();
+    let mut kinds = Vec::new();
+    let mut at = 0;
+    while at < data.len() {
+        let size = u32::from_be_bytes(data[at..at + 4].try_into().unwrap());
+        let size = match size {
+            1 => usize::try_from(u64::from_be_bytes(
+                data[at + 8..at + 16].try_into().unwrap(),
+            ))
+            .unwrap(),
+            size => usize::try_from(size).unwrap(),
+        };
+        kinds.push(String::from_utf8_lossy(&data[at + 4..at + 8]).into_owned());
+        at += size;
+    }
+    kinds
+}
+
+#[test]
+fn a_recording_finished_in_place_is_classic_with_its_brand_and_creation_time() {
+    if !tools_present("finished") {
+        return;
+    }
+    let cases = every_case("finished");
+    for case in cases.iter().filter(|case| case.finished) {
+        let label = &case.label;
+        assert_eq!(top_level(&case.path), ["ftyp", "mdat", "moov"], "{label}");
+        let report = probe(
+            &case.path,
+            &["-show_entries", "format_tags=major_brand,creation_time"],
+        );
+        let tags = &report["format"]["tags"];
+        println!("{label}: {tags}");
+        let brand = if case.container == Container::Mov {
+            "qt  "
+        } else {
+            "isom"
+        };
+        assert_eq!(tags["major_brand"], brand, "{label}");
+        assert_eq!(tags["creation_time"], CREATED, "{label}");
+        // ffmpeg warns of nothing more than in the classic writer's file
+        // of the same container and tracks: no fragment, no second moov,
+        // nothing skipped. (Both get ffmpeg's note on the tracks' `name`
+        // user data, which every MP4 writer here writes.)
+        let classic = cases
+            .iter()
+            .find(|other| !other.finished && other.container == case.container)
+            .expect("the classic writer's file");
+        assert_eq!(
+            warnings(&case.path),
+            warnings(&classic.path),
+            "{label} against {}",
+            classic.label
+        );
+    }
+}
+
+/// What ffmpeg warns of while it reads every packet of the file at
+/// `path`, without the addresses it prints.
+fn warnings(path: &Path) -> Vec<String> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "warning", "-i"])
+        .arg(path)
+        .args(["-map", "0", "-c", "copy", "-f", "null", "-"])
+        .output()
+        .expect("ffmpeg runs");
+    assert!(output.status.success(), "{}", path.display());
+    String::from_utf8_lossy(&output.stderr)
+        .lines()
+        .map(|line| match line.split_once("] ") {
+            Some((_, message)) => message.to_owned(),
+            None => line.to_owned(),
+        })
+        .collect()
 }
 
 #[test]

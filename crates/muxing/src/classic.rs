@@ -720,7 +720,7 @@ fn put_times(out: &mut Vec<u8>, long: bool, created: u64, timescale: u32, durati
 /// A handler reference. MP4 names it with a C string after a zero
 /// `pre_defined`; QuickTime puts the component type (`mhlr` for media,
 /// `dhlr` for data) there and names it with a Pascal string.
-fn write_handler(
+pub(crate) fn write_handler(
     out: &mut Vec<u8>,
     quicktime: bool,
     component: [u8; 4],

@@ -10,7 +10,9 @@
 //! stops (ADR-0070), with FLAC and PCM audio in Matroska (ADR-0098);
 //! [`scan_matroska`] reads such a file back. [`FileRemuxer`] copies a
 //! finished fragmented MP4, Matroska or WebM recording into a classic MP4
-//! with its `moov` first, without decoding (`TASK.md` 8.7).
+//! with its `moov` first, without decoding (`TASK.md` 8.7), and
+//! [`finish_in_place`] turns a fragmented MP4 recording into a classic MP4
+//! or MOV at its stop without moving a sample (ADR-0264).
 //! [`FileStemExporter`] writes each audio track of a finished recording
 //! to a WAV file of its own, decoding through the decoders it is given
 //! (ADR-0204).
@@ -52,7 +54,8 @@ pub use matroska_scan::{
     MatroskaScan, MatroskaTrack,
 };
 pub use remux::{
-    plan_defragment, plan_matroska_remux, write_defragmented, DefragmentError, Defragmented,
+    finish_file, finish_in_place, plan_defragment, plan_matroska_remux, write_defragmented,
+    DefragmentError, Defragmented, FinishFile, Finished,
 };
 pub use remux_file::FileRemuxer;
 pub use scan::{scan_fragmented_mp4, FragmentScan, ScanError};

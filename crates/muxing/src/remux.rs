@@ -804,9 +804,14 @@ fn build(ftyp: &[u8], movie: &Movie, runs: Vec<Run>, source_len: u64) -> Result<
     // Chunk offsets depend on the moov's length, which depends on whether
     // they need 64 bits: build until the length holds still.
     let fixed = (ftyp.len() + mdat_header.len()) as u64;
-    let mut moov = movie_box(movie, &runs, fixed)?;
+    let mut moov = movie_box(movie, &runs, Chunks::Packed(fixed), false)?;
     for _ in 0..4 {
-        let again = movie_box(movie, &runs, fixed + moov.len() as u64)?;
+        let again = movie_box(
+            movie,
+            &runs,
+            Chunks::Packed(fixed + moov.len() as u64),
+            false,
+        )?;
         if again.len() == moov.len() {
             moov = again;
             break;
@@ -848,8 +853,20 @@ fn build(ftyp: &[u8], movie: &Movie, runs: Vec<Run>, source_len: u64) -> Result<
     })
 }
 
-/// The classic `moov` with the `mdat` payload starting at `base`.
-fn movie_box(movie: &Movie, runs: &[Run], base: u64) -> Result<Vec<u8>> {
+/// Where the chunks of a classic `moov` are.
+#[derive(Debug, Clone, Copy)]
+enum Chunks {
+    /// One after the other in an `mdat` payload starting at this offset:
+    /// the copy [`write_defragmented`] makes.
+    Packed(u64),
+    /// Where each run already is in the recording: its finish in place
+    /// (ADR-0264).
+    InPlace,
+}
+
+/// The classic `moov` with its chunks where `chunks` says, its tracks
+/// described as QuickTime describes them when `quicktime`.
+fn movie_box(movie: &Movie, runs: &[Run], chunks: Chunks, quicktime: bool) -> Result<Vec<u8>> {
     let mut tables: Vec<SampleTable> = movie
         .tracks
         .iter()
@@ -861,10 +878,14 @@ fn movie_box(movie: &Movie, runs: &[Run], base: u64) -> Result<Vec<u8>> {
             tables[track].push_duration(sample.duration);
         }
     }
-    let mut at = base;
+    let mut packed = match chunks {
+        Chunks::Packed(base) => Some(base),
+        Chunks::InPlace => None,
+    };
     for run in runs {
+        let at = packed.unwrap_or(run.source);
         tables[run.track].push_chunk(at, run.count);
-        at += run.len;
+        packed = packed.map(|at| at + run.len);
     }
     let mut durations = Vec::with_capacity(movie.tracks.len());
     for track in &movie.tracks {
@@ -892,7 +913,7 @@ fn movie_box(movie: &Movie, runs: &[Run], base: u64) -> Result<Vec<u8>> {
                 b"mvex" => Ok(()),
                 b"trak" => match traks.next() {
                     Some(((track, table), (duration, edits))) => {
-                        write_trak(out, track, table, *duration, edits)
+                        write_trak(out, (track, table), *duration, edits, quicktime)
                     }
                     None => Err(DefragmentError::Malformed("tracks")),
                 },
@@ -934,10 +955,10 @@ fn movie_edits(track: &Track, movie_timescale: u32) -> Vec<(u64, i64)> {
 
 fn write_trak(
     out: &mut Vec<u8>,
-    track: &Track,
-    table: &SampleTable,
+    (track, table): (&Track, &SampleTable),
     duration: u64,
     edits: &[(u64, i64)],
+    quicktime: bool,
 ) -> Result<()> {
     let boxes = children(&track.trak)?;
     let mut failure = None;
@@ -951,7 +972,7 @@ fn write_trak(
                     }
                 }),
                 b"edts" => Ok(()),
-                b"mdia" => write_mdia(out, child.payload, track, table),
+                b"mdia" => write_mdia(out, child.payload, (track, table), quicktime),
                 _ => {
                     out.extend_from_slice(child.whole);
                     Ok(())
@@ -965,7 +986,12 @@ fn write_trak(
     failure.map_or(Ok(()), Err)
 }
 
-fn write_mdia(out: &mut Vec<u8>, mdia: &[u8], track: &Track, table: &SampleTable) -> Result<()> {
+fn write_mdia(
+    out: &mut Vec<u8>,
+    mdia: &[u8],
+    (track, table): (&Track, &SampleTable),
+    quicktime: bool,
+) -> Result<()> {
     let boxes = children(mdia)?;
     let stored = u64::try_from(track.stored()).unwrap_or(0);
     let mut failure = None;
@@ -974,7 +1000,8 @@ fn write_mdia(out: &mut Vec<u8>, mdia: &[u8], track: &Track, table: &SampleTable
             let written = match &child.kind {
                 b"mdhd" => with_duration(child.payload, 4, stored)
                     .map(|payload| write_box(out, *b"mdhd", |out| out.extend_from_slice(&payload))),
-                b"minf" => write_minf(out, child.payload, table),
+                b"hdlr" if quicktime => finish::quicktime_handler(out, child.payload),
+                b"minf" => write_minf(out, child.payload, (track, table), quicktime),
                 _ => {
                     out.extend_from_slice(child.whole);
                     Ok(())
@@ -988,19 +1015,33 @@ fn write_mdia(out: &mut Vec<u8>, mdia: &[u8], track: &Track, table: &SampleTable
     failure.map_or(Ok(()), Err)
 }
 
-fn write_minf(out: &mut Vec<u8>, minf: &[u8], table: &SampleTable) -> Result<()> {
+fn write_minf(
+    out: &mut Vec<u8>,
+    minf: &[u8],
+    (track, table): (&Track, &SampleTable),
+    quicktime: bool,
+) -> Result<()> {
     let boxes = children(minf)?;
     let mut failure = None;
     write_box(out, *b"minf", |out| {
         for child in &boxes {
+            if quicktime && &child.kind == b"dinf" {
+                finish::data_handler(out);
+            }
             if &child.kind != b"stbl" {
                 out.extend_from_slice(child.whole);
                 continue;
             }
             match children(child.payload) {
                 Ok(stbl) => write_box(out, *b"stbl", |out| {
-                    if let Some(stsd) = find(&stbl, *b"stsd") {
-                        out.extend_from_slice(stsd.whole);
+                    match find(&stbl, *b"stsd") {
+                        Some(stsd) if quicktime => {
+                            if let Err(error) = finish::quicktime_stsd(out, stsd.payload, track) {
+                                failure.get_or_insert(error);
+                            }
+                        }
+                        Some(stsd) => out.extend_from_slice(stsd.whole),
+                        None => {}
                     }
                     table.write(out);
                     for other in &stbl {
@@ -1098,6 +1139,11 @@ pub fn write_defragmented<R: Read + Seek, W: Write>(
 
 #[path = "remux_matroska.rs"]
 mod matroska;
+
+#[path = "finish.rs"]
+mod finish;
+
+pub use finish::{finish_file, finish_in_place, FinishFile, Finished};
 
 pub use matroska::plan_matroska_remux;
 #[cfg(test)]

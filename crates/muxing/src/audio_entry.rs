@@ -124,10 +124,27 @@ pub(crate) fn write_mp4a_entry(out: &mut Vec<u8>, track: &AudioTrackConfig, asc:
 /// ffprobe's and ffmpeg's reading of the files is the test
 /// (`tests/multitrack_layouts.rs`).
 pub(crate) fn write_quicktime_mp4a_entry(out: &mut Vec<u8>, track: &AudioTrackConfig, asc: &[u8]) {
+    write_quicktime_sound(
+        out,
+        (track.channels, track.sample_rate, track.frame_samples),
+        |out| write_esds(out, track, asc),
+    );
+}
+
+/// The QuickTime `mp4a` sound description of
+/// [`write_quicktime_mp4a_entry`] for a stream of `(channels, sample
+/// rate, samples per packet)`, with the `esds` box `esds` writes: the
+/// finish of a fragmented recording into MOV (ADR-0264) copies the `esds`
+/// its fragmented writer made.
+pub(crate) fn write_quicktime_sound(
+    out: &mut Vec<u8>,
+    (channels, sample_rate, frame_samples): (u8, u32, u32),
+    esds: impl FnOnce(&mut Vec<u8>),
+) {
     write_box(out, *b"mp4a", |out| {
         out.extend_from_slice(&[0; 6]);
         out.put_u16(1); // data_reference_index
-        if track.channels > 2 {
+        if channels > 2 {
             out.put_u16(2); // version
             out.put_u16(0); // revision level
             out.put_u32(0); // vendor
@@ -137,23 +154,23 @@ pub(crate) fn write_quicktime_mp4a_entry(out: &mut Vec<u8>, track: &AudioTrackCo
             out.put_u16(0); // always 0
             out.put_u32(0x0001_0000); // always 65536
             out.put_u32(72); // size of the version 2 structure
-            out.extend_from_slice(&f64::from(track.sample_rate).to_be_bytes());
-            out.put_u32(u32::from(track.channels));
+            out.extend_from_slice(&f64::from(sample_rate).to_be_bytes());
+            out.put_u32(u32::from(channels));
             out.put_u32(0x7F00_0000); // always 0x7F000000
             out.put_u32(0); // bits per channel: compressed
             out.put_u32(0); // format-specific flags
             out.put_u32(0); // bytes per packet: variable
-            out.put_u32(track.frame_samples); // frames per packet
+            out.put_u32(frame_samples); // frames per packet
         } else {
             out.put_u16(1); // version
             out.put_u16(0); // revision level
             out.put_u32(0); // vendor
-            out.put_u16(u16::from(track.channels));
+            out.put_u16(u16::from(channels));
             out.put_u16(16); // sample size
             out.put_u16(0xFFFE); // compression ID -2: variable bitrate
             out.put_u16(0); // packet size
-            out.put_u32(track.sample_rate.min(0xFFFF) << 16);
-            out.put_u32(track.frame_samples); // samples per packet
+            out.put_u32(sample_rate.min(0xFFFF) << 16);
+            out.put_u32(frame_samples); // samples per packet
             out.put_u32(0); // bytes per packet: variable
             out.put_u32(0); // bytes per frame: variable
             out.put_u32(2); // bytes per sample
@@ -161,11 +178,11 @@ pub(crate) fn write_quicktime_mp4a_entry(out: &mut Vec<u8>, track: &AudioTrackCo
         write_box(out, *b"wave", |out| {
             write_box(out, *b"frma", |out| out.extend_from_slice(b"mp4a"));
             write_box(out, *b"mp4a", |out| out.put_u32(0));
-            write_esds(out, track, asc);
+            esds(out);
             out.put_u32(8); // terminator: an empty box of type 0
             out.put_u32(0);
         });
-        if let Some(tag) = quicktime_layout_tag(track.channels) {
+        if let Some(tag) = quicktime_layout_tag(channels) {
             write_full_box(out, *b"chan", 0, 0, |out| {
                 out.put_u32(tag);
                 out.put_u32(0); // channel bitmap: unused with a tag
