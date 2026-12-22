@@ -33,9 +33,11 @@ pub(crate) struct LayerGeometry {
     pub half_size: [f32; 2],
     /// Layer size.
     pub size: [f32; 2],
-    /// Source texels per layer pixel.
+    /// Source texels per layer pixel; negative across a mirrored layer.
     pub to_source: [f32; 2],
-    /// Top-left corner of the crop, in source texels.
+    /// Where the layer's top-left corner falls in the source, in texels:
+    /// the crop's top-left corner, or its top-right corner when the layer
+    /// is mirrored.
     pub crop_origin: [f32; 2],
     /// Crop texel bounds: x0, y0, x1, y1 (end exclusive).
     pub crop: [i32; 4],
@@ -132,7 +134,7 @@ pub(crate) fn layer_geometry(
     let half_size = [width * 0.5, height * 0.5];
     let center = [x + half_size[0], y + half_size[1]];
     let rotation = rotation(layer.rotation_degrees);
-    let to_source = [as_f32(crop.width) / width, as_f32(crop.height) / height];
+    let mut to_source = [as_f32(crop.width) / width, as_f32(crop.height) / height];
     // Exact by construction: `rotation` returns exact quarter turns.
     #[allow(clippy::float_cmp)]
     let axis_aligned = rotation == [1.0, 0.0];
@@ -141,6 +143,13 @@ pub(crate) fn layer_geometry(
     } else {
         Filter::Bilinear
     };
+    let mut crop_origin = [as_f32(crop.x), as_f32(crop.y)];
+    if layer.mirrored {
+        // Read from the crop's right edge leftwards: the samplers take
+        // `crop_origin + local * to_source` either way. Below 2^14, so exact.
+        crop_origin[0] = as_f32(crop.x + crop.width);
+        to_source[0] = -to_source[0];
+    }
     let texel = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
     Ok(LayerGeometry {
         center,
@@ -148,7 +157,7 @@ pub(crate) fn layer_geometry(
         half_size,
         size: [width, height],
         to_source,
-        crop_origin: [as_f32(crop.x), as_f32(crop.y)],
+        crop_origin,
         crop: [
             texel(crop.x),
             texel(crop.y),

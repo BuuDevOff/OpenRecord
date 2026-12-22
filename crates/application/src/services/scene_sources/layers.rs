@@ -2,10 +2,12 @@
 //!
 //! A render layer maps its cropped content to canvas pixels through an
 //! affine map; a compositor layer is a rectangle, a rotation about its
-//! center and a crop in the source frame's pixels. The two agree when the
-//! map is a rotation times a positive scale on each axis. Anything else (a
-//! skew, a single mirrored axis) and any nested-scene clip that would cut
-//! the layer are skipped and reported, never drawn wrong.
+//! center and a crop in the source frame's pixels, drawn mirrored left to
+//! right when asked. The two agree when the map is a rotation times a
+//! scale on each axis, either axis mirrored: a mirror of one axis is drawn
+//! as a mirrored layer, a mirror of both as a half turn. A skew, and any
+//! nested-scene clip that would cut the layer, are skipped and reported,
+//! never drawn wrong.
 
 use openrecord_domain::canvas::Size;
 use openrecord_domain::ids::SourceId;
@@ -29,7 +31,7 @@ pub(crate) struct FrameInfo {
 pub(crate) enum Skipped {
     /// The source has no frame yet.
     NoFrame,
-    /// The map skews or mirrors one axis.
+    /// The map skews the content, or squashes it flat.
     Unsupported,
     /// A nested scene would cut the layer.
     Clipped,
@@ -40,7 +42,7 @@ impl Skipped {
     pub(crate) fn reason(self) -> &'static str {
         match self {
             Self::NoFrame => "Waiting for the first frame.",
-            Self::Unsupported => "Skewed or mirrored items are not drawn yet.",
+            Self::Unsupported => "Skewed items are not drawn yet.",
             Self::Clipped => "Items cut by a nested scene's edges are not drawn yet.",
         }
     }
@@ -89,13 +91,21 @@ fn compositor_layer(layer: &RenderLayer, scale: f64, frame: FrameInfo) -> Result
     if !(scale_x.is_finite() && scale_y.is_finite()) || scale_x <= 0.0 || scale_y <= 0.0 {
         return Err(Skipped::Unsupported);
     }
-    // Columns of the linear part must be perpendicular (no skew), and the
-    // map must keep orientation (no single mirrored axis).
+    // Columns of the linear part must be perpendicular (no skew).
     let skew = (map.a * map.c + map.b * map.d).abs();
-    if skew > TOLERANCE * scale_x * scale_y || map.determinant() <= 0.0 {
+    let determinant = map.determinant();
+    if skew > TOLERANCE * scale_x * scale_y || determinant == 0.0 || !determinant.is_finite() {
         return Err(Skipped::Unsupported);
     }
-    let rotation = map.b.atan2(map.a).to_degrees();
+    // A map that turns orientation over mirrors one axis: it is the same
+    // map with its first column negated, drawn mirrored left to right.
+    let mirrored = determinant < 0.0;
+    let (first_x, first_y) = if mirrored {
+        (-map.a, -map.b)
+    } else {
+        (map.a, map.b)
+    };
+    let rotation = first_y.atan2(first_x).to_degrees();
     let content = (
         f64::from(layer.content_size.width),
         f64::from(layer.content_size.height),
@@ -117,6 +127,7 @@ fn compositor_layer(layer: &RenderLayer, scale: f64, frame: FrameInfo) -> Result
         crop: frame_crop(layer, frame),
         rect,
         rotation_degrees: narrow(rotation),
+        mirrored,
         opacity: 1.0,
         blend: BlendMode::Normal,
     })
@@ -295,18 +306,18 @@ mod tests {
     }
 
     #[test]
-    fn a_skew_or_a_single_mirror_is_skipped() {
+    fn a_skew_is_skipped_and_a_mirror_drawn() {
         let skewed = Affine2 {
             c: 0.5,
             ..Affine2::IDENTITY
         };
-        let mirrored = Affine2::scaling(-1.0, 1.0);
+        let flat = Affine2::scaling(1.0, 0.0);
         let both_mirrored =
             Affine2::translation(100.0, 100.0).compose(Affine2::scaling(-1.0, -1.0));
         let (scene, skipped) = preview_scene(
             &list(vec![
                 layer(1, (10, 10), skewed),
-                layer(2, (10, 10), mirrored),
+                layer(2, (10, 10), flat),
                 layer(3, (10, 10), both_mirrored),
             ]),
             1.0,
@@ -320,9 +331,77 @@ mod tests {
                 (SourceId::from_raw(2), Skipped::Unsupported),
             ]
         );
-        // Mirrored on both axes is a half turn.
+        // Mirrored on both axes is a half turn, not a mirror.
         assert_eq!(scene.layers.len(), 1);
         assert!(close(scene.layers[0].rotation_degrees.abs(), 180.0));
+        assert!(!scene.layers[0].mirrored);
+    }
+
+    #[test]
+    fn a_mirror_of_one_axis_is_drawn_mirrored_in_place() {
+        // 200 × 100 content flipped left to right inside its own box at
+        // (300, 50): the map sends x to 300 + 200 - x.
+        let flipped_x = Affine2::translation(500.0, 50.0).compose(Affine2::scaling(-1.0, 1.0));
+        // Flipped top to bottom inside the same box: a left-right mirror
+        // turned half a turn.
+        let flipped_y = Affine2::translation(300.0, 150.0).compose(Affine2::scaling(1.0, -1.0));
+        // Flipped left to right, scaled 2 × 3, then turned 90° clockwise.
+        let turned = placed(500.0, 300.0, 1.0, 1.0, 90.0)
+            .compose(Affine2::translation(400.0, 0.0))
+            .compose(Affine2::scaling(-2.0, 3.0));
+        let (scene, skipped) = preview_scene(
+            &list(vec![
+                layer(1, (200, 100), flipped_x),
+                layer(2, (200, 100), flipped_y),
+                layer(3, (200, 100), turned),
+            ]),
+            1.0,
+            [0, 0, 0],
+            &|source| Some(frame(usize::try_from(source.get()).unwrap(), (200, 100))),
+        );
+        assert_eq!(skipped, Vec::<(SourceId, Skipped)>::new());
+        let [x, y, t] = [scene.layers[0], scene.layers[1], scene.layers[2]];
+        for drawn in [x, y] {
+            assert!(drawn.mirrored);
+            assert!(close(drawn.rect.x, 300.0) && close(drawn.rect.y, 50.0));
+            assert!(close(drawn.rect.width, 200.0) && close(drawn.rect.height, 100.0));
+        }
+        assert!(close(x.rotation_degrees, 0.0), "{}", x.rotation_degrees);
+        assert!(
+            close(y.rotation_degrees.abs(), 180.0),
+            "{}",
+            y.rotation_degrees
+        );
+        assert!(t.mirrored);
+        assert!(close(t.rotation_degrees, 90.0), "{}", t.rotation_degrees);
+        assert!(close(t.rect.width, 400.0) && close(t.rect.height, 300.0));
+        // Each map and its drawn layer agree on every corner of the content.
+        for (drawn, map) in [(x, flipped_x), (y, flipped_y), (t, turned)] {
+            for (cx, cy) in [(0.0, 0.0), (200.0, 0.0), (0.0, 100.0), (200.0, 100.0)] {
+                let want = map.apply(PointF::new(cx, cy));
+                let got = drawn_corner(&drawn, cx / 200.0, cy / 100.0);
+                assert!(
+                    (want.x - got.0).abs() < 1e-3 && (want.y - got.1).abs() < 1e-3,
+                    "corner ({cx}, {cy}): map {want:?}, drawn {got:?}"
+                );
+            }
+        }
+    }
+
+    /// Where the compositor puts the point at `(u, v)` of the content, in
+    /// fractions of its size: mirrored inside the rectangle when asked,
+    /// then turned about the rectangle's center.
+    fn drawn_corner(layer: &Layer, u: f64, v: f64) -> (f64, f64) {
+        let rect = layer.rect;
+        let (w, h) = (f64::from(rect.width), f64::from(rect.height));
+        let u = if layer.mirrored { 1.0 - u } else { u };
+        let (lx, ly) = ((u - 0.5) * w, (v - 0.5) * h);
+        let turn = f64::from(layer.rotation_degrees).to_radians();
+        let (sin, cos) = turn.sin_cos();
+        (
+            f64::from(rect.x) + w / 2.0 + lx * cos - ly * sin,
+            f64::from(rect.y) + h / 2.0 + lx * sin + ly * cos,
+        )
     }
 
     #[test]

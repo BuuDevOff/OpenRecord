@@ -143,7 +143,8 @@ fn mix_rows(canvas: &mut [u8], incoming: &[u8], width: u32, params: &MixParams) 
 
 /// Draw one layer over `canvas`, `width` pixels a row.
 fn draw(canvas: &mut [u8], width: usize, g: &LayerGeometry, image: &RgbaImage<'_>) {
-    let supersample = g.to_source[0] >= SUPERSAMPLE_FROM || g.to_source[1] >= SUPERSAMPLE_FROM;
+    let supersample =
+        g.to_source[0].abs() >= SUPERSAMPLE_FROM || g.to_source[1].abs() >= SUPERSAMPLE_FROM;
     let [x0, y0, x1, y1] = g.bounds;
     for py in y0..y1 {
         let row = py as usize * width;
@@ -363,6 +364,36 @@ mod tests {
                 (r, g, b) == (128, 128, 128) || (r, g, b) == (127, 127, 127),
                 "{r} {g} {b}"
             );
+        }
+    }
+
+    #[test]
+    fn a_mirrored_layer_is_drawn_right_to_left_at_any_scale() {
+        // Four columns of distinct colours.
+        let colours: [[u8; 4]; 4] = [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 0, 255],
+        ];
+        let column = |x: u32| colours[usize::try_from(x).unwrap()];
+        let mirrored = Layer {
+            mirrored: true,
+            ..Layer::new(0, Rect::new(0.0, 0.0, 4.0, 2.0))
+        };
+        let scene = Scene {
+            background: [0, 0, 0],
+            layers: vec![mirrored],
+        };
+        let canvas = render(&scene, &[frame(4, 2, |x, _| column(x))], 4, 2);
+        for x in 0..4 {
+            assert_eq!(at(&canvas, 4, x, 1), column(3 - x), "column {x}");
+        }
+        // The same layer over a source ten times wider, drawn through the
+        // supersampled taps: the first pixel holds the last columns.
+        let canvas = render(&scene, &[frame(40, 4, |x, _| column(x / 10))], 4, 2);
+        for x in 0..4 {
+            assert_eq!(at(&canvas, 4, x, 0), column(3 - x), "column {x}, shrunk");
         }
     }
 

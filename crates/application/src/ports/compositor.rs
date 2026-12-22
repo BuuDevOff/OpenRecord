@@ -222,6 +222,10 @@ pub struct Layer {
     pub rect: Rect,
     /// Clockwise rotation about the rectangle's center, in degrees.
     pub rotation_degrees: f32,
+    /// The cropped source drawn mirrored left to right inside the
+    /// rectangle, before the rotation. With a half turn it mirrors top to
+    /// bottom, so every mirrored item is drawn.
+    pub mirrored: bool,
     /// From 0 (invisible) to 1 (opaque); multiplies the source's alpha.
     pub opacity: f32,
     /// How the layer is mixed with the layers below.
@@ -237,6 +241,7 @@ impl Layer {
             crop: None,
             rect,
             rotation_degrees: 0.0,
+            mirrored: false,
             opacity: 1.0,
             blend: BlendMode::Normal,
         }

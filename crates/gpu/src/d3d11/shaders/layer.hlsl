@@ -21,8 +21,8 @@ cbuffer LayerConstants : register(b0)
     float2 g_rotation;    // cos and sin of the clockwise rotation
     float2 g_half_size;   // half the layer size, in canvas pixels
     float2 g_size;        // layer size, in canvas pixels
-    float2 g_to_source;   // source texels per layer pixel
-    float2 g_crop_origin; // top-left corner of the crop, in source texels
+    float2 g_to_source;   // source texels per layer pixel, x < 0 if mirrored
+    float2 g_crop_origin; // source texel under the layer's top-left corner
     int4 g_crop;          // crop texel bounds: x0, y0, x1, y1 (exclusive)
     float g_opacity;      // 0..1
     uint g_filter;        // 0: area average, 1: bilinear
@@ -55,8 +55,11 @@ float4 texel(int2 pixel)
 // the area it covers. Used for axis-aligned layers scaled down (or 1:1).
 float4 area(float lx, float ly)
 {
-    float u0 = max(g_crop_origin.x + (lx - 0.5) * g_to_source.x, float(g_crop.x));
-    float u1 = min(g_crop_origin.x + (lx + 0.5) * g_to_source.x, float(g_crop.z));
+    // Either way round: a mirrored layer reads the source right to left.
+    float ua = g_crop_origin.x + (lx - 0.5) * g_to_source.x;
+    float ub = g_crop_origin.x + (lx + 0.5) * g_to_source.x;
+    float u0 = max(min(ua, ub), float(g_crop.x));
+    float u1 = min(max(ua, ub), float(g_crop.z));
     float v0 = max(g_crop_origin.y + (ly - 0.5) * g_to_source.y, float(g_crop.y));
     float v1 = min(g_crop_origin.y + (ly + 0.5) * g_to_source.y, float(g_crop.w));
     int x_start = int(floor(u0));

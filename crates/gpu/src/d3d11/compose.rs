@@ -250,9 +250,11 @@ pub struct LayerParams {
     pub half_size: [f32; 2],
     /// Layer size, in canvas pixels.
     pub size: [f32; 2],
-    /// Source texels per layer pixel, horizontally and vertically.
+    /// Source texels per layer pixel, horizontally and vertically;
+    /// negative horizontally when the layer is mirrored left to right.
     pub to_source: [f32; 2],
-    /// Top-left corner of the crop, in source texels.
+    /// The source texel under the layer's top-left corner: the crop's
+    /// top-left corner, or its top-right corner when mirrored.
     pub crop_origin: [f32; 2],
     /// Crop texel bounds: x0, y0, x1, y1 (end exclusive), inside the source.
     pub crop: [i32; 4],

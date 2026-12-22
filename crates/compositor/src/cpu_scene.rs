@@ -379,8 +379,11 @@ fn draw_layer(canvas: &mut [[f32; 4]], width: usize, g: &LayerGeometry, image: &
 /// `area()` of layer.hlsl.
 fn area(g: &LayerGeometry, image: &RgbaImage<'_>, lx: f32, ly: f32) -> [f32; 4] {
     let [left, top, right, bottom] = g.crop.map(as_f32);
-    let u0 = (g.crop_origin[0] + (lx - 0.5) * g.to_source[0]).max(left);
-    let u1 = (g.crop_origin[0] + (lx + 0.5) * g.to_source[0]).min(right);
+    // Either way round: a mirrored layer reads the source right to left.
+    let ua = g.crop_origin[0] + (lx - 0.5) * g.to_source[0];
+    let ub = g.crop_origin[0] + (lx + 0.5) * g.to_source[0];
+    let u0 = ua.min(ub).max(left);
+    let u1 = ua.max(ub).min(right);
     let v0 = (g.crop_origin[1] + (ly - 0.5) * g.to_source[1]).max(top);
     let v1 = (g.crop_origin[1] + (ly + 0.5) * g.to_source[1]).min(bottom);
     let x_start = to_i32(u0.floor());
@@ -607,6 +610,91 @@ mod tests {
                     [0, 0, 0]
                 };
                 assert_eq!(out[(cy * 4 + cx) as usize], expected, "pixel {cx},{cy}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mirrored_layer_reads_its_crop_right_to_left() {
+        let source = image(16, 8, pattern);
+        let mut layer = Layer::new(0, Rect::new(2.0, 1.0, 6.0, 4.0));
+        layer.crop = Some(Crop {
+            x: 5,
+            y: 3,
+            width: 6,
+            height: 4,
+        });
+        layer.mirrored = true;
+        let out = rgb(
+            12,
+            8,
+            &Scene {
+                background: [10, 20, 30],
+                layers: vec![layer],
+            },
+            std::slice::from_ref(&source),
+        );
+        for y in 0..8 {
+            for x in 0..12 {
+                let expected = if (2..8).contains(&x) && (1..5).contains(&y) {
+                    // Column 0 of the layer shows the crop's last column.
+                    opaque(pattern(5 + 5 - (x - 2), y - 1 + 3))
+                } else {
+                    [10, 20, 30]
+                };
+                assert_eq!(out[(y * 12 + x) as usize], expected, "pixel {x},{y}");
+            }
+        }
+        // Mirrored and turned half a turn: the crop flipped top to bottom.
+        layer.rotation_degrees = 180.0;
+        let out = rgb(
+            12,
+            8,
+            &Scene {
+                background: [10, 20, 30],
+                layers: vec![layer],
+            },
+            &[source],
+        );
+        for y in 1..5 {
+            for x in 2..8 {
+                let expected = opaque(pattern(x - 2 + 5, 3 + 3 - (y - 1)));
+                assert_eq!(out[(y * 12 + x) as usize], expected, "pixel {x},{y}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_mirrored_layer_scaled_down_is_the_mirror_of_the_same_layer() {
+        // The area filter, at a scale that splits texels across pixels.
+        let source = image(30, 12, pattern);
+        let plain = Layer::new(0, Rect::new(0.0, 0.0, 11.0, 5.0));
+        let mirrored = Layer {
+            mirrored: true,
+            ..plain
+        };
+        let draw = |layer: Layer| {
+            // An even canvas, as 4:2:0 needs, one pixel wider and taller.
+            rgb(
+                12,
+                6,
+                &Scene {
+                    background: [0; 3],
+                    layers: vec![layer],
+                },
+                std::slice::from_ref(&source),
+            )
+        };
+        let (plain, mirrored) = (draw(plain), draw(mirrored));
+        // The weights are the same areas computed from the other edge: equal
+        // up to the rounding of the last bit.
+        for y in 0..5 {
+            for x in 0..11 {
+                let (got, want) = (mirrored[y * 12 + x], plain[y * 12 + (10 - x)]);
+                assert!(
+                    got.iter().zip(want).all(|(a, b)| a.abs_diff(b) <= 1),
+                    "pixel {x},{y}: {got:?} against {want:?}"
+                );
             }
         }
     }
