@@ -69,6 +69,10 @@ Three points were left open:
    - The audio content switches within one AAC frame after the video
      splice. It leaves a timestamp gap shorter than one frame and never
      an overlap. Audio DTS stays strictly increasing.
+   - The old segment's last frame usually runs past the cut, so the
+     covering frame is often skipped as an overlap: the new segment's
+     first audio frame may start up to just under two frames after the
+     video splice.
 4. **Typed refusals, nothing silent.**
    - A splice at a packet that is not a video keyframe is refused.
    - A packet or keyframe of another epoch than the connection's is
@@ -107,7 +111,12 @@ Three points were left open:
   it as a short hole. This is not verified on real platforms.
 - With B-frames, splices must stay at closed-GOP keyframes, as ADR-0089
   says. A segment cut in the middle of a GOP leaves a hole in
-  presentation, which the timeline keeps monotonic but does not fill.
+  presentation, which the timeline keeps monotonic but does not fill
+  (one unit test).
+- The cursor must read the covering audio frame, which may be stored
+  before the keyframe's record. The store's `seek_keyframe` goes to the
+  keyframe's position, so 17.4c has to read a little earlier or index
+  that frame's position too.
 
 ## Verification
 
@@ -130,7 +139,11 @@ Unit tests and seeded long sessions over a synthetic store in
 
 Not verified:
 
-- real encoder packets and the real store;
+- a model only: one frame grid per session, no timestamp jump inside a
+  segment;
+- the 24 h runs use video in nanoseconds and no B-frames (the random
+  sessions of 10 minutes cover the other time bases and B-frames);
+- real encoder packets, the real store and the cursor's read rule;
 - audible clicks;
 - platform behaviour with the audio gap;
 - lanes fed by a cursor.

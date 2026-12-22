@@ -418,7 +418,10 @@ output PTS and DTS, `Skip` (`BeforeSplice` or `Overlap`), or an error.
   (`BeforeSplice`). Frames that would overlap audio already sent are
   skipped too (`Overlap`). The audio splice thus leaves a gap shorter
   than one AAC frame and never an overlap. The audio content switches
-  within one AAC frame after the video splice.
+  within one AAC frame after the video splice. Because the old
+  segment's last frame usually runs past the cut, the covering frame is
+  often skipped as `Overlap`, and the new segment's first audio frame
+  may start up to just under two frames after the video splice.
 - Refused, with the timeline left as it was: a splice at a packet that
   is not a video keyframe, a packet or keyframe of another epoch
   (`EpochMismatch`: new sequence headers or the slate, § 8.2), a
@@ -447,8 +450,8 @@ output PTS and DTS, `Skip` (`BeforeSplice` or `Overlap`), or an error.
 | Timeline input | From the store |
 |---|---|
 | `TimelinePacket` | `TimelinePacket::from_timestamps(layout, epoch.get(), track, is_keyframe, pts, dts, capture)` for each `StoredPacket` read. It refuses a timestamp in another time base than its track's, because rescaling would round. |
-| `Track` | `Track::Video` for the epoch's video track, `Track::Audio(i)` for its audio tracks in order (`PacketStore::epoch_tracks`). |
-| `TimelineLayout` | The connection's epoch and its tracks: the video time base and frame rate, and each audio time base and sample rate. |
+| `Track` | The epoch's tracks (`PacketStore::epoch_tracks`) in order, by their `TrackIndex`: the `TrackConfig::Video` track is `Track::Video`, the `TrackConfig::Audio` tracks are `Track::Audio(0)`, `Track::Audio(1)` and so on. |
+| `TimelineLayout` | The connection's epoch. Video: `TrackTiming::video(base, frame_rate)` with `VideoTrackConfig::frame_rate` and the time base the epoch's video packets carry (not `timescale`, which is the muxer's). Audio: `TrackTiming::new(base, frame_samples, sample_rate)` from `AudioTrackConfig` (`TrackTiming::aac` for 1024 samples) and the packets' time base. |
 | `KeyframeKey` | `KeyframeEntry::epoch` and `KeyframeEntry::capture` from the keyframe index. `PacketStore::keyframe_at_or_before(at, Some(epoch))` finds the same keyframe; the splice functions also say why there is none. |
 
 The cursor has three duties the timeline cannot check:
@@ -462,8 +465,9 @@ The cursor has three duties the timeline cannot check:
    before the keyframe's position, or the keyframe index must also keep
    that frame's position (to settle in 17.4c). If the cursor starts
    exactly at the keyframe's position, the segment's audio starts at
-   the first frame stored after it, and the gap may reach about two
-   frames (an estimate, not tested).
+   the first audio record stored after it. The gap then depends on how
+   far audio records lead video records in store order, which is not
+   measured.
 3. **End the old segment's audio at the cut.** After the last video
    frame it sends, the cursor sends the old segment's audio frames that
    start before that frame's presentation end, and no later ones. Those
@@ -491,7 +495,13 @@ random GOPs and delays from 0 to 1200 s.
 
 Not verified:
 
-- packets from the real encoders and the real store;
+- anything beyond the model: one frame grid per session, no timestamp
+  jump inside a segment;
+- B-frames and other time bases over 24 h (the 24 h runs use video in
+  nanoseconds without B-frames; 10-minute random sessions cover the
+  rest);
+- packets from the real encoders, the real store and the cursor's read
+  rule;
 - audible clicks at splices;
 - how platforms take a timestamp gap of up to one AAC frame in the
   audio;
