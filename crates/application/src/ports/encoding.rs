@@ -391,6 +391,21 @@ impl EncodedPacket {
     pub fn audio_end_at(&self) -> Option<Timestamp> {
         (self.video_codec.is_none() && self.data.is_empty()).then_some(self.pts)
     }
+
+    /// Where the packet stands on its track: its presentation time, or
+    /// for an [end mark](Self::audio_end) that of the packet it
+    /// announces, which it must stay with. What shares a track out by
+    /// time compares this, not the time a mark says the audio ends at.
+    #[must_use]
+    pub fn stands_at(&self) -> Timestamp {
+        if self.audio_end_at().is_none() {
+            return self.pts;
+        }
+        Timestamp {
+            ticks: self.dts.ticks + 1,
+            ..self.dts
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

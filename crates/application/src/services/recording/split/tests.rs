@@ -466,6 +466,26 @@ fn an_old_file_stays_open_until_late_audio_has_passed_its_end() {
 }
 
 #[test]
+fn the_end_mark_stays_in_the_file_of_the_packet_it_announces() {
+    // The sound ends just after the keyframe that starts file 2 (48,000),
+    // inside a packet that started before it (ADR-0310).
+    let mut rig = Rig::new(limit(1), 1, 0);
+    rig.video(0..31);
+    let last = 47_500;
+    rig.write(1, audio(last - BLOCK));
+    let (last_at, end) = (Timestamp::new(last, 48_000), Timestamp::new(48_100, 48_000));
+    rig.write(1, EncodedPacket::audio_end(last_at, end));
+    assert!(rig.files().is_empty(), "file 1 waits for its last packet");
+    rig.write(1, audio(last));
+    rig.mux().close_track(1).unwrap();
+    finished(&rig.finish());
+
+    let written = |file| -> Vec<i64> { rig.muxing.audio(file).iter().map(|s| s.pts).collect() };
+    assert_eq!(written(0), [last - BLOCK, 48_100, last]);
+    assert_eq!(written(1), Vec::<i64>::new());
+}
+
+#[test]
 fn a_file_that_cannot_be_opened_is_asked_for_again_at_the_next_keyframe() {
     let frames = 70;
     let mut rig = Rig::new(limit(1), 2, 1);

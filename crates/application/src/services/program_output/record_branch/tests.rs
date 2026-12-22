@@ -8,7 +8,9 @@ use crossbeam_channel::{bounded, Receiver};
 
 use super::*;
 use crate::ports::encoding::{PacketFraming, VideoCodec};
-use crate::services::program_output::{fan_audio, fan_video, AudioRoutes, Branches, FanOutReport};
+use crate::services::program_output::{
+    fan_audio, fan_video, lock, AudioRoutes, Branches, FanOutReport,
+};
 
 fn video(ticks: i64, is_keyframe: bool) -> EncodedPacket {
     EncodedPacket {
@@ -192,4 +194,26 @@ fn a_keyframe_later_than_the_bound_costs_the_oldest_sound_and_says_so() {
     assert_eq!(first[1], (true, 47_520));
     assert_eq!(first.last(), Some(&(true, 143_520)));
     assert_eq!(load(&counters.audio_lost_at_start), 99);
+}
+
+#[test]
+fn a_recording_that_ends_gets_the_packet_its_sound_ends_in() {
+    let fanout = FanOut::new();
+    let (_counters, _queues) = fanout.record();
+    fanout.video(&video(0, true));
+    fanout.video(&video(1, false));
+    fanout.audio(0, &audio(2_420));
+    let ended = lock(&fanout.0)
+        .recording
+        .as_mut()
+        .and_then(RecordBranch::end);
+    assert!(ended.is_some(), "the sound has not come to 3,200");
+    // The pipeline ends too: the encoder says where the sound does, at
+    // the last picture's end, before the packet that holds it (ADR-0310).
+    let at = |ticks| Timestamp::new(ticks, 48_000);
+    let mark = EncodedPacket::audio_end(at(2_900), at(3_200));
+    assert_eq!(fanout.audio(0, &mark), [(true, 2_899)]);
+    assert_eq!(fanout.audio(0, &audio(2_900)), [(true, 2_900)]);
+    assert_eq!(fanout.audio(0, &audio(3_380)), []);
+    assert!(lock(&fanout.0).recording.is_none(), "the branch went");
 }

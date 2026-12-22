@@ -201,13 +201,13 @@ impl RecordBranch {
         if self
             .ending
             .as_ref()
-            .is_some_and(|ending| !before(packet.pts, ending.at))
+            .is_some_and(|ending| !before(packet.stands_at(), ending.at))
         {
             // The track came to the end: its queue closes.
             self.audio[track] = None;
             return;
         }
-        sound.newest = Some(packet.pts);
+        sound.newest = Some(packet.stands_at());
         let sender = sound.sender.clone();
         deliveries.push(self.delivery(sender, rebased(packet, origin), true, others_live));
     }

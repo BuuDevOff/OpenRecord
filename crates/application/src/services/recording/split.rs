@@ -701,7 +701,7 @@ impl SplitMux {
     }
 
     fn write_audio(&mut self, track: TrackIndex, packet: EncodedPacket) -> Result<(), MuxError> {
-        let pts = packet.pts;
+        let pts = packet.stands_at();
         if let Some(audio) = self.audio.iter_mut().find(|audio| audio.track == track) {
             if audio.newest.is_none_or(|newest| before(newest, pts)) {
                 audio.newest = Some(pts);
@@ -712,7 +712,7 @@ impl SplitMux {
 
     /// Write audio into the open file whose span holds it, or hold it.
     fn route_audio(&mut self, track: TrackIndex, packet: EncodedPacket) -> Result<(), MuxError> {
-        let pts = packet.pts;
+        let pts = packet.stands_at();
         let index = self
             .open
             .iter()
