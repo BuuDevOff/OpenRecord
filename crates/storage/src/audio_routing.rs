@@ -298,6 +298,7 @@ mod tests {
         default_document, DeviceRef, InputKind, PresetId, RoutingCommand, Strip,
     };
 
+    use super::schema::VERSION;
     use super::*;
     use crate::test_support::TempDir;
 
@@ -305,6 +306,11 @@ mod tests {
         let opened = JsonAudioRoutingRepository::open(path).unwrap();
         assert_eq!(opened.set_aside, None);
         opened.repository
+    }
+
+    /// How a file names the version this build writes.
+    fn written_version() -> String {
+        format!("\"version\": {VERSION}")
     }
 
     fn file_names(dir: &Path) -> Vec<String> {
@@ -404,16 +410,20 @@ mod tests {
     fn a_newer_file_is_neither_read_nor_written() {
         let dir = TempDir::new("routing-newer");
         let path = dir.path().join(AUDIO_ROUTING_FILE);
-        let newer = b"{\"format\":\"openrecord.audio-routing\",\"version\":12,\"document\":{}}";
+        let next = VERSION + 1;
+        let newer = format!(
+            "{{\"format\":\"openrecord.audio-routing\",\"version\":{next},\"document\":{{}}}}"
+        );
+        let newer = newer.as_bytes();
         fs::write(&path, newer).unwrap();
         let error = JsonAudioRoutingRepository::open(&path).unwrap_err();
         assert!(matches!(
             error,
             AudioRoutingFileError::NewerSchema {
-                found: 12,
-                supported: 11,
+                found,
+                supported: VERSION,
                 ..
-            }
+            } if found == next
         ));
         assert!(error.to_string().contains("newer Open Record"));
         // The file's name, never the folder: it names the user's account.
@@ -458,7 +468,7 @@ mod tests {
         drop(service);
 
         let bytes = fs::read_to_string(&path).unwrap();
-        assert!(bytes.contains("\"version\": 11"));
+        assert!(bytes.contains(&written_version()), "{bytes}");
         assert!(bytes.contains("\"type\": \"reverb\""));
         let state = open(&path).load().unwrap();
         assert_eq!(state.document, expected);
@@ -563,7 +573,9 @@ mod tests {
             })
             .unwrap();
         refused("routing.json", &routing, "not an Open Record effect preset");
-        let newer = text.replace("\"version\": 11", "\"version\": 99");
+        let next = format!("\"version\": {}", VERSION + 1);
+        let newer = text.replace(&written_version(), &next);
+        assert_ne!(newer, text);
         refused("newer.json", newer.as_bytes(), "newer Open Record");
         let empty = text.replace(&text[text.find("\"chain\"").unwrap()..], "\"chain\": []}}");
         refused(

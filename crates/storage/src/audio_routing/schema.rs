@@ -1669,6 +1669,11 @@ mod tests {
         }
     }
 
+    /// How a file names the version this build writes.
+    fn written_version() -> String {
+        format!("\"version\": {VERSION}")
+    }
+
     #[test]
     fn every_item_kind_round_trips_exactly() {
         let state = state();
@@ -1676,6 +1681,7 @@ mod tests {
         assert_eq!(bytes.last(), Some(&b'\n'));
         assert_eq!(decode(&bytes).unwrap(), state);
         let text = String::from_utf8(bytes).unwrap();
+        assert!(text.contains(&written_version()), "{text}");
         for expected in [
             "\"format\": \"openrecord.audio-routing\"",
             "\"type\": \"application\"",
@@ -1684,7 +1690,6 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 11",
             "\"looping\": true",
             "\"trim\": 1.995262",
             "\"sync_offset_ms\": 120",
@@ -1809,12 +1814,14 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 12.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(12)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":13}}");
+        let next = VERSION + 1;
+        let newer = edit(&state(), |v| v["version"] = next.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(next)));
+        let later = VERSION + 2;
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":{later}}}");
         assert_eq!(
             decode_preset(preset.as_bytes()),
-            Err(DecodeError::Newer(13))
+            Err(DecodeError::Newer(later))
         );
     }
 
@@ -1840,8 +1847,9 @@ mod tests {
             assert_eq!(decode(&bytes).unwrap(), state, "{name}");
         }
         // A version 8 file holds AAC-LC only and reads as it is; so does a
-        // version 9 one, which has no sidechain or conditional node.
-        for version in [8, 9] {
+        // version 9 one, which has no sidechain or conditional node, and a
+        // version 10 one, which has no Opus track.
+        for version in [8, 9, 10] {
             let older = edit(&state(), |v| v["version"] = version.into());
             assert_eq!(decode(&older).unwrap(), state());
         }
@@ -1902,10 +1910,10 @@ mod tests {
         assert_eq!(old.presets.len(), 1);
         assert!(old.presets[0].document.effects.is_empty());
 
-        // Written back, the file is version 8 and reads the same.
+        // Written back, the file is this build's version and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 11"), "{text}");
+        assert!(text.contains(&written_version()), "{text}");
         assert!(text.contains("\"sync_offset_ms\": 0"), "{text}");
         assert!(text.contains("\"color\": null"), "{text}");
         assert!(text.contains("\"monitor\": \"off\""), "{text}");
@@ -1959,7 +1967,7 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 11"));
+        assert!(String::from_utf8_lossy(&bytes).contains(&written_version()));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
     }
 
