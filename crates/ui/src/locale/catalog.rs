@@ -76,6 +76,10 @@ keys! {
     RecordingNoteMemory = "settings.recording.note_memory",
     /// A fact: what Record captures.
     RecordingFactCapture = "settings.recording.fact_capture",
+    /// A fact: Record captures the scene on air, on this computer.
+    RecordingFactScene = "settings.recording.fact_scene",
+    /// A fact: Record captures the display, on this computer.
+    RecordingFactDisplay = "settings.recording.fact_display",
     /// A fact: how recordings are named.
     RecordingFactNames = "settings.recording.fact_names",
     /// A fact: what `{canvas}` and `{scene}` hold in a file name.
@@ -158,6 +162,10 @@ keys! {
     NamesSaved = "settings.recording.names.saved",
     /// The example name: `{name}`.
     NamesExample = "settings.recording.names.example",
+    /// The canvas the example is named after.
+    NamesExampleCanvas = "settings.recording.names.example_canvas",
+    /// The scene the example is named after.
+    NamesExampleScene = "settings.recording.names.example_scene",
     /// The pattern was not saved: `{reason}`.
     NamesNotSaved = "settings.recording.names.not_saved",
     /// Patterns cannot be saved in this build.
@@ -582,8 +590,8 @@ keys! {
     StatusChosen = "settings.status.chosen",
     StatusRecordingRuns = "settings.status.recording_runs",
     StatusShared = "settings.status.shared",
-    StatusFixed = "settings.status.fixed",
-    StatusOutputLater = "settings.status.output_later",
+    /// Go Live and Record do not share an encoder on this computer.
+    StatusSeparate = "settings.status.separate",
     StatusNoInput = "settings.status.no_input",
     StatusInputs = "settings.status.inputs",
     StatusSilent = "settings.status.silent",
@@ -796,6 +804,11 @@ keys! {
     VideoSizeHelp = "settings.video.size_help",
     VideoRateHelp = "settings.video.rate_help",
     VideoReading = "settings.video.reading",
+    /// Record and Go Live draw the canvases, on this computer.
+    VideoCanvasesDrawn = "settings.video.canvases_drawn",
+    /// They do not, on this computer.
+    VideoCanvasesNotDrawn = "settings.video.canvases_not_drawn",
+    /// Whether they do, while this computer's encoder is not known.
     VideoUsedAtStart = "settings.video.used_at_start",
     VideoPcOnly = "settings.video.pc_only",
     VideoMobileOnly = "settings.video.mobile_only",

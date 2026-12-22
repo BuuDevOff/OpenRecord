@@ -90,8 +90,6 @@ pub(super) const SIZE_HELP: Key = Key::VideoSizeHelp;
 pub(super) const RATE_HELP: Key = Key::VideoRateHelp;
 /// Before the first read.
 pub(super) const READING: Key = Key::VideoReading;
-/// What the page says about who draws these canvases, and when.
-pub(super) const USED_AT_START: Key = Key::VideoUsedAtStart;
 
 /// The words of `setup` in the setup choice, in `language`.
 pub(super) fn setup_label(setup: CanvasSetup, language: Language) -> &'static str {

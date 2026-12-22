@@ -35,6 +35,7 @@ mod language_tests;
 mod output_encoder;
 mod page;
 mod plugins;
+mod program_facts;
 mod rail;
 mod recording;
 mod recording_names;

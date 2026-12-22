@@ -639,11 +639,13 @@ impl SettingsView {
             &now,
             palette,
         ))
-        .child(facts_panel(
-            text(Key::PageComingLater, language),
-            &later,
-            palette,
-        ))
+        .when(!later.is_empty(), |page| {
+            page.child(facts_panel(
+                text(Key::PageComingLater, language),
+                &later,
+                palette,
+            ))
+        })
         .into_any_element()
     }
 

@@ -54,6 +54,7 @@ pub(super) const MORE_SAME_AS_ENGLISH: &[&[Key]] = &[
 #[cfg(test)]
 pub(super) const SAME_AS_ENGLISH: &[Key] = &[
     Key::CategoryDestinations,
+    Key::NamesExampleCanvas,
     Key::CategoryAudio,
     Key::PageVersion,
     Key::AccountsKind,
@@ -119,8 +120,19 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCapture,
-        "Sous Windows, l’enregistrement capture l’écran principal\u{a0}; avec NVENC, la scène \
-         active dès qu’elle contient une source.",
+        "Sous Windows avec un encodeur NVIDIA, l’enregistrement capture la scène à \
+         l’antenne dès qu’elle contient une source\u{a0}; sinon, il capture l’écran \
+         principal.",
+    ),
+    (
+        Key::RecordingFactScene,
+        "L’enregistrement capture la scène à l’antenne dès qu’elle contient une \
+         source\u{a0}; avant cela, l’écran principal.",
+    ),
+    (
+        Key::RecordingFactDisplay,
+        "Sur cet ordinateur, l’enregistrement utilise l’encodeur logiciel\u{a0}: il \
+         capture l’écran principal, quel que soit le contenu de la scène.",
     ),
     (
         Key::RecordingFactNames,
@@ -248,6 +260,8 @@ const TABLE: &[(Key, &str)] = &[
         "Enregistré. Le prochain enregistrement est nommé avec ce modèle.",
     ),
     (Key::NamesExample, "Par exemple\u{a0}: {name}"),
+    (Key::NamesExampleCanvas, "PC"),
+    (Key::NamesExampleScene, "Jeu"),
     (
         Key::NamesNotSaved,
         "Impossible d’enregistrer le modèle\u{a0}: {reason}.",

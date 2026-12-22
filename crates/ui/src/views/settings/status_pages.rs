@@ -3,8 +3,9 @@
 //! page's controls are in `audio_settings.rs`, the Video page, which
 //! shows the recorder's setup line from here, is in `video.rs`, and the
 //! Recovery page, which has controls of its own, is in
-//! `recovery_settings.rs`; the encoder has no port that saves it yet, so
-//! the Output page shows no control.
+//! `recovery_settings.rs`; the Output page's encoder section is in
+//! `output_encoder.rs`. Whether Go Live and Record share an encoder
+//! follows the video path in use (`program_facts.rs`, ADR-0292).
 //!
 //! Each page is a plain model built from a port's status, tested without
 //! a window: the recorder's setup sentence (what is captured, at what
@@ -19,10 +20,11 @@ use gpui::{div, prelude::*, AnyElement, App, Context, Div, SharedString};
 use openrecord_application::ports::live::LiveStatus;
 use openrecord_application::ports::recorder::RecorderStatus;
 use openrecord_application::services::audio_routing::AudioRoutingService;
-use openrecord_domain::audio_routing::RoutingDocument;
+use openrecord_application::services::encoder_settings::program_facts::ProgramFacts;
+use openrecord_domain::audio_routing::{InputKind, RoutingDocument};
 
 use super::page::{column, page_header};
-use super::{service_status, SettingsCategory, SettingsView};
+use super::{program_facts, service_status, SettingsCategory, SettingsView};
 use crate::components::{glass_panel, section_header};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::services::UiServices;
@@ -37,7 +39,7 @@ const NOT_WIRED: Key = Key::StatusNotWired;
 pub(super) struct StatusPage {
     /// What is true now, one sentence each.
     pub now: Vec<String>,
-    /// What the category will hold.
+    /// What the category will hold; nothing once it is all there.
     pub later: Vec<&'static str>,
 }
 
@@ -68,10 +70,11 @@ pub(super) fn setup_now(cx: &App, language: Language) -> String {
 }
 
 /// The Output page: the encoder the recorder chose and whether Go Live
-/// shares it (ADR-0072).
+/// shares it (ADR-0072), as `facts` say.
 pub(super) fn output_page(
     recorder: &RecorderStatus,
     live: &LiveStatus,
+    facts: Option<ProgramFacts>,
     language: Language,
 ) -> StatusPage {
     let mut now = vec![setup_line(recorder, language)];
@@ -85,24 +88,15 @@ pub(super) fn output_page(
         | LiveStatus::Starting
         | LiveStatus::Live { .. }
         | LiveStatus::Stopping => {
-            now.push(text(Key::StatusShared, language).to_owned());
+            now.extend(
+                program_facts::encoder_shared(facts).map(|key| text(key, language).to_owned()),
+            );
         }
     }
-    now.push(text(Key::StatusFixed, language).to_owned());
     StatusPage {
         now,
-        later: vec![text(Key::StatusOutputLater, language)],
+        later: Vec::new(),
     }
-}
-
-/// `page` once the encoder section below it sets the encoder
-/// (ADR-0245): it no longer says the encoder cannot be changed, nor lists
-/// its settings as coming later.
-pub(super) fn encoder_named(page: &mut StatusPage, language: Language) {
-    let fixed = text(Key::StatusFixed, language);
-    let later = text(Key::StatusOutputLater, language);
-    page.now.retain(|fact| fact != fixed);
-    page.later.retain(|fact| *fact != later);
 }
 
 /// The audio routing as the Audio page knows it.
@@ -125,6 +119,13 @@ fn listed(names: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     names.join(", ")
 }
 
+/// Whether an input of `kind` is never heard: its kind of capture is not
+/// built. Devices and audio files are played, and so is an audio file
+/// source of a scene, by the input linked to it (ADR-0274).
+fn is_silent(kind: &InputKind) -> bool {
+    !kind.is_played() && !matches!(kind, InputKind::SceneSource(_))
+}
+
 /// What the routing `document` captures and mixes besides the recorded
 /// tracks and the stream mix, which the Audio page sets
 /// (`audio_settings.rs`).
@@ -144,7 +145,7 @@ fn routing_facts(document: &RoutingDocument, language: Language) -> Vec<String> 
         let silent: Vec<&str> = document
             .inputs
             .iter()
-            .filter(|input| !input.kind.is_played())
+            .filter(|input| is_silent(&input.kind))
             .map(|input| input.name.as_str())
             .collect();
         if !silent.is_empty() {
@@ -262,24 +263,19 @@ impl SettingsView {
 
 /// The model of `category`'s page, if it is one of these pages.
 fn status_page(category: SettingsCategory, cx: &App) -> Option<StatusPage> {
-    let services = cx.try_global::<UiServices>();
     let language = locale::language(cx);
     let page = match category {
         SettingsCategory::Output => {
             let statuses = service_status::recorder(cx).zip(service_status::live(cx));
-            let mut page = if let Some((recorder, live)) = statuses {
-                output_page(&recorder, &live, language)
+            if let Some((recorder, live)) = statuses {
+                output_page(&recorder, &live, program_facts::current(cx), language)
             } else {
                 // Not wired, or not answered yet.
                 StatusPage {
                     now: vec![setup_now(cx, language)],
-                    later: vec![text(Key::StatusOutputLater, language)],
+                    later: Vec::new(),
                 }
-            };
-            if services.is_some_and(|services| services.output_encoder.output_encoder().is_some()) {
-                encoder_named(&mut page, language);
             }
-            page
         }
         _ => return None,
     };
@@ -315,11 +311,13 @@ pub(super) fn render_status_page(
                 &now,
                 palette,
             ))
-            .child(facts_panel(
-                text(Key::PageComingLater, language),
-                &later,
-                palette,
-            ))
+            .when(!later.is_empty(), |page| {
+                page.child(facts_panel(
+                    text(Key::PageComingLater, language),
+                    &later,
+                    palette,
+                ))
+            })
             .into_any_element(),
     )
 }
@@ -346,7 +344,7 @@ mod tests {
     }
 
     fn sentences(page: &StatusPage) {
-        assert!(!page.now.is_empty() && !page.later.is_empty());
+        assert!(!page.now.is_empty());
         for line in page
             .now
             .iter()
@@ -358,17 +356,27 @@ mod tests {
         }
     }
 
+    /// The facts of a path whose encoder is shared, or not.
+    fn encoder(shared: bool) -> Option<ProgramFacts> {
+        Some(ProgramFacts {
+            draws_canvases: shared,
+            shares_encoder: shared,
+        })
+    }
+
     #[test]
-    fn the_output_page_shows_the_chosen_encoder_and_that_go_live_shares_it() {
-        let page = output_page(
-            &ready(),
-            &LiveStatus::Ready { problem: None },
-            Language::English,
-        );
-        sentences(&page);
-        assert_eq!(page.now[0], format!("Chosen for this computer: {SETUP}"));
-        assert!(page.now.iter().any(|line| line.contains("share one")));
-        assert!(page.now.last().unwrap().contains("cannot be changed yet"));
+    fn the_output_page_shows_the_chosen_encoder_and_whether_go_live_shares_it() {
+        let live = LiveStatus::Ready { problem: None };
+        let said = |facts| {
+            let page = output_page(&ready(), &live, facts, Language::English);
+            sentences(&page);
+            assert_eq!(page.now[0], format!("Chosen for this computer: {SETUP}"));
+            assert!(page.later.is_empty(), "its settings are on the page");
+            page.now[1..].join(" ")
+        };
+        assert!(said(encoder(true)).contains("share one capture"));
+        assert!(said(encoder(false)).contains("each have a capture"));
+        assert_eq!(said(None), "", "not known: nothing is said");
     }
 
     #[test]
@@ -380,7 +388,7 @@ mod tests {
         let live = LiveStatus::Unavailable {
             reason: reason.into(),
         };
-        let page = output_page(&recorder, &live, Language::English);
+        let page = output_page(&recorder, &live, encoder(true), Language::English);
         sentences(&page);
         assert_eq!(page.now.iter().filter(|line| *line == reason).count(), 1);
         assert!(!page.now.iter().any(|line| line.contains("share one")));
@@ -389,7 +397,7 @@ mod tests {
         let live = LiveStatus::Unavailable {
             reason: other.into(),
         };
-        let page = output_page(&recorder, &live, Language::English);
+        let page = output_page(&recorder, &live, None, Language::English);
         assert!(page.now.iter().any(|line| line == other));
     }
 
@@ -443,12 +451,17 @@ mod tests {
             path: "music.wav".into(),
             looping: true,
         };
-        document.inputs.extend([microphone, game, music]);
+        // So is an audio file source of a scene, by the input linked to it.
+        let mut jingle = document.inputs[0].clone();
+        jingle.id = InputId::from_raw(document.allocate_id());
+        jingle.name = "Jingle".into();
+        jingle.kind = InputKind::SceneSource(openrecord_domain::ids::SourceId::from_raw(1));
+        document.inputs.extend([microphone, game, music, jingle]);
         let page = audio_page(&AudioRouting::Read(&document), Language::English);
         sentences(&page);
         assert_eq!(
             page.now[0],
-            "Inputs: Desktop Audio, Microphone, Game, Music."
+            "Inputs: Desktop Audio, Microphone, Game, Music, Jingle."
         );
         assert_eq!(
             page.now[1],
@@ -475,6 +488,7 @@ mod tests {
         let page = output_page(
             &ready(),
             &LiveStatus::Ready { problem: None },
+            None,
             Language::French,
         );
         sentences(&page);

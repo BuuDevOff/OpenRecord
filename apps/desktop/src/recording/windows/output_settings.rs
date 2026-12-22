@@ -28,6 +28,7 @@ use openrecord_application::services::encoder_settings::output::{
 use openrecord_application::services::encoder_settings::output_plan::{
     rate_control_for, OutputEncoderSource,
 };
+use openrecord_application::services::encoder_settings::program_facts::ProgramFacts;
 use openrecord_application::services::encoder_settings::refusal_error;
 use openrecord_application::services::program_output::{ProgramPlan, ProgramRate};
 use openrecord_application::services::recording::RecordingPlan;
@@ -273,5 +274,9 @@ impl OutputEncoderSource for ProgramEncoder {
             }
         }
         None
+    }
+
+    fn program_facts(&self) -> Option<ProgramFacts> {
+        self.program.facts_now()
     }
 }

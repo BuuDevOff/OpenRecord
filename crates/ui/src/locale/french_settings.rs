@@ -435,16 +435,12 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::StatusShared,
-        "Le direct et l’enregistrement partagent une capture et un encodeur vidéo.",
+        "Le direct et l’enregistrement partagent une capture et un encodeur vidéo pour \
+         chaque canevas.",
     ),
     (
-        Key::StatusFixed,
-        "L’encodeur, le débit et l’intervalle des images clés ne peuvent pas encore être \
-         modifiés.",
-    ),
-    (
-        Key::StatusOutputLater,
-        "Les encodeurs, le contrôle du débit, le débit et les images clés.",
+        Key::StatusSeparate,
+        "Le direct et l’enregistrement ont chacun leur capture et leur encodeur vidéo.",
     ),
     (Key::StatusNoInput, "Aucune entrée audio pour l’instant."),
     (Key::StatusInputs, "Entrées\u{a0}: {names}."),
@@ -464,10 +460,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StatusReadingSetup,
         "Lecture de ce avec quoi cet ordinateur peut enregistrer.",
     ),
-    (
-        Key::StatusAudioLater,
-        "Les périphériques d’entrée et la sortie de retour.",
-    ),
+    (Key::StatusAudioLater, "L’ajout d’un micro ou d’une autre entrée."),
     (
         Key::StatusNotScanned,
         "Open Record n’a pas encore cherché d’enregistrements inachevés.",
@@ -789,6 +782,18 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoSizeHelp, "De 128 à 8192 px, pair."),
     (Key::VideoRateHelp, "Images par seconde, comme 30 ou 59.94."),
     (Key::VideoReading, "Lecture des canevas…"),
+    (
+        Key::VideoCanvasesDrawn,
+        "L’enregistrement et le direct dessinent ces canevas dès que la scène à \
+         l’antenne contient une source\u{a0}; un changement s’applique à leur prochain \
+         démarrage.",
+    ),
+    (
+        Key::VideoCanvasesNotDrawn,
+        "Sur cet ordinateur, l’enregistrement et le direct utilisent l’encodeur \
+         logiciel\u{a0}: ils capturent l’écran principal et ne dessinent pas ces \
+         canevas.",
+    ),
     (
         Key::VideoUsedAtStart,
         "Avec NVENC, l’enregistrement et le direct dessinent ces canevas, lus à chaque \

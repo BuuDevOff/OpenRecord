@@ -1,0 +1,51 @@
+//! The sentences of Settings about what Record and Go Live take and
+//! encode, chosen from what the services say of this computer's video
+//! path (ADR-0292), so they stay true when the path or its wiring
+//! changes. While the services do not say, each sentence names the
+//! condition instead of a result.
+
+use gpui::App;
+use openrecord_application::services::encoder_settings::program_facts::ProgramFacts;
+
+use crate::locale::Key;
+use crate::services::UiServices;
+
+/// What the services in `cx` say of the video path, if they know it.
+pub(super) fn current(cx: &App) -> Option<ProgramFacts> {
+    cx.try_global::<UiServices>()
+        .and_then(|services| services.output_encoder.program_facts())
+}
+
+/// What Record captures, for the Recording page.
+pub(super) fn recorded_picture(facts: Option<ProgramFacts>) -> Key {
+    match facts.map(|facts| facts.draws_canvases) {
+        Some(true) => Key::RecordingFactScene,
+        Some(false) => Key::RecordingFactDisplay,
+        None => Key::RecordingFactCapture,
+    }
+}
+
+/// What Record and Go Live do with the canvases, for the Video page.
+pub(super) fn canvases_used(facts: Option<ProgramFacts>) -> Key {
+    match facts.map(|facts| facts.draws_canvases) {
+        Some(true) => Key::VideoCanvasesDrawn,
+        Some(false) => Key::VideoCanvasesNotDrawn,
+        None => Key::VideoUsedAtStart,
+    }
+}
+
+/// Whether Record and Go Live share an encoder, for the Output page;
+/// nothing is said while it is not known.
+pub(super) fn encoder_shared(facts: Option<ProgramFacts>) -> Option<Key> {
+    facts.map(|facts| {
+        if facts.shares_encoder {
+            Key::StatusShared
+        } else {
+            Key::StatusSeparate
+        }
+    })
+}
+
+#[cfg(test)]
+#[path = "program_facts_tests.rs"]
+mod tests;

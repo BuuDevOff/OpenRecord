@@ -61,6 +61,7 @@ mod output_settings;
 #[cfg(test)]
 mod output_settings_tests;
 mod prepared;
+mod program_facts;
 #[cfg(test)]
 mod program_follow_tests;
 #[cfg(test)]

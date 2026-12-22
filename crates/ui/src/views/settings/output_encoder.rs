@@ -998,32 +998,6 @@ mod tests {
         assert!(!section.needs_read());
     }
 
-    #[test]
-    fn a_named_encoder_takes_the_fixed_settings_line_off_the_page() {
-        use openrecord_application::ports::live::LiveStatus;
-        use openrecord_application::ports::recorder::RecorderStatus;
-
-        use super::super::status_pages::{encoder_named, output_page};
-
-        for language in Language::ALL {
-            let mut page = output_page(
-                &RecorderStatus::Unavailable {
-                    reason: "not wired".into(),
-                },
-                &LiveStatus::Ready { problem: None },
-                language,
-            );
-            let fixed = text(Key::StatusFixed, language);
-            let later = text(Key::StatusOutputLater, language);
-            assert!(page.now.iter().any(|fact| fact == fixed));
-            assert!(page.later.contains(&later));
-            encoder_named(&mut page, language);
-            assert!(!page.now.iter().any(|fact| fact == fixed));
-            assert!(!page.later.contains(&later));
-            assert!(!page.now.is_empty(), "the setup line stays");
-        }
-    }
-
     /// The section asks the services' source at each use, so an encoder
     /// the composition root learns once its probe ends shows without a
     /// restart (ADR-0263).

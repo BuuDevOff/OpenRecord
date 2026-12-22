@@ -24,6 +24,7 @@
 use super::output::{
     EncoderControls, OutputEncoder, OutputField, OutputVideoSettings, CBR_BUFFER_MS,
 };
+use super::program_facts::ProgramFacts;
 use super::{video_setting_refusals, SettingRefusal};
 use crate::ports::encoding::{RateControlMode, RateControlModeKind, VideoEncoderConfig};
 use crate::services::program_output::ProgramRate;
@@ -37,6 +38,13 @@ pub trait OutputEncoderSource: Send + Sync {
     /// fed; `None` while it is not known yet or there is none. Called
     /// while the page is drawn: never waits, never probes.
     fn output_encoder(&self) -> Option<OutputEncoder>;
+
+    /// What Record and Go Live do on the video path in use, for the
+    /// sentences of Settings that depend on it (ADR-0292); `None` while
+    /// it is not known, or where nothing records. Never waits.
+    fn program_facts(&self) -> Option<ProgramFacts> {
+        None
+    }
 }
 
 /// No encoder is named: the in-memory services, and systems that record

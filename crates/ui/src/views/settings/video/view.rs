@@ -18,12 +18,12 @@ use openrecord_domain::ids::CanvasId;
 
 use super::super::page::{column, error_note, note, page_header};
 use super::super::status_pages::setup_now;
-use super::super::{SettingsCategory, SettingsView};
+use super::super::{program_facts, SettingsCategory, SettingsView};
 use super::{
     canvas_summary, free_name, parse_canvas, rate_text, setup_label, shape_label, CanvasField,
     CanvasFields, CanvasNotice, CanvasProblem, ADD_FOCUS, APPLY_FOCUS, CUSTOM_SHAPE,
     DEFAULTS_FOCUS, FIELD_BYTES, RATE_HELP, READING, REMOVE_FOCUS, SETUPS, SETUP_FOCUS,
-    SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS, USED_AT_START,
+    SHAPE_FOCUS, SIZE_HELP, SWITCH_FOCUS,
 };
 use crate::components::{
     button, field, glass_panel, section_header, segmented, toggle, ButtonKind, FieldMessage,
@@ -266,7 +266,10 @@ impl SettingsView {
                     .flex_col()
                     .gap(px(spacing::S))
                     .child(recorder)
-                    .child(text(USED_AT_START, language))
+                    .child(text(
+                        program_facts::canvases_used(program_facts::current(cx)),
+                        language,
+                    ))
                     .child(text(Key::VideoColour, language)),
             );
         column()

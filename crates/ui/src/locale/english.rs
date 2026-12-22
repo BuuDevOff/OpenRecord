@@ -94,8 +94,18 @@ const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::RecordingFactCapture,
-        "On Windows, Record captures the primary display; with NVENC, the active scene once \
-         it holds a source.",
+        "On Windows with an NVIDIA encoder, Record captures the scene on air once it \
+         holds a source; otherwise it captures the primary display.",
+    ),
+    (
+        Key::RecordingFactScene,
+        "Record captures the scene on air once it holds a source; until then, the \
+         primary display.",
+    ),
+    (
+        Key::RecordingFactDisplay,
+        "On this computer Record uses the software encoder: it captures the primary \
+         display, whatever the scene holds.",
     ),
     (
         Key::RecordingFactNames,
@@ -205,6 +215,8 @@ const TABLE: &[(Key, &str)] = &[
         "Saved. The next recording is named with it.",
     ),
     (Key::NamesExample, "For example: {name}"),
+    (Key::NamesExampleCanvas, "PC"),
+    (Key::NamesExampleScene, "Game"),
     (Key::NamesNotSaved, "Could not save the pattern: {reason}."),
     (
         Key::NamesUnavailable,

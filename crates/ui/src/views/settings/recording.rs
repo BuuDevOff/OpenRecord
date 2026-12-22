@@ -23,14 +23,16 @@ use std::sync::Arc;
 use gpui::{
     div, prelude::*, AnyElement, App, Context, Div, FontWeight, Role, SharedString, Stateful,
 };
+use openrecord_application::ports::recorder::RecordingContainer;
 use openrecord_application::ports::recordings_folder::{
     FolderProblem, FolderSource, RecordingsFolderError, RecordingsFolderSettings,
     RecordingsFolderState,
 };
+use openrecord_application::services::encoder_settings::program_facts::ProgramFacts;
 
 use super::appearance::preferences_persistence;
 use super::page::{column, error_note, fact_list, note, page_header};
-use super::SettingsView;
+use super::{program_facts, SettingsView};
 use crate::components::{button, glass_panel, section_header, ButtonKind};
 use crate::locale::{self, fill, text, Key, Language};
 use crate::native::file_dialog::{pick_path, OpenRequest, Picked};
@@ -55,13 +57,16 @@ mod split;
 #[cfg(test)]
 mod split_tests;
 
-/// What the page says about the recordings in this build. Keep it true.
-const IN_THIS_BUILD: [Key; 4] = [
-    Key::RecordingFactCapture,
-    Key::RecordingFactNames,
-    Key::RecordingFactCanvas,
-    Key::RecordingFactUnreachable,
-];
+/// What the page says about the recordings on the video path of `facts`
+/// (ADR-0292).
+fn in_this_build(facts: Option<ProgramFacts>) -> [Key; 4] {
+    [
+        program_facts::recorded_picture(facts),
+        Key::RecordingFactNames,
+        Key::RecordingFactCanvas,
+        Key::RecordingFactUnreachable,
+    ]
+}
 
 /// A button of the page: what it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +165,14 @@ pub(super) struct RecordingPage {
 }
 
 impl RecordingPage {
+    /// The format the next recording is written in, as the Output section
+    /// shows it.
+    pub(super) fn container(&self) -> RecordingContainer {
+        self.output
+            .shown()
+            .map_or_else(RecordingContainer::default, |choices| choices.container)
+    }
+
     /// Whether the page has nothing to show and nothing asked yet.
     fn needs_read(&self) -> bool {
         self.state.is_none() && !self.reading
@@ -397,7 +410,7 @@ impl SettingsView {
             .child(self.selection_section(palette, cx))
             .child(fact_list(
                 text(Key::PageInThisBuild, language),
-                &IN_THIS_BUILD.map(|key| text(key, language)),
+                &in_this_build(program_facts::current(cx)).map(|key| text(key, language)),
                 palette,
             ))
             .into_any_element()
@@ -819,7 +832,8 @@ mod tests {
     #[test]
     fn the_page_says_true_short_sentences() {
         for language in Language::ALL {
-            let lines = IN_THIS_BUILD
+            let facts = in_this_build(None);
+            let lines = facts
                 .iter()
                 .chain(&[
                     Key::FolderDefaultNotMade,

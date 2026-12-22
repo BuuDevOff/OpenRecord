@@ -393,15 +393,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::StatusShared,
-        "Go Live and Record share one capture and one video encoder.",
+        "Go Live and Record share one capture and one video encoder for each canvas.",
     ),
     (
-        Key::StatusFixed,
-        "The encoder, bitrate and keyframe interval cannot be changed yet.",
-    ),
-    (
-        Key::StatusOutputLater,
-        "Encoders, rate control, bitrate and keyframes.",
+        Key::StatusSeparate,
+        "Go Live and Record each have a capture and a video encoder of their own.",
     ),
     (Key::StatusNoInput, "No audio input yet."),
     (Key::StatusInputs, "Inputs: {names}."),
@@ -423,10 +419,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::StatusReadingSetup,
         "Reading what this computer can record with.",
     ),
-    (
-        Key::StatusAudioLater,
-        "Input devices and the monitoring output.",
-    ),
+    (Key::StatusAudioLater, "Adding a microphone or another input."),
     (
         Key::StatusNotScanned,
         "Open Record has not looked for unfinished recordings yet.",
@@ -710,6 +703,16 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::VideoSizeHelp, "From 128 to 8192 px, even."),
     (Key::VideoRateHelp, "Frames a second, such as 30 or 59.94."),
     (Key::VideoReading, "Reading the canvases…"),
+    (
+        Key::VideoCanvasesDrawn,
+        "Record and Go Live draw these canvases once the scene on air holds a source; a \
+         change applies at their next start.",
+    ),
+    (
+        Key::VideoCanvasesNotDrawn,
+        "On this computer Record and Go Live use the software encoder: they capture the \
+         primary display and do not draw these canvases.",
+    ),
     (
         Key::VideoUsedAtStart,
         "With NVENC, Record and Go Live draw these canvases, read each time they start; \

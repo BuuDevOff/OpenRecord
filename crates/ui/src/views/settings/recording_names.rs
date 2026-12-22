@@ -11,6 +11,7 @@
 use std::sync::Arc;
 
 use gpui::{div, prelude::*, App, Context, Div, Entity, SharedString, Stateful, Subscription};
+use openrecord_application::ports::recorder::RecordingContainer;
 use openrecord_application::ports::recordings_folder::{
     RecordingsFolderError, RecordingsFolderSettings,
 };
@@ -31,17 +32,20 @@ use crate::tokens::{px, radius, spacing};
 /// over-long paste is reported rather than cut to a pattern that passes.
 const FIELD_BYTES: usize = MAX_TEMPLATE_CHARS * 4 + 64;
 /// What the example is named after: a fixed time, so it reads the same
-/// every time the page is shown.
-const EXAMPLE: NameFields<'static> = NameFields {
-    year: 2026,
-    month: 12,
-    day: 13,
-    hour: 14,
-    minute: 5,
-    second: 9,
-    canvas: None,
-    scene: None,
-};
+/// every time the page is shown, and a canvas and a scene, as every
+/// recording has.
+fn example_fields(language: Language) -> NameFields<'static> {
+    NameFields {
+        year: 2026,
+        month: 12,
+        day: 13,
+        hour: 14,
+        minute: 5,
+        second: 9,
+        canvas: Some(text(Key::NamesExampleCanvas, language)),
+        scene: Some(text(Key::NamesExampleScene, language)),
+    }
+}
 
 /// The field and its subscription, which lives and dies with it.
 #[derive(Debug)]
@@ -145,9 +149,15 @@ impl NamesSection {
 }
 
 /// What a typed pattern gives: the example file name, or why the pattern
-/// cannot be used.
-pub(super) fn example(text: &str) -> Result<String, TemplateError> {
-    FileNameTemplate::parse(text).map(|template| template.file_name(&EXAMPLE, 1, "mp4"))
+/// cannot be used. The file is one of `container`, the format chosen
+/// under Output.
+pub(super) fn example(
+    typed: &str,
+    container: RecordingContainer,
+    language: Language,
+) -> Result<String, TemplateError> {
+    FileNameTemplate::parse(typed)
+        .map(|template| template.file_name(&example_fields(language), 1, container.extension()))
 }
 
 /// The pattern to save when `text` is typed and `saved` is kept: `None`
@@ -207,7 +217,8 @@ impl SettingsView {
             |view, input, event: &TextInputEvent, cx| match event {
                 TextInputEvent::Submitted => view.save_recording_names(None, cx),
                 TextInputEvent::Changed => {
-                    let state = if example(input.read(cx).text()).is_ok() {
+                    let typed = FileNameTemplate::parse(input.read(cx).text());
+                    let state = if typed.is_ok() {
                         FieldState::Normal
                     } else {
                         FieldState::Invalid
@@ -290,6 +301,7 @@ impl SettingsView {
             self.read_recording_names(cx);
         }
         let language = locale::language(cx);
+        let container = self.recording.container();
         let panel = glass_panel(palette).child(section_header(
             text(Key::NamesSection, language),
             None,
@@ -311,7 +323,7 @@ impl SettingsView {
             });
         }
         let typed = input.read(cx).text().to_owned();
-        let example = example(&typed);
+        let example = example(&typed, container, language);
         let message = match &example {
             Ok(_) => FieldMessage::Help(text(Key::NamesHelp, language).into()),
             Err(error) => FieldMessage::Error(text(template_error_key(*error), language).into()),
@@ -412,17 +424,31 @@ mod tests {
 
     #[test]
     fn the_default_pattern_shows_the_names_recordings_always_had() {
+        let example =
+            |typed: &str| super::example(typed, RecordingContainer::default(), Language::English);
         assert_eq!(
             example(FileNameTemplate::DEFAULT),
             Ok("Open Record 2026-12-13 14-05-09.mp4".to_owned())
         );
         assert_eq!(example("Take {counter}"), Ok("Take 001.mp4".to_owned()));
-        // Canvas and scene are empty in this build, and leave no gap.
-        assert_eq!(example("{scene} {date}"), Ok("2026-12-13.mp4".to_owned()));
+        assert_eq!(
+            example("{scene} on {canvas}"),
+            Ok("Game on PC.mp4".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_example_has_the_extension_of_the_chosen_format() {
+        for container in RecordingContainer::ALL {
+            let name = example("Take", container, Language::English).unwrap();
+            assert_eq!(name, format!("Take.{}", container.extension()));
+        }
     }
 
     #[test]
     fn a_pattern_that_cannot_name_a_file_says_why() {
+        let example =
+            |typed: &str| super::example(typed, RecordingContainer::default(), Language::English);
         assert_eq!(example("a/b"), Err(TemplateError::ForbiddenCharacter));
         assert_eq!(example("{user}"), Err(TemplateError::UnknownToken));
         assert_eq!(example("  "), Err(TemplateError::Empty));
