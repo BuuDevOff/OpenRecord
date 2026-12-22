@@ -60,6 +60,7 @@ use thiserror::Error;
 
 use self::state::{Entry, Installed, State, STATE_FILE_NAME};
 use crate::compatibility::HOST_API_VERSION;
+use crate::durable;
 use crate::lifecycle::{DisabledBy, PluginState, RestartPolicy};
 use crate::manifest::{decode, Target, MANIFEST_FILE_NAME};
 use crate::package::{check, CheckedPackage, Checks};
@@ -774,11 +775,10 @@ impl PluginHostPort for PackageHost {
     }
 }
 
-/// Write `bytes` to `path` through a temporary file renamed over it.
+/// Write `bytes` to `path` through a temporary file, synced and renamed
+/// over it.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temporary = path.with_extension("new");
-    fs::write(&temporary, bytes)?;
-    fs::rename(&temporary, path)
+    durable::replace(path, &path.with_extension("new"), bytes)
 }
 
 #[cfg(test)]

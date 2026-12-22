@@ -38,6 +38,7 @@
 #![deny(missing_docs)]
 
 pub mod compatibility;
+mod durable;
 pub mod gate;
 pub mod host;
 pub mod lifecycle;

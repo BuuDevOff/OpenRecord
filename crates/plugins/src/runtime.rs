@@ -40,6 +40,7 @@ use openrecord_application::services::plugin_catalog::{
 };
 use openrecord_domain::plugin::{Capability, PluginId};
 
+use crate::durable;
 use crate::host::{PackageHost, PluginChange};
 use crate::lifecycle::{DisabledBy, PluginState};
 use crate::protocol::{is_key, Call, Outcome, Refusal};
@@ -321,16 +322,16 @@ fn kept(folder: &Path) -> BTreeMap<String, u64> {
         .collect()
 }
 
-/// Write `bytes` to `folder/key` through a temporary file renamed over
-/// it. The key was checked by the supervisor: a plain file name that
+/// Write `bytes` to `folder/key` through a temporary file, synced and
+/// renamed over it: a power cut leaves the old value or the
+/// new one. The key was checked by the supervisor: a plain file name that
 /// starts with a letter or a digit, so the temporary file's name, which
 /// starts with a dot, is never another key.
 fn store(folder: &Path, key: &str, bytes: &[u8]) -> std::io::Result<()> {
     fs::create_dir_all(folder)?;
     let target = folder.join(key);
     let temporary = folder.join(format!(".{key}.new"));
-    fs::write(&temporary, bytes)?;
-    fs::rename(&temporary, &target)
+    durable::replace(&target, &temporary, bytes)
 }
 
 impl PluginHostPort for PluginRuntime {
