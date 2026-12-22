@@ -306,7 +306,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     // Audio.
     section(C::Audio, Text::Key(Key::AudioRecordedTracks), None),
     section(C::Audio, Text::Key(Key::AudioStreamMix), None),
-    section(C::Audio, Text::Key(Key::AudioChannelsTitle), None),
     section(C::Audio, Text::Key(Key::AudioRoutingTitle), None),
     section(
         C::Audio,
