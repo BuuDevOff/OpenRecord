@@ -115,12 +115,12 @@ picks one, and the UI may not call the operating system itself
   `language: Option<String>` (a key such as `fr`, `None` for System) in
   the saved preferences, read before the window opens, with the same
   delayed save as the appearance.
-- `apps/desktop/src/main.rs` was not changed, so the app still gives the
-  UI `FixedLanguages::none()`: until it is wired, System reads as "could
-  not read" and the interface starts in English. **Proposal:** one line
-  in the composition root, `system_languages:
-  Arc::new(openrecord_platform::SystemDisplayLanguages)`, in the
-  `UiServices` it builds.
+- The composition root (`apps/desktop/src/main.rs`,
+  `with_system_languages`) gives the UI `SystemDisplayLanguages`, so
+  System follows the languages the operating system prefers. Until that
+  was wired the app gave `FixedLanguages::none()`, System read as "could
+  not read" and the interface started in English; `UiServices::in_memory`
+  still gives it, for tests.
 - Reasons the adapters write themselves (`RecordingsFolderError::NotSaved`,
   a preferences save error) are shown as they came, in English, inside a
   translated sentence. Making them translatable means giving those
@@ -149,6 +149,10 @@ picks one, and the UI may not call the operating system itself
 - `cargo test -p openrecord-platform languages`: the gettext order, `C`
   and `POSIX`, the split of the Windows list, and a live call on this
   Windows 11 machine that returns at least one language name.
+- `cargo test -p openrecord-desktop --bin openrecord
+  the_interface_follows_the_languages_the_system_prefers`: the services
+  the composition root builds answer the system's languages, where the
+  in-memory services answer none.
 - Not verified: the app's window was not opened, the platform adapter
   was compiled and run on Windows only, and the macOS system language
   list is not read.
