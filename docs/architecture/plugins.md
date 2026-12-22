@@ -23,10 +23,11 @@ the trust store, the registry index, the package host). All are
 proposed. How to write a plugin: [the plugin SDK guide](../guide/plugin-sdk.md).
 
 **Status of this document.** What is built and tested is marked
-*(built)*; everything else is design. No plugin runs in the application
-yet: nothing in `apps/desktop` creates a package host or a supervisor.
-Packages are read, verified, installed and run in tests only, in
-temporary folders.
+*(built)*; everything else is design. The application opens a package
+host (ADR-0256), installs packages from their files in Settings >
+Plugins (ADR-0290) and runs the plugins the user turned on. That was
+tested in temporary folders with test keys, never with a plugin of a
+real publisher.
 
 ## 1. Two kinds of plugin, one rule
 
@@ -130,8 +131,9 @@ The capability texts are in the string catalog, in English and French,
 under the identifiers above (`english_plugins.rs`, `french_plugins.rs`;
 a test checks they are the ones `text_id` names), and Settings > Plugins
 shows them for each installed plugin (ADR-0233). The two prompt texts
-(`runs_as_program`, `check_box`) are not, since no install screen shows
-them yet.
+(`runs_as_program`, `check_box`) are there too: the page shows them
+before a plugin is installed (ADR-0290) and before it is turned on
+(ADR-0256).
 
 ## 4. The host interface: protocol 1 on standard input and output *(built)*
 
@@ -462,6 +464,6 @@ Built and tested for packages (ADR-0233, `TASK.md` 12.4 and 12.5):
 
 Not built: single-file packages (a zip or tar reader needs the owner's
 approval), a network registry, the shared memory rings, job objects on
-Linux and macOS, a WebAssembly runtime, the install and consent screens, a plugin crate
-apart from the host, fuzzing of the package reader (13.6), and any
-wiring into the application.
+Linux and macOS, a WebAssembly runtime, a page to trust a publisher's
+key, a plugin crate apart from the host, and fuzzing of the package
+reader (13.6).

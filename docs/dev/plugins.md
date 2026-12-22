@@ -15,9 +15,11 @@ interface over standard input and output),
 [ADR-0233](../adr/0233-plugin-packages-trust-and-registry.md) (packages,
 trust and the registry),
 [ADR-0256](../adr/0256-plugins-run-in-the-app-after-a-permission-prompt.md)
-(plugins in the app) and
+(plugins in the app),
 [ADR-0269](../adr/0269-plugin-processes-in-a-job-object.md) (the job
-object).
+object) and
+[ADR-0290](../adr/0290-plugins-installed-from-their-files-in-settings.md)
+(installing from files in Settings).
 
 ## What exists
 
@@ -33,10 +35,13 @@ object).
   ([ADR-0306](../adr/0306-pictures-sound-and-streams-for-plugins.md)).
   Pictures and texts reach the scenes through a Plugin source; the mixer
   and Go Live offer no plugin yet.
-- **Installing** is done by the host's API (the tests use it); the
-  Plugins page installs nothing, and the Marketplace tab is a
-  placeholder. Only a folder mirror of the registry is built, no network
-  registry.
+- **Installing** a package folder, updating, going back and uninstalling
+  are on the Plugins page (`manage.rs` there, over
+  `PluginCatalog::plan_install` and `install_planned`): a package is
+  inspected and shown before anything is written. The Marketplace tab
+  only says that there is no registry. Only a folder mirror of the
+  registry is built, no network registry; the user lists the keys they
+  trust in `plugin-trust.json` by hand.
 
 ## Where the code is
 
@@ -63,7 +68,7 @@ The modules of `openrecord-plugins`:
 | `gate`, `quota` | What the host grants, and the limits it checks on a running plugin |
 | `protocol` | The messages of protocol 1 and their framing |
 | `process`, `supervisor`, `lifecycle` | One plugin process: handshake, heartbeats, gated requests, faults, restarts |
-| `host` | `PackageHost`: review, install, enable, disable, roll back, uninstall, poll; implements `PluginHostPort` |
+| `host` | `PackageHost`: inspect, review, install, enable, disable, roll back, uninstall, poll; implements `PluginHostPort` |
 | `runtime` | `PluginRuntime`: polls the host on a thread of its own while a plugin runs |
 | `media` | `PluginMedia`: pictures, sound and streams exchanged with a running plugin, shared by its supervisor and its users |
 | `pack` | Packages and signs a plugin for its author; `openrecord-plugin-pack` on the command line |
@@ -133,6 +138,7 @@ the tests, never by hand: a plugin waits for the host's `hello`.
 ```sh
 cargo test -p openrecord-plugins --test example_plugins   # package, sign, install, run each example
 cargo test -p openrecord-plugins --test plugin_runtime    # the runtime the app uses
+cargo test -p openrecord-plugins --test manage_running_plugin # update, go back, uninstall while it runs
 cargo test -p openrecord-plugins --test plugin_source     # a source and a widget as a scene is given them
 cargo test -p openrecord-plugins --test process_plugin    # the supervisor against a real process
 cargo test -p openrecord-plugins --test process_limits    # limits and the launcher

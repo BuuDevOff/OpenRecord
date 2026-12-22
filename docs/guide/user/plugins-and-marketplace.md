@@ -1,12 +1,11 @@
 # Plugins and the marketplace
 
-Part of the [Open Record user guide](../user-guide.md). Checked against
-commit `af471e9c`.
+Part of the [Open Record user guide](../user-guide.md).
 
-**In short: there is no way to install a plugin from the app yet, and
-the Marketplace tab cannot browse anything.** Settings > Plugins lists
-the plugins already installed in your plugins folder and turns them on
-or off.
+**In short: Settings > Plugins installs a plugin you already have as
+files, signed by a publisher you trust, and updates, takes back or
+uninstalls it. There is no online plugin registry, so the Marketplace tab
+has nothing to browse.**
 
 ## What a plugin is
 
@@ -22,25 +21,60 @@ scene: in Production, add a **Plugin** source and pick it in the item's
 menu. In this build a plugin cannot add an audio effect or a destination
 to the app yet.
 
-## Settings > Plugins
+## Whom you trust
 
-**Installed plugins** lists each plugin with its publisher, version,
-size, its **Permissions**, and its state: **Off**, **Starting**,
-**Running**, or stopped and starting again soon after a fault.
+Open Record accepts only plugins signed by a publisher you trust, and it
+trusts nobody by itself. The publishers you trust are listed, each with a
+name and a key, in `plugin-trust.json` in your settings folder; the
+[plugin SDK guide](../plugin-sdk.md#signing-and-trust) shows its format.
+There is no page for it yet: you edit the file, then start Open Record
+again. Take a publisher's key from a place you know is theirs. While the
+file is missing or lists nobody, the Plugins page says that every plugin
+will be refused.
 
-- **Turn on…** first shows "Allow" followed by the plugin's name and a
-  question mark: who publishes it, the permissions it asks for (such as
-  **Switch the live scene**, **Show notifications**, **Provide a video
-  source**, **Provide an audio source**, or seeing whether you are
-  recording or streaming), and the warning that it runs as a program
-  with your rights. Tick **I understand and want to allow this**, then
-  **Allow and turn on**; **Cancel** leaves it off.
-- **Turn off** stops it.
+## Installing a plugin
 
-A plugin is refused, with the reason in words, when its package is not
-signed by a key you trust, its files changed since it was installed, it
-is not a valid Open Record plugin, it needs another version of Open
-Record or another system, or it needs permissions you did not grant.
+A plugin comes as a folder. If it was sent to you packed in an archive,
+extract it first.
+
+1. In **Settings > Plugins**, choose **Install from a file…** and pick
+   `openrecord-plugin.json` in the plugin's folder.
+2. Open Record checks every file and shows what it found: the publisher,
+   the version, the plugin's identifier, whose key signed it and each
+   permission it asks for (such as **Switch the live scene**, **Show
+   notifications** or **Provide a video source**). Nothing has been
+   written yet.
+3. Tick **I understand and want to allow this**, then **Allow and
+   install**. **Cancel** or Escape installs nothing.
+
+The plugin is installed turned off.
+
+A package is refused, with the reason, when it is not signed, when it is
+not signed with a key you trust, when a file is missing, was added or was
+changed after it was signed, when the registry withdrew its version, when
+it is in a newer format than this version reads, or when it needs another
+version of Open Record or another system.
+
+## Installed plugins
+
+**Installed plugins** lists each plugin with its publisher, version, how
+it runs, its **Permissions**, and its state: **Off**, **Starting**,
+**Running**, stopped and starting again soon after a fault, or on and
+waiting for the next normal launch after one in safe mode.
+
+- **Turn on…** shows the permissions again and asks for the same box
+  before **Allow and turn on**. **Turn off** stops the plugin.
+- **Update from a file…** picks another version of the same plugin and
+  shows it as above, with the permissions it adds marked as new. The
+  version it replaces is kept.
+- **Go back to** the version kept removes the newer one. If that version
+  needs a permission the newer one did not ask for, the plugin stays off
+  until you install it from its file again.
+- **Uninstall…** removes the plugin's files. The data it saved is kept
+  unless you tick **Also delete the data it saved**.
+
+A plugin that is on is stopped before its files change, and after an
+update or a return to the version kept it is started again.
 
 The plugins you turned on start again at the next launch, except in
 [safe mode](recovery.md#when-open-record-itself-crashes). When a plugin
@@ -49,19 +83,14 @@ a moment; after 4 stops in 10 minutes it is turned off, and you can turn
 it on again on this page.
 
 The plugins and their data live in the `data` folder of your settings
-folder, and the publishers you trust in `plugin-trust.json`. Until a
-plugin is installed there the page reads "No plugin is installed.", and
-nothing in the app installs one. Writing, packaging, signing and
-installing a plugin are described for developers in the
-[plugin SDK guide](../plugin-sdk.md).
-
-Not in this build: installing, updating and removing plugins from the
-page.
+folder.
 
 ## The Marketplace tab
 
-The **Marketplace** tab shows the categories plugins will come in:
-**Sources**, **Audio effects**, **Widgets**, **Destinations** and
-**Themes**, each marked **Not available yet**. As the tab says, it
-cannot browse or install them yet. There is no online plugin registry in
-this build.
+Browsing plugins needs a registry, an online list of them. Open Record
+has none yet, and the tab says so: there is nothing to browse, search or
+update there. If your `plugin-trust.json` names a registry, the tab says
+that this version connects to none. **Open Settings > Plugins** leads to
+the page above. The categories a registry will use, **Sources**, **Audio
+effects**, **Widgets**, **Destinations** and **Themes**, are listed for
+information.

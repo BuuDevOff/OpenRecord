@@ -259,6 +259,9 @@ refresh, disabled where installed. Only a mirror folder
 `openrecord_plugins::host::PackageHost` implements the application's
 `PluginHostPort`, which `PluginCatalog` drives:
 
+- **inspect** runs every check on the package where it is and writes
+  nothing: what Settings > Plugins shows before the user allows it
+  (ADR-0290). It takes the folder or its `openrecord-plugin.json`;
 - **review** checks the package and copies it into staging, hashing as
   it copies; nothing is installed;
 - **install** needs every capability granted, installs disabled, and an

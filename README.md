@@ -149,8 +149,9 @@ tried" means nobody has done it by hand in the app's window yet.
   the active scene while another application watches it. The install ran
   on the owner's machine; the camera has not yet been seen in another
   application.
-- **Plugins.** Settings > Plugins lists the plugins in the settings folder,
-  asks before turning one on, and runs it as a process of its own.
+- **Plugins.** Settings > Plugins installs a plugin from its files, signed
+  by a publisher you trust, shows what it may do first, and updates, takes
+  back or uninstalls it; it runs as a process of its own.
 - **Notifications and shortcuts.** Background events reach Windows'
   notifications while the window is behind, and chosen shortcuts work in the
   background. Tests with fakes; no real notification or global shortcut has
@@ -168,7 +169,8 @@ tried" means nobody has done it by hand in the app's window yet.
 
 Code with tests that the app does not use yet:
 
-- the signed plugin registry: the Marketplace tab is a placeholder;
+- the signed plugin registry: none exists, so the Marketplace tab has
+  nothing to browse;
 - pictures and sound from plugins: a plugin that runs can feed none to
   Open Record.
 

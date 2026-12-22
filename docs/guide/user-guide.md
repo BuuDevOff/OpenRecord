@@ -101,9 +101,9 @@ Updates. Ctrl+F moves to the **Search settings** field above the rail:
 it finds pages, their sections and the settings of several pages, and
 Enter opens the result.
 
-**Marketplace** lists the categories of plugins to come (Sources, Audio
-effects, Widgets, Destinations, Themes), each marked "Not available
-yet": nothing can be browsed or installed
+**Marketplace** has nothing to browse, for want of an online plugin
+registry, and leads to Settings > Plugins, where a plugin is installed
+from its files
 ([Plugins and the marketplace](user/plugins-and-marketplace.md)).
 
 Every control of the Production tab can be reached with Tab and
@@ -126,7 +126,8 @@ Each topic page gives the details.
   one application's sound.
 - Sending titles and categories to platforms; a
   screen for the upload speed and the stream relay.
-- Installing plugins, and the marketplace.
+- An online plugin registry for the Marketplace tab, and plugins that add
+  an audio effect or a destination.
 - In Instant Delay: changing the delay while live, filler during the
   build-up, per-destination delays and sources kept live
   ([Instant Delay](instant-delay.md#built-not-in-the-app-yet)).

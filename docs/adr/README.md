@@ -220,6 +220,7 @@ supersede an earlier one; we never edit history.
 | [0282](0282-delay-leak-guard-fallback-and-delay-per-destination-in-go-live.md) | The leak guard, the fallback order and a delay per destination in Go Live | accepted |
 | [0284](0284-mirrored-items-drawn-as-mirrored-layers.md) | Mirrored items drawn as mirrored layers | proposed |
 | [0285](0285-audio-buffer-sizes-applied-in-the-app.md) | Audio buffer sizes applied in the app | accepted |
+| [0290](0290-plugins-installed-from-their-files-in-settings.md) | Plugins installed from their files in Settings | proposed |
 | [0292](0292-settings-sentences-follow-the-wiring.md) | Settings says what the wiring does, and offers nothing it ignores | accepted |
 | [0293](0293-scale-filter-of-each-scene-item.md) | Scale filter of each scene item | proposed |
 | [0294](0294-reasons-of-the-services-in-the-interface-language.md) | The reasons of the services in the language of the interface | proposed |
