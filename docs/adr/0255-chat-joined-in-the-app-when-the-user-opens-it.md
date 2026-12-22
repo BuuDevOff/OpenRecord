@@ -41,9 +41,10 @@ contact a platform the user did not ask for.
    chat panel calls it, on the background executor, only from
    `ChatPanel::opened`, that is when the user opens the chat drawer
    (button or shortcut). Building and drawing Production joins nothing;
-   the drawer is never open at launch. A destination added or turned off
-   is taken into account at the next opening. There is no per-destination
-   chat switch.
+   the drawer is not open at launch, except in debug builds with the
+   `OPENRECORD_UI_DEMO` switch, which opens it without joining. A
+   destination added or turned off is taken into account at the next
+   opening. There is no per-destination chat switch.
 2. **The providers are a field of the views' services.**
    `UiServices::chat_providers` lists them, empty in the in-memory
    services so tests and demos contact nothing. The composition root
