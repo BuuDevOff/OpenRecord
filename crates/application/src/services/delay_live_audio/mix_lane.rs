@@ -332,6 +332,7 @@ impl<L: DelayLane<StorePacket>> LiveMixLane<L> {
                 packet: StorePacket {
                     track: self.track,
                     packet,
+                    origin: None,
                 },
                 content: open.content,
                 capture_ns,

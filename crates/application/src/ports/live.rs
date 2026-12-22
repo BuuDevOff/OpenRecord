@@ -19,6 +19,7 @@ use openrecord_domain::ids::DestinationId;
 use thiserror::Error;
 
 use self::upload::UploadCheck;
+use crate::ports::instant_delay::DelayedStop;
 
 /// What the Go Live control can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -106,6 +107,9 @@ pub enum LiveError {
 /// that cannot do it.
 pub const ONE_CHANNEL_UNSUPPORTED: &str = "This stream cannot stop or start one channel alone.";
 
+/// Why a delayed stop is refused by an implementation without a delay.
+pub const NOT_DELAYED: &str = "This stream is not delayed.";
+
 /// The Go Live control's port.
 ///
 /// `start` and `stop` block (opening the encoder, draining the
@@ -120,6 +124,26 @@ pub trait GoLive: Send + Sync {
 
     /// End the stream on every destination.
     fn stop(&self) -> Result<(), LiveError>;
+
+    /// End a delayed stream, or `destination` alone, with the content its
+    /// viewers did not see yet (ADR-0300): [`DelayedStop::Finish`] plays it
+    /// out first and returns at once, the stream or the channel ending on
+    /// its own afterwards ([`Self::stop`] ends it sooner);
+    /// [`DelayedStop::SaveRemaining`] stops now and saves it as a clip. What
+    /// is not delayed stops at once. Blocks as [`Self::stop`] does.
+    ///
+    /// # Errors
+    ///
+    /// [`LiveError::NotLive`] while no stream runs; by default,
+    /// [`LiveError::Failed`]: this implementation has no delayed stream.
+    fn stop_delayed(
+        &self,
+        stop: DelayedStop,
+        destination: Option<DestinationId>,
+    ) -> Result<(), LiveError> {
+        let _ = (stop, destination);
+        Err(LiveError::Failed(NOT_DELAYED.to_owned()))
+    }
 
     /// Connect `destination` again after it failed, while the stream
     /// runs. The other destinations, and a recording, go on untouched.

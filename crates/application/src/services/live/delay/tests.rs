@@ -14,12 +14,12 @@ use openrecord_media_core::ManualMediaClock;
 use super::plan::StreamedDestination;
 use super::pumps::PlannedLane;
 use super::{
-    InstantDelay, SchedulerThreads, CHANGE_WHILE_DELAYED, CHECK_VIDEO_KBPS, EMERGENCY_UNAVAILABLE,
+    InstantDelay, SchedulerThreads, StreamShape, CHECK_VIDEO_KBPS, EMERGENCY_UNAVAILABLE,
     SET_BEFORE_LIVE,
 };
 use crate::in_memory::InMemoryPreferencesStore;
 use crate::ports::instant_delay::{
-    DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl,
+    DelayCommand, DelayCommandError, DelayReadout, InstantDelayControl, LoweringChoice,
 };
 use crate::ports::packet_store::{
     DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource,
@@ -270,22 +270,16 @@ fn a_delayed_stream_makes_the_storage_and_the_threads_and_lets_them_go_at_its_en
     assert_eq!(readout.state.protection, ProtectionState::Requested);
 
     // The delay in force asked again (the "last delay on" shortcut)
-    // changes nothing; any other change is refused in words.
+    // makes nothing.
     rig.delay
         .command(DelayCommand::Target(seconds(20)), false)
         .expect("the delay in force");
-    assert_eq!(
-        rig.delay.command(DelayCommand::Target(seconds(30)), true),
-        Err(DelayCommandError::Refused(CHANGE_WHILE_DELAYED.to_owned()))
-    );
-    assert_eq!(
-        rig.delay.command(DelayCommand::ReturnToLive, true),
-        Err(DelayCommandError::Refused(CHANGE_WHILE_DELAYED.to_owned()))
-    );
+    assert_eq!(rig.storage.media.opened(), 1);
+    assert_eq!(rig.schedulers.spawned.load(Ordering::SeqCst), 1);
 
     rig.delay.end();
     rig.assert_dormant();
-    assert_eq!(rig.delay.readout(), DelayReadout::OFF);
+    assert_eq!(rig.delay.readout().state.output, OutputState::Armed);
 
     // A second stream makes a second store, and lets it go too.
     rig.delay
@@ -297,6 +291,140 @@ fn a_delayed_stream_makes_the_storage_and_the_threads_and_lets_them_go_at_its_en
     assert_eq!(rig.storage.media.opened(), 2);
     rig.delay.end();
     rig.assert_dormant();
+}
+
+/// One public channel, 1.
+fn channel() -> [StreamedDestination; 1] {
+    [StreamedDestination {
+        destination: openrecord_domain::ids::DestinationId::from_raw(1),
+        exposure: Exposure::Public,
+        relay: false,
+    }]
+}
+
+/// A stream of channel 1 delayed by 20 s, whose delay can change.
+fn delayed(rig: &Rig) {
+    rig.delay.resolve(&channel()).expect("a plan");
+    let shape = StreamShape {
+        sizing: sizing(seconds(20)),
+        audio: 1,
+    };
+    rig.delay
+        .start_delayed_with(
+            shape,
+            at(seconds(20), vec![Arc::new(FakeLane::default())]),
+            Vec::new(),
+        )
+        .expect("delayed");
+}
+
+#[test]
+fn a_raise_past_the_storage_makes_a_larger_one_and_a_lowering_makes_none() {
+    let rig = rig();
+    delayed(&rig);
+    rig.delay
+        .command(DelayCommand::Target(seconds(90)), false)
+        .expect("raised");
+    assert_eq!(rig.storage.media.opened(), 2);
+    assert_eq!(
+        rig.storage.opened_for.lock().unwrap()[1],
+        sizing(seconds(90)),
+        "at the stream's own rates"
+    );
+    assert_eq!(rig.writers.started(), 1, "the store goes on");
+    assert_eq!(rig.schedulers.spawned.load(Ordering::SeqCst), 1);
+    assert_eq!(saved_target(&rig), seconds(90));
+    rig.delay
+        .command(DelayCommand::Target(seconds(30)), true)
+        .expect("lowered");
+    rig.delay
+        .command(DelayCommand::Target(seconds(60)), true)
+        .expect("raised within the storage");
+    assert_eq!(rig.storage.media.opened(), 2);
+    rig.delay.end();
+    rig.assert_dormant();
+}
+
+#[test]
+fn a_raise_the_disk_cannot_hold_is_refused_in_words_and_the_delay_goes_on() {
+    let rig = rig();
+    delayed(&rig);
+    *rig.storage.refuse.lock().unwrap() = Some("Too long for this disk.".to_owned());
+    assert_eq!(
+        rig.delay.command(DelayCommand::Target(seconds(600)), false),
+        Err(DelayCommandError::Refused("Too long for this disk.".into()))
+    );
+    assert_eq!(saved_target(&rig), StreamDelay::OFF, "nothing saved");
+    assert_eq!(rig.delay.readout().target, seconds(20));
+    assert_eq!(rig.storage.media.opened(), 1);
+    rig.delay.end();
+    rig.assert_dormant();
+}
+
+#[test]
+fn a_change_while_the_stream_starts_is_refused_in_words() {
+    let rig = rig();
+    rig.delay
+        .command(DelayCommand::Target(seconds(20)), false)
+        .expect("set");
+    rig.delay.begin().expect("begun");
+    assert_eq!(
+        rig.delay.command(DelayCommand::Target(seconds(30)), true),
+        Err(DelayCommandError::Refused(
+            super::CHANGE_WHILE_STARTING.to_owned()
+        ))
+    );
+    rig.delay
+        .command(DelayCommand::Target(seconds(20)), false)
+        .expect("the delay it starts with");
+    rig.delay.end();
+}
+
+/// Makes no slate, and counts how often it is asked.
+#[derive(Debug, Default)]
+struct NoSlate(AtomicUsize);
+
+impl super::SlateSource for NoSlate {
+    fn slate(&self) -> Option<crate::services::delay_protection::slate::EmergencySlate> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        None
+    }
+}
+
+#[test]
+fn the_slate_is_asked_once_a_stream_is_delayed_and_not_before() {
+    let mut rig = rig();
+    let slates = Arc::new(NoSlate::default());
+    rig.delay =
+        std::mem::replace(&mut rig.delay, self::rig().delay).with_slates(Arc::clone(&slates) as _);
+    rig.delay
+        .command(DelayCommand::Target(seconds(20)), false)
+        .expect("set");
+    assert_eq!(slates.0.load(Ordering::SeqCst), 0);
+    delayed(&rig);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while slates.0.load(Ordering::SeqCst) == 0 {
+        assert!(std::time::Instant::now() < deadline, "never asked");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    rig.delay
+        .command(DelayCommand::Target(seconds(10)), true)
+        .expect("lowered");
+    rig.delay.end();
+    assert_eq!(slates.0.load(Ordering::SeqCst), 1);
+    rig.assert_dormant();
+}
+
+#[test]
+fn how_a_lower_delay_is_reached_is_kept_for_the_next_command() {
+    let rig = rig();
+    assert_eq!(rig.delay.lowering(), LoweringChoice::default());
+    let choice = LoweringChoice {
+        gradual: true,
+        save_skipped: true,
+    };
+    rig.delay.set_lowering(choice);
+    assert_eq!(rig.delay.lowering(), choice);
 }
 
 #[test]
@@ -325,8 +453,9 @@ fn a_scheduler_that_cannot_start_leaves_no_store_awake() {
 }
 
 #[test]
-fn a_stream_without_a_delay_refuses_one_in_words_until_it_ends() {
+fn a_stream_whose_lanes_cannot_be_delayed_refuses_a_delay_in_words_until_it_ends() {
     let rig = rig();
+    rig.delay.resolve(&channel()).expect("a plan");
     rig.delay.start_undelayed();
     assert_eq!(
         rig.delay.command(DelayCommand::Target(seconds(30)), false),

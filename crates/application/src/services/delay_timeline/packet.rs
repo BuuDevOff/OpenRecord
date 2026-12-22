@@ -105,6 +105,25 @@ impl TimelineLayout {
     }
 }
 
+/// The last times a track was given on a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TrackEnd {
+    /// The latest presentation timestamp given.
+    pub pts: Timestamp,
+    /// The last decoding timestamp given.
+    pub dts: Timestamp,
+}
+
+/// What a connection was given before a cursor took its lane over: the
+/// timeline goes on after it ([`super::OutputTimeline::after`]).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct GivenBefore {
+    /// The video track; `None` when nothing was given.
+    pub video: Option<TrackEnd>,
+    /// Each audio track, by its index in the stream.
+    pub audio: Vec<Option<TrackEnd>>,
+}
+
 /// What the timeline knows of a stored packet.
 ///
 /// `pts` and `dts` are in ticks of the track's [`TrackTiming`]; every

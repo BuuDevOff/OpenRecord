@@ -16,6 +16,7 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use crate::ports::streaming::{OutputCounters, StreamPacket, Track};
+use crate::services::delay_timeline::TrackEnd;
 
 /// When a destination's queue starts dropping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +155,8 @@ pub(crate) struct PacketQueue {
     queued_dts: Vec<VecDeque<i64>>,
     /// Last decoding time pushed, per layout track slot.
     last_dts: Vec<Option<i64>>,
+    /// Last times pushed, per layout track slot, in their own time bases.
+    given: Vec<Option<TrackEnd>>,
     gate: Gate,
     level: DropLevel,
     closed: bool,
@@ -180,11 +183,23 @@ impl PacketQueue {
             bytes: 0,
             queued_dts: vec![VecDeque::new(); 1 + carried_audio],
             last_dts: vec![None; 1 + layout_audio],
+            given: vec![None; 1 + layout_audio],
             gate: Gate::Offline,
             level: DropLevel::None,
             closed: false,
             counters: QueueCounters::default(),
         }
+    }
+
+    /// Audio tracks of the lane's layout.
+    pub(crate) fn layout_audio(&self) -> usize {
+        self.layout_audio
+    }
+
+    /// The last times pushed on layout track slot `slot` (0 for the video,
+    /// 1 + the index for audio).
+    pub(crate) fn given(&self, slot: usize) -> Option<TrackEnd> {
+        self.given.get(slot).copied().flatten()
     }
 
     /// Offer one packet. Never waits.
@@ -200,6 +215,17 @@ impl PacketQueue {
             return self.reject();
         }
         self.last_dts[slot] = Some(dts_ns);
+        let (pts, dts) = (packet.packet.pts, packet.packet.dts);
+        self.given[slot] = Some(TrackEnd {
+            pts: self.given[slot].map_or(pts, |given| {
+                if given.pts.time_base_hz == pts.time_base_hz && given.pts.ticks > pts.ticks {
+                    given.pts
+                } else {
+                    pts
+                }
+            }),
+            dts,
+        });
         if slot > self.carried_audio {
             return Pushed::Ignored;
         }

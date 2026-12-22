@@ -13,10 +13,11 @@ use openrecord_media_core::{
 use super::fallback::SlateState;
 use super::guard::{ActiveProtection, LeakGuard, Origin};
 use super::slate::{
-    on_sign, prepare_silent_audio, prepare_slate_video, silent_frames_for, slate_frames,
-    slate_picture, ConnectionCodecs, EmergencySlate, SlateError, BACKGROUND_LUMA, MAX_SLATE_FRAMES,
-    SIGN_LUMA,
+    on_sign, prepare_silent_audio, prepare_slate_video, prepare_slate_video_through,
+    silent_frames_for, slate_frames, slate_picture, ConnectionCodecs, EmergencySlate, SlateError,
+    BACKGROUND_LUMA, MAX_SLATE_FRAMES, SIGN_LUMA,
 };
+use crate::ports::compositor::{CanvasFormat, CompositorError, FrameConverter};
 use crate::ports::encoding::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, EncodedPacket, EncoderError, GopConfig,
     LatencyMode, PacketFraming, QualityPreset, RateControlMode, VideoCodec, VideoEncoder,
@@ -351,6 +352,69 @@ fn the_clip_is_one_gop_of_the_slate_picture_starting_with_a_keyframe() {
         unreachable!()
     };
     assert_eq!(fed, drawn);
+}
+
+/// The program's converter: it keeps what it was given, and gives frames
+/// of the encoder's format in `storage`.
+#[derive(Debug)]
+struct Converter {
+    to: VideoEncoderConfig,
+    storage: FrameStorage,
+    given: Vec<VideoFrame>,
+}
+
+impl FrameConverter for Converter {
+    fn canvas(&self) -> CanvasFormat {
+        CanvasFormat {
+            width: self.to.width,
+            height: self.to.height,
+            pixel_format: self.to.input_pixel_format,
+            color_space: self.to.color_space,
+        }
+    }
+
+    fn convert(&mut self, frame: &VideoFrame) -> Result<VideoFrame, CompositorError> {
+        self.given.push(frame.clone());
+        slate_picture(&self.to, frame.pts())
+            .map_err(|error| CompositorError::Unsupported(error.to_string()))
+    }
+
+    fn output_storage(&self) -> FrameStorage {
+        self.storage
+    }
+}
+
+#[test]
+fn the_program_s_converter_brings_the_picture_to_the_encoder_once() {
+    let config = video_config(PixelFormat::Nv12, 64, 36, 30);
+    let mut encoder = ScriptedVideo::new(config.clone(), VideoScript::Busy);
+    let mut converter = Converter {
+        to: config.clone(),
+        storage: encoder.input_storage(),
+        given: Vec::new(),
+    };
+    let clip = prepare_slate_video_through(&mut encoder, &mut converter).unwrap();
+    assert_eq!(clip.packets().len(), 30);
+    assert_eq!(converter.given.len(), 1, "one picture for the whole clip");
+    assert_eq!(converter.given[0].format(), PixelFormat::Bgra8);
+    assert_eq!(converter.given[0].size(), (64, 36));
+    assert_eq!(encoder.fed.len(), 30);
+    assert!(encoder
+        .fed
+        .iter()
+        .all(|frame| frame.format() == PixelFormat::Nv12));
+
+    // Frames the encoder cannot take are refused before anything is drawn.
+    let mut elsewhere = Converter {
+        to: config,
+        storage: FrameStorage::Gpu { backend: "d3d11" },
+        given: Vec::new(),
+    };
+    assert!(matches!(
+        prepare_slate_video_through(&mut encoder, &mut elsewhere),
+        Err(SlateError::GpuInput(FrameStorage::Cpu))
+    ));
+    assert!(elsewhere.given.is_empty());
 }
 
 #[test]

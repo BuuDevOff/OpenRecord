@@ -1,7 +1,8 @@
 //! Go Live with Instant Delay on the fake pipeline and fake transport
 //! (ADR-0258): a delayed stream sends nothing newer than the delay, a
-//! delay that cannot start stops the stream and says why, and a stream
-//! without a delay is as before.
+//! delay that cannot start stops the stream and says why, a stream
+//! without a delay is as before, and the delay changes, starts, ends and
+//! plays out while the stream runs (ADR-0300).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,13 +12,16 @@ use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::Protocol;
 use openrecord_media_core::{FrameRate, ManualMediaClock};
 
-use super::delay::{InstantDelay, PER_DESTINATION, SET_BEFORE_LIVE};
+use super::delay::clip::{ClipSaver, ClipSpan};
+use super::delay::{InstantDelay, PER_DESTINATION};
 use super::*;
 use crate::in_memory::{
     InMemoryCredentialStore, InMemoryDestinationRepository, InMemoryPreferencesStore,
 };
 use crate::ports::destinations::Secret;
-use crate::ports::instant_delay::{DelayCommand, DelayCommandError, InstantDelayControl};
+use crate::ports::instant_delay::{
+    DelayCommand, DelayCommandError, DelayedStop, InstantDelayControl,
+};
 use crate::ports::live::GoLive;
 use crate::ports::muxing::MuxingPort;
 use crate::ports::packet_store::{DelayStorage, MediumError, PacketMedium};
@@ -70,6 +74,10 @@ struct Rig {
 }
 
 fn rig(storage: MemoryStorage) -> Rig {
+    rig_saving(storage, None)
+}
+
+fn rig_saving(storage: MemoryStorage, clips: Option<Arc<KeptClips>>) -> Rig {
     let clock = Arc::new(ManualMediaClock::new());
     let mut launcher = FakeLauncher::new(VideoCodec::H264);
     launcher.clock = Some(Arc::clone(&clock));
@@ -97,11 +105,15 @@ fn rig(storage: MemoryStorage) -> Rig {
     let transport = Arc::new(LaneTransport::default());
     let streaming = Arc::new(streaming(Arc::clone(&transport)));
     let preferences = Arc::new(InMemoryPreferencesStore::default());
-    let delay = Arc::new(InstantDelay::new(
+    let mut delay = InstantDelay::new(
         Arc::new(storage),
         Arc::clone(&preferences) as _,
         Arc::clone(&clock) as _,
-    ));
+    );
+    if let Some(clips) = clips {
+        delay = delay.with_clips(clips);
+    }
+    let delay = Arc::new(delay);
     outputs.set_store_hook(Some(delay.hook()));
     let live = LiveService::new(
         Arc::clone(&outputs),
@@ -123,7 +135,23 @@ fn rig(storage: MemoryStorage) -> Rig {
     }
 }
 
+/// Keeps what the delay asks to save.
+#[derive(Debug, Default)]
+struct KeptClips(std::sync::Mutex<Vec<ClipSpan>>);
+
+impl ClipSaver for KeptClips {
+    fn save(&self, clip: ClipSpan) {
+        self.0.lock().unwrap().push(clip);
+    }
+}
+
 impl Rig {
+    /// Reach `seconds` as the quick control does.
+    fn command(&self, seconds: u32) -> Result<(), DelayCommandError> {
+        let delay = StreamDelay::from_seconds(seconds).unwrap();
+        self.delay.command(DelayCommand::Target(delay), false)
+    }
+
     fn set_delay(&self, seconds: u32) {
         self.preferences
             .save_delay_preferences(&DelayPreferences {
@@ -147,6 +175,20 @@ impl Rig {
         assert_eq!(self.launcher.capture.feed(count), count);
         let last = self.launcher.capture.next_index() - 1;
         self.clock.set(FrameRate::FPS_30.pts(last)).unwrap();
+    }
+
+    /// Feed frames until `done`, a tenth of a second at a time: on a loaded
+    /// machine the last ones may reach the store late, and are stamped when
+    /// they do.
+    fn feed_until(&self, what: &str, done: impl Fn() -> bool) {
+        wait_until(what, || {
+            if done() {
+                return true;
+            }
+            self.feed(3);
+            std::thread::sleep(Duration::from_millis(2));
+            done()
+        });
     }
 
     fn received(&self) -> usize {
@@ -196,8 +238,8 @@ fn a_delayed_stream_sends_nothing_newer_than_the_delay_and_lets_the_store_go_at_
     for _ in 0..5 {
         rig.feed(15);
     }
-    wait_until("the delayed frames", || rig.received() > 0);
-    wait_until("the readout to say protected", || {
+    rig.feed_until("the delayed frames", || rig.received() > 0);
+    rig.feed_until("the readout to say protected", || {
         let readout = rig.delay.readout();
         readout.state.output == OutputState::Delayed
             && readout.state.protection == ProtectionState::Active
@@ -212,13 +254,6 @@ fn a_delayed_stream_sends_nothing_newer_than_the_delay_and_lets_the_store_go_at_
         received.len()
     );
     assert!(received.windows(2).all(|pair| pair[0].0 < pair[1].0));
-
-    // A change while delayed is refused in words.
-    assert!(matches!(
-        rig.delay
-            .command(DelayCommand::Target(StreamDelay::OFF), true),
-        Err(DelayCommandError::Refused(_))
-    ));
 
     assert_eq!(rig.live.stop(), Ok(()));
     assert!(!rig.delay.hook().status().active, "the store sleeps again");
@@ -285,7 +320,7 @@ fn a_channel_stopped_and_started_again_while_delayed_gets_only_content_the_delay
     for _ in 0..4 {
         rig.feed(15);
     }
-    wait_until("the delayed frames", || rig.received() > 0);
+    rig.feed_until("the delayed frames", || rig.received() > 0);
 
     // Stopped alone, the channel gets nothing while frames go on.
     assert_eq!(rig.live.stop_destination(rig.destination), Ok(()));
@@ -307,7 +342,7 @@ fn a_channel_stopped_and_started_again_while_delayed_gets_only_content_the_delay
     for _ in 0..3 {
         rig.feed(15);
     }
-    wait_until("frames on the new connection", || rig.received() > before);
+    rig.feed_until("frames on the new connection", || rig.received() > before);
     assert_eq!(rig.transport.connects(rig.destination.get()), 2);
     let captured = rig.launcher.capture.next_index();
     let again = rig.transport.received(rig.destination.get())[before..].to_vec();
@@ -322,7 +357,7 @@ fn a_channel_stopped_and_started_again_while_delayed_gets_only_content_the_delay
 }
 
 #[test]
-fn a_stream_without_a_delay_is_live_at_once_and_refuses_a_delay_until_it_ends() {
+fn a_stream_without_a_delay_is_live_at_once_and_takes_one_while_it_runs() {
     let rig = rig(MemoryStorage::default());
     assert_eq!(rig.live.start(), Ok(1));
     rig.wait_live();
@@ -332,20 +367,260 @@ fn a_stream_without_a_delay_is_live_at_once_and_refuses_a_delay_until_it_ends() 
         !rig.delay.hook().status().active,
         "no store without a delay"
     );
-    assert_eq!(
-        rig.delay.command(
-            DelayCommand::Target(StreamDelay::from_seconds(30).unwrap()),
-            false
-        ),
-        Err(DelayCommandError::Refused(SET_BEFORE_LIVE.to_owned()))
+    let connects = rig.transport.connects(rig.destination.get());
+
+    // One second of delay, asked while the channel streams live: the store
+    // wakes, the producers are left out at once, and the same connection
+    // goes on with what is captured from then on, one second old.
+    rig.command(1).expect("a delay while live");
+    assert!(rig.delay.hook().status().active, "the store woke");
+    let asked_at = rig.launcher.capture.next_index();
+    let live = rig.received();
+    rig.feed(15);
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(rig.received(), live, "sent before the delay is built");
+    assert_eq!(rig.delay.readout().state.output, OutputState::Priming);
+    for _ in 0..5 {
+        rig.feed(15);
+    }
+    rig.feed_until("the delayed frames", || rig.received() > live);
+    rig.feed_until("the readout to say protected", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+    let captured = rig.launcher.capture.next_index();
+    let received = rig.transport.received(rig.destination.get());
+    assert!(received[live].1, "it goes on at a keyframe");
+    assert!(
+        i64::try_from(received.len() - live).unwrap() <= captured - 30 - asked_at,
+        "{} frames sent since of {captured} captured, asked at {asked_at}",
+        received.len() - live
     );
+    assert!(
+        received.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "the connection's times only grow"
+    );
+    assert_eq!(
+        rig.transport.connects(rig.destination.get()),
+        connects,
+        "the connection stayed"
+    );
+    assert_eq!(rig.launcher.launches().len(), 1, "the pipeline stayed");
     assert_eq!(rig.live.stop(), Ok(()));
+    assert!(!rig.delay.hook().status().active);
+    // Saved, as the quick control does: the next stream starts with it.
+    assert_eq!(
+        rig.delay.readout().target,
+        StreamDelay::from_seconds(1).unwrap()
+    );
+}
+
+#[test]
+fn the_delay_is_raised_lowered_and_taken_off_on_the_same_connection() {
+    let rig = rig(MemoryStorage::default());
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    for _ in 0..5 {
+        rig.feed(15);
+    }
+    rig.feed_until("a second of delay", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+
+    // Raised: what plays is held, and what was seen plays meanwhile.
+    rig.command(3).expect("raised");
+    wait_until("the raise to reach the lane", || {
+        rig.delay.readout().state.output == OutputState::IncreasingDelay
+    });
+    assert_eq!(
+        rig.delay.readout().target,
+        StreamDelay::from_seconds(3).unwrap()
+    );
+    for _ in 0..8 {
+        rig.feed(15);
+    }
+    rig.feed_until("three seconds of delay", || {
+        let readout = rig.delay.readout();
+        readout.state.output == OutputState::Delayed && readout.current >= Duration::from_secs(3)
+    });
+
+    // Lowered to one second: the confirmation is off for two seconds less,
+    // and one skip gets there.
+    rig.command(1).expect("lowered");
+    rig.feed_until("one second of delay", || {
+        let readout = rig.delay.readout();
+        readout.state.output == OutputState::Delayed && readout.current < Duration::from_secs(3)
+    });
+    rig.feed(15);
+
+    // Back to live: no delay any more, the stream goes on.
     rig.delay
-        .command(
-            DelayCommand::Target(StreamDelay::from_seconds(30).unwrap()),
-            false,
-        )
-        .expect("set once the stream ended");
+        .command(DelayCommand::ReturnToLive, false)
+        .expect("back to live");
+    wait_until("the delay to be off", || {
+        rig.delay.readout().state.output == OutputState::Disabled
+    });
+    let before = rig.received();
+    rig.feed(30);
+    rig.feed_until("frames once live again", || rig.received() > before);
+    let received = rig.transport.received(rig.destination.get());
+    assert!(
+        received.windows(2).all(|pair| pair[0].0 < pair[1].0),
+        "the connection's times only grow"
+    );
+    assert_eq!(rig.transport.connects(rig.destination.get()), 1);
+    assert_eq!(rig.launcher.launches().len(), 1);
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert_eq!(
+        rig.preferences.delay_preferences().unwrap().unwrap().target,
+        StreamDelay::OFF
+    );
+}
+
+#[test]
+fn a_large_drop_while_live_asks_first_and_changes_nothing_meanwhile() {
+    let rig = rig(MemoryStorage::default());
+    rig.set_delay(20);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    for command in [
+        DelayCommand::ReturnToLive,
+        DelayCommand::Target(StreamDelay::from_seconds(5).unwrap()),
+    ] {
+        assert_eq!(
+            rig.delay.command(command, false),
+            Err(DelayCommandError::NeedsConfirmation)
+        );
+    }
+    std::thread::sleep(Duration::from_millis(30));
+    assert_eq!(
+        rig.delay.readout().target,
+        StreamDelay::from_seconds(20).unwrap()
+    );
+    rig.delay
+        .command(DelayCommand::ReturnToLive, true)
+        .expect("confirmed");
+    wait_until("the delay to be off", || {
+        rig.delay.readout().target.is_off()
+    });
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn finishing_a_delayed_stream_plays_out_what_waits_then_ends_on_its_own() {
+    let rig = rig(MemoryStorage::default());
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    for _ in 0..5 {
+        rig.feed(15);
+    }
+    rig.feed_until("a second of delay", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+    let captured = rig.launcher.capture.next_index();
+    assert_eq!(rig.live.stop_delayed(DelayedStop::Finish, None), Ok(()));
+    wait_until("the countdown", || rig.delay.readout().countdown.is_some());
+    assert!(
+        matches!(rig.live.status(), LiveStatus::Live { .. }),
+        "the stream goes on while it plays out"
+    );
+    // The delay is not changed any more.
+    assert!(matches!(rig.command(5), Err(DelayCommandError::Refused(_))));
+    // Every frame captured before the command plays, and none after.
+    for _ in 0..8 {
+        rig.feed(15);
+    }
+    wait_until("the stream to end", || {
+        matches!(rig.live.status(), LiveStatus::Ready { problem: None })
+    });
+    assert!(!rig.outputs.is_streaming());
+    assert!(!rig.delay.hook().status().active, "the store sleeps again");
+    let sent = i64::try_from(rig.received()).unwrap();
+    assert!(
+        sent >= captured - 30 && sent <= captured + 1,
+        "{sent} frames sent of {captured} captured before the command"
+    );
+}
+
+#[test]
+fn one_channel_finishes_alone_while_the_others_stream_on() {
+    let rig = rig(MemoryStorage::default());
+    let public = rig.add_public();
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(2));
+    rig.wait_live();
+    for _ in 0..5 {
+        rig.feed(15);
+    }
+    rig.feed_until("a second of delay", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+    assert_eq!(
+        rig.live.stop_delayed(DelayedStop::Finish, Some(public)),
+        Ok(())
+    );
+    let status_of = |destination| {
+        // The interface polls the status.
+        let _ = rig.live.status();
+        rig.streaming
+            .statuses()
+            .iter()
+            .find(|status| status.destination == destination)
+            .expect("a channel")
+            .status
+    };
+    wait_until("the channel to finish and close", || {
+        rig.feed(3);
+        status_of(public) == LinkStatus::Stopped
+    });
+    assert!(matches!(
+        status_of(rig.destination),
+        LinkStatus::Live { .. }
+    ));
+    assert!(matches!(rig.live.status(), LiveStatus::Live { .. }));
+    let before = rig.received();
+    rig.feed(15);
+    wait_until("the other channel to go on", || rig.received() > before);
+    assert_eq!(rig.live.stop(), Ok(()));
+}
+
+#[test]
+fn a_delayed_stop_without_a_delay_is_a_plain_stop() {
+    let rig = rig(MemoryStorage::default());
+    assert_eq!(
+        rig.live.stop_delayed(DelayedStop::Finish, None),
+        Err(LiveError::NotLive)
+    );
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    assert_eq!(rig.live.stop_delayed(DelayedStop::Finish, None), Ok(()));
+    assert!(!rig.outputs.is_streaming());
+    assert!(matches!(rig.live.status(), LiveStatus::Ready { .. }));
+}
+
+#[test]
+fn what_is_left_when_the_stream_stops_is_handed_over_and_stays_readable() {
+    let kept = Arc::new(KeptClips::default());
+    let rig = rig_saving(MemoryStorage::default(), Some(Arc::clone(&kept)));
+    rig.set_delay(1);
+    assert_eq!(rig.live.start(), Ok(1));
+    rig.wait_live();
+    for _ in 0..5 {
+        rig.feed(15);
+    }
+    rig.feed_until("a second of delay", || {
+        rig.delay.readout().state.output == OutputState::Delayed
+    });
+    assert_eq!(
+        rig.live.stop_delayed(DelayedStop::SaveRemaining, None),
+        Ok(())
+    );
+    assert!(!rig.outputs.is_streaming(), "it stopped at once");
+    let clips = std::mem::take(&mut *kept.0.lock().unwrap());
+    assert_eq!(clips.len(), 1);
+    let clip = clips.into_iter().next().unwrap().clip().expect("held");
+    assert!(clip.estimate() > 0);
 }
 
 #[test]
@@ -389,10 +664,10 @@ fn competitive_protection_delays_the_public_channel_and_leaves_the_custom_server
     for _ in 0..5 {
         rig.feed(15);
     }
-    wait_until("the delayed frames", || {
+    rig.feed_until("the delayed frames", || {
         !rig.transport.received(public.get()).is_empty()
     });
-    wait_until("the public channel to read delayed", || {
+    rig.feed_until("the public channel to read delayed", || {
         rig.delay
             .destinations()
             .iter()
@@ -406,8 +681,9 @@ fn competitive_protection_delays_the_public_channel_and_leaves_the_custom_server
         "{} frames sent of {captured} captured",
         delayed.len()
     );
+    let captured = usize::try_from(captured).unwrap();
     wait_until("every frame live on the custom server", || {
-        rig.received() == 90
+        rig.received() == captured
     });
     assert_eq!(rig.live.stop(), Ok(()));
     assert!(!rig.delay.hook().status().active);
@@ -449,12 +725,13 @@ fn each_destination_plays_its_own_delay_and_one_allowed_below_the_minimum_is_war
     }
     // One second captured past the first keyframe: the custom server's
     // delay is built, the public channel's is not.
-    wait_until("the custom server's delayed frames", || rig.received() > 0);
-    assert_eq!(rig.transport.received(public.get()).len(), 0);
+    rig.feed_until("the custom server's delayed frames", || rig.received() > 0);
+    let early = rig.transport.received(public.get()).len();
+    assert!(i64::try_from(early).unwrap() <= (rig.launcher.capture.next_index() - 60).max(0));
     for _ in 0..4 {
         rig.feed(15);
     }
-    wait_until("the public channel's delayed frames", || {
+    rig.feed_until("the public channel's delayed frames", || {
         !rig.transport.received(public.get()).is_empty()
     });
     let captured = rig.launcher.capture.next_index();
@@ -489,17 +766,17 @@ fn a_program_that_stops_sending_frames_is_told_without_waiting_for_one() {
     for _ in 0..5 {
         rig.feed(15);
     }
-    wait_until("the readout to say protected", || {
+    rig.feed_until("the readout to say protected", || {
         rig.delay.readout().state.output == OutputState::Delayed
     });
     // No frame any more: only the clock goes on, past everything stored.
     // It goes on until the end, as the last frames may still be on their
     // way to the store and are stamped when they reach it.
     let at = std::cell::Cell::new(rig.launcher.capture.next_index());
-    wait_until("the readout to say nothing is sent", || {
+    wait_until("the readout to say nothing new is sent", || {
         at.set(at.get() + 3);
         rig.clock.set(FrameRate::FPS_30.pts(at.get())).unwrap();
-        rig.delay.readout().state.output == OutputState::Failed
+        rig.delay.readout().state.output == OutputState::ProtectedFallback
     });
     assert_eq!(rig.live.stop(), Ok(()));
     assert!(!rig.delay.hook().status().active);

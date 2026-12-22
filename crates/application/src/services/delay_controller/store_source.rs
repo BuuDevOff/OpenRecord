@@ -17,6 +17,18 @@ use openrecord_media_core::Timestamp;
 
 use super::source::{DelaySource, Keyframe, SourceError, SourceItem, SourceRead, SourceReader};
 
+/// Where a packet comes from in the store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordOrigin {
+    /// The record's position.
+    pub position: u64,
+    /// The encoder session it was written in.
+    pub epoch: Epoch,
+    /// Its capture time as the store holds it, whatever the controller
+    /// says it is: what the leak guard checks.
+    pub capture: Timestamp,
+}
+
 /// A packet read from the store, as a lane takes it.
 #[derive(Debug, Clone)]
 pub struct StorePacket {
@@ -24,6 +36,9 @@ pub struct StorePacket {
     pub track: TrackIndex,
     /// The packet, its payload copied out of the store.
     pub packet: EncodedPacket,
+    /// Its record; `None` for a packet made on the way, as a mix of two
+    /// parts is.
+    pub origin: Option<RecordOrigin>,
 }
 
 /// The packet store as the controller reads it.
@@ -142,6 +157,11 @@ impl SourceReader for StoreReader {
                     packet: StorePacket {
                         track: stored.track,
                         packet: stored.packet(Bytes::copy_from_slice(&self.payload)),
+                        origin: Some(RecordOrigin {
+                            position: stored.position,
+                            epoch: stored.epoch,
+                            capture: stored.capture,
+                        }),
                     },
                 }),
             });

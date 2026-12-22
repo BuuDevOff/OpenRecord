@@ -205,6 +205,7 @@ fn a_delayed_go_live_never_sends_a_frame_early_across_a_reconnect_and_an_encoder
                 frames_per_second: 30,
             },
             lanes
+                .fed
                 .into_iter()
                 .map(|lane| PlannedLane {
                     destination: DestinationId::from_raw(DESTINATION),
@@ -294,8 +295,9 @@ fn a_delayed_go_live_never_sends_a_frame_early_across_a_reconnect_and_an_encoder
         check(now);
     }
     let end = frame_ns(SECONDS * GOP - 1);
-    wait("the restart to suspend the lane", || {
-        delay.readout().state.output == OutputState::Failed
+    // Only what the server got before plays again, never the new session.
+    wait("the lane to fall back", || {
+        delay.readout().state.output == OutputState::ProtectedFallback
     });
     let readout = delay.readout();
     assert_eq!(readout.state.protection, ProtectionState::Active);

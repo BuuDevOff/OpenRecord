@@ -207,6 +207,7 @@ fn a_delayed_go_live_sends_stored_frames_no_newer_than_the_delay_over_rtmp() {
                 frames_per_second: 30,
             },
             lanes
+                .fed
                 .into_iter()
                 .map(|lane| PlannedLane {
                     destination: DestinationId::from_raw(DESTINATION),

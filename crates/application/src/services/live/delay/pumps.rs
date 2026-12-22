@@ -1,12 +1,14 @@
-//! What the delay scheduler does at each step: make one [`CursorFeed`]
-//! per delayed lane once the store holds a keyframe of the stream, pump
-//! every feed at the media clock's `now`, and say what the quick control
-//! shows (TASK.md 17.4c and 17.5, ADR-0231).
+//! What the delay scheduler does at each step: run the controller of every
+//! delayed lane at the media clock's `now`, tell it when its lane
+//! connected again, collect what the user asked to save, and say what the
+//! quick control shows (TASK.md 17.5b to 17.5e; ADR-0300).
 //!
-//! Every lane is put behind the leak guard ([`ProtectedLane`]) when the
-//! pumps are made, before any feed exists; a fault that leaves a lane's
-//! delayed data unusable takes the fail-closed order of spec § 8.2
-//! (TASK.md 17.6a, 17.6b; ADR-0282).
+//! Each destination has a [`DelayController`] of its own over the shared
+//! packet store and a [`StreamLane`]: the leak guard, the output timeline
+//! and the streaming lane. A lane added when the stream starts delayed
+//! gets nothing before its delay is built, and no content counts as
+//! already public; one taken over while it streamed ([`Start::TakenOver`])
+//! plays content already broadcast meanwhile when the store holds some.
 //!
 //! Sans I/O: no thread. The scheduler thread of [`super::InstantDelay`]
 //! calls [`DelayPumps::step`]; tests call it with a simulated clock. The
@@ -19,404 +21,398 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrecord_domain::ids::DestinationId;
-use openrecord_domain::stream::delay::state::{
-    DelayState, OutputState, ProtectionState, StorageHealth,
-};
+use openrecord_domain::stream::delay::state::{OutputState, ProtectionState, StorageHealth};
 use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::{MediaClock, Timestamp};
-use tracing::warn;
+use tracing::{info, warn};
 
-use super::protected::ProtectedLane;
-
-use crate::ports::encoding::AudioCodec;
+use super::clip::{ClipEnd, ClipSpan};
+use super::lane::StreamLane;
 use crate::ports::instant_delay::{DelayReadout, DestinationDelayReadout};
-use crate::ports::muxing::TrackConfig;
-use crate::services::delay_protection::fallback::Fault;
-use crate::services::delay_timeline::feed::{CursorFeed, FedLane, FeedError, FeedState};
-use crate::services::delay_timeline::{TimelineLayout, TrackTiming};
-use crate::services::packet_store::{Cursor, Epoch, PacketStore};
-
-/// How long content may be due and not stored before its lane is
-/// suspended: the store stopped receiving (the pipeline ended, the
-/// writer died or the disk refuses writes). As
-/// [`ControllerSettings::stall`] by default.
-///
-/// [`ControllerSettings::stall`]: crate::services::delay_controller::ControllerSettings::stall
-pub const STALL: Duration = Duration::from_secs(2);
-
-/// The timing of `configs`, the tracks the store keeps for `epoch`: the
-/// video first, counted in `video_hz` (the time base of its stored
-/// packets, as a stored keyframe carries it), then the stream's audio
-/// tracks, counted in their timescale. `None` when a track is not one a
-/// delayed lane can time (no video first, audio other than AAC).
-#[must_use]
-pub fn timeline_layout(
-    epoch: Epoch,
-    video_hz: u32,
-    configs: &[TrackConfig],
-) -> Option<TimelineLayout> {
-    let (TrackConfig::Video(video), audio) = configs.split_first()? else {
-        return None;
-    };
-    let video = TrackTiming::video(video_hz, video.frame_rate).ok()?;
-    let audio = audio
-        .iter()
-        .map(|track| match track {
-            TrackConfig::Audio(audio) if audio.codec == AudioCodec::Aac => {
-                TrackTiming::aac(audio.timescale, audio.sample_rate).ok()
-            }
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
-    Some(TimelineLayout {
-        epoch: epoch.get(),
-        video,
-        audio,
-    })
-}
+use crate::services::delay_controller::store_source::StoreSource;
+use crate::services::delay_controller::{
+    ControllerSettings, DelayController, DelayEvent, DelayMailbox, DelayStatus, TargetCommand,
+};
+use crate::services::delay_protection::slate::EmergencySlate;
+use crate::services::delay_timeline::feed::FedLane;
+use crate::services::packet_store::PacketStore;
 
 /// One destination's lane and the delay it plays.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannedLane<L> {
     /// The destination.
     pub destination: DestinationId,
-    /// The delay it plays; above 0, as a lane at 0 is not fed by a cursor.
+    /// The delay it plays.
     pub delay: StreamDelay,
     /// Its lane.
     pub lane: L,
 }
 
-/// A lane whose feed waits for the stream's first keyframe to be its
-/// delay old.
-struct Waiting<L> {
-    destination: DestinationId,
-    delay: StreamDelay,
-    lane: ProtectedLane<L>,
+/// How a lane comes to the scheduler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Start {
+    /// With the stream: nothing of it was ever public.
+    WithStream,
+    /// It streamed live until this time of the media clock, in
+    /// nanoseconds: what was captured before is public already.
+    TakenOver(i64),
 }
 
-/// The delayed lanes of one stream and their feeds; see the module
+/// A lane under its controller.
+struct Controlled<L> {
+    destination: DestinationId,
+    mailbox: DelayMailbox,
+    controller: DelayController<StoreSource, StreamLane<L>>,
+}
+
+/// The delayed lanes of one stream and their controllers; see the module
 /// documentation.
 pub struct DelayPumps<L> {
     store: PacketStore,
-    /// The longest delay of the lanes: the readout's target.
-    longest: StreamDelay,
-    /// The store's newest position when the delay started: the feeds read
-    /// the epoch of the first keyframe from there on.
-    from: u64,
-    waiting: Vec<Waiting<L>>,
-    /// Keeps the longest delay of content in the store until the feeds'
-    /// cursors do.
-    keep: Option<Cursor>,
-    feeds: Vec<CursorFeed<ProtectedLane<L>>>,
-    /// The destination of each feed, in the same order.
-    fed: Vec<DestinationId>,
-    /// Capture time of the stream's first stored keyframe, in ns.
-    first_ns: Option<i64>,
-    /// No feed can be made or one cannot go on: nothing is sent.
+    clock: Arc<dyn MediaClock>,
+    /// The audio tracks of the store the stream carries.
+    audio: Option<usize>,
+    lanes: Vec<Controlled<L>>,
+    slate: Option<Arc<EmergencySlate>>,
+    /// A lane could not be given a reader of the store.
     failed: bool,
-    /// The last pump of a feed met a failed store.
-    store_failed: bool,
+    /// What the user asked to save, not handed over yet.
+    clips: Vec<ClipSpan>,
+    /// Destinations whose output ended, not told yet.
+    ended: Vec<DestinationId>,
 }
 
 impl<L> std::fmt::Debug for DelayPumps<L> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DelayPumps")
-            .field("longest", &self.longest)
-            .field("waiting", &self.waiting.len())
-            .field("feeds", &self.feeds.len())
+            .field("lanes", &self.lanes.len())
             .field("failed", &self.failed)
             .finish_non_exhaustive()
     }
 }
 
-/// `from` to `to` on the media clock, as a duration; 0 when `to` is not
-/// later.
-fn elapsed(from: i64, to: i64) -> Duration {
-    Duration::from_nanos(u64::try_from(to.saturating_sub(from)).unwrap_or(0))
+/// How much `output` matters when several lanes are told as one: the
+/// highest is what the quick control shows.
+fn weight(output: OutputState) -> u8 {
+    match output {
+        OutputState::Failed => 11,
+        OutputState::ProtectedFallback => 10,
+        OutputState::Priming => 9,
+        OutputState::IncreasingDelay => 8,
+        OutputState::Reconnecting => 7,
+        OutputState::Stopping => 6,
+        OutputState::ReturningToLive => 5,
+        OutputState::DecreasingDelay => 4,
+        OutputState::CatchingUp => 3,
+        OutputState::Delayed => 2,
+        OutputState::Armed => 1,
+        OutputState::Disabled => 0,
+    }
+}
+
+const fn storage_rank(health: StorageHealth) -> u8 {
+    match health {
+        StorageHealth::Healthy => 0,
+        StorageHealth::Degraded => 1,
+        StorageHealth::Failed => 2,
+    }
+}
+
+const fn protection_rank(protection: ProtectionState) -> u8 {
+    // The weakest of the protected lanes is what the user is told.
+    match protection {
+        ProtectionState::Off => 0,
+        ProtectionState::Active => 1,
+        ProtectionState::Requested => 2,
+        ProtectionState::Violated => 3,
+    }
 }
 
 impl<L: FedLane> DelayPumps<L> {
     /// The pumps of `lanes`, each delayed by its own delay from `store`,
-    /// reading only what the store takes from now on. Each lane is put
-    /// behind a leak guard of its delay reading `clock`, the media clock
-    /// the capture stamps frames on. A lane at 0 is protected by nothing:
-    /// nothing is sent at all then.
+    /// reading only what the store takes from now on. The guards read
+    /// `clock`, the media clock the capture stamps frames on.
     #[must_use]
     pub fn new(
         store: PacketStore,
         lanes: Vec<PlannedLane<L>>,
         clock: &Arc<dyn MediaClock>,
     ) -> Self {
-        let longest = lanes
-            .iter()
-            .map(|planned| planned.delay)
-            .max()
-            .unwrap_or(StreamDelay::OFF);
-        let from = store.stats().newest;
-        let keep = store
-            .open_cursor(longest)
-            .inspect_err(|error| warn!(%error, "the delay store keeps no content yet"))
-            .ok();
-        let waiting: Option<Vec<_>> = lanes
-            .into_iter()
-            .map(|planned| {
-                let lane = ProtectedLane::new(planned.lane, planned.delay, Arc::clone(clock));
-                lane.ok().map(|lane| Waiting {
-                    destination: planned.destination,
-                    delay: planned.delay,
-                    lane,
-                })
-            })
-            .collect();
-        let failed = waiting.is_none();
-        if failed {
-            warn!("a delay of 0 protects nothing: nothing is sent");
-        }
-        Self {
+        let mut pumps = Self {
             store,
-            longest,
-            from,
-            waiting: waiting.unwrap_or_default(),
-            keep,
-            feeds: Vec::new(),
-            fed: Vec::new(),
-            first_ns: None,
-            failed,
-            store_failed: false,
+            clock: Arc::clone(clock),
+            audio: None,
+            lanes: Vec::new(),
+            slate: None,
+            failed: false,
+            clips: Vec::new(),
+            ended: Vec::new(),
+        };
+        for planned in lanes {
+            pumps.add(planned, Start::WithStream, DelayMailbox::new(false));
         }
+        pumps
     }
 
-    /// The feeds made so far, each pushing to its lane behind the guard.
+    /// The stream carries the first `audio` audio tracks of the store, for
+    /// the lanes added from now on.
     #[must_use]
-    pub fn feeds(&self) -> &[CursorFeed<ProtectedLane<L>>] {
-        &self.feeds
+    pub fn with_stream_audio(mut self, audio: usize) -> Self {
+        self.audio = Some(audio);
+        self
     }
 
-    /// Make the feed of each waiting lane once the stream's first stored
-    /// keyframe is that lane's delay old at `now_ns`. Each feed's first
-    /// splice is at the latest keyframe its delay old, so never at
-    /// content stored before the delay started.
-    fn make_feeds(&mut self, now_ns: i64) {
-        if self.waiting.is_empty() || self.failed {
+    /// Play `slate` on every lane, now and later, when nothing else can.
+    pub fn set_slate(&mut self, slate: &Arc<EmergencySlate>) {
+        if self.slate.is_some() {
             return;
         }
-        let Some(key) = self.store.keyframe_from(self.from, None) else {
-            return;
-        };
-        let Ok(first_ns) = key.capture.as_nanos() else {
-            return;
-        };
-        self.first_ns = Some(first_ns);
-        let built = elapsed(first_ns, now_ns);
-        if self
-            .waiting
-            .iter()
-            .all(|waiting| built < waiting.delay.duration())
-        {
-            return;
+        self.slate = Some(Arc::clone(slate));
+        for lane in &mut self.lanes {
+            lane.controller.lane_mut().set_slate(Arc::clone(slate));
         }
-        let layout = self
-            .store
-            .epoch_tracks(key.epoch)
-            .and_then(|configs| timeline_layout(key.epoch, key.pts.time_base_hz, &configs));
-        let Some(layout) = layout else {
-            warn!("the stream's tracks cannot be delayed: nothing is sent");
-            self.waiting.clear();
-            self.failed = true;
-            return;
-        };
-        let (due, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.waiting)
-            .into_iter()
-            .partition(|waiting| built >= waiting.delay.duration());
-        self.waiting = later;
-        for waiting in due {
-            match CursorFeed::new(
-                &self.store,
-                key.epoch,
-                layout.clone(),
-                waiting.delay,
-                waiting.lane,
-            ) {
-                Ok(feed) => {
-                    self.feeds.push(feed);
-                    self.fed.push(waiting.destination);
-                }
-                Err(error) => {
-                    warn!(%error, "a delayed channel could not be fed: nothing is sent to it");
-                    self.failed = true;
-                }
+    }
+
+    /// Delay `planned` too, by a controller of its own that takes its
+    /// commands from `mailbox`. When the store can give no reader, nothing
+    /// is sent to it and the readout says it failed.
+    pub fn add(&mut self, planned: PlannedLane<L>, start: Start, mailbox: DelayMailbox) {
+        let mut lane = StreamLane::new(planned.lane, self.store.clone(), Arc::clone(&self.clock));
+        if let Some(audio) = self.audio {
+            lane = lane.with_stream_audio(audio);
+        }
+        if let Some(slate) = &self.slate {
+            lane.set_slate(Arc::clone(slate));
+        }
+        let controller = DelayController::new(
+            StoreSource::new(self.store.clone()),
+            lane,
+            mailbox.clone(),
+            ControllerSettings::DEFAULT,
+        );
+        let mut controller = match controller {
+            Ok(controller) => controller,
+            Err(error) => {
+                warn!(
+                    ?error,
+                    "a delayed channel has no reader: nothing is sent to it"
+                );
+                self.failed = true;
+                return;
             }
+        };
+        // Asked by the user already: never a question here. A command
+        // posted since is newer and stays.
+        if !mailbox.pending() {
+            let _ = mailbox.post_target(TargetCommand::to(planned.delay).confirmed());
         }
-        if self.waiting.is_empty() {
-            self.keep = None;
+        let now_ns = match start {
+            Start::WithStream => self.clock.now().as_nanos().unwrap_or(0),
+            Start::TakenOver(at) => at,
+        };
+        controller.tick(now_ns);
+        match start {
+            Start::WithStream => controller.went_live_unseen(now_ns),
+            Start::TakenOver(_) => controller.took_over(now_ns),
         }
+        self.lanes.push(Controlled {
+            destination: planned.destination,
+            mailbox,
+            controller,
+        });
+    }
+
+    /// Each lane behind its controller, in the order they came.
+    pub fn lanes(&self) -> impl Iterator<Item = &StreamLane<L>> + '_ {
+        self.lanes.iter().map(|lane| lane.controller.lane())
     }
 
     /// Do what is due at `now` on the media clock, and say what the quick
     /// control shows.
     pub fn step(&mut self, now: Timestamp) -> DelayReadout {
-        if let Ok(now_ns) = now.as_nanos() {
-            self.make_feeds(now_ns);
-        }
-        self.store_failed = false;
-        for feed in &mut self.feeds {
-            if feed.lane().suspended().is_some() {
-                continue;
+        let Ok(now_ns) = now.as_nanos() else {
+            return self.readout(now);
+        };
+        let mut asked: Option<ClipSpan> = None;
+        for lane in &mut self.lanes {
+            // What is about to be skipped or left leaves the store as soon
+            // as the controller lets go of it: held first, as long as the
+            // storage goes. A clip is read much faster than it was
+            // captured, so what it still has to read is not pushed out.
+            let mut pinned = lane
+                .mailbox
+                .asks_to_save()
+                .then(|| self.store.open_cursor(StreamDelay::MAX).ok())
+                .flatten();
+            if lane.controller.lane().lane().wants_seek() {
+                if lane.controller.lane().is_ended() && !lane.controller.is_live() {
+                    // Started again alone: behind its delay, from now on.
+                    lane.controller.went_live_unseen(now_ns);
+                } else {
+                    lane.controller.connection_lost(now_ns);
+                    lane.controller.reconnected(now_ns);
+                }
             }
-            match feed.pump(now) {
-                Ok(pumped) => {
-                    if matches!(pumped.state, FeedState::EpochEnded { .. }) {
-                        // The connection's sequence headers no longer
-                        // describe what the store holds.
-                        feed.lane().fault(Fault::ProfileChanged);
-                    } else if feed.overdue(now) >= STALL {
-                        warn!("the delay store stopped receiving: a delayed channel ran dry");
-                        feed.lane().fault(Fault::WorkerCrashed);
+            lane.controller.lane_mut().prepare();
+            lane.controller.tick(now_ns);
+            let events: Vec<DelayEvent> = lane.controller.events().collect();
+            for event in events {
+                let (from, end) = match event {
+                    DelayEvent::Skipped(span) if span.save => {
+                        (span.from_position, ClipEnd::Position(span.to_position))
                     }
+                    DelayEvent::SaveRemaining {
+                        from_position,
+                        until_ns,
+                    } => (from_position, ClipEnd::Captured(until_ns)),
+                    DelayEvent::Fault(fault) => {
+                        warn!(?fault, "a delayed channel fell back");
+                        continue;
+                    }
+                    DelayEvent::Stopped => {
+                        self.ended.push(lane.destination);
+                        continue;
+                    }
+                    _ => continue,
+                };
+                let cursor = pinned
+                    .take()
+                    .or_else(|| self.store.open_cursor(StreamDelay::MAX).ok());
+                let Some(cursor) = cursor else {
+                    warn!("no reader is free to save the skipped content");
+                    continue;
+                };
+                // The channels play the same content: one clip, of the
+                // longest span.
+                if asked.as_ref().is_none_or(|clip| from < clip.from()) {
+                    asked = Some(ClipSpan::new(cursor, from, end, self.audio));
                 }
-                Err(FeedError::Store(error)) => {
-                    warn!(%error, "the delay store could not be read");
-                    self.store_failed = true;
-                    feed.lane().fault(Fault::of_store_error(&error));
-                }
-                // The feed seeks a stored keyframe again: the delayed data
-                // stays valid.
-                Err(error) => warn!(%error, "a delayed channel skipped what it could not send"),
             }
+        }
+        if let Some(clip) = asked {
+            info!("content the viewers do not see is to be saved");
+            self.clips.push(clip);
         }
         self.readout(now)
     }
 
-    /// The faults that suspended lanes, one per suspended lane, waiting
-    /// lanes included.
-    pub fn suspended(&self) -> impl Iterator<Item = Fault> + '_ {
-        self.waiting
-            .iter()
-            .map(|waiting| &waiting.lane)
-            .chain(self.feeds.iter().map(CursorFeed::lane))
-            .filter_map(ProtectedLane::suspended)
+    /// The spans to save since the last call.
+    pub fn take_clips(&mut self) -> Vec<ClipSpan> {
+        std::mem::take(&mut self.clips)
     }
 
-    /// What each lane plays at `now`, into `out` (cleared first): the
-    /// waiting lanes, then the fed ones, each with its own delay. A
-    /// suspended lane reads as failed. Competitive Protection is not the
-    /// pumps' to tell: `below_minimum` is left `None`.
+    /// The destinations whose output ended since the last call, on the
+    /// user's stop or once their delayed content played out.
+    pub fn take_ended(&mut self) -> Vec<DestinationId> {
+        std::mem::take(&mut self.ended)
+    }
+
+    /// Whether every lane's output ended; `false` with no lane.
+    #[must_use]
+    pub fn all_ended(&self) -> bool {
+        !self.lanes.is_empty()
+            && self
+                .lanes
+                .iter()
+                .all(|lane| !lane.controller.is_live() && lane.controller.lane().is_ended())
+    }
+
+    /// What each lane plays at `now`, into `out` (cleared first), each
+    /// with its own delay. Competitive Protection is not the pumps' to
+    /// tell: `below_minimum` is left `None`.
     pub fn destinations(&self, now: Timestamp, out: &mut Vec<DestinationDelayReadout>) {
         out.clear();
-        let built = match (self.first_ns, now.as_nanos()) {
-            (Some(first), Ok(now)) => elapsed(first, now),
-            _ => Duration::ZERO,
-        };
-        let failed = self.failed;
-        out.extend(self.waiting.iter().map(|waiting| DestinationDelayReadout {
-            destination: waiting.destination,
-            target: waiting.delay,
-            current: built.min(waiting.delay.duration()),
-            output: if failed || waiting.lane.suspended().is_some() {
-                OutputState::Failed
-            } else {
-                OutputState::Priming
-            },
-            below_minimum: None,
+        let now_ns = now.as_nanos().unwrap_or(0);
+        out.extend(self.lanes.iter().map(|lane| {
+            let status = lane.controller.status(now_ns);
+            let broken = lane.controller.lane().is_broken();
+            DestinationDelayReadout {
+                destination: lane.destination,
+                target: status.target,
+                current: if broken { Duration::ZERO } else { status.built },
+                output: if broken {
+                    OutputState::Failed
+                } else {
+                    status.state.output
+                },
+                below_minimum: None,
+            }
         }));
-        out.extend(
-            self.feeds
-                .iter()
-                .zip(&self.fed)
-                .map(|(feed, &destination)| {
-                    let suspended = feed.lane().suspended();
-                    let (output, current) = match feed.state() {
-                        _ if failed || suspended.is_some() => (OutputState::Failed, Duration::ZERO),
-                        FeedState::EpochEnded { .. } => (OutputState::Failed, Duration::ZERO),
-                        FeedState::Feeding => (
-                            OutputState::Delayed,
-                            feed.effective_delay().unwrap_or_default(),
-                        ),
-                        FeedState::NoKeyframe | FeedState::OtherEpochOnly => {
-                            (OutputState::Reconnecting, Duration::ZERO)
-                        }
-                    };
-                    DestinationDelayReadout {
-                        destination,
-                        target: feed.delay(),
-                        current,
-                        output,
-                        below_minimum: None,
-                    }
-                }),
-        );
     }
 
-    fn storage(&self) -> StorageHealth {
-        if self.store_failed {
-            return StorageHealth::Failed;
-        }
-        let degraded = self.feeds.iter().any(|feed| {
-            let stats = feed.stats();
-            stats.gaps > 0
-                || stats.overruns > 0
-                || stats.corrupt > 0
-                || feed.lane().suspended() == Some(Fault::WorkerCrashed)
-        });
-        if degraded {
-            StorageHealth::Degraded
-        } else {
-            StorageHealth::Healthy
-        }
-    }
-
-    /// The readout at `now`: the stream as a whole, at its longest delay.
+    /// The readout at `now`: the lanes told as one, by the one whose state
+    /// matters most, at the longest target.
     fn readout(&self, now: Timestamp) -> DelayReadout {
-        let storage = self.storage();
-        let state = |output, protection| DelayState {
-            output,
-            protection,
-            storage,
-        };
-        // Nothing reaches a lane before its feed spliced at a keyframe
-        // captured at least its delay ago: a failed feed sends nothing.
-        let ended = self
-            .feeds
-            .iter()
-            .any(|feed| matches!(feed.state(), FeedState::EpochEnded { .. }));
-        if self.failed || ended || self.suspended().next().is_some() {
-            return DelayReadout {
-                state: state(OutputState::Failed, ProtectionState::Active),
-                target: self.longest,
-                current: Duration::ZERO,
-                build_left: None,
-            };
+        let now_ns = now.as_nanos().unwrap_or(0);
+        let mut told: Option<DelayReadout> = None;
+        for lane in &self.lanes {
+            let status = lane.controller.status(now_ns);
+            let broken = lane.controller.lane().is_broken();
+            let delayed = !status.target.is_off() || status.state.output != OutputState::Disabled;
+            if !delayed && !broken {
+                // A lane back to live says nothing for the others.
+                continue;
+            }
+            let mut one = of_status(&status);
+            if broken {
+                one.state.output = OutputState::Failed;
+                one.current = Duration::ZERO;
+                one.build_left = None;
+            }
+            told = Some(match told {
+                None => one,
+                Some(told) => worse(told, one),
+            });
         }
-        let delayed: Option<Vec<Duration>> = (!self.feeds.is_empty() && self.waiting.is_empty())
-            .then(|| {
-                self.feeds
-                    .iter()
-                    .map(|feed| {
-                        (feed.state() == FeedState::Feeding)
-                            .then(|| feed.effective_delay())
-                            .flatten()
-                    })
-                    .collect()
-            })
-            .flatten();
-        if let Some(effective) = delayed {
-            return DelayReadout {
-                state: state(OutputState::Delayed, ProtectionState::Active),
-                target: self.longest,
-                current: effective.into_iter().min().unwrap_or_default(),
-                build_left: None,
-            };
+        let mut told = told.unwrap_or(DelayReadout::OFF);
+        if self.failed {
+            told.state.output = OutputState::Failed;
+            told.current = Duration::ZERO;
+            told.build_left = None;
         }
-        let target = self.longest.duration();
-        let built = match (self.first_ns, now.as_nanos()) {
-            (Some(first), Ok(now)) => elapsed(first, now).min(target),
-            _ => Duration::ZERO,
-        };
-        DelayReadout {
-            state: state(OutputState::Priming, ProtectionState::Requested),
-            target: self.longest,
-            current: built,
-            build_left: Some(target.saturating_sub(built)),
+        told
+    }
+}
+
+fn of_status(status: &DelayStatus) -> DelayReadout {
+    DelayReadout {
+        state: status.state,
+        target: status.target,
+        current: match status.state.output {
+            OutputState::Failed => Duration::ZERO,
+            _ => status.built,
+        },
+        build_left: status.build_left,
+        catch_up_left: status.catch_up_left,
+        countdown: status.countdown,
+    }
+}
+
+/// `a` and `b` told as one: the state that matters most, the least delay
+/// played, the longest time left.
+fn worse(a: DelayReadout, b: DelayReadout) -> DelayReadout {
+    let mut state = if weight(b.state.output) > weight(a.state.output) {
+        b.state
+    } else {
+        a.state
+    };
+    if storage_rank(b.state.storage) > storage_rank(state.storage) {
+        state.storage = b.state.storage;
+    }
+    if storage_rank(a.state.storage) > storage_rank(state.storage) {
+        state.storage = a.state.storage;
+    }
+    for protection in [a.state.protection, b.state.protection] {
+        if protection_rank(protection) > protection_rank(state.protection) {
+            state.protection = protection;
         }
+    }
+    DelayReadout {
+        state,
+        target: a.target.max(b.target),
+        current: a.current.min(b.current),
+        build_left: a.build_left.max(b.build_left),
+        catch_up_left: a.catch_up_left.max(b.catch_up_left),
+        countdown: a.countdown.max(b.countdown),
     }
 }

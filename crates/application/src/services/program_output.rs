@@ -77,11 +77,13 @@ use crate::services::canvas_loop::{
     CanvasLoop, CanvasLoopExit, CanvasLoopReport, PacingConfig, PacingMeter, PacingMode,
     PacingStats,
 };
+use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
     spawn_encode_loop_metered, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeMeter,
     EncodeSession, LatencyHistogram,
 };
+use crate::services::live::delay::SlateSource;
 use crate::services::multitrack_mux::spawn_guarded_multitrack_mux_loop;
 use crate::services::mux_loop::timestamp_guard::{
     TimestampGuard, TimestampReport, TimestampReportHandle,
@@ -1502,6 +1504,21 @@ pub trait ProgramLauncher: Send + Sync {
     /// as [`setup`](Self::setup).
     fn stream_codecs(&self) -> Vec<VideoCodec> {
         Vec::new()
+    }
+
+    /// The emergency slate of the pipeline launched last, encoded with its
+    /// encoders' own settings (TASK.md 17.6c, ADR-0300); `None` when this
+    /// launcher cannot make one, which is the default. Blocks while a
+    /// group of frames is encoded, on encoders of its own.
+    fn slate(&self) -> Option<EmergencySlate> {
+        None
+    }
+}
+
+impl SlateSource for ProgramOutputs {
+    fn slate(&self) -> Option<EmergencySlate> {
+        // Not under the outputs' lock: a stop never waits for it.
+        self.launcher.slate()
     }
 }
 

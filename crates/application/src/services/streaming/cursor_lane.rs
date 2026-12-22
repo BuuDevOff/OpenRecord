@@ -12,6 +12,13 @@
 //! worker: its decode-time check and its drop levels apply to what the
 //! feed pushes as to the producers' packets.
 //!
+//! **Taken over while it streams** (ADR-0300). [`StreamingService::start_fed`]
+//! also gives a [`LiveLane`] for every other destination. A delay asked
+//! while the stream runs takes one over ([`LiveLane::take_over`]): from
+//! then on the producers' packets are left out, and the cursor's lane
+//! says what the connection was given, for the output timeline to go on
+//! after it. The connection stays.
+//!
 //! [`CursorFeed`]: crate::services::delay_timeline::feed::CursorFeed
 //! [`StreamSink::push`]: super::StreamSink::push
 
@@ -28,12 +35,55 @@ use super::queue::Pushed;
 use super::{AudioSelection, StreamSession, StreamingError, StreamingService, TargetGate};
 use crate::ports::streaming::{StreamLayout, StreamPacket};
 use crate::services::delay_timeline::feed::FedLane;
+use crate::services::delay_timeline::GivenBefore;
 use crate::services::destinations::ResolvedTarget;
 
 /// One destination's lane, fed by a cursor; see the module
 /// documentation.
 pub struct CursorLane {
     lane: Arc<Lane>,
+    before: GivenBefore,
+}
+
+/// One destination's lane while the producers feed it.
+pub struct LiveLane {
+    lane: Arc<Lane>,
+}
+
+impl fmt::Debug for LiveLane {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LiveLane")
+            .field("destination", &self.lane.destination())
+            .finish_non_exhaustive()
+    }
+}
+
+impl LiveLane {
+    /// The destination of the lane.
+    #[must_use]
+    pub fn destination(&self) -> DestinationId {
+        self.lane.destination()
+    }
+
+    /// Leave the producers' packets out from now on and let a cursor feed
+    /// the lane; its connection goes on.
+    #[must_use]
+    pub fn take_over(self) -> CursorLane {
+        let before = self.lane.hand_to_cursor().unwrap_or_default();
+        CursorLane {
+            lane: self.lane,
+            before,
+        }
+    }
+}
+
+/// The lanes of a stream started for Instant Delay.
+#[derive(Debug, Default)]
+pub struct DelayLanes {
+    /// The lanes handed over to cursors, in the order they were named.
+    pub fed: Vec<CursorLane>,
+    /// Every other destination's lane, fed by the producers.
+    pub live: Vec<LiveLane>,
 }
 
 impl fmt::Debug for CursorLane {
@@ -53,6 +103,10 @@ impl CursorLane {
 }
 
 impl FedLane for CursorLane {
+    fn given_before(&self) -> GivenBefore {
+        self.before.clone()
+    }
+
     fn push(&self, packet: StreamPacket) {
         if self.lane.push_fed(packet) == Pushed::Resynced {
             // The queue was cleared: start again at a stored keyframe.
@@ -68,10 +122,11 @@ impl FedLane for CursorLane {
 impl StreamingService {
     /// [`Self::start_routed`], with the lanes of the destinations in
     /// `fed` handed over to cursors of the packet store before any worker
-    /// starts; see the module documentation. Returns the session and one
+    /// starts; see the module documentation. Returns the session, one
     /// [`CursorLane`] for each destination of `fed` that is part of the
-    /// stream, in `fed`'s order, once even when named twice. Give the
-    /// session's sink to the producers only after this returns.
+    /// stream, in `fed`'s order, once even when named twice, and one
+    /// [`LiveLane`] for each other destination. Give the session's sink to
+    /// the producers only after this returns.
     ///
     /// # Errors
     ///
@@ -83,18 +138,29 @@ impl StreamingService {
         audio: &AudioSelection,
         gate: &TargetGate<'_>,
         fed: &[DestinationId],
-    ) -> Result<(StreamSession, Vec<CursorLane>), StreamingError> {
+    ) -> Result<(StreamSession, DelayLanes), StreamingError> {
         self.start_handing(resolved, layout, audio, gate, fed)
     }
 }
 
 /// Hand the lanes of `fed` over to cursors, before their workers start.
-pub(super) fn hand_over(lanes: &[Arc<Lane>], fed: &[DestinationId]) -> Vec<CursorLane> {
-    fed.iter()
+pub(super) fn hand_over(lanes: &[Arc<Lane>], fed: &[DestinationId]) -> DelayLanes {
+    let handed: Vec<CursorLane> = fed
+        .iter()
         .filter_map(|destination| lanes.iter().find(|lane| lane.destination() == *destination))
-        .filter(|lane| lane.hand_to_cursor())
-        .map(|lane| CursorLane {
+        .filter_map(|lane| {
+            Some(CursorLane {
+                before: lane.hand_to_cursor()?,
+                lane: Arc::clone(lane),
+            })
+        })
+        .collect();
+    let live = lanes
+        .iter()
+        .filter(|lane| !lane.is_fed())
+        .map(|lane| LiveLane {
             lane: Arc::clone(lane),
         })
-        .collect()
+        .collect();
+    DelayLanes { fed: handed, live }
 }

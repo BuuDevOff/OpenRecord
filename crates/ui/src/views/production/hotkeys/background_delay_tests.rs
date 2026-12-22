@@ -77,6 +77,7 @@ impl FakeDelay {
                 target: seconds(90),
                 current: Duration::from_secs(90),
                 build_left: None,
+                ..DelayReadout::OFF
             }),
             sent: Mutex::new(Vec::new()),
             refusing: AtomicBool::new(false),

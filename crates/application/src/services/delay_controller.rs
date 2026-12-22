@@ -425,6 +425,11 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         self.target
     }
 
+    /// Whether the output runs: the stream went live and did not stop.
+    pub fn is_live(&self) -> bool {
+        self.live
+    }
+
     /// The lane.
     pub fn lane(&self) -> &L {
         &self.lane
@@ -444,6 +449,16 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
     /// starts here: filler plays until the target is built from the
     /// first keyframe stored from now on.
     pub fn went_live(&mut self, now_ns: i64) {
+        self.go_live(now_ns, now_ns);
+    }
+
+    /// [`Self::went_live`] when nothing of the stream was public before:
+    /// the protection covers content whatever its capture time.
+    pub fn went_live_unseen(&mut self, now_ns: i64) {
+        self.go_live(now_ns, i64::MIN);
+    }
+
+    fn go_live(&mut self, now_ns: i64, boundary_ns: i64) {
         if self.live {
             return;
         }
@@ -458,11 +473,32 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         if self.target.is_off() {
             self.mode = Mode::Follow;
         } else {
-            self.protect_from(now_ns);
+            self.protect_from(boundary_ns);
             let hold = Hold::From(self.playhead.position());
             self.enter_fill(hold, Resume::Build, Some(OutputState::Priming));
         }
         self.publish(now_ns);
+    }
+
+    /// The controller takes over at `now_ns` a destination that streamed
+    /// live until then, whose content of the running encoder session the
+    /// store may hold already (the replay buffer kept it). With a delay
+    /// set, protection starts here as in [`Self::went_live`], and what was
+    /// captured before is content already broadcast, which a Replay Loop
+    /// may play while the target is built.
+    pub fn took_over(&mut self, now_ns: i64) {
+        if self.live {
+            return;
+        }
+        self.go_live(now_ns, now_ns);
+        if self.protection.is_some() {
+            self.epoch = self
+                .source
+                .keyframe_at_or_before(now_ns, None)
+                .map(|key| key.epoch);
+            self.last_sent_ns = now_ns.checked_sub(1);
+            self.publish(now_ns);
+        }
     }
 
     /// The destination's connection was lost at `now_ns`.
@@ -491,7 +527,13 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         if self.mode != Mode::Reconnecting {
             return;
         }
-        let need = self.lag_ns.max(seconds_ns(self.target));
+        // A decrease that waits or runs keeps the delay it has; else the
+        // target, so that reconnections never add up to a longer delay.
+        let need = if self.reduce.is_some() {
+            self.lag_ns.max(seconds_ns(self.target))
+        } else {
+            seconds_ns(self.target)
+        };
         let key = now_ns
             .checked_sub(need)
             .and_then(|bound| self.source.keyframe_at_or_before(bound, self.epoch));
@@ -634,13 +676,13 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         self.go(next);
     }
 
-    fn protect_from(&mut self, now_ns: i64) {
+    fn protect_from(&mut self, boundary_ns: i64) {
         self.protection = Some(Protection {
-            boundary_ns: now_ns,
+            boundary_ns,
             delay_ns: seconds_ns(self.target),
         });
         self.lane.protect(ProtectionChange::Activate {
-            boundary_ns: now_ns,
+            boundary_ns,
             delay: self.target,
         });
         self.state.protection = ProtectionState::Requested;
@@ -1095,6 +1137,10 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
         hold: Option<Keyframe<S::Epoch>>,
         resume: Resume,
     ) -> Option<i64> {
+        // A slate prepared since: nothing need stay silent.
+        if self.filler == Filler::Suspended && self.lane.slate_ready() {
+            self.filler = Filler::None;
+        }
         if self.filler == Filler::None {
             match self.replay_window(now_ns, hold) {
                 Some(replay) => self.start_replay(replay),
@@ -1187,6 +1233,12 @@ impl<S: DelaySource, L: DelayLane<S::Packet>> DelayController<S, L> {
             let item = match self.replay_ahead.take() {
                 Some(item) => item,
                 None => match self.replay.next() {
+                    // The store let go of what the loop stood at: it plays
+                    // on from what is still held.
+                    Err(SourceError::Overrun { .. }) => {
+                        self.restart_replay(now_ns, hold, &mut restarted)?;
+                        continue;
+                    }
                     Err(_) => {
                         self.state.storage = worse(self.state.storage, StorageHealth::Degraded);
                         return Err(());

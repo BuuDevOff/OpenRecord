@@ -3,7 +3,7 @@
 use openrecord_media_core::Timestamp;
 
 use super::exact::Units;
-use super::packet::{TimelineLayout, TimelinePacket, Track};
+use super::packet::{GivenBefore, TimelineLayout, TimelinePacket, Track};
 use super::TimelineError;
 
 /// The timestamps a stored packet leaves with, in its track's time base.
@@ -150,6 +150,57 @@ impl OutputTimeline {
             max_video_pts: None,
             audio,
         })
+    }
+
+    /// [`Self::new`] for a connection already given `before` by the
+    /// producers: the first splice follows it as a splice follows the
+    /// segment before, so the lane's times only grow when a cursor takes
+    /// it over.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`], and [`TimelineError::TimeBase`] when a track was
+    /// given times of another base than the layout's.
+    pub fn after(layout: TimelineLayout, before: &GivenBefore) -> Result<Self, TimelineError> {
+        let mut timeline = Self::new(layout)?;
+        let overflow = TimelineError::Overflow;
+        if let Some(video) = before.video {
+            let base = timeline.layout.video.time_base_hz();
+            if video.pts.time_base_hz != base || video.dts.time_base_hz != base {
+                return Err(TimelineError::TimeBase);
+            }
+            let units = timeline.units.video;
+            let end = |ticks| {
+                units
+                    .of_ticks(ticks)
+                    .checked_add(units.frame)
+                    .ok_or(overflow)
+            };
+            timeline.video_decode_end = Some(end(video.dts.ticks)?);
+            timeline.video_presentation_end = Some(end(video.pts.ticks)?);
+            timeline.last_video_dts = Some(video.dts.ticks);
+            timeline.max_video_pts = Some(video.pts.ticks);
+        }
+        for (index, given) in before.audio.iter().enumerate() {
+            let (Some(given), Some(timing), Some(&units)) = (
+                given,
+                timeline.layout.audio.get(index),
+                timeline.units.audio.get(index),
+            ) else {
+                continue;
+            };
+            let base = timing.time_base_hz();
+            if given.pts.time_base_hz != base || given.dts.time_base_hz != base {
+                return Err(TimelineError::TimeBase);
+            }
+            let start = units.of_ticks(given.pts.ticks);
+            timeline.audio[index] = Some(AudioEnd {
+                end: start.checked_add(units.frame).ok_or(overflow)?,
+                dts: given.dts.ticks,
+                start,
+            });
+        }
+        Ok(timeline)
     }
 
     /// The layout the timeline was made for.

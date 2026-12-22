@@ -285,6 +285,7 @@ fn video_and_other_tracks_pass_untouched() {
             dts: Timestamp::new(6000, 60),
             is_keyframe: true,
         },
+        origin: None,
     };
     let mut vod = stored(P0, delayed_marker);
     vod.track = 2;

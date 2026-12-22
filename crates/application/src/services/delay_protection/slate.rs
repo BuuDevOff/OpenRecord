@@ -17,8 +17,9 @@
 //! The clip lasts one GOP of the live settings, at most
 //! [`MAX_SLATE_FRAMES`] frames, and must come back as one packet per
 //! frame, starting with a keyframe, in decoding order. The silent audio
-//! covers the clip. Encoders that only take GPU frames are refused by
-//! name: uploading the picture is the composition root's job, not built.
+//! covers the clip. An encoder that takes GPU frames is refused by name,
+//! unless the program's own [`FrameConverter`] brings the picture to it
+//! ([`EmergencySlate::prepare_through`]), as it brings the canvas.
 
 use std::sync::Arc;
 
@@ -28,6 +29,7 @@ use openrecord_media_core::{
 };
 use thiserror::Error;
 
+use crate::ports::compositor::{CompositorError, FrameConverter};
 use crate::ports::encoding::{
     AudioCodec, AudioEncoder, AudioEncoderConfig, EncodedPacket, EncoderError, VideoCodec,
     VideoEncoder, VideoEncoderConfig,
@@ -121,6 +123,9 @@ pub enum SlateError {
     /// The encoder failed.
     #[error(transparent)]
     Encoder(#[from] EncoderError),
+    /// The converter failed.
+    #[error(transparent)]
+    Converter(#[from] CompositorError),
 }
 
 /// The slate picture for `config` (its size, pixel format and colour
@@ -231,6 +236,22 @@ pub struct SlateVideo {
 }
 
 impl SlateVideo {
+    /// A clip of `packets` made otherwise, for tests of what plays it.
+    #[cfg(test)]
+    pub(crate) fn from_packets(
+        config: VideoEncoderConfig,
+        codec_config: Option<Bytes>,
+        packets: Vec<EncodedPacket>,
+    ) -> Result<Self, SlateError> {
+        let frames = u32::try_from(packets.len()).unwrap_or(u32::MAX);
+        check_clip(&config, frames, &packets)?;
+        Ok(Self {
+            config,
+            codec_config,
+            packets,
+        })
+    }
+
     /// The settings it was encoded with.
     #[must_use]
     pub const fn config(&self) -> &VideoEncoderConfig {
@@ -289,8 +310,47 @@ pub fn prepare_slate_video(encoder: &mut dyn VideoEncoder) -> Result<SlateVideo,
     if config.frame_rate.num == 0 || config.frame_rate.den == 0 {
         return Err(SlateError::FrameRate);
     }
-    let frames = slate_frames(&config);
     let picture = slate_picture(&config, config.frame_rate.pts(0))?;
+    encode_clip(encoder, &picture)
+}
+
+/// [`prepare_slate_video`] with the picture brought to the encoder's
+/// format and storage by `converter`, the program's own: for an encoder
+/// that takes GPU frames.
+///
+/// # Errors
+///
+/// [`SlateError::GpuInput`] when `converter` gives frames of another
+/// storage than the encoder takes, its error, and those of
+/// [`prepare_slate_video`].
+pub fn prepare_slate_video_through(
+    encoder: &mut dyn VideoEncoder,
+    converter: &mut dyn FrameConverter,
+) -> Result<SlateVideo, SlateError> {
+    let storage = encoder.input_storage();
+    if storage != converter.output_storage() {
+        return Err(SlateError::GpuInput(storage));
+    }
+    let config = encoder.config().clone();
+    if config.frame_rate.num == 0 || config.frame_rate.den == 0 {
+        return Err(SlateError::FrameRate);
+    }
+    // The canvas's size, as a picture any converter takes.
+    let drawn = VideoEncoderConfig {
+        input_pixel_format: PixelFormat::Bgra8,
+        ..config.clone()
+    };
+    let picture = converter.convert(&slate_picture(&drawn, config.frame_rate.pts(0))?)?;
+    encode_clip(encoder, &picture)
+}
+
+/// One clip of `picture`, which `encoder` takes as it is.
+fn encode_clip(
+    encoder: &mut dyn VideoEncoder,
+    picture: &VideoFrame,
+) -> Result<SlateVideo, SlateError> {
+    let config = encoder.config().clone();
+    let frames = slate_frames(&config);
     let mut packets = Vec::with_capacity(frames as usize);
     for index in 0..frames {
         let frame = picture.with_pts(config.frame_rate.pts(i64::from(index)));
@@ -347,6 +407,20 @@ pub struct SilentAudio {
 }
 
 impl SilentAudio {
+    /// Frames made otherwise, for tests of what plays them.
+    #[cfg(test)]
+    pub(crate) const fn from_packets(
+        config: AudioEncoderConfig,
+        codec_config: Option<Bytes>,
+        packets: Vec<EncodedPacket>,
+    ) -> Self {
+        Self {
+            config,
+            codec_config,
+            packets,
+        }
+    }
+
     /// The settings they were encoded with.
     #[must_use]
     pub const fn config(&self) -> &AudioEncoderConfig {
@@ -484,7 +558,26 @@ impl EmergencySlate {
         video: &mut dyn VideoEncoder,
         audio: &mut dyn AudioEncoder,
     ) -> Result<Self, SlateError> {
-        let video = prepare_slate_video(video)?;
+        Self::with_silence(prepare_slate_video(video)?, audio)
+    }
+
+    /// [`Self::prepare`] with the picture brought to the video encoder by
+    /// `converter` ([`prepare_slate_video_through`]).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`prepare_slate_video_through`] and
+    /// [`prepare_silent_audio`].
+    pub fn prepare_through(
+        video: &mut dyn VideoEncoder,
+        converter: &mut dyn FrameConverter,
+        audio: &mut dyn AudioEncoder,
+    ) -> Result<Self, SlateError> {
+        Self::with_silence(prepare_slate_video_through(video, converter)?, audio)
+    }
+
+    /// `video` with the silence that covers it.
+    fn with_silence(video: SlateVideo, audio: &mut dyn AudioEncoder) -> Result<Self, SlateError> {
         let needed = silent_frames_for(
             video.config(),
             u32::try_from(video.packets().len()).unwrap_or(u32::MAX),

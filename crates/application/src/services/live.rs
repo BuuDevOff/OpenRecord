@@ -102,6 +102,7 @@ use std::time::{Duration, Instant};
 
 mod canvases;
 pub mod delay;
+mod ending;
 mod lost;
 pub mod relay;
 pub mod upload;
@@ -115,11 +116,14 @@ use tracing::{info, warn};
 
 use self::delay::plan::{self as delay_plan, StreamedDestination};
 use self::delay::pumps::PlannedLane;
-use self::delay::{frames_per_second, InstantDelay, AUDIO_KBPS, CHECK_VIDEO_KBPS};
+use self::delay::{
+    frames_per_second, Handover, InstantDelay, StreamShape, AUDIO_KBPS, CHECK_VIDEO_KBPS,
+};
 pub use self::lost::{ALL_FAILED_GRACE, EVERY_CHANNEL_FAILED, STREAM_LOST};
 use self::relay::{validate_relay_url, UploadService};
 use self::upload::{Sender, StreamRates, UploadEstimate};
 use crate::ports::encoding::VideoCodec;
+use crate::ports::instant_delay::DelayedStop;
 use crate::ports::live::upload::{FanOut, UploadCheck, RELAY_DESTINATION};
 use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use crate::ports::packet_store::DelaySizing;
@@ -131,7 +135,9 @@ use crate::services::destinations::{
 };
 use crate::services::multi_canvas::CanvasStreams;
 use crate::services::program_output::{OutputError, ProgramOutputs, ProgramVideo, StreamHealth};
-use crate::services::streaming::{RetryError, StreamingError, StreamingService, TargetGate};
+use crate::services::streaming::{
+    DelayLanes, LiveLane, RetryError, StreamingError, StreamingService, TargetGate,
+};
 
 /// Why the destinations could not be read. Shown after "Could not go
 /// live: ".
@@ -556,17 +562,53 @@ impl LiveService {
                     (Some((instant, delay, plan)), None)
                 }
             }
-            _ => (None, None),
+            (Some(instant), None) => {
+                let streamed: Vec<StreamedDestination> =
+                    resolved.iter().map(streamed_destination).collect();
+                instant.streams_to(&streamed);
+                (None, None)
+            }
+            (None, _) => (None, None),
+        };
+        let mut carried = 0;
+        let tracks = &mut carried;
+        let mut lanes = DelayLanes::default();
+        let handed = &mut lanes;
+        let shape = |video: &ProgramVideo, delay, audio| StreamShape {
+            sizing: DelaySizing {
+                delay,
+                video_kbps: video.bitrate_kbps.unwrap_or(CHECK_VIDEO_KBPS),
+                audio_kbps: AUDIO_KBPS,
+                frames_per_second: frames_per_second(video.frame_rate),
+            },
+            audio,
+        };
+        let live = |lanes: Vec<LiveLane>| -> Vec<Box<dyn Handover>> {
+            lanes
+                .into_iter()
+                .map(|lane| Box::new(lane) as Box<dyn Handover>)
+                .collect()
         };
         let Some((instant, delay, plan)) = armed else {
             let video = self
                 .outputs
                 .start_stream_routed(max_kbps, move |layout, audio| {
-                    streaming.start_routed(resolved, layout, &audio, gate)
+                    *tracks = layout.audio.len();
+                    let (session, lanes) =
+                        streaming.start_fed(resolved, layout, &audio, gate, &[])?;
+                    *handed = lanes;
+                    Ok(session)
                 })
                 .map_err(|error| start_failure(&error))?;
             if let Some(instant) = &self.delay {
-                instant.start_undelayed();
+                if self.other_canvases_stream() {
+                    // Their channels are not in the program's store: a
+                    // delay asked now could not hold them back.
+                    instant.start_undelayed();
+                } else {
+                    let shape = shape(&video, StreamDelay::OFF, carried);
+                    instant.start_undelayed_with(shape, live(lanes.live));
+                }
                 // Only once the stream runs: a failed start shows nothing.
                 if let Some(plan) = undelayed_plan {
                     instant.show_plan(plan);
@@ -583,24 +625,19 @@ impl LiveService {
             .filter(|planned| !planned.target.is_off())
             .map(|planned| planned.destination)
             .collect();
-        let mut lanes = Vec::new();
-        let handed = &mut lanes;
         let video = self
             .outputs
             .start_stream_routed(max_kbps, move |layout, audio| {
-                let (session, cursor_lanes) =
-                    streaming.start_fed(resolved, layout, &audio, gate, &fed)?;
-                *handed = cursor_lanes;
+                *tracks = layout.audio.len();
+                let (session, lanes) = streaming.start_fed(resolved, layout, &audio, gate, &fed)?;
+                *handed = lanes;
                 Ok(session)
             })
             .map_err(|error| start_failure(&error))?;
-        let sizing = DelaySizing {
-            delay,
-            video_kbps: video.bitrate_kbps.unwrap_or(CHECK_VIDEO_KBPS),
-            audio_kbps: AUDIO_KBPS,
-            frames_per_second: frames_per_second(video.frame_rate),
-        };
+        let shape = shape(&video, delay, carried);
+        let undelayed = live(lanes.live);
         let lanes = lanes
+            .fed
             .into_iter()
             .map(|lane| PlannedLane {
                 destination: lane.destination(),
@@ -610,7 +647,7 @@ impl LiveService {
                 lane,
             })
             .collect();
-        if let Err(reason) = instant.start_delayed(sizing, lanes) {
+        if let Err(reason) = instant.start_delayed_with(shape, lanes, undelayed) {
             warn!("the delay could not start: the stream stops");
             if let Err(error) = self.outputs.stop_stream() {
                 warn!(%error, "the stream did not stop cleanly");
@@ -839,6 +876,7 @@ impl GoLive for LiveService {
         let mut state = self.lock();
         self.end_lost(&mut state);
         self.end_unheard(&mut state);
+        self.end_played_out(&mut state);
         match &*state {
             State::Idle { problem } => match setup {
                 Ok(_) => LiveStatus::Ready {
@@ -897,6 +935,14 @@ impl GoLive for LiveService {
                 Err(LiveError::Failed(STREAM_FAILED.to_owned()))
             }
         }
+    }
+
+    fn stop_delayed(
+        &self,
+        stop: DelayedStop,
+        destination: Option<DestinationId>,
+    ) -> Result<(), LiveError> {
+        self.stop_with_content(stop, destination)
     }
 
     fn retry(&self, destination: DestinationId) -> Result<(), LiveError> {

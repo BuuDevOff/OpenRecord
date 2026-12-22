@@ -78,6 +78,14 @@ impl LiveService {
         Ok(split.here)
     }
 
+    /// Whether a canvas other than the program's streams to channels of its
+    /// own.
+    pub(super) fn other_canvases_stream(&self) -> bool {
+        self.canvases
+            .as_ref()
+            .is_some_and(|canvases| !canvases.lives().is_empty())
+    }
+
     /// Stop the streams of the other canvases, if any.
     pub(super) fn stop_canvases(&self) {
         if let Some(canvases) = &self.canvases {

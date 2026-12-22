@@ -18,6 +18,7 @@ use openrecord_domain::ids::DestinationId;
 use super::audio::route;
 use super::queue::{PacketQueue, Pushed};
 use crate::ports::streaming::{DestinationStatus, LinkStatus, OutputCounters, StreamPacket};
+use crate::services::delay_timeline::GivenBefore;
 
 /// Capacity of each status subscription.
 pub(crate) const SUBSCRIPTION_CAPACITY: usize = 64;
@@ -74,8 +75,9 @@ pub(crate) struct Lane {
     ready: Condvar,
     link: Mutex<LinkInfo>,
     /// Whether a cursor of the packet store feeds the lane instead of the
-    /// producers (TASK.md 17.4c, ADR-0231). Set before the lane's first
-    /// worker starts.
+    /// producers (TASK.md 17.4c, ADR-0231): set before the lane's first
+    /// worker starts, or while it streams when a delay is asked then
+    /// (ADR-0300). Never cleared.
     fed: AtomicBool,
     /// Whether the lane went live or was resynced since its feed last
     /// looked, so the feed must seek a stored keyframe.
@@ -138,10 +140,14 @@ impl Lane {
         let Some(packet) = route(&self.audio_map, packet) else {
             return Pushed::Ignored;
         };
+        // Read under the queue's lock, so nothing of the producers' joins
+        // the queue once a cursor took the lane over.
+        let mut queue = lock(&self.queue);
         if self.fed.load(Ordering::SeqCst) != fed {
             return Pushed::Ignored;
         }
-        let outcome = lock(&self.queue).push(packet);
+        let outcome = queue.push(packet);
+        drop(queue);
         if outcome == Pushed::Queued {
             self.ready.notify_one();
         }
@@ -150,11 +156,28 @@ impl Lane {
 
     /// Let a cursor feed the lane: the producers' packets are ignored and
     /// going live asks the feed for a seek ([`Self::wants_seek`]) instead
-    /// of asking the encoder for a keyframe. Only before the lane's first
-    /// worker starts and the producers get the session. `false` when a
-    /// cursor already feeds the lane.
-    pub(crate) fn hand_to_cursor(&self) -> bool {
-        !self.fed.swap(true, Ordering::SeqCst)
+    /// of asking the encoder for a keyframe. `None` when a cursor already
+    /// feeds the lane, else what the producers gave it, by the stream's
+    /// audio tracks: nothing before the lane's first worker starts.
+    pub(crate) fn hand_to_cursor(&self) -> Option<GivenBefore> {
+        let queue = lock(&self.queue);
+        if self.fed.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let audio = if self.audio_map.is_empty() {
+            (1..=queue.layout_audio())
+                .map(|slot| queue.given(slot))
+                .collect()
+        } else {
+            self.audio_map
+                .iter()
+                .map(|own| own.and_then(|own| queue.given(1 + usize::from(own))))
+                .collect()
+        };
+        Some(GivenBefore {
+            video: queue.given(0),
+            audio,
+        })
     }
 
     /// Whether a cursor feeds the lane.

@@ -392,6 +392,7 @@ fn run(name: &str, destinations: &[(u64, u32)]) -> Measured {
                 frames_per_second: 60,
             },
             lanes
+                .fed
                 .into_iter()
                 .zip(destinations)
                 .map(|(lane, &(id, delay))| PlannedLane {

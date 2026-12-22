@@ -31,6 +31,11 @@ pub struct DelayReadout {
     pub current: Duration,
     /// Time left until the target is built, while it builds.
     pub build_left: Option<Duration>,
+    /// Estimated time a gradual decrease still takes.
+    pub catch_up_left: Option<Duration>,
+    /// Time left of a delayed stream that plays out what it holds before
+    /// it stops.
+    pub countdown: Option<Duration>,
 }
 
 impl DelayReadout {
@@ -40,7 +45,32 @@ impl DelayReadout {
         target: StreamDelay::OFF,
         current: Duration::ZERO,
         build_left: None,
+        catch_up_left: None,
+        countdown: None,
     };
+}
+
+/// How a lower delay, or a return to live, is reached (TASK.md 17.5c,
+/// 17.5d).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct LoweringChoice {
+    /// Catch up little by little, by dropping the end of each group of
+    /// frames, instead of skipping ahead at once.
+    pub gradual: bool,
+    /// Save what a skip jumps over as a clip in the recordings folder.
+    pub save_skipped: bool,
+}
+
+/// How a delayed stream stops while content waits to be played (TASK.md
+/// 17.5e). Stopping at once is the stream's own stop
+/// ([`GoLive::stop`](crate::ports::live::GoLive::stop)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DelayedStop {
+    /// Capture nothing more for the viewers, play out what waits, then
+    /// stop.
+    Finish,
+    /// Stop now and save what the viewers did not see as a clip.
+    SaveRemaining,
 }
 
 /// What one destination of the stream plays (ADR-0282): its own delay
@@ -109,6 +139,16 @@ pub trait InstantDelayControl: Send + Sync {
     ///
     /// [`DelayCommandError`]: nothing changed.
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError>;
+
+    /// How a lower delay is reached.
+    fn lowering(&self) -> LoweringChoice {
+        LoweringChoice::default()
+    }
+
+    /// Reach lower delays by `choice` from now on.
+    fn set_lowering(&self, choice: LoweringChoice) {
+        let _ = choice;
+    }
 
     /// What each destination of the running stream plays, in the
     /// stream's order; empty while no stream runs or when this Instant

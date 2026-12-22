@@ -89,7 +89,7 @@ use thiserror::Error;
 use tracing::{info, warn};
 
 pub use audio::{AudioSelection, SelectionProblem};
-pub use cursor_lane::CursorLane;
+pub use cursor_lane::{CursorLane, DelayLanes, LiveLane};
 pub use jitter::{FixedJitter, JitterSource, RandomJitter};
 pub use queue::CongestionPolicy;
 
@@ -302,7 +302,7 @@ impl StreamingService {
         audio: &AudioSelection,
         gate: &TargetGate<'_>,
         fed: &[DestinationId],
-    ) -> Result<(StreamSession, Vec<CursorLane>), StreamingError> {
+    ) -> Result<(StreamSession, DelayLanes), StreamingError> {
         layout.validate().map_err(StreamingError::InvalidLayout)?;
         audio
             .check(&layout)
@@ -340,7 +340,7 @@ impl StreamingService {
         info!(
             destinations = lanes.len(),
             connecting = pending.len(),
-            fed = handed.len(),
+            fed = handed.fed.len(),
             "stream starting"
         );
 

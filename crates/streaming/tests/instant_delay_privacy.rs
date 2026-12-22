@@ -410,6 +410,7 @@ impl Run {
                     frames_per_second: 30,
                 },
                 lanes
+                    .fed
                     .into_iter()
                     .zip(&receivers)
                     .map(|(lane, receiver)| PlannedLane {
@@ -520,10 +521,18 @@ impl Run {
     }
 }
 
-/// Every number of a connection after the one before it.
+/// Every number of a connection after the one before it, or a keyframe's:
+/// a fault fills in with pictures that arrived already, from a keyframe.
 fn assert_ordered(connection: &[u32]) {
+    let mut newest = None;
     for pair in connection.windows(2) {
-        assert!(pair[1] > pair[0], "pictures in capture order: {pair:?}");
+        newest = newest.max(Some(pair[0]));
+        assert!(
+            pair[1] == pair[0] + 1
+                || pair[1].is_multiple_of(GOP)
+                || newest.is_some_and(|newest| pair[1] > newest),
+            "pictures in capture order: {pair:?}"
+        );
     }
     if let Some(first) = connection.first() {
         assert!(

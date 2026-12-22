@@ -34,7 +34,9 @@ mod tests;
 use thiserror::Error;
 
 pub use output::{Mapped, OutputTimeline, OutputTimes, Shift, Skipped, Splice};
-pub use packet::{TimelineLayout, TimelinePacket, Track, TrackTiming, AAC_FRAME_SAMPLES};
+pub use packet::{
+    GivenBefore, TimelineLayout, TimelinePacket, Track, TrackEnd, TrackTiming, AAC_FRAME_SAMPLES,
+};
 
 /// Why the timeline refused a splice or a packet. The timeline is left as
 /// it was.

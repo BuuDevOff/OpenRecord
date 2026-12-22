@@ -12,7 +12,7 @@ use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_domain::stream::profile::{CanvasChoice, DestinationProfile};
 use openrecord_domain::stream::Protocol;
 
-use super::super::delay::{InstantDelay, SET_BEFORE_LIVE};
+use super::super::delay::{InstantDelay, CHANGE_WHILE_STARTING};
 use super::super::relay::UploadService;
 use super::super::{LiveService, NOT_IN_STREAM};
 use crate::in_memory::{
@@ -528,7 +528,9 @@ fn a_delay_set_during_the_start_reaches_no_canvas_and_the_control_refuses_it() {
     assert_eq!(rig.live.start(), Ok(2));
     assert_eq!(
         *answer.lock().unwrap(),
-        Some(Err(DelayCommandError::Refused(SET_BEFORE_LIVE.into())))
+        Some(Err(DelayCommandError::Refused(
+            CHANGE_WHILE_STARTING.into()
+        )))
     );
 
     // Neither canvas is delayed, and nothing says one is.

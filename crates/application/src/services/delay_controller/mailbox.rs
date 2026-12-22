@@ -224,6 +224,19 @@ impl DelayMailbox {
         slots.commands.target.is_some() || slots.commands.stop.is_some()
     }
 
+    /// Whether a command that waits asks to save content the output will
+    /// not play: whoever saves it must keep it in the store before the
+    /// controller takes the command.
+    #[must_use]
+    pub fn asks_to_save(&self) -> bool {
+        let commands = self.slots().commands;
+        commands.target.is_some_and(|target| target.save_skipped)
+            || matches!(
+                commands.stop,
+                Some(StopChoice::SaveRemaining | StopChoice::CancelFinish { save: true })
+            )
+    }
+
     /// Wait until a command is posted, at most `timeout`. Returns at once
     /// when one waits already. Whether one waits on return.
     pub fn wait(&self, timeout: Duration) -> bool {

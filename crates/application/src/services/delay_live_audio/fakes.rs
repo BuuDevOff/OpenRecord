@@ -71,6 +71,7 @@ pub fn stored(pts: i64, left: impl Fn(i64) -> f32) -> StorePacket {
             dts: Timestamp::new(pts, 48_000),
             is_keyframe: true,
         },
+        origin: None,
     }
 }
 

@@ -186,6 +186,16 @@ fn start(
     destinations: &[u64],
     fed: &[u64],
 ) -> (StreamSession, Vec<CursorLane>) {
+    let (session, lanes) = start_all(recorder, destinations, fed);
+    (session, lanes.fed)
+}
+
+/// [`start`], with the lanes the producers feed.
+fn start_all(
+    recorder: &std::sync::Arc<Recorder>,
+    destinations: &[u64],
+    fed: &[u64],
+) -> (StreamSession, DelayLanes) {
     let fed: Vec<DestinationId> = fed.iter().map(|&id| DestinationId::from_raw(id)).collect();
     StreamingService::new(
         std::sync::Arc::clone(recorder) as std::sync::Arc<dyn PublishTransport>,
@@ -324,4 +334,32 @@ fn a_lane_is_handed_over_once_and_only_if_part_of_the_stream() {
     // The other lane went live too: that one asks the encoder.
     assert!(session.wants_keyframe());
     session.abort();
+}
+
+#[test]
+fn a_lane_taken_over_while_it_streams_keeps_its_connection_and_what_it_was_given() {
+    let recorder = std::sync::Arc::new(Recorder::default());
+    let (session, mut lanes) = start_all(&recorder, &[LIVE], &[]);
+    assert!(lanes.fed.is_empty());
+    let live_lane = lanes.live.pop().expect("a live lane");
+    assert_eq!(live_lane.destination(), DestinationId::from_raw(LIVE));
+    wait_for("live", || live(&session, LIVE));
+    for index in 0..5 {
+        session.push(frame(index * 33, index == 0, 100));
+    }
+    let taken = live_lane.take_over();
+    let given = taken.given_before();
+    let last = Timestamp::new(4 * 33, 1_000);
+    let video = given.video.expect("video was given");
+    assert_eq!((video.pts, video.dts), (last, last));
+    assert_eq!(given.audio, [None], "no audio was given");
+    // The producers are left out from then on; the cursor goes on.
+    session.push(frame(5 * 33, true, 100));
+    taken.push(frame(1_000, true, 100));
+    wait_for("the cursor's packet", || recorder.sent(LIVE).len() == 6);
+    let sent = recorder.sent(LIVE);
+    assert_eq!(sent[5], (1, Track::Video, 1_000), "on the same connection");
+    assert!(!taken.wants_seek(), "nothing to seek: it never reconnected");
+    let report = session.stop();
+    assert_eq!(report.destinations[0].counters.rejected, 0);
 }

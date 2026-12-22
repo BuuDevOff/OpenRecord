@@ -1,45 +1,57 @@
 //! Instant Delay in the app: the store's hook, the activation of the
-//! delay's storage, the scheduler thread that feeds the delayed lanes,
-//! and the port the quick control drives (TASK.md 17.3e, 17.4c, 17.5,
-//! 17.10a; ADR-0258).
+//! delay's storage, the scheduler thread that runs the delayed lanes, and
+//! the port the quick control drives (TASK.md 17.3e, 17.5, 17.10a;
+//! ADR-0258, ADR-0300).
 //!
-//! **Dormant until a stream starts delayed.** [`InstantDelay::new`] makes
-//! a dormant [`StoreHook`] for the program outputs and nothing else: no
-//! thread, no medium, no file. The delay the user sets (the quick control
-//! or Settings) is the saved target of [`DelayPreferences`]; setting it
-//! checks the folder and the free space and refuses in words when the
-//! storage could not be made, but creates nothing.
+//! **Dormant until a stream is delayed.** [`InstantDelay::new`] makes a
+//! dormant [`StoreHook`] for the program outputs and nothing else: no
+//! thread, no medium, no file. The delay the user sets while no stream
+//! runs (the quick control or Settings) is the saved target of
+//! [`DelayPreferences`]; setting it checks the folder and the free space
+//! and refuses in words when the storage could not be made, but creates
+//! nothing.
 //!
 //! **Go Live.** When a delay is set, [`LiveService`] starts the stream
-//! with every destination fed from the store
+//! with every delayed destination fed from the store
 //! ([`StreamingService::start_fed`]), then calls
 //! [`InstantDelay::start_delayed`]: the store's medium is made for the
 //! stream's rates (the ring file, after its free-space check), the store
-//! wakes and the scheduler thread ([`SCHEDULER_THREAD`]) starts. It pumps
-//! one [`CursorFeed`] per destination ([`pumps`]) on the media clock the
-//! capture stamps frames on. Each feed splices at a stored keyframe
-//! captured at least the delay ago, so nothing reaches a destination
-//! before its capture time plus the delay (ADR-0231). Every lane sits
-//! behind a leak guard of its own, which reads the media clock itself and
-//! suspends the lane rather than send a packet it cannot prove the delay
-//! old ([`protected`], ADR-0282). When the stream
-//! stops, [`InstantDelay::end`] stops the thread, closes the cursors and
-//! lets go of the store: the ring file is deleted.
+//! wakes and the scheduler thread ([`SCHEDULER_THREAD`]) starts. It runs
+//! one [`DelayController`] per destination ([`pumps`]) on the media clock
+//! the capture stamps frames on. Every lane sits behind a leak guard of
+//! its own, which reads the media clock itself ([`lane`]).
 //!
-//! **What is not built.** The delay is fixed for a stream: a change while
-//! delayed is refused in words, as is a delay set while live without one.
-//! The [`DelayController`](crate::services::delay_controller::DelayController),
-//! which raises and lowers a delay while live, needs a `DelayLane` over a
-//! streaming lane that does not exist yet. Emergency protection is
-//! refused in words for the same reason.
+//! **While the stream runs** ([`change`]) a command reaches the
+//! controllers through their mailboxes, where the latest target wins: a
+//! raise holds what plays and builds the rest, a lowering skips ahead or
+//! catches up as [`LoweringChoice`] says, and a return to live takes the
+//! delay off. A raise past what the storage holds makes a larger one first
+//! and refuses in words when it cannot; the store moves to it while it
+//! runs. A delay asked while a destination streams live takes its lane
+//! over from the producers ([`Handover`]) and protects what is captured
+//! from then on. What a skip jumps over, and what is left when the stream
+//! stops, goes to the [`ClipSaver`] when the user asks. The connections,
+//! the encoder and the stream go on through all of it.
+//!
+//! When the stream stops, [`InstantDelay::end`] stops the thread, closes
+//! the cursors and lets go of the store: the ring file is deleted, once a
+//! clip still being written is done with it.
+//!
+//! **What is not built.** Emergency protection (17.10d) is refused in
+//! words. A stream whose slate could not be made ([`SlateSource`]) sends
+//! nothing while nothing can play.
 //!
 //! [`LiveService`]: super::LiveService
 //! [`StreamingService::start_fed`]: crate::services::streaming::StreamingService::start_fed
-//! [`CursorFeed`]: crate::services::delay_timeline::feed::CursorFeed
+//! [`DelayController`]: crate::services::delay_controller::DelayController
 
+mod change;
+pub mod clip;
+pub mod lane;
 pub mod plan;
-pub mod protected;
 pub mod pumps;
+
+pub use change::{Handover, PlayedOut};
 
 #[cfg(test)]
 mod tests;
@@ -47,10 +59,11 @@ mod tests;
 use std::fmt;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use openrecord_domain::ids::DestinationId;
 use openrecord_domain::stream::delay::state::{
     DelayState, OutputState, ProtectionState, StorageHealth,
 };
@@ -58,22 +71,40 @@ use openrecord_domain::stream::delay::StreamDelay;
 use openrecord_media_core::{FrameRate, MediaClock};
 use tracing::{info, warn};
 
+use self::change::Stream;
+use self::clip::ClipSaver;
 use self::plan::StreamedDestination;
-use self::pumps::{DelayPumps, PlannedLane};
+use self::pumps::{DelayPumps, PlannedLane, Start};
 use crate::ports::instant_delay::{
     DelayCommand, DelayCommandError, DelayReadout, DestinationDelayReadout, InstantDelayControl,
+    LoweringChoice,
 };
 use crate::ports::packet_store::{
     DelaySizing, DelayStorage, MediumError, PacketMedium, PacketMediumSource, StorageEstimate,
+    StoreNeeds,
 };
 use crate::ports::preferences::{
     is_large_drop, DelayPlanPreferences, DelayPreferences, PreferencesStore,
 };
+use crate::services::delay_controller::DelayMailbox;
 use crate::services::delay_multistream::{MinimumNote, ResolvedPlan};
+use crate::services::delay_protection::slate::EmergencySlate;
 use crate::services::delay_timeline::feed::FedLane;
 use crate::services::packet_store::hook::{
     Holder, HookError, HookSettings, NamedThreads, StoreHold, StoreHook, WriterThreads,
 };
+use crate::services::packet_store::MemoryMedium;
+
+/// Name of the thread that prepares the emergency slate when a stream is
+/// first delayed; it ends once it did.
+pub const SLATE_THREAD: &str = "openrecord-delay-slate";
+
+/// Makes the emergency slate of the running stream (TASK.md 17.6c).
+pub trait SlateSource: Send + Sync {
+    /// The slate, encoded with the stream's own settings; `None` when it
+    /// cannot be made. Blocks while a group of frames is encoded.
+    fn slate(&self) -> Option<EmergencySlate>;
+}
 
 /// Name of the delay scheduler's thread, which runs only while a stream
 /// is delayed.
@@ -95,13 +126,16 @@ pub const AUDIO_KBPS: u32 = 4 * crate::services::recording_audio::STREAM_BITRATE
 /// known.
 pub const CHECK_FRAMES_PER_SECOND: u32 = 60;
 
-/// Why a change is refused while the stream is delayed.
-pub const CHANGE_WHILE_DELAYED: &str =
-    "The delay is fixed while the stream runs: stop the stream to change it.";
+/// Why a change is refused while the stream starts.
+pub const CHANGE_WHILE_STARTING: &str = "The stream is starting: change the delay once it runs.";
 
-/// Why a delay is refused while the stream runs without one.
+/// Why a delay is refused while the stream runs without one it can take.
 pub const SET_BEFORE_LIVE: &str =
-    "The stream started without a delay: stop it, set the delay, then go live again.";
+    "This stream cannot be delayed while it runs: stop it, set the delay, then go live again.";
+
+/// Why a change is refused while the stream plays out what it holds.
+pub const CHANGE_WHILE_FINISHING: &str =
+    "The stream is finishing what it holds: the delay cannot change any more.";
 
 /// Why emergency protection is refused.
 pub const EMERGENCY_UNAVAILABLE: &str = "Emergency protection is not available in this build.";
@@ -137,6 +171,9 @@ impl SchedulerThreads for SchedulerThread {
     }
 }
 
+/// The lane of a delayed destination, whatever feeds it.
+pub type DelayedLane = Box<dyn FedLane + Send>;
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // Every critical section leaves a valid value before anything that
     // can panic.
@@ -153,8 +190,28 @@ struct PlannedMedia {
 
 impl PacketMediumSource for PlannedMedia {
     fn open(&self) -> Result<Box<dyn PacketMedium>, MediumError> {
-        let sizing = (*lock(&self.sizing))
+        self.open_for(&StoreNeeds {
+            delay: true,
+            replay: None,
+        })
+    }
+
+    /// The delay's storage while a delay is on, long enough for the replay
+    /// buffer too; memory for the replay buffer alone.
+    fn open_for(&self, needs: &StoreNeeds) -> Result<Box<dyn PacketMedium>, MediumError> {
+        if !needs.delay {
+            let replay = needs
+                .replay
+                .ok_or_else(|| MediumError::Failed("nothing holds the store".to_owned()))?;
+            return Ok(Box::new(MemoryMedium::new(replay.max_bytes.max(1))));
+        }
+        let mut sizing = (*lock(&self.sizing))
             .ok_or_else(|| MediumError::Failed("no delay is being started".to_owned()))?;
+        if let Some(replay) = needs.replay {
+            let replayed = StreamDelay::from_seconds(replay.seconds.min(StreamDelay::MAX_SECONDS));
+            sizing.delay = sizing.delay.max(replayed.unwrap_or(StreamDelay::OFF));
+            sizing.audio_kbps = sizing.audio_kbps.saturating_add(replay.extra_kbps);
+        }
         self.storage.open(&sizing)
     }
 }
@@ -165,23 +222,44 @@ pub fn frames_per_second(rate: FrameRate) -> u32 {
     rate.num.div_ceil(rate.den.max(1)).max(1)
 }
 
-/// A stream delayed now.
-struct Delayed {
-    /// The delay the stream runs at.
-    delay: StreamDelay,
-    stop: Arc<AtomicBool>,
+/// A lane the scheduler is to take in at its next step.
+struct Joining {
+    planned: PlannedLane<DelayedLane>,
+    mailbox: DelayMailbox,
+    start: Start,
+}
+
+/// What the scheduler thread shares with the commands and the readouts.
+#[derive(Default)]
+struct Shared {
+    stop: AtomicBool,
+    joining: Mutex<Vec<Joining>>,
+    readout: Mutex<DelayReadout>,
+    /// What each delayed lane plays.
+    lanes: Mutex<Vec<DestinationDelayReadout>>,
+    /// Destinations whose output ended, until the stream's owner closed
+    /// them.
+    ended: Mutex<Vec<DestinationId>>,
+    all_ended: AtomicBool,
+    /// The emergency slate, once it is prepared.
+    slate: OnceLock<Arc<EmergencySlate>>,
+}
+
+/// The scheduler of a stream with delayed lanes.
+struct Running {
+    /// The delay the storage was made for.
+    sized: StreamDelay,
+    shared: Arc<Shared>,
+    mailboxes: Vec<(DestinationId, DelayMailbox)>,
     thread: Option<JoinHandle<()>>,
     /// Dropped after the thread joined: the cursors go first.
     hold: Option<StoreHold>,
-    readout: Arc<Mutex<DelayReadout>>,
-    /// What each delayed lane plays.
-    lanes: Arc<Mutex<Vec<DestinationDelayReadout>>>,
 }
 
-impl Delayed {
+impl Running {
     /// Stop the thread, close the cursors, let go of the store.
     fn end(&mut self) {
-        self.stop.store(true, Ordering::Release);
+        self.shared.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
             if thread.join().is_err() {
                 warn!("the delay scheduler panicked");
@@ -191,10 +269,19 @@ impl Delayed {
     }
 }
 
-impl Drop for Delayed {
+impl Drop for Running {
     fn drop(&mut self) {
         self.end();
     }
+}
+
+/// How a running stream can be delayed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StreamShape {
+    /// What it writes; the delay in it is the longest it starts with.
+    pub sizing: DelaySizing,
+    /// The audio tracks it carries.
+    pub audio: usize,
 }
 
 /// The delay settings, read together.
@@ -219,10 +306,8 @@ enum Phase {
     /// A stream is starting with these settings: the start has read them,
     /// so a change would not reach it.
     Starting(Saved),
-    /// A stream runs without a delay.
-    Undelayed,
-    /// A stream runs delayed.
-    Delayed(Delayed),
+    /// A stream runs, delayed or not.
+    Live(Stream),
 }
 
 /// Instant Delay in the app; see the module documentation.
@@ -239,6 +324,11 @@ pub struct InstantDelay {
     changes: Mutex<()>,
     /// The plan of the running stream, for the destinations' readouts.
     plan: Mutex<Option<ResolvedPlan>>,
+    /// The destinations of the stream starting or running.
+    streamed: Mutex<Vec<StreamedDestination>>,
+    lowering: Mutex<LoweringChoice>,
+    clips: Option<Arc<dyn ClipSaver>>,
+    slates: Option<Arc<dyn SlateSource>>,
 }
 
 impl fmt::Debug for InstantDelay {
@@ -296,7 +386,27 @@ impl InstantDelay {
             phase: Mutex::new(Phase::Idle),
             changes: Mutex::new(()),
             plan: Mutex::new(None),
+            streamed: Mutex::default(),
+            lowering: Mutex::default(),
+            clips: None,
+            slates: None,
         }
+    }
+
+    /// Play the slate `slates` makes while nothing else can: it is
+    /// prepared when a stream is first delayed, on a thread of its own.
+    #[must_use]
+    pub fn with_slates(mut self, slates: Arc<dyn SlateSource>) -> Self {
+        self.slates = Some(slates);
+        self
+    }
+
+    /// Save what the user asks to keep of the delayed content through
+    /// `clips`.
+    #[must_use]
+    pub fn with_clips(mut self, clips: Arc<dyn ClipSaver>) -> Self {
+        self.clips = Some(clips);
+        self
     }
 
     /// The hook to tap the program pipeline into
@@ -360,13 +470,20 @@ impl InstantDelay {
     pub fn resolve(&self, destinations: &[StreamedDestination]) -> Result<ResolvedPlan, String> {
         let starting = match &*lock(&self.phase) {
             Phase::Starting(saved) => Some(saved.clone()),
-            Phase::Idle | Phase::Undelayed | Phase::Delayed(_) => None,
+            Phase::Idle | Phase::Live(_) => None,
         };
+        self.streams_to(destinations);
         let saved = match starting {
             Some(saved) => saved,
             None => self.saved()?,
         };
         Ok(plan::resolve(&saved.settings, &saved.plan, destinations))
+    }
+
+    /// The stream starting now goes to `destinations`: a delay asked while
+    /// it runs is resolved over them.
+    pub fn streams_to(&self, destinations: &[StreamedDestination]) {
+        *lock(&self.streamed) = destinations.to_vec();
     }
 
     /// Show `plan` as the running stream's in the destinations' readouts,
@@ -408,9 +525,20 @@ impl InstantDelay {
         })
     }
 
-    /// A stream started without a delay.
+    /// A stream started without a delay, and its lanes cannot take one
+    /// while it runs.
     pub fn start_undelayed(&self) {
-        *lock(&self.phase) = Phase::Undelayed;
+        *lock(&self.phase) = Phase::Live(Stream::default());
+    }
+
+    /// A stream of `shape` started without a delay; one asked while it runs
+    /// takes the lanes of `live` over.
+    pub fn start_undelayed_with(&self, shape: StreamShape, live: Vec<Box<dyn Handover>>) {
+        *lock(&self.phase) = Phase::Live(Stream {
+            shape: Some(shape),
+            live,
+            ..Stream::default()
+        });
     }
 
     /// The stream started with every destination of `lanes` handed over
@@ -427,84 +555,160 @@ impl InstantDelay {
         sizing: DelaySizing,
         lanes: Vec<PlannedLane<L>>,
     ) -> Result<(), String> {
+        self.start(sizing, None, lanes, Vec::new())
+    }
+
+    /// [`Self::start_delayed`] for a stream of `shape` whose lanes of
+    /// `live` stream live and can be taken over later.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start_delayed`].
+    pub fn start_delayed_with<L: FedLane + Send + 'static>(
+        &self,
+        shape: StreamShape,
+        lanes: Vec<PlannedLane<L>>,
+        live: Vec<Box<dyn Handover>>,
+    ) -> Result<(), String> {
+        self.start(shape.sizing, Some(shape), lanes, live)
+    }
+
+    fn start<L: FedLane + Send + 'static>(
+        &self,
+        sizing: DelaySizing,
+        shape: Option<StreamShape>,
+        lanes: Vec<PlannedLane<L>>,
+        live: Vec<Box<dyn Handover>>,
+    ) -> Result<(), String> {
         // A stream that ended without `end` leaves nothing running; a
         // start stays one until the delay runs. The phase is not held
         // while the medium is made: the quick control reads it meanwhile.
-        if matches!(&*lock(&self.phase), Phase::Delayed(_)) {
+        if matches!(&*lock(&self.phase), Phase::Live(_)) {
             self.end();
         }
+        let joining = lanes
+            .into_iter()
+            .map(|planned| Joining {
+                planned: PlannedLane {
+                    destination: planned.destination,
+                    delay: planned.delay,
+                    lane: Box::new(planned.lane) as DelayedLane,
+                },
+                mailbox: DelayMailbox::new(false),
+                start: Start::WithStream,
+            })
+            .collect();
+        let running = self.run(sizing, shape.map(|shape| shape.audio), joining)?;
+        info!(
+            delay_seconds = sizing.delay.seconds(),
+            "the stream is delayed"
+        );
+        *lock(&self.phase) = Phase::Live(Stream {
+            shape,
+            target: sizing.delay,
+            live,
+            running: Some(running),
+            finishing: false,
+        });
+        Ok(())
+    }
+
+    /// Make the storage for `sizing`, wake the store and start the
+    /// scheduler on `joining`.
+    fn run(
+        &self,
+        sizing: DelaySizing,
+        audio: Option<usize>,
+        joining: Vec<Joining>,
+    ) -> Result<Running, String> {
         *lock(&self.media.sizing) = Some(sizing);
-        let hold = self.hook.hold(Holder::Delay);
-        *lock(&self.media.sizing) = None;
-        let hold = hold.map_err(|error| match error {
-            HookError::Medium(MediumError::Failed(reason)) => reason,
-            other => {
-                warn!(error = %other, "the delay store could not wake");
-                "The delay could not start.".to_owned()
-            }
-        })?;
+        let hold = self.hook.hold(Holder::Delay).map_err(in_words)?;
         let store = hold
             .store()
             .ok_or_else(|| "The delay could not start.".to_owned())?;
-        let mut pumps = DelayPumps::new(store, lanes, &self.clock);
-        let stop = Arc::new(AtomicBool::new(false));
-        let readout = Arc::new(Mutex::new(DelayReadout {
-            state: DelayState {
-                output: OutputState::Priming,
-                protection: ProtectionState::Requested,
-                storage: StorageHealth::Healthy,
-            },
-            target: sizing.delay,
-            current: Duration::ZERO,
-            build_left: Some(sizing.delay.duration()),
-        }));
+        let mut pumps: DelayPumps<DelayedLane> = DelayPumps::new(store, Vec::new(), &self.clock);
+        if let Some(audio) = audio {
+            pumps = pumps.with_stream_audio(audio);
+        }
+        let mailboxes = joining
+            .iter()
+            .map(|lane| (lane.planned.destination, lane.mailbox.clone()))
+            .collect();
+        // The lanes begin now: the first keyframe stored from here on is
+        // the first they play.
+        for lane in joining {
+            pumps.add(lane.planned, lane.start, lane.mailbox);
+        }
+        let shared = Arc::new(Shared {
+            readout: Mutex::new(DelayReadout {
+                state: DelayState {
+                    output: OutputState::Priming,
+                    protection: ProtectionState::Requested,
+                    storage: StorageHealth::Healthy,
+                },
+                target: sizing.delay,
+                build_left: Some(sizing.delay.duration()),
+                ..DelayReadout::OFF
+            }),
+            ..Shared::default()
+        });
         let mut first = Vec::new();
         pumps.destinations(self.clock.now(), &mut first);
-        let lanes = Arc::new(Mutex::new(first));
+        *lock(&shared.lanes) = first;
         let work = {
-            let stop = Arc::clone(&stop);
-            let readout = Arc::clone(&readout);
-            let lanes = Arc::clone(&lanes);
+            let shared = Arc::clone(&shared);
             let clock = Arc::clone(&self.clock);
-            Box::new(move || {
-                let mut each = Vec::new();
-                while !stop.load(Ordering::Acquire) {
-                    let at = clock.now();
-                    let now = pumps.step(at);
-                    pumps.destinations(at, &mut each);
-                    *lock(&readout) = now;
-                    lock(&lanes).clone_from(&each);
-                    std::thread::sleep(TICK);
-                }
-            })
+            let clips = self.clips.clone();
+            Box::new(move || schedule(&mut pumps, &shared, clock.as_ref(), clips.as_deref()))
         };
         let thread = self.threads.spawn(work).map_err(|error| {
             warn!(%error, "the delay scheduler did not start");
             "The delay could not start.".to_owned()
         })?;
-        info!(
-            delay_seconds = sizing.delay.seconds(),
-            "the stream is delayed"
-        );
-        *lock(&self.phase) = Phase::Delayed(Delayed {
-            delay: sizing.delay,
-            stop,
+        self.prepare_slate(&shared);
+        Ok(Running {
+            sized: sizing.delay,
+            shared,
+            mailboxes,
             thread: Some(thread),
             hold: Some(hold),
-            readout,
-            lanes,
-        });
-        Ok(())
+        })
+    }
+
+    /// Make the slate on a thread of its own, for the scheduler to take
+    /// once it is ready. Nobody waits for it: without one, a lane with
+    /// nothing to play sends nothing.
+    fn prepare_slate(&self, shared: &Arc<Shared>) {
+        let Some(slates) = self.slates.clone() else {
+            return;
+        };
+        let shared = Arc::clone(shared);
+        let spawned = std::thread::Builder::new()
+            .name(SLATE_THREAD.to_owned())
+            .spawn(move || match slates.slate() {
+                Some(slate) => {
+                    info!("the emergency slate is ready");
+                    let _ = shared.slate.set(Arc::new(slate));
+                }
+                None => warn!("the stream has no emergency slate"),
+            });
+        if let Err(error) = spawned {
+            warn!(%error, "no thread to prepare the emergency slate");
+        }
     }
 
     /// The stream stopped: stop the scheduler, close the cursors and let
     /// go of the store (its ring file is deleted).
     pub fn end(&self) {
         *lock(&self.plan) = None;
+        lock(&self.streamed).clear();
         let ended = std::mem::replace(&mut *lock(&self.phase), Phase::Idle);
-        if let Phase::Delayed(mut delayed) = ended {
-            delayed.end();
-            info!("the delay ended");
+        if let Phase::Live(mut stream) = ended {
+            if let Some(mut running) = stream.running.take() {
+                running.end();
+                *lock(&self.media.sizing) = None;
+                info!("the delay ended");
+            }
         }
     }
 
@@ -547,6 +751,57 @@ impl InstantDelay {
     }
 }
 
+/// The scheduler thread's work: a step of `pumps` every [`TICK`] until the
+/// stream stops, and one after, for what was asked last.
+fn schedule(
+    pumps: &mut DelayPumps<DelayedLane>,
+    shared: &Shared,
+    clock: &dyn MediaClock,
+    clips: Option<&dyn ClipSaver>,
+) {
+    let mut each = Vec::new();
+    loop {
+        let stopping = shared.stop.load(Ordering::Acquire);
+        for lane in std::mem::take(&mut *lock(&shared.joining)) {
+            pumps.add(lane.planned, lane.start, lane.mailbox);
+        }
+        if let Some(slate) = shared.slate.get() {
+            pumps.set_slate(slate);
+        }
+        let at = clock.now();
+        let now = pumps.step(at);
+        for clip in pumps.take_clips() {
+            match clips {
+                Some(clips) => clips.save(clip),
+                None => warn!("nothing here saves the content the viewers do not see"),
+            }
+        }
+        pumps.destinations(at, &mut each);
+        *lock(&shared.readout) = now;
+        lock(&shared.lanes).clone_from(&each);
+        shared.all_ended.store(pumps.all_ended(), Ordering::Release);
+        let ended = pumps.take_ended();
+        if !ended.is_empty() {
+            lock(&shared.ended).extend(ended);
+        }
+        if stopping {
+            return;
+        }
+        std::thread::sleep(TICK);
+    }
+}
+
+/// `error` as a sentence for the screen.
+fn in_words(error: HookError) -> String {
+    match error {
+        HookError::Medium(MediumError::Failed(reason)) => reason,
+        other => {
+            warn!(error = %other, "the delay store could not wake");
+            "The delay could not start.".to_owned()
+        }
+    }
+}
+
 impl Drop for InstantDelay {
     fn drop(&mut self) {
         self.end();
@@ -573,8 +828,10 @@ fn armed_readout(armed: Option<StreamDelay>) -> DelayReadout {
 impl InstantDelayControl for InstantDelay {
     fn readout(&self) -> DelayReadout {
         match &*lock(&self.phase) {
-            Phase::Delayed(delayed) => *lock(&delayed.readout),
-            Phase::Undelayed => DelayReadout::OFF,
+            Phase::Live(stream) => stream
+                .running
+                .as_ref()
+                .map_or(DelayReadout::OFF, |running| *lock(&running.shared.readout)),
             Phase::Starting(saved) => armed_readout(saved.armed()),
             Phase::Idle => armed_readout(self.armed().unwrap_or(None)),
         }
@@ -582,8 +839,12 @@ impl InstantDelayControl for InstantDelay {
 
     fn destinations(&self) -> Vec<DestinationDelayReadout> {
         let lanes = match &*lock(&self.phase) {
-            Phase::Delayed(delayed) => lock(&delayed.lanes).clone(),
-            Phase::Idle | Phase::Starting(_) | Phase::Undelayed => Vec::new(),
+            Phase::Live(stream) => stream
+                .running
+                .as_ref()
+                .map(|running| lock(&running.shared.lanes).clone())
+                .unwrap_or_default(),
+            Phase::Idle | Phase::Starting(_) => Vec::new(),
         };
         let Some(plan) = lock(&self.plan).clone() else {
             return lanes;
@@ -647,35 +908,33 @@ impl InstantDelayControl for InstantDelay {
     fn command(&self, command: DelayCommand, confirmed: bool) -> Result<(), DelayCommandError> {
         let refused = |words: &str| Err(DelayCommandError::Refused(words.to_owned()));
         let _changes = lock(&self.changes);
-        let phase = lock(&self.phase);
-        let starting = match &*phase {
-            Phase::Starting(saved) => saved.armed(),
-            Phase::Idle | Phase::Undelayed | Phase::Delayed(_) => None,
-        };
-        match (&*phase, command) {
+        let mut phase = lock(&self.phase);
+        match (&mut *phase, command) {
+            (Phase::Live(stream), command) => self.change(stream, command, confirmed),
             (_, DelayCommand::EmergencyProtection) => refused(EMERGENCY_UNAVAILABLE),
-            // The delay in force asked again changes nothing.
-            (Phase::Delayed(delayed), DelayCommand::Target(target)) if target == delayed.delay => {
-                Ok(())
-            }
-            (Phase::Starting(_), DelayCommand::Target(target)) if Some(target) == starting => {
-                Ok(())
-            }
-            (Phase::Delayed(_), _) => refused(CHANGE_WHILE_DELAYED),
-            (Phase::Starting(_), _) if starting.is_some() => refused(CHANGE_WHILE_DELAYED),
-            (Phase::Undelayed | Phase::Starting(_), DelayCommand::Target(target))
-                if !target.is_off() =>
+            // The delay it starts with asked again changes nothing.
+            (Phase::Starting(saved), DelayCommand::Target(target))
+                if saved.armed().unwrap_or(StreamDelay::OFF) == target =>
             {
-                refused(SET_BEFORE_LIVE)
+                Ok(())
             }
-            (_, DelayCommand::ReturnToLive) => {
+            (Phase::Starting(_), _) => refused(CHANGE_WHILE_STARTING),
+            (Phase::Idle, DelayCommand::ReturnToLive) => {
                 drop(phase);
                 self.set_target(StreamDelay::OFF, true)
             }
-            (_, DelayCommand::Target(target)) => {
+            (Phase::Idle, DelayCommand::Target(target)) => {
                 drop(phase);
                 self.set_target(target, confirmed)
             }
         }
+    }
+
+    fn lowering(&self) -> LoweringChoice {
+        *lock(&self.lowering)
+    }
+
+    fn set_lowering(&self, choice: LoweringChoice) {
+        *lock(&self.lowering) = choice;
     }
 }

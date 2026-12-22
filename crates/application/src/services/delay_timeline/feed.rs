@@ -54,7 +54,9 @@ use openrecord_media_core::Timestamp;
 use thiserror::Error;
 
 use super::splice::release_bound_ns;
-use super::{Mapped, OutputTimeline, TimelineError, TimelineLayout, TimelinePacket, Track};
+use super::{
+    GivenBefore, Mapped, OutputTimeline, TimelineError, TimelineLayout, TimelinePacket, Track,
+};
 use crate::ports::encoding::EncodedPacket;
 use crate::ports::muxing::TrackConfig;
 use crate::ports::streaming::StreamPacket;
@@ -78,10 +80,33 @@ pub trait FedLane {
         self.push(packet);
     }
 
+    /// What the lane's connection was given before a cursor took it over.
+    fn given_before(&self) -> GivenBefore {
+        GivenBefore::default()
+    }
+
     /// Whether the lane went live, reconnected or cleared its queue since
     /// the last call, so the feed must seek a stored keyframe. Reading
     /// clears it.
     fn wants_seek(&self) -> bool;
+}
+
+impl<L: FedLane + ?Sized> FedLane for Box<L> {
+    fn push(&self, packet: StreamPacket) {
+        (**self).push(packet);
+    }
+
+    fn push_captured(&self, packet: StreamPacket, capture_ns: i64) {
+        (**self).push_captured(packet, capture_ns);
+    }
+
+    fn given_before(&self) -> GivenBefore {
+        (**self).given_before()
+    }
+
+    fn wants_seek(&self) -> bool {
+        (**self).wants_seek()
+    }
 }
 
 /// Why a feed could not be made or went wrong.

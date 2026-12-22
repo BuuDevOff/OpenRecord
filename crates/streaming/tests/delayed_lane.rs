@@ -233,7 +233,7 @@ fn a_delayed_destination_starts_and_reconnects_at_stored_keyframes() {
             &[DestinationId::from_raw(DESTINATION)],
         )
         .expect("the stream starts");
-    let lane = lanes.pop().expect("a lane fed by a cursor");
+    let lane = lanes.fed.pop().expect("a lane fed by a cursor");
     let layout = TimelineLayout {
         epoch: epoch.get(),
         video: TrackTiming::video(90_000, FrameRate::FPS_30).expect("timing"),
