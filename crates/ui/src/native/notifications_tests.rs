@@ -72,12 +72,12 @@ fn toasts_show_the_newest_three_for_a_while_and_failures_longer() {
     let shown: Vec<_> = centre.toasts(later).iter().map(|p| p.id).collect();
     assert_eq!(shown, [failure]);
     assert_eq!(centre.next_expiry(later), Some(t0 + FAILURE_TOAST_FOR));
-    assert!(centre.toasts(t0 + FAILURE_TOAST_FOR).is_empty());
+    assert_eq!(centre.toasts(t0 + FAILURE_TOAST_FOR).len(), 0);
     assert_eq!(centre.next_expiry(t0 + FAILURE_TOAST_FOR), None);
 
     // A closed toast leaves the corner but stays in the centre.
     centre.close_toast(failure);
-    assert!(centre.toasts(later).is_empty());
+    assert_eq!(centre.toasts(later).len(), 0);
     assert!(centre.all().any(|p| p.id == failure));
 }
 
@@ -114,7 +114,7 @@ fn the_inbox_hands_over_what_other_threads_posted_and_stays_bounded() {
         .join()
         .unwrap();
     assert_eq!(inbox.take(), [note("Remux finished")]);
-    assert!(inbox.take().is_empty());
+    assert_eq!(inbox.take(), []);
     for n in 0..CAPACITY + 3 {
         inbox.post(note(&format!("n{n}")));
     }
@@ -208,7 +208,7 @@ fn a_toast_leaves_on_its_own_after_its_time() {
     frame(&mut cx);
     assert!(cx.debug_bounds("toasts").is_some());
     cx.executor()
-        .advance_clock(TOAST_FOR - Duration::from_millis(500));
+        .advance_clock(TOAST_FOR.saturating_sub(Duration::from_millis(500)));
     frame(&mut cx);
     assert!(cx.debug_bounds("toasts").is_some(), "still there");
     cx.executor().advance_clock(Duration::from_secs(1));

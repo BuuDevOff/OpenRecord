@@ -293,7 +293,7 @@ mod tests {
         let picked = chosen.clone();
         cx.simulate_path_prompt_response(move |options| {
             assert!(options.files && !options.directories && !options.multiple);
-            assert_eq!(options.prompt.as_ref().map(|p| p.as_ref()), Some("Import"));
+            assert_eq!(options.prompt.as_ref().map(AsRef::as_ref), Some("Import"));
             Some(vec![picked])
         });
         cx.run_until_parked();

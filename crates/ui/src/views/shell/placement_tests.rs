@@ -62,6 +62,17 @@ fn saved(x: i32, y: i32, width: i32, height: i32, display: Option<&str>) -> Wind
     }
 }
 
+/// `placement`'s bounds as a rectangle; its numbers are small, so exact.
+#[allow(clippy::cast_precision_loss)]
+fn as_rect(placement: &WindowPlacement) -> Rect {
+    rect(
+        placement.x as f32,
+        placement.y as f32,
+        placement.width as f32,
+        placement.height as f32,
+    )
+}
+
 fn opens(saved: &WindowPlacement, screens: &[Screen]) -> Option<Restore> {
     restore(saved, screens, MIN_W, MIN_H)
 }
@@ -76,16 +87,7 @@ fn a_window_that_still_fits_its_display_opens_where_it_was() {
     ] {
         let restored = opens(&placement, &screens).expect("a display");
         assert_eq!(restored.screen, screen, "{placement:?}");
-        assert_eq!(
-            restored.bounds,
-            rect(
-                placement.x as f32,
-                placement.y as f32,
-                placement.width as f32,
-                placement.height as f32
-            ),
-            "{placement:?}"
-        );
+        assert_eq!(restored.bounds, as_rect(&placement), "{placement:?}");
         assert!(!restored.maximized);
     }
 }
