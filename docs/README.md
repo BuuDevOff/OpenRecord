@@ -7,6 +7,9 @@ This directory contains all non-code project documentation.
 - [`guide/developer-guide.md`](guide/developer-guide.md) — crates and
   layers, ports and adapters, adding a source kind, an output or a
   setting, tests and the gate, ADRs, security model and troubleshooting.
+- [`guide/instant-delay.md`](guide/instant-delay.md) — what Instant
+  Delay protects and what it cannot, and which parts are not in the app
+  yet.
 - [`guide/plugin-sdk.md`](guide/plugin-sdk.md) — writing, packaging,
   signing and installing a plugin: protocol 1, the four example plugins
   and templates.
