@@ -175,8 +175,8 @@ sorted by its own sentence, its lettered sub-items each on their own.
   `crates/audio-codecs/tests/mf_aac_roundtrip.rs` (present).
 - **7.5a**, **7.5c**, **7.5d**, **7.5e**, **7.5f** fragmented MP4:
   `av1_fmp4`, `fmp4_writer_allocations` (re-run); `hw_codec_fixtures`
-  (re-run: reads the committed NVENC clips; ffprobe 9.1 decodes them on
-  this machine), the NVENC tests (present).
+  (re-run with ffprobe required: ffprobe 9.1 decodes the committed NVENC
+  clips on this machine), the NVENC tests (present).
 - **7.5b**, **7.5i** classic MP4, MKV, WebM, MOV and the matrix
   (ADR-0070): `open_refuses_every_codec_the_matrix_refuses_before_writing`
   and the matrix tests in `openrecord-muxing` (re-run), `classic_mp4`
@@ -350,7 +350,12 @@ sorted by its own sentence, its lettered sub-items each on their own.
   VP9 encoder exists in the workspace; the Media Foundation H.264 and
   HEVC backend (`a0616daa`, `5baef68e`, ADR-0237;
   `crates/encoding/tests/mf_video_software.rs`, present) is built but
-  not offered by the app (see list 5); nothing for Linux or macOS.
+  not reached: `windows_encoders` in `apps/desktop/src/recording.rs`
+  lists NVENC and rav1e only, and the recording and streaming paths
+  (`VideoPath`) launch only those two. Offering it to the stream profile
+  check alone would let a profile pass that no pipeline can encode, so
+  its wiring belongs with a `VideoPath` for it. Nothing for Linux or
+  macOS.
 - **7.2**, **7.2b** AMF, Quick Sync, VA-API, VideoToolbox: AMF and Quick
   Sync exist only as Media Foundation hardware MFTs behind the backend of
   ADR-0237, whose asynchronous path no test runs; VA-API and VideoToolbox
@@ -360,8 +365,10 @@ sorted by its own sentence, its lettered sub-items each on their own.
   (`eae8a4fd`, `c23b629e`, `a1ed678b`), edited on Settings > Output
   (`3d9073a9`, `873b8cf6`), and the controls NVENC and rav1e offer
   (`8f81e9be`, `8f1b8353`). Left: Record and Go Live applying the saved
-  settings (the reserved lines of `recording/plan.rs` and `main.rs`;
-  **in flight**, encoder controls); AMF, QSV, VA-API and VideoToolbox.
+  settings, which are built and not reached (`services.output_encoder`
+  is not set and `recording/plan.rs` does not read them at `9c9780b6`;
+  **in flight**, encoder controls, ADR-0263); AMF, QSV, VA-API and
+  VideoToolbox.
 - **7.4**, **7.4b** Opus and AAC off Windows: not written. FLAC and PCM:
   LPC and a FLAC decoder in Rust (`5ce09067`), the domain's choice
   (`46702ddb`), the planning (`ec267f47`), the app's encoders for those
@@ -423,18 +430,10 @@ sorted by its own sentence, its lettered sub-items each on their own.
   `apps/desktop/src/main.rs` builds no sign-in at `9c9780b6`. **In
   flight**: the OAuth wiring lane. Then the owner's registrations and a
   real sign-in.
-- The Media Foundation H.264 and HEVC backend of 7.1c.2 and 7.2b
-  (ADR-0237): `windows_encoders` in `apps/desktop/src/recording.rs` lists
-  NVENC and rav1e only, and the recording and streaming paths
-  (`VideoPath`) launch only those two. Offering it to the stream profile
-  check alone would let a profile pass that no pipeline can encode, so
-  the wiring belongs with a `VideoPath` for it.
-- The output encoder settings of 7.3 (`services.output_encoder` is not
-  set at `9c9780b6`; **in flight**, encoder controls).
 
 ## In flight in other lanes at `9c9780b6`
 
-| Lane | Items | Uncommitted files seen |
+| Lane (inferred from the files) | Items | Files seen modified, not committed |
 | --- | --- | --- |
 | encoder controls | 7.3 | `crates/application/src/services/encoder_profiles.rs` |
 | MP4/MOV recordings | 7.5j | `crates/muxing/src/finish.rs`, `classic.rs`, `remux.rs` |
@@ -448,21 +447,31 @@ sorted by its own sentence, its lettered sub-items each on their own.
 - **7.7** (the rav1e path): a recording on a pipeline of its own (rav1e,
   or NVENC when its settings do not match the stream's) now says why it
   ended on its own, so the recorder stops it at once with its file kept,
-  as the program pipeline does. `Recording::ended` joins the mux thread
-  once it has finished and reads its exit: a failed write is
-  `RecordingEnd::Write`, packets that stopped coming are
-  `RecordingEnd::Pipeline`. Tests:
+  as the program pipeline does. `Recording::ended` joins each of the
+  three pipeline threads once it has finished and reads their exits from
+  the last stage back: a failed write is `RecordingEnd::Write`, a capture
+  or an encoder that ended is `RecordingEnd::Pipeline`, and a stage that
+  ended only because the next one went away waits for that one to say
+  why. Commits `e7c0077d` and `a279c217` (the second fixed a window in
+  the first, where a full disk could be named a failed encoder). Tests:
   `a_recording_whose_disk_fills_up_says_its_file_could_not_be_written`,
   `a_recording_whose_encoder_fails_says_its_pipeline_ended`,
   `a_recording_that_runs_has_not_ended_and_stops_cleanly`
-  (`crates/application/src/services/recording/ended/tests.rs`), run with
-  the application's clippy on a copy of `8c73174c` plus the change;
-  commit `e7c0077d`. The app's `LiveRecording::ended`
-  (`apps/desktop/src/recording/launch.rs`) passes it on, and the
-  recorder's own test (`a_stop_after_the_recording_ended_says_why_it_ended`)
-  shows what it does with it; no test drives a recording of the app's
-  launcher onto a failing disk without the space valve (the test of that
-  file, `sound_tests.rs`, was being edited by another lane).
+  (`crates/application/src/services/recording/ended/tests.rs`), which
+  assert on the first answer the recorder would read; 300 runs in a row
+  passed, with the application's clippy clean. The app's
+  `LiveRecording::ended` (`apps/desktop/src/recording/launch.rs`) passes
+  it on, and the recorder's own test
+  (`a_stop_after_the_recording_ended_says_why_it_ended`) shows what it
+  does with it. Not verified: no test drives a recording of the app's
+  launcher onto a failing file without the space valve (the test file
+  that has the rig, `sound_tests.rs`, was being edited by another lane).
+  The desktop tests that record through the launcher and the app's
+  muxers were run with both changes (`recording::sound_tests::`,
+  `recording::program_record_tests::`, `media_tests::`, `recovery::`,
+  `recording::stamp`: 40 tests); one, `a_recording_holds_the_picture_and_every_routed_track_in_aac`,
+  failed once under load (1.9 s of video encoded by a debug rav1e for a
+  bound of 2.0 s) and passed when run alone.
 
 - **7.8b** (metadata in the app's files): the muxer stamps each file
   with the time it is opened since ADR-0227, but the app opened every
@@ -473,8 +482,8 @@ sorted by its own sentence, its lettered sub-items each on their own.
   of a split recording (the reserved lines of the recording-verification
   lane). Test: `each_file_the_app_writes_carries_the_time_it_was_opened`
   (two Matroska files in a row, a `DateUTC` within a second of each
-  open), run with the desktop crate's clippy on a copy of `e7c0077d` plus
-  the change; commit `fa27f8fb`. The test rig `program_live.rs` keeps an
+  open), with the desktop crate's clippy clean, on a copy of `e7c0077d`
+  plus the change; commit `fa27f8fb`. The test rig `program_live.rs` keeps an
   unstamped muxer.
 
 ## Re-run for this audit
@@ -515,9 +524,21 @@ library failed, cargo did not run the crate's three integration test
 files (`delay_fault_injection`, `packet_store_alloc`, `track_labels`),
 none of which these sections cite.
 
+The tests that decode with ffprobe or ffmpeg skip that check when the
+tool is missing, unless `OPENRECORD_REQUIRE_FFPROBE=1` and
+`OPENRECORD_REQUIRE_FFMPEG=1` are set; the runs above did not set them.
+They were run again with both set (ffmpeg 9.1 on this machine), on a
+copy of `e7c0077d`: `playback_ffprobe` 6, `playback_markers` 5,
+`lossless_mkv_ffmpeg` 3 (`openrecord-muxing`); `av1_fmp4` 3,
+`classic_mp4` 2, `hw_codec_fixtures` 2, `matroska` 8 (`openrecord-tests`);
+`receiver_e2e` 20 (`openrecord-streaming`); `flac_pcm_ffmpeg` 2
+(`openrecord-audio-codecs`); all passed. `playback_ffprobe` has 6 tests
+at `e7c0077d` against 5 at `9c9780b6`.
+
 Not run for this audit: anything of `openrecord-nvenc`, `openrecord-gpu`,
 `openrecord-encoding` (its `mf_video_software` opens Media Foundation
 encoders), `openrecord-capture`, `openrecord-compositor`,
-`openrecord-desktop` and `openrecord-ui`, the NVENC and live tests of
+`openrecord-desktop` (but for the modules named under "Closed by this
+audit") and `openrecord-ui`, the NVENC and live tests of
 `openrecord-tests`, the OS credential store, and anything on a real
 platform, device, disk or screen.
