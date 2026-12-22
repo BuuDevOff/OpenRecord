@@ -48,11 +48,13 @@ recovery journal, the tree of the commit that introduced the version is
 taken with `git archive` (never a checkout), a test is added to that
 tree's own test module for the run, and its encoder writes the fixture
 from that commit's own rich test data (or from its documented example
-with the defaults changed). The fixtures are committed and never edited;
-the fixtures' `README.md` names the commit of each one. Versions that no
-build wrote (preferences 4 to 6, numbers given when the four version 3
-branches were merged) are derived from version 7 as the reader describes
-them, and say so.
+with the defaults changed). Where the encoder changed again before the
+next version (routing version 3 gained its effect presets after its
+first commit), the last commit of the version writes a second fixture.
+Preferences versions 4 to 6 were written by the merge commits that
+joined four branches' version 3, and their fixtures come from those
+merges. The fixtures are committed and never edited; the fixtures'
+`README.md` names the commit of each one.
 
 The tests open each fixture through the adapter the app uses, in a
 temporary folder (a file that does not read is moved aside, so a fixture
@@ -76,7 +78,10 @@ macOS `/dev/fd`). It is an inherent method, not a field of
 `ResourceSnapshot`, which the UI shows and which stays as it is.
 
 Bounds: after a warm-up, no reading may exceed the highest warm-up
-reading by more than 32 MiB of memory or 12 handles. A reading the system
+reading by more than 32 MiB of memory, or by 12 handles in the steady
+run and 4 over all the cycles of the leak run, so that one handle lost
+per cycle fails within the 12 cycles CI runs. Each leak cycle streams to
+a new server: a fake server keeps a few kilobytes of each session. A reading the system
 does not give is printed and its bound skipped, never passed. CI runs a
 15 second steady run and 12 start and stop cycles; ignored variants run
 `OPENRECORD_SOAK_MINUTES` minutes (30) and `OPENRECORD_SOAK_CYCLES`
@@ -105,9 +110,12 @@ each.
 - On Windows 11: the upgrade tests (storage and recovery), the short
   soak and leak tests, a 5 minute steady run (9000 frames to a recording
   and two destinations; memory 12.3 MB once warm, at most 0.6 MB more;
-  handles 204, at most one more) and 60 cycles (handles flat, memory
-  1.2 MB more after 60 cycles, within the bound and not attributed). The
-  30 minute and 500 cycle variants were not run.
+  handles 204, at most one more) and the 500 cycle run (memory at most
+  0.8 MB above the warm reading with no trend, handles at most one
+  more). Before each cycle got a new server, the same 500 cycles grew by
+  7.6 MB, the sessions the one server kept; the first runs also showed
+  the server holding one thread handle per ended connection, now
+  released. The 30 minute steady run was not done.
 - Linux and macOS: the handle count and the soak tests compile for them
   but were run on Windows only; CI runs them there.
 - The settings archive fixture was assembled from the version 1 files,
