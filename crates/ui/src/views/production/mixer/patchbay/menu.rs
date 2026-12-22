@@ -622,7 +622,7 @@ impl PatchbayView {
         if self.in_minimap(local) {
             return;
         }
-        self.gesture = None;
+        self.cancel_gesture();
         let at = self.canvas_at(event.position);
         let hit = self.scene.hit(at, self.camera().canvas_length(HIT_SLOP));
         let target = match hit {

@@ -1012,3 +1012,34 @@ fn duplicating_no_box_leaves_the_clipboard_alone() {
     rig.key("secondary-v");
     assert_eq!(rig.routing.draft().buses.len(), buses + 1);
 }
+
+#[gpui::test]
+fn a_cancelled_drag_puts_the_box_back() {
+    let mut rig = open(document());
+    let input = Item::Node(NodeRef::Input(rig.routing.draft().inputs[0].id));
+    let drawn = |rig: &Rig| {
+        rig.view
+            .read_with(&rig.cx, |v, _| v.scene().node(input).unwrap().rect.min)
+    };
+    let to = rig.screen(point(130.0, 47.0));
+    let cancels: [fn(&mut Rig, gpui::Point<gpui::Pixels>); 3] = [
+        |rig, _| rig.key("escape"),
+        |rig, at| rig.press(MouseButton::Right, at, Modifiers::none()),
+        |rig, at| rig.press(MouseButton::Middle, at, Modifiers::none()),
+    ];
+    for (which, cancel) in cancels.into_iter().enumerate() {
+        rig.focus();
+        let from = rig.screen(point(30.0, 10.0));
+        rig.press(MouseButton::Left, from, Modifiers::none());
+        rig.move_to(MouseButton::Left, to);
+        frames(&mut rig.cx, 1);
+        assert!(close(drawn(&rig), point(96.0, 32.0)), "dragged, {which}");
+        cancel(&mut rig, to);
+        frames(&mut rig.cx, 1);
+        assert!(close(drawn(&rig), point(0.0, 0.0)), "back, {which}");
+        rig.release(MouseButton::Left, to);
+        assert!(close(drawn(&rig), point(0.0, 0.0)), "released, {which}");
+        rig.key("escape");
+    }
+    assert!(!rig.routing.can_undo(), "nothing was moved");
+}

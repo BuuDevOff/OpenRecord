@@ -768,6 +768,7 @@ impl PatchbayView {
         }
         let at = self.canvas_at(event.position);
         if event.button == MouseButton::Middle {
+            self.cancel_gesture();
             self.gesture = Some(Gesture::Pan(self.local(event.position)));
             return;
         }
@@ -933,6 +934,14 @@ impl PatchbayView {
         cx.notify();
     }
 
+    /// Drop the gesture in progress without doing it: dragged boxes are
+    /// drawn back where they were.
+    fn cancel_gesture(&mut self) {
+        if let Some(Gesture::Drag { .. }) = self.gesture.take() {
+            self.rebuild();
+        }
+    }
+
     /// The button was released, over the view or outside it.
     fn mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<'_, Self>) {
         self.finish_gesture(cx);
@@ -1059,7 +1068,7 @@ impl PatchbayView {
             (false, "up") => self.pan_by(point(0.0, ARROW_PAN), cx),
             (false, "down") => self.pan_by(point(0.0, -ARROW_PAN), cx),
             (false, "escape") => {
-                self.gesture = None;
+                self.cancel_gesture();
                 self.selection.clear();
                 cx.notify();
             }
