@@ -39,3 +39,4 @@ pub mod studio;
 pub mod updates;
 pub mod video_devices;
 pub mod virtual_camera;
+pub mod window_keys;
