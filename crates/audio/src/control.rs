@@ -478,9 +478,12 @@ impl ControlCore {
             .filter(|key| !wanted.contains_key(key))
             .copied()
             .collect();
-        for key in removed {
-            self.remove_source(key);
-        }
+        // A removed input sounds for one more block, the one that fades
+        // it out (ADR-0112): its stream and slot go after the graph.
+        let mut leaving: Vec<(SourceKey, SourceEntry)> = removed
+            .into_iter()
+            .filter_map(|key| self.take_source(key))
+            .collect();
         let now = self.now();
         for (key, source) in wanted {
             let gain = effective_gain(&source);
@@ -498,6 +501,12 @@ impl ControlCore {
                 let entry = self.sources.get_mut(&key).expect("present");
                 entry.plan = source.clone();
             } else {
+                if self.free_slots.is_empty() {
+                    // Every slot is taken: one that leaves is cut short.
+                    if let Some((key, entry)) = leaving.pop() {
+                        self.drop_source(key, entry);
+                    }
+                }
                 let Some(slot) = self.free_slots.pop() else {
                     return Err(AudioEngineError::InvalidPlan("no free source slot".into()));
                 };
@@ -542,6 +551,9 @@ impl ControlCore {
         let installed = self.install(graph, &order);
         for slot in cleared {
             self.send(Command::ClearChain { slot });
+        }
+        for (key, entry) in leaving {
+            self.drop_source(key, entry);
         }
         self.flush_commands();
         installed
@@ -609,15 +621,25 @@ impl ControlCore {
         cleared
     }
 
-    fn remove_source(&mut self, key: SourceKey) {
+    /// Take source `key` out of the books. Its stream keeps running and
+    /// its slot stays taken until [`drop_source`](Self::drop_source).
+    fn take_source(&mut self, key: SourceKey) -> Option<(SourceKey, SourceEntry)> {
         let now = self.now();
-        let actions = self.state.handle(now, Input::Remove { key });
-        self.run(actions);
-        if let Some(entry) = self.sources.remove(&key) {
-            self.send(Command::ClearSource { slot: entry.slot });
-            self.free_slots.push(entry.slot);
-            info!(source = key.0, "audio source removed");
+        // The only action is to close the stream, which leaves with the
+        // entry.
+        self.state.handle(now, Input::Remove { key });
+        self.sources.remove(&key).map(|entry| (key, entry))
+    }
+
+    /// Empty the slot of a source taken out and stop its stream.
+    fn drop_source(&mut self, key: SourceKey, entry: SourceEntry) {
+        self.send(Command::ClearSource { slot: entry.slot });
+        // Reused last, as the slots of removed chains.
+        self.free_slots.insert(0, entry.slot);
+        if let Some(stream) = entry.stream {
+            drop(stream.handle.stop());
         }
+        info!(source = key.0, "audio source removed");
     }
 
     /// Execute actions until the state machine has nothing more to ask.

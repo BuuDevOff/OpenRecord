@@ -273,3 +273,52 @@ fn a_chain_rebuilt_for_a_new_layout_waits_for_the_new_graph() {
     let left = &rig.output(track(1))[0];
     assert!(left.iter().all(|s| s.is_finite()) && peak(left) > 0.1);
 }
+
+/// Track 1's left channel over [`BLOCKS`] blocks, input A (and the
+/// source behind it) removed before block `at` while a silent input B
+/// stays.
+fn remove_input_at(at: usize) -> Vec<f32> {
+    let stereo = ChannelLayout::Stereo;
+    let b = SourceKey(2);
+    let track_1 = || node(track(1), NodeKind::Track, stereo);
+    let both = GraphPlan {
+        nodes: vec![
+            node(input(A), NodeKind::Input, stereo),
+            node(input(b), NodeKind::Input, stereo),
+            track_1(),
+        ],
+        connections: vec![link(input(A), track(1)), link(input(b), track(1))],
+    };
+    let alone = GraphPlan {
+        nodes: vec![node(input(b), NodeKind::Input, stereo), track_1()],
+        connections: vec![link(input(b), track(1))],
+    };
+    let mut rig = Rig::new(&[("a", FREQUENCY, amplitude()), ("b", FREQUENCY, 0.0)]);
+    rig.apply(&[source(1, "a"), source(2, "b")], &both);
+    rig.warm_up();
+    let mut left = Vec::new();
+    for block in 0..BLOCKS {
+        if block == at {
+            rig.apply(&[source(2, "b")], &alone);
+            assert_eq!(rig.backend.running_streams().len(), 1, "a's stream stops");
+        }
+        rig.step();
+        left.extend_from_slice(&rig.output(track(1))[0]);
+    }
+    left
+}
+
+#[test]
+fn a_removed_input_and_its_source_fade_out_together() {
+    for at in 4..8 {
+        let left = remove_input_at(at);
+        let step = largest_step(&left);
+        assert!(step <= 0.07, "at block {at}: a step of {step}");
+        assert!(peak(&left[..at * BLOCK]) > 0.49, "it sounded before");
+        assert!(
+            peak(&left[at * BLOCK..(at + 1) * BLOCK]) > 0.1,
+            "at block {at}: it still sounds while it fades"
+        );
+        assert!(peak(&left[(at + 1) * BLOCK..]) < 1e-6, "then it is silent");
+    }
+}
