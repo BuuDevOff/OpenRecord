@@ -7,8 +7,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    px, size, Entity, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
-    VisualTestContext, WeakEntity, Window,
+    point, px, size, Entity, FocusHandle, Focusable, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, MouseButton, TestAppContext, VisualTestContext, WeakEntity, Window,
 };
 use openrecord_application::in_memory::InMemoryPreferencesStore;
 use openrecord_application::ports::preferences::{DelayPreferences, PreferencesStore, PresetError};
@@ -16,7 +16,7 @@ use openrecord_domain::stream::delay::{DelayError, DelayUnit, StreamDelay};
 
 use super::draft::EntryField;
 use super::presets::{DELETE, RENAME, USE};
-use super::{DelayNotice, ASK, LOWER, MORE, SLIDER, UNIT};
+use super::{DelayNotice, ASK, LESS, LOWER, MORE, SLIDER, UNIT};
 use crate::components::TextInput;
 use crate::locale::Locale;
 use crate::services::UiServices;
@@ -305,6 +305,55 @@ fn the_slider_and_the_steps_move_by_the_second_within_the_limit() {
     assert_eq!(draft_value(&view, &cx), StreamDelay::OFF);
     press(&mut cx, "left");
     assert_eq!(draft_value(&view, &cx), StreamDelay::OFF);
+}
+
+#[test]
+fn one_second_less_steps_down_and_gives_the_focus_to_the_slider_at_off() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(&preferences);
+    let [seconds, _, _] = inputs(&view, &cx);
+    retype(&mut cx, &seconds, "2");
+    let less = control(&view, &cx, LESS, 0);
+    tab_to(&mut cx, &less, "One second less");
+    press(&mut cx, "enter");
+    assert_eq!(draft_value(&view, &cx), delay(1));
+    assert_eq!(texts(&view, &mut cx), ["1", "00:01"]);
+    press(&mut cx, "enter");
+    assert_eq!(draft_value(&view, &cx), StreamDelay::OFF);
+    // The step is dimmed at off: the slider has the focus.
+    let slider = control(&view, &cx, SLIDER, 0);
+    assert_eq!(focused(&mut cx).as_ref(), Some(&slider));
+}
+
+#[test]
+fn a_press_on_the_slider_takes_the_second_under_the_pointer() {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let (mut cx, view) = open(&preferences);
+    let band = cx.debug_bounds(SLIDER).expect("the slider's band is drawn");
+    // The rail is inset by half a thumb at each end.
+    let rail = f32::from(band.size.width) - 18.0;
+    let at = |share: f32| {
+        point(
+            band.origin.x + px(9.0 + rail * share),
+            band.origin.y + band.size.height / 2.0,
+        )
+    };
+    let left = MouseButton::Left;
+    cx.simulate_mouse_down(at(1.0), left, Modifiers::none());
+    cx.simulate_mouse_up(at(1.0), left, Modifiers::none());
+    frame(&mut cx);
+    assert_eq!(draft_value(&view, &cx), StreamDelay::MAX);
+    cx.simulate_mouse_down(at(0.5), left, Modifiers::none());
+    cx.simulate_mouse_up(at(0.5), left, Modifiers::none());
+    frame(&mut cx);
+    assert_eq!(draft_value(&view, &cx), delay(600));
+    assert_eq!(texts(&view, &mut cx), ["600", "10:00"]);
+    cx.simulate_mouse_down(at(0.0), left, Modifiers::none());
+    cx.simulate_mouse_up(at(0.0), left, Modifiers::none());
+    frame(&mut cx);
+    assert_eq!(draft_value(&view, &cx), StreamDelay::OFF);
+    // Nothing is saved before Save.
+    assert_eq!(preferences.delay_preferences().unwrap(), None);
 }
 
 #[test]

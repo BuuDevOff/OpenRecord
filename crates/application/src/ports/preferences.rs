@@ -976,6 +976,12 @@ mod tests {
             Bare.save_window_placement(&placement),
             Err(ApplicationError::NotImplemented(_))
         ));
+        // Nor the Instant Delay settings: the defaults, and saves refused.
+        assert_eq!(Bare.delay_preferences().unwrap(), None);
+        assert!(matches!(
+            Bare.save_delay_preferences(&DelayPreferences::DEFAULT),
+            Err(ApplicationError::NotImplemented(_))
+        ));
     }
 
     #[test]
