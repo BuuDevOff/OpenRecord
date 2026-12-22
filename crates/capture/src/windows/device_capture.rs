@@ -6,7 +6,8 @@
 //! the native media type of the chosen mode on the source's video stream,
 //! and reads it with an `IMFSourceReader`. The reader is asked for NV12,
 //! or for RGB32 from its own converter (YUY2, UYVY, and Motion JPEG
-//! through the system's decoder); each picture is converted to BGRA on
+//! through the system's decoder), and for P010 when the mode says it is
+//! HDR (ADR-0303); each picture is converted to BGRA on
 //! the CPU, as video files are (ADR-0193), and handed to the scene inputs
 //! like any other frame.
 //!
@@ -279,11 +280,9 @@ impl DeviceReader {
             });
         }
         if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0.cast_unsigned() != 0 {
-            self.geometry = geometry(&self.reader, self.geometry.output).map_err(|_| {
-                VideoDeviceError::Backend {
-                    backend: BACKEND,
-                    message: "the device changed its format".to_owned(),
-                }
+            self.geometry = geometry(&self.reader).map_err(|_| VideoDeviceError::Backend {
+                backend: BACKEND,
+                message: "the device changed its format".to_owned(),
             })?;
         }
         if flags & MF_SOURCE_READERF_STREAMTICK.0.cast_unsigned() != 0 {
@@ -326,7 +325,7 @@ fn shut_down(source: &IMFMediaSource, activate: &IMFActivate) {
 }
 
 /// Set `mode` on the device's video stream and create a reader that
-/// hands NV12 or RGB32 pictures of it.
+/// hands NV12, P010 or RGB32 pictures of it.
 fn open_reader(
     source: &IMFMediaSource,
     mode: VideoDeviceMode,
@@ -351,11 +350,11 @@ fn open_reader(
         reader.SetStreamSelection(stream_index(), true)
     }
     .map_err(|error| capture_error("selecting the video stream", error.code()))?;
-    let output = choose_output(&reader, Some(&native)).map_err(|_| VideoDeviceError::Backend {
+    choose_output(&reader, Some(&native)).map_err(|_| VideoDeviceError::Backend {
         backend: BACKEND,
         message: "no decoder or converter takes the device's format".to_owned(),
     })?;
-    let geometry = geometry(&reader, output).map_err(|_| VideoDeviceError::Backend {
+    let geometry = geometry(&reader).map_err(|_| VideoDeviceError::Backend {
         backend: BACKEND,
         message: "reading the output format failed".to_owned(),
     })?;

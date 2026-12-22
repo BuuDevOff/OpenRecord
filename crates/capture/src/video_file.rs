@@ -6,8 +6,9 @@
 //! installed on the system: H.264 and HEVC, AV1 and VP9 when their
 //! extensions are installed. Only the video track is read; pictures are
 //! asked for as NV12 and converted to BGRA here (`yuv`), or as
-//! RGB32 from the reader's own converter when the decoder gives no NV12
-//! (10-bit video). A file the system cannot decode is refused with a
+//! RGB32 from the reader's own converter when the decoder gives no NV12.
+//! A track that says it is HDR (PQ or HLG) is asked for as P010 and tone
+//! mapped to SDR here (`ten_bit`, ADR-0303). A file the system cannot decode is refused with a
 //! sentence that names the format, never the path.
 //!
 //! The reader is created and read on the thread that calls
@@ -27,6 +28,7 @@ use std::sync::Arc;
 use openrecord_application::ports::program::{
     VideoFileInfo, VideoFilePicture, VideoFileReader, VideoFileStream,
 };
+use openrecord_media_core::hdr::{P010Planes, P010ToBgra, PictureArea};
 use openrecord_media_core::{ColorSpace, PixelFormat, Timestamp, VideoFrame};
 use tracing::warn;
 use windows::core::{GUID, HRESULT, HSTRING};
@@ -38,14 +40,14 @@ use windows::Win32::Media::MediaFoundation::{
     IMFAttributes, IMFMediaType, IMFSample, IMFSourceReader, MFCreateAttributes, MFCreateMediaType,
     MFCreateSourceReaderFromURL, MFMediaType_Video, MFNominalRange_0_255, MFShutdown, MFStartup,
     MFVideoFormat_AV1, MFVideoFormat_H264, MFVideoFormat_HEVC, MFVideoFormat_MP4V,
-    MFVideoFormat_MPEG2, MFVideoFormat_NV12, MFVideoFormat_RGB32, MFVideoFormat_VP80,
-    MFVideoFormat_VP90, MFVideoFormat_WMV3, MFVideoTransferMatrix_BT601,
+    MFVideoFormat_MPEG2, MFVideoFormat_NV12, MFVideoFormat_P010, MFVideoFormat_RGB32,
+    MFVideoFormat_VP80, MFVideoFormat_VP90, MFVideoFormat_WMV3, MFVideoTransferMatrix_BT601,
     MFVideoTransferMatrix_BT709, MFSTARTUP_LITE, MF_E_INVALIDMEDIATYPE, MF_E_INVALIDSTREAMNUMBER,
     MF_E_NO_MORE_TYPES, MF_E_TOPO_CODEC_NOT_FOUND, MF_E_UNSUPPORTED_BYTESTREAM_TYPE,
     MF_E_UNSUPPORTED_FORMAT, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_SIZE, MF_MT_MAJOR_TYPE,
     MF_MT_MINIMUM_DISPLAY_APERTURE, MF_MT_SUBTYPE, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_YUV_MATRIX,
     MF_PD_DURATION, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, MF_SOURCE_READERF_ENDOFSTREAM,
-    MF_SOURCE_READERF_ERROR, MF_SOURCE_READER_ALL_STREAMS,
+    MF_SOURCE_READERF_ERROR, MF_SOURCE_READER_ALL_STREAMS, MF_SOURCE_READER_CURRENT_TYPE_INDEX,
     MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_AUDIO_STREAM,
     MF_SOURCE_READER_FIRST_VIDEO_STREAM, MF_SOURCE_READER_MEDIASOURCE, MF_VERSION,
 };
@@ -55,6 +57,7 @@ use windows::Win32::System::Com::StructuredStorage::{
 use windows::Win32::System::Com::{CoDecrementMTAUsage, CoIncrementMTAUsage, CO_MTA_USAGE_COOKIE};
 use windows::Win32::System::Variant::{VT_I8, VT_UI8};
 
+mod ten_bit;
 pub(crate) mod yuv;
 
 use self::yuv::{nv12_to_bgra, Area, Nv12, YuvMatrix};
@@ -125,6 +128,8 @@ impl Drop for MfRuntime {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Output {
     Nv12,
+    /// 10-bit 4:2:0, HDR or SDR.
+    P010,
     /// BGRX rows; `bottom_up` when the first row in memory is the last
     /// one of the picture.
     Rgb32 {
@@ -133,7 +138,7 @@ pub(crate) enum Output {
 }
 
 /// Where the picture is in the reader's buffers, and how to read it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Geometry {
     pub(crate) output: Output,
     /// Size of the decoded buffers.
@@ -142,6 +147,8 @@ pub(crate) struct Geometry {
     pub(crate) area: Area,
     pub(crate) matrix: YuvMatrix,
     pub(crate) full_range: bool,
+    /// The way to BGRA of P010 buffers, `None` for the other formats.
+    pub(crate) ten_bit: Option<Arc<P010ToBgra>>,
 }
 
 /// A sample read, not yet converted.
@@ -271,8 +278,8 @@ fn open_reader(path: &Path) -> Result<Opened, String> {
     let audio = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0.cast_unsigned();
     // SAFETY: the reader is live; asking for a type selects nothing.
     let has_audio = unsafe { reader.GetNativeMediaType(audio, 0) }.is_ok();
-    let output = choose_output(&reader, native.as_ref())?;
-    let geometry = geometry(&reader, output)?;
+    choose_output(&reader, native.as_ref())?;
+    let geometry = geometry(&reader)?;
     let info = VideoFileInfo {
         width: geometry.area.width,
         height: geometry.area.height,
@@ -331,7 +338,7 @@ impl MfVideoStream {
                 return Err("The video file could not be read.".to_owned());
             }
             if flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED.0.cast_unsigned() != 0 {
-                self.geometry = geometry(&self.reader, self.geometry.output)?;
+                self.geometry = geometry(&self.reader)?;
             }
             if let Some(sample) = sample {
                 // SAFETY: a live sample from the reader.
@@ -340,7 +347,7 @@ impl MfVideoStream {
                     at_ns: ns(time),
                     duration_ns: duration.filter(|&units| units > 0).map(ns),
                     sample,
-                    geometry: self.geometry,
+                    geometry: self.geometry.clone(),
                 }));
             }
             if flags & MF_SOURCE_READERF_ENDOFSTREAM.0.cast_unsigned() != 0 {
@@ -438,14 +445,21 @@ fn ns(units: i64) -> u64 {
         .saturating_mul(UNIT_NS)
 }
 
-/// Ask for NV12, or for RGB32 when the decoder gives no NV12.
+/// Ask for NV12, or for RGB32 when the decoder gives no NV12. HDR video is
+/// asked for as P010 first: in 8 bits its curve would band, and its
+/// brightness could not be brought down to SDR.
 pub(crate) fn choose_output(
     reader: &IMFSourceReader,
     native: Option<&IMFMediaType>,
-) -> Result<Output, String> {
+) -> Result<(), String> {
     let stream = stream_index();
     let mut last = HRESULT(0);
-    for subtype in [MFVideoFormat_NV12, MFVideoFormat_RGB32] {
+    let hdr = native.is_some_and(ten_bit::is_hdr);
+    let wanted_first = hdr.then_some(MFVideoFormat_P010);
+    for subtype in wanted_first
+        .into_iter()
+        .chain([MFVideoFormat_NV12, MFVideoFormat_RGB32])
+    {
         // SAFETY: plain media type creation.
         let wanted = unsafe { MFCreateMediaType() }
             .map_err(|_| "The video could not be opened.".to_owned())?;
@@ -458,8 +472,7 @@ pub(crate) fn choose_output(
                 .and_then(|()| reader.SetCurrentMediaType(stream, None, &wanted))
         };
         match set {
-            Ok(()) if subtype == MFVideoFormat_NV12 => return Ok(Output::Nv12),
-            Ok(()) => return Ok(Output::Rgb32 { bottom_up: false }),
+            Ok(()) => return Ok(()),
             Err(error) => last = error.code(),
         }
     }
@@ -475,8 +488,30 @@ pub(crate) fn choose_output(
     Err(no_decoder(native))
 }
 
-/// Read the size, display area and colour of the current output type.
-pub(crate) fn geometry(reader: &IMFSourceReader, output: Output) -> Result<Geometry, String> {
+/// The pixels the current output type `media_type` holds. The decoder has
+/// the last word, not the type asked for: VP9 takes NV12 for a 10-bit
+/// video, then hands P010 over.
+fn output_of(media_type: &IMFMediaType) -> Option<Output> {
+    // SAFETY: a GUID attribute of a media type the reader returned.
+    let subtype = unsafe { media_type.GetGUID(&MF_MT_SUBTYPE) }.ok()?;
+    if subtype == MFVideoFormat_NV12 {
+        Some(Output::Nv12)
+    } else if subtype == MFVideoFormat_P010 {
+        Some(Output::P010)
+    } else if subtype == MFVideoFormat_RGB32 {
+        // SAFETY: as above; a negative default stride means bottom-up.
+        let stride = unsafe { media_type.GetUINT32(&MF_MT_DEFAULT_STRIDE) };
+        Some(Output::Rgb32 {
+            bottom_up: stride.is_ok_and(|value| value.cast_signed() < 0),
+        })
+    } else {
+        None
+    }
+}
+
+/// Read the pixels, size, display area and colour of the current output
+/// type.
+pub(crate) fn geometry(reader: &IMFSourceReader) -> Result<Geometry, String> {
     let failed = || "The video file could not be read.".to_owned();
     // SAFETY: the reader is live and the stream index names its first video
     // stream.
@@ -509,15 +544,23 @@ pub(crate) fn geometry(reader: &IMFSourceReader, output: Output) -> Result<Geome
     // SAFETY: as above.
     let full_range = unsafe { media_type.GetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE) }
         .is_ok_and(|value| value == MFNominalRange_0_255.0.cast_unsigned());
-    let output = match output {
-        Output::Nv12 => Output::Nv12,
-        Output::Rgb32 { .. } => {
-            // SAFETY: as above; a negative default stride means bottom-up.
-            let stride = unsafe { media_type.GetUINT32(&MF_MT_DEFAULT_STRIDE) };
-            Output::Rgb32 {
-                bottom_up: stride.is_ok_and(|value| value.cast_signed() < 0),
+    let output = output_of(&media_type).ok_or_else(failed)?;
+    let ten_bit = match output {
+        Output::P010 => {
+            // SAFETY: the reader is live; the native type in use, which
+            // may say what the decoder's output does not.
+            let native = unsafe {
+                reader.GetNativeMediaType(
+                    stream_index(),
+                    MF_SOURCE_READER_CURRENT_TYPE_INDEX.0.cast_unsigned(),
+                )
             }
+            .ok();
+            Some(Arc::new(
+                ten_bit::converter(&media_type, native.as_ref(), area.height).ok_or_else(failed)?,
+            ))
         }
+        Output::Nv12 | Output::Rgb32 { .. } => None,
     };
     Ok(Geometry {
         output,
@@ -525,6 +568,7 @@ pub(crate) fn geometry(reader: &IMFSourceReader, output: Output) -> Result<Geome
         area,
         matrix,
         full_range,
+        ten_bit,
     })
 }
 
@@ -606,6 +650,31 @@ pub(crate) fn convert(bytes: &[u8], geometry: &Geometry) -> Option<Vec<u8>> {
                 geometry.area,
                 geometry.matrix,
                 geometry.full_range,
+            )
+        }
+        Output::P010 => {
+            let rows = coded_height + coded_height.div_ceil(2);
+            let pitch = if rows > 0 && bytes.len().is_multiple_of(rows) {
+                bytes.len() / rows
+            } else {
+                coded_width * 2
+            };
+            let (luma, chroma) = bytes.split_at((pitch * coded_height).min(bytes.len()));
+            let picture = P010Planes {
+                luma,
+                luma_pitch: pitch,
+                chroma,
+                chroma_pitch: pitch,
+            };
+            let area = geometry.area;
+            geometry.ten_bit.as_ref()?.convert(
+                &picture,
+                PictureArea {
+                    x: area.x as usize,
+                    y: area.y as usize,
+                    width: area.width as usize,
+                    height: area.height as usize,
+                },
             )
         }
         Output::Rgb32 { bottom_up } => {
@@ -715,6 +784,7 @@ mod tests {
             },
             matrix: YuvMatrix::Bt709,
             full_range: false,
+            ten_bit: None,
         };
         let top_down = convert(&bytes, &geometry(false)).unwrap();
         assert_eq!(top_down[..8], [1, 2, 3, 255, 4, 5, 6, 255]);

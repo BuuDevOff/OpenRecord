@@ -22,6 +22,7 @@
 //! carried over unchanged, as the NV12 converter does (ADR-0011).
 
 mod gamut;
+mod to_sdr;
 mod tone_map;
 mod transfer;
 mod ycbcr;
@@ -35,6 +36,7 @@ use crate::{
 pub use gamut::{
     chromaticities, conversion, luminance_weights, multiply_vector, rgb_to_xyz, Matrix3, IDENTITY,
 };
+pub use to_sdr::{P010Planes, P010ToBgra, PictureArea};
 pub use tone_map::Bt2390;
 pub use transfer::{
     bt1886_eotf, bt1886_inverse_eotf, bt709_inverse_oetf, bt709_oetf, hlg_c, hlg_inverse_oetf,

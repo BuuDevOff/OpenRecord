@@ -8,6 +8,8 @@ use windows::Win32::Media::MediaFoundation::{
     MF_E_VIDEO_RECORDING_DEVICE_INVALIDATED, MF_E_VIDEO_RECORDING_DEVICE_PREEMPTED,
 };
 
+use openrecord_media_core::hdr::{HdrOptions, P010ToBgra};
+
 use super::*;
 use crate::video_file::yuv::YuvMatrix;
 use crate::video_file::Output;
@@ -56,6 +58,7 @@ fn an_nv12_sample_with_a_padded_pitch_becomes_bgra() {
         area: area(4, 2),
         matrix: YuvMatrix::Bt601,
         full_range: false,
+        ten_bit: None,
     };
     let frame = frame_of(&bytes, &geometry, 333_667).unwrap();
     let (width, height, data, pts) = pixels(&frame);
@@ -65,6 +68,43 @@ fn an_nv12_sample_with_a_padded_pitch_becomes_bgra() {
         assert_eq!(&row[..8], &[0, 0, 0, 255, 0, 0, 0, 255]);
         assert_eq!(&row[8..], &[255, 255, 255, 255, 255, 255, 255, 255]);
     }
+}
+
+#[test]
+fn an_hdr10_sample_is_tone_mapped_to_sdr() {
+    // 4 × 2 P010 as a capture card hands it: luma rows of 12 bytes (8
+    // used), then one chroma row. Left half black, right half the 1000
+    // cd/m² peak assumed when the card states none, no colour.
+    let sample = |code: u16| (code << 6).to_le_bytes();
+    let mut bytes = Vec::new();
+    for _ in 0..2 {
+        for code in [64, 64, 723, 723] {
+            bytes.extend_from_slice(&sample(code));
+        }
+        bytes.extend_from_slice(&[0; 4]);
+    }
+    for _ in 0..4 {
+        bytes.extend_from_slice(&sample(512));
+    }
+    bytes.extend_from_slice(&[0; 4]);
+    let geometry = Geometry {
+        output: Output::P010,
+        coded: (4, 2),
+        area: area(4, 2),
+        matrix: YuvMatrix::Bt709,
+        full_range: false,
+        ten_bit: Some(std::sync::Arc::new(
+            P010ToBgra::new(ColorSpace::BT2020_HDR10, HdrOptions::default()).unwrap(),
+        )),
+    };
+    let (width, height, data, _) = pixels(&frame_of(&bytes, &geometry, 0).unwrap());
+    assert_eq!((width, height), (4, 2));
+    for row in data.as_chunks::<16>().0 {
+        assert_eq!(&row[..8], &[0, 0, 0, 255, 0, 0, 0, 255]);
+        assert!(row[8..].iter().all(|&c| c >= 254), "{row:?}");
+    }
+    // Short of its chroma row: no frame rather than a wrong one.
+    assert!(frame_of(&bytes[..20], &geometry, 0).is_none());
 }
 
 #[test]
@@ -80,6 +120,7 @@ fn an_rgb32_sample_stored_bottom_up_is_turned_upright_and_opaque() {
         area: area(2, 2),
         matrix: YuvMatrix::Bt709,
         full_range: false,
+        ten_bit: None,
     };
     let (_, _, data, _) = pixels(&frame_of(&bytes, &geometry, 0).unwrap());
     assert_eq!(
@@ -96,6 +137,7 @@ fn a_sample_too_short_for_its_format_gives_no_frame() {
         area: area(4, 4),
         matrix: YuvMatrix::Bt709,
         full_range: false,
+        ten_bit: None,
     };
     assert!(frame_of(&[0; 12], &geometry, 0).is_none());
 }
@@ -108,6 +150,7 @@ fn a_negative_sample_time_is_stamped_at_zero() {
         area: area(1, 1),
         matrix: YuvMatrix::Bt709,
         full_range: false,
+        ten_bit: None,
     };
     let (_, _, _, pts) = pixels(&frame_of(&[1, 2, 3, 0], &geometry, -5).unwrap());
     assert_eq!(pts, 0);
