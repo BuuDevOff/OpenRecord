@@ -225,6 +225,8 @@ pub struct InMemoryPreferencesStore {
     delay_folder: Mutex<Option<PathBuf>>,
     language: Mutex<Option<String>>,
     recovery: Mutex<Option<RecoveryPreferences>>,
+    /// `None` until the user changes it: on.
+    system_notifications: Mutex<Option<bool>>,
 }
 
 impl PreferencesStore for InMemoryPreferencesStore {
@@ -481,6 +483,19 @@ impl PreferencesStore for InMemoryPreferencesStore {
 
     fn save_checks_for_updates(&self, on: bool) -> Result<(), ApplicationError> {
         *self.checks_for_updates.lock().map_err(|_| poisoned())? = Some(on);
+        Ok(())
+    }
+
+    fn system_notifications(&self) -> Result<bool, ApplicationError> {
+        Ok(self
+            .system_notifications
+            .lock()
+            .map_err(|_| poisoned())?
+            .unwrap_or(true))
+    }
+
+    fn save_system_notifications(&self, on: bool) -> Result<(), ApplicationError> {
+        *self.system_notifications.lock().map_err(|_| poisoned())? = Some(on);
         Ok(())
     }
 
@@ -1379,6 +1394,17 @@ mod tests {
         assert_eq!(store.recordings_folder().unwrap(), Some(folder));
         store.save_recordings_folder(None).unwrap();
         assert_eq!(store.recordings_folder().unwrap(), None);
+    }
+
+    #[test]
+    fn the_preferences_keep_the_system_notifications_switch() {
+        let store = InMemoryPreferencesStore::default();
+        assert!(store.system_notifications().unwrap(), "on by default");
+        store.save_system_notifications(false).unwrap();
+        assert!(!store.system_notifications().unwrap());
+        assert!(store.checks_for_updates().unwrap(), "apart from the others");
+        store.save_system_notifications(true).unwrap();
+        assert!(store.system_notifications().unwrap());
     }
 
     #[test]

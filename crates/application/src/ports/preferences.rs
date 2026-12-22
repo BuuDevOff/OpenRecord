@@ -931,6 +931,24 @@ pub trait PreferencesStore: Send + Sync {
             "this preferences store does not keep the output encoder settings",
         ))
     }
+
+    /// Whether background events (a replay saved, a remux finished, a
+    /// channel that dropped, a recording stopped for low disk space) are
+    /// told to the system too while the window is not in front
+    /// (ADR-0247): on until the user turns it off, and for a store that
+    /// does not keep it.
+    fn system_notifications(&self) -> Result<bool, ApplicationError> {
+        Ok(true)
+    }
+
+    /// Keep `on`. A store that does not keep it refuses, changing
+    /// nothing.
+    fn save_system_notifications(&self, on: bool) -> Result<(), ApplicationError> {
+        let _ = on;
+        Err(ApplicationError::NotImplemented(
+            "this preferences store does not keep the system notifications switch",
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -1595,6 +1613,11 @@ mod tests {
             Err(ApplicationError::NotImplemented(_))
         ));
         assert_eq!(Bare.output_video().unwrap(), None);
+        assert!(Bare.system_notifications().unwrap(), "on by default");
+        assert!(matches!(
+            Bare.save_system_notifications(false),
+            Err(ApplicationError::NotImplemented(_))
+        ));
         let settings = OutputVideoSettings {
             rate_control: crate::ports::encoding::RateControlModeKind::Cbr,
             bitrate_kbps: 6_000,
