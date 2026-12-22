@@ -43,6 +43,8 @@
 //! - Wire the operating system's resource counters (ADR-0015).
 //! - Wire the platform's exposure tracker, which tells the views whether a
 //!   part of the window can be seen (ADR-0034).
+//! - Wire the display languages the system prefers, which the interface
+//!   follows unless the user picks one in Settings (ADR-0118).
 //! - Wire the platform's virtual camera backend (ADR-0016) and the
 //!   install and removal of its component (ADR-0033). Started as that
 //!   elevated step (`--vcam-install`, `--vcam-uninstall`), the process
@@ -83,7 +85,9 @@ use openrecord_application::services::updates::{checks_for_updates, UpdateCheck,
 use openrecord_capture::ImageFileLoader;
 use openrecord_domain::version::Version;
 use openrecord_media_core::{MediaClock, SystemMediaClock};
-use openrecord_platform::{SystemExposureTracker, SystemResourceMonitor, SystemWindowBackdrop};
+use openrecord_platform::{
+    SystemDisplayLanguages, SystemExposureTracker, SystemResourceMonitor, SystemWindowBackdrop,
+};
 use openrecord_storage::paths::{DESTINATIONS_FILE, PREFERENCES_FILE, SCENES_FILE};
 use openrecord_storage::workspace::{JsonWorkspaceStore, WORKSPACE_FILE};
 use openrecord_storage::{
@@ -188,6 +192,7 @@ fn main() {
     services.window_backdrop = Arc::new(SystemWindowBackdrop::new());
     // Its thread and hooks start with the first watched region.
     services.exposure = Arc::new(SystemExposureTracker::new());
+    services = with_system_languages(services);
     services.virtual_camera = openrecord_virtual_camera::platform_virtual_camera();
     services.updates = update_services();
     services.camera_setup = openrecord_virtual_camera::platform_camera_setup();
@@ -328,6 +333,16 @@ fn update_services() -> UpdateServices {
         ))),
         installer,
         version: version.to_owned(),
+    }
+}
+
+/// The display languages the system prefers (ADR-0118): the interface
+/// speaks the first one it has, unless the user picks one in Settings.
+/// The shell reads them once, as the window opens.
+fn with_system_languages(services: UiServices) -> UiServices {
+    UiServices {
+        system_languages: Arc::new(SystemDisplayLanguages),
+        ..services
     }
 }
 
@@ -650,3 +665,7 @@ fn with_audio_routing(services: UiServices) -> (UiServices, Option<Arc<AudioRout
         Some(routing),
     )
 }
+
+#[cfg(test)]
+#[path = "main_tests.rs"]
+mod tests;
