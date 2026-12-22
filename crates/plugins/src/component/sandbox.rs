@@ -463,7 +463,7 @@ fn link<H: Host>(linker: &mut Linker<Guest<H>>, interface: HostInterface) -> was
                         Ok(value) => Ok(Some(Box::new(Val::Option(
                             value.map(|value| Box::new(Val::String(value))),
                         )))),
-                        Err(refusal) => Err(Some(refused(refusal))),
+                        Err(refusal) => Err(Some(Box::new(refused(refusal)))),
                     },
                 )
             })?;
@@ -491,18 +491,18 @@ fn waiting<H: Host, T>(
 fn done(outcome: Outcome) -> Result<Option<Box<Val>>, Option<Box<Val>>> {
     match outcome {
         Outcome::Done => Ok(None),
-        Outcome::Refused(refusal) => Err(Some(refused(refusal))),
+        Outcome::Refused(refusal) => Err(Some(Box::new(refused(refusal)))),
     }
 }
 
-fn refused(refusal: Refusal) -> Box<Val> {
+fn refused(refusal: Refusal) -> Val {
     let name = REFUSALS[match refusal {
         Refusal::NotGranted => 0,
         Refusal::OverQuota => 1,
         Refusal::Invalid => 2,
         Refusal::Failed => 3,
     }];
-    Box::new(Val::Enum(name.to_owned()))
+    Val::Enum(name.to_owned())
 }
 
 fn answer(
