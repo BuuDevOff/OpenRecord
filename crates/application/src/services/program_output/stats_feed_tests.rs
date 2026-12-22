@@ -139,6 +139,25 @@ fn a_recording_alone_hands_its_pipeline_report_once() {
     assert!(rig.outputs.pipeline_counters().is_none(), "none runs");
 }
 
+/// The running pipeline's encode latency is read while it encodes, and
+/// none once it stopped: its report holds it then (ADR-0263).
+#[test]
+fn the_running_encode_latency_is_read_until_the_stop_report_holds_it() {
+    let rig = Rig::new();
+    assert!(rig.outputs.pipeline_encode_latency().is_none(), "none runs");
+    rig.record();
+    assert_eq!(rig.launcher.capture.feed(5), 5);
+    wait_until("five packets timed", || {
+        rig.outputs
+            .pipeline_encode_latency()
+            .is_some_and(|latency| latency.count() >= 5)
+    });
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    let pipeline = report.pipeline.expect("the recording carries its report");
+    assert!(pipeline.encode.feed_to_packet.count() >= 5);
+    assert!(rig.outputs.pipeline_encode_latency().is_none(), "stopped");
+}
+
 #[test]
 fn a_stream_alone_hands_its_pipeline_report_once() {
     let rig = Rig::new();

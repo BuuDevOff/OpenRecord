@@ -15,6 +15,7 @@ use std::sync::{Arc, OnceLock, TryLockError};
 use super::{PipelineReport, ProgramOutputs, ProgramPipeline};
 use crate::ports::capture::VideoCaptureMetricsSnapshot;
 use crate::services::canvas_loop::PacingStats;
+use crate::services::encode_loop::LatencyHistogram;
 
 /// Takes the report of a stopped pipeline. Called on the thread that
 /// stops it, while the outputs are held: it must not call back into the
@@ -63,5 +64,23 @@ impl ProgramOutputs {
             .as_ref()
             .filter(|pipeline| pipeline.is_running())
             .map(|pipeline| (pipeline.capture_metrics(), pipeline.pacing_metrics()))
+    }
+
+    /// The running pipeline's encode latency so far (ADR-0263), for the
+    /// Stats panel to add to that of the stopped ones; `None` when none
+    /// runs, or while a start, a stop or a rate switch holds the outputs,
+    /// so a stopping pipeline is never counted twice. Never waits.
+    #[must_use]
+    pub fn pipeline_encode_latency(&self) -> Option<LatencyHistogram> {
+        let outputs = match self.outputs.try_lock() {
+            Ok(outputs) => outputs,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return None,
+        };
+        outputs
+            .pipeline
+            .as_ref()
+            .filter(|pipeline| pipeline.is_running())
+            .map(ProgramPipeline::encode_latency)
     }
 }

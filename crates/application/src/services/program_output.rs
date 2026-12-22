@@ -78,7 +78,8 @@ use crate::services::canvas_loop::{
 };
 use crate::services::destinations::{DestinationError, PublishTarget};
 use crate::services::encode_loop::{
-    spawn_encode_loop_with, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeSession,
+    spawn_encode_loop_metered, EncodeLoopExit, EncodeLoopOptions, EncodeLoopReport, EncodeMeter,
+    EncodeSession, LatencyHistogram,
 };
 use crate::services::multitrack_mux::spawn_guarded_multitrack_mux_loop;
 use crate::services::mux_loop::timestamp_guard::{
@@ -893,6 +894,8 @@ pub struct ProgramPipeline {
     /// The canvas pacer's counters while it runs.
     pacing: Arc<PacingMeter>,
     encode: JoinHandle<EncodeLoopReport>,
+    /// The encode latency while the encoder runs (ADR-0263).
+    encode_meter: Arc<EncodeMeter>,
     fanout: JoinHandle<FanOutReport>,
     branches: Arc<Mutex<Branches>>,
     keyframe: Arc<AtomicBool>,
@@ -1062,7 +1065,8 @@ impl ProgramPipeline {
             ),
             Arc::clone(&pause),
         );
-        let encode = spawn_encode_loop_with(
+        let encode_meter = Arc::new(EncodeMeter::new());
+        let encode = spawn_encode_loop_metered(
             "openrecord-encode",
             session,
             canvas_rx,
@@ -1071,6 +1075,7 @@ impl ProgramPipeline {
             EncodeLoopOptions {
                 frame_budget: plan.encoder.frame_rate.frame_duration(),
             },
+            Arc::clone(&encode_meter),
         );
         let encode = match encode {
             Ok(encode) => encode,
@@ -1146,6 +1151,7 @@ impl ProgramPipeline {
             canvas,
             pacing,
             encode,
+            encode_meter,
             fanout,
             branches,
             keyframe,
@@ -1214,6 +1220,14 @@ impl ProgramPipeline {
     #[must_use]
     pub fn pacing_metrics(&self) -> PacingStats {
         self.pacing.snapshot()
+    }
+
+    /// The time from feeding a picture to the encoder to its packet, of
+    /// every packet so far, while the pipeline runs (ADR-0263); the stop
+    /// report holds the same figures and those of the last packets.
+    #[must_use]
+    pub fn encode_latency(&self) -> LatencyHistogram {
+        self.encode_meter.latency()
     }
 
     /// Video frames lost so far between the capture and the encoder's

@@ -14,6 +14,7 @@
 //! frame budget, when one is given.
 
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -229,6 +230,35 @@ pub struct EncodeLoopOptions {
     pub frame_budget: Option<Duration>,
 }
 
+/// The encode latency of a loop while it runs, for readers on other
+/// threads such as the Stats panel (ADR-0240, ADR-0263). The loop
+/// publishes its histogram each time a drain timed a packet; a reading is
+/// what the loop's report will hold so far, never more.
+#[derive(Debug, Default)]
+pub struct EncodeMeter {
+    latency: Mutex<LatencyHistogram>,
+}
+
+impl EncodeMeter {
+    /// A meter with no sample.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The time from feeding an input to its packet, of every packet so
+    /// far.
+    #[must_use]
+    pub fn latency(&self) -> LatencyHistogram {
+        *self.latency.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn publish(&self, latency: LatencyHistogram) {
+        // A fixed-size copy: a panicking reader leaves whole numbers.
+        *self.latency.lock().unwrap_or_else(PoisonError::into_inner) = latency;
+    }
+}
+
 /// Inputs timed at once; an input whose packet never comes is forgotten
 /// once this many newer ones are waiting. Above the deepest encoder delay
 /// here, so every packet is timed: rav1e's slowest preset holds 43
@@ -274,6 +304,27 @@ where
         .spawn(move || run_encode_loop_with(session, &input, &output, &cancel, options))
 }
 
+/// [`spawn_encode_loop_with`], publishing the encode latency to `meter`
+/// as it goes.
+pub fn spawn_encode_loop_metered<S>(
+    thread_name: impl Into<String>,
+    session: S,
+    input: Receiver<S::Input>,
+    output: Sender<EncodedPacket>,
+    cancel: CancellationToken,
+    options: EncodeLoopOptions,
+    meter: Arc<EncodeMeter>,
+) -> std::io::Result<JoinHandle<EncodeLoopReport>>
+where
+    S: EncodeSession + 'static,
+{
+    std::thread::Builder::new()
+        .name(thread_name.into())
+        .spawn(move || {
+            run_encode_loop_inner(session, &input, &output, &cancel, options, Some(meter))
+        })
+}
+
 /// Pull inputs until upstream closes, the consumer goes away, the token
 /// is cancelled or the encoder fails, and report what happened.
 pub fn run_encode_loop<S: EncodeSession>(
@@ -293,6 +344,17 @@ pub fn run_encode_loop_with<S: EncodeSession>(
     cancel: &CancellationToken,
     options: EncodeLoopOptions,
 ) -> EncodeLoopReport {
+    run_encode_loop_inner(session, input, output, cancel, options, None)
+}
+
+fn run_encode_loop_inner<S: EncodeSession>(
+    session: S,
+    input: &Receiver<S::Input>,
+    output: &Sender<EncodedPacket>,
+    cancel: &CancellationToken,
+    options: EncodeLoopOptions,
+    meter: Option<Arc<EncodeMeter>>,
+) -> EncodeLoopReport {
     let mut run = Run {
         session,
         scratch: Vec::with_capacity(8),
@@ -306,6 +368,7 @@ pub fn run_encode_loop_with<S: EncodeSession>(
         packets_forwarded: 0,
         feed_to_packet: LatencyHistogram::default(),
         frames_over_budget: 0,
+        meter,
     };
 
     let exit = loop {
@@ -353,6 +416,8 @@ struct Run<'a, S: EncodeSession> {
     packets_forwarded: u64,
     feed_to_packet: LatencyHistogram,
     frames_over_budget: u64,
+    /// Where the latency is published while the loop runs.
+    meter: Option<Arc<EncodeMeter>>,
 }
 
 impl<S: EncodeSession> Run<'_, S> {
@@ -427,12 +492,17 @@ impl<S: EncodeSession> Run<'_, S> {
     /// Record the latency of every timed input whose packet is in the
     /// scratch list from `from` on, as of `at`.
     fn time_packets(&mut self, from: usize, at: Instant) {
+        let mut timed = false;
         for packet in &self.scratch[from..] {
             if let Some(position) = self.timed.iter().position(|(pts, _)| *pts == packet.pts) {
                 if let Some((_, started)) = self.timed.remove(position) {
                     self.feed_to_packet.record(at.duration_since(started));
+                    timed = true;
                 }
             }
+        }
+        if let (true, Some(meter)) = (timed, &self.meter) {
+            meter.publish(self.feed_to_packet);
         }
     }
 
@@ -573,6 +643,44 @@ mod tests {
         assert_eq!(report.packets_forwarded, 101);
         assert_eq!(report.feed_to_packet.count(), 100);
         assert_eq!(output_rx.try_iter().count(), 101);
+    }
+
+    /// A metered loop publishes its latency while it runs, and at its
+    /// stop the meter holds what its report holds.
+    #[test]
+    fn a_metered_loop_publishes_its_latency_as_it_runs() {
+        let (input_tx, input_rx) = unbounded();
+        let (output_tx, output_rx) = unbounded();
+        let (_canceller, token) = cancellation_pair();
+        let meter = Arc::new(EncodeMeter::new());
+        assert_eq!(meter.latency().count(), 0);
+        let handle = spawn_encode_loop_metered(
+            "test-encode",
+            ScriptedSession::default(),
+            input_rx,
+            output_tx,
+            token,
+            EncodeLoopOptions::default(),
+            Arc::clone(&meter),
+        )
+        .unwrap();
+        for index in 0..10 {
+            input_tx.send(index).unwrap();
+        }
+        // The loop runs on: its packets are timed before it stops.
+        let started = Instant::now();
+        while meter.latency().count() < 10 {
+            assert!(
+                started.elapsed() < Duration::from_secs(60),
+                "never published"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        drop(input_tx);
+        let report = handle.join().unwrap();
+        assert!(matches!(report.exit, EncodeLoopExit::InputClosed));
+        assert_eq!(meter.latency(), report.feed_to_packet);
+        assert_eq!(output_rx.try_iter().count(), 11);
     }
 
     #[test]
