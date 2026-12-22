@@ -160,6 +160,7 @@ supersede an earlier one; we never edit history.
 | [0204](0204-stem-export-of-recorded-audio-tracks.md) | Stem export of recorded audio tracks | proposed |
 | [0206](0206-native-file-dialogs-notifications-and-window-placement.md) | Native file dialogs, notifications, clipboard and window placement | proposed |
 | [0207](0207-localization-of-the-production-views-and-coverage-by-default.md) | Localization of the Production views and coverage by default | proposed |
+| [0208](0208-settings-search-and-missing-service-lines.md) | Settings search, and a line for a missing service | proposed |
 | [0209](0209-accessible-names-and-the-screen-reader-walk.md) | Accessible names, and the screen reader walk | proposed |
 | [0212](0212-packet-store-medium-port-cursors-and-retention.md) | The packet store's medium port, cursors, retention and hand-off | proposed |
 | [0213](0213-delayed-output-timeline-in-whole-frames.md) | The delayed output timeline in whole frames, and audio at splices | proposed |
@@ -175,10 +176,14 @@ supersede an earlier one; we never edit history.
 | [0226](0226-flac-lpc-and-lossless-tracks-in-recordings.md) | LPC in the FLAC encoder, and FLAC and PCM tracks in recordings | proposed |
 | [0227](0227-creation-time-and-picture-exact-playback-checks.md) | The creation time of written files, and picture-exact playback checks | proposed |
 | [0228](0228-recording-library-port-and-recycle-bin.md) | The recording library port, its adapter and the recycle bin | proposed |
+| [0230](0230-instant-delay-controller-state-mailbox-and-transitions.md) | The Instant Delay controller: its state, its mailbox and how it changes the delay | proposed |
 | [0231](0231-lanes-fed-by-a-cursor-of-the-packet-store.md) | Lanes fed by a cursor of the packet store | proposed |
+| [0232](0232-chat-panel-and-chat-widget-source.md) | The chat panel, and the chat widget as a scene source | proposed |
 | [0233](0233-plugin-packages-trust-and-registry.md) | Plugin packages as signed folders, the trust store and the registry index | proposed |
 | [0234](0234-one-destination-stopped-and-started-while-live.md) | One destination stopped and started while live | proposed |
+| [0235](0235-delay-per-destination-competitive-protection-and-delayed-audio.md) | A delay per destination, Competitive Protection and audio delayed with the video | proposed |
 | [0236](0236-store-hook-quick-control-and-delay-shortcuts.md) | The packet store's hook, the quick control and the delay shortcuts | proposed |
+| [0237](0237-media-foundation-h264-and-hevc-encoder-backends.md) | Media Foundation H.264 and HEVC encoder backends | proposed |
 | [0238](0238-hdr-static-metadata-and-full-range-nv12.md) | HDR static metadata as data, and full-range NV12 canvases | proposed |
 | [0239](0239-alerts-alert-widget-and-widget-editors.md) | Alerts, the alert widget, and the editors of the chat and alert widgets | proposed |
 | [0240](0240-render-latency-producers-and-the-stats-panel.md) | Render latency producers, frames lost by stage and the Stats panel | proposed |
@@ -187,6 +192,7 @@ supersede an earlier one; we never edit history.
 | [0243](0243-sources-kept-live-past-instant-delay.md) | Sources kept live past Instant Delay | proposed |
 | [0244](0244-smart-flashback-and-smart-skip-selection.md) | Smart Flashback and Smart Skip chosen from the keyframe index | proposed |
 | [0245](0245-output-encoder-settings-and-rav1e-constant-bitrate.md) | Output encoder settings per backend, and a constant bitrate on rav1e | proposed |
+| [0246](0246-output-stall-limit-and-recording-sharing-check.md) | The output stall limit, how outputs end, and when a recording shares the stream's encoder | proposed |
 | [0247](0247-system-notifications-as-windows-toasts.md) | System notifications as Windows toasts | proposed |
 | [0248](0248-shortcut-hints-and-background-shortcuts.md) | Shortcut hints that follow the user's keys, and shortcuts that work in the background | proposed |
 | [0249](0249-kept-language-and-recovery-page-controls.md) | The kept language choice and the Recovery page's controls | proposed |
