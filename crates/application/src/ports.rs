@@ -31,6 +31,7 @@ pub mod screenshot;
 pub mod startup_recovery;
 pub mod storage;
 pub mod streaming;
+pub mod system_contrast;
 pub mod system_languages;
 pub mod system_permissions;
 pub mod text;
