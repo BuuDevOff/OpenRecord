@@ -1,6 +1,7 @@
 //! Trait boundaries (ports) that application services use to talk to
 //! adapters. Each submodule mirrors one adapter crate.
 
+pub mod alert;
 pub mod audio;
 pub mod audio_device_settings;
 pub mod audio_engine;
