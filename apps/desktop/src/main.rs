@@ -855,7 +855,7 @@ fn init_tracing() {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new("info,openrecord=debug"));
     tracing_subscriber::fmt()
-        .with_env_filter(without_stream_secrets(filter))
+        .with_env_filter(without_stream_secrets(without_drawn_text(filter)))
         // Under every line of every crate: keys, tokens, URL paths, the
         // user's folder and name are taken out.
         .with_writer(openrecord_telemetry::RedactedLog::new(
@@ -863,6 +863,17 @@ fn init_tracing() {
             openrecord_telemetry::Redactor::from_environment(),
         ))
         .init();
+}
+
+/// `filter` without the warnings of `usvg`, which lays out the text
+/// sources, the chat and the alerts: it warns of every character no
+/// installed font has with the character itself, so the user's text would
+/// be spelled out in the log (ADR-0139).
+fn without_drawn_text(filter: EnvFilter) -> EnvFilter {
+    match "usvg=error".parse() {
+        Ok(directive) => filter.add_directive(directive),
+        Err(_) => filter,
+    }
 }
 
 /// `filter` without what the SRT and WebRTC crates say (ADR-0312): the

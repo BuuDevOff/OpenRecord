@@ -704,3 +704,39 @@ fn without_a_saved_list_or_with_an_unreadable_file_the_upload_settings_start_emp
     );
     assert_eq!(std::fs::read(&file).unwrap(), b"not json");
 }
+
+/// The log lines of one test.
+#[derive(Clone, Default)]
+struct LogLines(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogLines {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn the_text_the_user_draws_is_not_logged() {
+    // The filter of the app, and one asked for with RUST_LOG.
+    for filter in ["info,openrecord=debug", "trace"] {
+        let lines = LogLines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_env_filter(without_drawn_text(EnvFilter::new(filter)))
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            // The target and words of usvg's warning.
+            warn!(target: "usvg::text::layout", "No fonts with a X/U+58 character were found.");
+            warn!(target: "wgpu_core", "another crate");
+        });
+        let logged = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+        assert!(logged.contains("another crate"), "{filter}: {logged}");
+        assert!(!logged.contains("No fonts with"), "{filter}: {logged}");
+    }
+}
