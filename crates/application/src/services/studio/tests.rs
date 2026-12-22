@@ -348,6 +348,8 @@ fn a_collection_switch_puts_the_new_active_scene_on_air_on_both_canvases() {
     // Guest has Game's number: without the repair, Guest would go on air.
     assert_eq!(guest, game);
     assert_eq!(scenes.active(), Some(desk));
+    // Before any repair, `{scene}` already names the new active scene.
+    assert_eq!(SceneOnAir::scene_on_air(&studio).as_deref(), Some("Desk"));
     let changes = studio.reconcile();
     assert_eq!(
         changes,
@@ -367,6 +369,36 @@ fn a_collection_switch_puts_the_new_active_scene_on_air_on_both_canvases() {
     studio.transition(CanvasTarget::Both).unwrap();
     assert_eq!(studio.reconcile(), Vec::new());
     assert_eq!(programs(&studio), [Some(guest); 2]);
+}
+
+/// `{scene}` names the PC Program, which recordings compose: in studio
+/// mode the Preview is not on air, and outside it the Program follows the
+/// scenes picked. A removed Program reads as the active scene before any
+/// repair, and reading changes nothing.
+#[test]
+fn the_scene_on_air_is_the_pc_program() {
+    let show = show();
+    let studio = &show.studio;
+    let name = |studio: &StudioService| SceneOnAir::scene_on_air(studio);
+    assert_eq!(name(studio).as_deref(), Some("Live"));
+    studio.set_program(MOBILE.into(), show.other).unwrap();
+    assert_eq!(name(studio).as_deref(), Some("Live"));
+    studio.pick_scene(PC.into(), show.next).unwrap();
+    assert_eq!(name(studio).as_deref(), Some("Next"));
+
+    studio.enter();
+    studio.pick_scene(CanvasTarget::Both, show.other).unwrap();
+    assert_eq!(name(studio).as_deref(), Some("Next"));
+    studio.transition(CanvasTarget::Both).unwrap();
+    assert_eq!(name(studio).as_deref(), Some("Other"));
+
+    show.scenes.remove_scene(show.other).unwrap();
+    let before = (studio.snapshot(), studio.revision());
+    assert_eq!(name(studio).as_deref(), Some("Live"));
+    assert_eq!((studio.snapshot(), studio.revision()), before);
+
+    let empty = StudioService::new(Arc::new(SceneService::in_memory()));
+    assert_eq!(name(&empty), None);
 }
 
 #[test]

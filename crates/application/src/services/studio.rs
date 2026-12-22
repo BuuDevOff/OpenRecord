@@ -29,10 +29,12 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use futures::channel::mpsc;
 use futures::StreamExt;
 use openrecord_domain::ids::SceneId;
+use openrecord_domain::scene::SceneCollection;
 use openrecord_domain::studio::{
     CanvasTarget, ProgramChange, Studio, StudioCanvas, StudioError, Transition,
 };
 
+use crate::ports::recorder::SceneOnAir;
 use crate::services::scene::SceneService;
 
 pub mod shared_capture;
@@ -95,6 +97,17 @@ pub struct StudioService {
     state: Mutex<State>,
     revision: Arc<AtomicU64>,
     subscribers: Mutex<Vec<mpsc::Sender<()>>>,
+}
+
+/// Whether the repair against `collection` keeps `scene`: it is in the
+/// collection and, after a collection switch, it is the new active
+/// scene `fallback` (identifiers are per collection, ADR-0129).
+fn kept(
+    collection: &SceneCollection,
+    switched: bool,
+    fallback: Option<SceneId>,
+) -> impl Fn(SceneId) -> bool + '_ {
+    move |scene| collection.scene(scene).is_some() && (!switched || Some(scene) == fallback)
 }
 
 const fn index(canvas: StudioCanvas) -> usize {
@@ -217,11 +230,10 @@ impl StudioService {
             return Err(StudioError::UnknownScene(scene));
         }
         let mut state = self.state();
-        let switched = state.opened != opened;
         let before = state.studio;
         let mut studio = before;
         let mut changes = studio.reconcile(
-            |scene| collection.scene(scene).is_some() && (!switched || Some(scene) == fallback),
+            kept(&collection, state.opened != opened, fallback),
             fallback,
         );
         let (value, mut made) = command(&mut studio)?;
@@ -362,6 +374,26 @@ const _: () = {
     shared_across_threads::<StudioService>();
     sent_across_threads::<StudioSubscription>();
 };
+
+/// The scene a recording's `{scene}` names (TASK.md 8.1f): the PC
+/// canvas's Program, which Record and Go Live compose (ADR-0194), in
+/// studio mode or not. It is read as the next repair would leave it, so a
+/// removed scene, or any scene after a collection switch, gives way to
+/// the active scene; the studio itself is not changed.
+impl SceneOnAir for StudioService {
+    fn scene_on_air(&self) -> Option<String> {
+        let opened = self.scenes.opened();
+        let collection = self.scenes.snapshot();
+        let fallback = self.scenes.active();
+        let (mut studio, switched) = {
+            let state = self.state();
+            (state.studio, state.opened != opened)
+        };
+        studio.reconcile(kept(&collection, switched, fallback), fallback);
+        let program = studio.program(StudioCanvas::Pc)?;
+        collection.scene(program).map(|scene| scene.name.clone())
+    }
+}
 
 #[cfg(test)]
 mod tests;
