@@ -458,6 +458,23 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Le stream s’est arrêté car toutes les chaînes étaient en échec.",
     ),
     (
+        Key::ServiceThisStreamIsNotDelayed,
+        "Ce stream n’a pas de délai.",
+    ),
+    (
+        Key::ServiceTheStreamIsStartingChangeThe,
+        "Le stream démarre\u{a0}: changez le délai une fois qu’il tourne.",
+    ),
+    (
+        Key::ServiceThisStreamCannotBeDelayedWhile,
+        "Ce stream ne peut pas être retardé pendant qu’il tourne\u{a0}: arrêtez-le, réglez le \
+         délai, puis relancez le direct.",
+    ),
+    (
+        Key::ServiceTheStreamIsFinishingWhatIt,
+        "Le stream termine ce qu’il retient\u{a0}: le délai ne peut plus changer.",
+    ),
+    (
         Key::ServiceTheDelayCouldNotStart,
         "Le délai n’a pas pu démarrer.",
     ),
@@ -927,6 +944,11 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     // The preview, scenes and sources.
     (
+        Key::ServiceTheGraphicsDeviceWasResetThe,
+        "Le périphérique graphique a été réinitialisé\u{a0}; la capture est en cours de \
+         réouverture.",
+    ),
+    (
         Key::ServiceThePreviewCouldNotStart,
         "L’aperçu n’a pas pu démarrer.",
     ),
@@ -1280,7 +1302,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     (Key::ServiceDoesNotExist, "{node} n’existe pas"),
     (
         Key::ServiceAtMostPresetsAreAllowed,
-        "{max}\u{a0}préréglages au plus sont permis",
+        "au plus {max}\u{a0}préréglages sont permis",
     ),
     (
         Key::ServiceInvalidPresetName,
@@ -1308,7 +1330,7 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::ServiceAtMostNodesMayCarryEffects,
-        "{max}\u{a0}nœuds au plus peuvent porter des effets",
+        "au plus {max}\u{a0}nœuds peuvent porter des effets",
     ),
     (
         Key::ServiceCannotBeMonitored,

@@ -552,6 +552,22 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "The stream ended because every channel had failed.",
     ),
     (
+        Key::ServiceThisStreamIsNotDelayed,
+        "This stream is not delayed.",
+    ),
+    (
+        Key::ServiceTheStreamIsStartingChangeThe,
+        "The stream is starting: change the delay once it runs.",
+    ),
+    (
+        Key::ServiceThisStreamCannotBeDelayedWhile,
+        "This stream cannot be delayed while it runs: stop it, set the delay, then go live again.",
+    ),
+    (
+        Key::ServiceTheStreamIsFinishingWhatIt,
+        "The stream is finishing what it holds: the delay cannot change any more.",
+    ),
+    (
         Key::ServiceTheDelayCouldNotStart,
         "The delay could not start.",
     ),
@@ -1003,6 +1019,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
          fragment before it is complete.",
     ),
     // The preview, scenes and sources.
+    (
+        Key::ServiceTheGraphicsDeviceWasResetThe,
+        "The graphics device was reset; the capture is being opened again.",
+    ),
     (
         Key::ServiceThePreviewCouldNotStart,
         "The preview could not start.",

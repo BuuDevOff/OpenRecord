@@ -318,7 +318,7 @@ fn a_camera_already_used_in_another_format_says_so_and_in_which() {
     assert_eq!(
         french,
         [
-            "(Autre format: Open Record utilise déjà ce périphérique en 1280×720, 30 fps. \
+            "(Autre format\u{a0}: Open Record utilise déjà ce périphérique en 1280×720, 30 fps. \
           En attendant, cette source montre cette image.)"
         ]
     );
