@@ -111,6 +111,7 @@ supersede an earlier one; we never edit history.
 | [0141](0141-stinger-transitions.md) | Stinger transitions | proposed |
 | [0144](0144-filter-switches-effect-edits-and-source-inspector.md) | Filter switches, undoable effect edits and the source inspector | proposed |
 | [0146](0146-stream-timestamp-guard-and-live-health.md) | Guard the stream's timestamps and report the live stream's health | proposed |
+| [0148](0148-replay-screenshot-and-library-in-the-production-tab.md) | Replay, Screenshot and the recordings library in the Production tab | proposed |
 | [0149](0149-output-choices-in-the-preferences.md) | Output choices in the preferences | proposed |
 | [0152](0152-destination-mixes-on-the-program-pipeline.md) | Destination mixes on the program pipeline | proposed |
 | [0153](0153-simple-and-advanced-routing-modes.md) | Simple and Advanced modes over one audio routing | proposed |
