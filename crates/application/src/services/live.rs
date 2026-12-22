@@ -30,10 +30,10 @@ use openrecord_domain::platform::{self, PlatformId, PlatformInfo};
 use tracing::{info, warn};
 
 use crate::ports::encoding::VideoCodec;
-use crate::ports::live::{GoLive, LiveError, LiveStatus};
+use crate::ports::live::{GoLive, LiveError, LiveHealth, LiveStatus};
 use crate::ports::streaming::{StreamFailure, StreamLayout};
 use crate::services::destinations::{DestinationService, PublishTarget, ResolvedTarget};
-use crate::services::program_output::{OutputError, ProgramOutputs};
+use crate::services::program_output::{OutputError, ProgramOutputs, StreamHealth};
 use crate::services::streaming::{RetryError, StreamingError, StreamingService};
 
 /// Why the destinations could not be read. Shown after "Could not go
@@ -164,6 +164,17 @@ impl LiveService {
     }
 }
 
+/// The port's view of the program side of a stream.
+#[must_use]
+pub fn live_health(health: StreamHealth) -> LiveHealth {
+    LiveHealth {
+        frames_lost: health.frames_lost,
+        packets_left_out: health.timestamps.rejected(),
+        time_jumps: health.timestamps.gaps,
+        drift_episodes: health.timestamps.drift_episodes,
+    }
+}
+
 /// The sentence or error for an output that did not start.
 fn start_failure(error: &OutputError) -> LiveError {
     match error {
@@ -288,6 +299,13 @@ impl GoLive for LiveService {
                     LiveError::Failed(RETRY_FAILED.to_owned())
                 }
             })
+    }
+
+    fn health(&self) -> Option<LiveHealth> {
+        if !matches!(*self.lock(), State::Live { .. }) {
+            return None;
+        }
+        self.outputs.stream_health().map(live_health)
     }
 }
 

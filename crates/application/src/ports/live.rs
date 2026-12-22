@@ -36,6 +36,39 @@ pub enum LiveStatus {
     Stopping,
 }
 
+/// How the program side of a running stream fares, the same for every
+/// destination (ADR-0100, ADR-0132). Each destination's own connection,
+/// congestion and reconnections are in its status
+/// ([`StreamStatusPort`](crate::ports::streaming::StreamStatusPort)).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LiveHealth {
+    /// Video frames the program lost between the capture and the encoder
+    /// since the stream started: no destination got them.
+    pub frames_lost: u64,
+    /// Packets the stream's timestamp guard left out before any
+    /// destination saw them: a time that did not move forward or could
+    /// not be read, and the pictures after such a video packet up to the
+    /// next keyframe.
+    pub packets_left_out: u64,
+    /// Forward jumps of a track's time beyond the guard's bound (the
+    /// packets were sent).
+    pub time_jumps: u64,
+    /// Times the audio came apart from the video beyond the guard's
+    /// bound.
+    pub drift_episodes: u64,
+}
+
+impl LiveHealth {
+    /// Whether nothing was lost, left out or reported.
+    #[must_use]
+    pub const fn clean(&self) -> bool {
+        self.frames_lost == 0
+            && self.packets_left_out == 0
+            && self.time_jumps == 0
+            && self.drift_episodes == 0
+    }
+}
+
 /// Errors of [`GoLive`]. No variant carries a URL or a key.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LiveError {
@@ -81,4 +114,12 @@ pub trait GoLive: Send + Sync {
     /// credential store, so callers on a UI thread run it on a background
     /// executor too.
     fn retry(&self, destination: DestinationId) -> Result<(), LiveError>;
+
+    /// How the program side of the running stream fares; `None` while
+    /// no stream runs, or when the implementation cannot tell. Never
+    /// waits on a start or a stop, so it can be polled with
+    /// [`Self::status`].
+    fn health(&self) -> Option<LiveHealth> {
+        None
+    }
 }

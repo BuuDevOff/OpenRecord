@@ -1,6 +1,7 @@
 //! The Go Live service over fake ports and in-memory destinations. The
 //! transport is a fake: nothing here opens a socket.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use openrecord_domain::ids::DestinationId;
@@ -57,6 +58,10 @@ struct Rig {
 }
 
 fn rig(launcher: FakeLauncher) -> Rig {
+    rig_over(launcher, LaneTransport::default())
+}
+
+fn rig_over(launcher: FakeLauncher, transport: LaneTransport) -> Rig {
     let launcher = Arc::new(launcher);
     let muxing = Arc::new(KeepingMuxing::default());
     let outputs = Arc::new(ProgramOutputs::new(
@@ -67,7 +72,7 @@ fn rig(launcher: FakeLauncher) -> Rig {
         Arc::new(InMemoryDestinationRepository::default()),
         Arc::new(InMemoryCredentialStore::default()),
     ));
-    let transport = Arc::new(LaneTransport::default());
+    let transport = Arc::new(transport);
     let streaming = Arc::new(streaming(Arc::clone(&transport)));
     let live = LiveService::new(
         Arc::clone(&outputs),
@@ -409,4 +414,105 @@ fn going_live_while_the_recording_is_paused_says_to_resume_first() {
     assert!(matches!(rig.live.status(), LiveStatus::Ready { .. }));
     assert!(rig.outputs.is_paused(), "the recording stays paused");
     rig.outputs.stop_recording().expect("the recording stops");
+}
+
+#[test]
+fn a_stalled_channel_reads_congested_while_the_others_and_the_recording_keep_every_frame() {
+    // The in-memory repository numbers destinations from 1, in order.
+    const STALLED: u64 = 2;
+    let rig = rig_over(
+        FakeLauncher::new(VideoCodec::H264),
+        LaneTransport {
+            stalled: HashSet::from([STALLED]),
+            ..LaneTransport::default()
+        },
+    );
+    let healthy = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/own")),
+            Some(Secret::new("key-one")),
+        )
+        .unwrap();
+    let stalled = rig
+        .destinations
+        .add(
+            &draft("custom", Some("rtmp://127.0.0.1/slow")),
+            Some(Secret::new("key-two")),
+        )
+        .unwrap();
+    assert_eq!(stalled.get(), STALLED);
+    assert_eq!(rig.live.health(), None, "not live yet");
+    assert_eq!(rig.live.start(), Ok(2));
+    rig.outputs
+        .start_recording(RecordingTarget {
+            container: Container::FMp4,
+            sync_policy: SyncPolicy::Never,
+            output: RecordingOutput {
+                sink: Box::new(Vec::<u8>::new()),
+                journal: None,
+            },
+        })
+        .expect("the recording starts");
+    wait_until("both channels to go live", || {
+        matches!(status_of(&rig, healthy), LinkStatus::Live { .. })
+            && matches!(status_of(&rig, stalled), LinkStatus::Live { .. })
+    });
+
+    // Ten seconds of media: the stalled channel's first send never
+    // returns meanwhile, so its own queue fills and drops.
+    feed_in_steps(&rig, 300, &[healthy], 0);
+    wait_until("300 recorded packets", || rig.muxing.len(0) == 300);
+    wait_until("the stalled channel to read congested", || {
+        rig.streaming.statuses().iter().any(|status| {
+            status.destination == stalled
+                && matches!(
+                    status.status,
+                    LinkStatus::Live { dropped_frames, .. } if dropped_frames > 0
+                )
+        })
+    });
+    let slow = rig
+        .streaming
+        .statuses()
+        .into_iter()
+        .find(|status| status.destination == stalled)
+        .expect("a status");
+    assert!(slow.counters.dropped_gop > 0, "{:?}", slow.counters);
+    assert!(slow.counters.congestion_events > 0, "{:?}", slow.counters);
+    assert_eq!(rig.transport.received(stalled.get()).len(), 0);
+    assert_eq!(
+        rig.transport.connects(stalled.get()),
+        1,
+        "never reconnected"
+    );
+    // The healthy channel: every frame, in order, nothing dropped.
+    let sent = rig.transport.received(healthy.get());
+    assert_eq!(sent.len(), 300);
+    assert!(sent
+        .iter()
+        .enumerate()
+        .all(|(index, &(time, _))| time == i64::try_from(index).unwrap()));
+    assert!(matches!(
+        status_of(&rig, healthy),
+        LinkStatus::Live {
+            dropped_frames: 0,
+            ..
+        }
+    ));
+    // The program side is clean: nothing lost, nothing left out.
+    let health = rig.live.health().expect("live");
+    assert!(health.clean(), "{health:?}");
+    assert_eq!(rig.live.status(), LiveStatus::Live { destinations: 2 });
+
+    rig.transport.release();
+    assert_eq!(rig.live.stop(), Ok(()));
+    assert_eq!(rig.live.health(), None, "no stream any more");
+    assert!(rig.outputs.is_recording(), "the recording goes on");
+    let report = rig.outputs.stop_recording().expect("the recording stops");
+    assert_eq!(
+        report.state,
+        openrecord_domain::recording::RecordingState::Stopped
+    );
+    assert_eq!(rig.muxing.len(0), 300, "the recording kept every frame");
 }
