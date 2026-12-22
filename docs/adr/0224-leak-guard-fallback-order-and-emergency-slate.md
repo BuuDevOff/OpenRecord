@@ -136,9 +136,15 @@ Four points were left open:
   as digital silence, with the live session's `AudioSpecificConfig`
   (Windows); the backend refused by name elsewhere (compiled only off
   Windows, not run here).
+- `cargo test -p openrecord-application --test delay_fault_injection`
+  (17.6d, in part): a real store over a medium that fails on demand,
+  with a gap from a full hand-off, a removed disk, a failed write, a
+  corrupt record, an overrun, a profile change and a reconnect with no
+  stored keyframe; each falls to the slate or suspends, and no packet
+  reaches the lane before its delay.
 
 Not verified: the privacy tests of 17.6a with time-marked media decoded
 at a loopback receiver (no lane is fed by a cursor yet, 17.4c); the
 guard and the fallback in a running pipeline; the slate prepared when
 the profile is set (composition root); NVENC and Media Foundation H.264
-slates; the fault injection of 17.6d.
+slates; slow reads, a worker crash and the memory cap (17.6d).

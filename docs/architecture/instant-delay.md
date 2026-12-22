@@ -718,11 +718,15 @@ Verified: unit tests and seeded random runs of the guard against an
 independent oracle; every fallback input against § 8.2; the slate
 looped through the output timeline; a rav1e slate parsed back with the
 same configuration bytes as a live session; the Media Foundation silent
-frames decoded back as silence with the live `AudioSpecificConfig`.
+frames decoded back as silence with the live `AudioSpecificConfig`;
+faults injected into a real store (a gap, a removed disk, a failed
+write, a corrupt record, an overrun, a profile change, a reconnect with
+no stored keyframe), each falling to the slate or suspending the
+destination with nothing sent early.
 
 Not verified: the privacy tests of § 14.6 at a loopback receiver (no
 lane is fed by a cursor yet), NVENC and Media Foundation H.264 slates,
-and the fault injection of 17.6d.
+and slow reads, a worker crash and the memory cap (17.6d).
 
 ## 9. Multistream
 
