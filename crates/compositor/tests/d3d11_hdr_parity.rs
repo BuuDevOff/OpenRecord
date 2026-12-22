@@ -12,6 +12,10 @@
 //!   every channel.
 //! - Encode (BGRA8/RGBA8 to P010) against `rgb8_to_p010`: max |Δ| ≤ 1
 //!   10-bit code on every luma and chroma sample.
+//! - An HDR source drawn on the SDR canvas (P010 decoded on the device,
+//!   then a 1:1 layer of a limited- or full-range NV12 scene, ADR-0238)
+//!   against `p010_to_rgb8` followed by `CpuSceneCompositor`: max |Δ| ≤ 2
+//!   on every NV12 sample (1 from the decode, 1 from the scene canvas).
 //!
 //! Run with `--nocapture` to see the counts of samples that differ:
 //!
@@ -23,15 +27,18 @@
 
 use std::sync::Arc;
 
+use openrecord_application::ports::compositor::CanvasFormat;
 use openrecord_compositor::hdr::{p010_to_rgb8, rgb8_to_p010, HdrOptions};
-use openrecord_compositor::D3d11HdrConverter;
+use openrecord_compositor::{
+    CpuSceneCompositor, D3d11Compositor, D3d11HdrConverter, Layer, Rect, Scene,
+};
 use openrecord_gpu::d3d11::{
     create_p010_texture, dxgi_format, p010_bind_flags, read_p010, read_texture, upload_image,
     AdapterPreference, D3d11Device, PooledTexture,
 };
 use openrecord_media_core::{
-    ColorPrimaries, ColorRange, ColorSpace, MatrixCoefficients, PixelFormat, Timestamp,
-    TransferFunction, VideoFrame,
+    ColorPrimaries, ColorRange, ColorSpace, ContentLightLevel, HdrMetadata, MasteringDisplay,
+    MatrixCoefficients, PixelFormat, Timestamp, TransferFunction, VideoFrame,
 };
 
 fn warp() -> Arc<D3d11Device> {
@@ -319,4 +326,119 @@ fn mismatched_textures_are_refused() {
     assert!(converter
         .decode(&foreign, ColorSpace::BT2020_HDR10, &rgb)
         .is_err());
+}
+
+/// Y, Cb and Cr planes of an NV12 frame, CPU or `"d3d11"`.
+fn nv12_planes(device: &D3d11Device, frame: &VideoFrame) -> [Vec<u8>; 3] {
+    let (width, height) = frame.size();
+    let (width, height) = (width as usize, height as usize);
+    let (luma, chroma): (Vec<u8>, Vec<u8>) = match frame {
+        VideoFrame::Cpu { data, .. } => (
+            data[..width * height].to_vec(),
+            data[width * height..width * height * 3 / 2].to_vec(),
+        ),
+        VideoFrame::Gpu { handle, .. } => {
+            let texture = PooledTexture::from_handle(handle, device).unwrap();
+            let image = read_texture(&device.lock_context(), texture.texture()).unwrap();
+            let rows = u32::try_from(height).unwrap();
+            (
+                (0..rows).flat_map(|y| image.row(y).to_vec()).collect(),
+                (rows..rows + rows / 2)
+                    .flat_map(|y| image.row(y).to_vec())
+                    .collect(),
+            )
+        }
+    };
+    [
+        luma,
+        chroma.iter().step_by(2).copied().collect(),
+        chroma.iter().skip(1).step_by(2).copied().collect(),
+    ]
+}
+
+#[test]
+fn an_hdr_source_on_the_sdr_canvas_matches_the_cpu_path() {
+    let device = warp();
+    // The tone mapping takes its source peak from the stream's metadata:
+    // MaxCLL 600 cd/m² within a 1000 cd/m² mastering display.
+    let metadata = HdrMetadata {
+        mastering_display: Some(
+            MasteringDisplay::from_nits(ColorPrimaries::DisplayP3, 1000.0, 0.0001).unwrap(),
+        ),
+        content_light: Some(ContentLightLevel::new(600, 180).unwrap()),
+    };
+    let options = HdrOptions::default().with_metadata(&metadata);
+    let converter = D3d11HdrConverter::new(Arc::clone(&device), options).unwrap();
+    let (width, height) = (64, 48);
+    let scene = Scene {
+        background: [10, 20, 30],
+        layers: vec![Layer::new(0, Rect::new(32.0, 24.0, 64.0, 48.0))],
+    };
+    let pts = Timestamp::new(1, 60);
+    for (name, space) in [("HDR10", ColorSpace::BT2020_HDR10), ("HLG", HLG)] {
+        let frame = hashed_p010(width, height, space);
+        let decoded = p010_to_rgb8(&frame, PixelFormat::Bgra8, options).unwrap();
+
+        let source = PooledTexture::standalone(
+            &device,
+            create_p010_texture(&device, width, height, Some((cpu_bytes(&frame), width * 2)))
+                .unwrap(),
+        )
+        .unwrap();
+        let output = rgb8_target(&device, width, height, PixelFormat::Bgra8);
+        converter.decode(&source, space, &output).unwrap();
+        let VideoFrame::Cpu {
+            color_space: sdr, ..
+        } = &decoded
+        else {
+            unreachable!("CPU frames only")
+        };
+        let on_device = VideoFrame::Gpu {
+            format: PixelFormat::Bgra8,
+            width,
+            height,
+            handle: output.into_handle(),
+            color_space: *sdr,
+            pts,
+        };
+
+        for range in [ColorRange::Limited, ColorRange::Full] {
+            let canvas = CanvasFormat {
+                width: 128,
+                height: 96,
+                pixel_format: PixelFormat::Nv12,
+                color_space: ColorSpace {
+                    range,
+                    ..ColorSpace::BT709_SDR
+                },
+            };
+            let expected = nv12_planes(
+                &device,
+                &CpuSceneCompositor::new(canvas)
+                    .unwrap()
+                    .compose(&scene, std::slice::from_ref(&decoded), pts)
+                    .unwrap(),
+            );
+            let got = nv12_planes(
+                &device,
+                &D3d11Compositor::new(Arc::clone(&device), canvas)
+                    .unwrap()
+                    .compose(&scene, std::slice::from_ref(&on_device), pts)
+                    .unwrap(),
+            );
+            let (mut differing, mut worst) = (0_usize, 0_u8);
+            for (gpu, cpu) in got.iter().zip(&expected) {
+                assert_eq!(gpu.len(), cpu.len());
+                for (a, b) in gpu.iter().zip(cpu) {
+                    worst = worst.max(a.abs_diff(*b));
+                    differing += usize::from(a != b);
+                }
+            }
+            println!(
+                "{name} on a {range:?} SDR canvas: {differing} of {} samples differ, max {worst}",
+                128 * 96 * 3 / 2
+            );
+            assert!(worst <= 2, "{name} {range:?}: max |Δ| {worst}");
+        }
+    }
 }
