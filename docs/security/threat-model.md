@@ -20,20 +20,12 @@ platforms. It runs as the signed-in user, with that user's rights, on
 Windows today (Linux and macOS compile on CI and are not used on a
 desktop). It has no server of its own and no account system of its own.
 
-Parts that exist in the code but that the desktop app does not start on
-the date above, so they are not yet exposed to a user:
-
-- the OAuth sign-in (ports and services in
-  `crates/application/src/services/oauth.rs`, adapters in
-  `crates/updates/src/oauth/`): `apps/desktop` does not build it;
-- chat (`crates/domain/src/chat/`, ADR-0087, ADR-0214): the app opens no
-  chat connection;
-- the platform title and category requests
-  (`crates/streaming/src/provider_metadata.rs`): there is no HTTPS
-  exchange behind them.
-
-Their threats are still listed below, so that the design is checked
-before they are switched on.
+Everything listed below is built into the desktop app. Three parts reach
+the network only once the user has set them up or asked for them, and none
+at launch: the platform sign-in (5.4), which needs an
+`oauth-providers.json` the user writes; the titles and categories sent
+with that sign-in at Go Live (5.4); and chat (5.6), joined when its drawer
+opens.
 
 ## 2. Assets
 
@@ -142,6 +134,14 @@ token request (`apps/desktop/src/accounts.rs`).
 | The tokens of an account are read or outlive their use. | I | The refresh token goes to the operating system's credential store beside the destination's stream key, and the access token stays in memory (`crates/application/src/services/oauth.rs`). Disconnect revokes the access where the platform offers it, and forgets it here; deleting the destination deletes its token. No token, code or authorization URL is logged or drawn (ADR-0253). | A platform with no revocation endpoint keeps the grant until the user removes it on its own page, as the Accounts page says. No sign-in with a real platform has been made. |
 | Endpoints in `oauth-providers.json` point to plain HTTP. | I, S | Only `https`, or `http` to a loopback host, is accepted (`endpoint` in `crates/application/src/ports/oauth.rs`); the file is only read, and its errors never repeat a value (`crates/storage/src/oauth_providers.rs`). | The file may hold a client secret; it is the owner's file, written by hand, outside the settings archive. |
 
+Going live sets the title and category saved for an enabled channel whose
+account is connected (`apps/desktop/src/stream_titles.rs`, ADR-0190).
+
+| Threat | STRIDE | In the code | Gap |
+|---|---|---|---|
+| The access token of a title request reaches another host or a log. | I | HTTPS only, checked with the system's trust store, no redirection followed, at most 1 MiB read; no token, address or body is logged (`crates/updates/src/platform_api.rs`). | None known. |
+| A platform's answer attacks the reader. | T, D | A JSON reader of our own with bounded nesting, tested on random input (`crates/streaming/src/provider_metadata/json.rs`, [`fuzzing.md`](fuzzing.md)). | No request to a real platform has been made. |
+
 ### 5.5 Browser sources
 
 A browser source draws a web page through the system's WebView2 runtime,
@@ -217,6 +217,8 @@ What the code does today:
 |---|---|---|---|---|
 | OAuth loopback listener | See 5.4. | S, D | See 5.4. | See 5.4. |
 | Plugin standard input and output | A plugin sends malformed or oversized frames. | T, D | Strict decoding, size caps, arrays refused (`crates/plugins/src/protocol.rs`). | None known. |
+| Browser source pipes (standard input and output of a page's process) | A process whose browser was taken over sends malformed, oversized or lying messages. | T, D | A picture is read only at the size the app asked for, any other body is at most 64 KiB, and an unknown message ends the process (`crates/platform/src/browser_source/protocol.rs`, test target `fuzz_browser_protocol`). | A picture can show anything a page can. |
+| One-instance names (`Local\`, a mutex and events, ADR-0314) | A local process takes the names or answers in Open Record's place. | S, D | They carry no data: a start can only ask the running window to come forward, in safe mode or not. They belong to the user's session, the name holds a digest and nothing of the user, and an instance that does not answer is passed over (`crates/platform/src/single_instance.rs`). | They have default security: a process of the same session that takes the names first and answers keeps Open Record from starting. It gains nothing else. |
 | Virtual camera frame ring (`Global\OpenRecord.VirtualCamera.v1`) | Another account or a low-integrity process reads or writes the frames. | I, T | The section is created with an SDDL descriptor: SYSTEM and LOCAL SERVICE full access, each allowed user read and write, a protected DACL and a medium mandatory label against low-integrity and AppContainer processes (`ring_sddl`, `crates/virtual-camera/src/shared/security.rs`). SIDs from the registry are parsed strictly so a value cannot add an entry (test `malformed_and_injected_sids_are_rejected`). | Every allowed user can write frames that every other allowed user's apps show as the camera: by design, between accounts the administrator allowed. |
 | Virtual camera writer mutex (`Global\OpenRecord.VirtualCamera.v1.Writer`) | Another account creates the mutex first and holds it. | D | The app reports "already used by another Open Record instance or Windows account" (`WriterLock::claim`, `crates/virtual-camera/src/windows/session.rs`). | The mutex is created with default security, so any process of any account can take the name and keep the camera from starting. |
 | Logs (standard output) | Remote text (server messages, release tags) with control characters rewrites the terminal. | T | Logs go to standard output only; a Windows release build has no console. Control characters are written as escapes under every log line (`RedactedLog`, `crates/telemetry/src/log_lines.rs`, test `remote_control_characters_are_escaped`). | None known. |
