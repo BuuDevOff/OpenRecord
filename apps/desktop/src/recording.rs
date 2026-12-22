@@ -1479,11 +1479,10 @@ mod tests {
             Some(FollowedProgram::new(Arc::clone(&studio), StudioCanvas::Pc)),
             None,
         );
-        // Read at each start: the program holds them, and the studio
-        // whose Program it composes, on Windows.
-        let held = if cfg!(windows) { 2 } else { 1 };
-        assert_eq!(Arc::strong_count(&preferences), held);
-        assert_eq!(Arc::strong_count(&studio), held);
+        // Read at each start: the program and the canvases beside it hold
+        // them, and the studio whose Programs they compose, on Windows.
+        assert_eq!(Arc::strong_count(&preferences) > 1, cfg!(windows));
+        assert_eq!(Arc::strong_count(&studio) > 1, cfg!(windows));
         drop(program);
         assert_eq!(Arc::strong_count(&preferences), 1);
         assert_eq!(Arc::strong_count(&studio), 1);

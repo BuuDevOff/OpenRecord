@@ -1537,11 +1537,15 @@ mod tests {
             960,
             ENGINE_SAMPLE_RATE,
         )));
-        std::thread::sleep(Duration::from_millis(20));
-        for start in (0..4800).step_by(480) {
+        // The first block leaves once the gate has read the progress.
+        h.taps[0].send(block(0)).unwrap();
+        wait_for("the first block", || h.outputs[0].len() == 1);
+        for start in (480..4800).step_by(480) {
             h.taps[0].send(block(start)).unwrap();
         }
-        std::thread::sleep(Duration::from_millis(50));
+        wait_for("the blocks past the hold limit", || {
+            h.taps[0].is_empty() && h.outputs[0].len() >= 6
+        });
         // Two blocks within the video's progress, then four held: the
         // other four went ahead, none was lost.
         let forwarded: Vec<_> = h.outputs[0].try_iter().collect();
