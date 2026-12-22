@@ -9,7 +9,10 @@
 //! refuses any delete whose flags do not ask for the Recycle Bin (whether
 //! the shell clears that flag when it cannot recycle is not verified),
 //! and a delete the shell reports without a copy in the bin is answered
-//! as one for good, never as a move there. The macOS Trash and the Linux trash are not reached
+//! as one for good, never as a move there. A file another program is
+//! still writing (a second Open Record that records it) is refused too:
+//! the files of a recording are opened so that others may delete them,
+//! and the shell would take them from under their writer. The macOS Trash and the Linux trash are not reached
 //! yet: there the port refuses by naming the system and nothing is
 //! removed.
 
@@ -47,6 +50,25 @@ fn present(files: &[PathBuf]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// `ERROR_SHARING_VIOLATION`: the file is open in a way this open refuses.
+#[cfg(windows)]
+const SHARING_VIOLATION: i32 = 32;
+
+/// Whether a program has `file` open for writing: opening it while
+/// refusing writers fails then. Readers do not count.
+#[cfg(windows)]
+fn has_a_writer(file: &std::path::Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE_SHARE_READ: u32 = 0x1;
+    const FILE_SHARE_DELETE: u32 = 0x4;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .open(file)
+        .is_err_and(|error| error.raw_os_error() == Some(SHARING_VIOLATION))
+}
+
 impl RecycleBin for SystemRecycleBin {
     fn unsupported_on(&self) -> Option<&'static str> {
         unsupported_system()
@@ -62,6 +84,10 @@ impl RecycleBin for SystemRecycleBin {
         }
         #[cfg(windows)]
         {
+            if files.iter().any(|file| has_a_writer(file)) {
+                tracing::warn!("a file still being written was not moved to the recycle bin");
+                return Err(RecycleError::Refused);
+            }
             win32::recycle(files)
         }
         #[cfg(not(windows))]
@@ -101,6 +127,32 @@ mod tests {
             let system = bin.unsupported_on().expect("named");
             assert_eq!(answer, Err(RecycleError::Unsupported { system }));
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_writes_is_told_from_one_it_reads() {
+        // Not through `recycle`, which would send the file to the bin if
+        // the check were gone.
+        let folder = std::env::temp_dir().join(format!(
+            "openrecord-recycle-test-{}-writer",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("clip.mp4");
+        // As a recording's file is made (`create_durable_file`).
+        let writer = std::fs::File::options()
+            .write(true)
+            .create_new(true)
+            .open(&file)
+            .unwrap();
+        assert!(has_a_writer(&file));
+        drop(writer);
+        let reader = std::fs::File::open(&file).unwrap();
+        assert!(!has_a_writer(&file));
+        drop(reader);
+        std::fs::remove_dir_all(&folder).unwrap();
+        assert!(!has_a_writer(&file), "a file that is gone has none");
     }
 
     #[test]
