@@ -421,27 +421,160 @@ fn a_shared_capture_opens_with_the_first_canvas_and_closes_with_the_last() {
 fn a_failed_reopen_keeps_the_running_session() {
     let mut captures = SharedCaptures::new();
     let need = |rate: FrameRate| CaptureNeed {
-        key: camera("cam-a"),
+        key: display("main"),
         frame_rate: rate,
         canvases: vec![CanvasId::from_raw(1)],
     };
     let changes = captures.apply(&[need(FrameRate::FPS_30)], |_, rate| Ok::<_, &str>(rate));
-    assert_eq!(changes.opened, vec![camera("cam-a")]);
+    assert_eq!(changes.opened, vec![display("main")]);
 
     let changes = captures.apply(&[need(FrameRate::FPS_60)], |_, _| Err("busy"));
     assert_eq!(
         changes.failed,
         vec![FailedCapture {
-            key: camera("cam-a"),
+            key: display("main"),
             error: "busy",
         }]
     );
     assert_eq!(changes.retimed, vec![]);
-    assert_eq!(captures.session(&camera("cam-a")), Some(&FrameRate::FPS_30));
+    assert_eq!(captures.session(&display("main")), Some(&FrameRate::FPS_30));
+    assert_eq!(
+        captures.frame_rate(&display("main")),
+        Some(FrameRate::FPS_30)
+    );
+}
+
+/// A camera's session: the device is in use while one lives.
+struct Device {
+    frame_rate: FrameRate,
+    live: Rc<RefCell<usize>>,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        *self.live.borrow_mut() -= 1;
+    }
+}
+
+/// Opens a camera unless a session of it lives, or `refused` lists the
+/// rate; logs every open asked for.
+fn device_opener<'a>(
+    live: &'a Rc<RefCell<usize>>,
+    log: &'a RefCell<Vec<u32>>,
+    refused: &'a [FrameRate],
+) -> impl FnMut(&CaptureKey, FrameRate) -> Result<Device, &'static str> + 'a {
+    move |_, frame_rate| {
+        log.borrow_mut().push(frame_rate.num);
+        if *live.borrow() > 0 {
+            return Err("in use");
+        }
+        if refused.contains(&frame_rate) {
+            return Err("refused");
+        }
+        *live.borrow_mut() += 1;
+        Ok(Device {
+            frame_rate,
+            live: Rc::clone(live),
+        })
+    }
+}
+
+#[test]
+fn a_camera_is_closed_before_it_opens_faster_and_never_reopened_slower() {
+    let mut captures = SharedCaptures::new();
+    let (pc, mobile) = (CanvasId::from_raw(1), CanvasId::from_raw(2));
+    let need = |rate: FrameRate, canvases: Vec<CanvasId>| CaptureNeed {
+        key: camera("cam-a"),
+        frame_rate: rate,
+        canvases,
+    };
+    let live = Rc::new(RefCell::new(0));
+    let log = RefCell::new(Vec::new());
+
+    // The Mobile canvas at 30 fps opens the camera.
+    let changes = captures.apply(
+        &[need(FrameRate::FPS_30, vec![mobile])],
+        device_opener(&live, &log, &[]),
+    );
+    assert_eq!(changes.opened, vec![camera("cam-a")]);
+    // The PC canvas at 60 fps joins: the camera, which opens once, closes
+    // and opens again faster.
+    let changes = captures.apply(
+        &[need(FrameRate::FPS_60, vec![pc, mobile])],
+        device_opener(&live, &log, &[]),
+    );
+    assert!(changes.failed.is_empty(), "{:?}", changes.failed);
+    assert_eq!(
+        changes.retimed,
+        vec![Retimed {
+            key: camera("cam-a"),
+            from: FrameRate::FPS_30,
+            to: FrameRate::FPS_60,
+        }]
+    );
+    assert_eq!(changes.reshared, vec![camera("cam-a")]);
+    assert_eq!(
+        captures.frame_rate(&camera("cam-a")),
+        Some(FrameRate::FPS_60)
+    );
+    // The PC canvas stops: the Mobile one goes on reading the 60 fps
+    // session, which is not opened again.
+    let changes = captures.apply(
+        &[need(FrameRate::FPS_30, vec![mobile])],
+        device_opener(&live, &log, &[]),
+    );
+    assert!(changes.retimed.is_empty() && changes.closed.is_empty());
+    assert_eq!(changes.reshared, vec![camera("cam-a")]);
+    assert_eq!(
+        captures
+            .session(&camera("cam-a"))
+            .map(|device| device.frame_rate),
+        Some(FrameRate::FPS_60)
+    );
+    assert_eq!(*log.borrow(), vec![30, 60], "never two sessions at once");
+    assert_eq!(*live.borrow(), 1);
+    assert_eq!(captures.close_all(), vec![camera("cam-a")]);
+    assert_eq!(*live.borrow(), 0);
+}
+
+#[test]
+fn a_camera_that_cannot_open_faster_opens_again_at_its_former_rate() {
+    let mut captures = SharedCaptures::new();
+    let need = |rate: FrameRate| CaptureNeed {
+        key: camera("cam-a"),
+        frame_rate: rate,
+        canvases: vec![CanvasId::from_raw(1)],
+    };
+    let live = Rc::new(RefCell::new(0));
+    let log = RefCell::new(Vec::new());
+    captures.apply(&[need(FrameRate::FPS_30)], device_opener(&live, &log, &[]));
+    let changes = captures.apply(
+        &[need(FrameRate::FPS_60)],
+        device_opener(&live, &log, &[FrameRate::FPS_60]),
+    );
+    assert_eq!(
+        changes.failed,
+        vec![FailedCapture {
+            key: camera("cam-a"),
+            error: "refused",
+        }]
+    );
+    assert!(changes.retimed.is_empty() && changes.closed.is_empty());
     assert_eq!(
         captures.frame_rate(&camera("cam-a")),
         Some(FrameRate::FPS_30)
     );
+    assert_eq!(*log.borrow(), vec![30, 60, 30]);
+    assert_eq!(*live.borrow(), 1);
+
+    // When the former rate is refused too, the camera is closed.
+    let changes = captures.apply(
+        &[need(FrameRate::FPS_60)],
+        device_opener(&live, &log, &[FrameRate::FPS_60, FrameRate::FPS_30]),
+    );
+    assert_eq!(changes.closed, vec![camera("cam-a")]);
+    assert!(captures.is_empty());
+    assert_eq!(*live.borrow(), 0);
 }
 
 #[test]

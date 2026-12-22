@@ -177,6 +177,12 @@ impl<S> SharedCaptures<S> {
     /// new rate a session whose fastest canvas changed. A reopen opens
     /// the new session before the old one is dropped, so the canvases keep
     /// their frames; if it fails, the old session stays.
+    ///
+    /// A video device cannot be opened twice (ADR-0276): its session is
+    /// never reopened at a lower rate, the canvases left reading the
+    /// faster frames, and to go faster it is closed before it is opened
+    /// again; if that open fails, it is opened again at its former rate,
+    /// and closed for good when that fails too.
     pub fn apply<E>(
         &mut self,
         needs: &[CaptureNeed],
@@ -225,7 +231,12 @@ impl<S> SharedCaptures<S> {
                 }
                 continue;
             };
-            if held.frame_rate != need.frame_rate {
+            if need.key.kind == CaptureKind::VideoDevice {
+                if need.frame_rate.exceeds(held.frame_rate) {
+                    self.speed_up_device(need, &mut open, &mut changes);
+                    continue;
+                }
+            } else if held.frame_rate != need.frame_rate {
                 match open(&need.key, need.frame_rate) {
                     Ok(session) => {
                         let from = held.frame_rate;
@@ -249,6 +260,54 @@ impl<S> SharedCaptures<S> {
             }
         }
         changes
+    }
+
+    /// Reopen the video device of `need` faster: closed first, since it
+    /// opens once; opened again at its former rate when the faster open
+    /// fails, and closed for good when that fails too.
+    fn speed_up_device<E>(
+        &mut self,
+        need: &CaptureNeed,
+        open: &mut impl FnMut(&CaptureKey, FrameRate) -> Result<S, E>,
+        changes: &mut CaptureChanges<E>,
+    ) {
+        let Some(closed) = self.held.remove(&need.key) else {
+            return;
+        };
+        let from = closed.frame_rate;
+        drop(closed.session);
+        let reopened = match open(&need.key, need.frame_rate) {
+            Ok(session) => {
+                changes.retimed.push(Retimed {
+                    key: need.key.clone(),
+                    from,
+                    to: need.frame_rate,
+                });
+                Some((session, need.frame_rate))
+            }
+            Err(error) => {
+                changes.failed.push(FailedCapture {
+                    key: need.key.clone(),
+                    error,
+                });
+                open(&need.key, from).ok().map(|session| (session, from))
+            }
+        };
+        let Some((session, frame_rate)) = reopened else {
+            changes.closed.push(need.key.clone());
+            return;
+        };
+        if closed.canvases != need.canvases {
+            changes.reshared.push(need.key.clone());
+        }
+        self.held.insert(
+            need.key.clone(),
+            Held {
+                session,
+                frame_rate,
+                canvases: need.canvases.clone(),
+            },
+        );
     }
 
     /// Close every session.

@@ -1,0 +1,208 @@
+//! One pipeline per running canvas, over fake launchers: the primary
+//! canvas keeps the primary program, another enabled canvas gets outputs
+//! of its own made once, and nothing launches before an output starts.
+
+use std::sync::{Arc, Mutex};
+
+use openrecord_domain::canvas::{CanvasMode, CanvasSet, CanvasSettings, ConfiguredCanvas};
+use openrecord_domain::ids::CanvasId;
+
+use super::pipelines::{CanvasOutputs, CanvasPipelines, CanvasRefusal};
+use crate::in_memory::InMemoryPreferencesStore;
+use crate::ports::encoding::VideoCodec;
+use crate::ports::muxing::{Container, MuxingPort};
+use crate::ports::preferences::PreferencesStore;
+use crate::services::mux_loop::SyncPolicy;
+use crate::services::program_output::fakes::{wait_until, FakeLauncher, KeepingMuxing};
+use crate::services::program_output::{ProgramOutputs, ProgramRate, RecordingTarget};
+use crate::services::recording::RecordingOutput;
+
+/// What the factory was asked for: each canvas and its mode.
+type Made = Arc<Mutex<Vec<(CanvasId, CanvasMode, Arc<FakeLauncher>)>>>;
+
+struct Rig {
+    preferences: Arc<InMemoryPreferencesStore>,
+    primary: Arc<FakeLauncher>,
+    primary_outputs: Arc<ProgramOutputs>,
+    made: Made,
+    pipelines: CanvasPipelines<FakeLauncher>,
+}
+
+fn rig_with(composes: bool) -> Rig {
+    let preferences = Arc::new(InMemoryPreferencesStore::default());
+    let primary = Arc::new(FakeLauncher::new(VideoCodec::H264));
+    let muxing = Arc::new(KeepingMuxing::default()) as Arc<dyn MuxingPort>;
+    let primary_outputs = Arc::new(ProgramOutputs::new(
+        Arc::clone(&primary) as _,
+        Arc::clone(&muxing),
+    ));
+    let made: Made = Arc::default();
+    let seen = Arc::clone(&made);
+    let pipelines = CanvasPipelines::new(
+        Arc::clone(&preferences) as Arc<dyn PreferencesStore>,
+        Arc::clone(&primary),
+        Arc::clone(&primary_outputs),
+        muxing,
+        Arc::new(move |canvas: &ConfiguredCanvas| {
+            if !composes {
+                return None;
+            }
+            let launcher = Arc::new(FakeLauncher::new(VideoCodec::H264));
+            seen.lock()
+                .unwrap()
+                .push((canvas.id(), canvas.settings().mode, Arc::clone(&launcher)));
+            Some(launcher)
+        }),
+    );
+    Rig {
+        preferences,
+        primary,
+        primary_outputs,
+        made,
+        pipelines,
+    }
+}
+
+fn rig() -> Rig {
+    rig_with(true)
+}
+
+fn ids() -> (CanvasId, CanvasId) {
+    let set = CanvasSet::standard();
+    (set.canvases()[0].id(), set.canvases()[1].id())
+}
+
+fn target() -> RecordingTarget {
+    RecordingTarget {
+        container: Container::FMp4,
+        sync_policy: SyncPolicy::Never,
+        output: RecordingOutput {
+            sink: Box::new(Vec::<u8>::new()),
+            journal: None,
+        },
+    }
+}
+
+#[test]
+fn the_primary_canvas_keeps_the_primary_program() {
+    let rig = rig();
+    let (pc, _) = ids();
+    assert_eq!(rig.pipelines.primary(), Some(pc));
+    let pipeline = rig.pipelines.pipeline(pc).unwrap();
+    assert!(Arc::ptr_eq(&pipeline.outputs, &rig.primary_outputs));
+    assert!(Arc::ptr_eq(&pipeline.launcher, &rig.primary));
+    assert!(rig.made.lock().unwrap().is_empty(), "no launcher made");
+}
+
+#[test]
+fn another_enabled_canvas_gets_outputs_of_its_own_made_once_and_launched_by_its_output() {
+    let rig = rig();
+    let (_, mobile) = ids();
+    let first = rig.pipelines.pipeline(mobile).unwrap();
+    let again = rig.pipelines.outputs(mobile).unwrap();
+    assert!(Arc::ptr_eq(&first.outputs, &again));
+    assert!(!Arc::ptr_eq(&first.outputs, &rig.primary_outputs));
+    {
+        let made = rig.made.lock().unwrap();
+        assert_eq!(made.len(), 1);
+        assert_eq!((made[0].0, made[0].1), (mobile, CanvasMode::Mobile));
+    }
+    assert_eq!(rig.pipelines.made(), [mobile]);
+    // Made, not launched: nothing reads the canvas yet.
+    assert_eq!(
+        first.launcher.launches(),
+        Vec::<ProgramRate>::new(),
+        "not launched"
+    );
+
+    // A recording of the Mobile canvas launches its launcher alone.
+    first.outputs.start_recording(target()).unwrap();
+    assert_eq!(first.launcher.launches(), [ProgramRate::Recording]);
+    assert!(
+        rig.primary.launches().is_empty(),
+        "the PC program stays off"
+    );
+    first.launcher.capture.feed(3);
+    wait_until("the Mobile canvas's frames recorded", || {
+        first.outputs.is_recording()
+    });
+    first.outputs.stop_recording().unwrap();
+}
+
+#[test]
+fn a_disabled_or_unknown_canvas_is_refused_never_swapped() {
+    let rig = rig();
+    let (pc, mobile) = ids();
+    let mut set = CanvasSet::standard();
+    set.set_enabled(mobile, false).unwrap();
+    rig.preferences.save_canvas_set(Some(&set)).unwrap();
+    assert_eq!(
+        rig.pipelines.pipeline(mobile).unwrap_err(),
+        CanvasRefusal::Disabled
+    );
+    assert_eq!(
+        rig.pipelines.pipeline(CanvasId::from_raw(99)).unwrap_err(),
+        CanvasRefusal::Unknown
+    );
+    assert!(rig.pipelines.pipeline(pc).is_ok());
+    assert!(rig.made.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_build_that_composes_one_canvas_refuses_the_others_as_not_composed() {
+    let rig = rig_with(false);
+    let (pc, mobile) = ids();
+    assert_eq!(
+        rig.pipelines.pipeline(mobile).unwrap_err(),
+        CanvasRefusal::NotComposed
+    );
+    assert!(rig.pipelines.pipeline(pc).is_ok());
+}
+
+#[test]
+fn mobile_only_runs_the_mobile_canvas_on_the_primary_program() {
+    let rig = rig();
+    let (pc, mobile) = ids();
+    let mut set = CanvasSet::standard();
+    set.set_enabled(pc, false).unwrap();
+    rig.preferences.save_canvas_set(Some(&set)).unwrap();
+    assert_eq!(rig.pipelines.primary(), Some(mobile));
+    let pipeline = rig.pipelines.pipeline(mobile).unwrap();
+    assert!(Arc::ptr_eq(&pipeline.outputs, &rig.primary_outputs));
+    assert_eq!(
+        rig.pipelines.pipeline(pc).unwrap_err(),
+        CanvasRefusal::Disabled
+    );
+    assert!(rig.made.lock().unwrap().is_empty(), "no second pipeline");
+}
+
+#[test]
+fn an_idle_canvas_whose_mode_changed_is_made_again_a_busy_one_is_kept() {
+    let rig = rig();
+    let (_, mobile) = ids();
+    let first = rig.pipelines.pipeline(mobile).unwrap();
+    // The second canvas becomes a custom one while idle: a new launcher.
+    let mut set = CanvasSet::standard();
+    let square = CanvasSettings {
+        mode: CanvasMode::Custom,
+        ..set.get(mobile).unwrap().settings()
+    };
+    set.set_settings(mobile, square).unwrap();
+    rig.preferences.save_canvas_set(Some(&set)).unwrap();
+    let second = rig.pipelines.pipeline(mobile).unwrap();
+    assert!(!Arc::ptr_eq(&first.outputs, &second.outputs));
+    assert_eq!(rig.made.lock().unwrap()[1].1, CanvasMode::Custom);
+
+    // While it records, a mode change keeps it until it is idle.
+    second.outputs.start_recording(target()).unwrap();
+    rig.preferences
+        .save_canvas_set(Some(&CanvasSet::standard()))
+        .unwrap();
+    let kept = rig.pipelines.pipeline(mobile).unwrap();
+    assert!(Arc::ptr_eq(&kept.outputs, &second.outputs));
+    second.launcher.capture.feed(2);
+    second.outputs.stop_recording().unwrap();
+    let remade = rig.pipelines.pipeline(mobile).unwrap();
+    assert!(!Arc::ptr_eq(&remade.outputs, &second.outputs));
+    assert_eq!(rig.made.lock().unwrap().len(), 3);
+}

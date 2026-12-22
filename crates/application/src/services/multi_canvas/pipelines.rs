@@ -1,0 +1,242 @@
+//! One program pipeline per running canvas (TASK.md 5.5, 5.6 and 5.8;
+//! ADR-0276, after ADR-0130).
+//!
+//! The program the app always ran composes the first enabled canvas of
+//! the set: it is the *primary* canvas, and its [`ProgramOutputs`] are
+//! the ones Record and Go Live were built over. [`CanvasPipelines`] keeps
+//! that pipeline and gives every other enabled canvas outputs of its own,
+//! over a launcher made for that canvas by the composition root: its own
+//! scene, size, frame rate and encoder. A canvas's outputs are made the
+//! first time an output asks for them and launch nothing until a
+//! recording or a stream starts on them, so a canvas that nothing reads
+//! draws, captures and encodes nothing.
+//!
+//! A canvas that is not in the set or is turned off is refused
+//! ([`CanvasRefusal`]), never swapped for another one. When the launcher
+//! factory makes nothing for a canvas, this build composes one canvas
+//! only: the caller keeps its outputs on the primary program, as before
+//! this module.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use openrecord_domain::canvas::{CanvasMode, CanvasSet, ConfiguredCanvas};
+use openrecord_domain::ids::CanvasId;
+use thiserror::Error;
+use tracing::{info, warn};
+
+use crate::ports::muxing::MuxingPort;
+use crate::ports::preferences::PreferencesStore;
+use crate::services::program_output::{ProgramLauncher, ProgramOutputs};
+
+/// Why a canvas has no pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum CanvasRefusal {
+    /// The canvas is not in the set.
+    #[error("the chosen canvas no longer exists")]
+    Unknown,
+    /// The canvas is turned off.
+    #[error("the chosen canvas is turned off in Settings > Video")]
+    Disabled,
+    /// This build composes the primary canvas only.
+    #[error("this build composes one canvas only")]
+    NotComposed,
+    /// The canvases could not be read.
+    #[error("the canvases could not be read")]
+    Unreadable,
+}
+
+/// A canvas's launcher and the outputs over it.
+pub struct CanvasPipeline<L> {
+    /// The canvas.
+    pub canvas: CanvasId,
+    /// What launches its pipeline.
+    pub launcher: Arc<L>,
+    /// Its recording and stream.
+    pub outputs: Arc<ProgramOutputs>,
+}
+
+impl<L> Clone for CanvasPipeline<L> {
+    fn clone(&self) -> Self {
+        Self {
+            canvas: self.canvas,
+            launcher: Arc::clone(&self.launcher),
+            outputs: Arc::clone(&self.outputs),
+        }
+    }
+}
+
+impl<L> fmt::Debug for CanvasPipeline<L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CanvasPipeline")
+            .field("canvas", &self.canvas)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Makes the launcher of a canvas other than the primary one, or nothing
+/// when this build cannot compose it. Called when an output first asks
+/// for the canvas, at a start, and again when its mode changed: it may
+/// read what the primary program probed, but opens nothing.
+pub type LauncherFactory<L> = Arc<dyn Fn(&ConfiguredCanvas) -> Option<Arc<L>> + Send + Sync>;
+
+/// The outputs of each canvas, for the services that route outputs to
+/// canvases without knowing the launchers' type.
+pub trait CanvasOutputs: Send + Sync {
+    /// The canvas set as saved, the standard set when none is saved;
+    /// `None` when it cannot be read.
+    fn canvas_set(&self) -> Option<CanvasSet>;
+
+    /// The canvas the primary program composes: the first enabled one.
+    fn primary(&self) -> Option<CanvasId>;
+
+    /// The outputs of `canvas`.
+    ///
+    /// # Errors
+    ///
+    /// Why the canvas has none.
+    fn outputs(&self, canvas: CanvasId) -> Result<Arc<ProgramOutputs>, CanvasRefusal>;
+}
+
+/// A canvas's pipeline, kept with the mode it was made for.
+struct Kept<L> {
+    mode: CanvasMode,
+    pipeline: CanvasPipeline<L>,
+}
+
+/// The pipelines of the canvases; see the module documentation.
+pub struct CanvasPipelines<L> {
+    preferences: Arc<dyn PreferencesStore>,
+    primary_launcher: Arc<L>,
+    primary_outputs: Arc<ProgramOutputs>,
+    muxing: Arc<dyn MuxingPort>,
+    make: LauncherFactory<L>,
+    others: Mutex<BTreeMap<CanvasId, Kept<L>>>,
+}
+
+impl<L> fmt::Debug for CanvasPipelines<L> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CanvasPipelines")
+            .field("others", &lock(&self.others).len())
+            .finish_non_exhaustive()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether `outputs` record or stream now.
+fn busy(outputs: &ProgramOutputs) -> bool {
+    outputs.is_recording() || outputs.is_streaming()
+}
+
+impl<L: ProgramLauncher + 'static> CanvasPipelines<L> {
+    /// The pipelines of the canvases `preferences` keep: the primary
+    /// canvas on `primary_launcher` and its `primary_outputs`, every
+    /// other enabled canvas on a launcher `make` makes, its recordings
+    /// written by `muxing`.
+    #[must_use]
+    pub fn new(
+        preferences: Arc<dyn PreferencesStore>,
+        primary_launcher: Arc<L>,
+        primary_outputs: Arc<ProgramOutputs>,
+        muxing: Arc<dyn MuxingPort>,
+        make: LauncherFactory<L>,
+    ) -> Self {
+        Self {
+            preferences,
+            primary_launcher,
+            primary_outputs,
+            muxing,
+            make,
+            others: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// The pipeline of `canvas`: the primary program for the primary
+    /// canvas, outputs of its own for another enabled canvas.
+    ///
+    /// # Errors
+    ///
+    /// Why the canvas has no pipeline.
+    pub fn pipeline(&self, canvas: CanvasId) -> Result<CanvasPipeline<L>, CanvasRefusal> {
+        let set = self.canvas_set().ok_or(CanvasRefusal::Unreadable)?;
+        let configured = set.get(canvas).ok_or(CanvasRefusal::Unknown)?;
+        if !configured.enabled() {
+            return Err(CanvasRefusal::Disabled);
+        }
+        if primary_of(&set) == Some(canvas) {
+            return Ok(CanvasPipeline {
+                canvas,
+                launcher: Arc::clone(&self.primary_launcher),
+                outputs: Arc::clone(&self.primary_outputs),
+            });
+        }
+        let mode = configured.settings().mode;
+        let mut others = lock(&self.others);
+        // Canvases gone from the set, and idle ones whose mode changed,
+        // are made again: a launcher follows the scene of its mode.
+        others.retain(|id, kept| {
+            let current = set.get(*id).map(|found| found.settings().mode);
+            busy(&kept.pipeline.outputs) || current == Some(kept.mode)
+        });
+        if let Some(kept) = others.get(&canvas) {
+            return Ok(kept.pipeline.clone());
+        }
+        let Some(launcher) = (self.make)(configured) else {
+            return Err(CanvasRefusal::NotComposed);
+        };
+        let outputs = Arc::new(ProgramOutputs::new(
+            Arc::clone(&launcher) as Arc<dyn ProgramLauncher>,
+            Arc::clone(&self.muxing),
+        ));
+        info!(canvas = canvas.get(), "a canvas got a pipeline of its own");
+        let pipeline = CanvasPipeline {
+            canvas,
+            launcher,
+            outputs,
+        };
+        others.insert(
+            canvas,
+            Kept {
+                mode,
+                pipeline: pipeline.clone(),
+            },
+        );
+        Ok(pipeline)
+    }
+
+    /// The canvases other than the primary one whose outputs were made,
+    /// in identifier order.
+    #[must_use]
+    pub fn made(&self) -> Vec<CanvasId> {
+        lock(&self.others).keys().copied().collect()
+    }
+}
+
+/// The first enabled canvas of `set`.
+fn primary_of(set: &CanvasSet) -> Option<CanvasId> {
+    set.enabled().next().map(ConfiguredCanvas::id)
+}
+
+impl<L: ProgramLauncher + 'static> CanvasOutputs for CanvasPipelines<L> {
+    fn canvas_set(&self) -> Option<CanvasSet> {
+        match self.preferences.canvas_set() {
+            Ok(set) => Some(set.unwrap_or_else(CanvasSet::standard)),
+            Err(error) => {
+                warn!(%error, "the canvases could not be read");
+                None
+            }
+        }
+    }
+
+    fn primary(&self) -> Option<CanvasId> {
+        self.canvas_set().as_ref().and_then(primary_of)
+    }
+
+    fn outputs(&self, canvas: CanvasId) -> Result<Arc<ProgramOutputs>, CanvasRefusal> {
+        self.pipeline(canvas).map(|pipeline| pipeline.outputs)
+    }
+}

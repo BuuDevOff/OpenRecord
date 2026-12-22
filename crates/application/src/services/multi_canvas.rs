@@ -16,17 +16,41 @@
 //! Both are pure state machines: opening a capture is a closure the
 //! caller passes in, and closing one is dropping its handle, so the
 //! tests run on fakes and the adapters stay where they are.
+//!
+//! On the running pipeline (ADR-0276):
+//!
+//! - [`CanvasPipelines`] gives every enabled canvas a program pipeline of
+//!   its own, made when an output first asks for it, beside the primary
+//!   program that composes the first enabled canvas;
+//! - [`CanvasStreams`] streams each destination from the canvas its
+//!   profile takes (TASK.md 9.4b), one encoder per canvas, and
+//!   [`CanvasStatuses`] reads their statuses together;
+//! - [`CanvasCapturePort`] opens a source once for every canvas that
+//!   shows it, at the rate of the fastest one, so a camera both canvases
+//!   show is opened once.
 
+pub mod canvas_capture;
 mod captures;
+mod pipelines;
 mod plan;
+mod streams;
 
+#[cfg(test)]
+mod pipelines_tests;
+#[cfg(test)]
+mod streams_tests;
 #[cfg(test)]
 mod tests;
 
+pub use canvas_capture::CanvasCapturePort;
 pub use captures::{
     CaptureChanges, CaptureKey, CaptureKind, FailedCapture, Retimed, SharedCaptures,
+};
+pub use pipelines::{
+    CanvasOutputs, CanvasPipeline, CanvasPipelines, CanvasRefusal, LauncherFactory,
 };
 pub use plan::{
     captures_in, plan, CanvasDemand, CanvasPlan, CanvasRun, CaptureNeed, EncoderSession, OutputId,
     OutputRoute, RefusalReason, RefusedOutput,
 };
+pub use streams::{CanvasSplit, CanvasStatuses, CanvasStreams, CANVAS_STREAM_FAILED};
