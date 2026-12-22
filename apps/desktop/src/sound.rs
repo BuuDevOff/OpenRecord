@@ -11,8 +11,13 @@
 //!   routing records, read from the running engine's taps and encoded by
 //!   the shared encoder hub (ADR-0022), or why the recording has no
 //!   sound ([`NoSound`]): the recording then starts without audio.
-//! - [`AppAudio::stop`] stops the engine and every device stream, once,
-//!   at exit, after the last recording stopped.
+//! - The Monitor bus plays on its monitoring device only while the user
+//!   monitors an input, through [`MonitorOutputs`] (ADR-0254): every
+//!   plan the routing sends is guarded against feedback first, and the
+//!   output follows the monitoring device and the default device.
+//! - [`AppAudio::stop`] closes the monitor output, then stops the engine
+//!   and every device stream, once, at exit, after the last recording
+//!   stopped.
 //!
 //! The engine stamps its blocks on the media clock it is given, which
 //! must be the clock of the recordings that read it.
@@ -35,6 +40,7 @@ use openrecord_application::services::audio_encode_hub::AudioEncodeHub;
 use openrecord_application::services::audio_plan::build_plan;
 use openrecord_application::services::audio_plan::outputs::add_stream_outputs;
 use openrecord_application::services::audio_routing::AudioRoutingService;
+use openrecord_application::services::monitor_output::MonitorOutputs;
 use openrecord_application::services::program_output::ProgramAudio;
 use openrecord_application::services::recording_audio::{AudioRecordingPlan, RecordingAudio};
 use openrecord_audio::{AudioEngine, AudioEngineConfig};
@@ -153,6 +159,9 @@ enum Slot {
 struct Shared {
     slot: Mutex<Slot>,
     changed: Condvar,
+    /// The monitor output's owner while the engine runs a saved routing;
+    /// closed before the engine stops.
+    monitor: Mutex<Option<MonitorOutputs>>,
 }
 
 impl Shared {
@@ -163,6 +172,14 @@ impl Shared {
     fn set(&self, slot: Slot) {
         *self.lock() = slot;
         self.changed.notify_all();
+    }
+
+    fn new(slot: Slot) -> Self {
+        Self {
+            slot: Mutex::new(slot),
+            changed: Condvar::new(),
+            monitor: Mutex::new(None),
+        }
     }
 }
 
@@ -217,17 +234,18 @@ impl AppAudio {
         encoders: AudioEncoders,
     ) -> Self {
         let max_taps = parts.config.max_taps;
-        let shared = Arc::new(Shared {
-            slot: Mutex::new(Slot::Starting),
-            changed: Condvar::new(),
-        });
+        let shared = Arc::new(Shared::new(Slot::Starting));
         let starter = {
             let shared = Arc::clone(&shared);
             let routing = routing.clone();
             std::thread::Builder::new()
                 .name("openrecord-audio-start".into())
                 .spawn(move || {
-                    let slot = start_engine(parts, routing.as_deref());
+                    let (slot, monitor) = start_engine(parts, routing.as_ref());
+                    *shared
+                        .monitor
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) = monitor;
                     shared.set(slot);
                 })
         };
@@ -255,10 +273,7 @@ impl AppAudio {
     #[must_use]
     pub fn unavailable(reason: NoSound, encoders: AudioEncoders) -> Self {
         Self {
-            shared: Arc::new(Shared {
-                slot: Mutex::new(Slot::Unavailable(reason)),
-                changed: Condvar::new(),
-            }),
+            shared: Arc::new(Shared::new(Slot::Unavailable(reason))),
             starter: Mutex::new(None),
             routing: None,
             hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
@@ -274,10 +289,7 @@ impl AppAudio {
     #[must_use]
     pub fn still_starting(encoders: AudioEncoders) -> Self {
         Self {
-            shared: Arc::new(Shared {
-                slot: Mutex::new(Slot::Starting),
-                changed: Condvar::new(),
-            }),
+            shared: Arc::new(Shared::new(Slot::Starting)),
             starter: Mutex::new(None),
             routing: None,
             hub: Arc::new(AudioEncodeHub::new(Arc::clone(&encoders.port))),
@@ -478,9 +490,9 @@ impl AppAudio {
         })
     }
 
-    /// Stop the engine and every device stream, after waiting for a start
-    /// in flight. Later recordings have no sound. Returns whether an
-    /// engine was running.
+    /// Close the monitor output, then stop the engine and every device
+    /// stream, after waiting for a start in flight. Later recordings have
+    /// no sound. Returns whether an engine was running.
     pub fn stop(&self) -> bool {
         let starter = self
             .starter
@@ -491,6 +503,16 @@ impl AppAudio {
             if starter.join().is_err() {
                 warn!("the audio engine's start thread panicked");
             }
+        }
+        // The output plays on until it is closed: before the engine.
+        let monitor = self
+            .shared
+            .monitor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(monitor) = monitor {
+            monitor.stop();
         }
         let previous = std::mem::replace(&mut *self.shared.lock(), Slot::Stopped);
         self.shared.changed.notify_all();
@@ -594,37 +616,52 @@ impl AudioMeterLevels for EngineMeterLevels {
     }
 }
 
-/// Start the engine and give it the routing. Runs on the start thread.
-fn start_engine(parts: EngineParts, routing: Option<&AudioRoutingService>) -> Slot {
+/// Start the engine and give it the routing, with the monitor output's
+/// owner for a saved routing. Runs on the start thread.
+fn start_engine(
+    parts: EngineParts,
+    routing: Option<&Arc<AudioRoutingService>>,
+) -> (Slot, Option<MonitorOutputs>) {
     let EngineParts {
         config,
         devices,
         realtime,
         clock,
     } = parts;
-    let engine = match AudioEngine::start(&config, devices, clock, realtime) {
+    let engine = match AudioEngine::start(&config, Arc::clone(&devices), clock, realtime) {
         Ok(engine) => Arc::new(engine),
         Err(error) => {
             warn!(%error, "the audio engine did not start: recordings have no sound");
-            return Slot::Unavailable(NoSound::EngineFailed);
+            return (Slot::Unavailable(NoSound::EngineFailed), None);
         }
     };
+    // The saved routing can monitor: its plans are guarded and its
+    // monitor output owned from the first one. Nothing plays until the
+    // user monitors an input.
     let applied = match routing {
-        Some(routing) => routing
-            .attach_engine(Arc::clone(&engine) as Arc<dyn AudioEnginePort>)
-            .map_err(|error| error.to_string()),
+        Some(routing) => MonitorOutputs::attach(
+            Arc::clone(routing),
+            Arc::clone(&engine) as Arc<dyn AudioEnginePort>,
+            devices,
+        )
+        .map(Some)
+        .map_err(|error| error.to_string()),
         None => match default_routing() {
             Some(default) => engine
                 .apply(build_plan(&default))
+                .map(|()| None)
                 .map_err(|error| error.to_string()),
             None => Err("the default routing does not validate".to_owned()),
         },
     };
-    if let Err(error) = applied {
-        warn!(%error, "the audio engine refused the routing: recordings have no sound");
-        engine.shutdown();
-        return Slot::Unavailable(NoSound::Routing);
-    }
+    let monitor = match applied {
+        Ok(monitor) => monitor,
+        Err(error) => {
+            warn!(%error, "the audio engine refused the routing: recordings have no sound");
+            engine.shutdown();
+            return (Slot::Unavailable(NoSound::Routing), None);
+        }
+    };
     info!(
         routing = if routing.is_some() {
             "saved"
@@ -633,8 +670,12 @@ fn start_engine(parts: EngineParts, routing: Option<&AudioRoutingService>) -> Sl
         },
         "the audio engine runs the routing"
     );
-    Slot::Running(engine)
+    (Slot::Running(engine), monitor)
 }
+
+#[cfg(test)]
+#[path = "sound_monitor_tests.rs"]
+mod monitor_tests;
 
 #[cfg(test)]
 mod tests {
