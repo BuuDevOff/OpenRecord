@@ -93,6 +93,8 @@ if ($Previous) {
     if ($now.Digest -ne $built) { throw 'the upgrade kept the old program' }
     if ($now.Version -ne $new.Version) { throw "the upgrade left version $($now.Version)" }
     Assert-Settings 'on the upgrade'
+    # The older installer may have made the shortcut without the id.
+    Assert-AppId
 
     $back = Install-Setup $Previous
     if ($back.Digest -ne $old.Digest) { throw 'the rollback did not bring the old program back' }
