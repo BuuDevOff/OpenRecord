@@ -17,6 +17,7 @@
 
 mod account_links;
 mod accounts;
+mod adaptive;
 mod appearance;
 mod audio_devices;
 mod audio_settings;
@@ -109,6 +110,8 @@ pub struct SettingsView {
     system: system_report::SystemSection,
     /// The Advanced page: the settings backup (ADR-0159).
     backup: backup::BackupSection,
+    /// The Advanced page: the adaptive resource policy (ADR-0266).
+    adaptive: adaptive::AdaptiveSection,
     /// The Accounts page: the accounts linked to destinations
     /// (ADR-0253).
     accounts: account_links::AccountLinksState,
@@ -169,6 +172,7 @@ impl SettingsView {
             camera: virtual_camera::CameraPage::default(),
             system: system_report::SystemSection::default(),
             backup: backup::BackupSection::default(),
+            adaptive: adaptive::AdaptiveSection::default(),
             accounts: account_links::AccountLinksState::default(),
             audio_summary: status_pages::AudioSummary::default(),
             audio_edits: audio_settings::AudioEdits::default(),

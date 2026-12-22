@@ -330,6 +330,7 @@ pub(super) const ENTRIES: &[Entry] = &[
         Text::Key(Key::SystemTitle),
         Some(Key::SearchWordsSystem),
     ),
+    section(C::Advanced, Text::Key(Key::AdaptiveSection), None),
     // Privacy.
     section(C::Privacy, Text::Key(Key::PrivacySent), None),
     section(C::Privacy, Text::Key(Key::PrivacyKept), None),
