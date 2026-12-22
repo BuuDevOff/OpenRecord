@@ -95,7 +95,7 @@ impl PackagePath {
 }
 
 /// Whether Windows keeps `segment` as it is written.
-fn is_portable(segment: &str) -> bool {
+pub(crate) fn is_portable(segment: &str) -> bool {
     if segment.ends_with(['.', ' ']) || segment.contains(['<', '>', '"', '|', '?', '*']) {
         return false;
     }

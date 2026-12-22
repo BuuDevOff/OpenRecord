@@ -181,6 +181,12 @@ fn bodies_outside_protocol_one_are_refused() {
         br#"{"type":"request","id":1,"call":{"op":"notify","text":"a","x":1}}"#,
         br#"{"type":"welcome","protocol":1,"plugin_id":"a.b"}"#,
         b"\xFF\xFE",
+        br#"["goodbye"]"#,
+        br#"["pong",1]"#,
+        br#"["request",1,["notify","hi"]]"#,
+        br#"["welcome",1,"org.openrecord.example","1.0.0"]"#,
+        br#"{"type":"request","id":1,"call":["notify","hi"]}"#,
+        br#"{"type":"welcome","protocol":1,"plugin_id":["a"],"plugin_version":"1.0.0"}"#,
     ];
     for body in refused {
         assert_eq!(
@@ -190,6 +196,18 @@ fn bodies_outside_protocol_one_are_refused() {
             String::from_utf8_lossy(body)
         );
     }
+}
+
+#[test]
+fn a_host_hello_with_its_granted_list_is_read() {
+    let body = br#"{"type":"hello","protocol":1,"host_api":"0.1.0","plugin_id":"a.b","granted":["notify"]}"#;
+    assert!(matches!(
+        read_host(&framed(body)),
+        Ok(Some(HostMessage::Hello { .. }))
+    ));
+    let bad =
+        br#"{"type":"hello","protocol":1,"host_api":"0.1.0","plugin_id":"a.b","granted":[1]}"#;
+    assert_eq!(read_host(&framed(bad)), Err(ProtocolError::Malformed));
 }
 
 #[test]
@@ -223,4 +241,9 @@ fn calls_keep_the_field_rules() {
     assert!(!store("..").is_well_formed());
     assert!(!store(".hidden").is_well_formed());
     assert!(!store("-flag").is_well_formed());
+    assert!(!store("nul").is_well_formed());
+    assert!(!store("com1.txt").is_well_formed());
+    assert!(!store("lpt9").is_well_formed());
+    assert!(!store("name.").is_well_formed());
+    assert!(store("console").is_well_formed());
 }

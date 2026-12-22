@@ -8,8 +8,9 @@
 //! - a **frame** is a 4-byte little-endian length `n`, from 1 to
 //!   [`MAX_FRAME_BYTES`], then `n` bytes of one UTF-8 JSON object;
 //! - the object's `"type"` names the message; a message this version does
-//!   not define, a field it does not define, a field given twice or a
-//!   field of the wrong type is refused ([`ProtocolError::Malformed`]);
+//!   not define, a field it does not define, a field given twice, a field
+//!   of the wrong type, or a message or call written as an array instead
+//!   of an object is refused ([`ProtocolError::Malformed`]);
 //! - the host speaks first with [`HostMessage::Hello`]; the plugin answers
 //!   [`PluginMessage::Welcome`] with the same [`PROTOCOL_VERSION`], its
 //!   identifier and its version, or is stopped.
@@ -24,7 +25,10 @@ use std::io::{self, Read, Write};
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use thiserror::Error;
+
+use crate::manifest::path::is_portable;
 
 /// The protocol version this build speaks. A plugin answering another
 /// version is stopped at the handshake.
@@ -122,7 +126,8 @@ pub enum Call {
     Store {
         /// 1 to [`MAX_KEY_BYTES`] bytes of ASCII lower-case letters,
         /// digits, `-`, `_` and `.`, starting with a letter or a digit
-        /// (so never `.` or `..`).
+        /// (so never `.` or `..`), and a name Windows keeps as written
+        /// (no trailing `.`, no device name such as `nul` or `com1`).
         key: String,
         /// Counted in bytes against the quota.
         value: String,
@@ -158,6 +163,7 @@ fn is_key(key: &str) -> bool {
         && key
             .bytes()
             .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.'))
+        && is_portable(key)
 }
 
 /// How the host answered a request.
@@ -259,9 +265,30 @@ pub fn read_frame<R: Read, M: DeserializeOwned>(
             ProtocolError::Io(error.kind())
         }
     })?;
+    // serde accepts an internally tagged enum written as an array whose
+    // first item is the tag; protocol 1 does not, so the shape is checked
+    // first. The typed decode then refuses repeated fields, which a
+    // `Value` would silently keep the last of.
+    let value: Value = serde_json::from_slice(&body).map_err(|_| ProtocolError::Malformed)?;
+    if !is_message_shape(&value) {
+        return Err(ProtocolError::Malformed);
+    }
     serde_json::from_slice(&body)
         .map(Some)
         .map_err(|_| ProtocolError::Malformed)
+}
+
+/// Whether `value` is an object whose only array is a `"granted"` list of
+/// strings: no message or call of protocol 1 is written as an array.
+fn is_message_shape(value: &Value) -> bool {
+    fn fields_have_shape(fields: &serde_json::Map<String, Value>) -> bool {
+        fields.iter().all(|(key, value)| match value {
+            Value::Array(items) => key == "granted" && items.iter().all(Value::is_string),
+            Value::Object(inner) => fields_have_shape(inner),
+            _ => true,
+        })
+    }
+    matches!(value, Value::Object(fields) if fields_have_shape(fields))
 }
 
 #[cfg(test)]

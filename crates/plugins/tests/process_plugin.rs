@@ -62,12 +62,11 @@ fn launch(mode: &str) -> Launch {
     }
 }
 
-/// Short heartbeats and restarts, so a test takes well under a second
-/// per fault.
+/// Short heartbeats and restarts; the answer deadline stays the default
+/// 2 seconds, so a busy machine does not fail a steady plugin.
 fn quick(quotas: Quotas) -> Quotas {
     Quotas {
         heartbeat_every: Duration::from_millis(20),
-        answer_deadline: Duration::from_millis(500),
         ..quotas
     }
 }

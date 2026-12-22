@@ -62,7 +62,7 @@
 //! `files[3].sha256`, and never repeat what the manifest holds.
 
 mod json;
-mod path;
+pub(crate) mod path;
 pub(crate) mod wire;
 
 use std::collections::HashSet;
