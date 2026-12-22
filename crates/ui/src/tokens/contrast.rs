@@ -1,17 +1,18 @@
 //! WCAG 2.2 contrast of every text colour and every identifying control
-//! colour of the palette on every surface it is drawn on, in both themes,
-//! opaque and as glass at the default settings over 27 backdrops.
+//! colour of the palette on every surface it is drawn on, in both themes:
+//! opaque and as glass at the default settings over 27 backdrops, and on
+//! every panel over 517 backdrops at every window opacity and blur.
 //!
 //! Text needs 4.5:1 (success criterion 1.4.3; the type scale has no text
 //! large enough for 3:1, so every text colour is held to 4.5:1); control
-//! outlines, the focus ring and the knob of a switch need 3:1 (1.4.11).
-//! `theme.rs` adds the sweep at the thinnest panels over 517 backdrops.
+//! outlines, the focus ring, the knob of a switch and the outline of a
+//! lit control need 3:1 (1.4.11).
 //! `cargo test -p openrecord-ui --lib tokens::contrast -- --nocapture`
 //! prints the lowest ratio of each pair.
 
 use gpui::{Hsla, Rgba};
 
-use crate::theme::{Palette, ThemeKind, ThemeSettings};
+use crate::theme::{Palette, Percent, ThemeKind, ThemeSettings};
 use crate::tokens::with_alpha;
 
 /// WCAG 2.2 minimum for text (1.4.3, level AA).
@@ -140,11 +141,14 @@ impl Surface {
     }
 }
 
+/// Picks one colour out of a palette.
+type PaletteColor = fn(&Palette) -> Hsla;
+
 /// One colour of the palette, the surfaces it is drawn on and the ratio
 /// it needs there.
 struct Pair {
     name: &'static str,
-    color: fn(&Palette) -> Hsla,
+    color: PaletteColor,
     on: &'static [Surface],
     minimum: f32,
 }
@@ -164,9 +168,10 @@ const PANELS: &[Surface] = &[
 /// The wells a switch track is drawn as.
 const WELLS: &[Surface] = &[Surface::Well, Surface::WellStrong];
 
-/// Every pair the views draw. Captions, accent and error text sit on
-/// panels; the bare window carries only the title bar and page headers,
-/// in primary and muted text.
+/// Every pair the views draw. Captions (faint text), accent text and lit
+/// controls sit on panels; the bare window carries the title bar, page
+/// headers and notes in primary and muted text, and the errors of a
+/// Settings page.
 const PAIRS: &[Pair] = &[
     Pair {
         name: "text",
@@ -195,7 +200,8 @@ const PAIRS: &[Pair] = &[
     Pair {
         name: "error_text",
         color: |p| p.error_text,
-        on: PANELS,
+        // Settings pages put an error under their header, outside panels.
+        on: &Surface::ALL,
         minimum: TEXT,
     },
     Pair {
@@ -214,6 +220,12 @@ const PAIRS: &[Pair] = &[
         name: "knob_off",
         color: |p| p.knob_off,
         on: WELLS,
+        minimum: CONTROL,
+    },
+    Pair {
+        name: "lit_edge",
+        color: |p| p.lit_edge,
+        on: PANELS,
         minimum: CONTROL,
     },
 ];
@@ -309,6 +321,139 @@ fn text_on_lit_fills_meets_wcag_aa() {
             let contrast = ratio(knob, track);
             assert!(contrast >= CONTROL, "knob at {contrast:.2}:1");
         }
+    }
+}
+
+/// What can show through a see-through window, as in the sweep of
+/// `theme.rs`: an 8 x 8 x 8 grid over the sRGB cube, then black, white and
+/// the saturated primaries named again.
+fn busy_backdrops() -> Vec<Hsla> {
+    let level = |step: u8| f32::from(step) / 7.0;
+    let mut colors: Vec<Hsla> = (0..8_u8)
+        .flat_map(|r| (0..8_u8).flat_map(move |g| (0..8_u8).map(move |b| (r, g, b))))
+        .map(|(r, g, b)| {
+            Hsla::from(Rgba {
+                r: level(r),
+                g: level(g),
+                b: level(b),
+                a: 1.0,
+            })
+        })
+        .collect();
+    colors.extend(
+        [
+            0x0000_0000,
+            0x00FF_FFFF,
+            0x00FF_0000,
+            0x0000_FF00,
+            0x0000_00FF,
+        ]
+        .map(|hex| with_alpha(hex, 1.0)),
+    );
+    colors
+}
+
+/// Glass settings across the whole range: window opacity every 5 points
+/// and blur every 10, the other settings at their defaults. The panels
+/// are at their floor below 68 % opacity, the window tint clear at 0 %.
+fn every_glass_setting(theme: ThemeKind) -> Vec<ThemeSettings> {
+    (0..=20_u8)
+        .flat_map(|opacity| (0..=10_u8).map(move |blur| (opacity * 5, blur * 10)))
+        .map(|(opacity, blur)| ThemeSettings {
+            theme,
+            window_opacity: Percent::new(opacity),
+            blur: Percent::new(blur),
+            ..ThemeSettings::default()
+        })
+        .collect()
+}
+
+/// The lowest ratio of `color` on the surfaces `on` over every busy
+/// backdrop at every glass setting, and where it falls.
+fn lowest_over_every_setting(
+    theme: ThemeKind,
+    color: PaletteColor,
+    on: &[Surface],
+) -> (f32, String) {
+    let backdrops = busy_backdrops();
+    let mut lowest = (f32::MAX, String::new());
+    for settings in every_glass_setting(theme) {
+        let palette = settings.palette();
+        let color = color(&palette);
+        for surface in on {
+            for backdrop in &backdrops {
+                let under = surface.over(&palette, *backdrop);
+                let contrast = ratio(over(color, under), under);
+                if contrast < lowest.0 {
+                    let rgb = Rgba::from(*backdrop);
+                    lowest = (
+                        contrast,
+                        format!(
+                            "on {} at {} % opacity, {} % blur, backdrop {:.0} {:.0} {:.0}",
+                            surface.name(),
+                            settings.window_opacity.get(),
+                            settings.blur.get(),
+                            rgb.r * 255.0,
+                            rgb.g * 255.0,
+                            rgb.b * 255.0,
+                        ),
+                    );
+                }
+            }
+        }
+    }
+    lowest
+}
+
+#[test]
+fn every_panel_colour_meets_wcag_aa_at_every_opacity_and_blur() {
+    // Every pair but those on the bare window: at 0 % opacity the window
+    // tint is clear and nothing lies between that text and the backdrop.
+    let mut failures = Vec::new();
+    for theme in ThemeKind::ALL {
+        println!("{theme:?}, 517 backdrops, every opacity and blur, lowest ratios:");
+        for pair in PAIRS {
+            let on: Vec<Surface> = pair
+                .on
+                .iter()
+                .copied()
+                .filter(|surface| *surface != Surface::Window)
+                .collect();
+            let (lowest, at) = lowest_over_every_setting(theme, pair.color, &on);
+            println!("  {:<15} {lowest:.2}:1 {at}", pair.name);
+            if lowest < pair.minimum {
+                failures.push(format!(
+                    "{theme:?}: {} at {lowest:.2}:1 {at}, needs {}:1",
+                    pair.name, pair.minimum
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_lit_control_shows_by_its_outline_where_its_fill_does_not() {
+    // The violet of a switch that is on and of a slider's fill, at both
+    // ends of their gradients: measured, not required. Where it falls
+    // under 3:1 against the panel, the lit outline still shows the
+    // control's extent (the pair `lit_edge` above holds it to 3:1).
+    let fills: [(&str, PaletteColor); 3] = [
+        ("accent_bottom", |p| p.shared.accent_bottom),
+        ("accent_top", |p| p.shared.accent_top),
+        ("accent_hover", |p| p.shared.accent_hover),
+    ];
+    for theme in ThemeKind::ALL {
+        for (name, fill) in fills {
+            let (lowest, at) = lowest_over_every_setting(theme, fill, PANELS);
+            println!("{theme:?}: lit fill {name} {lowest:.2}:1 {at}");
+        }
+        let (edge, at) = lowest_over_every_setting(theme, |p| p.lit_edge, PANELS);
+        println!("{theme:?}: lit outline {edge:.2}:1 {at}");
+        assert!(
+            edge >= CONTROL,
+            "{theme:?}: lit outline at {edge:.2}:1 {at}"
+        );
     }
 }
 
