@@ -1,7 +1,6 @@
-//! The Language section, at the foot of the Appearance page (ADR-0118):
+//! The Language section, at the top of the General page (ADR-0118):
 //! which language the interface speaks, System (the computer's display
 //! language) or one picked here, and what System gives on this computer.
-//! It moves to the General page once that page has its own view.
 //!
 //! The choice applies at once, to every window. It is kept in memory: the
 //! preferences port has no field for it yet, so it resets when Open
@@ -62,7 +61,7 @@ impl SettingsView {
                 locale::choose(*choice, cx);
             }
         });
-        let focus = self.focus.get("appearance-language", 0, cx);
+        let focus = self.focus.get("general-language", 0, cx);
         let ringed = self.visible_focus.as_ref() == Some(&focus);
         let title = text(Key::LanguageTitle, language);
         let choices = segmented(

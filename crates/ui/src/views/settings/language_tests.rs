@@ -121,7 +121,7 @@ fn a_french_system_opens_the_page_in_french() {
 
 #[test]
 fn the_language_is_chosen_from_the_keyboard_and_applies_at_once() {
-    let (mut cx, view) = open_on(&["fr-FR"], SettingsCategory::Appearance);
+    let (mut cx, view) = open_on(&["fr-FR"], SettingsCategory::General);
     let language = |cx: &mut VisualTestContext| cx.update(|_, cx| locale::language(cx));
     let choice = |cx: &mut VisualTestContext| cx.update(|_, cx| cx.global::<Locale>().choice());
     // System, on a French computer.
@@ -129,7 +129,7 @@ fn the_language_is_chosen_from_the_keyboard_and_applies_at_once() {
     assert_eq!(choice(&mut cx), LanguageChoice::System);
 
     let control = view.update(&mut cx, |view, cx| {
-        view.focus.get("appearance-language", 0, cx)
+        view.focus.get("general-language", 0, cx)
     });
     cx.update(|window, cx| window.focus(&control, cx));
     cx.run_until_parked();

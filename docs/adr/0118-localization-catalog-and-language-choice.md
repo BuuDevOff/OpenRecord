@@ -82,8 +82,7 @@ picks one, and the UI may not call the operating system itself
    `LC_ALL`, `LC_MESSAGES` and `LANG`, as gettext reads them.
 
 7. **The choice** is made in Settings, in the Language section at the
-   foot of the Appearance page (it moves to General once that page has
-   its own view): System, English, Français. System is translated; each language keeps its own
+   top of the General page: System, English, Français. System is translated; each language keeps its own
    name, as language menus do. The section says what System gives on
    this computer, what is translated so far, and that the choice resets
    when Open Record closes. Changing it sets the global and redraws every
