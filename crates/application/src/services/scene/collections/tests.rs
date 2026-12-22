@@ -497,3 +497,23 @@ fn nothing_is_woken_by_a_refused_switch() {
     assert!(two.collections.switch(&broken).is_err());
     assert_eq!(subscription.changed().now_or_never(), None);
 }
+
+/// `opened` tells a reader holding scene identifiers that they may name
+/// scenes of another collection: it grows with a switch only.
+#[test]
+fn only_a_switch_to_another_collection_counts_as_opened() {
+    let two = two();
+    let service = Arc::clone(two.collections.service());
+    assert_eq!(service.opened(), 0);
+    two.collections.switch(&two.alpha).unwrap();
+    assert!(two
+        .collections
+        .switch(&CollectionKey::new("missing"))
+        .is_err());
+    service.add_scene(None).unwrap();
+    assert_eq!(service.opened(), 0);
+    two.collections.switch(&two.gamma).unwrap();
+    assert_eq!(service.opened(), 1);
+    two.collections.switch(&two.alpha).unwrap();
+    assert_eq!(service.opened(), 2);
+}

@@ -42,6 +42,9 @@ struct State {
     ids: Ids,
     history: History,
     revision: u64,
+    /// Collections opened in place of the first one: one more at each
+    /// [`SceneService::open_document`].
+    opened: u64,
 }
 
 struct SaveStatus {
@@ -162,6 +165,7 @@ impl SceneService {
                 },
                 history: History::new(HISTORY_CAPACITY),
                 revision,
+                opened: 0,
             }),
             notifier: Notifier::new(Arc::clone(&shared)),
             revision: shared,
@@ -205,6 +209,17 @@ impl SceneService {
     #[must_use]
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
+    }
+
+    /// How many collections were opened in place of the first one (a
+    /// collection switch, ADR-0129). Identifiers are per collection, so a
+    /// reader that keeps scene identifiers (the studio, ADR-0078) tells by
+    /// this number that they may now name other scenes. Read it before the
+    /// snapshot it goes with: a switch in between is then seen at the next
+    /// read rather than missed.
+    #[must_use]
+    pub fn opened(&self) -> u64 {
+        self.state().opened
     }
 
     /// Notifications of every change.
@@ -1033,9 +1048,9 @@ impl SceneService {
     /// changes and the error is returned. Then, under the state lock so
     /// that no edit slips in between, calls `retarget` (which points the
     /// repository at the other collection: it must not block) and swaps
-    /// `document` in, repaired, with an empty history. The revision grows
-    /// and subscribers are woken. A document that repair changed is saved
-    /// again on the next flush.
+    /// `document` in, repaired, with an empty history. The revision and
+    /// [`opened`](Self::opened) grow and subscribers are woken. A document
+    /// that repair changed is saved again on the next flush.
     ///
     /// Blocks on the repository: call it off the UI thread.
     pub(super) fn open_document(
@@ -1065,6 +1080,7 @@ impl SceneService {
             next: repaired.next_id,
         };
         state.history = History::new(HISTORY_CAPACITY);
+        state.opened += 1;
         self.bump(&mut state);
         {
             let mut save = self.save_status();

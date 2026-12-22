@@ -286,6 +286,89 @@ fn removing_the_program_cuts_to_the_active_scene() {
     assert_eq!(studio.reconcile(), Vec::new());
 }
 
+/// A document of a collection named `name` holding `scenes`, numbered
+/// from the first identifier like every new collection.
+fn collection_document(name: &str, scenes: &[&str]) -> crate::ports::scenes::SceneDocument {
+    let service = SceneService::in_memory();
+    service.rename_collection(name).unwrap();
+    for scene in scenes {
+        service.add_scene(Some(scene)).unwrap();
+    }
+    service.document()
+}
+
+/// Identifiers are per collection (ADR-0129): after a switch, a Program
+/// kept by its number would show whatever scene of the new collection
+/// has that number. Every Program and Preview goes to the new active
+/// scene with a cut, studio mode stays on, and the scenes picked after
+/// the switch are kept.
+#[test]
+fn a_collection_switch_puts_the_new_active_scene_on_air_on_both_canvases() {
+    use crate::in_memory::InMemorySceneLibrary;
+    use crate::ports::scenes::SceneCollectionLibrary;
+    use crate::services::scene::SceneCollections;
+
+    let library = Arc::new(InMemorySceneLibrary::default());
+    library
+        .create(&collection_document("Gaming", &["Intro", "Game", "Outro"]))
+        .unwrap();
+    let talk = library
+        .create(&collection_document("Talk", &["Desk", "Guest"]))
+        .unwrap();
+    let collections = SceneCollections::open(library).unwrap().collections;
+    let scenes = Arc::clone(collections.service());
+    let ids = |names: &[&str]| -> Vec<SceneId> {
+        let snapshot = scenes.snapshot();
+        names
+            .iter()
+            .map(|name| {
+                snapshot
+                    .scenes()
+                    .iter()
+                    .find(|scene| scene.name == *name)
+                    .map(|scene| scene.id)
+                    .unwrap()
+            })
+            .collect()
+    };
+    let [_, game, outro] = ids(&["Intro", "Game", "Outro"])[..] else {
+        unreachable!()
+    };
+    let studio = StudioService::new(Arc::clone(&scenes));
+    studio.enter();
+    studio.set_preview(CanvasTarget::Both, game).unwrap();
+    studio.transition(CanvasTarget::Both).unwrap();
+    studio.set_preview(CanvasTarget::Both, outro).unwrap();
+    assert_eq!(programs(&studio), [Some(game); 2]);
+
+    collections.switch(&talk).unwrap();
+    let [desk, guest] = ids(&["Desk", "Guest"])[..] else {
+        unreachable!()
+    };
+    // Guest has Game's number: without the repair, Guest would go on air.
+    assert_eq!(guest, game);
+    assert_eq!(scenes.active(), Some(desk));
+    let changes = studio.reconcile();
+    assert_eq!(
+        changes,
+        StudioCanvas::ALL.map(|canvas| ProgramChange {
+            canvas,
+            from: Some(game),
+            to: Some(desk),
+            transition: Transition::CUT,
+        })
+    );
+    assert!(studio.is_enabled());
+    assert_eq!(programs(&studio), [Some(desk); 2]);
+    assert_eq!(previews(&studio), [Some(desk); 2]);
+
+    // Repaired once: a scene picked in the new collection stays on air.
+    studio.set_preview(CanvasTarget::Both, guest).unwrap();
+    studio.transition(CanvasTarget::Both).unwrap();
+    assert_eq!(studio.reconcile(), Vec::new());
+    assert_eq!(programs(&studio), [Some(guest); 2]);
+}
+
 #[test]
 fn a_refused_command_keeps_the_state_and_its_repair_for_later() {
     let show = show();

@@ -4,7 +4,9 @@
 //! 16:9 and Mobile 9:16) and, in studio mode, a Preview per canvas. It
 //! checks every scene against the [`SceneService`]'s collection and
 //! repairs references to removed scenes before each command, so a scene
-//! that is gone never goes on air.
+//! that is gone never goes on air. A collection switch removes every
+//! scene: identifiers are per collection (ADR-0129), so a Program kept
+//! across it could name another scene of the new collection.
 //!
 //! The Program of a canvas is what its recordings, streams and virtual
 //! camera receive; the Preview is a scene to compose for the user only.
@@ -80,6 +82,9 @@ struct State {
     studio: Studio,
     /// The last Program change of each canvas, PC first.
     last: [Option<LastChange>; 2],
+    /// The scene service's [`SceneService::opened`] the studio was last
+    /// repaired against.
+    opened: u64,
 }
 
 /// Studio mode on the PC and Mobile canvases. See the module
@@ -103,12 +108,14 @@ impl StudioService {
     /// Studio mode off, both canvases showing the scene service's active
     /// scene, and the default transition.
     pub fn new(scenes: Arc<SceneService>) -> Self {
+        let opened = scenes.opened();
         let studio = Studio::new(scenes.active());
         Self {
             scenes,
             state: Mutex::new(State {
                 studio,
                 last: [None; 2],
+                opened,
             }),
             revision: Arc::new(AtomicU64::new(0)),
             subscribers: Mutex::new(Vec::new()),
@@ -193,22 +200,33 @@ impl StudioService {
     /// was, repair included; so does a `scene` not in the collection the
     /// repair read. Returns the value and the Program changes of the
     /// repair and the command, in that order.
+    ///
+    /// After a collection switch the repair keeps no scene of the former
+    /// collection, even one whose identifier the new collection reuses:
+    /// every Program and Preview goes to the new active scene, with a cut.
     fn apply<T>(
         &self,
         scene: Option<SceneId>,
         command: impl FnOnce(&mut Studio) -> Result<(T, Vec<ProgramChange>), StudioError>,
     ) -> Result<(T, Vec<ProgramChange>), StudioError> {
+        // Before the snapshot: see `SceneService::opened`.
+        let opened = self.scenes.opened();
         let collection = self.scenes.snapshot();
         let fallback = self.scenes.active();
         if let Some(scene) = scene.filter(|scene| collection.scene(*scene).is_none()) {
             return Err(StudioError::UnknownScene(scene));
         }
         let mut state = self.state();
+        let switched = state.opened != opened;
         let before = state.studio;
         let mut studio = before;
-        let mut changes = studio.reconcile(|scene| collection.scene(scene).is_some(), fallback);
+        let mut changes = studio.reconcile(
+            |scene| collection.scene(scene).is_some() && (!switched || Some(scene) == fallback),
+            fallback,
+        );
         let (value, mut made) = command(&mut studio)?;
         changes.append(&mut made);
+        state.opened = opened;
         if studio == before {
             return Ok((value, changes));
         }
@@ -249,9 +267,10 @@ impl StudioService {
     }
 
     /// Bring the Programs and Previews back to the collection: a removed
-    /// scene gives way to the scene service's active scene, with a cut.
-    /// Call it when the scene service reports a change; every command
-    /// also does it first.
+    /// scene gives way to the scene service's active scene, with a cut,
+    /// and so does every scene after a collection switch. Call it when
+    /// the scene service reports a change; every command also does it
+    /// first.
     pub fn reconcile(&self) -> Vec<ProgramChange> {
         self.apply_changes(None, |_| Ok(Vec::new()))
             .unwrap_or_default()
