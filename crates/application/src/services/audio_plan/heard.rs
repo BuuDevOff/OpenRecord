@@ -7,11 +7,22 @@
 //! the monitoring device) is not heard, an input that reaches the bus
 //! through Master is, and while something is soloed only the soloed
 //! nodes are. The view never has to repeat the rules of `build_plan`.
+//!
+//! A node is heard when its signal reaches the bus through connections
+//! that carry it: unmuted, and not reading the post-fader signal of a
+//! muted node, the node itself included. A muted strip is therefore not
+//! heard through its post-fader routes, unlike in the plan's own check
+//! for doubled sends (`already_reaches`), which leaves the input's mute
+//! aside because the send it decides on would be silenced by it too.
 
-use openrecord_domain::audio_routing::{NodeRef, ValidatedRouting};
+use std::collections::BTreeSet;
 
-use super::{already_reaches, build_plan, node_key};
-use crate::ports::audio_engine::NodeKey;
+use openrecord_domain::audio_routing::{
+    InputId, NodeRef, RoutingDocument, TapPoint, ValidatedRouting,
+};
+
+use super::{build_plan, node_key};
+use crate::ports::audio_engine::{ConnectionPlan, NodeKey};
 
 /// The nodes whose signal reaches the routes' monitoring bus in the plan
 /// of `routing`, in the document's order; the bus itself is not listed.
@@ -30,8 +41,46 @@ pub fn heard_on_monitor(routing: &ValidatedRouting) -> Vec<NodeRef> {
     document
         .nodes()
         .filter(|node| *node != NodeRef::Bus(bus))
-        .filter(|node| already_reaches(document, &graph.connections, node_key(*node), target))
+        .filter(|node| carries(document, &graph.connections, node_key(*node), target))
         .collect()
+}
+
+/// Whether `from`'s signal reaches `target` through `connections` that
+/// carry it: unmuted, and not reading the post-fader signal of a muted
+/// node, `from` included.
+fn carries(
+    document: &RoutingDocument,
+    connections: &[ConnectionPlan],
+    from: NodeKey,
+    target: NodeKey,
+) -> bool {
+    let muted = |key: NodeKey| -> bool {
+        let node = match key {
+            NodeKey::Input(source) => NodeRef::Input(InputId::from_raw(source.0)),
+            NodeKey::Bus(id) => NodeRef::Bus(id),
+            NodeKey::Track(id) => NodeRef::Track(id),
+            NodeKey::Processor(id) => NodeRef::Processor(id),
+            _ => return false,
+        };
+        document.strip(node).is_some_and(|s| s.muted)
+    };
+    let mut seen = BTreeSet::from([from]);
+    let mut stack = vec![from];
+    while let Some(node) = stack.pop() {
+        if node == target {
+            return true;
+        }
+        let silenced = muted(node);
+        for connection in connections.iter().filter(|c| c.from == node && !c.muted) {
+            if silenced && connection.tap == TapPoint::PostFader {
+                continue;
+            }
+            if seen.insert(connection.to) {
+                stack.push(connection.to);
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -85,6 +134,10 @@ mod tests {
         let input = document.inputs.iter_mut().find(|i| i.id == id).unwrap();
         input.monitor = MonitorMode::MonitorOnly;
         assert_eq!(heard(&document), [mic]);
+        // Muted, its post-fader send carries nothing.
+        let input = document.inputs.iter_mut().find(|i| i.id == id).unwrap();
+        input.strip.muted = true;
+        assert_eq!(heard(&document), Vec::<NodeRef>::new());
     }
 
     #[test]
@@ -96,10 +149,24 @@ mod tests {
             .unwrap();
         let desktop = NodeRef::Input(document.inputs[0].id);
         assert_eq!(heard(&document), [desktop, mic, master]);
-        // A muted Master carries nothing past its fader.
+        // A muted Master carries nothing past its fader, its own signal
+        // included.
         document.buses[0].strip.muted = true;
         assert_eq!(document.buses[0].kind, BusKind::Master);
-        assert_eq!(heard(&document), [master]);
+        assert_eq!(heard(&document), Vec::<NodeRef>::new());
+        // A pre-fader route out of a muted node still carries it.
+        document.buses[0].strip.muted = false;
+        let NodeRef::Input(id) = mic else {
+            unreachable!()
+        };
+        let input = document.inputs.iter_mut().find(|i| i.id == id).unwrap();
+        input.strip.muted = true;
+        assert_eq!(heard(&document), [desktop, master]);
+        document
+            .connect_command(mic, monitor, TapPoint::PreFader)
+            .apply(&mut document)
+            .unwrap();
+        assert_eq!(heard(&document), [desktop, mic, master]);
     }
 
     #[test]
