@@ -60,16 +60,19 @@ pub struct JournalHeader {
     /// File name of the recording, relative to the journal's directory.
     pub media: String,
     /// Container of the recording, as [`journal_container`] names it:
-    /// `fmp4`, `mkv`, `webm`.
+    /// `fmp4`, `mkv`, `webm`, or `mp4` and `mov` for a recording written
+    /// as fragmented MP4 and finished in place at its stop (ADR-0264).
     pub container: String,
 }
 
 /// The name a journal header gives `container`. Recovery reads the
 /// recordings of fragmented MP4 (`fmp4`), Matroska (`mkv`) and WebM
-/// (`webm`) journals; classic MP4 (`mp4`) and MOV (`mov`) are named too,
-/// though `Recording::start` refuses them, so that a scan says why
-/// nothing of such a file can be recovered. Any other name is a container
-/// recovery does not handle.
+/// (`webm`) journals. A classic MP4 (`mp4`) or MOV (`mov`) journal is
+/// that of a recording written as fragmented MP4 and finished in place at
+/// its stop (ADR-0264): cut before its finish it is read as the
+/// fragmented MP4 it is, and finished it is whole. A classic file cut
+/// before its `moov` is reported as not recoverable. Any other name is a
+/// container recovery does not handle.
 #[must_use]
 pub const fn journal_container(container: Container) -> &'static str {
     match container {
@@ -79,6 +82,15 @@ pub const fn journal_container(container: Container) -> &'static str {
         Container::Mp4 => "mp4",
         Container::Mov => "mov",
     }
+}
+
+/// Whether a journal header's container is classic MP4 or MOV: a
+/// recording written as fragmented MP4 and finished in place at its stop
+/// (ADR-0264).
+pub(crate) fn finished_in_place(name: &str) -> bool {
+    [Container::Mp4, Container::Mov]
+        .into_iter()
+        .any(|container| journal_container(container) == name)
 }
 
 /// Whether a journal header's container is one [`journal_container`]
@@ -706,17 +718,20 @@ pub(crate) fn sync_parent(_path: &Path) -> io::Result<()> {
 
 /// Create the journal of the recording at `media`, next to it, with
 /// `header`; the header record and the journal's name are durable when
-/// this returns. The journal of a fragmented MP4 reads the recording back
-/// to record its fragment checksums ([`JournalWriter::with_media`]); when
-/// the recording cannot be opened for reading, its records carry none,
-/// and neither do those of any other container (a Matroska cluster has no
-/// checksum in the journal).
+/// this returns. The journal of a fragmented MP4, or of a recording
+/// finished in place as classic MP4 or MOV (fragmented while it records),
+/// reads the recording back to record its fragment checksums
+/// ([`JournalWriter::with_media`]); when the recording cannot be opened
+/// for reading, its records carry none, and neither do those of any other
+/// container (a Matroska cluster has no checksum in the journal).
 pub fn create_journal_file(
     media: &Path,
     header: &JournalHeader,
 ) -> io::Result<JournalWriter<File>> {
     let journal = JournalWriter::new(create_durable_file(&journal_path_for(media))?, header)?;
-    if header.container != journal_container(Container::FMp4) {
+    if header.container != journal_container(Container::FMp4)
+        && !finished_in_place(&header.container)
+    {
         return Ok(journal);
     }
     Ok(match File::open(media) {

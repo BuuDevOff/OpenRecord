@@ -31,8 +31,11 @@
 //!   rebuilds those bytes to compare. Checksums are not journaled for
 //!   them.
 //! - Classic MP4 and MOV files cut before their `moov` are reported as
-//!   not recoverable, with the reason ([`journal_container`] names their
-//!   journals; `Recording::start` refuses them).
+//!   not recoverable, with the reason. A recording chosen as classic MP4
+//!   or MOV is written as fragmented MP4 under a journal that names the
+//!   classic container and finished in place at its stop (ADR-0264): cut
+//!   before then it is recovered as the fragmented MP4 it is, with its
+//!   checksums, and finished it is whole.
 //! - Dismissal of a recording nothing can be recovered from (ADR-0126): a
 //!   small versioned marker, `<recording>.ordismissed`, binds the choice
 //!   to the recording and its journal as they were, and later scans report

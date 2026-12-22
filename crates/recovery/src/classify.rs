@@ -14,8 +14,8 @@ use openrecord_application::ports::recovery::{
 };
 
 use crate::journal::{
-    known_container, read_journal, JournalCheckpoint, JournalReadError, JournalState,
-    JOURNAL_VERSION,
+    finished_in_place, known_container, read_journal, JournalCheckpoint, JournalReadError,
+    JournalState, JOURNAL_VERSION,
 };
 use crate::naming::names_media;
 use crate::walk::{HeaderFailure, Stop, Walk, WalkOutcome};
@@ -212,9 +212,14 @@ fn status(
         }
         MediaRead::Read { len, walk } => (*len, walk),
     };
-    let finished_as_recorded = state
-        .and_then(|state| state.finalized)
-        .is_some_and(|finalized| finalized.committed.bytes_written == len);
+    // A recording finished in place as classic MP4 or MOV (ADR-0264)
+    // grew by its moov after its final record.
+    let finished_as_recorded = state.is_some_and(|state| {
+        state.finalized.is_some_and(|finalized| {
+            let written = finalized.committed.bytes_written;
+            written == len || (finished_in_place(&state.header.container) && written < len)
+        })
+    });
     let walk = match walked(walk, has_journal, finished_as_recorded) {
         Ok(walk) => walk,
         Err(status) => return status,
@@ -298,7 +303,8 @@ fn walked(
         }
         WalkOutcome::Header(_) if !has_journal => Err(NotARecording),
         // A classic file finished as its journal recorded it is whole and
-        // needs nothing; recordings are never classic (ADR-0070).
+        // needs nothing: a recording finished in place as classic MP4 or
+        // MOV at its stop (ADR-0264).
         WalkOutcome::Header(HeaderFailure::NotFragmented) if finished_as_recorded => Err(Clean),
         WalkOutcome::Header(HeaderFailure::NotFragmented) => {
             Err(Unrecoverable(Reason::NotFragmented))
