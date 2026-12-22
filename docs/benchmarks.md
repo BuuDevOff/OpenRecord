@@ -1,13 +1,17 @@
 # Open Record — benchmarks
 
 **Status:** component measurements, one whole-pipeline measurement
-(1080p60 screen recording) and two runs of the benchmark harness's CPU
+(1080p60 screen recording), two runs of the benchmark harness's CPU
 and WARP scenarios (on a busy machine, see
-[Benchmark harness](#benchmark-harness-adr-0221)) exist. No scenario
+[Benchmark harness](#benchmark-harness-adr-0221)) and the quality of
+the software encoder against x264 at equal bitrates
+([Quality](#quality-at-equal-bitrates-adr-0326)) exist. No scenario
 below (S-00 to S-10) has been run as specified, and no comparison with
-OBS or any other application has been run. The purpose of this
-document is to make the methodology explicit before such numbers are
-published, so that comparisons are reproducible and honest.
+OBS Studio itself has been run: that needs an idle machine, its GPU and
+its owner, and takes [one command per run](#the-owners-runs-adr-0326).
+The purpose of this document is to make the methodology explicit before
+such numbers are published, so that comparisons are reproducible and
+honest.
 
 ## Non-negotiables
 
@@ -29,24 +33,56 @@ published, so that comparisons are reproducible and honest.
 
 ## Reference application
 
-- OBS Studio version: the latest stable release of the official
-  Windows installer on the day of the first baseline run, installed
-  with a fresh profile and scene collection, its exact version written
-  next to the results and kept for every later comparison until the
-  owner moves the baseline on purpose
-  ([protocol](#obs-baseline-protocol-adr-0281)). None is pinned yet: no
-  OBS run has been made.
+- **OBS Studio 33.0.3**, published 2026-11-22 (ADR-0326): the archive
+  `OBS-Studio-33.0.3-Windows-x64.zip` of its GitHub release, SHA-256
+  `18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107`,
+  unpacked in portable mode with the profiles of `tools/bench/obs-profile`.
+  It stays the reference for every later comparison until the owner moves
+  it on purpose, and then every comparison is made again. No OBS run has
+  been made yet.
 - Open Record version: pinned per release tag, or by commit for runs
   between releases.
 
+### The owner's runs (ADR-0326)
+
+`tools/bench/owner-run.ps1` does the protocol below, one command at a
+time, from a PowerShell window in the repository. It downloads nothing,
+installs nothing and sends nothing, and leaves an installed OBS Studio
+alone. Close everything else first, and keep the computer on mains
+power.
+
+| Step | Command | Your time | Machine time |
+|---|---|---|---|
+| 1. Build | `tools\bench\owner-run.ps1 build` | – | 10 to 30 min |
+| 2. Every harness scenario, NVENC included, and the budgets | `tools\bench\owner-run.ps1 harness` | – | about 80 min |
+| 3. Unpack OBS, once | download the archive named above, then `tools\bench\owner-run.ps1 obs-setup -ObsZip <the archive>`; open it once, cancel its assistant, add a Display Capture | 3 min | – |
+| 4. One run of Open Record | `tools\bench\owner-run.ps1 app -Scenario S-02 -Run 1` | 1 min | 5.5 min |
+| 5. The same run of OBS | `tools\bench\owner-run.ps1 obs -Scenario S-02 -Run 1` | 1 min | 5.5 min |
+| 6. Runs 2 and 3 of each, alternated | the same with `-Run 2`, then `-Run 3` | 4 min | 22 min |
+| 7. The table | `tools\bench\owner-run.ps1 report` | – | seconds |
+| 8. Quality of NVENC on your own clip | `tools\bench\owner-run.ps1 quality -Clip <a video>` | – | about 20 min |
+
+Steps 4 to 7 for `S-02` are the first useful comparison: about 40
+minutes. The other scenarios are `S-00`, `S-01`, `S-03` to `S-07` and
+`S-10`; the script says what to set and what to press for each, and opens
+the loopback receivers of the streaming ones. Open Record starts with
+settings of its own (`bench-results\owner\app-settings`), as OBS does.
+Everything lands in `bench-results\owner`, which Git ignores; what is
+published is copied to `docs/benchmarks/<date>/` with a README.
+
+Not tried yet: the steps that start an application, and OBS 33.0.3
+reading the profiles (their names were checked against the program files
+of 32.2.2). If Settings > Output of the unpacked OBS does not show the
+settings below, stop there and say so.
+
 ### OBS baseline protocol (ADR-0281)
 
-Run by the owner on an idle reference machine. Nothing below has been
-run; it says how, so that the two applications are measured the same
-way.
+Run by the owner on an idle reference machine, with the script above.
+Nothing below has been run; it says how, so that the two applications
+are measured the same way.
 
-**Pin and record.** The OBS Studio version (Help > About, and the
-first lines of its log), every OBS plugin used and its version, the
+**Pin and record.** The OBS Studio version (the first lines of its log,
+which `attach-log` keeps), every OBS plugin used and its version, the
 Open Record commit or tag, the Windows build, the GPU model and driver
 version, the display mode and refresh rate, the power plan, and the
 clip (file name and SHA-256). Both applications run on the same
@@ -83,42 +119,44 @@ If the pinned OBS version cannot stream to three destinations at once
 used for it is named with its version beside the results, or those
 scenarios are left without an OBS figure.
 
-**Process counters, from outside both processes.** The same Windows
-performance counters for both, sampled once a second by `typeperf`
-(built into Windows) while the scenario runs, after a 30 s warm-up.
-`obs64` and its process id for OBS, `openrecord` and its process id
-for Open Record:
+**Process counters, from outside both processes.** `bench watch`
+samples either process once a second, after a 30 s warm-up, with the
+sampler of the harness and the counters of the app's own monitor
+(ADR-0015), read by their English names on any Windows:
 
 ```text
-typeperf "\Process(obs64)\% Processor Time" "\Process(obs64)\Working Set" "\Process(obs64)\Private Bytes" "\Processor(_Total)\% Processor Time" "\GPU Engine(*)\Utilization Percentage" "\GPU Process Memory(*)\Dedicated Usage" -si 1 -sc 300 -f CSV -o obs-S02-run1.csv
+bench watch --pid <process id> --application "OBS Studio 33.0.3" --scenario S-02 --run 1 --out bench-results\owner\runs
 ```
 
-Process CPU there is a percent of one core. The GPU columns are kept
-for the instances whose name starts with `pid_<process id>_`: per
-engine type (3D, VideoEncode, Copy) the sum over the process's
-instances, and the busiest engine, as Task Manager and ADR-0015 read
-them; dedicated video memory is the process's `GPU Process Memory`
-sum. System figures (all of `_Total`, every process's GPU instances)
-are reported beside, never mixed with, the process figures.
+It keeps process CPU (percent of the machine and of one core), working
+set, private bytes, the busiest GPU engine and the busiest of each type
+(3D, copy, video encode, video decode, as Task Manager reads them), and
+the process's dedicated video memory; and, beside them and never mixed
+with them, the CPU and the busiest GPU engine of the whole machine. The
+video memory of another process comes from Windows' `GPU Process Memory`
+counter, since DXGI tells a process only its own.
 
-**Media figures.** OBS: frames missed due to rendering lag, frames
-skipped due to encoding lag and the average time to render a frame,
-from its log and its Stats dock; dropped frames and bitrate per
-destination from its log. Open Record: the same columns from its log
-(the canvas's skipped slots and repeats, the encoder's lost frames,
-`EncodeLoopReport` latency p50/p95/p99, each destination's dropped
-frames and bytes sent) and its Performance panel. Encode latency has
-no OBS counterpart and is reported for Open Record alone. Quality:
-SSIM and PSNR of each recording against the clip at the same bitrate
-(`bench quality`, below), VMAF where the owner's FFmpeg has libvmaf.
+**Media figures.** `bench attach-log RUN.json LOG` reads what each
+application counted in its own log and adds the counts to the run; no
+line of the log is kept.
+
+| Figure | Open Record's log | OBS Studio's log |
+|---|---|---|
+| Frames encoded | `encoded` of `program pipeline stopped` | `Total frames output` |
+| Missed in rendering | `slots_skipped` | `Number of lagged frames due to rendering lag/stalls` |
+| Skipped in encoding | `skipped_busy` | `number of skipped frames due to encoding lag` |
+| Dropped by the network | `dropped_frames` of `stream destination counts` | `Number of dropped frames due to insufficient bandwidth/connection stalls` |
+| Encode latency p50, p95, p99 | `encode_p50_us` and the others | not logged: Open Record alone |
+
+Quality: SSIM, PSNR and VMAF at the same bitrate, below.
 
 **Repetitions.** Three runs of 300 s per scenario and application,
 alternated (Open Record, OBS, Open Record, ...), the machine idle and
-its system CPU recorded for every run. A run whose system CPU outside
-the measured process is above 5 % is redone. Results are the per-run
-means with their minimum, maximum and variance, and the raw CSV files
-and logs are published with them. No sentence comparing the two is
-written without those files.
+its system CPU recorded for every run. `bench report` gives the per-run
+means with their minimum, maximum and variance, and names the runs to
+redo: those with more than 5 % of the machine busy outside the measured
+process. The raw files are published with it. No sentence comparing the
+two is written without them.
 
 ### Comparing an encoder run with OBS
 
@@ -220,6 +258,26 @@ frame time or a cost: S-09 above measures those, and has not run.
 | Any AAC encoder | Linux, macOS | untested | no AAC adapter exists there |
 | Any hardware encoder (VA-API, VideoToolbox) | Linux, macOS | untested | no adapter exists |
 
+## Goals and budgets (ADR-0326)
+
+The goals of `TASK.md` 15.7, what shows each today, and its number. The
+numbers are in [`benchmarks/budgets.json`](benchmarks/budgets.json) and
+`bench check DIR` applies them to the results of a run:
+
+```text
+cargo run --release -p openrecord-tests --example bench -- check bench-results/owner/harness [--baseline DIR]
+```
+
+| Goal | Budget | Shown today by | Left |
+|---|---|---|---|
+| Stable 1080p60 (and 1440p60, 2160p60, Mobile, both canvases) | 59.9 frames a second into the encoder, feed to packet p95 under 16.7 ms, the canvas p99 under 8.3 ms | 1080p60 NVENC recordings at 59.1 to 60.0 fps, 0 dropped, p95 under 10 ms ([2026-12-12](#1080p60-screen-recording-gpu-and-cpu-paths-adr-0017-adr-0018)); the paced 2160p bench ([hot path](#encode-hot-path-adr-0050)) | `owner-run.ps1 harness` |
+| No unbounded memory growth | 16 MiB of working set over the measured window | `soak`: recording and two destinations, memory and handles bounded, 15 s in every CI run, 5 min by hand (+0.8 MiB over 500 start and stop cycles) | the 30 min and 4 h runs (`docs/testing/hardware-test-plan.md`, section 8) |
+| No avoidable frame copies | none from the screen to the encoder; one of each packet to the file | counted per device: `d3d11_transfers` and `d3d11_zero_copy` on WARP; [one packet copy](#mux-and-write-path-adr-0051) (`fmp4_writer_allocations`) | – |
+| No audio drift audible in long sessions | under 1 ms from the picture | three simulated hours (`long_session`) and one with two drifting clocks (`drift_two_clocks`), `openrecord-audio` | an hour with real devices, by ear |
+| No audio underrun | 0 blocks | – (12 blocks on a saturated machine, below) | `owner-run.ps1 harness` |
+| Recovery of committed segments under tested faults | every committed fragment, byte for byte | `faults`, `killed_multitrack`, `salvage`, `repair` and `checksums`, `openrecord-recovery`: full disk, lost permission, removed device, power cut, killed process | – |
+| No regression against the first idle run | 1.2 times its process CPU and private bytes | – | the run that becomes the baseline, then `--baseline` |
+
 ## Benchmark harness (ADR-0221)
 
 The `bench` example of `openrecord-tests` runs named scenarios with
@@ -232,11 +290,13 @@ it is missing.
 cargo build --release -p openrecord-tests --example bench
 cargo build --release -p openrecord-streaming --example bench_live
 cargo run --release -p openrecord-tests --example bench -- list
-cargo run --release -p openrecord-tests --example bench -- run [--scenarios a,b] [--trials 5] [--seconds 30] [--warmup 5] [--interval-ms 1000] [--out DIR]
+cargo run --release -p openrecord-tests --example bench -- run [--scenarios a,b] [--hardware] [--trials 5] [--seconds 30] [--warmup 5] [--interval-ms 1000] [--out DIR]
 ```
 
 Without `--scenarios`, `run` runs every scenario of the table below
-that the OS can run (`preview-warp` is Windows only).
+that the OS can run (`preview-warp` is Windows only), except those on
+the hardware GPU and NVENC: they need `--hardware`, and a machine whose
+GPU is idle (ADR-0326).
 
 ### Protocol
 
@@ -269,8 +329,9 @@ that the OS can run (`preview-warp` is Windows only).
   (times the logical processors).
 - On Windows each sample also keeps the busiest GPU engine of the
   process and of the machine (PDH `GPU Engine`, Task Manager's
-  definition) and the process's dedicated video memory (DXGI), as
-  ADR-0015's monitor reads them. The sample does not say which adapter
+  definition), since ADR-0326 the process's busiest engine of each type
+  (3D, copy, video encode, video decode), and the process's dedicated
+  video memory (DXGI), as ADR-0015's monitor reads them. The sample does not say which adapter
   the busiest engine belongs to. They are `null` on Linux and macOS.
 - Frame times are exact and per frame, inside the measured window
   (`FrameTimes`, ADR-0281): for each stage, frames counted, frames a
@@ -322,17 +383,21 @@ that the OS can run (`preview-warp` is Windows only).
 | `multistream-rav1e-720p30-3` | The same to three loopback ingest servers: one encoder, three destinations. S-07 with the CPU encoder. `bench_live`. |
 | `record-and-live-rav1e-720p30` | `live-rav1e-720p30-1` while recording from the same encoder (ADR-0072); the recording's packets are written as they come to a file in a temporary folder, not muxed (the MP4 muxer is not a dependency of the streaming crate). S-03 with the CPU encoder. `bench_live`. |
 
-Hardware GPU and NVENC scenarios are not run by the harness. `list`
-prints them with the commands below, for the owner to run on an idle
-GPU; they print their own figures, not the harness's JSON. The
-whole-app scenarios (S-00 to S-10 with the window) and the OBS
-baseline follow the protocol above.
+| `preview-d3d11` | As `preview-cpu`, drawn by the Direct3D 11 preview renderer on the default hardware adapter. S-01. `--hardware`. |
+| `record-nvenc-1080p60`, `-1440p60`, `-2160p60` | As the rav1e recordings, through the Direct3D 11 compositor and NVENC H.264: preset P4, low latency, CBR 12000, 24000 and 40000 kb/s with a 1 s buffer, 2 s GOP, no B-frames. The synthetic frames are uploaded from system memory (33 MB each at 2160p), which a screen capture does not need. `canvas_convert` is then the upload and the submission, not the GPU's own time. S-02, S-05, S-06. `--hardware`. |
+| `record-nvenc-mobile` | The Mobile canvas alone on that path. S-10. `--hardware`. |
+| `dual-canvas-nvenc` | The PC and Mobile canvases at once, one device, one NVENC session each. S-04. `--hardware`. |
+
+None of the `--hardware` scenarios has run yet. The Live scenarios have
+no NVENC form: the streaming crate does not depend on that adapter, so
+S-03 and S-07 on hardware are measured on the app, with the protocol
+above. Other runs on an idle GPU print their own figures, not the
+harness's JSON:
 
 | Run | Command |
 |-----|---------|
 | Preview on the Direct3D 11 renderer | `OPENRECORD_PREVIEW_RENDERERS=gpu cargo test --release -p openrecord-tests --test preview_live -- --ignored --nocapture --test-threads=1` |
 | 1080p60 screen recording, NVENC H.264 | `OPENRECORD_BENCH_RUNS=3 OPENRECORD_BENCH_SECONDS=60 cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_1080p60 -- --ignored --nocapture --test-threads=1` |
-| Full-motion source, NVENC H.264, 1440p60 | `OPENRECORD_BENCH_SIZE=2560x1440 cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture --test-threads=1` |
 | Full-motion source, NVENC H.264, 2160p60 | `OPENRECORD_BENCH_SIZE=3840x2160 cargo test --release -p openrecord-tests --test gpu_recording_live gpu_nvenc_h264_motion -- --ignored --nocapture --test-threads=1` |
 | NVENC encode hot path | `cargo test --release -p openrecord-tests --test encode_hot_path_bench -- --ignored --nocapture --test-threads=1` |
 
@@ -399,7 +464,6 @@ was 0 MiB in every scenario, WARP included):
 | `record-rav1e-720p30` | 87.36 / 104.71 / 107.80 | 83.75–95.71 (41.63) | 69.31–98.53 | 200.02 | 191.23 | 0.92 to 4.55 | 0.00 / 0.00 |
 | `record-rav1e-1080p60` | 84.35 / 95.35 / 106.24 | 73.63–90.20 (69.82) | 88.23–99.98 | 365.59 | 356.82 | 81.79 to 84.46 | 0.00 / 0.00 |
 | `record-rav1e-1440p60` | 87.25 / 101.68 / 109.40 | 79.63–95.80 (79.18) | 79.23–99.46 | 507.25 | 498.22 | 131.32 to 137.01 | 0.00 / 0.00 |
-| `audio-engine-8-tracks` | 2054 (2051–2054) | 75 (66–85) | 12 (11–13) | 0 (0–0) | 36720 (31092–49262) |
 | `record-rav1e-mobile` | 96.96 / 104.66 / 107.83 | 89.75–96.96 (15.78) | 78.61–86.84 | 370.83 | 362.37 | -2.06 to 64.52 | 0.00 / 0.00 |
 | `dual-canvas-rav1e` | 196.86 / 206.25 / 206.38 | 183.97–198.75 (59.89) | 70.59–88.14 | 696.89 | 688.38 | 76.91 to 169.64 | 0.00 / 0.00 |
 | `audio-engine-8-tracks` | 3.13 / 9.43 / 15.62 | 3.81–5.39 (0.78) | 87.73–97.50 | 31.63 | 21.55 | 0.15 to 0.27 | 0.00 / 0.00 |
@@ -435,6 +499,7 @@ them.
 
 | Audio | Blocks | Late blocks | Source underrun blocks | Tap overflow blocks | Largest lateness, µs (whole run) |
 |---|---|---|---|---|---|
+| `audio-engine-8-tracks` | 2054 (2051–2054) | 75 (66–85) | 12 (11–13) | 0 (0–0) | 36720 (31092–49262) |
 
 What the figures show, and what they do not:
 
@@ -488,8 +553,9 @@ Gaussian window, σ = 1.5, K1 = 0.01, K2 = 0.03, over the windows inside
 the plane; FFmpeg's `ssim` filter uses 8×8 windows on a 4-pixel grid,
 so its figures differ slightly. Unit tests check closed-form values
 (PSNR of known errors, SSIM of flat planes) and SSIM against a direct
-two-dimensional window sum. VMAF is not computed: it needs its models
-and library, a dependency the workspace does not take.
+two-dimensional window sum. VMAF needs its models and library, a
+dependency the workspace does not take: `quality-matrix` reads it from an
+installed ffmpeg that has libvmaf.
 
 ```text
 cargo run --release -p openrecord-tests --example bench -- quality-source --out q --frames 120
@@ -513,8 +579,80 @@ libdav1d:
 
 The source is synthetic moving bars over a gradient and very easy to
 compress: these figures check the metrics and the path, they say
-nothing about the encoder's quality on real content. No comparison at
-equal bitrate or equal quality with another encoder has been made.
+nothing about the encoder's quality on real content.
+
+### Quality at equal bitrates (ADR-0326)
+
+`bench quality-matrix` encodes every frame of a clip offline with several
+encoders at the same bitrates, decodes each result with the installed
+ffmpeg and compares it with the frames that encoder was given: PSNR and
+SSIM as above, VMAF (model v0.6.1) from ffmpeg's libvmaf. It then compares
+the scores **at the very bitrates the first encoder reached**, reading the
+others between their measured points, because no encoder lands exactly on
+the bitrate it is asked.
+
+```text
+bench quality-matrix --reference CLIP.y4m --kbps 1500,3000,6000 --out DIR [--encoders rav1e,x264,nvenc-h264,nvenc-hevc]
+```
+
+Measured on 2026-12-22: Open Record's software encoder (rav1e AV1 at
+speed 10, as the app sets it) against x264 as OBS Studio sets it by
+default (veryfast, CBR), both with a keyframe every 2 s and no B-frames,
+at 1280×720 and 60 fps, 180 frames. Raw results, pictures and commands:
+[`benchmarks/quality-2026-12-22/`](benchmarks/quality-2026-12-22/README.md).
+
+**`motion`**: a zoom into the Mandelbrot set. Fine detail moving everywhere,
+harder than most games.
+
+| Asked, kb/s | Encoder | Reached, kb/s | PSNR, dB | SSIM | VMAF mean | VMAF worst frame |
+|---|---|---|---|---|---|---|
+| 1500 | rav1e | 1589 | 31.67 | 0.9421 | 57.24 | 43.48 |
+| 1500 | x264 | 1657 | 31.60 | 0.9389 | 54.71 | 42.49 |
+| 3000 | rav1e | 3163 | 32.71 | 0.9539 | 67.36 | 54.92 |
+| 3000 | x264 | 3385 | 33.37 | 0.9592 | 69.71 | 57.77 |
+| 6000 | rav1e | 6344 | 34.44 | 0.9665 | 77.20 | 65.10 |
+| 6000 | x264 | 6813 | 35.64 | 0.9749 | 79.98 | 70.46 |
+| 12000 | rav1e | 12964 | 37.58 | 0.9797 | 87.35 | 77.49 |
+| 12000 | x264 | 13526 | 38.94 | 0.9870 | 88.85 | 79.54 |
+
+At rav1e's own bitrates, x264 scores +0.9 VMAF and +0.49 dB at 3163 kb/s,
++1.7 and +0.96 dB at 6344, +1.0 and +1.15 dB at 12964. At 1589 kb/s
+nothing can be read for x264 (its lowest point is 1657), and rav1e is
+ahead with fewer bits: +2.5 VMAF, +0.07 dB.
+
+**`page`**: a page of text scrolling. What a screen recording often is.
+
+| Asked, kb/s | Encoder | Reached, kb/s | PSNR, dB | SSIM | VMAF mean | VMAF worst frame |
+|---|---|---|---|---|---|---|
+| 300 | rav1e | 371 | 31.94 | 0.9522 | 78.21 | 37.90 |
+| 300 | x264 | 312 | 22.65 | 0.8541 | 0.44 | 0.00 |
+| 600 | rav1e | 709 | 37.38 | 0.9748 | 94.82 | 62.17 |
+| 600 | x264 | 577 | 33.93 | 0.9870 | 81.54 | 48.37 |
+| 1200 | rav1e | 1383 | 44.61 | 0.9931 | 99.33 | 76.83 |
+| 1200 | x264 | 922 | 42.92 | 0.9979 | 98.50 | 76.88 |
+
+At rav1e's own bitrates, x264 scores −55 VMAF at 371 kb/s, and −5.8 VMAF
+with +0.49 dB and +0.017 SSIM at 709. At 1383 kb/s x264 has no point: it
+stopped at 922 with a picture this good.
+
+**By eye**, one frame of each, doubled (made and looked at while writing
+this, not by the owner):
+
+- `motion`, 1500 kb/s: rav1e keeps the fine speckle, x264 smooths it away
+  and leaves cleaner flat areas; rav1e's dark discs turn blotchy.
+- `motion`, 6000 kb/s: x264 is close to the clip; rav1e still shows
+  specks along sharp coloured edges and in the dark discs.
+- `page`, 300 kb/s: rav1e's text reads, on a grainy ground whose shade is
+  slightly off in places; x264's cannot be read.
+- `page`, 1200 kb/s: neither can be told from the clip.
+
+What this says and does not: at this speed setting rav1e is worth
+its place for screens and low bitrates, and a little behind x264 on hard
+motion from 3 Mb/s up. rav1e missed the bitrate by up to 24 % on these
+3 s clips. Two synthetic clips are not a verdict: real footage, NVENC
+against OBS's NVENC, and the owner's eye come with step 8 of
+[the owner's runs](#the-owners-runs-adr-0326). How many frames a second
+either encoder manages is not measured here.
 
 ## Component measurements so far
 
@@ -1739,8 +1877,6 @@ the environment.
 
 ## Open questions
 
-- Which OBS version is the reference? The owner pins it at the first
-  baseline run ([protocol](#obs-baseline-protocol-adr-0281)).
 - Where are we allowed to publish anonymous telemetry comparisons? Only
   with user opt-in; see `SECURITY.md` and `TASK.md` section 13.
 - How do we keep benchmark hardware comparable between contributors?

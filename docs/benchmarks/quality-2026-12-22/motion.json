@@ -1,0 +1,336 @@
+{
+  "harness": "openrecord-tests example bench, quality-matrix (ADR-0326)",
+  "clip": {
+    "size": [
+      1280,
+      720
+    ],
+    "frame_rate": [
+      60,
+      1
+    ],
+    "frames": 180,
+    "frame_kept_as_pictures": 90
+  },
+  "ffmpeg": "ffmpeg version 9.1-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+  "environment": {
+    "os": "Microsoft Windows [version 10.0.26300.10251]",
+    "os_family": "windows",
+    "arch": "x86_64",
+    "cpu_model": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "logical_processors": 16,
+    "memory_total_bytes": 68719476736,
+    "gpus": [
+      {
+        "model": "NVIDIA GeForce RTX 3090 Ti",
+        "vendor_id": "0x10de",
+        "driver": "32.0.16.2140",
+        "dedicated_video_memory_bytes": 25489833984,
+        "dxgi_entries": 2
+      },
+      {
+        "model": "AMD Radeon(TM) Graphics",
+        "vendor_id": "0x1002",
+        "driver": "32.0.21045.11001",
+        "dedicated_video_memory_bytes": 509374464,
+        "dxgi_entries": 1
+      }
+    ],
+    "app_version": "0.0.0",
+    "commit": "e2af23d092",
+    "tracked_changes": true,
+    "build": "debug",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "started_utc": "2026-12-22T175610Z"
+  },
+  "results": [
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "reference_frames": 180,
+      "distorted_frames": 180,
+      "frames_compared": 180,
+      "psnr_db": {
+        "y": 30.709958482414564,
+        "u": 33.926745368472105,
+        "v": 35.45419859324545,
+        "all": 31.668040083941026,
+        "y_min_frame": 28.263439078543
+      },
+      "ssim": {
+        "y": 0.9318156910361454,
+        "u": 0.9549480678854633,
+        "v": 0.9702006557833577,
+        "all": 0.9420685813022337,
+        "y_min_frame": 0.887062911109077
+      },
+      "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+      "encoder": "rav1e",
+      "settings": "Open Record, rav1e AV1 speed 10, VBR, low latency, 2 s GOP",
+      "kbps_asked": 1500,
+      "kbps_reached": 1589.368,
+      "bytes": 596013,
+      "vmaf": {
+        "libvmaf": "db23fdd",
+        "mean": 57.238174,
+        "harmonic_mean": 56.249554,
+        "min_frame": 43.483247
+      },
+      "picture": "rav1e-1500.png"
+    },
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "reference_frames": 180,
+      "distorted_frames": 180,
+      "frames_compared": 180,
+      "psnr_db": {
+        "y": 31.017983097839714,
+        "u": 33.22482786308756,
+        "v": 32.936845903990594,
+        "all": 31.60248229068735,
+        "y_min_frame": 28.38744271638378
+      },
+      "ssim": {
+        "y": 0.936842591843041,
+        "u": 0.9416628142447437,
+        "v": 0.9443757872566547,
+        "all": 0.9389014948122604,
+        "y_min_frame": 0.893291881397217
+      },
+      "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+      "encoder": "x264",
+      "settings": "FFmpeg libx264 as OBS sets it: veryfast, High, CBR with a 1 s buffer, 2 s GOP, no B-frames",
+      "kbps_asked": 1500,
+      "kbps_reached": 1657.2613333333334,
+      "bytes": 621473,
+      "vmaf": {
+        "libvmaf": "db23fdd",
+        "mean": 54.712693,
+        "harmonic_mean": 54.433295,
+        "min_frame": 42.492394
+      },
+      "picture": "x264-1500.png"
+    },
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "reference_frames": 180,
+      "distorted_frames": 180,
+      "frames_compared": 180,
+      "psnr_db": {
+        "y": 31.74940349062271,
+        "u": 34.90149865941463,
+        "v": 36.617521936644245,
+        "all": 32.70954040427035,
+        "y_min_frame": 28.980954318734646
+      },
+      "ssim": {
+        "y": 0.9459401611915678,
+        "u": 0.9632165182520201,
+        "v": 0.9761296045136446,
+        "all": 0.9538511279219892,
+        "y_min_frame": 0.9084837541634558
+      },
+      "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+      "encoder": "rav1e",
+      "settings": "Open Record, rav1e AV1 speed 10, VBR, low latency, 2 s GOP",
+      "kbps_asked": 3000,
+      "kbps_reached": 3162.8506666666667,
+      "bytes": 1186069,
+      "vmaf": {
+        "libvmaf": "db23fdd",
+        "mean": 67.359086,
+        "harmonic_mean": 66.703415,
+        "min_frame": 54.919091
+      },
+      "picture": "rav1e-3000.png"
+    },
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "reference_frames": 180,
+      "distorted_frames": 180,
+      "frames_compared": 180,
+      "psnr_db": {
+        "y": 32.98543299699372,
+        "u": 34.37454971583034,
+        "v": 34.12633935490721,
+        "all": 33.36709182191186,
+        "y_min_frame": 29.702251104039313
+      },
+      "ssim": {
+        "y": 0.9607123558666709,
+        "u": 0.9545333214042977,
+        "v": 0.9575936973191965,
+        "all": 0.9591627403650297,
+        "y_min_frame": 0.9250914457562897
+      },
+      "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+      "encoder": "x264",
+      "settings": "FFmpeg libx264 as OBS sets it: veryfast, High, CBR with a 1 s buffer, 2 s GOP, no B-frames",
+      "kbps_asked": 3000,
+      "kbps_reached": 3384.5386666666664,
+      "bytes": 1269202,
+      "vmaf": {
+        "libvmaf": "db23fdd",
+        "mean": 69.70946,
+        "harmonic_mean": 69.426909,
+        "min_frame": 57.769824
+      },
+      "picture": "x264-3000.png"
+    },
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "reference_frames": 180,
+      "distorted_frames": 180,
+      "frames_compared": 180,
+      "psnr_db": {
+        "y": 33.52368472022033,
+        "u": 36.32320336474062,
+        "v": 38.34892815309191,
+        "all": 34.44413004724098,
+        "y_min_frame": 30.16541161275852
+      },
+      "ssim": {
+        "y": 0.9610782882852019,
+        "u": 0.9720373452643845,
+        "v": 0.982425027417402,
+        "all": 0.966462587637099,
+        "y_min_frame": 0.9282857729455598
+      },
+      "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+      "encoder": "rav1e",
+      "settings": "Open Record, rav1e AV1 speed 10, VBR, low latency, 2 s GOP",
+      "kbps_asked": 6000,
+      "kbps_reached": 6343.536,
+      "bytes": 2378826,
+      "vmaf": {
+        "libvmaf": "db23fdd",
+        "mean": 77.201855,
+        "harmonic_mean": 76.789294,
+        "min_frame": 65.099703
+      },
+      "picture": "rav1e-6000.png"
+    },
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "reference_frames": 180,
+      "distorted_frames": 180,
+      "frames_compared": 180,
+      "psnr_db": {
+        "y": 35.48950627184872,
+        "u": 36.03993604636096,
+        "v": 35.860793038857615,
+        "all": 35.637471036693064,
+        "y_min_frame": 31.695936493590715
+      },
+      "ssim": {
+        "y": 0.9772915487145517,
+        "u": 0.9686622347568246,
+        "v": 0.9717101966588053,
+        "all": 0.9749231043789728,
+        "y_min_frame": 0.9518264842151107
+      },
+      "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+      "encoder": "x264",
+      "settings": "FFmpeg libx264 as OBS sets it: veryfast, High, CBR with a 1 s buffer, 2 s GOP, no B-frames",
+      "kbps_asked": 6000,
+      "kbps_reached": 6813.32,
+      "bytes": 2554995,
+      "vmaf": {
+        "libvmaf": "db23fdd",
+        "mean": 79.97927,
+        "harmonic_mean": 79.820388,
+        "min_frame": 70.460302
+      },
+      "picture": "x264-6000.png"
+    },
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "reference_frames": 180,
+      "distorted_frames": 180,
+      "frames_compared": 180,
+      "psnr_db": {
+        "y": 36.79295122348553,
+        "u": 38.758975567473954,
+        "v": 41.157927489526585,
+        "all": 37.5830869890075,
+        "y_min_frame": 32.37378204314922
+      },
+      "ssim": {
+        "y": 0.976832328275458,
+        "u": 0.9817266456091349,
+        "v": 0.9890586797548435,
+        "all": 0.9796857730776348,
+        "y_min_frame": 0.9526382070607633
+      },
+      "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+      "encoder": "rav1e",
+      "settings": "Open Record, rav1e AV1 speed 10, VBR, low latency, 2 s GOP",
+      "kbps_asked": 12000,
+      "kbps_reached": 12964.189333333334,
+      "bytes": 4861571,
+      "vmaf": {
+        "libvmaf": "db23fdd",
+        "mean": 87.345666,
+        "harmonic_mean": 87.164182,
+        "min_frame": 77.486941
+      },
+      "picture": "rav1e-12000.png"
+    },
+    {
+      "size": [
+        1280,
+        720
+      ],
+      "reference_frames": 180,
+      "distorted_frames": 180,
+      "frames_compared": 180,
+      "psnr_db": {
+        "y": 38.98633124804492,
+        "u": 38.90085772242712,
+        "v": 38.79609597845167,
+        "all": 38.939784346380854,
+        "y_min_frame": 33.78021730420123
+      },
+      "ssim": {
+        "y": 0.988454985098224,
+        "u": 0.9831643015270554,
+        "v": 0.9852959483614173,
+        "all": 0.9870466983802281,
+        "y_min_frame": 0.9691556346324234
+      },
+      "method": "PSNR from the mean MSE per plane; SSIM of Wang et al. 2004, 11x11 Gaussian window (sigma 1.5), valid windows only; all = weighted by plane size",
+      "encoder": "x264",
+      "settings": "FFmpeg libx264 as OBS sets it: veryfast, High, CBR with a 1 s buffer, 2 s GOP, no B-frames",
+      "kbps_asked": 12000,
+      "kbps_reached": 13525.733333333334,
+      "bytes": 5072150,
+      "vmaf": {
+        "libvmaf": "db23fdd",
+        "mean": 88.845271,
+        "harmonic_mean": 88.743146,
+        "min_frame": 79.537141
+      },
+      "picture": "x264-12000.png"
+    }
+  ]
+}
