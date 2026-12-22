@@ -10,6 +10,11 @@
 //! only. Emotes are drawn as their code, set apart in the accent colour:
 //! Open Record keeps no emote image yet and never fetches one here.
 //!
+//! Opening the drawer joins the chat of each enabled destination whose
+//! platform has one of the services' chat providers, and leaves the chats
+//! no destination names any more (ADR-0255). Nothing joins a chat before
+//! the user opens the drawer: building the panel only reads.
+//!
 //! While the panel is drawn, it asks the service for its revision every
 //! [`POLL`]; a new revision reads the view again and redraws. Once a
 //! redraw it asked for is not drawn (the drawer is hidden), it stops
@@ -161,7 +166,7 @@ impl ChatPanel {
             _subscriptions: subscriptions,
         };
         panel.refresh(cx);
-        Self::reload_targets(cx);
+        Self::reload_targets(false, cx);
         panel
     }
 
@@ -234,7 +239,7 @@ impl ChatPanel {
             self.scroll.scroll_to_bottom();
         }
         if changed_channels {
-            Self::reload_targets(cx);
+            Self::reload_targets(false, cx);
         }
         cx.notify();
     }
@@ -246,24 +251,39 @@ impl ChatPanel {
         max <= px(1.0) || -self.scroll.offset().y >= max - px(2.0)
     }
 
-    /// The drawer opened: read the chat and list the destinations again.
+    /// The drawer opened: read the chat, join the chats of the
+    /// destinations and list them again.
     pub fn opened(&mut self, cx: &mut Context<'_, Self>) {
         self.refresh(cx);
-        Self::reload_targets(cx);
+        Self::reload_targets(true, cx);
     }
 
     /// List the destinations again, on the background executor, as the
-    /// outgoing targets.
-    fn reload_targets(cx: &mut Context<'_, Self>) {
+    /// outgoing targets; with `join`, first join their chats through the
+    /// services' providers there (joining and leaving may wait for an
+    /// adapter's thread).
+    fn reload_targets(join: bool, cx: &mut Context<'_, Self>) {
         let Some(services) = cx.try_global::<UiServices>() else {
             return;
         };
         let repository = Arc::clone(&services.destinations);
         let chat = Arc::clone(&services.chat);
+        let providers = if join {
+            services.chat_providers.clone()
+        } else {
+            Vec::new()
+        };
+        let joining = Arc::clone(&chat);
         cx.spawn(async move |this, cx| {
             let listed = cx
                 .background_executor()
-                .spawn(async move { repository.list() })
+                .spawn(async move {
+                    let listed = repository.list();
+                    if let (Ok(destinations), false) = (&listed, providers.is_empty()) {
+                        joining.join_destinations(&providers, destinations);
+                    }
+                    listed
+                })
                 .await;
             this.update(cx, |panel, cx| {
                 // A list that cannot be read keeps the targets known.
@@ -271,6 +291,9 @@ impl ChatPanel {
                     chat.sync_joined_destinations(&destinations);
                 }
                 panel.targets = model::target_rows(&chat.targets());
+                if join {
+                    panel.refresh(cx);
+                }
                 cx.notify();
             })
             .ok();
@@ -305,7 +328,7 @@ impl ChatPanel {
             chat.deselect_target(destination);
         } else if chat.select_target(destination).is_err() {
             // Not listed any more, or cannot be written to: list again.
-            Self::reload_targets(cx);
+            Self::reload_targets(false, cx);
             return;
         }
         self.targets = model::target_rows(&chat.targets());

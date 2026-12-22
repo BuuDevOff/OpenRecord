@@ -418,3 +418,6 @@ fn the_empty_chat_says_whether_a_chat_is_connected() {
         Some("No chat is connected")
     );
 }
+
+#[path = "join_tests.rs"]
+mod join;

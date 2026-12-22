@@ -21,7 +21,7 @@ use openrecord_application::ports::audio_engine::AudioMeterSource;
 use openrecord_application::ports::audio_meters::{AudioMeterLevels, NoMeterLevels};
 use openrecord_application::ports::audio_routing::EffectPresetFiles;
 use openrecord_application::ports::capture::{DisplayPictures, NoDisplayPictures};
-use openrecord_application::ports::chat::{LocalClock, UnknownLocalClock};
+use openrecord_application::ports::chat::{ChatProvider, LocalClock, UnknownLocalClock};
 use openrecord_application::ports::delay_folder::{DelayFolderSettings, UnavailableDelayFolder};
 use openrecord_application::ports::destinations::{CredentialStore, DestinationRepository};
 use openrecord_application::ports::exposure::{ExposureTracker, UnknownExposure};
@@ -471,6 +471,9 @@ pub struct UiServices {
     /// the chat panel shows, and the chats joined through providers. The
     /// in-memory services join none.
     pub chat: Arc<ChatService>,
+    /// The chat providers the chat panel joins the destinations' chats
+    /// through, when the user opens it (ADR-0255); none joins nothing.
+    pub chat_providers: Vec<Arc<dyn ChatProvider>>,
     /// The time zone the chat's timestamps are drawn in; one that knows
     /// none draws them in UTC, said so.
     pub local_clock: Arc<dyn LocalClock>,
@@ -557,6 +560,7 @@ impl UiServices {
             system_notifier: None,
             global_hotkeys: Arc::new(NoGlobalHotkeys),
             chat: Arc::new(ChatService::default()),
+            chat_providers: Vec::new(),
             local_clock: Arc::new(UnknownLocalClock),
             alerts: Arc::new(AlertService::new()),
             output_encoder: None,
