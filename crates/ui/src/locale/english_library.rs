@@ -18,7 +18,10 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         Key::LibraryNoFolderYet,
         "No recordings folder was listed yet.",
     ),
-    (Key::LibraryEmpty, "No recordings in this folder yet."),
+    (
+        Key::LibraryEmpty,
+        "No recordings in this folder yet. Press Record and the file appears here.",
+    ),
     (
         Key::LibraryConvertUnavailable,
         "Converting recordings is not available in this build.",

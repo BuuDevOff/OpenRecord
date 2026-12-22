@@ -24,7 +24,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
     ),
     (
         Key::LibraryEmpty,
-        "Aucun enregistrement dans ce dossier pour l’instant.",
+        "Aucun enregistrement dans ce dossier pour l’instant. Appuyez sur Enregistrer et \
+         le fichier apparaît ici.",
     ),
     (
         Key::LibraryConvertUnavailable,

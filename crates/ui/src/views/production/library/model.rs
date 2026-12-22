@@ -21,7 +21,7 @@ pub const NO_FOLDER: &str = "No recordings folder is set. Choose one in Settings
 /// Why Open folder waits: no folder was listed yet.
 pub const NO_FOLDER_YET: &str = "No recordings folder was listed yet.";
 /// The folder holds no recording.
-pub const EMPTY: &str = "No recordings in this folder yet.";
+pub const EMPTY: &str = "No recordings in this folder yet. Press Record and the file appears here.";
 /// Why Convert to MP4 is disabled without a remuxer.
 pub const CONVERT_UNAVAILABLE: &str = "Converting recordings is not available in this build.";
 /// Why Delete is disabled without a way to delete files.
