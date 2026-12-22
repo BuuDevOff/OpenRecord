@@ -1168,3 +1168,42 @@ fn without_a_program_that_records_the_own_launcher_gets_the_split() {
     );
     assert_eq!(rig.program.launches.load(Ordering::SeqCst), 0);
 }
+
+/// Record says what its timestamp guard kept out of the file next to the
+/// frames the capture dropped (TASK.md 7.6, ADR-0100).
+#[test]
+fn a_stopped_recording_counts_what_its_timestamp_guard_left_out() {
+    use openrecord_application::services::mux_loop::timestamp_guard::TimestampReport;
+    use openrecord_application::services::mux_loop::{DurabilityStats, MuxLoopExit, MuxLoopReport};
+    use openrecord_application::services::program_output::ProgramRecordingReport;
+    use openrecord_domain::recording::RecordingState;
+
+    let report = ProgramRecordingReport {
+        state: RecordingState::Stopped,
+        recorded: Duration::from_secs(3),
+        mux: MuxLoopReport {
+            packets_written: 85,
+            durability: DurabilityStats::default(),
+            exit: MuxLoopExit::Cancelled(None),
+        },
+        joined_after: 0,
+        sent: 90,
+        audio_sent: 0,
+        audio_before_start: 0,
+        audio_lost_at_start: 0,
+        audio_cut_short: 0,
+        capture_dropped: 2,
+        pauses: Vec::new(),
+        timestamps: TimestampReport {
+            decode_not_increasing: 1,
+            awaiting_keyframe: 4,
+            gaps: 7,
+            ..TimestampReport::default()
+        },
+        pipeline: None,
+        split: None,
+    };
+    let file = super::program_record::recorded_file("clip.mp4".into(), &report, Some(1));
+    assert_eq!(file.frames, 85);
+    assert_eq!(file.dropped, 7, "two at the capture, five by the guard");
+}

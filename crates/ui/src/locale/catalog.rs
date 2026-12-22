@@ -1028,6 +1028,10 @@ keys! {
     RecordPauseHint = "production.record.pause_hint",
     RecordResumeHint = "production.record.resume_hint",
     RecordSaved = "production.record.saved",
+    /// `{file}` was saved without one of its frames.
+    RecordSavedLostOne = "production.record.saved_lost_one",
+    /// `{file}` was saved without `{count}` of its frames.
+    RecordSavedLost = "production.record.saved_lost",
     RecordPaused = "production.record.paused",
     RecordRecordingTo = "production.record.recording_to",
     RecordSaving = "production.record.saving",

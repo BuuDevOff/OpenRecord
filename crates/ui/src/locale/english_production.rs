@@ -210,6 +210,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Resume the recording in the same file.",
     ),
     (Key::RecordSaved, "Saved {file}"),
+    (Key::RecordSavedLostOne, "One frame lost in {file}"),
+    (Key::RecordSavedLost, "{count} frames lost in {file}"),
     (Key::RecordPaused, "Paused: {file}"),
     (Key::RecordRecordingTo, "Recording to {file}"),
     (Key::RecordSaving, "Saving {file}…"),

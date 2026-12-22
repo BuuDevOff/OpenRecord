@@ -231,6 +231,8 @@ pub(super) const TABLE: &[(Key, &str)] = &[
         "Reprendre l’enregistrement dans le même fichier.",
     ),
     (Key::RecordSaved, "Enregistré\u{a0}: {file}"),
+    (Key::RecordSavedLostOne, "Une image perdue dans {file}"),
+    (Key::RecordSavedLost, "{count} images perdues dans {file}"),
     (Key::RecordPaused, "En pause\u{a0}: {file}"),
     (Key::RecordRecordingTo, "En cours\u{a0}: {file}"),
     (Key::RecordSaving, "Écriture de {file}…"),

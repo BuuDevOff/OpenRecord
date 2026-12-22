@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use gpui::SharedString;
 use openrecord_application::ports::live::LiveStatus;
-use openrecord_application::ports::recorder::RecorderStatus;
+use openrecord_application::ports::recorder::{RecordedFile, RecorderStatus};
 use openrecord_application::ports::virtual_camera::VirtualCameraStatus;
 
 use crate::components::ButtonKind;
@@ -377,7 +377,7 @@ impl RecordControl {
                 reason: None,
                 idle: Some(match (problem, last) {
                     (Some(problem), _) => problem.clone().into(),
-                    (None, Some(last)) => file(Key::RecordSaved, &last.path).into(),
+                    (None, Some(last)) => saved_line(last, language).into(),
                     (None, None) => setup.clone().into(),
                 }),
                 language,
@@ -627,6 +627,23 @@ impl<'a> OutputControls<'a> {
     }
 }
 
+/// "Saved Clip.mp4", or how many frames the file lost when it did, dropped
+/// at the capture or kept out of it by the timestamp guard: first, so a
+/// long name never pushes the count out of the line.
+fn saved_line(last: &RecordedFile, language: Language) -> String {
+    let count = last.dropped.to_string();
+    let key = match last.dropped {
+        0 => Key::RecordSaved,
+        1 => Key::RecordSavedLostOne,
+        _ => Key::RecordSavedLost,
+    };
+    fill(
+        key,
+        language,
+        &[("file", &file_name(&last.path)), ("count", &count)],
+    )
+}
+
 /// The last component of `path`: the user sees the file's name, never the
 /// folder it is in.
 fn file_name(path: &Path) -> String {
@@ -855,8 +872,6 @@ impl StatusLine<'_> {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
-
-    use openrecord_application::ports::recorder::RecordedFile;
 
     use super::super::actions::{CHAT, LIBRARY, PERFORMANCE, RECORD};
     use super::*;
@@ -1146,6 +1161,20 @@ mod tests {
         let saved = RecordControl::from_status(Some(&ready(Some("Clip.mp4"), None)), None);
         // The name only, never the folder.
         assert_eq!(saved.idle.as_deref(), Some("Saved Clip.mp4"));
+        for (dropped, line) in [
+            (1, "One frame lost in Clip.mp4"),
+            (12, "12 frames lost in Clip.mp4"),
+        ] {
+            let mut status = ready(Some("Clip.mp4"), None);
+            if let RecorderStatus::Ready {
+                last: Some(last), ..
+            } = &mut status
+            {
+                last.dropped = dropped;
+            }
+            let saved = RecordControl::from_status(Some(&status), None);
+            assert_eq!(saved.idle.as_deref(), Some(line));
+        }
 
         let failed = RecordControl::from_status(
             Some(&ready(

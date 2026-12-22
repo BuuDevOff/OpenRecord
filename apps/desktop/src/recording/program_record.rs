@@ -507,6 +507,9 @@ impl LaunchedRecording for ProgramRecording {
             audio_sent = report.audio_sent,
             joined_after = report.joined_after,
             dropped_at_capture = report.capture_dropped,
+            timestamps_rejected = report.timestamps.rejected(),
+            timestamp_gaps = report.timestamps.gaps,
+            drift_episodes = report.timestamps.drift_episodes,
             pauses = report.pauses.len(),
             "recording on the program counts"
         );
@@ -515,8 +518,10 @@ impl LaunchedRecording for ProgramRecording {
     }
 }
 
-/// What the Record control shows of a stopped recording on the program.
-fn recorded_file(
+/// What the Record control shows of a stopped recording on the program:
+/// what its timestamp guard kept out of the file (ADR-0100) is lost to it
+/// as much as a frame the capture dropped.
+pub(super) fn recorded_file(
     path: PathBuf,
     report: &ProgramRecordingReport,
     on_disk: Option<u64>,
@@ -532,7 +537,9 @@ fn recorded_file(
         recorded: report.recorded,
         bytes: summary.map_or(on_disk.unwrap_or(0), |summary| summary.bytes_written),
         frames: written.min(report.sent),
-        dropped: report.capture_dropped,
+        dropped: report
+            .capture_dropped
+            .saturating_add(report.timestamps.rejected()),
         complete: report.state == RecordingState::Stopped,
     }
 }
