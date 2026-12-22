@@ -16,6 +16,8 @@
 //!   mixes;
 //! - [`outputs`]: what each of those outputs hears, and monitoring kept
 //!   apart from the others;
+//! - [`monitoring`]: how each input is monitored, and the inputs that
+//!   must not be (ADR-0154);
 //! - [`validate()`](validate::validate): the checks that make a document
 //!   safe to run (unique ids, existing references, an acyclic graph,
 //!   channel bounds, limits);
@@ -52,6 +54,7 @@ pub mod ids;
 pub mod limits;
 pub mod matrix;
 pub mod model;
+pub mod monitoring;
 pub mod node_editor;
 pub mod outputs;
 pub mod preset;
@@ -75,6 +78,7 @@ pub use model::{
     Language, NodeGroup, NodeRef, Point, Processor, ProcessorKind, Rgb, RoutingDocument, Strip,
     TapPoint, Track, Viewport,
 };
+pub use monitoring::{monitor_feedback, MonitorError, MonitorFeedback, MonitorMode};
 pub use openrecord_media_core::ChannelLayout;
 pub use outputs::{separation_issues, Output, OutputMix};
 pub use preset::{AudioRoutingState, RoutingPreset};

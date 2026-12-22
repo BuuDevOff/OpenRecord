@@ -743,6 +743,7 @@ mod tests {
     use crate::audio_routing::model::{
         Bus, ChannelMap, Connection, Input, InputKind, NodeGroup, Point, Processor, Rgb, Strip,
     };
+    use crate::audio_routing::monitoring::MonitorMode;
     use crate::audio_routing::routes::CustomMixEntry;
 
     fn connect(document: &mut RoutingDocument, from: NodeRef, to: NodeRef) -> ConnectionId {
@@ -1037,6 +1038,7 @@ mod tests {
                 kind: InputKind::DefaultLoopback,
                 trim: Input::UNITY_TRIM,
                 strip: Strip::default(),
+                monitor: MonitorMode::Off,
             });
         }
         assert!(validate(&document)

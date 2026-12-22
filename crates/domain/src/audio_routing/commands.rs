@@ -22,6 +22,7 @@ use super::model::{
     Bus, BusKind, Connection, EditorLayout, Input, InputKind, NodeRef, Point, Processor,
     ProcessorKind, RoutingDocument, Strip, TapPoint, Track,
 };
+use super::monitoring::MonitorMode;
 use super::routes::{DestinationMix, MixRef, Routes};
 use crate::ids::{AudioTrackId, DestinationId};
 
@@ -473,6 +474,7 @@ impl RoutingDocument {
                 kind,
                 trim: Input::UNITY_TRIM,
                 strip: Strip::default(),
+                monitor: MonitorMode::Off,
             },
             index: None,
         }

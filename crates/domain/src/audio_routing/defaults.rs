@@ -18,6 +18,7 @@ use super::model::{
     Bus, BusKind, Connection, Input, InputKind, Language, NodeRef, Point, Rgb, RoutingDocument,
     Strip, TapPoint, Track,
 };
+use super::monitoring::MonitorMode;
 use super::routes::{MixRef, RecordingTrack, TrackEncoding};
 use crate::ids::AudioTrackId;
 
@@ -66,6 +67,7 @@ pub fn default_document() -> RoutingDocument {
         kind: InputKind::DefaultLoopback,
         trim: Input::UNITY_TRIM,
         strip: Strip::default(),
+        monitor: MonitorMode::Off,
     });
     let master = BusId::from_raw(document.allocate_id());
     document.buses.push(Bus {

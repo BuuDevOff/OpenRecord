@@ -1,5 +1,5 @@
-//! On-disk format of the audio routing, version 4 (ADR-0021, ADR-0071,
-//! ADR-0074, ADR-0110).
+//! On-disk format of the audio routing, version 5 (ADR-0021, ADR-0071,
+//! ADR-0074, ADR-0110, ADR-0154).
 //!
 //! The routing file holds the current document, the user's presets and
 //! their effect presets:
@@ -7,12 +7,12 @@
 //! ```json
 //! {
 //!   "format": "openrecord.audio-routing",
-//!   "version": 4,
+//!   "version": 5,
 //!   "document": {
 //!     "next_id": 10,
 //!     "inputs": [
 //!       { "id": 7, "name": "Desktop Audio", "kind": { "type": "default_loopback" },
-//!         "trim": 1.0,
+//!         "trim": 1.0, "monitor": "off",
 //!         "strip": { "gain": 1.0, "muted": false, "solo": false, "pan": 0.0 } }
 //!     ],
 //!     "tracks": [
@@ -46,7 +46,7 @@
 //! ```
 //!
 //! An exported preset is one file of its own:
-//! `{"format": "openrecord.audio-routing-preset", "version": 4, "preset":
+//! `{"format": "openrecord.audio-routing-preset", "version": 5, "preset":
 //! {"id": 1, "name": "Podcast", "document": {...}}}`.
 //!
 //! # Versions
@@ -63,8 +63,11 @@
 //!   version 3. Both additions were made before version 3 reached `main`.
 //! - **4** adds `trim` to every input, its linear gain trim in
 //!   `0..=MAX_GAIN` (ADR-0110). A file or preset of an earlier version is
-//!   still read, with every input at unity trim; writing always produces
-//!   version 4.
+//!   still read, with every input at unity trim.
+//! - **5** adds `monitor` to every input, how it is monitored: `"off"`,
+//!   `"monitor_only"` or `"monitor_and_output"` (ADR-0154). A file or
+//!   preset of an earlier version is still read, with every input off;
+//!   writing always produces version 5.
 //!
 //! The types named `...V1` are unchanged since version 1, but for the
 //! fields their comments date.
@@ -84,9 +87,10 @@ use openrecord_domain::audio_routing::limits::{is_valid_name, MAX_PRESETS};
 use openrecord_domain::audio_routing::{
     validate, AudioCodecChoice, AudioRoutingState, Bus, BusId, BusKind, ChannelLayout, ChannelMap,
     ChannelRoute, Connection, ConnectionId, CustomMixEntry, DestinationMix, DeviceRef,
-    EditorLayout, EffectPreset, GroupId, Input, InputId, InputKind, Language, MixRef, Monitoring,
-    NodeGroup, NodeRef, Point, PresetId, Processor, ProcessorId, ProcessorKind, RecordingTrack,
-    Rgb, Routes, RoutingDocument, RoutingPreset, Strip, TapPoint, Track, TrackEncoding, Viewport,
+    EditorLayout, EffectPreset, GroupId, Input, InputId, InputKind, Language, MixRef, MonitorMode,
+    Monitoring, NodeGroup, NodeRef, Point, PresetId, Processor, ProcessorId, ProcessorKind,
+    RecordingTrack, Rgb, Routes, RoutingDocument, RoutingPreset, Strip, TapPoint, Track,
+    TrackEncoding, Viewport,
 };
 use openrecord_domain::ids::{AudioTrackId, DestinationId, SourceId};
 use serde::{Deserialize, Serialize};
@@ -103,7 +107,7 @@ pub(super) const PRESET_FORMAT: &str = "openrecord.audio-routing-preset";
 pub(super) const EFFECT_PRESET_FORMAT: &str = "openrecord.effect-preset";
 
 /// The version this build writes, for every format.
-pub(super) const VERSION: u64 = 4;
+pub(super) const VERSION: u64 = 5;
 
 /// The oldest version this build reads.
 const FIRST_VERSION: u64 = 1;
@@ -119,6 +123,9 @@ const EFFECT_PRESETS_VERSION: u64 = 3;
 
 /// The first version with a trim on every input.
 const TRIM_VERSION: u64 = 4;
+
+/// The first version with a monitoring mode on every input.
+const MONITOR_VERSION: u64 = 5;
 
 /// Why a file could not be read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,7 +245,39 @@ struct InputV1 {
     /// Since version 4; absent before, which is unity.
     #[serde(default = "unity_trim")]
     trim: f32,
+    /// Since version 5; absent before, which is off.
+    #[serde(default)]
+    monitor: MonitorV5,
     strip: StripV1,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Default)]
+#[serde(rename_all = "snake_case")]
+enum MonitorV5 {
+    #[default]
+    Off,
+    MonitorOnly,
+    MonitorAndOutput,
+}
+
+impl From<MonitorMode> for MonitorV5 {
+    fn from(mode: MonitorMode) -> Self {
+        match mode {
+            MonitorMode::Off => Self::Off,
+            MonitorMode::MonitorOnly => Self::MonitorOnly,
+            MonitorMode::MonitorAndOutput => Self::MonitorAndOutput,
+        }
+    }
+}
+
+impl From<MonitorV5> for MonitorMode {
+    fn from(mode: MonitorV5) -> Self {
+        match mode {
+            MonitorV5::Off => Self::Off,
+            MonitorV5::MonitorOnly => Self::MonitorOnly,
+            MonitorV5::MonitorAndOutput => Self::MonitorAndOutput,
+        }
+    }
 }
 
 /// The trim of an input written before version 4.
@@ -442,11 +481,17 @@ fn check_envelope(bytes: &[u8], format: &str) -> Result<u64, DecodeError> {
 }
 
 /// A document of a file in `version`: before version 2 there are no
-/// effects, before version 3 every strip is centred and before version 4
-/// every input is at unity trim, whatever the file holds.
+/// effects, before version 3 every strip is centred, before version 4
+/// every input is at unity trim and before version 5 every input's
+/// monitoring is off, whatever the file holds.
 fn document_of(mut document: DocumentV1, version: u64) -> Option<RoutingDocument> {
     if version < EFFECTS_VERSION {
         document.effects.clear();
+    }
+    if version < MONITOR_VERSION {
+        for input in &mut document.inputs {
+            input.monitor = MonitorV5::Off;
+        }
     }
     if version < TRIM_VERSION {
         for input in &mut document.inputs {
@@ -625,6 +670,7 @@ fn document_to(document: &RoutingDocument) -> Result<DocumentV1, EncodeError> {
                     name: input.name.clone(),
                     kind: input_kind_to(&input.kind)?,
                     trim: input.trim,
+                    monitor: input.monitor.into(),
                     strip: strip_to(input.strip),
                 })
             })
@@ -885,6 +931,7 @@ fn document_from(file: DocumentV1) -> Option<RoutingDocument> {
             kind: input_kind_from(input.kind),
             trim: input.trim,
             strip: strip_from(input.strip),
+            monitor: input.monitor.into(),
         })
         .collect();
     document.tracks = file
@@ -1232,6 +1279,8 @@ mod tests {
         };
         document.inputs[0].strip.pan = 0.6;
         document.inputs[1].trim = 1.995_262;
+        document.inputs[1].monitor = MonitorMode::MonitorOnly;
+        document.inputs[0].monitor = MonitorMode::MonitorAndOutput;
         document.routes.monitoring = Monitoring {
             bus: Some(monitor),
             device: Some(DeviceRef {
@@ -1460,8 +1509,10 @@ mod tests {
             "\"tap\": \"pre_fader\"",
             "\"follow\": {",
             "\"color\": \"#12abff\"",
-            "\"version\": 4",
+            "\"version\": 5",
             "\"trim\": 1.995262",
+            "\"monitor\": \"monitor_only\"",
+            "\"monitor\": \"monitor_and_output\"",
             "\"pan\": -0.25",
             "\"type\": \"denoise\"",
             "\"expander\": {",
@@ -1581,10 +1632,10 @@ mod tests {
 
     #[test]
     fn newer_versions_are_reported_with_their_number() {
-        let newer = edit(&state(), |v| v["version"] = 5.into());
-        assert_eq!(decode(&newer), Err(DecodeError::Newer(5)));
-        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":5}}");
-        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(5)));
+        let newer = edit(&state(), |v| v["version"] = 6.into());
+        assert_eq!(decode(&newer), Err(DecodeError::Newer(6)));
+        let preset = format!("{{\"format\":\"{PRESET_FORMAT}\",\"version\":6}}");
+        assert_eq!(decode_preset(preset.as_bytes()), Err(DecodeError::Newer(6)));
     }
 
     /// A routing file in version 1, written by hand from the version 1
@@ -1642,10 +1693,11 @@ mod tests {
         assert_eq!(old.presets.len(), 1);
         assert!(old.presets[0].document.effects.is_empty());
 
-        // Written back, the file is version 4 and reads the same.
+        // Written back, the file is version 5 and reads the same.
         let bytes = encode(&old).unwrap();
         let text = String::from_utf8(bytes.clone()).unwrap();
-        assert!(text.contains("\"version\": 4"), "{text}");
+        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"monitor\": \"off\""), "{text}");
         assert!(text.contains("\"trim\": 1.0"), "{text}");
         assert!(text.contains("\"pan\": 0.0"), "{text}");
         assert!(text.contains("\"effects\": []"), "{text}");
@@ -1696,7 +1748,7 @@ mod tests {
         assert_eq!(preset.name, "Saved");
         assert!(preset.document.effects.is_empty());
         let bytes = encode_preset(&preset).unwrap();
-        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 4"));
+        assert!(String::from_utf8_lossy(&bytes).contains("\"version\": 5"));
         assert_eq!(decode_preset(&bytes).unwrap(), preset);
     }
 
@@ -1785,9 +1837,10 @@ mod tests {
         }
     }
 
-    /// `state` with every input of every document at unity trim, as a
-    /// file before version 4 reads.
-    fn untrimmed(mut state: AudioRoutingState) -> AudioRoutingState {
+    /// `state` with every input of every document at unity trim and not
+    /// monitored, as a file before version 4 reads.
+    fn untrimmed(state: AudioRoutingState) -> AudioRoutingState {
+        let mut state = unmonitored(state);
         let documents = std::iter::once(&mut state.document)
             .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
         for document in documents {
@@ -1796,6 +1849,62 @@ mod tests {
             }
         }
         state
+    }
+
+    /// `state` with every input of every document not monitored, as a
+    /// file before version 5 reads.
+    fn unmonitored(mut state: AudioRoutingState) -> AudioRoutingState {
+        let documents = std::iter::once(&mut state.document)
+            .chain(state.presets.iter_mut().map(|preset| &mut preset.document));
+        for document in documents {
+            for input in &mut document.inputs {
+                input.monitor = MonitorMode::Off;
+            }
+        }
+        state
+    }
+
+    #[test]
+    fn monitoring_modes_round_trip_and_version_4_reads_them_off() {
+        let state = state();
+        let back = decode(&encode(&state).unwrap()).unwrap();
+        assert_eq!(back.document.inputs[1].monitor, MonitorMode::MonitorOnly);
+        assert_eq!(
+            back.document.inputs[0].monitor,
+            MonitorMode::MonitorAndOutput
+        );
+        let preset = decode_preset(&encode_preset(&state.presets[0]).unwrap()).unwrap();
+        assert_eq!(preset, state.presets[0]);
+
+        // Written as version 4, with modes a version 4 build could not
+        // have written: they are ignored, as any unknown field.
+        let bytes = edit(&state, |v| v["version"] = 4.into());
+        assert_eq!(decode(&bytes).unwrap(), unmonitored(state.clone()));
+        // Without the field at all, as version 4 wrote it; trims kept.
+        let bytes = edit(&state, |v| {
+            v["version"] = 4.into();
+            for input in v["document"]["inputs"].as_array_mut().unwrap() {
+                input.as_object_mut().unwrap().remove("monitor");
+            }
+            for preset in v["presets"].as_array_mut().unwrap() {
+                for input in preset["document"]["inputs"].as_array_mut().unwrap() {
+                    input.as_object_mut().unwrap().remove("monitor");
+                }
+            }
+        });
+        assert!(!String::from_utf8_lossy(&bytes).contains("\"monitor\":"));
+        let read = decode(&bytes).unwrap();
+        assert_eq!(read, unmonitored(state.clone()));
+        assert_eq!(
+            read.document.inputs[1].trim.to_bits(),
+            1.995_262_f32.to_bits()
+        );
+
+        // A mode this build does not know makes the file corrupt.
+        let bytes = edit(&state, |v| {
+            v["document"]["inputs"][0]["monitor"] = "loud".into();
+        });
+        assert!(decode(&bytes).is_err());
     }
 
     #[test]

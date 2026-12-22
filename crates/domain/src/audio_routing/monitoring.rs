@@ -1,0 +1,390 @@
+//! Per-source monitoring (TASK.md 6.5, 6.6; ADR-0154).
+//!
+//! Each input has a [`MonitorMode`]:
+//!
+//! - [`MonitorMode::Off`]: the input has no monitor send of its own. It
+//!   is heard on the Monitor bus only through the connections the user
+//!   drew (Master into the Monitor bus, for instance), as before.
+//! - [`MonitorMode::MonitorOnly`]: the input is heard on the monitoring
+//!   bus and nowhere else: none of its connections and none of the
+//!   custom destination mixes that list it reach a recorded track, the
+//!   streaming mix, the VOD track or a destination.
+//! - [`MonitorMode::MonitorAndOutput`]: the input keeps every route it
+//!   has and is heard on the monitoring bus as well.
+//!
+//! The application layer turns a mode into the engine's plan: a
+//! post-fader send from the input into the bus of
+//! [`Monitoring::bus`](super::routes::Monitoring::bus), and for
+//! *monitor only* the input's other connections left out. The document
+//! keeps the mode on the input only; the graph is not rewritten, so
+//! setting a mode back to off gives back the routing as it was.
+//!
+//! [`monitor_feedback`] names the inputs that must not be monitored
+//! because they record the device the monitor plays on, where the
+//! document alone can tell (ADR-0113 resolves the rest against the
+//! devices present). [`RoutingDocument::monitor_command`] refuses to
+//! monitor them, and creates the monitoring bus a document lacks in the
+//! same undo step.
+
+use std::fmt;
+
+use openrecord_media_core::ChannelLayout;
+use thiserror::Error;
+
+use super::commands::RoutingCommand;
+use super::ids::{BusId, InputId};
+use super::model::{Bus, BusKind, Input, InputKind, Rgb, RoutingDocument, Strip};
+use super::routes::Routes;
+
+/// Colour of a monitoring bus created for per-source monitoring.
+pub const MONITOR_COLOR: Rgb = Rgb::new(0x8A, 0x8F, 0x98);
+
+/// How an input is monitored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum MonitorMode {
+    /// No monitor send of its own (the default).
+    #[default]
+    Off,
+    /// Heard on the monitoring bus only, never in a recording or a
+    /// stream.
+    MonitorOnly,
+    /// Heard on the monitoring bus and kept in its other routes.
+    MonitorAndOutput,
+}
+
+impl MonitorMode {
+    /// Every mode, in menu order.
+    pub const ALL: [Self; 3] = [Self::Off, Self::MonitorOnly, Self::MonitorAndOutput];
+
+    /// Whether the input gets a send to the monitoring bus.
+    #[must_use]
+    pub const fn is_monitored(self) -> bool {
+        !matches!(self, Self::Off)
+    }
+
+    /// Whether the input keeps its routes to recordings and streams.
+    #[must_use]
+    pub const fn reaches_outputs(self) -> bool {
+        !matches!(self, Self::MonitorOnly)
+    }
+}
+
+impl fmt::Display for MonitorMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Off => "Monitor off",
+            Self::MonitorOnly => "Monitor only (mute output)",
+            Self::MonitorAndOutput => "Monitor and output",
+        })
+    }
+}
+
+/// Why an input must not be monitored, as far as the document tells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum MonitorFeedback {
+    /// The input records what the monitoring device plays: the monitor
+    /// would hear itself on every pass, louder each time.
+    LoopbackOfMonitorDevice,
+}
+
+impl fmt::Display for MonitorFeedback {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::LoopbackOfMonitorDevice => {
+                "it records the device the monitor plays on, so the monitor would hear itself over and over"
+            }
+        })
+    }
+}
+
+/// Why [`RoutingDocument::monitor_command`] refused a mode.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum MonitorError {
+    /// The input does not exist.
+    #[error("{0} does not exist")]
+    UnknownInput(InputId),
+    /// Monitoring the input would feed back.
+    #[error("{name} cannot be monitored: {reason}")]
+    Feedback {
+        /// The input.
+        input: InputId,
+        /// Its name.
+        name: String,
+        /// Why.
+        reason: MonitorFeedback,
+    },
+}
+
+/// Whether monitoring `input` would feed back, as far as `document`
+/// tells.
+///
+/// The monitoring device of [`Monitoring::device`](super::routes::Monitoring::device)
+/// is the default playback device when the document names none. So a
+/// loopback of the default playback device ("Desktop Audio") feeds back
+/// when no monitoring device is named, and a loopback of one endpoint
+/// feeds back when the monitoring device is that endpoint. Whether a
+/// default loopback is the named device, or a microphone shares the
+/// monitoring device's hardware, depends on the devices present: the
+/// application checks it against them when it applies the plan
+/// (ADR-0113).
+#[must_use]
+pub fn monitor_feedback(document: &RoutingDocument, input: &Input) -> Option<MonitorFeedback> {
+    let device = document.routes.monitoring.device.as_ref();
+    let loops = match (&input.kind, device) {
+        (InputKind::DefaultLoopback, None) => true,
+        (InputKind::Loopback(source), Some(monitor)) => source.endpoint_id == monitor.endpoint_id,
+        _ => false,
+    };
+    loops.then_some(MonitorFeedback::LoopbackOfMonitorDevice)
+}
+
+impl RoutingDocument {
+    /// The monitoring bus of the routes, if it names one that exists and
+    /// is a monitoring bus.
+    #[must_use]
+    pub fn monitoring_bus(&self) -> Option<&Bus> {
+        let id = self.routes.monitoring.bus?;
+        self.bus(id).filter(|b| b.kind == BusKind::Monitor)
+    }
+
+    /// A command giving `input` the monitoring mode `mode`, as one undo
+    /// step, or `None` when it already has it.
+    ///
+    /// A monitored mode needs a monitoring bus: when the routes name
+    /// none, the first monitoring bus of the document becomes the route,
+    /// or a stereo one named "Monitor" is added. Turning monitoring off
+    /// leaves the bus and the route as they are.
+    ///
+    /// # Errors
+    ///
+    /// [`MonitorError::UnknownInput`] for an input the document lacks;
+    /// [`MonitorError::Feedback`] for a monitored mode on an input that
+    /// [`monitor_feedback`] flags. Nothing changes then (the identifier
+    /// counter aside).
+    pub fn monitor_command(
+        &mut self,
+        input: InputId,
+        mode: MonitorMode,
+    ) -> Result<Option<RoutingCommand>, MonitorError> {
+        let current = self
+            .input(input)
+            .ok_or(MonitorError::UnknownInput(input))?
+            .clone();
+        if current.monitor == mode {
+            return Ok(None);
+        }
+        if mode.is_monitored() {
+            if let Some(reason) = monitor_feedback(self, &current) {
+                return Err(MonitorError::Feedback {
+                    input,
+                    name: current.name,
+                    reason,
+                });
+            }
+        }
+        let mut commands = Vec::new();
+        if mode.is_monitored() && self.monitoring_bus().is_none() {
+            let existing = self
+                .buses
+                .iter()
+                .find(|b| b.kind == BusKind::Monitor)
+                .map(|b| b.id);
+            let bus = existing.unwrap_or_else(|| {
+                let bus = Bus {
+                    id: BusId::from_raw(self.allocate_id()),
+                    name: "Monitor".into(),
+                    kind: BusKind::Monitor,
+                    layout: ChannelLayout::Stereo,
+                    color: MONITOR_COLOR,
+                    strip: Strip::default(),
+                };
+                let id = bus.id;
+                commands.push(RoutingCommand::AddBus { bus, index: None });
+                id
+            });
+            let mut routes: Routes = self.routes.clone();
+            routes.monitoring.bus = Some(bus);
+            commands.push(RoutingCommand::SetRoutes(Box::new(routes)));
+        }
+        commands.push(RoutingCommand::UpdateInput(Box::new(Input {
+            monitor: mode,
+            ..current
+        })));
+        Ok(Some(if commands.len() == 1 {
+            commands.remove(0)
+        } else {
+            RoutingCommand::Batch(commands)
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::audio_routing::{default_document, validate, DeviceRef, NodeRef};
+
+    fn device(id: &str) -> DeviceRef {
+        DeviceRef {
+            endpoint_id: id.into(),
+            name_hint: None,
+            stable_id: None,
+        }
+    }
+
+    fn add_input(document: &mut RoutingDocument, kind: InputKind) -> InputId {
+        let add = document.add_input_command("Source", kind);
+        add.apply(document).unwrap();
+        document.inputs.last().unwrap().id
+    }
+
+    #[test]
+    fn modes_say_what_they_monitor_and_what_they_keep() {
+        assert_eq!(MonitorMode::default(), MonitorMode::Off);
+        assert!(!MonitorMode::Off.is_monitored());
+        assert!(MonitorMode::Off.reaches_outputs());
+        assert!(MonitorMode::MonitorOnly.is_monitored());
+        assert!(!MonitorMode::MonitorOnly.reaches_outputs());
+        assert!(MonitorMode::MonitorAndOutput.is_monitored());
+        assert!(MonitorMode::MonitorAndOutput.reaches_outputs());
+        let names: Vec<String> = MonitorMode::ALL.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            names,
+            [
+                "Monitor off",
+                "Monitor only (mute output)",
+                "Monitor and output"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_first_monitored_input_brings_its_monitoring_bus_in_one_undo_step() {
+        let mut document = default_document();
+        let mic = add_input(&mut document, InputKind::DefaultCapture);
+        let before = document.clone();
+        let command = document
+            .monitor_command(mic, MonitorMode::MonitorOnly)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(command, RoutingCommand::Batch(_)));
+        let inverse = command.apply(&mut document).unwrap();
+        let monitor = document.monitoring_bus().unwrap().clone();
+        assert_eq!(monitor.name, "Monitor");
+        assert_eq!(monitor.layout, ChannelLayout::Stereo);
+        assert_eq!(
+            document.input(mic).unwrap().monitor,
+            MonitorMode::MonitorOnly
+        );
+        assert!(validate(&document).is_ok());
+        // Nothing feeds the new bus: the plan adds the send.
+        assert!(!document
+            .connections
+            .iter()
+            .any(|c| c.to == NodeRef::Bus(monitor.id)));
+        inverse.apply(&mut document).unwrap();
+        assert_eq!(document.inputs, before.inputs);
+        assert_eq!(document.buses, before.buses);
+        assert_eq!(document.routes, before.routes);
+
+        // The same mode again changes nothing.
+        let mut document = before;
+        let set = document
+            .monitor_command(mic, MonitorMode::MonitorAndOutput)
+            .unwrap()
+            .unwrap();
+        set.apply(&mut document).unwrap();
+        let buses = document.buses.len();
+        assert_eq!(
+            document
+                .monitor_command(mic, MonitorMode::MonitorAndOutput)
+                .unwrap(),
+            None
+        );
+        // A second monitored input uses the same bus; off keeps it.
+        let second = add_input(&mut document, InputKind::DefaultCapture);
+        let set = document
+            .monitor_command(second, MonitorMode::MonitorOnly)
+            .unwrap()
+            .unwrap();
+        assert!(matches!(set, RoutingCommand::UpdateInput(_)));
+        set.apply(&mut document).unwrap();
+        let off = document
+            .monitor_command(second, MonitorMode::Off)
+            .unwrap()
+            .unwrap();
+        off.apply(&mut document).unwrap();
+        assert_eq!(document.buses.len(), buses);
+        assert!(document.monitoring_bus().is_some());
+    }
+
+    #[test]
+    fn an_existing_monitoring_bus_becomes_the_route() {
+        let mut document = default_document();
+        let add = document.add_bus_command("Phones", BusKind::Monitor, ChannelLayout::Stereo);
+        add.apply(&mut document).unwrap();
+        let phones = document.buses.last().unwrap().id;
+        let mic = add_input(&mut document, InputKind::DefaultCapture);
+        let buses = document.buses.len();
+        let command = document
+            .monitor_command(mic, MonitorMode::MonitorAndOutput)
+            .unwrap()
+            .unwrap();
+        command.apply(&mut document).unwrap();
+        assert_eq!(document.buses.len(), buses);
+        assert_eq!(document.routes.monitoring.bus, Some(phones));
+    }
+
+    #[test]
+    fn a_loopback_of_the_monitoring_device_is_refused() {
+        let mut document = default_document();
+        let desktop = document.inputs[0].id;
+        // No monitoring device: the monitor plays on the default speakers,
+        // which Desktop Audio records.
+        for mode in [MonitorMode::MonitorOnly, MonitorMode::MonitorAndOutput] {
+            let refused = document.monitor_command(desktop, mode).unwrap_err();
+            assert_eq!(
+                refused,
+                MonitorError::Feedback {
+                    input: desktop,
+                    name: "Desktop Audio".into(),
+                    reason: MonitorFeedback::LoopbackOfMonitorDevice,
+                }
+            );
+            assert_eq!(
+                refused.to_string(),
+                "Desktop Audio cannot be monitored: it records the device the monitor plays on, \
+                 so the monitor would hear itself over and over"
+            );
+        }
+        assert_eq!(
+            document.monitor_command(desktop, MonitorMode::Off).unwrap(),
+            None
+        );
+        assert!(document.monitoring_bus().is_none());
+
+        // A loopback of the named monitoring device is refused; one of
+        // another device is not, nor is a microphone.
+        document.routes.monitoring.device = Some(device("headset"));
+        let headset = add_input(&mut document, InputKind::Loopback(device("headset")));
+        let speakers = add_input(&mut document, InputKind::Loopback(device("speakers")));
+        let mic = add_input(&mut document, InputKind::Capture(device("headset")));
+        assert!(matches!(
+            document.monitor_command(headset, MonitorMode::MonitorOnly),
+            Err(MonitorError::Feedback { .. })
+        ));
+        for input in [speakers, mic, desktop] {
+            assert!(
+                document
+                    .monitor_command(input, MonitorMode::MonitorOnly)
+                    .unwrap()
+                    .is_some(),
+                "{input}"
+            );
+        }
+        let unknown = InputId::from_raw(999);
+        assert_eq!(
+            document.monitor_command(unknown, MonitorMode::MonitorOnly),
+            Err(MonitorError::UnknownInput(unknown))
+        );
+    }
+}

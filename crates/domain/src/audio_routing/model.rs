@@ -7,6 +7,7 @@ use openrecord_media_core::ChannelLayout;
 
 use super::effects::EffectChain;
 use super::ids::{BusId, ConnectionId, GroupId, InputId, ProcessorId};
+use super::monitoring::MonitorMode;
 use super::routes::Routes;
 use crate::ids::{AudioTrackId, SourceId};
 
@@ -182,6 +183,9 @@ pub struct Input {
     pub trim: f32,
     /// Fader, mute and solo.
     pub strip: Strip,
+    /// How the input is monitored (ADR-0154): off, on the monitoring bus
+    /// only, or there and in its other routes.
+    pub monitor: MonitorMode,
 }
 
 impl Input {
